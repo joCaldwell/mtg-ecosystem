@@ -5534,7 +5534,8 @@ $.trace.records[].record.batch.occurrences[].actual {life}
 $.trace.records[].record.batch.occurrences[].actual {mana,player}
 $.trace.records[].record.batch.occurrences[].actual {movement}
 $.trace.records[].record.batch.occurrences[].actual {object,player}
-$.trace.records[].record.batch.occurrences[].actual {object,prevented,replacement}
+$.trace.records[].record.batch.occurrences[].actual {object,prevented,replacement,undestroyed}
+$.trace.records[].record.batch.occurrences[].actual {object,prevented,undestroyed}
 $.trace.records[].record.batch.occurrences[].actual {object,tapped}
 $.trace.records[].record.batch.occurrences[].actual {phased}
 $.trace.records[].record.batch.occurrences[].actual {placement_action}
@@ -5991,6 +5992,12 @@ $.trace.records[].record.batch.occurrences[].actual.turn.previous.schedule.begun
 $.trace.records[].record.batch.occurrences[].actual.turn.previous.schedule.to_come: []
 $.trace.records[].record.batch.occurrences[].actual.turn.previous.step: string
 $.trace.records[].record.batch.occurrences[].actual.turn.previous_owner: number
+$.trace.records[].record.batch.occurrences[].actual.undestroyed {aura_destroyed}
+$.trace.records[].record.batch.occurrences[].actual.undestroyed.aura_destroyed {aura}
+$.trace.records[].record.batch.occurrences[].actual.undestroyed.aura_destroyed.aura {card,incarnation}
+$.trace.records[].record.batch.occurrences[].actual.undestroyed.aura_destroyed.aura.card: number
+$.trace.records[].record.batch.occurrences[].actual.undestroyed.aura_destroyed.aura.incarnation: number
+$.trace.records[].record.batch.occurrences[].actual.undestroyed: string
 $.trace.records[].record.batch.occurrences[].before {damage_sources,objects,players,turn}
 $.trace.records[].record.batch.occurrences[].before {effects,objects,players,stack,turn}
 $.trace.records[].record.batch.occurrences[].before {libraries,match_state,objects,players,turn}

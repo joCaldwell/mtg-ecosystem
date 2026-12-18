@@ -66314,6 +66314,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 701.22a, 701.22d: the public count of cards the scry looked at,\nfewer than instructed when the library ran out. Never the cards.",
+            "properties": {
+              "keyword": {
+                "const": "scry",
+                "type": "string"
+              },
+              "looked": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "keyword",
+              "looked"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "keyword": {
                 "const": "explore",
@@ -69912,6 +69933,69 @@
         ],
         "type": "object"
       },
+      "VisibleDestructionBy": {
+        "description": "What kept a permanent on the battlefield when it would have been\ndestroyed: regeneration (CR 701.19a-b), a shield counter (122.1c),\nindestructible (702.12b), or its Aura destroyed instead (702.89a), named\nwhen this seat has a handle for it.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "regenerated",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "shield_counter",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "indestructible",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "aura": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "aura_destroyed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "VisibleDuration": {
         "description": "How long a resolved effect lasts (CR 611.2a-b, 514.2). In every member\nthat carries it, `turn` is the turn the effect was made in; each member\nstates its own end from it.",
         "oneOf": [
@@ -72385,6 +72469,105 @@
               "recipient",
               "amount",
               "combat"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 615.1a, 120.8: one hit a prevention applied to, partly or fully,\nwith the summed amount prevented and the recipient it applied to.\nThe source and recipient are named as in `damage_dealt`.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "combat": {
+                "type": "boolean"
+              },
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "damage_prevented",
+                "type": "string"
+              },
+              "oracle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "recipient": {
+                "$ref": "#/definitions/PlayerTargetEntity"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "controller",
+              "recipient",
+              "amount",
+              "combat"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.8, 614.8: a permanent that would have been destroyed stayed\non the battlefield. Handle only: a face-down one stays unnamed.",
+            "properties": {
+              "by": {
+                "$ref": "#/definitions/VisibleDestructionBy"
+              },
+              "kind": {
+                "const": "destruction_replaced",
+                "type": "string"
+              },
+              "object": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "object",
+              "by"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 110.2, 613.1b: one change of a permanent's controller, in the\nbatch that caused it. Handle only: a face-down one stays unnamed.",
+            "properties": {
+              "controller": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "control_changed",
+                "type": "string"
+              },
+              "object": {
+                "type": "string"
+              },
+              "previous": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "object",
+              "previous",
+              "controller"
             ],
             "type": "object"
           },

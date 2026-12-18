@@ -3,12 +3,18 @@
 use crate::engine::*;
 use VisibleTableEvent as Event;
 
+mod facts;
 mod library;
 
 #[derive(Default)]
 pub struct TableEvents {
     pub(in crate::engine) pending: Vec<Queued>,
     pub(in crate::engine) published: [Vec<Event>; 4],
+    /// CR 110.2: control changes core made since the last settled batch:
+    /// object, previous and new controller. Never saved.
+    pub(in crate::engine) controls: Vec<(ObjectId, PlayerId, PlayerId)>,
+    /// Batches being applied; never saved.
+    open: u32,
 }
 
 /// A beat with the cause of the batch it settled in. A beat pushed outside
@@ -60,6 +66,12 @@ pub(in crate::engine) enum Beat {
     Token(PlayerId, ObjectId),
     Counters(CounterChange),
     Damage(Box<ActualDamage>, DamageKind),
+    /// CR 615.1a: one hit's summed prevented amount, to that recipient.
+    Prevented(Box<ActualDamage>, DamageKind),
+    /// CR 701.8, 614.8: a permanent kept from destruction, and what kept it.
+    Kept(ObjectId, Undestroyed),
+    /// CR 110.2: object, previous and new controller.
+    Control(ObjectId, PlayerId, PlayerId),
     Phased(Vec<ObjectId>, bool),
     /// CR 707.2: a resolved copy effect's recipient and the values it took.
     BecameCopy(ObjectId, CopiedValues),
@@ -201,6 +213,7 @@ impl TableEvents {
                     movement.map(|m| m.destination),
                     movement.map(|m| m.successor),
                 ));
+                self.settle_batch_controls(&batch, cause);
                 return;
             }
         }
@@ -275,7 +288,11 @@ impl TableEvents {
                     push(Beat::EffectStarted);
                 }
             }
-            for beat in library::beats(before, cause, facts, occurrence) {
+            for beat in facts::beats(facts)
+                .into_iter()
+                .chain(library::beats(before, cause, facts, occurrence))
+                .chain(facts::scry(facts))
+            {
                 push(beat);
             }
             // CR 120.4b-c: damage is dealt before it is processed into its
@@ -411,6 +428,7 @@ impl TableEvents {
                 }
             }
         }
+        self.settle_batch_controls(&batch, cause);
     }
 
     // CR 401.4, 402.3. A random bottom order is an ordered batch with one
@@ -440,6 +458,7 @@ impl TableEvents {
     }
 
     pub(in crate::engine) fn project(&mut self, before: &RulesTxn, after: &RulesTxn) {
+        self.settle_controls();
         let mut marked = [const { None }; 4];
         for queued in self.pending.drain(..) {
             for (seat, (events, marked)) in self.published.iter_mut().zip(&mut marked).enumerate() {
@@ -714,33 +733,35 @@ impl Beat {
             // the handle the seat has now or had before. Its card is read from
             // the state that gave the handle, never for a face-down one (708.2).
             Self::Damage(ref hit, kind) => {
-                let id = hit.source.object;
-                let public = !matches!(hit.source.zone, Zone::Hand { .. } | Zone::Library { .. });
-                let named = public
-                    .then(|| {
-                        new(id)
-                            .map(|h| (h, after))
-                            .or_else(|| old(id).map(|h| (h, before)))
-                    })
-                    .flatten();
-                let oracle_id = named.as_ref().and_then(|(_, txn)| {
-                    let oracle = txn.visible_ability_oracle_id(id).ok()?;
-                    (!oracle.is_empty()).then(|| oracle.to_owned())
-                });
+                let (source, oracle_id, recipient) = facts::hit_names(before, after, seat, hit)?;
                 Event::DamageDealt {
-                    source: named.map(|(handle, _)| handle),
+                    source,
                     oracle_id,
                     controller: hit.controller,
-                    recipient: match hit.recipient {
-                        DamageRecipient::Player { player } => PlayerTargetEntity::Player { player },
-                        DamageRecipient::Permanent { object } => PlayerTargetEntity::Object {
-                            object: new(object).or_else(|| old(object))?,
-                        },
-                    },
+                    recipient,
                     amount: hit.amount.clone(),
                     combat: kind == DamageKind::Combat,
                 }
             }
+            Self::Prevented(ref hit, kind) => {
+                let (source, oracle_id, recipient) = facts::hit_names(before, after, seat, hit)?;
+                Event::DamagePrevented {
+                    source,
+                    oracle_id,
+                    controller: hit.controller,
+                    recipient,
+                    amount: hit.amount.clone(),
+                    combat: kind == DamageKind::Combat,
+                }
+            }
+            Self::Kept(object, by) => return facts::kept(before, after, seat, object, by),
+            // CR 110.2, 400.2: by the handle this seat has now or had; one
+            // without a handle drops.
+            Self::Control(object, previous, controller) => Event::ControlChanged {
+                object: new(object).or_else(|| old(object))?,
+                previous,
+                controller,
+            },
             // CR 400.2: phasing happens on the battlefield, so every seat
             // reads it; a member with no handle is dropped.
             Self::Phased(ref ids, out) => {

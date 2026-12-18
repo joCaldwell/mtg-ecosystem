@@ -651,8 +651,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   piled(lines, events);
   answered(lines, view, events, offer);
   combat(lines, before, view, was, now, events);
-  keyworded(lines, before, view, was, now, events);
   placed(lines, events);
+  keyworded(lines, before, view, was, now, events);
   tapped(lines, before, view, was, now, events);
   players(lines, before, view, events);
   lines.at = undefined;
@@ -850,9 +850,13 @@ function keyworded(lines: Lines, before: View, view: View, was: ReadonlyMap<stri
     // can still name a departed participant by this seat's receipt handle.
     const departed = !object && e.objects.length && (action.keyword === 'connive' || action.keyword === 'explore')
       ? [...view.stack, ...before.stack].flatMap((entry) => entry.paid_costs?.convoked_by ?? []).find((row) => row.handle === e.objects[0])?.name : null;
-    const head: LogPart[] = action.keyword === 'surveil' ? ['Surveiled'] : action.keyword === 'manifest_dread' ? ['Manifested dread']
+    const head: LogPart[] | null = action.keyword === 'surveil' ? ['Surveiled'] : action.keyword === 'manifest_dread' ? ['Manifested dread']
+      // CR 701.22a: the count is public; the cards stay with their placement line.
+      : action.keyword === 'scry' ? [`Scried ${action.looked}`]
       : action.keyword === 'tempt' ? (object ? ['Chose ', { object }, ` as ${player === view.viewer ? 'your' : 'their'} Ring-bearer`] : ['Got tempted by the Ring'])
-      : [object ? { object } : departed ?? 'A permanent', action.keyword === 'explore' ? ' explored' : ' connived'];
+      : action.keyword === 'explore' || action.keyword === 'connive' ? [object ? { object } : departed ?? 'A permanent', action.keyword === 'explore' ? ' explored' : ' connived']
+      : null;
+    if (!head) continue;
     const held = lines.take(madeBy(events, lines.causes, i)).flatMap(([first, ...rest]): LogPart[] => {
       const own = typeof first === 'object' && 'object' in first && first.object.handle === object?.handle, [lead, ...more] = own ? rest : [first!, ...rest];
       const brief = more.map((p) => (typeof p === 'string' ? p.replace(' from the library', '') : p));

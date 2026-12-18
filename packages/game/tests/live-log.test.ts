@@ -389,8 +389,10 @@ test('a resolution names its keyword actions once, with the cards they put somew
   const put = (i: number): Event => ({ kind: 'moved', from: library, to: yard(1), successor: `m${i}` });
   const did = (action: object, objects: string[]) => ({ kind: 'keyword_action', player: 1, action, objects }) as Event;
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), put(0), put(1), did({ keyword: 'mill', count: '2' }, ['m0', 'm1']),
-    put(2), did({ keyword: 'surveil', count: '1' }, []), ended('k', { successor: 'g' })] }])),
-    ['You: [Zap] resolved · Seat 2 milled 2 cards, Seat 2 surveiled', '  Seat 2 milled 2 cards: [Alpha], [Bear]', '  Seat 2 surveiled, put [Elf] into the graveyard']);
+    put(2), did({ keyword: 'surveil', count: '1' }, []), { kind: 'library_placed', owner: 1, end: 'bottom', count: 1, cards: [] }, did({ keyword: 'scry', looked: 2 }, []),
+    did({ keyword: 'unknown' }, []), ended('k', { successor: 'g' })] }])),
+    ['You: [Zap] resolved · Seat 2 milled 2 cards, Seat 2 surveiled', '  Seat 2 milled 2 cards: [Alpha], [Bear]', '  Seat 2 surveiled, put [Elf] into the graveyard',
+      '  Seat 2 scried 2, put 1 card on the bottom of the library']);
 });
 test('one resolution reads its replaced exiles as one line, its permanent and player counters and the entry choice of a permanent', () => {
   const exile: Zone = { zone: 'exile' };

@@ -2056,6 +2056,11 @@ pub enum TableKeywordAction {
         count: u32,
     },
     Surveil,
+    /// CR 701.22a, 701.22d: the public count of cards the scry looked at,
+    /// fewer than instructed when the library ran out. Never the cards.
+    Scry {
+        looked: u32,
+    },
     Explore,
     Connive,
     Tempt,
@@ -2073,6 +2078,23 @@ impl From<mtg_contracts::kir::KeywordAction> for TableKeywordAction {
             Kir::ManifestDread => Self::ManifestDread,
         }
     }
+}
+
+/// What kept a permanent on the battlefield when it would have been
+/// destroyed: regeneration (CR 701.19a-b), a shield counter (122.1c),
+/// indestructible (702.12b), or its Aura destroyed instead (702.89a), named
+/// when this seat has a handle for it.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VisibleDestructionBy {
+    Regenerated,
+    ShieldCounter,
+    Indestructible,
+    AuraDestroyed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        aura: Option<ObjectHandle>,
+    },
 }
 
 /// CR 700.3: each seat sees the size, only seats shown the pool see oracle ids.
@@ -2235,6 +2257,32 @@ pub enum VisibleTableEvent {
         recipient: PlayerTargetEntity,
         amount: Quantity,
         combat: bool,
+    },
+    /// CR 615.1a, 120.8: one hit a prevention applied to, partly or fully,
+    /// with the summed amount prevented and the recipient it applied to.
+    /// The source and recipient are named as in `damage_dealt`.
+    DamagePrevented {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<ObjectHandle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        oracle_id: Option<String>,
+        controller: PlayerId,
+        recipient: PlayerTargetEntity,
+        amount: Quantity,
+        combat: bool,
+    },
+    /// CR 701.8, 614.8: a permanent that would have been destroyed stayed
+    /// on the battlefield. Handle only: a face-down one stays unnamed.
+    DestructionReplaced {
+        object: ObjectHandle,
+        by: VisibleDestructionBy,
+    },
+    /// CR 110.2, 613.1b: one change of a permanent's controller, in the
+    /// batch that caused it. Handle only: a face-down one stays unnamed.
+    ControlChanged {
+        object: ObjectHandle,
+        previous: PlayerId,
+        controller: PlayerId,
     },
     /// CR 702.26b, 702.26g: permanents that phased out together in place,
     /// attachments included. Handles only: a face-down one stays unnamed.
