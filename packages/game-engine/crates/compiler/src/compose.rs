@@ -1471,7 +1471,18 @@ fn compose_face(
     // CR 614.12c: each anchor-word choice block's static ability index.
     let mut anchor_choices = BTreeMap::new();
     let mut class_level = None;
+    let mut band: Option<class::Band> = None;
     for (block, ability) in canonical.into_iter().enumerate() {
+        if let Some(symbol) = class::band(&ability) {
+            if let Some(previous) = band.take() {
+                previous.finish(&mut definition, &mut labels)?;
+            }
+            band = Some(class::Band::new(
+                symbol,
+                definition.clone(),
+                source_block(block)?,
+            ));
+        }
         let gated = match &ability {
             ast::Ability::ClassLevelBar(bar) => {
                 class_level = Some(class::level(bar.level)?);
@@ -2125,6 +2136,11 @@ fn compose_face(
                         effect,
                     } = &**ability;
                     ability_word(word, &result.lines[block].text)?;
+                    if matches!(&**effect, ast::StaticEffect::LevelBand(b) if b.abilities.is_empty())
+                    {
+                        // The gate consumes this symbol and its P/T box with the body.
+                        return Ok(());
+                    }
                     if let Some(cda) = rules::characteristic_pt(effect) {
                         definition.static_abilities.push(cda?);
                         labels.statics.push(label);
@@ -2843,8 +2859,9 @@ fn compose_face(
                 &mut definition,
                 &mut labels,
                 before,
-                level,
+                class::condition(Cmp::AtLeast, level),
                 source_block(block)?,
+                vec![],
             ),
             None => Ok(()),
         });
@@ -2872,6 +2889,9 @@ fn compose_face(
             .is_some_and(|(index, _)| *index >= block_offset)
     }) {
         return Err(unsupported("compose", BLOCKS_FAILED));
+    }
+    if let Some(last) = band {
+        last.finish(&mut definition, &mut labels)?;
     }
     if has_mode_cost && definition.modal_spell.is_none() {
         return Err(unsupported(

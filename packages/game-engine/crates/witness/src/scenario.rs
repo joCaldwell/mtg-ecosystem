@@ -8,7 +8,7 @@
 //! Script commands (`;` separated):
 //!   One-shot: `play <c> [x=N] [t=...] [pay=...] [prio|check]`, `use <c>[.<idx>] [...]`
 //!   Actions:  `cast <c>`, `cast_back <c>`, `cast_down <c>`, `cast_grant <c>[.back][@<src>]`,
-//!             `face_up <c>`, `exile_hand <c>`, `land <c>`, `land_back <c>`, `act <c>[.<idx>]`, `mana <c>`
+//!             `face_up <c>`, `exile_hand <c>`, `land <c>`, `land_back <c>`, `act <c>[.<idx>]`, `act_grant <c>`, `mana <c>`
 //!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `reserve <c,..|->`, `finish`,
 //!             `finish_undo`, `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
 //!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>` (split: one unit each),
@@ -30,7 +30,7 @@
 //!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`,
 //!   `can_cast[_grant] <c>=<y|n|text=mana[=term|term][@name|-]>`, `stack_cast <seat>=<flashback|->@name|-`,
 //!   `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `offer_to=<zone>[+tapped][/<rest>]|-`,
-//!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_mana <c>=<y|n>`,
+//!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_act_grant <c>=<y|n>`, `can_mana <c>=<y|n>`,
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `reason <life|->=Pay`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
@@ -541,29 +541,32 @@ fn settle_stack(g: &mut Game, quantum: u64, order: bool) {
     });
 }
 
-#[track_caller]
-fn activate_printed(g: &mut Game, card: u32, index: u32) {
-    let ability = ActivatedAbilityIdentity::Printed { index };
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object: g.obj(card),
-            ability,
-        },
-    );
+/// First granted activation offered on this permanent.
+fn granted_action(g: &Game, card: &str) -> Option<Action<Rules>> {
+    let id = resolve_obj(g, card);
+    g.next_test_decision()
+        .candidates
+        .into_iter()
+        .find_map(|candidate| match candidate {
+            Candidate::Action {
+                action:
+                    a @ Action::ActivateAbility {
+                        object,
+                        ability: ActivatedAbilityIdentity::Granted { .. },
+                    },
+            } if object == id => Some(a),
+            _ => None,
+        })
 }
 
 #[track_caller]
 fn run_driver_cmd(g: &mut Game, is_ability: bool, args: &str) {
     let mut tokens = args.split_whitespace();
     let head = tokens.next().expect("missing card id in play/use");
-    let (card, abil) = if is_ability {
-        match head.split_once('.') {
-            Some((c, i)) => (resolve_card(g, c).0, Some(parse_u32(i))),
-            None => (resolve_card(g, head).0, Some(0)),
-        }
+    let action = if is_ability {
+        priority_action(g, "act", head)
     } else {
-        (resolve_card(g, head).0, None)
+        priority_action(g, "cast", head)
     };
     let mut x = None;
     let mut targets = None;
@@ -582,23 +585,12 @@ fn run_driver_cmd(g: &mut Game, is_ability: bool, args: &str) {
             panic!("unknown play/use arg {tok:?}");
         }
     }
-    let mut driver = if let Some(v) = x {
-        match abil {
-            Some(idx) => activate_printed(g, card, idx),
-            None => Driver::cast(g, CardId(card)),
-        }
+    Driver::action(g, action);
+    if let Some(v) = x {
         let d = g.expect_decision(g.next_test_decision().player.0, Reason::AnnounceX);
         g.reply(&d, Answer::Number { value: v.into() });
-        g.finish_pay()
-    } else {
-        match abil {
-            Some(idx) => {
-                activate_printed(g, card, idx);
-                g.finish_pay()
-            }
-            None => g.play_spell(card),
-        }
-    };
+    }
+    let mut driver = g.finish_pay();
     if let Some(t) = targets {
         driver = driver.targets(t);
     }
@@ -680,6 +672,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
     match cmd {
         "play" => run_driver_cmd(g, false, rest),
         "use" => run_driver_cmd(g, true, rest),
+        "act_grant" => Driver::action(g, granted_action(g, rest).expect("no granted activation")),
         "cast" | "cast_back" | "cast_down" | "exile_hand" | "land" | "land_back" | "cast_grant"
         | "face_up" | "face_up_cost" | "act" => {
             Driver::action(g, priority_action(g, cmd, rest));
@@ -1357,6 +1350,7 @@ fn check_one(g: &Game, raw: &str) {
             let want = (rhs != "-").then(|| PlayerId(parse_u8(rhs)));
             assert_eq!(g.state.rules.monarch, want, "{raw}");
         }
+        "can_act_grant" => assert_eq!(granted_action(g, arg).is_some(), parse_bool(rhs), "{raw}"),
         "can_cast" | "can_cast_back" | "can_cast_down" | "can_exile_hand" | "can_cast_grant"
         | "can_land" | "can_mana" | "can_act" | "can_face_up" | "can_face_up_cost" => {
             let action = priority_action(g, &key[4..], arg);

@@ -705,9 +705,27 @@ pub(super) fn printed_with_grants(
     source: &crate::ingest::Source,
     definition: &Definition,
 ) -> Result<(), Failure> {
+    // CR 711.2: Scryfall also lists keywords printed under a level symbol.
+    let mut printed = std::borrow::Cow::Borrowed(&definition.keywords);
+    if source.is_leveler() {
+        for ability in &definition.static_abilities {
+            if let StaticEffect::Continuous {
+                affects: kir::Scope::Source,
+                condition: Some(_),
+                changes,
+            } = &ability.effect
+            {
+                for change in changes {
+                    if let kir::Change::AddKeywords { keywords } = change {
+                        printed.to_mut().extend(keywords);
+                    }
+                }
+            }
+        }
+    }
     check_printed(
         source,
-        &definition.keywords,
+        &printed,
         !definition.protection_qualities.is_empty(),
         |ability| {
             matches!(
@@ -2673,7 +2691,7 @@ pub(super) fn granted(
             )
         }
         // Only printed instances lower, never a grant.
-        "persist" | "undying" | "graft" | "fabricate" | "modular" => {
+        "level up" | "persist" | "undying" | "graft" | "fabricate" | "modular" => {
             return Err(unsupported(
                 "keyword",
                 format!("keyword:{}:granted", keyword.keyword),

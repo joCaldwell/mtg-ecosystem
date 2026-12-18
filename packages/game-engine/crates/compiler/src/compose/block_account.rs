@@ -928,6 +928,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::EntryCopy(_)
             | S::Group(_)
             | S::Modify(_)
+            | S::LevelBand(_)
             | S::LookPermission(_)
             | S::PlayRevealed(_)
             | S::PlayPermission(_)

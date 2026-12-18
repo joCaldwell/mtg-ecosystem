@@ -116,6 +116,10 @@ fn present_keywords<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Source {
+    pub(crate) fn is_leveler(&self) -> bool {
+        self.layout == "leveler"
+    }
+
     /// Scryfall's `keywords` list, or `None` when the source omits it.
     pub(crate) fn keywords(&self) -> Option<&[String]> {
         self.keywords.as_deref()
