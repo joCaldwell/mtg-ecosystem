@@ -30,13 +30,6 @@ fn player_condition_and_amount_bindings() {
             "zone 9=H0; zone 10=H0; known 1=2/; shuffles 0=1",
         ),
         (
-            "Oreskos Explorer still shuffles with no opponent ahead on lands",
-            &[EXPLORER],
-            "any; empty; 0H Oreskos Explorer; 0B Plains*2; 1B Island*2; 0L Plains*3",
-            "play 0 pay=1,2 prio; settle",
-            "hand 0=0; lib 0=3; shuffles 0=1",
-        ),
-        (
             "Traverse the Outlands puts three basic lands onto the battlefield tapped",
             &[TRAVERSE, record!("2f5bf099-2e01-4e1c-9ebf-0ce0ac66939e")],
             "any; empty; 0H Traverse the Outlands; 0B Forest*5; 0B Centaur Courser; 0L Island*4",

@@ -2107,6 +2107,14 @@ pub enum VisibleBatchCause {
     Other,
 }
 
+/// CR 401.4: an end of a library.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryEnd {
+    Top,
+    Bottom,
+}
+
 /// Cosmetic events local to one viewer's delta, in rules order.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -2162,7 +2170,9 @@ pub enum VisibleTableEvent {
     /// moved (CR 701.20a, 701.20e, 708.9). Into a library it names only a
     /// permanent that was face down, to every seat (CR 708.9), and several at
     /// once come in no library order (CR 401.4). The move may then have
-    /// neither handle.
+    /// neither handle. `position` is the end a card put into a library went
+    /// to, absent unless proven: never after a shuffle of that library in
+    /// the same batch, nor when a replacement sent it there.
     Moved {
         from: Zone,
         to: Zone,
@@ -2178,6 +2188,28 @@ pub enum VisibleTableEvent {
         sacrificed: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         replaced: Option<VisibleMoveReplacement>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<LibraryEnd>,
+    },
+    /// CR 401.4: `count` cards already in `owner`'s library were put on its
+    /// `end`. `cards` names, by oracle id and sorted, only those this seat
+    /// was already shown; never the order they went in.
+    LibraryPlaced {
+        owner: PlayerId,
+        end: LibraryEnd,
+        count: u32,
+        cards: Vec<String>,
+    },
+    /// CR 701.24a: `player` shuffled their library during play.
+    Shuffled {
+        player: PlayerId,
+    },
+    /// CR 701.26a-b: permanents one event tapped or untapped, in this seat's
+    /// handle order. The untap step, an attack's own taps (508.1f) and a
+    /// mana ability's own {T} send none.
+    TapChanged {
+        objects: Vec<ObjectHandle>,
+        tapped: bool,
     },
     TokenCreated {
         creator: PlayerId,

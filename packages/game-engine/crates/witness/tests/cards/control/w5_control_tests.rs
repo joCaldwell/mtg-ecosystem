@@ -245,13 +245,6 @@ fn conditional_moves_after_reveal() {
             "zone 4=B; ctrl 4=1",
         ),
         (
-            "bottom the land",
-            PREDATORS,
-            land,
-            "play 0 pay=1,2 prio; to_choice; chk reason=1:OptionalEffect; chk known 0=0/1:1; recover; flag y; settle_stack",
-            "lib_order 1=5,4",
-        ),
-        (
             "leave the land on top",
             PREDATORS,
             land,

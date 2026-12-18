@@ -449,16 +449,25 @@ test('a gap (a resume or a skipped stretch: no events) names no move, says once 
   assert.deepEqual(lines(observeLog(null, 'match', [a!, b!])), ['Seat 2: Discarded [Bear]', 'Seat 2: Lost 3 life (37)']);
 });
 
+test('a resolution says the library end core proves, the cards put there it names, and what it tapped', () => {
+  const k = spell('', 0, { handle: 'k', spell: null, ability: { handle: 'k', oracle_id: 'relic', ability: { ability: 'printed', index: 0 }, source: { announced: 'r', current: 'r' } } });
+  const [a, b] = steps(view({ stack: [k], objects: [card('r', 'relic', field), card('b', 'bear', field, 1)] }), view({ objects: [card('r', 'relic', field, 0, { tapped: true })] }));
+  const events = [by('resolution'), { kind: 'moved', from: field, to: { zone: 'library', owner: 1 }, previous: 'b', position: 'bottom' },
+    { kind: 'library_placed', owner: 0, end: 'top', count: 2, cards: ['bolt'] }, { kind: 'tap_changed', objects: ['r'], tapped: true }, ended('k', { destination: null })] as Event[];
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events }])), ['You: [Relic] ability resolved · put Bear into the library, put Zap and 1 more on top of the library',
+    "  Seat 2's [Bear] was put on the bottom of the library", '  Put [Zap] and 1 more on top of the library', '  Tapped [Relic]']);
+});
+
 test('one resolution\'s like moves from hidden zones read in APNAP order, its public results in core\'s, and its shuffles as one line', () => {
   const order = { active: 1, live_turn_order: [0, 1, 2], players: [seat(0), seat(1), seat(2)] };
   const a = view({ ...order, stack: [spell('', 1, { handle: 'k', spell: null, ability: { handle: 'k', oracle_id: 'relic', ability: { ability: 'printed', index: 0 }, source: { announced: 'r', current: 'r' } } })], objects: [card('r', 'relic', field, 1)] });
   const lands = [card('l0', 'land', field, 0), card('l1', 'land', field, 1), card('l2', 'land', field, 2)];
-  const b = view({ ...order, objects: [card('r', 'relic', field, 1), ...lands], players: [0, 1, 2].map((p) => seat(p, { library_shuffles: 1 })) });
+  const b = view({ ...order, objects: [card('r', 'relic', field, 1), ...lands], players: [seat(0), seat(1), seat(2)] });
   const put = (successor: string, owner: number) => ({ kind: 'moved' as const, from: { zone: 'library' as const, owner }, to: field, successor });
   const [first, second] = steps(a, b);
-  assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...second!, events: [by('resolution'), put('l0', 0), put('l2', 2), put('l1', 1), ended('k', { destination: null })] }])), ['Seat 2: Each player shuffled their library',
-    'Seat 2: [Relic] ability resolved · put 3 lands onto the battlefield', '  Put [Plain Land] onto the battlefield from the library',
-    '  Seat 3 put [Plain Land] onto the battlefield from the library', '  You put [Plain Land] onto the battlefield from the library']);
+  assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...second!, events: [by('resolution'), put('l0', 0), put('l2', 2), put('l1', 1), ...[0, 1, 2].map((player) => ({ kind: 'shuffled' as const, player })), ended('k', { destination: null })] }])), ['Seat 2: [Relic] ability resolved · put 3 lands onto the battlefield, each player shuffled their library',
+    '  Put [Plain Land] onto the battlefield from the library', '  Seat 3 put [Plain Land] onto the battlefield from the library',
+    '  You put [Plain Land] onto the battlefield from the library', '  Each player shuffled their library']);
   // Public results keep core's order of players, each player's alike cards together.
   const gems = [2, 1, 2].map((p, i) => card(`t${i}`, 'relic', field, p, { token: { name: 'Gem', keywords: [] } }));
   const [full, wiped] = steps({ ...a, objects: [...a.objects, ...gems] }, { ...a, stack: [] });
