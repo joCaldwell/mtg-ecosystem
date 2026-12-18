@@ -251,6 +251,11 @@ pub enum Action<S: Space> {
     CastBackFace {
         card: S::Object,
     },
+    // CR 702.102a: a split card with fuse cast from its owner's hand as
+    // both halves.
+    CastFused {
+        card: S::Object,
+    },
     CastGranted {
         card: S::Object,
         face: CardFace,
@@ -301,6 +306,26 @@ pub enum CostChoiceAction {
         counter: Option<mtg_contracts::kir::CounterKind>,
         amount: Quantity,
     },
+}
+
+impl<S: Space> Action<S> {
+    /// CR 709.3, 712.8, 702.102a: the ordinary action casting `card` as `face`.
+    pub fn cast(card: S::Object, face: CardFace) -> Self {
+        match face {
+            CardFace::Front => Self::Cast { card },
+            CardFace::Back => Self::CastBackFace { card },
+            CardFace::Fused => Self::CastFused { card },
+        }
+    }
+    /// CR 305.1, 712.8: the action playing `object` as `face`; a fused
+    /// split spell is never a land (CR 702.102b).
+    pub fn play_land(object: S::Object, face: CardFace) -> Option<Self> {
+        match face {
+            CardFace::Front => Some(Self::PlayLand { object }),
+            CardFace::Back => Some(Self::PlayLandBackFace { object }),
+            CardFace::Fused => None,
+        }
+    }
 }
 
 impl From<mtg_contracts::ChosenCostAction> for CostChoiceAction {

@@ -81,9 +81,11 @@ pub(super) fn funding(
                 // CR 113.10a: a granted ability's grantor is priced by the
                 // exact rules decision.
                 Action::ActivateAbility { .. } => return 2,
-                // The exact rules decision prices a face-down cast and the
-                // special actions (CR 116.2b, 702.37a, e, 702.143a).
+                // The exact rules decision prices a face-down or fused cast
+                // and the special actions (CR 116.2b, 702.37a, e, 702.102c,
+                // 702.143a).
                 Action::CastFaceDown { .. }
+                | Action::CastFused { .. }
                 | Action::TurnFaceUp { .. }
                 | Action::ExileFromHand { .. } => return 2,
                 _ => return 1,

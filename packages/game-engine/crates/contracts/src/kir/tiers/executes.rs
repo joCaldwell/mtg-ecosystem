@@ -1955,6 +1955,9 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
     if d.layout != layout || d.back_face.is_some() == layout.is_single() {
         return Err("definition layout disagrees with its printed source".into());
     }
+    if d.fused.is_some() && layout != FaceLayout::Split {
+        return Err("only a split card has a fused definition".into());
+    }
     let Some(back) = &d.back_face else {
         if d.aftermath || d.characteristics.front_face_mana_value.is_some() || adventure_subtype(d)
         {
@@ -1985,6 +1988,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
     }
     if !back.layout.is_single()
         || back.back_face.is_some()
+        || back.fused.is_some()
         || back.oracle_id != d.oracle_id
         || back.characteristics.color_identity != d.characteristics.color_identity
         || printed_identity == Some(true)
@@ -2058,13 +2062,14 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                 && back.keywords.is_empty()
                 && back.protection_qualities.is_empty()
         }
-        // CR 709.3–4: both parts must be complete spell programs.
-        // Permanent splits and fused casts each need distinct rules.
+        // CR 709.3–4: both parts must be complete spell programs; permanent
+        // splits need distinct rules. CR 702.102a: a card printing Fuse has
+        // the fused definition, and only such a card.
         FaceLayout::Split => {
-            let unsupported_keyword = source
+            let fuse = source
                 .and_then(|source| source["keywords"].as_array())
-                .is_some_and(|ks| ks.iter().any(|k| k == "Fuse"));
-            !unsupported_keyword
+                .map(|ks| ks.iter().any(|k| k == "Fuse"));
+            fuse.is_none_or(|fuse| fuse == d.fused.is_some())
                 && [d, back].iter().all(|half| {
                     !permanent(half)
                         && !adventure_subtype(half)
@@ -2091,7 +2096,51 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
         return Err("two-part source provenance differs by face".into());
     }
     validate_face(d, printed.map(|printed| &printed[0]))?;
-    validate_face(back, printed.map(|printed| &printed[1]))
+    validate_face(back, printed.map(|printed| &printed[1]))?;
+    d.fused
+        .as_deref()
+        .map_or(Ok(()), |fused| validate_fused(d, back, fused))
+}
+
+/// CR 702.102b-d, 709.4d: the fused split spell has the halves' combined
+/// characteristics and both names, and its one program announces the left
+/// half's targets and then the right half's. It has no source text of its own.
+fn validate_fused(d: &Definition, back: &Definition, fused: &Definition) -> Result<(), String> {
+    let program = |d: &Definition| {
+        d.spell
+            .as_ref()
+            .map(|p| (p.targets.len(), p.instructions.len()))
+    };
+    let mut provenance = d.provenance.clone();
+    provenance.source_json.clear();
+    provenance.abilities_json.clear();
+    let halves = program(d).zip(program(back));
+    if !fused.layout.is_single()
+        || fused.back_face.is_some()
+        || fused.fused.is_some()
+        || fused.oracle_id != d.oracle_id
+        || fused.name != format!("{} // {}", d.name, back.name)
+        || fused.characteristics != *d.card_characteristics()
+        || fused.provenance != provenance
+        || fused.modal_spell.is_some()
+        || fused.cost_announces_x()
+        || program(fused) != halves.map(|((t, i), (bt, bi))| (t + bt, i + bi))
+        || fused
+            .spell
+            .as_ref()
+            .is_some_and(|p| !p.optional_additional_costs.is_empty())
+        || !fused.activated.is_empty()
+        || !fused.triggered.is_empty()
+        || !fused.static_abilities.is_empty()
+        || !fused.mana_abilities.is_empty()
+        || !fused.keywords.is_empty()
+        || !fused.protection_qualities.is_empty()
+        || fused.alternative_cost.is_some()
+        || fused.aftermath
+    {
+        return Err("inconsistent fused split definition".into());
+    }
+    validate_face(fused, None)
 }
 
 /// CR 716.2: the Adventure subtype marks an adventurer's inset spell.

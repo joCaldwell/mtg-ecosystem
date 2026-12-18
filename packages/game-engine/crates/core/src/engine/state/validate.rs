@@ -22,6 +22,7 @@ impl RulesTxn {
     /// - CR 709.3, 712.8b, 716.3: a split card's chosen half, a modal
     ///   double-faced card's back face and an Adventure are chosen as the
     ///   card is cast or played.
+    /// - CR 702.102a: a split card with fuse cast fused (stack only).
     /// - CR 702.146b, 712.8a: a transforming card cast transformed (its
     ///   disturb cost) is a spell, then a permanent, with its back face up.
     /// - CR 707.8a: a token copy of a double-faced permanent with its back
@@ -41,6 +42,9 @@ fn entered_face_admitted(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
         return Ok(true);
     }
     let root = txn.physical_definition(id.card)?;
+    if id.face == CardFace::Fused {
+        return Ok(root.fused.is_some());
+    }
     Ok(matches!(
         root.layout,
         FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
@@ -141,17 +145,17 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     }) {
         return Err("invalid battlefield entry turn".into());
     }
-    for object in s
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.id.face == CardFace::Back)
-    {
+    for object in s.rules.objects.values().filter(|o| !o.id.face.is_front()) {
+        // CR 702.102a: a saved fused face needs the card's fused definition.
+        if !txn.entered_face_admitted(object.id)? {
+            return Err("snapshot has an impossible back face for its zone".into());
+        }
         let card = txn.copiable_definition(object.id)?;
         if object.exiled_face_down.is_some()
-            || !txn.entered_face_admitted(object.id)?
             || match object.zone {
                 Zone::Stack => card.spell.is_none(),
+                // CR 702.102a: a fused split spell exists only on the stack.
+                Zone::Battlefield if object.id.face == CardFace::Fused => true,
                 Zone::Battlefield => matches!(
                     card.characteristics.kind,
                     CardKind::Instant | CardKind::Sorcery

@@ -238,6 +238,9 @@ fn viewer_candidate(
                 Action::CastBackFace { card } => Action::CastBackFace {
                     card: handle(card)?,
                 },
+                Action::CastFused { card } => Action::CastFused {
+                    card: handle(card)?,
+                },
                 Action::CastGranted { card, face, source } => Action::CastGranted {
                     card: handle(card)?,
                     face,

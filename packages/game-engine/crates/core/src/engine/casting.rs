@@ -634,8 +634,13 @@ pub(super) fn begin_cast_values<'a>(
 
 /// CR 702.127a, 709.3a: the chosen half's prohibition applies under
 /// every permission, including a cast during resolution (CR 608.2g).
-pub(super) fn allows_cast_origin(face: &Definition, from: Zone) -> bool {
-    !face.aftermath || matches!(from, Zone::Graveyard { .. })
+/// CR 702.102a: a split card is cast fused only from its owner's hand.
+pub(super) fn allows_cast_origin(face: CardFace, definition: &Definition, from: Zone) -> bool {
+    let fused_origin = match face {
+        CardFace::Front | CardFace::Back => true,
+        CardFace::Fused => matches!(from, Zone::Hand { .. }),
+    };
+    fused_origin && (!definition.aftermath || matches!(from, Zone::Graveyard { .. }))
 }
 
 fn priority_spell_with_grant(
@@ -658,7 +663,12 @@ fn priority_spell_with_grant(
         return txn.face_down_announcement(player, object);
     }
     let root = txn.card_definition(card)?;
-    if face == CardFace::Back && !root.faces().any(|candidate| candidate == face) {
+    let offered = match face {
+        CardFace::Front => true,
+        CardFace::Back => root.faces().any(|candidate| candidate == face),
+        CardFace::Fused => root.fused.is_some(),
+    };
+    if !offered {
         return Err(RuleError::illegal("card cannot be cast as that face"));
     }
     let play_permission = match grant {
@@ -706,7 +716,7 @@ fn priority_spell_with_grant(
     // Adventure's (not as an Adventure) or a resolved effect's permission.
     let printed_graveyard_route =
         object.zone == (Zone::Graveyard { owner: player }) && !ordinary_graveyard;
-    if !allows_cast_origin(definition, object.zone)
+    if !allows_cast_origin(face, definition, object.zone)
         || (transformed_cast && !printed_graveyard_route)
         || !(object.zone == (Zone::Hand { owner: player })
             || (object.zone == (Zone::Command { owner: player })
@@ -1242,11 +1252,17 @@ fn resolution_spell_announcement(
     // CR 709.3, 712.8b, 716.3: the caster chooses a split half, a modal
     // face or the Adventure. A transforming card is cast front face up
     // unless a rule casts it transformed (CR 712.8, 712.8a).
-    let castable = face.is_front()
-        || (matches!(
-            root.layout,
-            FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-        ) && root.back_face.is_some());
+    // CR 702.102a: a fused split card too, from its owner's hand.
+    let castable = match face {
+        CardFace::Front => true,
+        CardFace::Back => {
+            matches!(
+                root.layout,
+                FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
+            ) && root.back_face.is_some()
+        }
+        CardFace::Fused => root.fused.is_some(),
+    };
     if !castable
         || txn.validate_cast_permission(player).is_err()
         || current.face_down.is_some()
@@ -1259,7 +1275,7 @@ fn resolution_spell_announcement(
         return Ok(None);
     }
     let definition = root.face(face).ok_or("missing cast face")?;
-    if !allows_cast_origin(definition, current.zone) {
+    if !allows_cast_origin(face, definition, current.zone) {
         return Ok(None);
     }
     let Some(program) = definition.spell.as_ref() else {
@@ -2123,6 +2139,10 @@ fn announce_granted_spell(
     face: CardFace,
     source: Option<ObjectId>,
 ) -> Result<(), String> {
+    // CR 702.102a: a fused split spell only by the ordinary cast from hand.
+    if face == CardFace::Fused {
+        return Err("a granted cast cannot be fused".into());
+    }
     let choice = source.map_or(GrantChoice::Unlimited, GrantChoice::Limited);
     let proposal = txn.priority_spell_with_grant(player, card, face, false, choice)?;
     txn.begin_spell_announcement(proposal, None)

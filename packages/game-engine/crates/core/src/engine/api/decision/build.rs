@@ -587,16 +587,10 @@ fn beginning_candidates(
                     }));
             for face in root.faces() {
                 if land_play && txn.playable_land_face(player, id.card, face)? {
-                    actions.push(match face {
-                        CardFace::Front => Action::PlayLand { object: id },
-                        CardFace::Back => Action::PlayLandBackFace { object: id },
-                    });
+                    actions.extend(Action::play_land(id, face));
                 }
                 if txn.can_propose_priority_spell(player, id.card, face, false)? {
-                    actions.push(match face {
-                        CardFace::Front => Action::Cast { card: id },
-                        CardFace::Back => Action::CastBackFace { card: id },
-                    });
+                    actions.push(Action::cast(id, face));
                 }
                 if check_graveyard_grants {
                     for source in txn.graveyard_cast_choices(player, obj, face)? {
@@ -607,6 +601,13 @@ fn beginning_candidates(
                         });
                     }
                 }
+            }
+            // CR 702.102a: a split card with fuse, also fused from hand.
+            if hand
+                && root.fused.is_some()
+                && txn.can_propose_priority_spell(player, id.card, CardFace::Fused, false)?
+            {
+                actions.push(Action::cast(id, CardFace::Fused));
             }
             // CR 702.37a: a card with morph may also be cast face down.
             if (hand || command || library_top)

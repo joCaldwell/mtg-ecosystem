@@ -502,9 +502,8 @@ pub enum PlayerAction {
 // colour, CR 719.3b). Admitting either, or a characteristic change that
 // reaches a spell off the battlefield (CR 601.3e), first moves the read
 // after that choice (CR 601.3a, 601.2e). A split spell is its cast half
-// (CR 709.3b); fuse, whose spell has both halves' characteristics (CR
-// 702.102b), is rejected when the card compiles, and admitting it reads
-// the combined halves here.
+// (CR 709.3b); a fused split spell's chosen face is the fused definition,
+// which has both halves' combined characteristics (CR 702.102b).
 impl PlayerAction {
     /// Whether every operand of the action is one its reader reads.
     pub fn admitted(&self) -> bool {
