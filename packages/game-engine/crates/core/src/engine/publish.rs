@@ -21,6 +21,7 @@ pub(in crate::engine) use handles::HandleId;
 pub type StoredObjectHandle = HandleId<b'o'>;
 pub mod permitted_history;
 mod reuse;
+mod static_rows;
 pub mod stored_history;
 pub mod visibility;
 

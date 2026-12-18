@@ -1268,11 +1268,14 @@ fn check_one(g: &Game, raw: &str) {
             let can = g.can_block(obj().id, attacker);
             assert_eq!(can, !rhs.starts_with('!'), "{raw}");
         }
-        "kw_changes" | "qualities" | "level" | "prepared" => {
+        "kw_changes" | "qualities" | "level" | "prepared" | "statics" => {
             let view = g.observe_seat(0).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
-            if key == "prepared" {
+            if key == "statics" {
+                let indices = row.statics.iter().map(|s| s.index);
+                assert!(indices.eq(parse_u32_list(rhs)), "{raw}");
+            } else if key == "prepared" {
                 assert_eq!(row.designations.prepared, parse_bool(rhs), "{raw}");
             } else if key == "level" {
                 let expected = (rhs != "-").then(|| parse_u8(rhs));
