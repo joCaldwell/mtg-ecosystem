@@ -1,4 +1,4 @@
-import type { Observation, SeatResume, VisiblePaidObject, VisibleTableEvent } from '@multiverse/game-server-sdk';
+import type { Observation, PaidAction, SeatResume, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
@@ -715,21 +715,49 @@ function triggerLabel(entry: View['stack'][number]) {
 }
 
 /** Group repeated payments by their public name at payment, including departed tokens. */
-function paidLine(verb: string, objects?: readonly VisiblePaidObject[]): string | null {
-  if (!objects?.length) return null;
+function paidLine(verb: string, names: readonly (string | null)[], unnamed: string, after = ''): string {
   const counts = new Map<string, number>();
-  for (const { name } of objects) {
-    const label = name ?? 'unnamed permanent';
+  for (const name of names) {
+    const label = name ?? unnamed;
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   const labels = [...counts].map(([label, n]) => {
     if (n === 1) return label;
-    if (label === 'unnamed permanent') return `${n} unnamed permanents`;
+    if (label === unnamed) return `${n} ${unnamed}s`;
     // Shorten regular token plurals and keep printed card names intact.
     const token = label.match(/^(.+[bdgklmnprt]) Token$/u);
     return token ? `${n} ${token[1]}s` : `${label} ×${n}`;
   });
-  return `${verb} ${labels.join(', ')}`;
+  return `${verb} ${labels.join(', ')}${after}`;
+}
+
+const paidVerb: Record<Exclude<PaidAction, { exile: unknown }>, [string, string]> = {
+  convoke: ['Convoked by', ''], improvise: ['Improvised with', ''], discard: ['Discarded', ''], reveal: ['Revealed', ''],
+  return_to_hand: ['Returned', ' to hand'], sacrifice: ['Sacrificed', ''], tap: ['Tapped', ''],
+};
+
+/** CR 601.2h, 602.2b: what an entry's costs did, mana excluded: one line per
+ * action with each object once, then counters moved, loyalty and life. */
+function paidLines(paid: View['stack'][number]['paid_costs'], source: string | null): string[] {
+  if (!paid) return [];
+  const groups = new Map<string, { verb: string; after: string; hidden: boolean; names: (string | null)[] }>();
+  for (const row of paid.objects ?? []) {
+    const from = typeof row.action === 'string' ? null : row.action.exile.from;
+    const [verb, after] = from == null ? paidVerb[row.action as keyof typeof paidVerb] : ['Exiled', from === 'battlefield' ? '' : ` from ${from}`];
+    const group = groups.get(verb + after) ?? { verb, after, hidden: from === 'hand' || row.action === 'discard' || row.action === 'reveal', names: [] };
+    group.names.push(row.source ? source ?? 'this' : row.name ?? null);
+    groups.set(verb + after, group);
+  }
+  const lines = [...groups.values()].map((g) => paidLine(g.verb, g.names, g.hidden ? 'hidden card' : 'unnamed permanent', g.after));
+  for (const row of paid.counters ?? []) {
+    const n = `${row.count} ${row.on === 'payer' ? row.counter : counterName(row.counter)} counter${row.count === '1' ? '' : 's'}`;
+    const removed = row.on === 'payer' || row.removed;
+    const on = row.on === 'object' ? ` ${removed ? 'from' : 'on'} ${row.name ?? 'a permanent'}` : '';
+    lines.push(`${removed ? 'Removed' : 'Put'} ${n}${on}`);
+  }
+  if (paid.loyalty != null) lines.push(`Loyalty: ${/^[-0]/u.test(paid.loyalty) ? paid.loyalty : `+${paid.loyalty}`}`);
+  if (paid.life != null) lines.push(`Paid ${paid.life} life`);
+  return lines;
 }
 
 /** How a cost's chosen objects were paid (CR 601.2h), in core's action. */
@@ -809,6 +837,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const bound = entry.bound?.objects.map(({ current }) =>
     current ? faceOf(byHandle.get(current), printed, images).name : entry.bound?.action ? 'a card' : 'a card that left its zone').join(', ');
   const amount = entry.bound?.amount;
+  const paidBound = entry.paid_costs?.objects?.some((row) => !row.source && row.action !== 'convoke' && row.action !== 'improvise');
   const named = (object: VisibleObject | undefined) => object ? faceOf(object, printed, images).name : null;
   const events = eventLines(entry, (handle) => named(byHandle.get(handle)), (stack) => named(spellOf(stack)), name);
   // Who an ability's Curse enchants, unless its event already names that player.
@@ -820,11 +849,10 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.chosen_mode_labels?.length ? `Modes: ${entry.chosen_mode_labels.join('; ')}`
       : modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
-    paidLine('Convoked by', entry.paid_costs?.convoked_by),
-    paidLine('Sacrificed', entry.paid_costs?.sacrificed),
-    paidLine('Returned', entry.paid_costs?.returned),
-    // Only a paid object binds here, a copy's being the original's (CR 707.10).
-    bound ? `${entry.copy ? 'Original ' : ''}${((line: string) => entry.copy ? line[0]!.toLowerCase() + line.slice(1) : line)(boundLine(entry.bound?.action, bound))}${amount != null ? ` · Amount: ${amount}` : ''}`
+    ...paidLines(entry.paid_costs, entry.ability ? sourceFace(entry, byHandle, printed, images)?.name ?? null : null),
+    // Only a paid object binds here, a copy's being the original's (CR 707.10);
+    // the paid line already names it.
+    bound && !paidBound ? `${entry.copy ? 'Original ' : ''}${((line: string) => entry.copy ? line[0]!.toLowerCase() + line.slice(1) : line)(boundLine(entry.bound?.action, bound))}${amount != null ? ` · Amount: ${amount}` : ''}`
       : amount != null ? `Amount: ${amount}` : null,
     ...events,
     enchanted != null && !entry.event_reads?.some((read) => read.kind === 'player' && read.player === enchanted) ? `Enchanted player: ${name(enchanted)}` : null,

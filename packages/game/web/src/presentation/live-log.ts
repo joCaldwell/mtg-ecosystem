@@ -849,7 +849,7 @@ function keyworded(lines: Lines, before: View, view: View, was: ReadonlyMap<stri
     // A spell copy shows no payment of its own (CR 707.10). The original
     // can still name a departed participant by this seat's receipt handle.
     const departed = !object && e.objects.length && (action.keyword === 'connive' || action.keyword === 'explore')
-      ? [...view.stack, ...before.stack].flatMap((entry) => entry.paid_costs?.convoked_by ?? []).find((row) => row.handle === e.objects[0])?.name : null;
+      ? [...view.stack, ...before.stack].flatMap((entry) => entry.paid_costs?.objects ?? []).find((row) => row.handle === e.objects[0])?.name : null;
     const head: LogPart[] | null = action.keyword === 'surveil' ? ['Surveiled'] : action.keyword === 'manifest_dread' ? ['Manifested dread']
       // CR 701.22a: the count is public; the cards stay with their placement line.
       : action.keyword === 'scry' ? [`Scried ${action.looked}`]

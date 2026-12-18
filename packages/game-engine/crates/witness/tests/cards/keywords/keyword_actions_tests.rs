@@ -252,7 +252,7 @@ fn convoking_creatures_connive_in_turn() {
         stack[row]
             .paid_costs
             .as_ref()
-            .map(|paid| paid.convoked_by.len())
+            .map(|paid| paid.objects.len())
     };
     assert_eq!([convoked(0), convoked(1)], [Some(4), None]);
     exec(

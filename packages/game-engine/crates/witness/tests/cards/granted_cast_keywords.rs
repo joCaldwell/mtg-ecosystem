@@ -650,8 +650,13 @@ fn granted_convoke_and_improvise_offer_pay_and_spend() {
     exec(&mut g, "reserve 1,2,3,4,7,8; finish");
     let view = g.observe_seat(0).view;
     let paid = view.stack[0].paid_costs.as_ref().unwrap();
-    let convoked: Vec<_> = paid.convoked_by.iter().map(|p| p.handle.clone()).collect();
-    let snarecasters = [7, 8].map(|c| g.handle_for(PlayerId(0), g.obj(c)).unwrap());
+    let convoked: Vec<_> = (paid
+        .objects
+        .iter()
+        .filter(|p| p.action == mtg_core::PaidAction::Convoke))
+    .map(|p| p.handle.clone())
+    .collect();
+    let snarecasters = [7, 8].map(|c| g.handle_for(PlayerId(0), g.obj(c)).ok());
     assert_eq!(convoked, snarecasters);
     exec(&mut g, "settle");
     check(&g, "tap 5=n; zone 7=G0; zone 8=G0; zone 10=G0");
@@ -673,8 +678,8 @@ fn granted_convoke_and_improvise_offer_pay_and_spend() {
         &mut g,
         "act 0; settle; cast 3; t p1; reserve 1; pay 2; pickc 1; req; recover",
     );
-    let view = g.observe_seat(0).view;
-    let paid = view.stack[0].paid_costs.as_ref().unwrap();
-    assert_eq!(paid.convoked_by.len(), 1);
-    assert_eq!(paid.convoked_by, paid.sacrificed);
+    check(
+        &g,
+        "receipt 0=convoke:Grizzly Bears|sacrifice:Grizzly Bears",
+    );
 }

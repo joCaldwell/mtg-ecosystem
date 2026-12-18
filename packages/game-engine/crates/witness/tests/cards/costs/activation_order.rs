@@ -148,10 +148,9 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
         let d = g.expect_decision(0, Reason::OrderCosts);
         let ans = d.pick_one(&Candidate::CostTerm { order }).unwrap();
         g.reply(&d, ans);
-        exec(&mut g, "req");
-        let view = g.observe_seat(0).view;
-        assert!(
-            matches!(view.stack[0].paid_costs.as_ref().unwrap().sacrificed.as_slice(), [ring] if ring.name.as_deref() == Some("Sol Ring"))
+        exec(
+            &mut g,
+            "req; chk receipt 1=sacrifice:src|discard:~Grizzly Bears",
         );
         exec(&mut g, "settle; recover; chk hand 0=1");
         assert_eq!(g.state.rules.graveyards[0], pile.map(|c| g.obj(c)));
@@ -202,7 +201,7 @@ fn joined_named_and_quoted_activation_costs() {
         &[record!("be6155de-c5b2-415c-ad83-142f9926462a")],
         "any; 0B Khalni Heart Expedition; 0H Forest*3; libs Island*6",
         "land 1; choice; chk prompt 0=Put a counter on it?; opt y; settle; to_main 0; land 2; choice; opt y; settle; chk ctr 0:quest=2; chk can_act 0=n; \
-         to_main 0; land 3; choice; opt y; settle; chk ctr 0:quest=3; chk can_act 0=Remove 3 quest counters, sacrifice this: Search library=-; act 0; req; chk reason=0:Priority; chk zone 0=G0; choice",
+         to_main 0; land 3; choice; opt y; settle; chk ctr 0:quest=3; chk can_act 0=Remove 3 quest counters, sacrifice this: Search library=-; act 0; req; chk reason=0:Priority; chk zone 0=G0; chk receipt 1=sacrifice:src|remove:3 quest; choice",
         "reason=0:SearchLibrary",
     );
     run(
@@ -211,7 +210,7 @@ fn joined_named_and_quoted_activation_costs() {
             record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
         ],
         "any; 0B Paladin Danse, Steel Maverick; 0B Ornithopter; 0B Kamahl, Pit Fighter; 0B Grizzly Bears",
-        "chk can_act 0=Exile this: Give indestructible=-; act 0; req; chk stack=1; chk zone 0=E; settle",
+        "chk can_act 0=Exile this: Give indestructible=-; act 0; req; chk stack=1; chk zone 0=E; chk receipt 1={exile:{from:battlefield}}:src; settle",
         "has_kw 1=indestructible; has_kw 2=indestructible; no_kw 3=indestructible",
     );
     let mut g = setup(
