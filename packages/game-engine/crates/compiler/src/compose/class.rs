@@ -79,7 +79,10 @@ pub(super) fn split(
                 (std::mem::take(&mut b.abilities), "/effect/abilities")
             }
             _ => {
-                if expected != 2 || upper.is_some() {
+                if upper.is_some() {
+                    return Err(unsupported("level-band", "level-band:unscoped"));
+                }
+                if expected != 2 {
                     return Err(unsupported("class", "class:unscoped"));
                 }
                 blocks.push(ability);
@@ -100,7 +103,8 @@ pub(super) fn split(
                 && matches!(&body, ast::Ability::Keywords(k) if k.keywords.iter().all(|kw| kw.keyword != "level up")))
                 || band(&body).is_some()
             {
-                return Err(unsupported("class", "class:ability"));
+                let group = if is_band { "level-band" } else { "class" };
+                return Err(unsupported(group, format!("{group}:ability")));
             }
             face.lines.push(anchor_words::nested_line(
                 &line,
@@ -172,6 +176,7 @@ impl Band {
             def,
             labels,
             self.before,
+            "level-band",
             self.condition,
             self.label,
             self.changes,
@@ -215,12 +220,13 @@ pub(super) fn gate(
     def: &mut Definition,
     labels: &mut SourceLabels,
     before: Definition,
+    group: &str,
     gate: kir::Cond,
     label: u32,
     mut changes: Vec<kir::Change>,
 ) -> Result<(), Failure> {
     use kir::{Change, GrantedAbility, Scope};
-    let reject = || unsupported("class", "class:ability-shape");
+    let reject = || unsupported(group, format!("{group}:ability-shape"));
     let mut statics = def
         .static_abilities
         .split_off(before.static_abilities.len());
@@ -231,7 +237,7 @@ pub(super) fn gate(
         let (StaticEffect::Continuous { condition, .. } | StaticEffect::Rule { condition, .. }) =
             &mut ability.effect
         else {
-            return Err(unsupported("class", "class:static-condition"));
+            return Err(unsupported(group, format!("{group}:static-condition")));
         };
         *condition = Some(match condition.take() {
             Some(other) => kir::Cond::All {

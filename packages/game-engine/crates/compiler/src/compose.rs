@@ -2925,6 +2925,7 @@ fn compose_face(
                 &mut definition,
                 &mut labels,
                 before,
+                "class",
                 class::condition(Cmp::AtLeast, level),
                 source_block(block)?,
                 vec![],
@@ -2943,7 +2944,12 @@ fn compose_face(
         });
         if let Err(failure) = lowered {
             match deferred.as_deref_mut() {
-                Some(found) => found.blocks.push((block_offset + block, failure)),
+                Some(found) => {
+                    // A partially lowered band cannot be gated. Keep its body's
+                    // located refusal and continue accounting subsequent blocks.
+                    band = None;
+                    found.blocks.push((block_offset + block, failure));
+                }
                 None => return Err(failure),
             }
         }
