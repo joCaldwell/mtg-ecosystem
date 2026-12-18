@@ -172,7 +172,7 @@ impl Walk<'_, '_> {
         node: &Node,
     ) -> Result<bool, KirError> {
         // CR 702.21a, 118.12a: "counter that spell or ability unless its
-        // controller pays [a fixed mana or life cost]".
+        // controller pays [cost]".
         if let (
             PlayerExpr::ControllerOf {
                 object: Ref::EventStackObject,
@@ -184,6 +184,10 @@ impl Walk<'_, '_> {
         {
             return Ok(self.targeting_event()
                 && match payment {
+                    ResolutionCost::Object { cost } => {
+                        self.object_payment(payer, cost)?;
+                        true
+                    }
                     ResolutionCost::PayLife { amount } => {
                         amount.as_fixed().is_some_and(|v| !v.is_negative())
                     }

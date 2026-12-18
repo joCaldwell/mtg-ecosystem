@@ -2453,11 +2453,10 @@ fn instruction_grant_keywords(
 
 /// CR 702.21a: "Ward [cost]" means "Whenever this permanent becomes the
 /// target of a spell or ability an opponent controls, counter that spell or
-/// ability unless that player pays [cost]." One fixed mana cost or "Pay N
-/// life" lowers; any other cost rejects under `keyword:ward:cost`.
+/// ability unless that player pays [cost]."
 pub(super) fn ward(
     holder: Holder,
-    keyword: &ast::KeywordInstance,
+    payment: kir::ResolutionCost,
     block: u32,
 ) -> Result<TriggeredAbility, Failure> {
     use kir::{Node, PlayerExpr, Pred, Ref, TargetingKind, Verb};
@@ -2470,7 +2469,7 @@ pub(super) fn ward(
             payer: PlayerExpr::ControllerOf {
                 object: Ref::EventStackObject,
             },
-            payment: ward_payment(keyword)?,
+            payment,
             node: Box::new(Node::Do(Verb::Counter {
                 what: Ref::EventStackObject,
             })),
@@ -2487,90 +2486,44 @@ pub(super) fn ward(
     ))
 }
 
-/// The single printed ward cost and its spelling after "ward".
-fn ward_cost(keyword: &ast::KeywordInstance) -> Result<(kir::ResolutionCost, String), Failure> {
+/// Braced costs can occur in a list or a granted ability (CR 702.21a).
+fn ward_mana(keyword: &ast::KeywordInstance) -> Result<(kir::ResolutionCost, String), Failure> {
     let reject = || unsupported("keyword", "keyword:ward:cost");
-    let ast::KeywordInstance {
-        keyword: _,
-        cost: Some(cost),
-        cost_modifications: None,
-        restriction: None,
-        amount: None,
-        bindings: None,
-        variable_constraints: None,
-        from: None,
-        filter: None,
-        materials: None,
-        companion: None,
-        paired_with: None,
-        enchant_player: None,
-        prototype: None,
-        additional_costs: None,
-        gift: None,
-    } = keyword
-    else {
+    if parameters(keyword) != ["cost"] {
         return Err(reject());
-    };
-    match cost.as_slice() {
-        [ast::Cost::Mana(mana)] if mana.multiplier.is_none() => {
-            let symbols = &mana.symbols;
-            if symbols.is_empty()
-                || symbols
-                    .iter()
-                    .any(|s| s.is_empty() || s.contains(['{', '}']))
-            {
-                return Err(reject());
-            }
-            let printed = printed_mana(symbols);
-            let cost = mana_cost(&printed).map_err(|_| reject())?;
-            if cost.colored.contains(&Color::C) || cost.generic.is_negative() {
-                return Err(reject());
-            }
-            Ok((kir::ResolutionCost::mana(cost), format!(" {printed}")))
-        }
-        [ast::Cost::PayLife(life)] if life.multiplier.is_none() => {
-            let ast::Amount::Fixed(n) = &*life.amount else {
-                return Err(reject());
-            };
-            if n.value <= 0 {
-                return Err(reject());
-            }
-            Ok((
-                kir::ResolutionCost::PayLife {
-                    amount: kir::Amount::fixed(n.value),
-                },
-                format!("\u{2014}pay {} life", n.value),
-            ))
-        }
-        _ => Err(reject()),
     }
+    let spelling = format!("Ward {}", single_mana(keyword).ok_or_else(reject)?);
+    let cost = keyword_mana(keyword, "Ward", &spelling)?;
+    Ok((control::payment(CostTerm::Mana { cost }, None)?, spelling))
 }
 
-fn ward_payment(keyword: &ast::KeywordInstance) -> Result<kir::ResolutionCost, Failure> {
-    ward_cost(keyword).map(|(payment, _)| payment)
-}
-
-/// The keyword line prints its keywords left to right, separated by
-/// commas, each ward instance as "ward {cost}" or "ward—Pay N life" (alone
-/// on its line), with at most one terminal period (CR 702.1, 702.21a).
-/// `names` lists every keyword of the block in order, `None` for ward.
+/// A dash cost occupies its own recorded line. In a comma-separated
+/// list each `None` in `names` is one braced ward instance (CR 702.1).
 pub(super) fn ward_printed(
     names: &[Option<String>],
     wards: &[ast::KeywordInstance],
-    text: &str,
-) -> Result<(), Failure> {
+    line: &SourceLine,
+) -> Result<Vec<kir::ResolutionCost>, Failure> {
     let reject = || unsupported("keyword", "keyword:ward:printed");
+    let text = line.text.as_str();
+    if let ([None], [keyword]) = (names, wards)
+        && single_mana(keyword).is_none()
+    {
+        let [term] = costs::keyword(keyword, line)?
+            .try_into()
+            .map_err(|_| reject())?;
+        return Ok(vec![control::payment(term, None)?]);
+    }
+    let mut payments = Vec::new();
     let mut wards = wards.iter();
     let mut expected = String::new();
     for (index, name) in names.iter().enumerate() {
         let item = match name {
             Some(name) => name.clone(),
             None => {
-                let (payment, spelling) = ward_cost(wards.next().ok_or_else(reject)?)?;
-                if matches!(payment, kir::ResolutionCost::PayLife { .. }) && names.len() != 1 {
-                    return Err(reject());
-                }
-                format!("ward{spelling}")
+                let (payment, spelling) = ward_mana(wards.next().ok_or_else(reject)?)?;
+                payments.push(payment);
+                spelling
             }
         };
         if index > 0 {
@@ -2592,7 +2545,7 @@ pub(super) fn ward_printed(
     {
         return Err(reject());
     }
-    Ok(())
+    Ok(payments)
 }
 
 /// What a keyword's lowering asks of the permanent that has the ability
@@ -2643,11 +2596,20 @@ pub(super) fn granted(
     use kir::GrantedAbility::{Activated, Triggered};
     let lowered = match keyword.keyword.as_str() {
         "ward" => {
-            let (_, spelling) = ward_cost(keyword)?;
-            (
-                Triggered(ward(holder, keyword, block)?),
-                format!("Ward{spelling}"),
-            )
+            // A grant has no standalone keyword line with recorded object spans.
+            let (payment, spelling) = match keyword.cost.as_deref() {
+                Some(costs @ [ast::Cost::PayLife(_)]) if parameters(keyword) == ["cost"] => {
+                    let payment = control::sentence_payment(costs, None)?;
+                    let amount = payment
+                        .life()
+                        .and_then(kir::Amount::as_fixed)
+                        .ok_or_else(|| unsupported("keyword", "keyword:ward:cost"))?;
+                    let spelling = format!("Ward—pay {amount} life");
+                    (payment, spelling)
+                }
+                _ => ward_mana(keyword)?,
+            };
+            (Triggered(ward(holder, payment, block)?), spelling)
         }
         "crew" => {
             let spelling = format!("Crew {}", amount(keyword).unwrap_or_default());

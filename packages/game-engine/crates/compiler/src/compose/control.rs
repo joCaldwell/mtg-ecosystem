@@ -1181,7 +1181,7 @@ impl Site<'_> {
             {
                 (Some(base), scaled, scaled.multiplier.as_deref())
             }
-            costs if condition.multiplier.is_none() => return payment(costs, x),
+            costs if condition.multiplier.is_none() => return sentence_payment(costs, x),
             _ => return reject("payment_shape"),
         };
         let Some(ast::Amount::Count(count)) = multiplier else {
@@ -1977,69 +1977,77 @@ fn generic_mana(symbols: &[String]) -> Result<Quantity, Failure> {
 
 /// CR 118.12a: the cost of one resolution payment. CR 107.3, 608.2h: an {X}
 /// is `x`, the sentence's bound X, read when the payment is offered.
-fn payment(costs: &[ast::Cost], x: Option<kir::Amount>) -> Result<ResolutionCost, Failure> {
+pub(super) fn sentence_payment(
+    costs: &[ast::Cost],
+    x: Option<kir::Amount>,
+) -> Result<ResolutionCost, Failure> {
     let [cost] = costs else {
         return reject("payment_shape");
     };
-    match cost {
+    let term = match cost {
         ast::Cost::Mana(mana) if mana.multiplier.is_none() => {
             if mana.symbols.is_empty() {
                 return reject("payment_shape");
             }
             let mana = crate::ingest::activation_mana(&mana.symbols, "compose.control")
                 .map_err(|_| unsupported("compose.control", "payment:mana_symbol"))?;
-            if !mana.hybrid.is_empty() {
+            if !mana.hybrid.is_empty() || mana.x != u8::from(x.is_some()) {
                 return reject("payment:mana_symbol");
             }
-            let x = match (mana.x, x) {
-                (0, None) => None,
-                (1, Some(x)) => Some(x),
-                _ => return reject("payment:mana_symbol"),
-            };
-            Ok(match x {
-                None => ResolutionCost::mana(mana.base),
-                Some(x) => {
-                    let base = mana.base.generic;
-                    ResolutionCost::mana(kir::ManaRequirement {
-                        generic: if base == Quantity::from(0) {
-                            x
-                        } else {
-                            kir::Amount::Sum {
-                                terms: vec![kir::Amount::Fixed { value: base }, x],
-                            }
+            CostTerm::Mana { cost: mana.base }
+        }
+        ast::Cost::Energy(pay) => super::costs::energy(pay)?,
+        ast::Cost::PayLife(life) if life.multiplier.is_none() => CostTerm::PayLife {
+            amount: fixed_positive_amount(&life.amount)?,
+        },
+        _ => CostTerm::Object {
+            cost: ObjectCost::Chosen(
+                super::costs::chosen::lower(cost)
+                    .map_err(|_| unsupported("compose.control", "payment_shape"))?,
+            ),
+        },
+    };
+    payment(term, x)
+}
+
+/// CR 118.12a: a sentence or keyword offers one term. Only a mana
+/// requirement can incorporate a bound X (CR 107.3).
+pub(super) fn payment(term: CostTerm, x: Option<kir::Amount>) -> Result<ResolutionCost, Failure> {
+    Ok(match (term, x) {
+        (CostTerm::Mana { cost }, None) => ResolutionCost::mana(cost),
+        (CostTerm::Mana { cost }, Some(x)) => ResolutionCost::mana(kir::ManaRequirement {
+            generic: if cost.generic == Quantity::zero() {
+                x
+            } else {
+                kir::Amount::Sum {
+                    terms: vec![
+                        kir::Amount::Fixed {
+                            value: cost.generic,
                         },
-                        colored: mana.base.colored,
-                        hybrid_mana: vec![],
-                        contains_x: true,
-                    })
+                        x,
+                    ],
                 }
-            })
-        }
-        ast::Cost::Energy(pay) if x.is_none() => super::costs::energy(pay),
-        ast::Cost::PayLife(life) if life.multiplier.is_none() => Ok(ResolutionCost::PayLife {
-            amount: kir::Amount::Fixed {
-                value: fixed_positive_amount(&life.amount)?,
             },
+            colored: cost.colored,
+            hybrid_mana: vec![],
+            contains_x: true,
         }),
-        // CR 118.12a: one chosen object, through the activation-cost
-        // lowerer for every action it knows.
-        ast::Cost::Sacrifice(_)
-        | ast::Cost::Discard(_)
-        | ast::Cost::Return(_)
-        | ast::Cost::TapObjects(_)
-        | ast::Cost::Exile(_)
-        | ast::Cost::Reveal(_)
-            if x.is_none() =>
-        {
-            match super::costs::chosen::lower(cost) {
-                Ok(cost) if cost.fixed_count() == Some(1) => Ok(ResolutionCost::Object {
-                    cost: mtg_contracts::ObjectCost::Chosen(cost),
-                }),
-                _ => reject("payment_shape"),
-            }
+        (CostTerm::PayLife { amount }, _) => ResolutionCost::PayLife {
+            amount: kir::Amount::Fixed { value: amount },
+        },
+        (CostTerm::RemovePlayerCounters { counter, amount }, None) => {
+            ResolutionCost::RemovePlayerCounters { counter, amount }
         }
-        _ => reject("payment_shape"),
-    }
+        (
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(cost),
+            },
+            None,
+        ) if cost.fixed_count() == Some(1) => ResolutionCost::Object {
+            cost: ObjectCost::Chosen(cost),
+        },
+        _ => return reject("payment_shape"),
+    })
 }
 
 /// A fixed comparison: `ge`, `le` and `eq` directly, `gt`/`lt` as their
@@ -3149,7 +3157,7 @@ mod tests {
         let mut s = json!({"conditionKind":"unless","condition":{"condition":"pays","who":{"player":"you"},"cost":[{"cost":"mana","symbols":["1"]}]},"steps":[{"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":1}}]});
         let p = peel_printed(std::slice::from_ref(&s)).unwrap();
         assert!(
-            matches!(p.wraps.as_slice(), [w] if matches!(&w.kind, Kind::UnlessPays { path, condition } if path == "/effects/0/condition" && matches!(payment(&condition.cost, None), Ok(ResolutionCost::Mana { cost }) if cost.colored.is_empty() && cost.hybrid_mana.is_empty())))
+            matches!(p.wraps.as_slice(), [w] if matches!(&w.kind, Kind::UnlessPays { path, condition } if path == "/effects/0/condition" && matches!(sentence_payment(&condition.cost, None), Ok(ResolutionCost::Mana { cost }) if cost.colored.is_empty() && cost.hybrid_mana.is_empty())))
         );
         s["condition"]["multiplier"] = json!({"amount":"fixed","value":2});
         let f = peel_printed(&[s]).err().unwrap();
