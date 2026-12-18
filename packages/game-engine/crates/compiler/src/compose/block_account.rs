@@ -1655,7 +1655,11 @@ fn decider_field(
             if condition.is_none()
                 && sacrifice.optional.is_none()
                 && one_decider(&sacrifice.who)
-                && outcome == ast::PlayerFilterPrecedingAction::Performed =>
+                && matches!(
+                    outcome,
+                    ast::PlayerFilterPrecedingAction::Performed
+                        | ast::PlayerFilterPrecedingAction::Unable
+                ) =>
         {
             (0, step)
         }
