@@ -1,9 +1,9 @@
 import type { Observation, PaidAction, SeatResume, VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, PREPARED, RING_BEARER, classLevelMark, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { counterName } from './counter-name.ts';
-import { byOther, gainedProtection, liveEffects, type EffectNames } from './live-effects.ts';
+import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { livePool } from './live-mana.ts';
 
 /** A player's handle on the table: their seat, as PlaySeat.id. The decision
@@ -242,8 +242,12 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const unlegendary = !c?.legendary && /\bLegendary\b/.test(line ?? '');
     const now = types && (unlegendary || types.toLowerCase() !== line?.replace(/\b(Legendary|Basic|Snow|World) /g, '').toLowerCase())
       ? `Now: ${unlegendary ? 'nonlegendary ' : ''}${types}` : null;
+    const level = object.designations?.class_level ?? null;
+    const lostQualities = object.keyword_changes?.lost_qualities ?? [];
     const facts = [
       object.designations?.monstrous ? 'Monstrous' : null,
+      level !== null ? classLevelMark(level).label : null,
+      object.designations?.prepared ? PREPARED.label : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaders.length ? `Goaded by ${goaders.join(', ')}` : null,
       commander ? 'Commander' : null,
@@ -263,7 +267,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
       attack?.blocked ? `Blocked${attack.blockers.length ? ` by ${attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` : ''}` : null,
       object.phased_out ? 'Phased out' : null,
-      ...objectState(object, name, shown.face.text),
+      ...objectState(object, name),
       object.loyalty_used_this_turn ? 'Loyalty ability used this turn' : null,
       object.entered_this_turn ? ENTERED : null,
     ].filter((fact): fact is string => fact !== null);
@@ -291,11 +295,16 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       marks: [
         ...(object.designations?.monstrous ? [{ key: 'monstrous', short: 'Monstrous', label: 'Monstrous' }] : []),
         ...(object.designations?.ring_bearer ? [RING_BEARER] : []),
+        // CR 717.2b: absent is level 1, which the printed card already shows.
+        ...(level !== null ? [classLevelMark(level)] : []),
+        ...(object.designations?.prepared ? [PREPARED] : []),
         ...(goaders.length ? [{ key: 'goaded', short: 'Goaded', label: `Goaded by ${goaders.join(', ')}` }] : []),
         ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
         // Keywords core says it lost (CR 613.1f), struck through over its printed face.
         ...(object.keyword_changes?.lost ?? []).map((keyword) => lostKeywordMark(keyword)),
+        // Protection qualities core says it lost (CR 702.16a), as one struck mark.
+        ...(lostQualities.length ? [{ key: 'lost:protection', short: 'Protection', label: `Lost ${protectionText(lostQualities)}`, struck: true }] : []),
         ...(blocking.has(object.handle) ? [blockingBadge(blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name))] : []),
         ...(tax ? [tax] : []),
       ],
@@ -529,11 +538,11 @@ function grantLines({ granted_abilities: grants = [] }: VisibleObject): string[]
 }
 
 /** What core states about a permanent now and its printed card cannot show:
- * gained keywords and protections (CR 613.1f, 707.2; lost keywords are struck marks), granted
+ * gained keywords and protections (CR 613.1f, 707.2; lost ones are struck marks), granted
  * abilities (CR 113.10a), combat restrictions, an activation ban and a choice made as it entered. */
-function objectState(object: VisibleObject, name: (player: number) => string, text: string | null | undefined): string[] {
-  const protection = gainedProtection(object.protection_qualities ?? [], text);
-  const gained = keywordText([...object.keyword_changes?.gained ?? [], ...(protection ? [protection] : [])]);
+function objectState(object: VisibleObject, name: (player: number) => string): string[] {
+  const qualities = object.keyword_changes?.gained_qualities ?? [];
+  const gained = keywordText([...object.keyword_changes?.gained ?? [], ...(qualities.length ? [protectionText(qualities)] : [])]);
   // Core's granting lines; a count by kind while any lacks one.
   const lines = grantLines(object), granted = new Map<string, number>();
   if (!lines) for (const grant of object.granted_abilities ?? []) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
@@ -641,7 +650,8 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   const at = card.faces.indexOf(face);
   if (!faces || card.faces.length < 2) return { face: shown(face, true) };
   const pair = facePair(card.faces.map((f, i) => shown(f, i === at)), at);
-  const whole = faces.layout === 'split' && faces.active_face === null && object.zone.zone !== 'stack';
+  // CR 702.102b: a fused split spell is both halves, on the stack too.
+  const whole = faces.layout === 'split' && (faces.active_face === 'fused' || faces.active_face === null && object.zone.zone !== 'stack');
   return whole ? { ...pair, face: { ...pair.face, name: card.faces.map((f) => f.name).join(' // ') } } : pair;
 }
 

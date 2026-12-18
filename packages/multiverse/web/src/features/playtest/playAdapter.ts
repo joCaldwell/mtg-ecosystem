@@ -392,6 +392,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         const bearer = players.find(({ seat }) => playerState(view, seat).ring_bearer === single.id);
         (bearer || looksCreature(single.id) ? items : more).push({ id: "ring-bearer", label: bearer ? "Clear Ring-bearer" : "Ring-bearer",
           onSelect: () => act({ type: "ring-bearer", seat: bearer?.seat ?? shown, id: bearer ? null : single.id }) });
+        // CR 717.2b: recorded by hand; level 1 is the printed card.
+        const level = single.class_level ?? 1;
+        (level > 1 || /\bClass\b/.test(faceOf(s.cards[single.oracle_id], single.face).type_line ?? "") ? items : more).push({ id: "class-level", label: "Class level",
+          detail: String(level), items: [1, 2, 3].map((n) => ({ id: `class-level-${n}`, label: `Level ${n}`, disabled: n === level,
+            onSelect: () => act({ type: "class-level", id: single.id, level: n }) })) });
         const manual = single.power != null || single.toughness != null;
         items.push({ id: "pt", label: "Set power/toughness", input: {
           placeholder: "Power/toughness, such as 4/5", initial: manual ? `${single.power ?? ""}/${single.toughness ?? ""}` : "", submitLabel: "Set",
@@ -402,6 +407,12 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         } });
         if (manual) items.push({ id: "pt-clear", label: "Clear power/toughness", onSelect: () => act({ type: "edit", id: single.id, power: null, toughness: null }) });
       }
+    }
+    // CR 723.3a: recorded by hand, never enforced.
+    if (onField) {
+      const prepared = objs.every((o) => o.prepared);
+      (prepared || ids.some((id) => /\bprepared?\b/i.test(printedText(id))) ? items : more).push({ id: "prepared", label: prepared ? "Clear Prepared" : "Prepared",
+        onSelect: () => act({ type: "prepared", ids, prepared: !prepared }) });
     }
     const flipping = flipItem();
     if (flipping) items.push(flipping);

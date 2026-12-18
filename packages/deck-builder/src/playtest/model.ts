@@ -80,6 +80,12 @@ export interface TableObject {
   /** Phased out by hand: treated as though it does not exist until phased
    * back in (CR 702.26b). Absent unless phased out. */
   phased_out?: true;
+  /** Marked prepared by hand (CR 723.3a); recorded, never enforced. Absent
+   * unless prepared, and only on the battlefield. */
+  prepared?: true;
+  /** A Class's level set by hand (CR 717.2b); absent is level 1. Recorded,
+   * never enforced; only on the battlefield. */
+  class_level?: 2 | 3;
   /** When it last entered the battlefield, as your turn count and the active
    * seat: shown as "Entered this turn", never enforced (CR 302.6). Absent
    * off the battlefield. */
@@ -286,7 +292,7 @@ export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "copy", "roll",
-  "block", "damage", "ring-bearer", "target",
+  "block", "damage", "ring-bearer", "target", "prepared", "class-level",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -403,6 +409,9 @@ const faceDownAction = z.object({ type: z.literal("face-down"), ids, face_down: 
 /** Battlefield permanents phase out or in by hand (CR 702.26); nothing phases
  * them in on its own. */
 const phasingAction = z.object({ type: z.literal("phasing"), ids, phased_out: z.boolean() });
+/** Record-only battlefield marks: prepared (CR 723.3a) and a Class's level (CR 717.2b). */
+const preparedAction = z.object({ type: z.literal("prepared"), ids, prepared: z.boolean() });
+const classLevelAction = z.object({ type: z.literal("class-level"), id: z.string().min(1), level: z.number().int().min(1).max(3) });
 const lookIds = z.array(z.string().min(1)).max(1000);
 /** The result of looking at the top cards of the library: every looked-at
  * card once, in the order it lands. `top` stays on top in that order; `bottom`
@@ -496,6 +505,8 @@ export const actionSchema = z.discriminatedUnion("type", [
   arrangeAction,
   faceDownAction,
   phasingAction,
+  preparedAction,
+  classLevelAction,
   z.object({ type: z.literal("day-night"), value: z.enum(DAY_NIGHT) }),
   z.object({ type: z.literal("shuffle"), seat: seat.optional() }),
   z.object({ type: z.literal("roll"), roll: rollSchema, seat: seat.optional() }),
@@ -782,6 +793,8 @@ function move(
       // A face-down permanent leaving the battlefield is revealed (CR 708.9).
       obj.face_down = false;
       delete obj.phased_out;
+      delete obj.prepared;
+      delete obj.class_level;
       obj.attached_to = null;
       delete obj.attached_player;
       // A new object in its owner's zone (CR 400.3, 400.7); its attack mark
@@ -1240,6 +1253,27 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (changed.length) log.push(...byVisibility(f, changed, unknown, { kind: action.phased_out ? "phase-out" : "phase-in" }));
       break;
     }
+    case "prepared": {
+      for (const id of action.ids)
+        if (zoneOf(f, id) !== "battlefield") throw new ServiceError("Only battlefield permanents are prepared");
+      const changed = action.ids.filter((id) => !!object(f, id).prepared !== action.prepared);
+      for (const id of changed) {
+        const obj = object(f, id);
+        if (action.prepared) obj.prepared = true;
+        else delete obj.prepared;
+      }
+      if (changed.length) log.push(...byVisibility(f, changed, unknown, { kind: "prepared", on: action.prepared }));
+      break;
+    }
+    case "class-level": {
+      if (zoneOf(f, action.id) !== "battlefield") throw new ServiceError("Only battlefield permanents have a level");
+      const obj = object(f, action.id);
+      if ((obj.class_level ?? 1) === action.level) break;
+      if (action.level === 1) delete obj.class_level;
+      else obj.class_level = action.level as 2 | 3;
+      log.push(...byVisibility(f, [action.id], unknown, { kind: "class-level", value: action.level }));
+      break;
+    }
     case "day-night":
       if (f.day_night !== action.value) log.push({ kind: "day-night", state: action.value });
       f.day_night = action.value;
@@ -1608,6 +1642,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
             control: [],
           };
           delete obj.phased_out;
+          delete obj.prepared;
+          delete obj.class_level;
           delete obj.attached_player;
           // A copy of a face-down permanent copies its face-down values: a
           // face-up nameless 2/2 that cannot be turned face up (CR 707.2, 708.2a).
@@ -1798,6 +1834,8 @@ const objectSchema = z.object({
   face_down: z.boolean(),
   foretold: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0) }).optional(),
   phased_out: z.literal(true).optional(),
+  prepared: z.literal(true).optional(),
+  class_level: z.union([z.literal(2), z.literal(3)]).optional(),
   ability: z.object({ kind: z.enum(["activated", "triggered"]), text: z.string().min(1).max(500), copy: z.literal(true).optional() }).optional(),
   copy: z.literal(true).optional(),
   entered: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0).max(MAX_OPPONENTS) }).optional(),

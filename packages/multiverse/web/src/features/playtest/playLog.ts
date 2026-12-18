@@ -194,6 +194,8 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "block": return entry.on === false ? line("Stopped blocking with ") : line("Blocked with ");
     case "target": return entry.on === false ? line(`Cleared the targets of ${entry.name ? `${ability(entry.name)} of ` : ""}`)
       : [...line(`Chose targets for ${entry.name ? `${ability(entry.name)} of ` : ""}`), `: ${entry.labels?.join(", ") ?? ""}`];
+    case "prepared": return entry.on ? line("Marked ", " prepared") : line("Cleared the prepared mark from ");
+    case "class-level": return line("Set ", ` to level ${entry.value ?? 1}`);
     case "ring-bearer": return entry.on ? line("Chose ", " as Ring-bearer") : line("Cleared the Ring-bearer mark from ");
     case "proliferate":
       if (!entry.cards?.length && !entry.count) return [entry.on ? "Proliferated you" : "Proliferated nothing"];
