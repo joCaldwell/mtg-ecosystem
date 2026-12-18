@@ -142,8 +142,8 @@ pub enum StaticEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<Cond>,
     },
-    /// CR 614.1c, 723.3a: the source enters with `designation`. Only
-    /// `Prepared` is admitted; the mark needs a prepare spell (723.3a).
+    /// CR 614.1c, 723.3a: the source enters with `designation`. Only the
+    /// prepared designation is admitted; the mark needs a prepare spell.
     EntersDesignated {
         designation: ObjectDesignation,
     },

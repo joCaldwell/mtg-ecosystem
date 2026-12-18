@@ -18428,7 +18428,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 614.1c, 723.3a: the source enters with `designation`. Only\n`Prepared` is admitted; the mark needs a prepare spell (723.3a).",
+            "description": "CR 614.1c, 723.3a: the source enters with `designation`. Only the\nprepared designation is admitted; the mark needs a prepare spell.",
             "properties": {
               "enters_designated": {
                 "additionalProperties": false,
@@ -42778,7 +42778,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 614.1c, 723.3a: the source enters with `designation`. Only\n`Prepared` is admitted; the mark needs a prepare spell (723.3a).",
+            "description": "CR 614.1c, 723.3a: the source enters with `designation`. Only the\nprepared designation is admitted; the mark needs a prepare spell.",
             "properties": {
               "enters_designated": {
                 "additionalProperties": false,
@@ -65895,7 +65895,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 614.1c, 723.3a: the source enters with `designation`. Only\n`Prepared` is admitted; the mark needs a prepare spell (723.3a).",
+            "description": "CR 614.1c, 723.3a: the source enters with `designation`. Only the\nprepared designation is admitted; the mark needs a prepare spell.",
             "properties": {
               "enters_designated": {
                 "additionalProperties": false,
