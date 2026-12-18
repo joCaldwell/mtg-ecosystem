@@ -691,7 +691,7 @@ fn own_entry_statics(
     token: Option<&tokens::TokenIdentity>,
     counters: &mut BTreeMap<CounterKind, Quantity>,
 ) -> Result<(), RuleError> {
-    if !definition.characteristics.has_subtype("Saga")
+    if !definition.characteristics.is_saga()
         && !definition.static_abilities.iter().any(|ability| {
             matches!(
                 ability.effect,
@@ -807,7 +807,7 @@ fn own_entry_statics(
             counters.entry(kind.clone()).or_default().add(&count);
         }
     }
-    if prospective.characteristics.has_subtype("Saga") {
+    if prospective.characteristics.is_saga() {
         counters
             .entry(CounterKind::Lore)
             .or_default()
