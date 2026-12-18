@@ -450,17 +450,39 @@ pub(in crate::engine) struct PaidPermanent {
     pub name: Option<String>,
 }
 
+/// What a paid cost did that nothing else on the entry keeps. Chosen
+/// objects stay in `chosen_payment`, convoke in `convoked_by`, an announced
+/// counter removal in `counter_removal`; life and loyalty are the locked terms.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct StackPaymentReceipt {
-    pub sacrificed: Vec<PaidPermanent>,
-    pub returned: Vec<PaidPermanent>,
+    /// CR 702.126a: the artifacts tapped to improvise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub improvised: Vec<PaidPermanent>,
+    /// CR 118.3, 614.1: what each counter term moved, in term order. A
+    /// replacement can change the count; a term that moved none has no row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counters: Vec<PaidCounters>,
 }
 
 impl StackPaymentReceipt {
     pub(in crate::engine) fn is_empty(&self) -> bool {
-        self.sacrificed.is_empty() && self.returned.is_empty()
+        self.improvised.is_empty() && self.counters.is_empty()
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::engine) struct PaidCounters {
+    /// The counter term's index in the locked cost terms.
+    pub term: u8,
+    pub count: Quantity,
+    /// CR 118.3: the kind the payer chose for a term that names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<mtg_contracts::kir::CounterKind>,
+    /// The permanent chosen for the term as it was paid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<PaidPermanent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

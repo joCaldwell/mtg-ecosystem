@@ -169,10 +169,8 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
         );
         for step in ["", "restore"] {
             exec(&mut g, step);
-            let view = g.observe_seat(1).view;
-            let paid = view.stack[0].paid_costs.as_ref().unwrap();
-            assert!(matches!(&paid.returned[..], [t] if t.name.as_deref() == Some(name)));
-            assert!(view.stack[0].bound.is_none());
+            check(&g, &format!("receipt 1=return_to_hand:{name}"));
+            assert!(g.observe_seat(1).view.stack[0].bound.is_none());
         }
         exec(&mut g, "choice; chk reason=0:ResolveCardChoice");
         exec(&mut g, &format!("pickc {put}; settle; chk zone {put}=B"));
@@ -185,12 +183,10 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
          chk zone 0=H0; chk zone 1=G0",
         "zone 2=G0",
     );
-    let view = g.observe_seat(1).view;
-    let paid = view.stack[0].paid_costs.as_ref().unwrap();
-    let returned = &paid.returned[0];
-    assert_eq!(returned.name.as_deref(), Some("Recurring Nightmare"));
-    assert_eq!(paid.sacrificed[0].name.as_deref(), Some("Grizzly Bears"));
-    exec(&mut g, "settle; chk zone 2=B");
+    exec(
+        &mut g,
+        "chk receipt 1=return_to_hand:src|sacrifice:Grizzly Bears; settle; chk zone 2=B",
+    );
 }
 
 #[test]

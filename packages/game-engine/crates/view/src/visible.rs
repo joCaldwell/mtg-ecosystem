@@ -767,28 +767,150 @@ impl<O> VisibleEntityTarget<O> {
         }
     }
 }
-/// A permanent as it was known on the battlefield when paying a cost.
-/// Its successor need not be visible or even exist (CR 400.7, 111.7).
+/// CR 601.2h, 702.51a, 702.126a: how one object paid a cost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum PaidAction {
+    Convoke,
+    Improvise,
+    Discard,
+    Exile { from: mtg_contracts::CostCardZone },
+    Reveal,
+    ReturnToHand,
+    Sacrifice,
+    Tap,
+}
+
+impl From<mtg_contracts::ChosenCostAction> for PaidAction {
+    fn from(action: mtg_contracts::ChosenCostAction) -> Self {
+        use mtg_contracts::ChosenCostAction as A;
+        match action {
+            A::Discard => Self::Discard,
+            A::Exile { from } => Self::Exile { from },
+            A::Reveal => Self::Reveal,
+            A::ReturnToHand => Self::ReturnToHand,
+            A::Sacrifice => Self::Sacrifice,
+            A::Tap => Self::Tap,
+        }
+    }
+}
+
+/// One object a cost used, as it was known when paid. Its successor need
+/// not be visible or even exist (CR 400.7, 111.7).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, bound(deserialize = "O: Deserialize<'de>"))]
 #[schemars(rename = "VisiblePaidObject")]
 pub struct VisiblePaidObject<O = ObjectHandle> {
-    pub handle: O,
+    pub action: PaidAction,
+    /// The invocation's own source, which the entry already names.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub source: bool,
+    /// Absent for the source, and when this viewer had no handle for the
+    /// object before the payment moved it (CR 400.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<O>,
+    /// Absent while the card stayed hidden or face down (CR 708.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 }
 
+/// CR 118.3, 614.1: the counters a cost actually put or removed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(
+    tag = "on",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound(deserialize = "O: Deserialize<'de>")
+)]
+#[schemars(rename = "VisiblePaidCounters")]
+pub enum VisiblePaidCounters<O = ObjectHandle> {
+    Source {
+        removed: bool,
+        counter: mtg_contracts::kir::CounterKind,
+        count: Quantity,
+    },
+    /// A permanent chosen as the cost was paid.
+    Object {
+        removed: bool,
+        counter: mtg_contracts::kir::CounterKind,
+        count: Quantity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handle: Option<O>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// CR 107.14: the payer's own counters, removed.
+    Payer {
+        counter: mtg_contracts::kir::PlayerCounterKind,
+        count: Quantity,
+    },
+}
+
+/// What a spell's or ability's cost did, mana excluded.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, bound(deserialize = "O: Deserialize<'de>"))]
 #[schemars(rename = "VisiblePaidCosts")]
 pub struct VisiblePaidCosts<O = ObjectHandle> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub convoked_by: Vec<VisiblePaidObject<O>>,
+    pub objects: Vec<VisiblePaidObject<O>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sacrificed: Vec<VisiblePaidObject<O>>,
-    /// Battlefield identities paid as returns, including redirected moves.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub returned: Vec<VisiblePaidObject<O>>,
+    pub counters: Vec<VisiblePaidCounters<O>>,
+    /// CR 606.4: the loyalty cost's signed change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loyalty: Option<Quantity>,
+    /// CR 119.4, 107.4f: life paid, Phyrexian life included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub life: Option<Quantity>,
+}
+
+impl<O> VisiblePaidCosts<O> {
+    fn convert<P: for<'a> From<&'a O>>(self) -> VisiblePaidCosts<P> {
+        VisiblePaidCosts {
+            objects: self
+                .objects
+                .into_iter()
+                .map(|row| VisiblePaidObject {
+                    action: row.action,
+                    source: row.source,
+                    handle: row.handle.as_ref().map(P::from),
+                    name: row.name,
+                })
+                .collect(),
+            counters: self
+                .counters
+                .into_iter()
+                .map(|row| match row {
+                    VisiblePaidCounters::Source {
+                        removed,
+                        counter,
+                        count,
+                    } => VisiblePaidCounters::Source {
+                        removed,
+                        counter,
+                        count,
+                    },
+                    VisiblePaidCounters::Object {
+                        removed,
+                        counter,
+                        count,
+                        handle,
+                        name,
+                    } => VisiblePaidCounters::Object {
+                        removed,
+                        counter,
+                        count,
+                        handle: handle.as_ref().map(P::from),
+                        name,
+                    },
+                    VisiblePaidCounters::Payer { counter, count } => {
+                        VisiblePaidCounters::Payer { counter, count }
+                    }
+                })
+                .collect(),
+            loyalty: self.loyalty,
+            life: self.life,
+        }
+    }
 }
 
 /// CR 601.2b: one announced choice, with the same label and mana as the offer.
@@ -903,10 +1025,6 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
         self,
         mut convert: impl FnMut(H) -> T,
     ) -> VisibleStackEntry<T, P, F> {
-        let paid = |object: VisiblePaidObject<O>| VisiblePaidObject {
-            handle: P::from(&object.handle),
-            name: object.name,
-        };
         VisibleStackEntry {
             bound: self.bound.map(|bound| VisibleBound {
                 objects: bound.objects.into_iter().map(|t| t.convert()).collect(),
@@ -928,11 +1046,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
                 })
                 .collect(),
             tax: self.tax,
-            paid_costs: self.paid_costs.map(|costs| VisiblePaidCosts {
-                convoked_by: costs.convoked_by.into_iter().map(paid).collect(),
-                sacrificed: costs.sacrificed.into_iter().map(paid).collect(),
-                returned: costs.returned.into_iter().map(paid).collect(),
-            }),
+            paid_costs: self.paid_costs.map(VisiblePaidCosts::convert),
             mode_mask: self.mode_mask,
             chosen_modes: self.chosen_modes,
             chosen_mode_labels: self.chosen_mode_labels,
