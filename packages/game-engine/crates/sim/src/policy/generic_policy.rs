@@ -95,11 +95,19 @@ fn attacked_target(
             .as_ref()?
             .current
             .as_ref()?,
-        kir::Ref::EventObject { .. } => {
-            let [one] = entry.bound.as_ref()?.objects.as_slice() else {
+        kir::Ref::EventObject { role } => {
+            let mut objects = entry.event_reads.iter().filter_map(|read| match read {
+                mtg_core::TriggerEventRead::Object {
+                    role: read_role,
+                    object,
+                    gone: false,
+                } if read_role == role => Some(object),
+                _ => None,
+            });
+            let (Some(one), None) = (objects.next(), objects.next()) else {
                 return None;
             };
-            one.current.as_ref()?
+            one
         }
         _ => return None,
     };

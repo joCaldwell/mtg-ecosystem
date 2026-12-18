@@ -1,12 +1,15 @@
 //! CR 603.3b, 608.2c: facts read by a pending ability, as known to its
-//! controller when choosing its position. These aliases grant no permission.
+//! controller when choosing its position and, once it is put on the stack,
+//! to every seat. These aliases grant no permission.
 use super::*;
 use kir::EventPlayerRole;
-use publish::{AmountRead, BoundReads, HandleId, ObjectRead};
+use publish::{AmountRead, HandleId, ObjectRead, StackBound, StoredObjectHandle};
 
+/// The event operands a trigger's programs read. The stack entry keeps
+/// these as its bound; the order choice adds only the granted bearer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct OrderReads {
+pub(in crate::engine) struct TriggerReads {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     objects: BTreeMap<EventObjectRole, Vec<ObjectRead>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -17,6 +20,13 @@ pub(super) struct OrderReads {
     amount: Option<AmountRead>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stack: Option<StackRead>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OrderReads {
+    #[serde(default, skip_serializing_if = "TriggerReads::is_empty")]
+    event: TriggerReads,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bearer: Option<ObjectRead>,
 }
@@ -28,23 +38,129 @@ struct StackRead {
     handles: [Option<HandleId<b's'>>; 4],
 }
 
+impl TriggerReads {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn object_reads_mut(&mut self) -> impl Iterator<Item = &mut ObjectRead> {
+        self.objects
+            .values_mut()
+            .flatten()
+            .chain(self.controller_object.iter_mut())
+            .chain(
+                self.amount
+                    .iter_mut()
+                    .flat_map(|amount| &mut amount.objects),
+            )
+    }
+
+    /// Strips every alias after checking its seat and surviving link, so
+    /// only operands compare.
+    pub(in crate::engine) fn check_witness(&mut self, txn: &RulesTxn) -> bool {
+        if !self.object_reads_mut().all(|read| read.check_witness(txn)) {
+            return false;
+        }
+        if let Some(stack) = &mut self.stack {
+            for (viewer, handle) in stack.handles.iter_mut().enumerate() {
+                let Some(handle) = handle.take() else {
+                    continue;
+                };
+                if !handle.issued_to(viewer as u8)
+                    || txn.state.rules.stack.iter().any(|entry| {
+                        entry.id != stack.id
+                            && txn.stack_handle_id(PlayerId(viewer as u8), entry.id) == Ok(&handle)
+                    })
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn fill(&mut self, txn: &RulesTxn, viewer: PlayerId) {
+        for object in self.object_reads_mut() {
+            object.fill(txn, viewer);
+        }
+        if let Some(stack) = &mut self.stack {
+            let alias = &mut stack.handles[usize::from(viewer.0)];
+            if alias.is_none() {
+                *alias = txn.stack_handle_id(viewer, stack.id).ok().cloned();
+            }
+        }
+    }
+
+    /// The one projection of a trigger's reads, for its order choice and
+    /// its stack entry alike.
+    pub(in crate::engine) fn project<
+        H: for<'a> From<&'a HandleId<b's'>>,
+        O: for<'a> From<&'a StoredObjectHandle>,
+    >(
+        &self,
+        txn: &RulesTxn,
+        viewer: PlayerId,
+    ) -> Vec<TriggerEventRead<H, O>> {
+        let mut reads = Vec::new();
+        for (&role, members) in &self.objects {
+            let mut read: Vec<_> = members
+                .iter()
+                .filter_map(|object| object.project(txn, viewer))
+                .collect();
+            read.sort_unstable();
+            reads.extend(
+                read.into_iter()
+                    .map(|(object, gone)| TriggerEventRead::Object {
+                        role,
+                        object: O::from(object),
+                        gone,
+                    }),
+            );
+        }
+        for (&role, &player) in &self.players {
+            if role != EventPlayerRole::ControllerOfEventObject
+                || self
+                    .controller_object
+                    .as_ref()
+                    .is_some_and(|object| object.known(viewer))
+            {
+                reads.push(TriggerEventRead::Player { role, player });
+            }
+        }
+        if let Some(amount) = self.amount.as_ref().and_then(|read| read.project(viewer)) {
+            reads.push(TriggerEventRead::Amount { amount });
+        }
+        if let Some(stack) = &self.stack
+            && let Some(handle) = &stack.handles[usize::from(viewer.0)]
+        {
+            reads.push(TriggerEventRead::Stack {
+                stack: H::from(handle),
+                gone: txn.stack_handle_id(viewer, stack.id).as_ref() != Ok(&handle),
+            });
+        }
+        reads
+    }
+}
+
 impl OrderReads {
-    pub(super) fn into_bound(mut self) -> Option<Box<BoundReads>> {
-        use EventPlayerRole::*;
-        // The controller read is conditional on the viewer knowing the object.
-        // A stack binding is public, so never carry that role over.
-        self.players.retain(|role, _| match role {
-            ControllerOfEventObject => false,
-            Caster | ActivatingPlayer | DamagedPlayer | DrawingPlayer | DefendingPlayer
-            | AttackingPlayer | AttackingOpponent | ActivePlayer | TargetingPlayer => true,
-        });
-        // CR 508.1b: the declared attacker is public. Its current
-        // handle lets a seat relate the trigger to the live combat row.
-        let attackers = self
-            .objects
-            .remove(&EventObjectRole::Attacked)
-            .unwrap_or_default();
-        BoundReads::new(self.players, attackers, self.amount)
+    /// CR 603.3b: the entry's bound, each seat's alias filled as the order
+    /// choice would before the bound is frozen.
+    pub(super) fn into_stack_bound(
+        mut self,
+        txn: &RulesTxn,
+        trigger: TriggerId,
+    ) -> Option<Box<StackBound>> {
+        for viewer in (0..4).map(PlayerId) {
+            if txn.trigger_handle(viewer, trigger).is_none() {
+                self.event.fill(txn, viewer);
+            }
+        }
+        self.into_event().map(Box::new)
+    }
+
+    /// The stack bound's operands, as recovery recaptures them.
+    pub(super) fn into_event(self) -> Option<StackBound> {
+        (!self.event.is_empty()).then_some(StackBound::Trigger(self.event))
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -152,48 +268,23 @@ impl OrderReads {
             .filter(|_| ability.granted().is_some())
             .map(|id| ObjectRead::capture(txn, id));
         Ok(Self {
-            objects,
-            players,
-            controller_object,
-            amount,
-            stack,
+            event: TriggerReads {
+                objects,
+                players,
+                controller_object,
+                amount,
+                stack,
+            },
             bearer,
         })
     }
 
-    fn object_reads_mut(&mut self) -> impl Iterator<Item = &mut ObjectRead> {
-        self.objects
-            .values_mut()
-            .flatten()
-            .chain(self.controller_object.iter_mut())
-            .chain(
-                self.amount
-                    .iter_mut()
-                    .flat_map(|amount| &mut amount.objects),
-            )
-            .chain(self.bearer.iter_mut())
-    }
-
     fn check_witness(&mut self, txn: &RulesTxn) -> bool {
-        if !self.object_reads_mut().all(|read| read.check_witness(txn)) {
-            return false;
-        }
-        if let Some(stack) = &mut self.stack {
-            for (viewer, handle) in stack.handles.iter_mut().enumerate() {
-                let Some(handle) = handle.take() else {
-                    continue;
-                };
-                if !handle.issued_to(viewer as u8)
-                    || txn.state.rules.stack.iter().any(|entry| {
-                        entry.id != stack.id
-                            && txn.stack_handle_id(PlayerId(viewer as u8), entry.id) == Ok(&handle)
-                    })
-                {
-                    return false;
-                }
-            }
-        }
-        true
+        self.event.check_witness(txn)
+            && self
+                .bearer
+                .as_mut()
+                .is_none_or(|read| read.check_witness(txn))
     }
 
     pub(super) fn validate(txn: &RulesTxn, trigger: &PendingTrigger) -> Result<(), String> {
@@ -213,59 +304,21 @@ impl OrderReads {
     }
 
     fn fill(&mut self, txn: &RulesTxn, viewer: PlayerId) {
-        for object in self.object_reads_mut() {
-            object.fill(txn, viewer);
-        }
-        if let Some(stack) = &mut self.stack {
-            let alias = &mut stack.handles[usize::from(viewer.0)];
-            if alias.is_none() {
-                *alias = txn.stack_handle_id(viewer, stack.id).ok().cloned();
-            }
+        self.event.fill(txn, viewer);
+        if let Some(bearer) = &mut self.bearer {
+            bearer.fill(txn, viewer);
         }
     }
 
     fn project(&self, txn: &RulesTxn, viewer: PlayerId, label: &mut CandidateLabel) {
-        for (&role, members) in &self.objects {
-            let mut read: Vec<_> = members
-                .iter()
-                .filter_map(|object| object.project(txn, viewer))
-                .collect();
-            read.sort_unstable_by(|a, b| a.object.cmp(&b.object));
-            label
-                .event_reads
-                .extend(read.into_iter().map(|entry| TriggerEventRead::Object {
-                    role,
-                    object: entry.object,
-                    gone: entry.gone,
-                }));
-        }
-        for (&role, &player) in &self.players {
-            if role != EventPlayerRole::ControllerOfEventObject
-                || self
-                    .controller_object
-                    .as_ref()
-                    .is_some_and(|object| object.known(viewer))
-            {
-                label
-                    .event_reads
-                    .push(TriggerEventRead::Player { role, player });
-            }
-        }
-        if let Some(amount) = self.amount.as_ref().and_then(|read| read.project(viewer)) {
-            label.event_reads.push(TriggerEventRead::Amount { amount });
-        }
-        if let Some(stack) = &self.stack
-            && let Some(handle) = &stack.handles[usize::from(viewer.0)]
-        {
-            label.event_reads.push(TriggerEventRead::Stack {
-                stack: handle.into(),
-                gone: txn.stack_handle_id(viewer, stack.id).as_ref() != Ok(&handle),
-            });
-        }
-        label.trigger_source = self
-            .bearer
-            .as_ref()
-            .and_then(|object| object.project(txn, viewer));
+        label.event_reads.extend(self.event.project(txn, viewer));
+        label.trigger_source = self.bearer.as_ref().and_then(|object| {
+            let (object, gone) = object.project(txn, viewer)?;
+            Some(TriggerSourceRef {
+                object: object.into(),
+                gone,
+            })
+        });
     }
 }
 

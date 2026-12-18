@@ -1148,7 +1148,7 @@ fn complete_stack_payment(
         .stack
         .last_mut()
         .ok_or("missing paid invocation")?
-        .bound = bound;
+        .bound = bound.map(|reads| Box::new(publish::StackBound::Payment(*reads)));
     match stack.kind {
         StackKind::Activated { ability, .. } => {
             txn.record_ability_activated(stack.id, stack.source_id()?, stack.controller, ability)?;
