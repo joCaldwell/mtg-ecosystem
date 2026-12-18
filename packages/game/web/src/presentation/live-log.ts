@@ -1020,7 +1020,7 @@ function players(lines: Lines, before: View, view: View, events: readonly Visibl
     }
     lines.at = undefined;
     if (player.monarch && !prior.monarch) lines.add(id, ['Became the monarch']);
-    // Core sends no event for it; a player keeps it for the rest of the game (CR 702.131b-c).
+    // Core sends no event for it; a player keeps it for the rest of the game (CR 702.131a-b).
     if (player.citys_blessing && !prior.citys_blessing) lines.add(id, ["Got the city's blessing"]);
     const left = events.findIndex((e) => e.kind === 'player_left' && e.player === id), gone = events[left];
     const removed = gone?.kind === 'player_left' && gone.permanents ? ` · ${gone.permanents} permanent${gone.permanents === 1 ? '' : 's'} removed` : '';
