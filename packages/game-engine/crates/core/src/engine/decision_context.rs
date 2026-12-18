@@ -533,10 +533,29 @@ fn zone_words(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle) -> &'stat
     }
 }
 
-/// CR 701.50b, 707.2, 708.2: both fields use the same last known face.
+/// CR 701.50b, 707.2: keep the last known face for a departed candidate.
 fn departed_label(txn: &RulesTxn, facts: &ObjectBefore) -> CandidateLabel {
-    let key = txn.fact_key(facts).ok().flatten();
+    let card = facts.object.card;
+    let token = txn
+        .state
+        .rules
+        .tokens
+        .get(&card)
+        .filter(|t| t.form() != tokens::IdentityForm::CardCopy);
+    // CR 708.9, 712.12a: only a permanent leaving face down reveals its
+    // actual front here. A face-down token has no printing (CR 708.2).
+    let key = if facts.face_down.is_some() {
+        (facts.zone == Zone::Battlefield && token.is_none())
+            .then(|| copiable_identity::ValuesKey::printed(card, CardFace::Front))
+    } else if facts.exiled_face_down.is_some() {
+        None
+    } else {
+        txn.fact_key(facts).ok().flatten()
+    };
     CandidateLabel {
+        departed_creator_oracle_id: token
+            .filter(|_| facts.zone == Zone::Battlefield && facts.face_down.is_none())
+            .and_then(|t| txn.token_creator_oracle_id(t).ok().flatten()),
         text: key
             .and_then(|key| txn.face_definition(key).ok())
             .map_or_else(|| "Face-down permanent".into(), |d| d.name.clone()),

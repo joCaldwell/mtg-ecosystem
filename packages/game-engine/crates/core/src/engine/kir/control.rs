@@ -45,39 +45,30 @@ fn optional_answered(
 ) -> Result<(), String> {
     if txn.table_events.is_some() {
         let source = txn.kernel_root()?.stack_id;
-        // CR 402.3: the event itself is unchanged, but identifying a branch
-        // under a private look could disclose which card the player saw.
+        // CR 402.3, 701.20e: even the existence of an answer can reveal
+        // whether the private card matched.
+        let mut private = matches!(node, Node::Optional { node, .. }
+            if execution::offered_without_private_read(node));
         let mut ancestor = queries::node_at_path(txn, &[])?.0;
-        let mut private = false;
-        let mut branch = false;
         for &index in task.path() {
-            match ancestor {
-                Node::Inspect { visibility, .. } => {
-                    private |= !matches!(visibility, mtg_contracts::kir::InspectVisibility::Public)
-                }
-                Node::If { .. } if private => {
-                    branch = true;
-                    break;
-                }
-                _ => {}
+            if let Node::Inspect { visibility, .. } = ancestor
+                && !matches!(visibility, mtg_contracts::kir::InspectVisibility::Public)
+            {
+                private = true;
+                break;
             }
             ancestor = ancestor
                 .child(index)
                 .ok_or("invalid kernel continuation address")?;
         }
-        let answer = if branch {
-            None
-        } else {
-            let (words, no) = decision_context::answer_words(node, task.on_decline(txn));
-            if accepted {
-                words.map(|(_, yes)| yes.into())
-            } else {
-                no
-            }
-        };
+        let answer = decision_context::answer_words(task, node, task.on_decline(txn), accepted);
         if let Some(events) = &mut txn.table_events {
             events.push(publish::table_events::Beat::OptionalAnswered(
-                player, accepted, source, answer,
+                player,
+                accepted,
+                source,
+                answer,
+                private.then_some(player),
             ));
         }
     }
@@ -452,6 +443,14 @@ where
 }
 
 impl Task {
+    /// The single incarnation a decision operand denotes, if present.
+    pub(crate) fn decision_object(&self, txn: &RulesTxn, object: &Ref) -> Option<ObjectId> {
+        match txn.evaluated_object(self, object).ok()? {
+            Resolved::Present(id) => Some(id),
+            Resolved::Absent(_) => None,
+        }
+    }
+
     pub(in crate::engine) fn scalar_payment(&self) -> Option<&Quantity> {
         match &self.stage {
             Stage::Ask(AskKind::ScalarPayment { amount, .. }) => Some(amount),

@@ -1039,6 +1039,23 @@ fn decline_action(choice: &Node, step: &Node) -> Option<String> {
 /// CR 608.2d: only printed instructions supply public answer words.
 /// A decline can have its own action even without a named acceptance.
 pub(in crate::engine) fn answer_words(
+    task: &kir::Task,
+    node: &Node,
+    decline: Option<&Node>,
+    accepted: bool,
+) -> Option<String> {
+    if let Some((_, yes, no)) = payment_offer(task, node) {
+        return Some(if accepted { yes } else { no });
+    }
+    let (words, no) = optional_words(node, decline);
+    if accepted {
+        words.map(|(_, yes)| yes.into())
+    } else {
+        no
+    }
+}
+
+fn optional_words(
     node: &Node,
     decline: Option<&Node>,
 ) -> (Option<(&'static str, &'static str)>, Option<String>) {
@@ -1113,26 +1130,64 @@ fn named_prompt(txn: &RulesTxn, viewer: PlayerId, node: &Node, prompt: &str) -> 
         return None;
     }
     let handle = txn.handle_for(viewer, id).ok()?;
-    let name = object_candidate_text(txn, viewer, &handle, false);
+    prompt_with_name(txn, viewer, &handle, stem)
+}
+
+fn prompt_with_name(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    handle: &ObjectHandle,
+    stem: &str,
+) -> Option<String> {
+    let id = txn.resolve_handle(viewer, handle).ok()?;
+    let name = if txn.current(id).ok()?.face_down.is_some() {
+        "Face-down permanent".into()
+    } else {
+        object_candidate_text(txn, viewer, handle, false)
+    };
     let named = format!("{stem} {name}?");
     (named.chars().count() <= 36).then_some(named)
+}
+
+fn question_subject(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    task: &kir::Task,
+    node: &Node,
+) -> Option<ObjectHandle> {
+    let player = match node {
+        Node::Optional { chooser, .. } => chooser,
+        Node::UnlessPays { payer, .. } | Node::IfPays { payer, .. } => payer,
+        _ => return None,
+    };
+    let (PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object }) = player else {
+        return None;
+    };
+    let id = task.decision_object(txn, object)?;
+    let current = txn.current(id).ok()?;
+    if current.zone != Zone::Battlefield || !txn.visible_to(viewer, current) {
+        return None;
+    }
+    txn.handle_for(viewer, id).ok()
 }
 
 fn payment_offer(task: &kir::Task, node: &Node) -> Option<Offer> {
     Some(match node {
         Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => {
-            let decline = match node {
-                Node::UnlessPays { payer, node, .. } => {
-                    unless_decline(payer, node).map(|(_, words)| words)
+            let alternative = match node {
+                Node::UnlessPays { payer, node, .. } => unless_decline(payer, node),
+                Node::IfPays { x: Some(_), .. } => {
+                    return Some(offer("Pay X?", "Choose X", "Don't pay"));
                 }
                 _ => None,
             };
+            let decline = alternative.as_ref().map(|(_, words)| words.as_str());
             if let Some(cost) = payment.chosen_object() {
                 let (verb, skip) = object_action(cost.action);
                 return Some(offer(
                     &format!("{}?", object_cost_name(cost)),
                     verb,
-                    decline.as_deref().unwrap_or(skip),
+                    decline.unwrap_or(skip),
                 ));
             }
             if let Some(n) = task.scalar_payment() {
@@ -1145,13 +1200,15 @@ fn payment_offer(task: &kir::Task, node: &Node) -> Option<Offer> {
                 return Some(offer(
                     &format!("{action}?"),
                     &action,
-                    decline.as_deref().unwrap_or("Pay nothing"),
+                    decline.unwrap_or("Pay nothing"),
                 ));
             }
             offer(
-                "Pay this cost?",
+                alternative
+                    .as_ref()
+                    .map_or("Pay this cost?", |(prompt, _)| prompt),
                 "Pay",
-                decline.as_deref().unwrap_or("Don't pay"),
+                decline.unwrap_or("Don't pay"),
             )
         }
         _ => return None,
@@ -1191,25 +1248,22 @@ pub(super) fn optional(
             Frame::RevealAsDrawn { .. } => offer("Reveal for miracle?", "Reveal", "Keep private"),
             Frame::ResolutionPayment { payment, .. } => {
                 show_instruction = true;
-                let saved = match txn.saved_frame(payment.resume) {
-                    Ok(Frame::Kernel { task }) => txn.node_at(task).ok().map(|(n, _)| n),
-                    _ => None,
-                };
                 mana = Some(payment.cost.clone());
-                match saved {
-                    Some(Node::IfPays { x: Some(_), .. }) => {
+                if let Ok(Frame::Kernel { task }) = txn.saved_frame(payment.resume)
+                    && let Ok((node, _)) = txn.node_at(task)
+                    && let Some(offer) = payment_offer(task, node)
+                {
+                    if matches!(node, Node::IfPays { x: Some(_), .. }) {
                         mana = None;
-                        offer("Pay X?", "Choose X", "Don't pay")
                     }
-                    Some(Node::UnlessPays { payer, node, .. })
-                        if let Some((prompt, no)) = unless_decline(payer, node) =>
-                    {
-                        offer(prompt, "Pay", &no)
-                    }
-                    _ => offer("Pay this cost?", "Pay", "Don't pay"),
+                    ctx.about = question_subject(txn, d.player, task, node);
+                    offer
+                } else {
+                    offer("Pay this cost?", "Pay", "Don't pay")
                 }
             }
             Frame::Kernel { task } if let Some(node) = node => {
+                ctx.about = question_subject(txn, d.player, task, node);
                 show_instruction = task.candidate(node).is_none();
                 if let Some(Verb::Play {
                     cost, any_number, ..
@@ -1220,7 +1274,7 @@ pub(super) fn optional(
                     }
                     play_offer(txn, task, d, ctx, *any_number)
                 } else {
-                    let (words, decline) = answer_words(node, task.on_decline(txn));
+                    let (words, decline) = optional_words(node, task.on_decline(txn));
                     if let (Some((prompt, yes)), Some(no)) = (words, &decline) {
                         let prompt = named_prompt(txn, d.player, node, prompt)
                             .unwrap_or_else(|| prompt.into());
@@ -1239,6 +1293,13 @@ pub(super) fn optional(
                 _ => offer("Reveal a qualifying card?", "Reveal", "Keep private"),
             },
         }
+    };
+    let prompt = if prompt == "Pay this cost?"
+        && let Some(handle) = &ctx.about
+    {
+        prompt_with_name(txn, d.player, handle, "Pay for").unwrap_or(prompt)
+    } else {
+        prompt
     };
     if show_instruction && ctx.detail.is_none() {
         ctx.detail = ctx.instruction.as_ref().map(|i| i.text.clone());

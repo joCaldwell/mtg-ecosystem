@@ -1472,9 +1472,12 @@ pub struct ChoiceGroup {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateLabel {
-    /// Printed card of a departed candidate as it last existed (CR 701.50b).
+    /// Printed card as last known, or its revealed front face if it left the battlefield face down (CR 701.50b, 708.9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub departed_oracle_id: Option<String>,
+    /// Creator of a departed token, as shown on the live token. Prefer departed_oracle_id for copies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub departed_creator_oracle_id: Option<String>,
     /// None for no card list or if the decider cannot identify every card.
     /// An empty pile is Some([]) (CR 700.3d).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2136,10 +2139,9 @@ pub enum VisibleTableEvent {
         handle: StackHandle,
         passed: Vec<PlayerId>,
     },
-    /// CR 608.2d: a player answered an optional effect during resolution.
+    /// CR 608.2d: a player answered an optional effect or payment during resolution.
     /// A draw count above zero is a yes. Skipped players raise no event.
-    /// Neither answer to a question conditional on privately looked-at
-    /// cards is published (CR 402.3, 701.20e).
+    /// Only the chooser receives an answer under a private look (CR 402.3, 701.20e).
     OptionalAnswered {
         /// Public words of the chosen instruction, when safe to name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
