@@ -4,7 +4,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-/// One occurrence's scry, prevention and kept-permanent beats.
+/// One occurrence's prevention and kept-permanent beats.
 pub(super) fn beats(facts: &OccurrenceResult) -> Vec<Beat> {
     let mut beats = prevented(facts);
     // CR 701.19a-b, 122.1c, 702.12b, 702.89a: the kind is set only with
@@ -18,21 +18,26 @@ pub(super) fn beats(facts: &OccurrenceResult) -> Vec<Beat> {
     {
         beats.push(Beat::Kept(*object, *by));
     }
-    // CR 701.22a, 701.22d: only a scry partitions a library top to its
-    // bottom (a surveil goes to the graveyard and names its own action).
-    // It completes even when the library was empty.
-    if let ProposedEvent::PartitionLibraryTop {
+    beats
+}
+
+/// CR 701.22a, 701.22d: only a scry partitions a library top to its bottom
+/// (a surveil goes to the graveyard and names its own action). It completes
+/// even when the library was empty, and follows the placement it made, as
+/// every keyword action follows its results.
+pub(super) fn scry(facts: &OccurrenceResult) -> Option<Beat> {
+    let ProposedEvent::PartitionLibraryTop {
         player,
         destination: mtg_contracts::kir::LibraryPartitionDestination::Bottom,
         ..
     } = &facts.proposed
-        && let Some(change) = &facts.actual.library
-    {
-        let looked = u32::try_from(change.top.len() + change.bottom.len()).unwrap_or(u32::MAX);
-        let action = TableKeywordAction::Scry { looked };
-        beats.push(Beat::KeywordAction(*player, action, vec![], None));
-    }
-    beats
+    else {
+        return None;
+    };
+    let change = facts.actual.library.as_ref()?;
+    let looked = u32::try_from(change.top.len() + change.bottom.len()).unwrap_or(u32::MAX);
+    let action = TableKeywordAction::Scry { looked };
+    Some(Beat::KeywordAction(*player, action, vec![], None))
 }
 
 /// CR 615.1a, 120.8: each settled hit a prevention applied to, with the

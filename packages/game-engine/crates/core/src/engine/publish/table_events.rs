@@ -291,6 +291,7 @@ impl TableEvents {
             for beat in facts::beats(facts)
                 .into_iter()
                 .chain(library::beats(before, cause, facts, occurrence))
+                .chain(facts::scry(facts))
             {
                 push(beat);
             }
