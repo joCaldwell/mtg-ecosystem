@@ -1160,10 +1160,7 @@ fn question_subject(
         Node::UnlessPays { payer, .. } | Node::IfPays { payer, .. } => payer,
         _ => return None,
     };
-    let (PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object }) = player else {
-        return None;
-    };
-    let id = task.decision_object(txn, object)?;
+    let id = task.decision_object(txn, player)?;
     let current = txn.current(id).ok()?;
     if current.zone != Zone::Battlefield || !txn.visible_to(viewer, current) {
         return None;

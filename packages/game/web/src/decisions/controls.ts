@@ -201,7 +201,7 @@ export function candidateOption(
   const ordinal = label?.ordinal ? ` · ${label.ordinal}` : '';
   const mana = label?.mana ? ` ${costText(label.mana)}` : '';
   const terms = label?.terms?.length ? ` · ${label.terms.join(', ')}` : '';
-  const oracle = label?.departed_oracle_id ?? (label?.hit ? null : source?.oracle_id);
+  const oracle = label?.departed_oracle_id ?? label?.departed_creator_oracle_id ?? (label?.hit ? null : source?.oracle_id);
   const permission = label?.permission_oracle_id;
   const grantor = permission && permission !== source?.oracle_id ? labels.find((l) => l.oracle_id === permission)?.name : null;
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;

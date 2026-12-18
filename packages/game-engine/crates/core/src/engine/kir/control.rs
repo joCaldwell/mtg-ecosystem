@@ -443,8 +443,34 @@ where
 }
 
 impl Task {
-    /// The single incarnation a decision operand denotes, if present.
-    pub(crate) fn decision_object(&self, txn: &RulesTxn, object: &Ref) -> Option<ObjectId> {
+    /// The one object whose controller or owner answers, directly or
+    /// through a player loop. A bound player alone identifies no object.
+    pub(crate) fn decision_object(&self, txn: &RulesTxn, player: &PlayerExpr) -> Option<ObjectId> {
+        let player = if let PlayerExpr::Is {
+            who: Ref::BoundVar { id },
+        } = player
+        {
+            let mut ancestor = queries::node_at_path(txn, &[]).ok()?.0;
+            let mut domain = None;
+            for &index in self.path() {
+                if let Node::ForEach {
+                    var,
+                    over: Domain::Players { players },
+                    ..
+                } = ancestor
+                    && var == id
+                {
+                    domain = Some(players);
+                }
+                ancestor = ancestor.child(index)?;
+            }
+            domain?
+        } else {
+            player
+        };
+        let (PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object }) = player else {
+            return None;
+        };
         match txn.evaluated_object(self, object).ok()? {
             Resolved::Present(id) => Some(id),
             Resolved::Absent(_) => None,
