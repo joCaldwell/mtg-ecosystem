@@ -51,9 +51,12 @@ struct Status<'a> {
     human_decision_token: Option<&'a str>,
     /// The human seat's native clock ran out; the game cannot resume.
     human_clock_expired: bool,
-    /// The worker paused for a resource limit or an automated seat's failure,
-    /// or faulted; the game cannot continue.
+    /// The worker paused for a resource limit or an automated seat's failure;
+    /// the game cannot continue.
     stalled: bool,
+    /// An advance faulted and the worker paused at its last good boundary;
+    /// the game cannot continue.
+    rule_fault: bool,
     outcome: &'a Option<RulesResult>,
 }
 fn err(e: impl std::fmt::Display) -> String {
@@ -695,9 +698,9 @@ pub async fn run(root: &Path) -> Result<(), String> {
             allow_recovery_pause = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::Running | crate::protocol::ExecutionStatus::Waiting | crate::protocol::ExecutionStatus::Applied | crate::protocol::ExecutionStatus::Queued));
             let token = match &resume.state { ResumeState::Available { observation } => observation.decision.as_ref().map(|d| d.id.0.clone()), ResumeState::Pending => None };
             if token != waiting.token { waiting = Wait { since: if token.is_some() { Some(now()?) } else { None }, token }; project(&root.join("wait.json"), &waiting, &mut wait_written)?; }
-            let human_clock_expired = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused)) && broker.host_clock_expired(0).await.map_err(|e| format!("native clock_expired(0) failed: {e:?}"))?;
-            let stalled = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused | crate::protocol::ExecutionStatus::Faulted));
-            project(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), human_clock_expired, stalled, outcome: &resume.outcome }, &mut status_written)?;
+            let paused = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused));
+            let pause = if paused { broker.host_pause(0).await.map_err(|e| format!("native head_pause(0) failed: {e:?}"))? } else { Default::default() };
+            project(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), human_clock_expired: pause.clock_expired, stalled: paused && !pause.rule_fault, rule_fault: pause.rule_fault, outcome: &resume.outcome }, &mut status_written)?;
             if !ready {
                 println!("{}", serde_json::json!({"version":1,"origin":native_origin,"session":epoch.file_name().and_then(|n| n.to_str()).ok_or("invalid session")?,"catalog_sha256":match_catalog}));
                 std::io::stdout().flush().map_err(err)?;

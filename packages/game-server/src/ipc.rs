@@ -456,7 +456,8 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                     if [
                         "worker is not paused",
                         "exhausted clock cannot be refilled by resume",
-                        "terminal/faulted worker cannot change clock state",
+                        "finished worker cannot change clock state",
+                        crate::worker::RULE_FAULT_REFUSED,
                         "invalid resource pause cause",
                     ]
                     .contains(&reason.as_str()) =>

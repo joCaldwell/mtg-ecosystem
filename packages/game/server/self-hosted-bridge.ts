@@ -33,7 +33,7 @@ interface SpeculativeSlot {
   controller: AbortController;
   ready: boolean;
 }
-const STOP_REASONS = new Set(["consumer_failed", "human_timeout", "native_unavailable", "identity_mismatch", "lifetime_exceeded", "owner_paused", "owner_ended", "completed", "shutdown", "owner_deleted"]);
+const STOP_REASONS = new Set(["consumer_failed", "rule_fault", "human_timeout", "native_unavailable", "identity_mismatch", "lifetime_exceeded", "owner_paused", "owner_ended", "completed", "shutdown", "owner_deleted"]);
 const hexGameId = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
 const gameId = (value: unknown) => typeof value === "object" && value !== null && hexGameId((value as GameStopTarget).id);
 
@@ -205,7 +205,7 @@ async function perform(
           if (combined.aborted || games.size > 0 || speculative.get(game.id) !== slot) throw new Error("Speculative match cancelled");
           const status = await adapter.status(game, combined);
           if (combined.aborted || games.size > 0 || speculative.get(game.id) !== slot) throw new Error("Speculative match cancelled");
-          if (status.outcome !== null || status.human_clock_expired || !status.consumers.every(c => c === "running")) throw new Error("Speculative match not ready");
+          if (status.outcome !== null || status.human_clock_expired || status.rule_fault || !status.consumers.every(c => c === "running")) throw new Error("Speculative match not ready");
           const collected = await collectOpening(adapter, { ...game, catalog_sha256: status.catalog_sha256 }, combined);
           if (combined.aborted || games.size > 0 || speculative.get(game.id) !== slot || !collected?.opening) throw new Error("Speculative opening unavailable");
           slot.ready = true;
@@ -232,7 +232,7 @@ async function perform(
       await adapter.ensure(game, signal);
       if (args.with_status !== true) return null;
       const status = await adapter.status(game, signal);
-      if (args.opening === true && status.outcome === null && !status.human_clock_expired && status.consumers.every(c => c === "running")) {
+      if (args.opening === true && status.outcome === null && !status.human_clock_expired && !status.rule_fault && status.consumers.every(c => c === "running")) {
         const collected = await collectOpening(adapter, { ...game, catalog_sha256: status.catalog_sha256 }, signal).catch(() => undefined);
         if (collected?.opening) return packJson({ status, opening: { bootstrap_file: collected.bootstrap_file, ...collected.opening } });
       }
