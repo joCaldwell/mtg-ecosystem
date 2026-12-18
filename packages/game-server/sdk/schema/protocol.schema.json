@@ -4609,6 +4609,11 @@
             "type": "string"
           },
           {
+            "const": "prepared",
+            "description": "CR 723.3a: a marker on a permanent with a prepare spell.",
+            "type": "string"
+          },
+          {
             "const": "ring_bearer",
             "description": "CR 701.54a: held only while control lasts.",
             "type": "string"
@@ -8280,6 +8285,11 @@
           {
             "const": "adventurer_v1",
             "description": "CR 716: an adventurer card and its Adventure spell.",
+            "type": "string"
+          },
+          {
+            "const": "preparation_v1",
+            "description": "CR 723: preparation cards and their exile copies.",
             "type": "string"
           },
           {
@@ -13361,6 +13371,11 @@
             "type": "string"
           },
           {
+            "const": "preparation",
+            "description": "CR 723.3: the inset is never a castable face.",
+            "type": "string"
+          },
+          {
             "const": "split",
             "description": "CR 709.3–4: two spell halves on one card.",
             "type": "string"
@@ -15916,6 +15931,11 @@
               "monstrous",
               "goaded"
             ],
+            "type": "string"
+          },
+          {
+            "const": "prepared",
+            "description": "CR 723.3a: a marker on a permanent with a prepare spell.",
             "type": "string"
           },
           {
@@ -24835,6 +24855,11 @@
               "monstrous",
               "goaded"
             ],
+            "type": "string"
+          },
+          {
+            "const": "prepared",
+            "description": "CR 723.3a: a marker on a permanent with a prepare spell.",
             "type": "string"
           },
           {
@@ -34688,6 +34713,11 @@
             "type": "string"
           },
           {
+            "const": "preparation",
+            "description": "CR 723.3: the inset is never a castable face.",
+            "type": "string"
+          },
+          {
             "const": "split",
             "description": "CR 709.3–4: two spell halves on one card.",
             "type": "string"
@@ -38011,6 +38041,11 @@
             "type": "string"
           },
           {
+            "const": "prepared",
+            "description": "CR 723.3a: a marker on a permanent with a prepare spell.",
+            "type": "string"
+          },
+          {
             "const": "ring_bearer",
             "description": "CR 701.54a: held only while control lasts.",
             "type": "string"
@@ -38043,12 +38078,17 @@
           "monstrous": {
             "type": "boolean"
           },
+          "prepared": {
+            "description": "CR 723.3a: the permanent has the prepared designation.",
+            "type": "boolean"
+          },
           "ring_bearer": {
             "type": "boolean"
           }
         },
         "required": [
           "monstrous",
+          "prepared",
           "goaders"
         ],
         "type": "object"
@@ -57659,6 +57699,11 @@
             "type": "string"
           },
           {
+            "const": "preparation",
+            "description": "CR 723.3: the inset is never a castable face.",
+            "type": "string"
+          },
+          {
             "const": "split",
             "description": "CR 709.3–4: two spell halves on one card.",
             "type": "string"
@@ -60990,6 +61035,11 @@
             "type": "string"
           },
           {
+            "const": "prepared",
+            "description": "CR 723.3a: a marker on a permanent with a prepare spell.",
+            "type": "string"
+          },
+          {
             "const": "ring_bearer",
             "description": "CR 701.54a: held only while control lasts.",
             "type": "string"
@@ -61022,12 +61072,17 @@
           "monstrous": {
             "type": "boolean"
           },
+          "prepared": {
+            "description": "CR 723.3a: the permanent has the prepared designation.",
+            "type": "boolean"
+          },
           "ring_bearer": {
             "type": "boolean"
           }
         },
         "required": [
           "monstrous",
+          "prepared",
           "goaders"
         ],
         "type": "object"
