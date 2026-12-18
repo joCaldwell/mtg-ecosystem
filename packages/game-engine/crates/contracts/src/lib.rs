@@ -2697,6 +2697,18 @@ pub enum OpeningHandAction {
 }
 
 #[mtg_de::via_value(crate)]
+/// CR 709.5: the two synthesized lock states of a Room on the battlefield.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RoomStates {
+    /// Neither half unlocked: the shared type line only; no name, mana cost,
+    /// colour or rules text (CR 201.2a, 202.3a).
+    pub locked: Definition,
+    /// Both halves unlocked: the combined characteristics, the left half's
+    /// abilities before the right half's (CR 709.4).
+    pub unlocked: Definition,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
@@ -2714,6 +2726,12 @@ pub struct Definition {
     /// [`Definition::faces`] never offers it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fused: Option<Box<Definition>>,
+    /// CR 709.5, 709.5c: a Room's battlefield values with neither or both
+    /// halves unlocked; one unlocked half is this root or `back_face`. Only
+    /// a split root with a shared type line owns it, and
+    /// [`Definition::faces`] never offers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<Box<RoomStates>>,
     /// Offline compiler-owned labels; absent on historical IR and synthetic definitions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_labels: Option<SourceLabels>,
@@ -3404,6 +3422,10 @@ impl Definition {
         }
         if let Some(fused) = &self.fused {
             set.extend(fused.requirements());
+        }
+        if let Some(room) = &self.room {
+            set.extend(room.locked.requirements());
+            set.extend(room.unlocked.requirements());
         }
         set
     }

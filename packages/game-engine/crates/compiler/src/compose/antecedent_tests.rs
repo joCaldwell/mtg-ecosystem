@@ -32,6 +32,7 @@ fn heroic_modal_graveyard_and_ambiguous_antecedents() {
             kind: CardKind::Creature,
             additional_types: &[],
             subtypes: &[],
+            door: None,
         };
         trigger(
             &c,
