@@ -894,6 +894,7 @@ fn zone_cast_offer(
     let (card, face, grant) = match action {
         Action::Cast { card } => (card, CardFace::Front, GrantChoice::Printed),
         Action::CastBackFace { card } => (card, CardFace::Back, GrantChoice::Printed),
+        Action::CastFused { card } => (card, CardFace::Fused, GrantChoice::Printed),
         Action::CastGranted { card, face, source } => (
             card,
             *face,
@@ -949,8 +950,22 @@ fn candidate_label(
         identified_candidate_object(txn, viewer, id)?;
         txn.described_source(viewer, id, kind, ability)
     };
-    let play_text = |verb: &str, object: &ObjectHandle, back| {
-        let name = object_candidate_text(txn, viewer, object, back);
+    let chosen_face = |object: &ObjectHandle, face| {
+        txn.resolve_handle(viewer, object)
+            .ok()
+            .filter(|&id| identified_candidate_object(txn, viewer, id).is_some())
+            .and_then(|id| txn.card_definition(id.card).ok()?.face(face))
+    };
+    let play_text = |verb: &str, object: &ObjectHandle, face| {
+        let name = match face {
+            CardFace::Front => object_candidate_text(txn, viewer, object, false),
+            CardFace::Back => object_candidate_text(txn, viewer, object, true),
+            // CR 702.102b: a fused split spell has both halves' names.
+            CardFace::Fused => format!(
+                "{} fused",
+                chosen_face(object, face).map_or("Card", |d| d.name.as_str())
+            ),
+        };
         if let Some(owner) = offered_owner(txn, viewer, object) {
             return format!("{verb} {}'s {name}", player_name(owner));
         }
@@ -967,21 +982,22 @@ fn candidate_label(
             .unwrap_or_else(|| "Choose payment order".into()),
         Candidate::Action { action } => match action {
             Action::Pass => "Pass".into(),
-            Action::PlayLand { object } => play_text("Play", object, false),
-            Action::CastGranted { card, face, .. } => {
-                play_text("Cast", card, *face == CardFace::Back)
-            }
+            Action::PlayLand { object } => play_text("Play", object, CardFace::Front),
+            Action::CastGranted { card, face, .. } => play_text("Cast", card, *face),
             Action::Cast { card } => {
                 source = describe(card, DecisionSourceKind::Spell, None);
-                play_text("Cast", card, false)
+                play_text("Cast", card, CardFace::Front)
             }
-            Action::PlayLandBackFace { object } | Action::CastBackFace { card: object } => {
-                let cast = matches!(action, Action::CastBackFace { .. });
-                let definition = txn
-                    .resolve_handle(viewer, object)
-                    .ok()
-                    .filter(|&id| identified_candidate_object(txn, viewer, id).is_some())
-                    .and_then(|id| txn.card_definition(id.card).ok()?.face(CardFace::Back));
+            Action::PlayLandBackFace { object }
+            | Action::CastBackFace { card: object }
+            | Action::CastFused { card: object } => {
+                let cast = !matches!(action, Action::PlayLandBackFace { .. });
+                let face = if matches!(action, Action::CastFused { .. }) {
+                    CardFace::Fused
+                } else {
+                    CardFace::Back
+                };
+                let definition = chosen_face(object, face);
                 if cast {
                     source = definition.and_then(|d| {
                         Some(DecisionSource {
@@ -993,7 +1009,7 @@ fn candidate_label(
                         })
                     });
                 }
-                play_text(if cast { "Cast" } else { "Play" }, object, true)
+                play_text(if cast { "Cast" } else { "Play" }, object, face)
             }
             Action::ActivateAbility { object, ability } => {
                 let id = txn

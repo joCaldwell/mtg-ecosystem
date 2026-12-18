@@ -2532,6 +2532,9 @@ pub enum CardFace {
     #[default]
     Front,
     Back,
+    /// CR 702.102a-b: a split card with fuse cast from its owner's hand as
+    /// both halves: one fused split spell with their combined characteristics.
+    Fused,
 }
 impl CardFace {
     pub fn is_front(&self) -> bool {
@@ -2542,6 +2545,9 @@ impl CardFace {
         match self {
             Self::Front => Self::Back,
             Self::Back => Self::Front,
+            // CR 712.7: only a transforming permanent turns over; a fused
+            // split spell has no other face.
+            Self::Fused => Self::Fused,
         }
     }
 }
@@ -2700,6 +2706,12 @@ pub struct Definition {
     /// definition owns it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub back_face: Option<Box<Definition>>,
+    /// CR 702.102b-d: a split card with fuse cast as both halves: the
+    /// combined characteristics and the left half's instructions then the
+    /// right half's, lowered as one program. Only a split root owns it, and
+    /// [`Definition::faces`] never offers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fused: Option<Box<Definition>>,
     /// Offline compiler-owned labels; absent on historical IR and synthetic definitions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_labels: Option<SourceLabels>,
@@ -2860,6 +2872,7 @@ impl Definition {
         match face {
             CardFace::Front => Some(self),
             CardFace::Back => self.back_face.as_deref(),
+            CardFace::Fused => self.fused.as_deref(),
         }
     }
 
@@ -3386,6 +3399,9 @@ impl Definition {
                 FaceLayout::Single | FaceLayout::ModalDoubleFaced => Capability::ModalDoubleFacedV1,
             });
             set.extend(back.requirements());
+        }
+        if let Some(fused) = &self.fused {
+            set.extend(fused.requirements());
         }
         set
     }

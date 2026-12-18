@@ -522,6 +522,7 @@ pub fn encode(
                 Action::Cast { card: h } => (11, object(h), -1, 0, 0),
                 Action::PlayLandBackFace { object: h } => (10, object(h), -1, 1, 0),
                 Action::CastBackFace { card: h } => (11, object(h), -1, 1, 0),
+                Action::CastFused { card: h } => (11, object(h), -1, 5, 0),
                 Action::CastGranted {
                     card: h,
                     face,

@@ -654,6 +654,7 @@ fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
     match cmd {
         "cast" => Action::Cast { card: object },
         "cast_back" => Action::CastBackFace { card: object },
+        "cast_fused" => Action::CastFused { card: object },
         "cast_down" => Action::CastFaceDown { card: object },
         "exile_hand" => Action::ExileFromHand { card: object },
         "land" => Action::PlayLand { object },
@@ -679,8 +680,8 @@ fn run_cmd(g: &mut Game, raw: &str) {
     match cmd {
         "play" => run_driver_cmd(g, false, rest),
         "use" => run_driver_cmd(g, true, rest),
-        "cast" | "cast_back" | "cast_down" | "exile_hand" | "land" | "land_back" | "cast_grant"
-        | "face_up" | "face_up_cost" | "act" => {
+        "cast" | "cast_back" | "cast_fused" | "cast_down" | "exile_hand" | "land" | "land_back"
+        | "cast_grant" | "face_up" | "face_up_cost" | "act" => {
             Driver::action(g, priority_action(g, cmd, rest));
         }
         // `mana N.O=P`: option O with output P chosen up front.

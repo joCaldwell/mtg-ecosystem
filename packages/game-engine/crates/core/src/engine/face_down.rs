@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     layout: FaceLayout::Single,
     back_face: None,
+    fused: None,
     source_labels: None,
     flashback: None,
     graveyard_costs: vec![],

@@ -142,6 +142,9 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 Action::CastBackFace { card } => {
                     txn.announce_priority_spell(input.player, card.card, CardFace::Back)?;
                 }
+                Action::CastFused { card } => {
+                    txn.announce_priority_spell(input.player, card.card, CardFace::Fused)?;
+                }
                 Action::CastGranted { card, face, source } => {
                     txn.announce_granted_spell(input.player, card.card, face, source)?
                 }

@@ -399,6 +399,7 @@ pub(crate) fn basic_landwalk(filter: &ast::ObjectFilter) -> Option<KeywordAbilit
 /// [`KeywordAbility`] names; any other keyword rejects by name.
 const NAMED: &[&str] = &[
     "equip",
+    "fuse",
     "foretell",
     "enchant",
     "devoid",

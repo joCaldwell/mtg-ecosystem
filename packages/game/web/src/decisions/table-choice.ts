@@ -196,7 +196,7 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
  * a hand card dragged to the battlefield takes the only one, or opens the
  * card's menu when core offers several (or none). */
 export function playOffers(request: Decision, options: readonly TableOption[]): TableOption[] {
-  const plays = new Set(['play_land', 'play_land_back_face', 'cast', 'cast_back_face', 'cast_granted', 'cast_face_down']);
+  const plays = new Set(['play_land', 'play_land_back_face', 'cast', 'cast_back_face', 'cast_fused', 'cast_granted', 'cast_face_down']);
   return [...new Map(options.flatMap((option) => {
     const c = request.candidates[option.index];
     return c?.candidate === 'action' && plays.has(c.action.action) ? [[option.index, option] as const] : [];

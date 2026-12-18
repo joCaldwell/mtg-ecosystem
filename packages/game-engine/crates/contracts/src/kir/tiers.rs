@@ -348,8 +348,8 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     if !reviewed_cast_and_activation_paths(d) {
         tiers = Tiers::EXECUTES;
     }
-    if let Some(back) = &d.back_face {
-        tiers = tiers.meet(definition_execution_tiers(back)?);
+    for face in d.back_face.iter().chain(&d.fused) {
+        tiers = tiers.meet(definition_execution_tiers(face)?);
     }
     Ok(tiers)
 }

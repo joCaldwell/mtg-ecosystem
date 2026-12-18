@@ -41,6 +41,19 @@ fn aftermath() {
     ]);
 }
 
+/// CR 702.102a-d: fused from hand, one spell pays both costs, keeps its face
+/// through recovery and destroys both halves' targets.
+#[test]
+fn fuse() {
+    mtg_witness::run_cases(&[(
+        "Wear // Tear fused from hand",
+        &[record!("9842734c-1eac-4509-a731-4c22017ae586")],
+        "0H Wear; 1B Sol Ring; 1B Glorious Anthem; 0B Mountain*2; 0B Plains",
+        "cast_fused 0; t 1,2; req; chk cost=1+R,W; pay 3,4,5; recover; settle",
+        "zone 0=G0; zone 1=G1; zone 2=G1",
+    )]);
+}
+
 #[test]
 fn split_halves_characteristics_privacy_and_departed_queries() {
     for (face, color, mv, board, script, exp) in [

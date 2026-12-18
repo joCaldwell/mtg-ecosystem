@@ -241,14 +241,12 @@ fn play_offers(
     let spell = (!spell.is_empty()).then_some(spell);
     let mut offers = vec![];
     for &object in &play.remaining {
-        for face in [CardFace::Front, CardFace::Back] {
+        // CR 702.102a: fused only from hand (`allows_cast_origin`).
+        for face in [CardFace::Front, CardFace::Back, CardFace::Fused] {
             if action == PlayAction::Play
                 && txn.resolution_land_face(play.chooser, (object, face), &frame)?
             {
-                offers.push(match face {
-                    CardFace::Front => Action::PlayLand { object },
-                    CardFace::Back => Action::PlayLandBackFace { object },
-                });
+                offers.extend(Action::play_land(object, face));
             } else if txn
                 .resolution_spell_announcement(
                     play.chooser,
@@ -259,10 +257,7 @@ fn play_offers(
                 )?
                 .is_some()
             {
-                offers.push(match face {
-                    CardFace::Front => Action::Cast { card: object },
-                    CardFace::Back => Action::CastBackFace { card: object },
-                });
+                offers.push(Action::cast(object, face));
             }
         }
     }
@@ -315,6 +310,7 @@ fn step_plays(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         Candidate::Action { action } if offers.contains(action) => match *action {
             Action::Cast { card } => ((card, CardFace::Front), false),
             Action::CastBackFace { card } => ((card, CardFace::Back), false),
+            Action::CastFused { card } => ((card, CardFace::Fused), false),
             Action::PlayLand { object } => ((object, CardFace::Front), true),
             Action::PlayLandBackFace { object } => ((object, CardFace::Back), true),
             _ => return Err("ineligible resolution play".into()),

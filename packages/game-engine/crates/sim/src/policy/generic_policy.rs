@@ -1968,11 +1968,7 @@ impl Strategy<'_> {
         self.memory.planned_x = x;
         self.memory.mana_plan = plan;
         self.memory.payment.action = Some(PaymentAction::Cast(d.oracle_id.clone(), o.zone, face));
-        let card = o.handle.clone();
-        Some(match face {
-            CardFace::Front => Action::Cast { card },
-            CardFace::Back => Action::CastBackFace { card },
-        })
+        Some(Action::cast(o.handle.clone(), face))
     }
     fn granted_cast(
         &mut self,
@@ -2708,13 +2704,11 @@ impl Strategy<'_> {
                 }
                 if d.layout == FaceLayout::Split || transformed_cast {
                     // CR 702.146a, 709.3a: price the chosen face only if the
-                    // engine offers this exact cast.
-                    for face in d.faces() {
-                        let card = o.handle.clone();
-                        let action = match face {
-                            CardFace::Front => Action::Cast { card },
-                            CardFace::Back => Action::CastBackFace { card },
-                        };
+                    // engine offers this exact cast; both halves fused first
+                    // (CR 702.102a).
+                    let fused = d.fused.is_some().then_some(CardFace::Fused);
+                    for face in fused.into_iter().chain(d.faces()) {
+                        let action = Action::cast(o.handle.clone(), face);
                         if Self::offered(observation, &action)
                             && let Some(half) = d.face(face)
                             && let Some(action) = self.cast_face(v, o, half, face, game)
