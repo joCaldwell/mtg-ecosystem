@@ -28,6 +28,7 @@ export function resumeMessage({ admission, game }: GameLaunchResult): string {
   if (admission.state !== "supported" || !admission.launch_ready) return admissionMessage(admission);
   if (game?.state === "completed" || game?.state === "interrupted") return "This game has ended and can’t be resumed.";
   if (game?.state === "provisioning") return "The server is still preparing the game.";
+  if (game?.pause === "rule_fault") return "The game hit a rules error and can’t continue.";
   if (game?.pause === "consumer_failed") return "An automated opponent failed to start. Try resuming again.";
   if (game?.pause === "identity_mismatch") return "The server couldn’t verify the saved table. Check the server version before trying again.";
   return "The decks passed the check, but the server couldn’t restart the table. Check its status on Play.";

@@ -22,6 +22,7 @@ function gameState(game: GameRecord): string {
   if (game.state === "active") return "In progress";
   if (game.state === "provisioning") return "Starting";
   if (game.pause === "owner_paused") return "Paused by you";
+  if (game.pause === "rule_fault") return "Stopped · rules error";
   if (game.pause === "native_unavailable" && game.absent_since != null) return "Waiting for the server";
   return "Paused";
 }

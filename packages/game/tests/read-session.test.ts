@@ -103,9 +103,9 @@ test('identity fields, profile, viewer, observation version and atomic stream pa
   const current = resumeRead(binding, null, structuredClone(original));
   const paused = resumeRead(binding, current, { ...current, next: '2', state: { status: 'pending' }, lifecycle: { status: 'resource_paused' } });
   assert.equal(paused.state, current.state);
-  const ended = streamRead(binding, paused, { protocol_version: 2, entries: [{ cursor: '3', publication: { kind: 'lifecycle', status: { status: 'faulted' } } }, { cursor: '4', publication: { kind: 'outcome', result: { outcome: 'win', player: 2 } } }], next: '4', has_more: false });
+  const ended = streamRead(binding, paused, { protocol_version: 2, entries: [{ cursor: '3', publication: { kind: 'lifecycle', status: { status: 'running' } } }, { cursor: '4', publication: { kind: 'outcome', result: { outcome: 'win', player: 2 } } }], next: '4', has_more: false });
   assert.equal(ended.outcome?.outcome, 'win'); assert.equal(paused.outcome, null);
-  assert.throws(() => streamRead(binding, paused, { protocol_version: 2, entries: [{ cursor: '3', publication: { kind: 'lifecycle', status: { status: 'faulted' } } }], next: '4', has_more: false }), SessionFailure);
+  assert.throws(() => streamRead(binding, paused, { protocol_version: 2, entries: [{ cursor: '3', publication: { kind: 'lifecycle', status: { status: 'running' } } }], next: '4', has_more: false }), SessionFailure);
   assert.throws(() => resumeRead(binding, paused, original), SessionFailure);
 
   const foreign = structuredClone(original);

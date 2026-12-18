@@ -1751,7 +1751,7 @@ mod resume_reader {
         let prior = reader.read(0).unwrap();
         let mut sql = f.sql();
         let tx = sql.transaction().unwrap();
-        append_lifecycle(&tx, ExecutionStatus::Faulted);
+        append_lifecycle(&tx, ExecutionStatus::ResourcePaused);
         assert_eq!(reader.read(0).unwrap(), prior);
         tx.rollback().unwrap();
         assert_eq!(reader.read(0).unwrap(), prior);
@@ -2325,6 +2325,46 @@ mod worker {
         let recovered = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
         assert_eq!(recovered.head, head);
     }
+    #[test]
+    fn rule_fault_pauses_at_the_last_good_boundary_and_replays() {
+        let (temp, mut worker) = create();
+        settle(&mut worker);
+        let (seat, keep) = keep(&worker, 1);
+        let id = keep.command_id.clone();
+        worker.submit(seat, keep, now(&worker)).unwrap();
+        let (before, cursor) = (worker.state_sha256().unwrap(), worker.host.viewer_cursors);
+        worker.forced_fault = Some(before.clone());
+        let status = worker.advance(now(&worker)).unwrap();
+        assert_eq!(status, ExecutionStatus::ResourcePaused);
+        let reason = PauseReason::RuleFault;
+        assert_eq!(worker.host.phase, WorkerPhase::Paused { reason });
+        let fault = worker.host.rule_fault.clone().unwrap();
+        assert_eq!((fault.fault, fault.boundary), (None, worker.head.boundary));
+        assert_eq!(worker.state_sha256().unwrap(), before);
+        let pending = worker.command_execution(seat, &id).unwrap().unwrap();
+        assert_eq!(pending.status, CommandExecutionStatus::Pending);
+        // Each seat gets only the pause: no view, delta or event.
+        for (index, after) in cursor.into_iter().enumerate() {
+            let page = worker.stream_page(index as u8, after, 8).unwrap();
+            let entries = page.decode().unwrap().entries;
+            let [entry] = &entries[..] else {
+                panic!("one entry")
+            };
+            let status = ExecutionStatus::ResourcePaused;
+            assert_eq!(entry.publication, Publication::Lifecycle { status });
+        }
+        assert!(worker.clock(ClockControl::Resume, now(&worker)).is_err());
+        let (head, host) = (worker.head.clone(), worker.host.clone());
+        drop(worker);
+        // The record is proved by running the advance again: the real engine
+        // does not fault here, so recovery fails closed.
+        let open = |hook| {
+            Worker::recover_forcing_fault(&temp.pod(), catalog(), "a1", Instant::now(), hook)
+        };
+        assert!(open(None).is_err());
+        let recovered = open(Some(before)).unwrap();
+        assert_eq!((recovered.head, recovered.host), (head, host));
+    }
     /// Hold Main 1 and every stack object for the human.
     fn main_pilot() -> mtg_server::protocol::AutopilotRequest {
         use mtg_core::TurnStep;
@@ -2567,7 +2607,7 @@ mod worker {
         assert_eq!(recovered.state_sha256().unwrap(), digest);
         assert_eq!(recovered.game.journal().len(), 1);
         let mut reference = recovered.game.fork();
-        let expected = AdvanceStop::from_advance(reference.advance(Budget::new(QUANTUM)));
+        let expected = AdvanceStop::from_advance(reference.advance(Budget::new(QUANTUM))).unwrap();
         recovered.advance(now(&recovered)).unwrap();
         assert_eq!(
             recovered.state_sha256().unwrap(),
@@ -2655,8 +2695,8 @@ mod worker {
         // The lifecycle reads the expired seat from the committed head.
         let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
         let record = mtg_server::store::head_record(&db).unwrap().unwrap();
-        assert!(clock_expired(&record, index).unwrap());
-        assert!(!clock_expired(&record, (index + 1) % 4).unwrap());
+        assert!(head_pause(&record, index).unwrap().clock_expired);
+        assert!(!head_pause(&record, (index + 1) % 4).unwrap().clock_expired);
         drop(db);
         for seat in 0..4u8 {
             assert!(
@@ -2758,6 +2798,7 @@ mod worker {
                 host: initial_host.clone(),
                 recent: Recent::default(),
                 expected_head: initial_head.clone(),
+                forced_fault: None,
             };
             let mut pool = AfterHashPool::new().unwrap();
             for (index, record) in records.iter().enumerate() {

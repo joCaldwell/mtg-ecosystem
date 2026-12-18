@@ -33,7 +33,7 @@ test('live table preserves exact totals, private hand image rules, and own-origi
   changed.state.observation.view.players[0]!.mana = { G: '9007199254740993' };
   changed.state.observation.view.players[1]!.restricted_mana = [{ color: 'R', amount: '2',
     restriction: { permit: [{ purchase: 'spell', filter: [{ atom: 'type', kind: 'creature' }] }] } }] as never;
-  changed.lifecycle = { status: 'faulted' };
+  changed.lifecycle = { status: 'resource_paused' };
   const table = livePlayModel(changed, metadata)!;
   assert.equal(table.player.life, '9007199254740993');
   assert.equal(table.player.pool?.mana.G, '9007199254740993');

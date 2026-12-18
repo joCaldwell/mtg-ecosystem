@@ -337,7 +337,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
           return false;
         }
         const validStatus = statusValid(status, !!record.server);
-        if (!validStatus || !sameIdentity(record.identity, status.identity) || status.outcome !== null || status.human_clock_expired || status.consumers.some(v => v !== "running")) {
+        if (!validStatus || !sameIdentity(record.identity, status.identity) || status.outcome !== null || status.human_clock_expired || status.rule_fault || status.consumers.some(v => v !== "running")) {
           void evictSpeculative(entry);
           return false;
         }
@@ -410,7 +410,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   function statusValid(status: NativeGameStatus, remote: boolean): boolean {
     // A server's clock is its own, so only the site's host is held to `now()`.
     return !!status && validIdentity(status.identity) && /^[a-f0-9]{64}$/.test(status.catalog_sha256) && Array.isArray(status.consumers) && status.consumers.length === 3 && status.consumers.every(v => ["running", "failed", "stopped"].includes(v)) &&
-      typeof status.human_clock_expired === "boolean" &&
+      typeof status.human_clock_expired === "boolean" && typeof status.rule_fault === "boolean" &&
       (status.human_waiting_since === null || Number.isSafeInteger(status.human_waiting_since) && status.human_waiting_since >= 0 && (remote || status.human_waiting_since <= now())) &&
       (status.outcome === null || status.outcome.kind === "draw" || status.outcome.kind === "win" && [0, 1, 2, 3].includes(status.outcome.winner));
   }
@@ -470,6 +470,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       // The native clock is the human's decision limit; its seats stop on it,
       // so read it before their exit looks like a consumer failure.
       if (status.human_clock_expired) { await pause(native, record, "human_timeout"); return record; }
+      // A rules error stops the game for good; resuming would only replay it.
+      if (status.rule_fault) { await pause(native, record, "rule_fault"); return record; }
       if (status.consumers.some(v => v !== "running")) { await pause(native, record, "consumer_failed"); return record; }
       if (!record.server) {
         if (record.host_waiting_since === undefined) record.human_waiting_since = status.human_waiting_since;
@@ -536,7 +538,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
           const saved = db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(record.id) as { record_json: string } | undefined;
           return saved ? JSON.parse(saved.record_json) as GameRecord : null;
         })();
-        if (row && restartActor && !closed && (!row.server || options.servers?.browser_session_qualified(row.server)) && row.state === "paused" && row.pause !== "human_timeout" && row.pause !== "lifetime_exceeded") {
+        if (row && restartActor && !closed && (!row.server || options.servers?.browser_session_qualified(row.server)) && row.state === "paused" && row.pause !== "human_timeout" && row.pause !== "lifetime_exceeded" && row.pause !== "rule_fault") {
           failures.delete(row.id); endAbsence(row); row.state = "provisioning"; row.pause = null; row.consumers_stopped = false;
           if (!writeRecord(row)) throw new ServiceError("This game is no longer available.", 404);
         }

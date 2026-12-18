@@ -25,7 +25,7 @@ export interface ConsumerBootstrap {
 }
 type Failure = 'bootstrap_invalid' | 'manifest_identity' | 'protocol_invalid'
   | 'unexpected_request' | 'invalid_candidates' | 'foreign_observation'
-  | 'stale_revision' | 'invalid_response' | 'host_paused' | 'host_faulted'
+  | 'stale_revision' | 'invalid_response' | 'host_paused'
   | 'command_cancelled' | 'retry_limit' | 'http_failure' | 'deadline'
   | 'input_limit' | 'cancelled' | 'consumer_failure';
 class ConsumerFailure extends Error {
@@ -269,7 +269,6 @@ export async function runFoundationsConsumer(input: ConsumerBootstrap, options: 
             case 'lifecycle':
               switch (entry.publication.status.status) {
                 case 'resource_paused': throw new ConsumerFailure('host_paused');
-                case 'faulted': throw new ConsumerFailure('host_faulted');
                 case 'cancelled': throw new ConsumerFailure('command_cancelled');
                 case 'rejected': throw new ConsumerFailure('invalid_response');
                 case 'finished': noFurtherCommands = true; break;

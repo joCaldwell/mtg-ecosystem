@@ -839,7 +839,6 @@ pub enum ExecutionStatus {
     Cancelled,
     Rejected,
     ResourcePaused,
-    Faulted,
     Finished,
 }
 #[mtg_de::via_value]
