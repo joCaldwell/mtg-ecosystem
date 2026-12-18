@@ -1772,8 +1772,8 @@ fn compose_face(
                             )?);
                             labels.triggered.push(label);
                         }
-                        [one] if one.keyword == "outlast" => {
-                            definition.activated.push(keywords::outlast(
+                        [one] if matches!(one.keyword.as_str(), "outlast" | "level up") => {
+                            definition.activated.push(keywords::counter_activation(
                                 keywords::Holder::of(&card),
                                 one,
                                 label,

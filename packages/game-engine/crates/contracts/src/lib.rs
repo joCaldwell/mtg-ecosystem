@@ -440,6 +440,8 @@ pub enum Capability {
     SuspendV1,
     /// CR 702.62a, 701.56a: time counters.
     TimeCountersV1,
+    /// CR 702.87a, 711.2: level counters.
+    LevelCountersV1,
     /// CR 707.5, 614.1c: a permanent may enter as a copy of one on the
     /// battlefield.
     EnterAsCopyV1,

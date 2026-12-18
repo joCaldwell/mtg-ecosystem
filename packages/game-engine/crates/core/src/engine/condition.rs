@@ -35,8 +35,8 @@ use crate::query::{self, ObjectFacts, Tri};
 use history_query::HistoryContext;
 use mtg_contracts::CardKind as Kind;
 use mtg_contracts::kir::{
-    Amount, Atom, Cmp, Cond, DistinctCharacteristic, HistoryAggregate, HistoryQuery, HistoryWindow,
-    Measure, PlayerExpr, Pred, Ref, Resolved, SetExpr, Stat, ZoneExpr,
+    Amount, Atom, Cmp, Cond, CounterKind, DistinctCharacteristic, HistoryAggregate, HistoryQuery,
+    HistoryWindow, Measure, PlayerExpr, Pred, Ref, Resolved, SetExpr, Stat, ZoneExpr,
 };
 
 /// One value a condition read: an operand, a boolean leaf (0 or 1), or the
@@ -669,6 +669,12 @@ impl Walk<'_, '_, '_> {
                         Atom::ClassLevel { cmp, level } => {
                             source.designations.level_matches(*cmp, *level)
                         }
+                        // CR 711.2: compare the live count, independent of layers.
+                        Atom::Counters {
+                            counter: Some(CounterKind::Level),
+                            cmp: cmp @ (Cmp::AtLeast | Cmp::AtMost),
+                            value,
+                        } => compare(&source.counter_count(&CounterKind::Level), *cmp, value),
                         Atom::Tapped => source.tapped,
                         Atom::Untapped => !source.tapped,
                         _ => return Err("unchecked static source condition".into()),

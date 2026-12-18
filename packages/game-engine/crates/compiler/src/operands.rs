@@ -4351,6 +4351,7 @@ pub(crate) fn object_counter_kind(name: &str) -> Result<kir::CounterKind, Failur
         }),
         "stun" => Ok(kir::CounterKind::Stun),
         "lore" => Ok(kir::CounterKind::Lore),
+        "level" => Ok(kir::CounterKind::Level),
         "time" => Ok(kir::CounterKind::Time),
         "shield" => Ok(kir::CounterKind::Shield),
         "finality" => Ok(kir::CounterKind::Finality),

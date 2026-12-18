@@ -638,6 +638,18 @@ impl Checker<'_> {
             {
                 Ok(false)
             }
+            // CR 711.2: both bounds of a level symbol read the same permanent.
+            (CondSite::Static, Ref::Source)
+                if filter.0.iter().all(|atom| {
+                    matches!(atom, Atom::Counters {
+                    counter: Some(CounterKind::Level),
+                    cmp: Cmp::AtLeast | Cmp::AtMost,
+                    value,
+                } if !value.is_negative())
+                }) =>
+            {
+                Ok(false)
+            }
             // CR 701.37b, 110.5: a persistent marker or the tap status,
             // independent of continuous layers.
             (CondSite::Static, Ref::Source)

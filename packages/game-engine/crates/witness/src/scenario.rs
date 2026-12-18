@@ -354,6 +354,7 @@ fn parse_counter(s: &str) -> CounterKind {
         "loyalty" => CounterKind::Loyalty,
         "stun" => CounterKind::Stun,
         "lore" => CounterKind::Lore,
+        "level" => CounterKind::Level,
         "time" => CounterKind::Time,
         "shield" => CounterKind::Shield,
         "finality" => CounterKind::Finality,

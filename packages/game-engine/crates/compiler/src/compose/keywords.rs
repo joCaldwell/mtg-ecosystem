@@ -409,6 +409,7 @@ const NAMED: &[&str] = &[
     "disturb",
     "split second",
     "outlast",
+    "level up",
     "living weapon",
     "for mirrodin!",
     "job select",
@@ -584,7 +585,7 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
         "kicker" | "multikicker" | "squad" | "buyback" | "evoke" | "echo" | "entwine"
         | "escalate" | "overload" | "unearth" | "encore" | "embalm" | "eternalize" | "dash"
         | "escape" | "cycling" | "ninjutsu" | "flashback" | "morph" | "megamorph" | "outlast"
-        | "spectacle" | "disturb" | "foretell" | "madness" | "miracle" => &["cost"],
+        | "level up" | "spectacle" | "disturb" | "foretell" | "madness" | "miracle" => &["cost"],
         "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],
@@ -887,25 +888,38 @@ fn equip_ability(
     }
 }
 
-/// CR 702.107a: pay mana and tap this permanent to put a +1/+1
-/// counter on it. The activation has sorcery timing.
-pub(super) fn outlast(
+/// CR 702.87a, 702.107a: both place one counter at sorcery speed.
+/// Only outlast taps the source.
+pub(super) fn counter_activation(
     holder: Holder,
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
     if !holder.permanent {
-        return Err(unsupported("keyword", "keyword:outlast:source"));
+        return Err(unsupported(
+            "keyword",
+            format!("keyword:{}:source", keyword.keyword),
+        ));
     }
-    let mana = keyword_mana(keyword, "Outlast", text)?;
+    let (name, counter) = match keyword.keyword.as_str() {
+        "outlast" => ("Outlast", kir::CounterKind::PlusOnePlusOne),
+        "level up" => ("Level up", kir::CounterKind::Level),
+        _ => return Err(unsupported("keyword", "keyword:counter-activation")),
+    };
+    let mut cost = vec![CostTerm::Mana {
+        cost: keyword_mana(keyword, name, text)?,
+    }];
+    if keyword.keyword == "outlast" {
+        cost.push(CostTerm::TapSource);
+    }
     let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
     program.instructions.push(kernel(
         kir::Node::Do(kir::Verb::put_counters(
             kir::SetExpr::One {
                 object: kir::Ref::Source,
             },
-            kir::CounterKind::PlusOnePlusOne,
+            counter,
             kir::Amount::fixed(1),
         )),
         block,
@@ -919,7 +933,7 @@ pub(super) fn outlast(
         cost_changes: vec![],
         functioning_zone: FunctioningZone::Battlefield,
         restriction: None,
-        cost: ActivationCost(vec![CostTerm::Mana { cost: mana }, CostTerm::TapSource]),
+        cost: ActivationCost(cost),
         program,
     })
 }
@@ -2654,7 +2668,7 @@ pub(super) fn granted(
         "outlast" => {
             let spelling = format!("Outlast {}", single_mana(keyword).unwrap_or_default());
             (
-                Activated(outlast(holder, keyword, block, &spelling)?),
+                Activated(counter_activation(holder, keyword, block, &spelling)?),
                 spelling,
             )
         }

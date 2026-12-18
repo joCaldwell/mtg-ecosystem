@@ -320,6 +320,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::OpeningHandActionV1
         | C::HandExileV1
         | C::SuspendV1
+        | C::LevelCountersV1
         | C::TimeCountersV1 => Tiers::EXECUTES,
     }
 }

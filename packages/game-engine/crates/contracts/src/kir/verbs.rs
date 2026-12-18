@@ -333,6 +333,9 @@ pub enum CounterKind {
     /// CR 715.2b and 715.4.
     #[serde(deserialize_with = "no_operands")]
     Lore,
+    /// CR 702.87a, 711.2: level symbols read these counters.
+    #[serde(deserialize_with = "no_operands")]
+    Level,
     /// CR 702.62a, 701.56a: suspend and time travel read and change them.
     #[serde(deserialize_with = "no_operands")]
     Time,
@@ -431,6 +434,7 @@ impl CounterKind {
             | Self::MinusOneMinusOne
             | Self::Stun
             | Self::Lore
+            | Self::Level
             | Self::Time
             | Self::Shield
             | Self::Finality => true,
