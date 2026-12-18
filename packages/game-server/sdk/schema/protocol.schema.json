@@ -41776,6 +41776,17 @@
               "cost": {
                 "$ref": "#/definitions/ManaCost"
               },
+              "life": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Life still due when this payment completes (CR 119.4, 601.2h)."
+              },
               "pool": {
                 "$ref": "#/definitions/ManaPool"
               },
@@ -64568,6 +64579,17 @@
             "properties": {
               "cost": {
                 "$ref": "#/definitions/ManaCost"
+              },
+              "life": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Life still due when this payment completes (CR 119.4, 601.2h)."
               },
               "pool": {
                 "$ref": "#/definitions/ManaPool"
