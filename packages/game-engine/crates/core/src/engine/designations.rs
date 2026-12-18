@@ -405,7 +405,7 @@ fn designation_batch(txn: &RulesTxn) -> Result<Option<(BatchCause, EventGroup)>,
             .entry(frame.stack_id)?
             .source
             .ok_or("level activation without source")?;
-        // CR 400.7, 702.26b, 603.2f: no change to an absent or already matching source.
+        // CR 400.7, 702.26b, 603.2e: no change to an absent or already matching source.
         if !txn
             .current(object)
             .is_ok_and(|o| o.present_on_battlefield() && o.designations.class_level != Some(*level))

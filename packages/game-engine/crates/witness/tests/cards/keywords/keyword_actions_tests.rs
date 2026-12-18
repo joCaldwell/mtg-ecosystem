@@ -622,7 +622,7 @@ fn class_levels() {
             "Wizard Class draws on gaining level two and rewards only later level-three draws",
             &[record!(witness_only "36f68aa3-9955-46f1-bc87-497f16ef5222")],
             "any; 0B Wizard Class; 0B Grizzly Bears; 0B Island*8; libs Island*6",
-            "chk level 0=-; chk can_act 0.1=n; use 0 pay=2..=4; recover; chk level 0=2; chk hand 0=2; chk ctr 1:+1=0; use 0.1 pay=5..=9; to_choice; t 1; settle",
+            "chk level 0=-; chk can_act 0.1=n; use 0 pay=2..=4 prio; pass 4; req; chk triggers=1; chk reads 1=-; recover; chk level 0=2; settle; chk hand 0=2; chk ctr 1:+1=0; use 0.1 pay=5..=9; to_choice; t 1; settle",
             "level 0=3; ctr 1:+1=1",
         ),
         (

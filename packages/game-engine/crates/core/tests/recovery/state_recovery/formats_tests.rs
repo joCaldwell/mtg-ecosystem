@@ -1481,6 +1481,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         .get_mut(&CardId(0))
         .unwrap()
         .designations;
+    marks.class_level = Some(2);
     marks.monstrous = true;
     marks.goaders.push(PlayerId(1));
     let d = pass_to(&mut g, Reason::Attackers);

@@ -1137,14 +1137,14 @@ pub(super) fn pattern(
                 }))
             })
         }
-        T::BecomesClassLevel(change) => {
-            typed_fields(trigger)?;
-            let level = class::level(change.level)?;
-            tiers(None, Err(unbound()), &|| Ok(Some(EventPattern::BecomesStatus {
+        T::BecomesClassLevel(change) => tiers(
+            None,
+            Ok(EventPattern::BecomesStatus {
                 object: Pred::source(),
-                status: kir::ObjectStatus::ClassLevel(level),
-            })))
-        }
+                status: kir::ObjectStatus::ClassLevel(class::level(change.level)?),
+            }),
+            &none,
+        ),
         T::BecomesStatus(change) if change.status == ast::TriggerBecomesStatusStatus::Monstrous => {
             tiers(None, Err(unbound()), &|| {
                 if !only(trigger, &["what", "status"])

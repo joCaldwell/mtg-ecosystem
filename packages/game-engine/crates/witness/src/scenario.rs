@@ -1186,10 +1186,8 @@ fn check_one(g: &Game, raw: &str) {
         }
         "lib" | "lib_order" => {
             let libraries = &g.state.rules.libraries;
-            let got = libraries
-                .get(&PlayerId(parse_u8(arg)))
-                .map(Vec::as_slice)
-                .unwrap_or_default();
+            let seat = PlayerId(parse_u8(arg));
+            let got = libraries.get(&seat).map(Vec::as_slice).unwrap_or_default();
             if key == "lib" {
                 assert_eq!(got.len(), parse_u32(rhs) as usize, "{raw}");
             } else {

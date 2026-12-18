@@ -197,6 +197,7 @@ pub(crate) fn format_projection_capture() -> String {
         .get_mut(&id.card)
         .unwrap()
         .designations;
+    marks.class_level = Some(2);
     marks.monstrous = true;
     marks.goaders.push(PlayerId(1));
     let rm = r#"{"restriction":{"permit":[{"purchase":"activation","source":[],"battlefield":false}]},"color":"C","amount":"2"}"#;
