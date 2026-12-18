@@ -1456,14 +1456,36 @@ pub fn check_event(
     linked_type: bool,
 ) -> Result<(), KirError> {
     check_event_branches(pattern, (attachment, linked_type), 0, None)?;
-    if matches!(pattern, EventPattern::AnyOf { .. })
-        && pattern
-            .alternatives()
-            .any(|branch| matches!(branch, EventPattern::Grouped { .. }))
-    {
-        return Err(KirError::Scope(
-            "grouped alternatives must share a membership boundary".into(),
-        ));
+    // CR 603.2c, 700.1: a group and a sibling must never claim the same
+    // actual member. Entry and damage have distinct event kinds. Graveyard
+    // movement can overlap other zone events, so keep it standalone.
+    if matches!(pattern, EventPattern::AnyOf { .. }) {
+        use EventPattern::*;
+        let (mut entry, mut damage) = (None, None);
+        let overlap =
+            || KirError::Scope("grouped alternatives must share a membership boundary".into());
+        for branch in pattern.alternatives() {
+            // check_event_branches proves each group's members are homogeneous.
+            let (member, grouped) = match branch {
+                Grouped { pattern, .. } => (pattern.alternatives().next().unwrap(), true),
+                event => (event, false),
+            };
+            let previous = match member {
+                Enters { .. } => &mut entry,
+                DealsDamage { .. } | IsDealtDamage { .. } => &mut damage,
+                _ if grouped => return Err(overlap()),
+                // CR 305.1, 603.6a: playing a land or moving a card out
+                // of a graveyard can be the very same entry.
+                LandPlayed { .. } | Moves { to: None, .. } => &mut entry,
+                _ => continue,
+            };
+            if previous
+                .replace(grouped)
+                .is_some_and(|prior| prior || grouped)
+            {
+                return Err(overlap());
+            }
+        }
     }
     if pattern.functioning_zone().is_none() {
         return Err(KirError::Scope(

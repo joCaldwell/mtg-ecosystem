@@ -1831,14 +1831,14 @@ fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruc
 pub(super) fn unordered_visibility_order(
     txn: &RulesTxn,
     objects: impl Iterator<Item = ObjectId>,
-) -> Vec<ObjectId> {
+) -> Result<Vec<ObjectId>, String> {
     unordered_visibility_order_with(txn, objects.map(|id| (id, ())))
 }
 
 fn unordered_visibility_order_with<K: Copy + Ord>(
     txn: &RulesTxn,
     objects: impl Iterator<Item = (ObjectId, K)>,
-) -> Vec<ObjectId> {
+) -> Result<Vec<ObjectId>, String> {
     let mut rows = objects
         .map(|(id, continuing_position)| {
             // A departed searcher can retain its found set in the saved
@@ -1870,22 +1870,28 @@ fn unordered_visibility_order_with<K: Copy + Ord>(
             };
             // A generated definition's Oracle ID embeds an engine ID. Its
             // visible template has a name and public printed characteristics.
-            let token = txn.state.rules.tokens.get(&id.card).map(|token| {
-                let definition = &token.definition;
-                let chars = &definition.characteristics;
-                (
-                    definition.name.as_str(),
-                    chars.kind,
-                    &chars.additional_types,
-                    &chars.subtypes,
-                    &chars.colors,
-                    chars.all_creature_types,
-                    &chars.power,
-                    &chars.toughness,
-                    &definition.keywords,
-                    &definition.protection_qualities,
-                )
-            });
+            let token = txn
+                .state
+                .rules
+                .tokens
+                .get(&id.card)
+                .map(|_| txn.physical_definition(id.card))
+                .transpose()?
+                .map(|definition| {
+                    let chars = &definition.characteristics;
+                    (
+                        definition.name.as_str(),
+                        chars.kind,
+                        &chars.additional_types,
+                        &chars.subtypes,
+                        &chars.colors,
+                        chars.all_creature_types,
+                        &chars.power,
+                        &chars.toughness,
+                        &definition.keywords,
+                        &definition.protection_qualities,
+                    )
+                });
             let key = (
                 card.owner,
                 zone,
@@ -1901,18 +1907,18 @@ fn unordered_visibility_order_with<K: Copy + Ord>(
                     .and_then(AttachmentHost::player),
                 continuing_position,
             );
-            (key, id)
+            Ok((key, id))
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, String>>()?;
     rows.sort_by(|(a, _), (b, _)| a.cmp(b));
-    rows.into_iter().map(|(_, successor)| successor).collect()
+    Ok(rows.into_iter().map(|(_, successor)| successor).collect())
 }
 
 fn graveyard_arrivals<'a>(
     txn: &RulesTxn,
     before: &RulesTxn,
     movements: impl Iterator<Item = &'a MoveOutcome>,
-) -> Vec<ObjectId> {
+) -> Result<Vec<ObjectId>, String> {
     let arrivals = movements.filter_map(|movement| {
         let Zone::Graveyard { .. } = movement.destination else {
             return None;
@@ -1960,7 +1966,7 @@ fn publish_actuals(
         });
     // Reserve at the settlement boundary, before a trigger can capture a
     // successor and before general visibility walks the physical table.
-    let public_order = unordered_visibility_order(txn, hidden_departures.map(|object| object.id));
+    let public_order = unordered_visibility_order(txn, hidden_departures.map(|object| object.id))?;
     let battlefield = public_order
         .iter()
         .copied()
@@ -1974,7 +1980,7 @@ fn publish_actuals(
     }
     // CR 404.1–3: append once per settled wave. Only actual graveyard
     // arrivals enter the pile, and simultaneous arrivals use public facts.
-    for object in graveyard_arrivals(txn, before, movements()) {
+    for object in graveyard_arrivals(txn, before, movements())? {
         let Zone::Graveyard { owner } = txn.current(object)?.zone else {
             return Err("graveyard arrival changed zone before publication".into());
         };
@@ -1992,7 +1998,7 @@ fn publish_actuals(
             .filter(|movement| matches!(movement.from, Zone::Library { .. }))
             .filter_map(|movement| txn.current(movement.successor).ok())
             .filter(|object| matches!(object.zone, Zone::Hand { .. }));
-        let hand_order = unordered_visibility_order(txn, found.map(|object| object.id));
+        let hand_order = unordered_visibility_order(txn, found.map(|object| object.id))?;
         if hand_order.len() > 1 {
             for object in hand_order {
                 if let Zone::Hand { owner } = txn.current(object)?.zone {

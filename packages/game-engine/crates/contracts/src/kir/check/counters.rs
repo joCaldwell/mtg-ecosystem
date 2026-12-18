@@ -172,6 +172,8 @@ impl VerbDesc for Counters {
             }
             (Verb::DesignateObjects { on, designation }, None) => {
                 match (designation, on) {
+                    // CR 723.3a checks for a prepare spell at resolution.
+                    (ObjectDesignation::Prepared, _) => {}
                     (
                         ObjectDesignation::RingBearer,
                         SetExpr::Pool {

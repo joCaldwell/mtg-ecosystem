@@ -489,6 +489,8 @@ pub enum Capability {
     TransformingDoubleFacedV1,
     /// CR 716: an adventurer card and its Adventure spell.
     AdventurerV1,
+    /// CR 723: preparation cards and their exile copies.
+    PreparationV1,
     /// CR 709.3–4: one split half on the stack, combined elsewhere.
     SplitV1,
     /// CR 701.27a,g: an ability of a permanent transforms that permanent.
@@ -2567,6 +2569,8 @@ pub enum FaceLayout {
     Transforming,
     /// CR 716.3: cast normally or as its Adventure (the back part).
     Adventurer,
+    /// CR 723.3: the inset is never a castable face.
+    Preparation,
     /// CR 709.3–4: two spell halves on one card.
     Split,
 }
@@ -3390,6 +3394,7 @@ impl Definition {
             set.insert(match self.layout {
                 FaceLayout::Transforming => Capability::TransformingDoubleFacedV1,
                 FaceLayout::Adventurer => Capability::AdventurerV1,
+                FaceLayout::Preparation => Capability::PreparationV1,
                 FaceLayout::Split => Capability::SplitV1,
                 FaceLayout::Single | FaceLayout::ModalDoubleFaced => Capability::ModalDoubleFacedV1,
             });

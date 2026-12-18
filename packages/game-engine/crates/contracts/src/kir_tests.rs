@@ -96,6 +96,7 @@ fn event_patterns_scope_control_zones_and_votes() {
 ok|0|{"event":"cast","caster":$YT,"spell":[],"not_from":"own_hand"}
 ok|0|{"event":"becomes_tapped","object":[{"atom":"is","object":{"ref":"source"}}]}
 ok|1|{"event":"dies","object":[{"atom":"is","object":{"ref":"attached_to"}},{"atom":"type","kind":"creature"}]}
+err|0|{"event":"any_of","first":{"event":"grouped","by":"event","pattern":{"event":"enters","object":$C}},"second":{"event":"enters","object":[]}}
 err|0|{"event":"any_of","first":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]},"second":{"event":"enters","object":[{"atom":"is","object":{"ref":"attached_to"}}]}}
 err|0|{"event":"any_of","first":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]},"second":{"event":"cast","caster":$YT,"spell":[{"atom":"is","object":{"ref":"source"}}]}}
 err|0|{"event":"cast","caster":$YT,"spell":[],"from":"own_graveyard","not_from":"own_hand"}

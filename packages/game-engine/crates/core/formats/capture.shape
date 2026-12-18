@@ -76,10 +76,11 @@ $.context.observation.view.objects[].characteristics.subtypes[]: string
 $.context.observation.view.objects[].characteristics.toughness: null
 $.context.observation.view.objects[].characteristics.toughness: string
 $.context.observation.view.objects[].controller: number
-$.context.observation.view.objects[].designations {class_level,goaders,monstrous}
+$.context.observation.view.objects[].designations {class_level,goaders,monstrous,prepared}
 $.context.observation.view.objects[].designations.class_level: number
 $.context.observation.view.objects[].designations.goaders[]: number
 $.context.observation.view.objects[].designations.monstrous: bool
+$.context.observation.view.objects[].designations.prepared: bool
 $.context.observation.view.objects[].entered_this_turn: bool
 $.context.observation.view.objects[].handle: string
 $.context.observation.view.objects[].marked_damage: string
@@ -298,10 +299,11 @@ $.projection.battlefield{}.copy.key.card: string
 $.projection.battlefield{}.copy.key.face: string
 $.projection.battlefield{}.copy.kind: string
 $.projection.battlefield{}.counters: []
-$.projection.battlefield{}.designations {class_level,goaders,monstrous}
+$.projection.battlefield{}.designations {class_level,goaders,monstrous,prepared}
 $.projection.battlefield{}.designations.class_level: number
 $.projection.battlefield{}.designations.goaders[]: number
 $.projection.battlefield{}.designations.monstrous: bool
+$.projection.battlefield{}.designations.prepared: bool
 $.projection.battlefield{}.keyword_rank: number
 $.projection.battlefield{}.keyword_timestamp: number
 $.projection.battlefield{}.loyalty_counters: string

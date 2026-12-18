@@ -1643,7 +1643,10 @@ fn layered_predicate(filter: &Pred, layer: Layer, source: Option<&crate::Definit
         | Atom::NotBasic
         | Atom::ManaCostX {}
         | Atom::Designated {
-            designation: ObjectDesignation::Monstrous | ObjectDesignation::RingBearer,
+            designation:
+                ObjectDesignation::Monstrous
+                | ObjectDesignation::Prepared
+                | ObjectDesignation::RingBearer,
         }
         | Atom::Tapped
         | Atom::Untapped
@@ -1802,7 +1805,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         Atom::ControlledBy { player } => battlefield && player_is_bound(player),
         Atom::OwnedBy { player } => player_is_bound(player),
         Atom::Designated {designation:ObjectDesignation::Goaded}=>false,
-        Atom::Designated {designation:ObjectDesignation::Monstrous | ObjectDesignation::RingBearer} | Atom::Tapped | Atom::Untapped | Atom::Token | Atom::NotToken => battlefield,
+        Atom::Designated {designation:ObjectDesignation::Monstrous | ObjectDesignation::Prepared | ObjectDesignation::RingBearer} | Atom::Tapped | Atom::Untapped | Atom::Token | Atom::NotToken => battlefield,
         Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
         Atom::IsNot { object } => *object == Ref::Source,
         Atom::AnyOf { alternatives } => {

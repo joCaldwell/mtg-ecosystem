@@ -1184,7 +1184,9 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         // CR 608.2g: an effect cast it while resolving, under that
         // effect's permission, from the zone the effect named.
         let d = txn.stack_definition(entry)?;
-        let consistent = if resolution_cast {
+        let consistent = if resolution_cast
+            || entry.play_permission == Some(casting::PlayPermissionId::Prepare)
+        {
             !transformed_back && txn.valid_stack_play_permission(entry)?
         } else {
             entry.controller == owner

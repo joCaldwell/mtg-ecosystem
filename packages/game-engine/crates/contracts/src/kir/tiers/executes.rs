@@ -1949,6 +1949,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
         Some(Some("modal_dfc")) => FaceLayout::ModalDoubleFaced,
         Some(Some("transform")) => FaceLayout::Transforming,
         Some(Some("adventure")) => FaceLayout::Adventurer,
+        Some(Some("prepare")) => FaceLayout::Preparation,
         Some(Some("split")) => FaceLayout::Split,
         Some(_) => FaceLayout::Single,
     };
@@ -2046,13 +2047,13 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                     )
                 && !adventure_subtype(back)
         }
-        // CR 716.2-716.3: the inset Adventure is an instant or sorcery spell
+        // CR 716.2–3, 723.2–3: the inset spell is an instant or sorcery spell
         // with no ability other than its spell effect; the card's normal
         // characteristics are a permanent's.
-        FaceLayout::Adventurer => {
+        FaceLayout::Adventurer | FaceLayout::Preparation => {
             permanent(d)
                 && !permanent(back)
-                && adventure_subtype(back)
+                && adventure_subtype(back) == (layout == FaceLayout::Adventurer)
                 && back.spell.is_some()
                 && back.characteristics.front_face_mana_value.is_none()
                 && back.activated.is_empty()

@@ -442,7 +442,7 @@ pub(super) fn entry_definition<'a>(
             // CR 707.5: the values it enters as a copy of.
             txn.face_definition(key)?
         } else if let Some(token) = token {
-            &token.definition
+            token.generated_definition()?
         } else {
             txn.proposal_definition(entrant.id, false)?
         },

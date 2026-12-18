@@ -865,7 +865,7 @@ pub(super) fn perform_card_copies(
                         original,
                         card_oracle_id: card_oracle_id.clone(),
                     },
-                    definition: tokens::token_copy_definition(&printed, card),
+                    definition: Some(tokens::token_copy_definition(&printed, card)),
                 },
             );
             let id = ObjectId {

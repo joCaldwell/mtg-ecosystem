@@ -105,13 +105,20 @@ impl RulesTxn {
 /// Every program of the catalog: printed spells and abilities, and the
 /// abilities statics grant in quotes (CR 113.10a).
 fn catalog_programs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::SpellProgram> {
-    txn.prepared.catalog.definitions.iter().flat_map(|d| {
-        d.spell_programs()
-            .chain(d.activated.iter().flat_map(|ability| ability.programs()))
-            .chain(d.triggered.iter().flat_map(|ability| ability.programs()))
-            .chain(d.granted_activated().flat_map(|ability| ability.programs()))
-            .chain(d.granted_triggered().flat_map(|ability| ability.programs()))
-    })
+    // CR 611.2c: even a spell cast from an inset copy can grant a
+    // keyword. Inspect all compiled programs, independently of cast offers.
+    txn.prepared
+        .catalog
+        .definitions
+        .iter()
+        .flat_map(|d| std::iter::once(d).chain(d.back_face.as_deref()))
+        .flat_map(|d| {
+            d.spell_programs()
+                .chain(d.activated.iter().flat_map(|ability| ability.programs()))
+                .chain(d.triggered.iter().flat_map(|ability| ability.programs()))
+                .chain(d.granted_activated().flat_map(|ability| ability.programs()))
+                .chain(d.granted_triggered().flat_map(|ability| ability.programs()))
+        })
 }
 
 fn catalog_verbs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::kir::Verb> {
@@ -241,6 +248,7 @@ fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), Str
     if !fact.designations.valid(fact.zone, seats)
         || !fact.effective_designations.valid(fact.zone, seats)
         || fact.designations.monstrous != fact.effective_designations.monstrous
+        || fact.designations.prepared != fact.effective_designations.prepared
         || (fact.designations.ring_bearer && fact.phased_out.is_none())
             != fact.effective_designations.ring_bearer
         || !fact

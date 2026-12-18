@@ -21,7 +21,7 @@
 //!             `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`,
+//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `reads <s>=<role:c,…|->`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
@@ -1274,16 +1274,16 @@ fn check_one(g: &Game, raw: &str) {
             let can = g.can_block(obj().id, attacker);
             assert_eq!(can, !rhs.starts_with('!'), "{raw}");
         }
-        "kw_changes" | "qualities" | "level" => {
+        "kw_changes" | "qualities" | "level" | "prepared" => {
             let view = g.observe_seat(0).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
-            if key == "level" {
+            if key == "prepared" {
+                assert_eq!(row.designations.prepared, parse_bool(rhs), "{raw}");
+            } else if key == "level" {
                 let expected = (rhs != "-").then(|| parse_u8(rhs));
                 assert_eq!(row.designations.class_level, expected, "{raw}");
-                return;
-            }
-            if key == "qualities" {
+            } else if key == "qualities" {
                 let changes = row.keyword_changes.as_ref();
                 let lost = changes.map_or(&[][..], |c| &c.lost_qualities);
                 let rows = [&row.protection_qualities[..], lost];
@@ -1291,15 +1291,12 @@ fn check_one(g: &Game, raw: &str) {
                     let names = got.iter().map(|q| q.protection_name().unwrap());
                     assert!(names.eq(values(want)), "{raw}");
                 }
-                return;
-            }
-            match &row.keyword_changes {
-                None => assert_eq!(rhs, "-", "{raw}"),
-                Some(changes) => {
-                    let (gained, lost) = rhs.split_once('/').expect("gained/lost");
-                    assert_eq!(changes.gained, keywords(gained), "{raw}");
-                    assert_eq!(changes.lost, keywords(lost), "{raw}");
-                }
+            } else if let Some(changes) = &row.keyword_changes {
+                let (gained, lost) = rhs.split_once('/').expect("gained/lost");
+                assert_eq!(changes.gained, keywords(gained), "{raw}");
+                assert_eq!(changes.lost, keywords(lost), "{raw}");
+            } else {
+                assert_eq!(rhs, "-", "{raw}");
             }
         }
         "has_kw" | "no_kw" => {
@@ -1582,11 +1579,10 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(g.is_live(PlayerId(parse_u8(arg))), parse_bool(rhs), "{raw}");
         }
         "step" => assert_eq!(g.state.rules.turn.step, parse_step(rhs), "{raw}"),
-        "turn" => assert_eq!(
-            g.state.rules.turn.number,
-            u64::from(parse_u32(rhs)),
-            "{raw}"
-        ),
+        "turn" => {
+            let expected = u64::from(parse_u32(rhs));
+            assert_eq!(g.state.rules.turn.number, expected, "{raw}");
+        }
         "face_down" => {
             let obj = obj();
             // CR 708.2, 406.3: a face-down permanent or spell, or exiled card.
