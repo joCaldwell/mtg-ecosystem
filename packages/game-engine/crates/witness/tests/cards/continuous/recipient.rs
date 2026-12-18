@@ -13,7 +13,6 @@ const RISHKAR: &str = record!("761021ce-4559-464e-aa03-85c2fe78e267");
 const HIVE_TYRANT: &str = record!("6f0d8900-8460-4b31-8b67-eb4e470c3317");
 const GRAVITATIONAL_SHIFT: &str = record!("0411aead-9f77-435d-a343-635f23221cf7");
 const PARADISE_DRUID: &str = record!("e119869d-1f66-402b-8251-d351965cf0d3");
-const LOKIS_SCEPTER: &str = record!("5f8941d8-f8f7-4ec3-86c3-88af8829080b");
 const EMBODIMENT: &str = record!("ee1c7532-dc97-432d-964f-1c4087ab5248");
 
 #[test]
@@ -95,7 +94,7 @@ fn creature_types_in_addition_and_optional_animation() {
     run_cases(&[
         (
             "a Villain in addition, with haste, until end of turn",
-            &[LOKIS_SCEPTER],
+            &[record!("5f8941d8-f8f7-4ec3-86c3-88af8829080b")],
             "0H Loki's Scepter; 1B Grizzly Bears; 0B Mountain*3; libs Forest*6",
             "play 0 pay=2..=4 prio; to_choice; t 1; settle; chk ctrl 1=0; \
              chk subtypes 1=Bear,Villain; chk has_kw 1=haste; recover; next_turn",
