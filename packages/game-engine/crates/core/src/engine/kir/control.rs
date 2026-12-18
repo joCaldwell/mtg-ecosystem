@@ -61,7 +61,7 @@ fn optional_answered(
                 .child(index)
                 .ok_or("invalid kernel continuation address")?;
         }
-        let answer = decision_context::answer_words(task, node, task.on_decline(txn), accepted);
+        let answer = decision_context::answer_words(task, node, txn, accepted);
         if let Some(events) = &mut txn.table_events {
             events.push(publish::table_events::Beat::OptionalAnswered(
                 player,

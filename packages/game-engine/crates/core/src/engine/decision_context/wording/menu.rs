@@ -3,7 +3,7 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Change, ColorsValue, CombatRequirement, DestroyedInstead, FaceChange, PlayAction,
-    PlayerCounterKind, PlayerResult, ReplacementRule,
+    PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacementRule,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -80,17 +80,64 @@ fn first_change(changes: &[Change]) -> Option<String> {
     )
 }
 
+/// CR 109.5, 115.1: keep the imperative for “you”. A reference whose
+/// participant or restriction we cannot name has no short subject.
+fn player_action(
+    player: &PlayerExpr,
+    targets: &[TargetSpec],
+    imperative: &str,
+    verb: &str,
+) -> Option<String> {
+    let subject = match player {
+        p if p.is_you() => return Some(imperative.into()),
+        PlayerExpr::EachPlayer => "Each player",
+        p if p.is_opponents_of_you() => "Each opponent",
+        PlayerExpr::Is {
+            who: Ref::ActivePlayer,
+        } => "Active player",
+        PlayerExpr::Is {
+            who: Ref::AttachedPlayer,
+        } => "Enchanted player",
+        PlayerExpr::Is {
+            who: Ref::Target { slot },
+        } => {
+            let target = targets.get(*slot as usize)?;
+            if target.announcement.optional
+                || !matches!(
+                    target.domain,
+                    TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
+                )
+            {
+                return None;
+            }
+            let noun = nouns::target_noun(target)?;
+            return Some(format!(
+                "Target {} {verb}",
+                noun.label().to_ascii_lowercase()
+            ));
+        }
+        _ => return None,
+    };
+    Some(format!("{subject} {verb}"))
+}
+
 /// The menu words for one instruction, or `None` when no short words are
 /// true of it (the menu then reads "Use effect").
-pub(super) fn verb_words(verb: &Verb) -> Option<String> {
+pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> {
     let one = |amount: &Amount| amount.as_fixed() == Some(&Quantity::from(1));
     Some(match verb {
         Verb::CopyStackObject { .. } | Verb::CopyCard { .. } => "Copy".into(),
         Verb::RetargetStackObject { .. } => "Change targets".into(),
         Verb::ReturnFromLinkedExile => "Return from exile".into(),
-        Verb::Draw { amount, .. } if one(amount) => "Draw a card".into(),
-        Verb::Draw { .. } => "Draw cards".into(),
-        Verb::GainLife { .. } => "Gain life".into(),
+        Verb::Draw { player, amount } => {
+            let words = if one(amount) {
+                "Draw a card"
+            } else {
+                "Draw cards"
+            };
+            player_action(player, targets, words, "draws")?
+        }
+        Verb::GainLife { player, .. } => player_action(player, targets, "Gain life", "gains life")?,
         Verb::LoseLife { player, .. } if player.is_you() => "Lose life".into(),
         Verb::LoseLife { .. } => "Make a player lose life".into(),
         Verb::GameResult {
@@ -128,15 +175,17 @@ pub(super) fn verb_words(verb: &Verb) -> Option<String> {
             "Create token".into()
         }
         Verb::CreateTokens { .. } => "Create tokens".into(),
-        Verb::Mill { .. } => "Mill".into(),
+        Verb::Mill { player, .. } => player_action(player, targets, "Mill", "mills")?,
         Verb::ExileLibraryTop { .. } => "Exile from library".into(),
         Verb::GrantPlay { action, .. } | Verb::Play { action, .. } => match action {
             PlayAction::Play => "Play",
             PlayAction::Cast => "Cast",
         }
         .into(),
-        Verb::Discard { .. } => "Discard".into(),
-        Verb::Sacrifice { .. } => "Sacrifice".into(),
+        Verb::Discard { player, .. } => player_action(player, targets, "Discard", "discards")?,
+        Verb::Sacrifice { player, .. } => {
+            player_action(player, targets, "Sacrifice", "sacrifices")?
+        }
         Verb::AddMana { .. } => "Add mana".into(),
         Verb::Search { search, .. } if search.from.is_library() => "Search library".into(),
         Verb::Search { search, .. } => super::offers::destination(&search.to).into(),

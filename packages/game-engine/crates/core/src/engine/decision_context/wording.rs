@@ -4,6 +4,7 @@ use mtg_contracts::kir::{
     Atom, ChoiceBy, ChoiceDomain, CounterKind, Destination, LibraryPartitionDestination, Node,
     Pred, SetExpr, ValueKind, Verb,
 };
+mod decline;
 mod events;
 mod menu;
 mod nouns;

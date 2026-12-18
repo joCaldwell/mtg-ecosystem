@@ -1041,13 +1041,13 @@ fn decline_action(choice: &Node, step: &Node) -> Option<String> {
 pub(in crate::engine) fn answer_words(
     task: &kir::Task,
     node: &Node,
-    decline: Option<&Node>,
+    txn: &RulesTxn,
     accepted: bool,
 ) -> Option<String> {
     if let Some((_, yes, no)) = payment_offer(task, node) {
         return Some(if accepted { yes } else { no });
     }
-    let (words, no) = optional_words(node, decline);
+    let (words, no) = optional_words(txn, task, node);
     if accepted {
         words.map(|(_, yes)| yes.into())
     } else {
@@ -1056,8 +1056,9 @@ pub(in crate::engine) fn answer_words(
 }
 
 fn optional_words(
+    txn: &RulesTxn,
+    task: &kir::Task,
     node: &Node,
-    decline: Option<&Node>,
 ) -> (Option<(&'static str, &'static str)>, Option<String>) {
     let words = match node {
         Node::Optional { chooser, up_to, .. } if chooser.is_group() || *up_to => Some((
@@ -1071,9 +1072,19 @@ fn optional_words(
         )),
         _ => optional_step(node).and_then(action_words),
     };
-    let no = decline
-        .and_then(|step| decline_action(node, step))
-        .or_else(|| words.map(|(_, _, no)| no.to_owned()));
+    let decline = task.on_decline(txn);
+    let no = match (optional_step(node).and_then(Node::verb), decline) {
+        (Some(Verb::Move { what, .. }), None) => {
+            super::decline::unmoved(txn, task, what).map(str::to_owned)
+        }
+        (Some(Verb::Move { what, .. }), Some(Node::Do(Verb::Move { what: other, .. })))
+            if what != other =>
+        {
+            None
+        }
+        _ => decline.and_then(|step| decline_action(node, step)),
+    }
+    .or_else(|| words.map(|(_, _, no)| no.to_owned()));
     (words.map(|(prompt, yes, _)| (prompt, yes)), no)
 }
 
@@ -1260,7 +1271,7 @@ pub(super) fn optional(
                     }
                     play_offer(txn, task, d, ctx, *any_number)
                 } else {
-                    let (words, decline) = optional_words(node, task.on_decline(txn));
+                    let (words, decline) = optional_words(txn, task, node);
                     if let (Some((prompt, yes)), Some(no)) = (words, &decline) {
                         let prompt = named_prompt(txn, d.player, node, prompt)
                             .unwrap_or_else(|| prompt.into());
@@ -1375,10 +1386,12 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
                     .collect::<String>()
             })
             .collect::<Vec<_>>();
-        let mut parts = vec![if symbols.is_empty() {
-            "Choose mana".into()
-        } else {
-            format!("Add {}", symbols.join(" or "))
+        // CR 605.2: a quoted empty bundle produces nothing. No quote
+        // at all can instead mean a choice still has to be made.
+        let mut parts = vec![match symbols.as_slice() {
+            [] => "Choose mana".into(),
+            bundles if bundles.iter().all(String::is_empty) => "Adds no mana".into(),
+            bundles => format!("Add {}", bundles.join(" or ")),
         }];
         if let Some(cost) = option.cost {
             label.mana = Some(cost);
@@ -1583,7 +1596,7 @@ fn mana_ability_extras(ability: &mtg_contracts::ManaAbility) -> Vec<String> {
         words.push(
             first_step(rider)
                 .verb()
-                .and_then(super::menu::verb_words)
+                .and_then(|verb| super::menu::verb_words(verb, &[]))
                 .unwrap_or_else(|| "Use effect".into()),
         );
     }
@@ -1606,7 +1619,7 @@ pub(in crate::engine::decision_context) fn activation(
     } else if let Some(Instruction::Kernel { node, .. }) = ability.program.instructions.first() {
         let step = first_step(node);
         match step.verb() {
-            Some(verb) => super::menu::verb_words(verb),
+            Some(verb) => super::menu::verb_words(verb, &ability.program.targets),
             None => action_words(step).map(|words| words.1.into()),
         }
         .unwrap_or_else(|| "Use effect".into())
