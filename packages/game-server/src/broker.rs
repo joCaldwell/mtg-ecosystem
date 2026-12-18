@@ -240,9 +240,12 @@ impl Broker {
     }
 
     /// The lifecycle's clock read, on the same reserved permit.
-    pub(crate) async fn host_clock_expired(&self, seat: u8) -> Result<bool, BrokerError> {
+    pub(crate) async fn host_pause(
+        &self,
+        seat: u8,
+    ) -> Result<crate::worker::HeadPause, BrokerError> {
         let permit = self.host_permit().await?;
-        self.read_committed(permit, move |reader| reader.clock_expired(seat))
+        self.read_committed(permit, move |reader| reader.head_pause(seat))
             .await
     }
 

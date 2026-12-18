@@ -1751,7 +1751,7 @@ mod resume_reader {
         let prior = reader.read(0).unwrap();
         let mut sql = f.sql();
         let tx = sql.transaction().unwrap();
-        append_lifecycle(&tx, ExecutionStatus::Faulted);
+        append_lifecycle(&tx, ExecutionStatus::ResourcePaused);
         assert_eq!(reader.read(0).unwrap(), prior);
         tx.rollback().unwrap();
         assert_eq!(reader.read(0).unwrap(), prior);
@@ -2567,7 +2567,8 @@ mod worker {
         assert_eq!(recovered.state_sha256().unwrap(), digest);
         assert_eq!(recovered.game.journal().len(), 1);
         let mut reference = recovered.game.fork();
-        let expected = AdvanceStop::from_advance(reference.advance(Budget::new(QUANTUM)));
+        let expected =
+            AdvanceStop::from_advance(reference.advance(Budget::new(QUANTUM))).unwrap();
         recovered.advance(now(&recovered)).unwrap();
         assert_eq!(
             recovered.state_sha256().unwrap(),
@@ -2655,8 +2656,8 @@ mod worker {
         // The lifecycle reads the expired seat from the committed head.
         let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
         let record = mtg_server::store::head_record(&db).unwrap().unwrap();
-        assert!(clock_expired(&record, index).unwrap());
-        assert!(!clock_expired(&record, (index + 1) % 4).unwrap());
+        assert!(head_pause(&record, index).unwrap().clock_expired);
+        assert!(!head_pause(&record, (index + 1) % 4).unwrap().clock_expired);
         drop(db);
         for seat in 0..4u8 {
             assert!(
@@ -2758,6 +2759,7 @@ mod worker {
                 host: initial_host.clone(),
                 recent: Recent::default(),
                 expected_head: initial_head.clone(),
+                forced_fault: None,
             };
             let mut pool = AfterHashPool::new().unwrap();
             for (index, record) in records.iter().enumerate() {
