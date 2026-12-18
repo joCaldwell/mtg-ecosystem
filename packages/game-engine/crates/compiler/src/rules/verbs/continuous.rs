@@ -385,6 +385,15 @@ pub(super) fn lower_become(
                 kinds: vec![CardKind::Artifact],
             }]
         }
+        // CR 205.1b, 205.3d: "becomes a [creature type] in addition to its
+        // other types" keeps every card type and subtype it has.
+        (None, Some(ast::BecomeSpecInAddition::Types))
+            if subtypes.as_deref().is_some_and(|s| {
+                !s.is_empty() && s.iter().all(|t| kir::is_creature_subtype(t))
+            }) =>
+        {
+            vec![creature_subtypes(ChangeOp::Add)]
+        }
         _ => return Err(step("become", "type_operation")),
     };
     if let Some(colors) = colors {
