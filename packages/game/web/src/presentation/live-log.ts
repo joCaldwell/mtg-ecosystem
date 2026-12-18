@@ -832,11 +832,14 @@ function kept(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: Readon
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'destruction_replaced') continue;
     const object = now.get(e.object) ?? was.get(e.object), by = e.by;
-    const aura = by.kind === 'aura_destroyed' && by.aura ? was.get(by.aura) ?? now.get(by.aura) : undefined;
+    // Only an Aura core moved to its graveyard was destroyed; one exiled instead keeps its own move line.
+    const instead = by.kind === 'aura_destroyed' ? by.aura : undefined;
+    const buried = instead ? events.findIndex((m) => m.kind === 'moved' && m.previous === instead && m.from.zone === 'battlefield' && m.to.zone === 'graveyard') : -1;
+    const aura = instead && buried >= 0 ? was.get(instead) ?? now.get(instead) : undefined;
     lines.at = i;
     if (aura) {
-      lines.take(new Set(events.flatMap((m, j) => (m.kind === 'moved' && m.previous === aura.handle ? [j] : []))));
-      lines.add(aura.controller, [{ object: aura }, ' was destroyed instead'], { did: { what: 'graveyard', cards: [aura], words: [' was destroyed instead'] } });
+      lines.take(new Set([buried]));
+      lines.add(aura.controller, [{ object: aura }, ' was destroyed instead'], { did: { what: 'kept', cards: [aura], words: [' was destroyed instead'] } });
       continue;
     }
     if (!object) continue;
