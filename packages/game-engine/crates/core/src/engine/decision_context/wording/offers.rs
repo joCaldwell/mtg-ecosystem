@@ -1130,21 +1130,10 @@ fn named_prompt(txn: &RulesTxn, viewer: PlayerId, node: &Node, prompt: &str) -> 
         return None;
     }
     let handle = txn.handle_for(viewer, id).ok()?;
-    prompt_with_name(txn, viewer, &handle, stem)
+    prompt_with_name(stem, object_candidate_text(txn, viewer, &handle, false))
 }
 
-fn prompt_with_name(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    handle: &ObjectHandle,
-    stem: &str,
-) -> Option<String> {
-    let id = txn.resolve_handle(viewer, handle).ok()?;
-    let name = if txn.current(id).ok()?.face_down.is_some() {
-        "Face-down permanent".into()
-    } else {
-        object_candidate_text(txn, viewer, handle, false)
-    };
+fn prompt_with_name(stem: &str, name: String) -> Option<String> {
     let named = format!("{stem} {name}?");
     (named.chars().count() <= 36).then_some(named)
 }
@@ -1294,7 +1283,17 @@ pub(super) fn optional(
     let prompt = if prompt == "Pay this cost?"
         && let Some(handle) = &ctx.about
     {
-        prompt_with_name(txn, d.player, handle, "Pay for").unwrap_or(prompt)
+        // CR 708.2: the attacker is face down even to a payer who
+        // may look at its card (CR 708.5).
+        let name = if txn
+            .resolve_handle(d.player, handle)
+            .is_ok_and(|id| txn.is_face_down(id))
+        {
+            "Face-down permanent".into()
+        } else {
+            object_candidate_text(txn, d.player, handle, false)
+        };
+        prompt_with_name("Pay for", name).unwrap_or(prompt)
     } else {
         prompt
     };
