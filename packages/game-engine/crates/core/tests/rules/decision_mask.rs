@@ -123,7 +123,9 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
         } => A::Distribute {
             amounts: default_amounts.clone(),
         },
-        S::Pay { cost, pool, step } => A::Pay {
+        S::Pay {
+            cost, pool, step, ..
+        } => A::Pay {
             pay: match step {
                 PayStep::Produce { sources, .. } => {
                     match sources.get(next(seed, sources.len() + 1)) {

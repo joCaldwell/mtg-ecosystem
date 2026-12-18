@@ -409,6 +409,7 @@ fn special_action_request(
     txn.payment_decision(
         payment.player,
         payment.due(),
+        Some(payment.life()),
         None,
         payment.stage == SpecialStage::Mana,
         special_action_use(txn, payment)?,

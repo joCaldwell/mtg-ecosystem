@@ -161,8 +161,8 @@ fn core_cost_mechanics_table() {
             "toxic deluge pays announced X life; all creatures get -X/-X",
             &[TOXIC_DELUGE],
             "life 0=20; 0H Toxic Deluge; 0B Swamp*3; 1B Grizzly Bears; 1B Colossal Dreadmaw",
-            "play 0 x=2 pay=1..=3 check",
-            "life 0=18; zone 4=G1; pt 5=4/4",
+            "cast 0; x 3; req; recover; chk reason 3=Pay; pay 1..=3; settle",
+            "life 0=17; zone 4=G1; pt 5=3/3",
         ),
         (
             "fumarole pays its fixed additional life",
@@ -390,7 +390,7 @@ fn cycling_flashback_and_concession_during_announcement() {
     );
     exec(
         &mut g,
-        "use 0 pay=1,2 check; act 5.0; t 14; pay 8..=10; settle; act 6.0; t p1; pay 11,12; settle",
+        "act 0; req; recover; chk reason -=Pay; pay 1,2; settle; act 5.0; t 14; pay 8..=10; settle; act 6.0; t p1; pay 11,12; settle",
     );
     check(
         &g,

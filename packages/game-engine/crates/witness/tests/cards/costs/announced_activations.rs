@@ -183,7 +183,7 @@ fn computed_life_costs_lock_with_the_total() {
             "half of 7 rounded up locks at 4; Caves' damage then doesn't change it",
             &[MURDEROUS_BETRAYAL, CAVES_OF_KOILOS],
             "life 0=7; 0B Murderous Betrayal; 0B Caves of Koilos; 0B Swamp; 1B Grizzly Bears",
-            "act 0; t 3; mana 1.1=1; recover; pay 2; settle",
+            "act 0; t 3; req; chk reason 4=Pay; mana 1.1=1; req; recover; chk reason 4=Pay; pay 2; settle",
             "life 0=2; zone 3=G1",
         ),
         (

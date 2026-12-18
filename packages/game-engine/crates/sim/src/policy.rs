@@ -770,6 +770,7 @@ impl Strategy<'_> {
                             tap_payers, tapped, ..
                         },
                     pool,
+                    ..
                 },
             ) => {
                 let outer = mana_ability_source.is_none();
@@ -873,6 +874,7 @@ impl Strategy<'_> {
                     cost,
                     pool,
                     step: PayStep::Spend { .. },
+                    ..
                 },
             ) => crate::mana_spend::pool_spend_answer(cost, pool)
                 .ok_or("cannot spend announced cost")?,
