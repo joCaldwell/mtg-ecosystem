@@ -106,6 +106,11 @@ pub enum Atom {
         characteristic: SharedCharacteristic,
         set: SetExpr,
     },
+    /// CR 717.2a,d: the permanent’s current level.
+    ClassLevel {
+        cmp: Cmp,
+        level: u8,
+    },
     Designated {
         designation: ObjectDesignation,
     },

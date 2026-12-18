@@ -952,6 +952,9 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
     match trigger {
         T::Variant59(t) => t.trigger == ast::TriggerVariant59Trigger::RingTempts,
         T::Variant51(t) => t.trigger == ast::TriggerVariant51Trigger::ChoosesRingBearer,
+        T::BecomesClassLevel(t) => {
+            matches!(&*t.what, ast::ObjectRef::This(this) if this.noun == "class")
+        }
         T::BecomesStatus(t) => t.status == ast::TriggerBecomesStatusStatus::Monstrous,
         T::Recipient(t) => t.trigger == ast::TriggerRecipientTrigger::Crews,
         T::Variant34(t) => matches!(
@@ -1863,7 +1866,7 @@ fn refs(
         }
         "static" => ControllerRole::StaticController,
         // CR 614.12a: the permanent's controller-to-be chooses the word.
-        "anchor-words" => ControllerRole::StaticController,
+        "class-level-bar" | "anchor-words" => ControllerRole::StaticController,
         // CR 601.2b, 601.2f-h: the player casting the spell announces and
         // pays its additional costs.
         "additional-cost" => ControllerRole::ProspectiveCaster,

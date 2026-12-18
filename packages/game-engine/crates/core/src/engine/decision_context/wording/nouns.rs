@@ -356,6 +356,7 @@ impl Parts {
             | Atom::ChosenValue { .. }
             | Atom::CommanderOf { .. }
             | Atom::SharesValue { .. }
+            | Atom::ClassLevel { .. }
             | Atom::Designated { .. }
             | Atom::Counters { .. }
             | Atom::Is { .. }

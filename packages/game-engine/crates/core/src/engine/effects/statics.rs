@@ -844,6 +844,7 @@ fn static_atom(
             .is_some_and(|history| txn.static_player(player, holder.you, history.owner)),
         Atom::Token => txn.state.rules.tokens.contains_key(&target.id.card),
         Atom::NotToken => !txn.state.rules.tokens.contains_key(&target.id.card),
+        Atom::ClassLevel { cmp, level } => target.designations.level_matches(*cmp, *level),
         Atom::Designated {designation}=>match designation {
             mtg_contracts::kir::ObjectDesignation::Monstrous=>target.designations.monstrous,
             mtg_contracts::kir::ObjectDesignation::RingBearer=>target.ring_bearer(),

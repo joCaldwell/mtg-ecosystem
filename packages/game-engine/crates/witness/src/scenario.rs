@@ -21,7 +21,7 @@
 //!             `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`,
+//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `reads <s>=<role:c,…|->`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
@@ -1233,14 +1233,9 @@ fn check_one(g: &Game, raw: &str) {
             let (v, mut got) = (json!(stack.last().unwrap().paid_costs), vec![]);
             let t = |v: &serde_json::Value| v.to_string().replace('"', "");
             for o in v["objects"].as_array().into_iter().flatten() {
-                let src = o["source"] == true;
-                let who = if src { "src".into() } else { t(&o["name"]) };
-                let hid = if !src && o["handle"].is_null() {
-                    "~"
-                } else {
-                    ""
-                };
-                got.push(format!("{}:{hid}{who}", t(&o["action"])));
+                let named = ["", "~"][o["handle"].is_null() as usize].to_owned() + &t(&o["name"]);
+                let who = if o["source"] == true { "src" } else { &named };
+                got.push(format!("{}:{who}", t(&o["action"])));
             }
             for c in v["counters"].as_array().into_iter().flatten() {
                 let verb = if c["removed"] == false {
@@ -1257,11 +1252,10 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(got.join("|"), rhs.trim_start_matches('-'), "{raw}");
         }
         "tok" => {
-            let (seat, name) = match arg.split_once(':') {
-                Some((s, n)) => (parse_u8(s), Some(n)),
-                None => (parse_u8(arg), None),
-            };
-            assert_eq!(g.tokens(seat, name).len(), parse_u32(rhs) as usize, "{raw}");
+            let mut parts = arg.splitn(2, ':');
+            let (seat, name) = (parts.next().unwrap(), parts.next());
+            let count = g.tokens(parse_u8(seat), name).len();
+            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
         "player_kw" => {
             let seat = parse_u8(arg) as usize;
@@ -1279,10 +1273,15 @@ fn check_one(g: &Game, raw: &str) {
             let can = g.can_block(obj().id, attacker);
             assert_eq!(can, !rhs.starts_with('!'), "{raw}");
         }
-        "kw_changes" | "qualities" => {
+        "kw_changes" | "qualities" | "level" => {
             let view = g.observe_seat(0).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
+            if key == "level" {
+                let expected = (rhs != "-").then(|| parse_u8(rhs));
+                assert_eq!(row.designations.class_level, expected, "{raw}");
+                return;
+            }
             if key == "qualities" {
                 let changes = row.keyword_changes.as_ref();
                 let lost = changes.map_or(&[][..], |c| &c.lost_qualities);

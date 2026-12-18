@@ -23,6 +23,7 @@ mod anchor_words;
 mod antecedent_tests;
 pub(crate) mod attached_player;
 mod block_account;
+mod class;
 mod clauses;
 pub(crate) mod condition;
 mod conditional_mana;
@@ -1469,7 +1470,15 @@ fn compose_face(
     let mut has_mode_cost = false;
     // CR 614.12c: each anchor-word choice block's static ability index.
     let mut anchor_choices = BTreeMap::new();
+    let mut class_level = None;
     for (block, ability) in canonical.into_iter().enumerate() {
+        let gated = match &ability {
+            ast::Ability::ClassLevelBar(bar) => {
+                class_level = Some(class::level(bar.level)?);
+                None
+            }
+            _ => class_level.map(|level| (level, definition.clone())),
+        };
         let refs = resolution.block_refs(block)?;
         // The block is one ability: one id space for its bound variables.
         let vars = VarIds::default();
@@ -1548,6 +1557,14 @@ fn compose_face(
                 attachment_words(&card, &ability)?;
             }
             match &ability {
+                ast::Ability::ClassLevelBar(bar) => {
+                    let printed =
+                        costs::PrintedCosts::outer(&result.lines[block], &typed_blocks[block])?;
+                    definition
+                        .activated
+                        .push(class::activation(bar, printed, label)?);
+                    labels.activated.push(label);
+                }
                 ast::Ability::Keywords(ability) => {
                     let ast::AbilityKeywords {
                         ability_word: word,
@@ -2821,6 +2838,16 @@ fn compose_face(
             }
             Ok(())
         })();
+        let lowered = lowered.and_then(|()| match gated {
+            Some((level, before)) => class::gate(
+                &mut definition,
+                &mut labels,
+                before,
+                level,
+                source_block(block)?,
+            ),
+            None => Ok(()),
+        });
         let lowered = lowered.and_then(|()| match (&anchors[block], before) {
             (Some(anchor_words::Anchor::Option { choice, word }), Some(before)) => {
                 let choice = anchor_choices

@@ -7,6 +7,9 @@ fn is_zero_quantity(value: &Quantity) -> bool {
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectDesignations {
+    /// CR 717.2b,d: absent is level one, never a copiable value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_level: Option<u8>,
     pub monstrous: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ring_bearer: bool,
@@ -15,7 +18,19 @@ pub struct ObjectDesignations {
 
 impl ObjectDesignations {
     pub fn is_empty(&self) -> bool {
-        !self.monstrous && !self.ring_bearer && self.goaders.is_empty()
+        self.class_level.is_none()
+            && !self.monstrous
+            && !self.ring_bearer
+            && self.goaders.is_empty()
+    }
+    pub fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
+        use mtg_contracts::kir::Cmp;
+        let current = self.class_level.unwrap_or(1);
+        match cmp {
+            Cmp::Exactly => current == level,
+            Cmp::AtLeast => current >= level,
+            Cmp::AtMost => current <= level,
+        }
     }
     pub fn has(&self, designation: mtg_contracts::kir::ObjectDesignation) -> bool {
         use mtg_contracts::kir::ObjectDesignation::*;
@@ -27,6 +42,7 @@ impl ObjectDesignations {
     }
     pub fn valid(&self, zone: Zone, seats: usize) -> bool {
         (zone == Zone::Battlefield || self.is_empty())
+            && !matches!(self.class_level, Some(0 | 1))
             && self.goaders.windows(2).all(|p| p[0] < p[1])
             && self.goaders.iter().all(|p| (p.0 as usize) < seats)
     }

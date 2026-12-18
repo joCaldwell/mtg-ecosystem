@@ -666,6 +666,9 @@ impl Walk<'_, '_, '_> {
                         Atom::Designated {
                             designation: mtg_contracts::kir::ObjectDesignation::Monstrous,
                         } => source.designations.monstrous,
+                        Atom::ClassLevel { cmp, level } => {
+                            source.designations.level_matches(*cmp, *level)
+                        }
                         Atom::Tapped => source.tapped,
                         Atom::Untapped => !source.tapped,
                         _ => return Err("unchecked static source condition".into()),

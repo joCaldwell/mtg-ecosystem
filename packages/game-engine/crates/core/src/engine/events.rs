@@ -1003,6 +1003,7 @@ fn access(
         }
         ProposedEvent::Untap { object }
         | ProposedEvent::Tap { object }
+        | ProposedEvent::SetClassLevel { object, .. }
         | ProposedEvent::DesignateObject { object, .. }
         | ProposedEvent::ChangeFace { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);

@@ -135,6 +135,8 @@ pub enum ActionSubject {
 pub enum ObjectStatus {
     FaceUp,
     Designated(ObjectDesignation),
+    /// CR 717.2a: the source became this level.
+    ClassLevel(u8),
 }
 
 /// One event an ordinary triggered ability triggers on (CR 603.2).
@@ -1307,6 +1309,7 @@ fn event_players(player: &PlayerExpr) -> bool {
 /// identity with the source or its host.
 fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
     let ok = match atom {
+        Atom::ClassLevel { .. } => false,
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::Legendary
@@ -2013,6 +2016,7 @@ fn check_event_branches(
         // CR 702.37e: the collector observes only the source turning face up.
         if let EventPattern::BecomesStatus { status, .. } = pattern
             && (*object != Pred::source()
+                || matches!(status, ObjectStatus::ClassLevel(0 | 1))
                 || *status == ObjectStatus::Designated(ObjectDesignation::Goaded))
         {
             return Err(KirError::Unaudited("source status transition".into()));

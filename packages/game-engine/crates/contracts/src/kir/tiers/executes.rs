@@ -2364,6 +2364,11 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             // admits it only as an adventurer's back part.
             (unsupported_rules_subtype(s)
                 && s != "Saga"
+                && !(s == "Class"
+                    && c.kind == CardKind::Enchantment
+                    && c.subtypes == ["Class"]
+                    && d.layout == FaceLayout::Single
+                    && d.back_face.is_none())
                 && !(s == "Adventure"
                     && matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
                     && c.subtypes == ["Adventure"]))

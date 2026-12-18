@@ -2616,6 +2616,31 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 717.2a,d: the permanent’s current level.",
+            "properties": {
+              "atom": {
+                "const": "class_level",
+                "type": "string"
+              },
+              "cmp": {
+                "$ref": "#/definitions/Cmp"
+              },
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "atom",
+              "cmp",
+              "level"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "atom": {
                 "const": "designated",
@@ -7377,6 +7402,31 @@
               "atom",
               "characteristic",
               "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a,d: the permanent’s current level.",
+            "properties": {
+              "atom": {
+                "const": "class_level",
+                "type": "string"
+              },
+              "cmp": {
+                "$ref": "#/definitions/Cmp"
+              },
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "atom",
+              "cmp",
+              "level"
             ],
             "type": "object"
           },
@@ -15894,6 +15944,22 @@
               "designated"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a: the source became this level.",
+            "properties": {
+              "class_level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "class_level"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -20820,6 +20886,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 717.2a: the source permanent's level becomes N.",
+            "properties": {
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "verb": {
+                "const": "set_class_level",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "level"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.15, 701.37: set an object designation.",
             "properties": {
               "designation": {
@@ -22730,6 +22817,31 @@
               "atom",
               "characteristic",
               "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a,d: the permanent’s current level.",
+            "properties": {
+              "atom": {
+                "const": "class_level",
+                "type": "string"
+              },
+              "cmp": {
+                "$ref": "#/definitions/Cmp"
+              },
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "atom",
+              "cmp",
+              "level"
             ],
             "type": "object"
           },
@@ -27985,6 +28097,31 @@
               "atom",
               "characteristic",
               "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a,d: the permanent’s current level.",
+            "properties": {
+              "atom": {
+                "const": "class_level",
+                "type": "string"
+              },
+              "cmp": {
+                "$ref": "#/definitions/Cmp"
+              },
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "atom",
+              "cmp",
+              "level"
             ],
             "type": "object"
           },
@@ -37884,6 +38021,16 @@
         "additionalProperties": false,
         "description": "Public, noncopiable facts of a permanent (CR 701.15, 701.37, 707.2).",
         "properties": {
+          "class_level": {
+            "description": "CR 717.2b,d: absent is level one, never a copiable value.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "goaders": {
             "items": {
               "format": "uint8",
@@ -37923,6 +38070,22 @@
             },
             "required": [
               "designated"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a: the source became this level.",
+            "properties": {
+              "class_level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "class_level"
             ],
             "type": "object"
           }
@@ -45234,6 +45397,27 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 717.2a: the source permanent's level becomes N.",
+            "properties": {
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "verb": {
+                "const": "set_class_level",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "level"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 701.15, 701.37: set an object designation.",
             "properties": {
               "designation": {
@@ -50728,6 +50912,31 @@
               "atom",
               "characteristic",
               "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a,d: the permanent’s current level.",
+            "properties": {
+              "atom": {
+                "const": "class_level",
+                "type": "string"
+              },
+              "cmp": {
+                "$ref": "#/definitions/Cmp"
+              },
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "atom",
+              "cmp",
+              "level"
             ],
             "type": "object"
           },
@@ -60635,6 +60844,16 @@
         "additionalProperties": false,
         "description": "Public, noncopiable facts of a permanent (CR 701.15, 701.37, 707.2).",
         "properties": {
+          "class_level": {
+            "description": "CR 717.2b,d: absent is level one, never a copiable value.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "goaders": {
             "items": {
               "format": "uint8",
@@ -60674,6 +60893,22 @@
             },
             "required": [
               "designated"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a: the source became this level.",
+            "properties": {
+              "class_level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "class_level"
             ],
             "type": "object"
           }
@@ -68169,6 +68404,27 @@
               "verb",
               "on",
               "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 717.2a: the source permanent's level becomes N.",
+            "properties": {
+              "level": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "verb": {
+                "const": "set_class_level",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "level"
             ],
             "type": "object"
           },

@@ -1454,6 +1454,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn pred(&mut self, pred: &Pred) -> Result<(), KirError> {
         for atom in &pred.0 {
             match atom {
+                Atom::ClassLevel { .. } => return kind("level outside source condition"),
                 atom if atom.unreadable_attack() => {
                     return kind("unreadable attack defender test");
                 }
@@ -4305,6 +4306,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     ) -> Result<(), KirError> {
         for atom in &filter.0 {
             match atom {
+                Atom::ClassLevel { .. } => return kind("level outside source condition"),
                 atom if atom.unreadable_attack() => {
                     return kind("unreadable attack defender test");
                 }
