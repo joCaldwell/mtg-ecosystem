@@ -22,7 +22,7 @@ const names: EffectNames = {
   player: (n) => n === 0 ? 'You' : `Seat ${n + 1}`,
   object: (handle) => OBJECTS[handle] ?? null,
   zone: (handle) => handle === 'c' ? 'exile' : 'battlefield',
-  faceDown: (handle) => handle === 'c',
+  hidden: (handle) => handle === 'c',
   oracle: (oracleId) => oracleId === 'copied' ? 'Copied Card' : null,
   source: () => ({ name: 'Source Card', image: null, id: 'src' }),
   card: (handle) => `card-${handle}`,
