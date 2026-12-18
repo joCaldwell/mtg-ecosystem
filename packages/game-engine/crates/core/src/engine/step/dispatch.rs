@@ -53,6 +53,11 @@ fn step(txn: &mut RulesTxn) -> Result<(), RuleError> {
         let frame = txn.working_frame();
         txn.step_frame(frame)?;
     }
+    // Direct changes (e.g. designation changes) can restore an ability
+    // without a batch to publish. CR 702.131b.
+    if txn.step_first_batch == Some(txn.state.rules.next_batch_id) {
+        txn.grant_ascend()?;
+    }
     txn.schedule_linked_return();
     // An invocation that left the stack stays owned only while the
     // installed frame still resumes it (CR 608.2m).

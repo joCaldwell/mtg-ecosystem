@@ -716,31 +716,31 @@ impl Walk<'_, '_, '_> {
                     _ => None,
                 }
             }
-            // CR 726.3: whether a player in `players` holds the designation
-            // now; with no holder, nobody does (CR 726.1).
+            // CR 602.5, 726.3, 702.131c. The activation site admits only "you".
+            (CondCtx::Activation { player, .. }, Cond::Designated { designation, .. }) => {
+                Some(txn.holds_designation(*player, *designation))
+            }
             (
                 CondCtx::Static { source, .. },
                 Cond::Designated {
                     designation,
                     players,
                 },
-            ) => Some(
-                txn.designation_holder(*designation)
-                    .is_some_and(|holder| txn.static_player(players, source.controller, holder)),
-            ),
+            ) => Some(txn.live_players().into_iter().any(|holder| {
+                txn.holds_designation(holder, *designation)
+                    && txn.static_player(players, source.controller, holder)
+            })),
             (
                 CondCtx::Trigger(_) | CondCtx::Resolution { .. } | CondCtx::Rule { .. },
                 Cond::Designated {
                     designation,
                     players,
                 },
-            ) => {
-                let players = self.read_players(players)?;
-                Some(
-                    txn.designation_holder(*designation)
-                        .is_some_and(|holder| players.contains(&holder)),
-                )
-            }
+            ) => Some(
+                self.read_players(players)?
+                    .into_iter()
+                    .any(|holder| txn.holds_designation(holder, *designation)),
+            ),
             // CR 118.12: an earlier sibling's does / doesn't / can't.
             (CondCtx::Resolution { task }, Cond::Decision { step, is }) => {
                 Some(txn.read_decision(task, *step)? == Some(*is))

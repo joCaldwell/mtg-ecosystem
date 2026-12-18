@@ -1827,6 +1827,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         json!(B.get().definitions[0].oracle_id);
     ex["state"]["stack"][0]["play_permission"]["static"]["selection"] =
         json!({"chosen": "creature_type", "kind": "Bear"});
+    ex["state"]["citys_blessing"] = json!([0, 1]);
     (ex["state"]["monarch"], ex["state"]["stack"][0]["copy_of"]) = (json!(0), json!(0));
     let ce = |p, v: &str| json!({"passed": p, "observed": [{"read": "value", "value": v}]});
     ex["state"]["frames"][0]["frame"]["condition_check"] = ce(true, "2");

@@ -191,6 +191,7 @@ impl Published {
             active,
             turn_owner,
             monarch,
+            citys_blessing,
             turn,
             original_seating,
             play_permission_uses,
@@ -234,6 +235,7 @@ impl Published {
             && *active == was.active
             && *turn_owner == was.turn_owner
             && *monarch == was.monarch
+            && *citys_blessing == was.citys_blessing
             && *players == was.players
             && *pending_triggers == was.pending_triggers
             && *departed_facts == was.departed_facts

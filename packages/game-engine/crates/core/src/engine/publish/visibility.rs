@@ -1706,6 +1706,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
     let sources = index.map(|index| index.static_sources.as_slice());
     Ok(VisiblePlayer {
         monarch: txn.state.rules.monarch == Some(player),
+        citys_blessing: txn.state.rules.citys_blessing.contains(&player),
         temptations: p.temptations.clone(),
         poison_counters: p.poison_counters.clone(),
         energy_counters: p.energy_counters.clone(),
@@ -3476,7 +3477,8 @@ fn publish_full(
     // finished state, player live status, linked exile, and for board-dependent
     // statics (conditions, dynamic amounts, layer-2 control, or P/T-filtered
     // statics paired with CDAs/self-dynamic P/T) also stack, turn, active,
-    // monarch, life, combat, and dirty cards.
+    // monarch, life, combat, and dirty cards. A blessing change also
+    // invalidates self-only bonuses on otherwise clean permanents.
     // Reusing a viewer row without re-checking handles also requires unchanged
     // viewer knowledge, the same issued handle, no cached foreign handles
     // (CR 400.7), no active attachment or exile link, and no face-down card
@@ -3569,6 +3571,7 @@ fn publish_full(
                 })
         };
         same_definitions
+            && rules.citys_blessing == old.rules.citys_blessing
             && rules.emblems == old.rules.emblems
             && !global_effects_changed
             && matches!(rules.frame, Frame::Finished { .. })
@@ -3705,6 +3708,7 @@ fn publish_full(
     let players_base_clean = previous.as_ref().is_some_and(|old| {
         let rules = &_txn.state.rules;
         rules.monarch == old.rules.monarch
+            && rules.citys_blessing == old.rules.citys_blessing
             && rules.turn.step == old.rules.turn.step
             && Shared::same(&rules.effects, &old.rules.effects)
             && !summary.unresolved

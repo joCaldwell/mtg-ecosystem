@@ -211,7 +211,9 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       return [who ? `${who} ${text}` : text[0]!.toUpperCase() + text.slice(1)];
     }
     case "designation": {
-      const text = entry.name === "initiative"
+      const text = entry.name === "citys_blessing"
+        ? (entry.on ? "marked the city's blessing" : "removed the city's blessing marker")
+        : entry.name === "initiative"
         ? (entry.on ? "took the initiative" : "lost the initiative")
         : (entry.on ? "became the monarch" : "stopped being the monarch");
       return [who ? `${who} ${text}` : text[0]!.toUpperCase() + text.slice(1)];

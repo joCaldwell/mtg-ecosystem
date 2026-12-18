@@ -65,11 +65,18 @@ fn program(verb: Verb) -> SpellProgram {
 }
 
 impl RulesTxn {
-    /// CR 726.1, 726.4: the player holding `designation`, if any. A player
-    /// who leaves the game passes it on first, so a holder is always live.
     #[inline]
-    pub(super) fn designation_holder(&self, designation: PlayerDesignation) -> Option<PlayerId> {
-        designation_holder(self, designation)
+    pub(super) fn holds_designation(
+        &self,
+        player: PlayerId,
+        designation: PlayerDesignation,
+    ) -> bool {
+        holds_designation(self, player, designation)
+    }
+
+    #[inline]
+    pub(super) fn grant_ascend(&mut self) -> Result<(), String> {
+        grant_ascend(self)
     }
 
     #[inline]
@@ -127,9 +134,56 @@ impl RulesTxn {
     }
 }
 
-fn designation_holder(txn: &RulesTxn, designation: PlayerDesignation) -> Option<PlayerId> {
-    match designation {
-        PlayerDesignation::Monarch => txn.state.rules.monarch,
+fn holds_designation(txn: &RulesTxn, player: PlayerId, designation: PlayerDesignation) -> bool {
+    txn.is_live(player)
+        && match designation {
+            PlayerDesignation::Monarch => txn.state.rules.monarch == Some(player),
+            PlayerDesignation::CitysBlessing => txn.state.rules.citys_blessing.contains(&player),
+        }
+}
+
+// CR 702.131b–d, 702.26b. Read all recipients from the same layered board.
+// Each nonempty wave adds at least one player and nobody loses the designation.
+fn grant_ascend(txn: &mut RulesTxn) -> Result<(), String> {
+    loop {
+        let battlefield = txn
+            .state
+            .rules
+            .objects
+            .values()
+            .filter(|o| o.present_on_battlefield());
+        let mut counts = [0usize; 4];
+        for permanent in battlefield.clone() {
+            counts[usize::from(permanent.controller.0)] += 1;
+        }
+        let mut recipients = Vec::new();
+        for &player in txn.state.rules.original_seating.iter() {
+            if counts[usize::from(player.0)] < 10
+                || !txn.is_live(player)
+                || txn.state.rules.citys_blessing.contains(&player)
+            {
+                continue;
+            }
+            for permanent in battlefield.clone().filter(|o| o.controller == player) {
+                if txn.has_keyword(permanent.id, KeywordAbility::Ascend)? {
+                    recipients.push(player);
+                    break;
+                }
+            }
+        }
+        if recipients.is_empty() {
+            return Ok(());
+        }
+        txn.rules_mut().citys_blessing.extend(&recipients);
+        for player in recipients {
+            // Each acquisition has no predecessor, even if another seat holds it.
+            txn.record_event(Event::DesignationChanged {
+                designation: PlayerDesignation::CitysBlessing,
+                previous: None,
+                next: Some(player),
+            })?;
+        }
+        txn.reconcile_controllers()?;
     }
 }
 fn set_designated_player(
@@ -137,13 +191,16 @@ fn set_designated_player(
     designation: PlayerDesignation,
     next: Option<PlayerId>,
 ) -> Result<(), String> {
-    let previous = txn.designation_holder(designation);
+    let previous = match designation {
+        PlayerDesignation::Monarch => txn.state.rules.monarch,
+        PlayerDesignation::CitysBlessing => {
+            return Err("only ascend grants the city's blessing".into());
+        }
+    };
     if previous == next {
         return Ok(());
     }
-    match designation {
-        PlayerDesignation::Monarch => txn.rules_mut().monarch = next,
-    }
+    txn.rules_mut().monarch = next;
     txn.record_event(Event::DesignationChanged {
         designation,
         previous,

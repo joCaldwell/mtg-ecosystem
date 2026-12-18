@@ -307,6 +307,8 @@ pub struct VisiblePlayer<O = ObjectHandle> {
     pub temptations: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub monarch: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub citys_blessing: bool,
     /// Public viewer handles, grouped by physical owner (CR406.1–3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exile: Vec<O>,
@@ -357,6 +359,7 @@ impl<O> VisiblePlayer<O> {
     pub fn convert_ref<T: for<'a> From<&'a O>>(&self) -> VisiblePlayer<T> {
         VisiblePlayer {
             monarch: self.monarch,
+            citys_blessing: self.citys_blessing,
             exile: self.exile.iter().map(T::from).collect(),
             graveyard: self.graveyard.iter().map(T::from).collect(),
             library_shuffles: self.library_shuffles,
@@ -378,6 +381,7 @@ impl<O> VisiblePlayer<O> {
     pub fn convert<T: for<'a> From<&'a O>>(self) -> VisiblePlayer<T> {
         VisiblePlayer {
             monarch: self.monarch,
+            citys_blessing: self.citys_blessing,
             exile: self.exile.iter().map(T::from).collect(),
             graveyard: self.graveyard.iter().map(T::from).collect(),
             library_shuffles: self.library_shuffles,
