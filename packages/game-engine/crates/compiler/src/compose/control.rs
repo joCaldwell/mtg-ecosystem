@@ -588,6 +588,9 @@ fn prefix_choice(step: &ast::Effect, prefixes: &[String]) -> bool {
 /// payment that sentence performs on. An intervening action cannot supply
 /// this dependency, and the clause reads the choice to pay.
 ///
+/// CR 609.3, 701.21a: "If [they] can't" after a required sacrifice
+/// reads the decision separately, outside the payment's success body.
+///
 /// CR 603.12, 118.12: "You may pay [cost]. When you do, ..." reads the same
 /// decision: starting to pay an optional cost is paying it in full (CR
 /// 118.3), and that payment is the event "due to" this ability. The
