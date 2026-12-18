@@ -485,48 +485,8 @@ fn apply_occurrence_leaf(
         }
     }
     let actual = match proposed {
-        ProposedEvent::DesignateObject {
-            object,
-            designation,
-            controller,
-        } => {
-            use mtg_contracts::kir::ObjectDesignation;
-            if !matches!(authority, BatchAuthority::DesignateObjects)
-                || !_txn.current(*object)?.present_on_battlefield()
-            {
-                return Err("designation without a bound permanent".into());
-            }
-            if *designation == ObjectDesignation::RingBearer {
-                if _txn.current(*object)?.controller != *controller {
-                    return Err("selection no longer controlled".into());
-                }
-                // CR 701.54a: even a phased-out former bearer is superseded.
-                for permanent in _txn.rules_mut().objects.values_mut() {
-                    if permanent.controller == *controller {
-                        permanent.designations.ring_bearer = false;
-                    }
-                }
-            }
-            let marks = &mut _txn
-                .rules_mut()
-                .objects
-                .get_mut(&object.card)
-                .ok_or("missing designation object")?
-                .designations;
-            match designation {
-                ObjectDesignation::RingBearer => marks.ring_bearer = true,
-                ObjectDesignation::Monstrous if !marks.monstrous => marks.monstrous = true,
-                ObjectDesignation::Goaded
-                    if let Err(i) = marks.goaders.binary_search(controller) =>
-                {
-                    marks.goaders.insert(i, *controller)
-                }
-                _ => return Err("repeated designation transition".into()),
-            }
-            EventFacts {
-                object: Some(*object),
-                ..Default::default()
-            }
+        ProposedEvent::DesignateObject { .. } => {
+            designations::apply_designation(_txn, proposed, authority)?
         }
         ProposedEvent::CompleteAction { completion } => {
             let Frame::Kernel { task } = &_txn.state.rules.frame else {

@@ -434,3 +434,53 @@ fn designation_batch(txn: &RulesTxn) -> Result<Option<(BatchCause, EventGroup)>,
     };
     Ok(Some((txn.instruction_cause(frame, block)?, group)))
 }
+
+pub(super) fn apply_designation(
+    txn: &mut RulesTxn,
+    proposed: &ProposedEvent,
+    authority: BatchAuthority<'_>,
+) -> Result<EventFacts, String> {
+    let ProposedEvent::DesignateObject {
+        object,
+        designation,
+        controller,
+    } = proposed
+    else {
+        return Err("not a designation".into());
+    };
+    use mtg_contracts::kir::ObjectDesignation;
+    if !matches!(authority, BatchAuthority::DesignateObjects)
+        || !txn.current(*object)?.present_on_battlefield()
+    {
+        return Err("designation without a bound permanent".into());
+    }
+    if *designation == ObjectDesignation::RingBearer {
+        if txn.current(*object)?.controller != *controller {
+            return Err("selection no longer controlled".into());
+        }
+        // CR 701.54a: even a phased-out former bearer is superseded.
+        for permanent in txn.rules_mut().objects.values_mut() {
+            if permanent.controller == *controller {
+                permanent.designations.ring_bearer = false;
+            }
+        }
+    }
+    let marks = &mut txn
+        .rules_mut()
+        .objects
+        .get_mut(&object.card)
+        .ok_or("missing designation object")?
+        .designations;
+    match designation {
+        ObjectDesignation::RingBearer => marks.ring_bearer = true,
+        ObjectDesignation::Monstrous if !marks.monstrous => marks.monstrous = true,
+        ObjectDesignation::Goaded if let Err(i) = marks.goaders.binary_search(controller) => {
+            marks.goaders.insert(i, *controller)
+        }
+        _ => return Err("repeated designation transition".into()),
+    }
+    Ok(EventFacts {
+        object: Some(*object),
+        ..Default::default()
+    })
+}
