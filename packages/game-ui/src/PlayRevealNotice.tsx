@@ -27,12 +27,15 @@ const SHOW_MS = 5000;
 const FADE_MS = 180;
 
 /** A reveal's beat beside its revealer: held while pointed at or focused,
- * each card inspectable, then gone. It overlays the table and moves nothing. */
-export function PlayRevealNotice({ frame, reveal, announce, onDone }: {
+ * each card inspectable, then gone. It overlays the table; the board makes
+ * room under it rather than lie beneath it. */
+export function PlayRevealNotice({ frame, reveal, announce, onDone, onRoom }: {
   frame: RefObject<HTMLDivElement | null>;
   reveal: PlayReveal;
   announce: (key: string, message: string) => void;
   onDone: (id: number) => void;
+  /** The px the board leaves free at its top, so the notice covers none of its cards. */
+  onRoom: (px: number) => void;
 }) {
   const play = usePlay();
   const panel = useRef<HTMLElement>(null);
@@ -41,7 +44,7 @@ export function PlayRevealNotice({ frame, reveal, announce, onDone }: {
   const [expired, setExpired] = useState(false);
   const fading = expired && !pointer && !focused;
   const { id, seat, player, looked, zone, source, cards } = reveal;
-  const position = useNoticePlacement(frame, panel, null, seat, true);
+  const position = useNoticePlacement(frame, panel, null, seat, true, onRoom);
   const who = looked ? 'You' : player;
   const what = looked ? `looked at ${player === 'You' ? 'your' : `${player}'s`} ${zone.toLowerCase()}` : `revealed from ${zone.toLowerCase()}`;
   const from = `${what}${source ? ` · ${source}` : ''}`;
