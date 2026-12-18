@@ -477,6 +477,14 @@ impl Task {
         }
     }
 
+    /// CR 118.3, 118.12: whether the task waits for its payer's payment.
+    pub(in crate::engine) fn asks_payment(&self) -> bool {
+        matches!(
+            self.stage,
+            Stage::Ask(AskKind::ScalarPayment { .. } | AskKind::ObjectPayment { .. })
+        )
+    }
+
     pub(in crate::engine) fn scalar_payment(&self) -> Option<&Quantity> {
         match &self.stage {
             Stage::Ask(AskKind::ScalarPayment { amount, .. }) => Some(amount),
@@ -752,10 +760,7 @@ impl Task {
 
     /// CR 608.2c: the nearest enclosing pass, only when its total is known.
     pub(in crate::engine) fn repeat_progress(&self, txn: &RulesTxn) -> Option<DecisionProgress> {
-        if matches!(
-            self.stage,
-            Stage::Ask(AskKind::ScalarPayment { .. } | AskKind::ObjectPayment { .. })
-        ) {
+        if self.asks_payment() {
             return None;
         }
         // A fixed repetition is a run of complete, identical instructions.

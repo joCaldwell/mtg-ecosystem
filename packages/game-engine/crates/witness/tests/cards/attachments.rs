@@ -264,7 +264,7 @@ fn protection_from_characteristics() {
                 record!("feb244f8-bcb1-44cf-9940-2719221a7309"),
             ],
             "any; 0B Baneslayer Angel; 1B Rapacious Dragon*2; 1B Vampire Nighthawk; 0H Prey Upon; 0H Cackling Counterpart; 0B Forest; 0B Island*5; 0H Turn to Frog; libs Forest*6",
-            "cast 4; t 0 | 1; pay 6; settle_stack; chk zone 1=G1; chk dmg 0=0; recover; play 5 t=0 pay=7,8,9; chk qualities T0=Demons,Dragons; play 12 t=T0 pay=10,11; chk qualities T0=-; atk 0->1",
+            "cast 4; t 0 | 1; pay 6; settle_stack; chk zone 1=G1; chk dmg 0=0; recover; play 5 t=0 pay=7,8,9; chk qualities T0=Demons,Dragons; play 12 t=T0 pay=10,11; chk qualities T0=-/Demons,Dragons; atk 0->1",
             "blocks 2=!0; blocks 3=0",
         ),
         (

@@ -46363,6 +46363,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "paying": {
+            "description": "CR 601.2g-h, 602.2b, 605.3a, 118.12: the chooser is paying a cost.\nPublic and the same for every seat; it names no pick or payment.",
+            "type": "boolean"
+          },
           "picks": {
             "items": {
               "items": [
@@ -47670,10 +47674,24 @@
             },
             "type": "array"
           },
+          "gained_qualities": {
+            "description": "CR 702.16a, 613.1f, 707.2: current protection qualities absent from\ncopiable values. Face-down permanents have none.",
+            "items": {
+              "$ref": "#/definitions/Pred"
+            },
+            "type": "array"
+          },
           "lost": {
             "description": "CR 613.1f, 707.2: copiable keywords absent from current values, sorted.",
             "items": {
               "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          },
+          "lost_qualities": {
+            "description": "CR 702.16a, 613.1f, 707.2: copiable protection qualities absent from\ncurrent values.",
+            "items": {
+              "$ref": "#/definitions/Pred"
             },
             "type": "array"
           }
@@ -69705,6 +69723,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "paying": {
+            "description": "CR 601.2g-h, 602.2b, 605.3a, 118.12: the chooser is paying a cost.\nPublic and the same for every seat; it names no pick or payment.",
+            "type": "boolean"
+          },
           "picks": {
             "items": {
               "items": [
@@ -71075,10 +71097,24 @@
             },
             "type": "array"
           },
+          "gained_qualities": {
+            "description": "CR 702.16a, 613.1f, 707.2: current protection qualities absent from\ncopiable values. Face-down permanents have none.",
+            "items": {
+              "$ref": "#/definitions/Pred"
+            },
+            "type": "array"
+          },
           "lost": {
             "description": "CR 613.1f, 707.2: copiable keywords absent from current values, sorted.",
             "items": {
               "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          },
+          "lost_qualities": {
+            "description": "CR 702.16a, 613.1f, 707.2: copiable protection qualities absent from\ncurrent values.",
+            "items": {
+              "$ref": "#/definitions/Pred"
             },
             "type": "array"
           }
