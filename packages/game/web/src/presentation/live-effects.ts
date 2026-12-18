@@ -43,6 +43,8 @@ export interface EffectNames {
   object(handle: string): string | null;
   /** A visible object's zone (`battlefield`, `exile`, …), or null when unseen. */
   zone(handle: string): string | null;
+  /** Whether a visible object's identity is hidden from the viewer (face down, CR 708; or no published card). */
+  hidden?(handle: string): boolean;
   /** A battlefield permanent's current keywords, or null elsewhere or unseen. */
   keywords?(handle: string): readonly string[] | null;
   qualities?(handle: string): readonly Pred[] | null;
@@ -613,10 +615,15 @@ function playPermission(effect: Arm<'play_permission'>, names: EffectNames): str
   // Only cards still where the permission finds them count: one already
   // played or moved away is gone (CR 400.7), and with none left the
   // permission reads as generic text.
-  const n = effect.targets.filter((target) => target.current !== null).length;
+  const live = effect.targets.flatMap((target) => target.current !== null ? [target.current] : []);
+  const n = live.length;
   const subject = `${names.player(who)} may ${verb}`;
   if (effect.targets.length > 0 && !filter) {
     if (n === 0) return null;
+    // Cards the viewer can see are named; a face-down one stays a count (CR 406.3).
+    // Repeated names ("Mountain and Mountain") read better as a count.
+    const seen = n <= 3 ? live.map((handle) => names.hidden?.(handle) ? null : names.object(handle)) : [];
+    if (seen.length && seen.every((name) => name) && new Set(seen).size === seen.length) return `${subject} ${list(seen as string[])} from ${origin}`;
     // CR 400.7: an exact set keeps the original incarnations.
     return zone === 'exile' ? `${subject} ${n === 1 ? 'an exiled card' : `${n} exiled cards`}`
       : `${subject} ${n === 1 ? 'a card' : `${n} cards`} from ${origin}`;

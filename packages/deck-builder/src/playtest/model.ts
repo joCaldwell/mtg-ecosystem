@@ -146,6 +146,8 @@ export const COUNTER_KINDS = {
   shield: "Shield",
   stun: "Stun",
   oil: "Oil",
+  level: "Level",
+  lore: "Lore",
 } as const;
 export type CounterKind = keyof typeof COUNTER_KINDS;
 /** Player counters and designations shown on the player panel. */
