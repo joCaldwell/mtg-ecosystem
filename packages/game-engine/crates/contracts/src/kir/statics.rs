@@ -1635,8 +1635,9 @@ fn layered_predicate(filter: &Pred, layer: Layer, source: Option<&crate::Definit
         Atom::Attacking {
             defender: Some(test),
         } if test.filter_reads_board() => false,
+        // CR 709.5c: unlocked-door predicates stay refused.
         Atom::Designated {
-            designation: ObjectDesignation::Goaded,
+            designation: ObjectDesignation::Goaded | ObjectDesignation::Unlocked { .. },
         } => false,
         Atom::Type { .. } | Atom::NotType { .. } | Atom::AnyType { .. } => layer > Layer::Type,
         // CR 613.8a-c: resolved animation can change creature subtypes in
@@ -1811,7 +1812,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
         Atom::ControlledBy { player } => battlefield && player_is_bound(player),
         Atom::OwnedBy { player } => player_is_bound(player),
-        Atom::Designated {designation:ObjectDesignation::Goaded}=>false,
+        Atom::Designated {designation:ObjectDesignation::Goaded | ObjectDesignation::Unlocked { .. }}=>false,
         Atom::Designated {designation:ObjectDesignation::Monstrous | ObjectDesignation::Prepared | ObjectDesignation::RingBearer} | Atom::Tapped | Atom::Untapped | Atom::Token | Atom::NotToken => battlefield,
         Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
         Atom::IsNot { object } => *object == Ref::Source,

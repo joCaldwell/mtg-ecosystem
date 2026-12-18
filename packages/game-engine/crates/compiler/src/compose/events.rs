@@ -179,6 +179,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             object(&face_up.what)?;
         }
         T::AnyOf(_) => reads(&["events"])?,
+        T::UnlocksDoor(_) => reads(&["who", "door"])?,
         _ => return Err(trigger_field(name, "unlowered")),
     }
     Ok(())
@@ -1158,6 +1159,19 @@ pub(super) fn pattern(
                 }))
             })
         }
+        // CR 709.5h: "When you unlock this door": this half gets its unlocked
+        // designation, as the Room enters or later.
+        T::UnlocksDoor(unlock) => match card.door {
+            Some(half) if matches!(unlock.who.as_ref(), ast::PlayerRef::You(_)) => {
+                Ok(EventPattern::BecomesStatus {
+                    object: Pred::source(),
+                    status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Unlocked {
+                        half,
+                    }),
+                })
+            }
+            _ => Err(trigger_field(name, "who")),
+        },
         T::Variant33(face_up) => {
             let attached = match object(&face_up.what) {
                 Some(Subject::Source) => Some(EventPattern::BecomesStatus {

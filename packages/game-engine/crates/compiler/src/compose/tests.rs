@@ -321,6 +321,7 @@ fn turn_facts_history_and_event_gates() {
         kind: CardKind::Creature,
         additional_types: &[],
         subtypes: &[],
+        door: None,
     };
     let gate = |ev, c| {
         let raw = json!({"kind":"triggered","trigger":{"trigger":"event-gated","event":j(ev),"gate":{"gate":"condition","condition":j(c)}},"effects":[]});

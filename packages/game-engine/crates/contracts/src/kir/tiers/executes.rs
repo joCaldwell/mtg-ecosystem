@@ -1956,8 +1956,16 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
     if d.layout != layout || d.back_face.is_some() == layout.is_single() {
         return Err("definition layout disagrees with its printed source".into());
     }
-    if d.fused.is_some() && layout != FaceLayout::Split {
-        return Err("only a split card has a fused definition".into());
+    if (d.fused.is_some() || d.room.is_some()) && layout != FaceLayout::Split {
+        return Err("only a split card has a fused or Room definition".into());
+    }
+    // CR 709.5c: only a Room's halves trigger on an unlocked door.
+    if d.room.is_none()
+        && std::iter::once(d)
+            .chain(d.back_face.as_deref())
+            .any(|face| !unlocked_doors(face).is_empty())
+    {
+        return Err("only a Room triggers on an unlocked door".into());
     }
     let Some(back) = &d.back_face else {
         if d.aftermath || d.characteristics.front_face_mana_value.is_some() || adventure_subtype(d)
@@ -1990,6 +1998,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
     if !back.layout.is_single()
         || back.back_face.is_some()
         || back.fused.is_some()
+        || back.room.is_some()
         || back.oracle_id != d.oracle_id
         || back.characteristics.color_identity != d.characteristics.color_identity
         || printed_identity == Some(true)
@@ -2066,6 +2075,16 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
         // CR 709.3–4: both parts must be complete spell programs; permanent
         // splits need distinct rules. CR 702.102a: a card printing Fuse has
         // the fused definition, and only such a card.
+        FaceLayout::Split if d.room.is_some() => [d, back].iter().all(|half| {
+            permanent(half)
+                && half.characteristics.kind == CardKind::Enchantment
+                && half.characteristics.additional_types.is_empty()
+                && half.characteristics.subtypes == ["Room"]
+                && half.characteristics.front_face_mana_value.is_none()
+                && half.spell.as_ref().is_some_and(|spell| {
+                    spell.resolution == crate::SpellResolution::Permanent
+                })
+        }) && d.fused.is_none(),
         FaceLayout::Split => {
             let fuse = source
                 .and_then(|source| source["keywords"].as_array())
@@ -2098,9 +2117,87 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
     }
     validate_face(d, printed.map(|printed| &printed[0]))?;
     validate_face(back, printed.map(|printed| &printed[1]))?;
+    if let Some(room) = &d.room {
+        return validate_room(d, back, room);
+    }
     d.fused
         .as_deref()
         .map_or(Ok(()), |fused| validate_fused(d, back, fused))
+}
+
+/// CR 709.5c, 709.5h: the doors whose unlocking `d`'s triggers watch.
+fn unlocked_doors(d: &Definition) -> BTreeSet<kir::SplitHalf> {
+    d.triggered
+        .iter()
+        .flat_map(|ability| ability.condition.pattern().alternatives())
+        .filter_map(|pattern| match pattern {
+            kir::EventPattern::BecomesStatus {
+                status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Unlocked { half }),
+                ..
+            } => Some(*half),
+            _ => None,
+        })
+        .collect()
+}
+
+/// CR 709.4, 709.5: a Room's locked values keep only the shared type line;
+/// its both-unlocked values have the combined characteristics, both names
+/// and the left half's abilities before the right half's. Each half watches
+/// only its own door.
+fn validate_room(d: &Definition, back: &Definition, room: &RoomStates) -> Result<(), String> {
+    use kir::SplitHalf::{Left, Right};
+    let (locked, both) = (&room.locked, &room.unlocked);
+    let mut provenance = d.provenance.clone();
+    provenance.source_json.clear();
+    provenance.abilities_json.clear();
+    let shell = |state: &Definition| {
+        state.layout.is_single()
+            && state.back_face.is_none()
+            && state.fused.is_none()
+            && state.room.is_none()
+            && state.oracle_id == d.oracle_id
+            && state.provenance == provenance
+    };
+    fn concat<T: Clone>(left: &[T], right: &[T]) -> Vec<T> {
+        [left, right].concat()
+    }
+    let doors = |face: &Definition, half| unlocked_doors(face).iter().all(|door| *door == half);
+    if !shell(locked)
+        || !shell(both)
+        || !locked.name.is_empty()
+        || locked.characteristics
+            != (Characteristics {
+                hybrid_mana: vec![],
+                mana_cost: ManaCost {
+                    generic: Quantity::zero(),
+                    colored: vec![],
+                },
+                mana_cost_x: 0,
+                colors: vec![],
+                front_face_mana_value: None,
+                ..d.characteristics.clone()
+            })
+        || !locked.activated.is_empty()
+        || !locked.triggered.is_empty()
+        || !locked.static_abilities.is_empty()
+        || !locked.mana_abilities.is_empty()
+        || !locked.keywords.is_empty()
+        || !locked.protection_qualities.is_empty()
+        || locked.capabilities != locked.requirements()
+        || both.name != format!("{} // {}", d.name, back.name)
+        || both.characteristics != *d.card_characteristics()
+        || both.activated.len() != d.activated.len() + back.activated.len()
+        || both.triggered != concat(&d.triggered, &back.triggered)
+        || both.static_abilities.len() != d.static_abilities.len() + back.static_abilities.len()
+        || both.mana_abilities != concat(&d.mana_abilities, &back.mana_abilities)
+        || both.keywords != concat(&d.keywords, &back.keywords)
+        || !doors(d, Left)
+        || !doors(back, Right)
+    {
+        return Err("inconsistent Room definition".into());
+    }
+    surfaces(locked)?;
+    validate_face(both, None)
 }
 
 /// CR 702.102b-d, 709.4d: the fused split spell has the halves' combined
