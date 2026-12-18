@@ -830,8 +830,9 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     else runs.push({ line, n: 1 });
   }
   const costs = runs.map(({ line, n }) => n > 1 ? `${line} ×${n}` : line);
-  const payments = entry.hybrid_colors?.map((choice) => choice === 'pay_two_life' ? '2 life'
-    : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
+  // Life paid for a Phyrexian symbol is in the paid life line already.
+  const payments = entry.hybrid_colors?.filter((choice) => choice !== 'pay_two_life' || entry.paid_costs?.life == null)
+    .map((choice) => choice === 'pay_two_life' ? '2 life' : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
   const targetNames = (info.targets ?? []).map((t) => t.share ? `${t.label} (${t.share})` : t.label);
   const grantor = entry.permission_oracle_id ? printed.cards.get(entry.permission_oracle_id)?.faces.map((f) => f.name).join(' // ') : null;
   const bound = entry.bound?.objects.map(({ current }) =>
