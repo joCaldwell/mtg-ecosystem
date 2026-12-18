@@ -922,6 +922,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::CommanderEligibility(_)
             | S::Control(_)
             | S::CostModification(_)
+            | S::EntersPrepared(_)
             | S::EntersTapped(_)
             | S::EntersWithCounters(_)
             | S::EntryChoice(_)
@@ -1225,6 +1226,7 @@ fn enters_replacement(effect: &ast::StaticEffect) -> bool {
     matches!(
         effect,
         ast::StaticEffect::AsEnters(_)
+            | ast::StaticEffect::EntersPrepared(_)
             | ast::StaticEffect::EntersTapped(_)
             | ast::StaticEffect::EntersWithCounters(_)
             | ast::StaticEffect::EntryChoice(_)

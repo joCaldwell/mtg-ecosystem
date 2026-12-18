@@ -531,6 +531,9 @@ pub(crate) fn lower_static(
                     | StaticEffect::EntersWithAnnouncedXCounters { .. } => {
                         return Err(gap("enters-with-counters:conditional"));
                     }
+                    StaticEffect::EntersDesignated { .. } => {
+                        return Err(gap("enters-prepared:conditional"));
+                    }
                     // CR 604.3a(5): a conditional value is not a CDA.
                     StaticEffect::DefinePowerToughness { .. } => {
                         return Err(gap("cda-pt:conditional"));
@@ -752,7 +755,14 @@ pub(crate) fn lower_static(
         S::CdaColors(_) => return Err(gap("cda-colors")),
         S::CdaTypes(_) => return Err(gap("cda-types")),
         S::EntersUntapped(_) => return Err(gap("enters-untapped")),
-        S::EntersPrepared(_) => return Err(gap("enters-prepared")),
+        // CR 614.1c, 723.3a: every printing names its own source.
+        S::EntersPrepared(x) if crate::references::names_source(&x.what) => ability(
+            Battlefield,
+            StaticEffect::EntersDesignated {
+                designation: kir::ObjectDesignation::Prepared,
+            },
+        ),
+        S::EntersPrepared(_) => return Err(gap("enters-prepared:what")),
         S::EntersUnderControl(_) => return Err(gap("enters-under-control")),
         S::EntersWithAbilities(_) => return Err(gap("enters-with-abilities")),
         S::UntapStepSuppression(x) => untap_step_skip(x)?,

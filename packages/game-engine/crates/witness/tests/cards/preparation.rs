@@ -12,6 +12,13 @@ fn preparation() {
             "prepared 0=y; prepared T1=y; prepared T3=y; exile=3; zone T0=gone",
         ),
         (
+            "a creature that enters prepared gets its castable exile copy as it enters",
+            &[record!("1bf505a7-292e-4642-83b6-8ff41ebe5d51")],
+            "any; 0H Blazing Firesinger; 0B Mountain*3",
+            "cast 0; pay 1..=3; settle; chk prepared 0=y; chk zone T0=E; chk can_cast T0=y; recover",
+            "prepared 0=y; zone T0=E; exile=1",
+        ),
+        (
             "leaving ends both the exile copy and its cast offer",
             &[record!("09b7ea91-2620-4c45-af3c-60bbeab89966")],
             "any; 1>0B Eiganjo Dynastorian; 0B Grizzly Bears; 0H Unsummon; 0B Island",

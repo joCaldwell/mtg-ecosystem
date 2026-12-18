@@ -329,6 +329,7 @@ fn apply_move(
     if o.zone == Zone::Stack && *destination == Zone::Battlefield {
         txn.carry_spell_changes(*object, successor)?;
     }
+    tokens::settle_prepared(txn, successor, true)?;
     // CR 708.9: a face-down permanent or spell leaving for any zone other
     // than the battlefield is revealed to all players as it moves. Public
     // zones show it; a hand or library keeps that public knowledge.
