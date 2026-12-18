@@ -1375,12 +1375,11 @@ fn fused_face(
         .as_deref()
         .ok_or_else(|| invalid("faces", "split card without its right half"))?;
     fuse::admitted(root, back)?;
-    let (Ok([left, right]), Ok([(left_typed, _), (mut right_typed, anchors)])) =
+    let (Ok([left, right]), Ok([(left_typed, _), right_typed])) =
         (<[_; 2]>::try_from(faces), <[_; 2]>::try_from(typed))
     else {
         return Err(invalid("faces", "expected two split halves"));
     };
-    fuse::right_occurrences(&mut right_typed)?;
     let seed = fuse::Seed {
         left: root,
         lines: &left.1.lines,
@@ -1392,7 +1391,7 @@ fn fused_face(
         card,
         1,
         right,
-        (right_typed, anchors),
+        right_typed,
         resolution,
         None,
         Some(&seed),

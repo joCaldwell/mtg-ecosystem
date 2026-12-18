@@ -13,36 +13,6 @@ pub(super) struct Seed<'a> {
     pub(super) typed: &'a [ast::Ability],
 }
 
-/// CR 601.2c, 702.102d: each half's parser numbers its own target
-/// occurrences, so the right half's are renamed before it lowers into the
-/// fused program; nothing compiled is rewritten.
-pub(super) fn right_occurrences(typed: &mut [ast::Ability]) -> Result<(), Failure> {
-    fn rename(value: &mut serde_json::Value) {
-        match value {
-            serde_json::Value::Object(fields) => {
-                for (key, field) in fields {
-                    match field {
-                        serde_json::Value::String(id) if key == "selectionId" => {
-                            *id = format!("fused-right:{id}");
-                        }
-                        _ => rename(field),
-                    }
-                }
-            }
-            serde_json::Value::Array(items) => items.iter_mut().for_each(rename),
-            _ => {}
-        }
-    }
-    for ability in typed {
-        let mut value = serde_json::to_value(&*ability)
-            .map_err(|_| invalid("fuse", "right half AST does not serialize"))?;
-        rename(&mut value);
-        *ability = serde_json::from_value(value)
-            .map_err(|_| invalid("fuse", "right half AST does not round-trip"))?;
-    }
-    Ok(())
-}
-
 impl Seed<'_> {
     /// The right half's blocks are labelled after the left half's.
     pub(super) fn blocks(&self) -> usize {
@@ -65,6 +35,12 @@ impl Seed<'_> {
             return Err(invalid("fuse", "half without a spell program"));
         };
         let mut program = left.clone();
+        // CR 601.2c: each half's parser names its own target occurrences.
+        // The left half's are already lowered to slots, so only their names
+        // change: the right half then lowers under its own.
+        for target in &mut program.targets {
+            target.selection_id.insert_str(0, "fused-left:");
+        }
         if right.timing == SpellTiming::MainPhase {
             program.timing = SpellTiming::MainPhase;
         }
