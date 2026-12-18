@@ -566,7 +566,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
       if (where === 'exile') lines.group(source === 'battlefield' ? from!.controller : from!.owner, ' was exiled', from!, { after: why, subject: true, what: 'exiled' });
       else if (where === 'graveyard' && source === 'battlefield') buried(from!, from!, why);
       else if (where === 'hand') returned(left);
-      else if (where === 'library') leads(from!.owner, 'library', left, ' was put into the library', ...why);
+      else if (where === 'library') leads(from!.owner, 'library', left, host?.position ? ` was put${END_WORDS[host.position]}` : ' was put into the library', ...why);
       else leads(source === 'battlefield' ? from!.controller : from!.owner, 'left', from!, ` left ${ZONE_WORDS[source!]}`, ...why);
       continue;
     }
@@ -652,6 +652,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   answered(lines, view, events, offer);
   combat(lines, before, view, was, now, events);
   keyworded(lines, before, view, was, now, events);
+  placed(lines, events);
+  tapped(lines, before, view, was, now, events);
   players(lines, before, view, events);
   lines.at = undefined;
   return casting;
@@ -978,23 +980,57 @@ function players(lines: Lines, before: View, view: View, events: readonly Visibl
 /** The index at which the step's only resolution ended, or -1. */
 const soleEnd = (events: readonly VisibleTableEvent[]) => { const end = events.findIndex((e) => e.kind === 'departed'); return events.findLastIndex((e) => e.kind === 'departed') === end ? end : -1; };
 const SHUFFLED = { did: { what: 'shuffled' as const } };
-/** "Shuffled the library", or one line when several players shuffled in one
- * view ("Each player shuffled their library"), under the controller of the
- * first stack object that left in it, else the active player. */
+/** The controller of the stack object whose resolution or cost event `at` is. */
+const causer = (lines: Lines, before: View, view: View, at: number) => {
+  const under = lines.causes[at];
+  return under?.startsWith('r:') || under?.startsWith('c:') ? [...before.stack, ...view.stack].find((s) => s.handle === under.slice(2))?.controller : undefined;
+};
+const END_WORDS = { top: ' on top of the library', bottom: ' on the bottom of the library' } as const;
+
+/** Cards already in a library put on one end (CR 401.4), each named only when
+ * core says this seat was shown it, the rest a count. */
+function placed(lines: Lines, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'library_placed') continue;
+    const cards = e.cards.map((oracle_id) => ({ oracle_id })), rest = e.count - cards.length;
+    const what: LogPart[] = cards.length ? list(cards, rest) : [plural(e.count, 'card')];
+    lines.at = i;
+    lines.add(e.owner, ['Put ', ...what, END_WORDS[e.end]], { did: { what: 'keyword', cards, n: e.count, phrase: ['put ', ...what, END_WORDS[e.end]] } });
+  }
+}
+
+/** Permanents an effect or a cost tapped or untapped (CR 701.26a-b), under the
+ * controller of what caused it, else of the first permanent. */
+function tapped(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'tap_changed') continue;
+    const cards = e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? []);
+    if (!cards.length) continue;
+    const verb = e.tapped ? 'tapped ' : 'untapped ';
+    lines.at = i;
+    lines.add(causer(lines, before, view, i) ?? cards[0]!.controller, [`${verb[0]!.toUpperCase()}${verb.slice(1)}`, ...list(cards)], { did: { what: 'keyword', cards, phrase: [verb, ...list(cards)] } });
+  }
+}
+
+/** "Shuffled the library" at core's shuffle (CR 701.24a), or one line when several
+ * players shuffled for one cause ("Each player shuffled their library"), under
+ * the controller of the object resolving, else the active player. */
 function shuffles(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
-  const shuffled = view.players.filter((p) => { const prior = before.players.find((b) => b.player === p.player); return prior && (p.library_shuffles ?? 0) > (prior.library_shuffles ?? 0); });
-  // Core sends no shuffle event: only a step with one resolution places its
-  // shuffles (just before its resolved line) and says them as one line.
-  const ends = events.flatMap((e, i) => (e.kind === 'departed' ? [i] : []));
-  const end = ends.length === 1 ? ends[0]! : -1, departed = before.stack.find((s) => s.handle === (events[end] as Departed | undefined)?.handle);
-  lines.at = end < 0 ? undefined : end - 0.5;
-  if (shuffled.length === 1 || ends.length > 1) for (const p of shuffled) lines.add(p.player, ['Shuffled the library'], SHUFFLED);
-  if (shuffled.length < 2 || ends.length > 1) return;
-  const place = apnap(lines.earlier !== lines.now ? before : view), names = shuffled.map((p) => p.player).sort((a, b) => place(a) - place(b)).map((p) => seatWords(view, p));
-  const all = shuffled.length === view.players.filter((p) => p.status !== 'left').length;
-  const who = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-  const said = all ? 'each player shuffled their library' : `${who} shuffled their libraries`;
-  lines.add(departed?.controller ?? view.active ?? shuffled[0]!.player, [`${said[0]!.toUpperCase()}${said.slice(1)}`], { did: { ...SHUFFLED.did, phrase: [said] } });
+  const groups = new Map<Under | number, { at: number; players: number[] }>();
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'shuffled') continue;
+    const key = lines.causes[i] ?? i, group = groups.get(key) ?? { at: i, players: [] };
+    groups.set(key, { ...group, players: [...group.players, e.player] });
+  }
+  for (const { at, players: shuffled } of groups.values()) {
+    lines.at = at;
+    if (shuffled.length === 1) { lines.add(shuffled[0]!, ['Shuffled the library'], SHUFFLED); continue; }
+    const place = apnap(lines.earlier !== lines.now ? before : view), names = [...shuffled].sort((a, b) => place(a) - place(b)).map((p) => seatWords(view, p));
+    const all = shuffled.length === view.players.filter((p) => p.status !== 'left').length;
+    const who = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+    const said = all ? 'each player shuffled their library' : `${who} shuffled their libraries`;
+    lines.add(causer(lines, before, view, at) ?? view.active ?? shuffled[0]!, [`${said[0]!.toUpperCase()}${said.slice(1)}`], { did: { ...SHUFFLED.did, phrase: [said] } });
+  }
 }
 
 /** Coins and dice once each, by their game-monotonic ids (CR 705, 706). */

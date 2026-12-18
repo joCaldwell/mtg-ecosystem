@@ -58782,6 +58782,14 @@
         ],
         "type": "object"
       },
+      "LibraryEnd": {
+        "description": "CR 401.4: an end of a library.",
+        "enum": [
+          "top",
+          "bottom"
+        ],
+        "type": "string"
+      },
       "LibraryPartitionDestination": {
         "enum": [
           "bottom",
@@ -72113,7 +72121,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "`oracle_id` names the card only when it was shown to this viewer as it\nmoved (CR 701.20a, 701.20e, 708.9). Into a library it names only a\npermanent that was face down, to every seat (CR 708.9), and several at\nonce come in no library order (CR 401.4). The move may then have\nneither handle.",
+            "description": "`oracle_id` names the card only when it was shown to this viewer as it\nmoved (CR 701.20a, 701.20e, 708.9). Into a library it names only a\npermanent that was face down, to every seat (CR 708.9), and several at\nonce come in no library order (CR 401.4). The move may then have\nneither handle. `position` is the end a card put into a library went\nto, absent unless proven: never after a shuffle of that library in\nthe same batch, nor when a replacement sent it there.",
             "properties": {
               "from": {
                 "$ref": "#/definitions/Zone"
@@ -72126,6 +72134,16 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "position": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/LibraryEnd"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "previous": {
@@ -72162,6 +72180,91 @@
               "kind",
               "from",
               "to"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 401.4: `count` cards already in `owner`'s library were put on its\n`end`. `cards` names, by oracle id and sorted, only those this seat\nwas already shown; never the order they went in.",
+            "properties": {
+              "cards": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "count": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "end": {
+                "$ref": "#/definitions/LibraryEnd"
+              },
+              "kind": {
+                "const": "library_placed",
+                "type": "string"
+              },
+              "owner": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "owner",
+              "end",
+              "count",
+              "cards"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.24a: `player` shuffled their library during play.",
+            "properties": {
+              "kind": {
+                "const": "shuffled",
+                "type": "string"
+              },
+              "player": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.26a-b: permanents one event tapped or untapped, in this seat's\nhandle order. The untap step, an attack's own taps (508.1f) and a\nmana ability's own {T} send none.",
+            "properties": {
+              "kind": {
+                "const": "tap_changed",
+                "type": "string"
+              },
+              "objects": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "tapped": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "objects",
+              "tapped"
             ],
             "type": "object"
           },
