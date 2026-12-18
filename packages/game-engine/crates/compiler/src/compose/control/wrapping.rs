@@ -133,8 +133,9 @@ impl Site<'_> {
             Kind::Pays {
                 path,
                 step,
-                unless,
-                decider,
+                outcome,
+                reader,
+                who,
             } => {
                 // CR 608.2d, 118.12: the payer decides; a separately printed
                 // chooser, and the reading sentence's decider, name the same
@@ -147,12 +148,14 @@ impl Site<'_> {
                 if decided_by.is_some() && self.player(&format!("{path}/decidedBy"))? != payer {
                     return reject("payment_shape");
                 }
-                let reader = match decider {
-                    Some(path) => self.player(path)?,
-                    None => PlayerExpr::you(self.context),
-                };
-                if reader != payer {
-                    return reject("decision_player");
+                if *outcome != Outcome::Unable {
+                    let decider = match who {
+                        Some(_) => self.player(&format!("{reader}/who"))?,
+                        None => PlayerExpr::you(self.context),
+                    };
+                    if decider != payer {
+                        return reject("decision_player");
+                    }
                 }
                 let x = crate::references::payment_x_var(path);
                 let payment = match step {
@@ -188,26 +191,47 @@ impl Site<'_> {
                 {
                     return reject("reflexive:object_payment");
                 }
-                if *unless {
-                    Node::UnlessPays {
+                if *outcome == Outcome::NotPerformed {
+                    return Ok(Node::UnlessPays {
                         payer,
                         payment,
                         node,
+                    });
+                }
+                let pay = |node| Node::IfPays {
+                    payer,
+                    payment,
+                    required: step.required(),
+                    x,
+                    node,
+                };
+                if *outcome == Outcome::Unable {
+                    // CR 608.2c, 609.3: "can't" reads the required payment as
+                    // a preceding sibling. It is not its on-success body.
+                    // A new local sequence must not redirect existing reads.
+                    if kir::step_reads(&node).is_none_or(|reads| !reads.is_empty()) {
+                        return reject("wrap_renumbers_reads");
                     }
+                    let paid = pay(Box::new(Node::Seq(vec![])));
+                    let condition = self.decision(
+                        reader,
+                        reader,
+                        (*who, *outcome),
+                        Some(std::slice::from_ref(&paid)),
+                        &std::cell::Cell::new(false),
+                    )?;
+                    Node::Seq(vec![
+                        paid,
+                        Node::If {
+                            condition,
+                            then: node,
+                            otherwise: None,
+                        },
+                    ])
                 } else {
-                    // A player who can perform a mandatory sacrifice must.
-                    let required = matches!(step,
-                        PaymentStep::Sacrifice(sacrifice) if sacrifice.optional.is_none());
-                    Node::IfPays {
-                        payer,
-                        payment,
-                        required,
-                        x,
-                        node,
-                    }
+                    pay(node)
                 }
             }
-            // CR 118.12a: the named player's refusal applies the body.
             Kind::UnlessPays { path, condition } => {
                 let payer = self.payer(path, &condition.who, &node, targets)?;
                 let payment = self.condition_payment(

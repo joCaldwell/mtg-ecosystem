@@ -144,6 +144,13 @@ fn optional_triggers_unless_pays_and_conditional_replacements() {
     let tyrannize = "empty; 0H Tyrannize; 0B Swamp*5; 1H Forest*2; libs Island*4";
     run_cases(&[
         (
+            "Eldrazi Monument sacrifices itself only on the upkeep without a creature",
+            &[record!(witness_only "c7ee1b21-d02e-49ef-95d6-d6dbf2f886ae")],
+            "step=Untap; 0B Eldrazi Monument; 0B Grizzly Bears; libs Forest*4",
+            "to Upkeep; to_choice; chk offer_count=1; recover; pickc 1; settle_stack; chk zone 1=G0; chk zone 0=B; to_turn 0",
+            "zone 0=G0",
+        ),
+        (
             "a land returns an untapped Island, not a tapped one",
             &[CORAL_ATOLL],
             "empty; 0H Coral Atoll; 0B Island*2; libs Island*4",

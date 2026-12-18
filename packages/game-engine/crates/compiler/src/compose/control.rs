@@ -44,6 +44,7 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use ast::PlayerFilterPrecedingAction as Outcome;
 use kir::{Cmp, Cond, Node, Ref, ResolutionCost};
 use resolution::vocabulary::{RefEntry, ResolvedRef};
 
@@ -82,9 +83,10 @@ enum Kind<'e> {
     Pays {
         path: String,
         step: PaymentStep<'e>,
-        unless: bool,
-        /// The reading sentence's printed decider; `None` is "you".
-        decider: Option<String>,
+        outcome: Outcome,
+        /// The reader's condition path and printed decider (implicit for "you").
+        reader: String,
+        who: Option<&'e ast::PlayerRef>,
     },
     UnlessPays {
         path: String,
@@ -105,6 +107,13 @@ enum Kind<'e> {
 enum PaymentStep<'e> {
     Pay(&'e ast::EffectPayCost),
     Sacrifice(&'e ast::EffectSacrifice),
+}
+
+impl PaymentStep<'_> {
+    /// CR 609.3, 701.21a: a mandatory sacrifice must happen if possible.
+    fn required(self) -> bool {
+        matches!(self, Self::Sacrifice(sacrifice) if sacrifice.optional.is_none())
+    }
 }
 
 /// A block's sentences with their control peeled off.
@@ -279,7 +288,7 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
         {
             return reject("conditional_entry_characteristics");
         }
-        if let Some((step, unless, named)) =
+        if let Some((step, outcome, who)) =
             paid_sentence(sentence, printed.peek().map(|(_, next)| *next))
         {
             // CR 107.3f: an X only the payment prints is the payer's
@@ -293,8 +302,9 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
             payment = Some(Kind::Pays {
                 path: format!("{root}/effects/{index}/steps/0"),
                 step,
-                unless,
-                decider: named.then(|| format!("{root}/effects/{}/condition/who", index + 1)),
+                outcome,
+                reader: format!("{root}/effects/{}/condition", index + 1),
+                who,
             });
             continue;
         }
@@ -584,25 +594,19 @@ fn prefix_choice(step: &ast::Effect, prefixes: &[String]) -> bool {
 /// reflexive trigger is then the payment's body.
 fn paid_sentence<'e>(
     sentence: &'e ast::Sentence,
-    next: Option<&ast::Sentence>,
-) -> Option<(PaymentStep<'e>, bool, bool)> {
+    next: Option<&'e ast::Sentence>,
+) -> Option<(PaymentStep<'e>, Outcome, Option<&'e ast::PlayerRef>)> {
     let next = next?;
     let reflexive = reflexive_reader(next);
-    let (who, unless) = if reflexive {
-        (None, false)
+    let (who, outcome) = if reflexive {
+        (None, Outcome::Performed)
     } else {
-        let (who, outcome) = decision_read(next.condition.as_deref()?)?;
-        let unless = match outcome {
-            ast::PlayerFilterPrecedingAction::Performed => false,
-            ast::PlayerFilterPrecedingAction::NotPerformed => true,
-            ast::PlayerFilterPrecedingAction::Unable => return None,
-        };
         if next.condition_kind != Some(ast::SentenceConditionKind::If)
             || next.condition_position.is_some()
         {
             return None;
         }
-        (who, unless)
+        decision_read(next.condition.as_deref()?)?
     };
     let ast::Sentence {
         condition: None,
@@ -628,17 +632,11 @@ fn paid_sentence<'e>(
         {
             PaymentStep::Pay(pay)
         }
-        // CR 608.2c, 701.21a: "[Player] sacrifices a creature [of their
-        // choice]. If [they] do": the sentence performs on whether the
-        // mandatory sacrifice was performed.
-        // CR 603.12: after a mandatory sacrifice, "when you do" reads the
-        // event, not a decision; that result read is not this payment.
         ast::Effect::Sacrifice(sacrifice)
-            if (sacrifice.optional.is_some() || !(unless || reflexive))
-                && sacrifice
-                    .chosen_by
-                    .as_deref()
-                    .is_none_or(|chooser| chooser == sacrifice.who.as_ref())
+            if sacrifice
+                .chosen_by
+                .as_deref()
+                .is_none_or(|chooser| chooser == sacrifice.who.as_ref())
                 && step
                     .first_unread_field(&["who", "optional", "decidedBy", "what", "chosenBy"])
                     .is_none() =>
@@ -647,7 +645,14 @@ fn paid_sentence<'e>(
         }
         _ => return None,
     };
-    Some((step, unless, who.is_some()))
+    // CR 603.12: "when you do" after a mandatory sacrifice reads the
+    // event. Only a required payment supports the separate inability read.
+    match outcome {
+        Outcome::Unable if !step.required() => None,
+        Outcome::NotPerformed if step.required() => None,
+        _ if reflexive && step.required() => None,
+        _ => Some((step, outcome, who)),
+    }
 }
 
 /// CR 603.12, 701.21a: `sentence` is "[you] may sacrifice [an object]"
@@ -657,14 +662,14 @@ pub(crate) fn reflexive_sacrifice(sentence: &ast::Sentence, next: &ast::Sentence
     reflexive_reader(next)
         && matches!(
             paid_sentence(sentence, Some(next)),
-            Some((PaymentStep::Sacrifice(_), false, _))
+            Some((PaymentStep::Sacrifice(_), Outcome::Performed, _))
         )
 }
 
 /// CR 107.3f: `sentence` is an optional mana payment printing {X} that
 /// the "If you do" sentence `next` reads.
 pub(super) fn pays_x(sentence: &ast::Sentence, next: Option<&ast::Sentence>) -> bool {
-    matches!(paid_sentence(sentence, next), Some((PaymentStep::Pay(pay), false, _))
+    matches!(paid_sentence(sentence, next), Some((PaymentStep::Pay(pay), Outcome::Performed, _))
         if reads_x(&pay.costs) && next.is_some_and(|next| !reflexive_reader(next)))
 }
 
