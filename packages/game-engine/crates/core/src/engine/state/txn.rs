@@ -162,6 +162,7 @@ impl RulesTxn {
 fn commit_staged_state(txn: &mut RulesTxn, mut staged: RulesTxn) {
     if let (Some(out), Some(suffix)) = (&mut txn.table_events, &mut staged.table_events) {
         out.pending.append(&mut suffix.pending);
+        out.controls.append(&mut suffix.controls);
     }
     txn.state = staged.state;
     txn.card_index = staged.card_index;

@@ -1,5 +1,7 @@
 //! CR 401.4, 502.3, 508.1f, 605.3a, 701.24a, 701.26a-b: the table log tells every seat which end
 //! of a library a card went to, what was placed there, each shuffle and each effect's taps.
+//! CR 110.2, 615.1a, 701.8, 701.22a: and each scry's count, prevented hit, permanent kept from
+//! destruction and control change, in its cause's batch.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -8,9 +10,16 @@ use mtg_witness::{check, exec, record, setup};
 enum Told {
     End(Option<LibraryEnd>),
     Placed(LibraryEnd, u32, Vec<String>),
-    /// The shuffling player, and whether a resolution batch carries it.
-    Shuffled(u8, bool),
+    /// The shuffling player, and the batch that carries it.
+    Shuffled(u8, char),
     Tap(usize, bool),
+    Scry(u32),
+    /// The amount, and whether it was combat damage.
+    Prevented(Quantity, bool),
+    /// What kept it, and whether an Aura was named.
+    Kept(&'static str, bool),
+    /// Previous and new controller, and the batch that carries it.
+    Control(u8, u8, char),
 }
 
 /// Cards, board, script, state check and what every seat is told.
@@ -24,10 +33,15 @@ type Row = (
 
 fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
     use VisibleTableEvent as E;
-    let mut resolving = false;
+    let mut under = '-';
     let told = |e| match e {
         E::Batch { cause } => {
-            resolving = matches!(cause, VisibleBatchCause::Resolution { .. });
+            under = match cause {
+                VisibleBatchCause::Resolution { .. } => 'r',
+                VisibleBatchCause::Turn => 't',
+                VisibleBatchCause::Combat => 'c',
+                _ => 'o',
+            };
             None
         }
         E::Moved {
@@ -38,8 +52,24 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
         E::LibraryPlaced {
             end, count, cards, ..
         } => Some(Told::Placed(end, count, cards)),
-        E::Shuffled { player } => Some(Told::Shuffled(player.0, resolving)),
+        E::Shuffled { player } => Some(Told::Shuffled(player.0, under)),
         E::TapChanged { objects, tapped } => Some(Told::Tap(objects.len(), tapped)),
+        E::KeywordAction {
+            action: TableKeywordAction::Scry { looked },
+            ..
+        } => Some(Told::Scry(looked)),
+        E::DamagePrevented { amount, combat, .. } => Some(Told::Prevented(amount, combat)),
+        E::DestructionReplaced { by, .. } => Some(match by {
+            VisibleDestructionBy::Regenerated => Told::Kept("regenerated", false),
+            VisibleDestructionBy::ShieldCounter => Told::Kept("shield counter", false),
+            VisibleDestructionBy::Indestructible => Told::Kept("indestructible", false),
+            VisibleDestructionBy::AuraDestroyed { aura } => Told::Kept("aura", aura.is_some()),
+        }),
+        E::ControlChanged {
+            previous,
+            controller,
+            ..
+        } => Some(Told::Control(previous.0, controller.0, under)),
         _ => None,
     };
     events.into_iter().filter_map(told).collect()
@@ -55,7 +85,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         "4163aa30-7e3d-424f-b003-f4a300f0071e",
         "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
     ]);
-    let rows: [Row; 7] = [
+    let rows: [Row; 12] = [
         // Ether Well: a red creature may go to the bottom instead of the top.
         (&[ETHER_WELL], format!("{well} Kamahl, Pit Fighter"), "play 0 t=6 pay=1..=4 prio; to_choice; recover; flag y; settle",
             "lib_order 1=5,6", vec![Told::End(Some(LibraryEnd::Bottom))]),
@@ -66,7 +96,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         // Chaos Warp shuffles the creature in: no end is told, the shuffle is.
         (&[record!(witness_only "07a0cba9-8768-4fd9-a3d5-b0f83b4bf8e8")],
             "any; 0H Chaos Warp; 0B Mountain*3; 1>2B Grizzly Bears; 1L Lightning Bolt".into(), "play 0 t=4 pay=1..=3 prio; settle_stack",
-            "shuffles 1=1", vec![Told::End(None), Told::Shuffled(1, true)]),
+            "shuffles 1=1", vec![Told::End(None), Told::Shuffled(1, 'r')]),
         // Lurking Predators: the revealed land goes to the bottom, named to every seat.
         (&[record!(witness_only "15fbb7b1-c62d-4f82-9f35-2c10299779f4")],
             "any; 0H Grizzly Bears; 0B Forest*2; 1B Lurking Predators; 1L Plains; 1L Island".into(),
@@ -84,7 +114,24 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         (&[record!("a3055ae8-990d-495a-9cb5-971407990cfa"), record!("cb814e16-acf7-41d5-a357-1323dcc369f3")],
             "any; empty; 0H Oreskos Explorer; 0B Plains*2; 1B Island*2; 0L Plains*3; 0B Devoted Druid".into(),
             "play 0 pay=1,2 prio; settle; mana 8; req; act 8; req; settle",
-            "hand 0=0; lib 0=3; shuffles 0=1; tap 8=n", vec![Told::Shuffled(0, true), Told::Tap(1, false)]),
+            "hand 0=0; lib 0=3; shuffles 0=1; tap 8=n", vec![Told::Shuffled(0, 'r'), Told::Tap(1, false)]),
+        // Opt: the count looked at, never the card kept on top.
+        (&[record!("713332c1-5bd8-400f-bfff-c1ca0697a043")],
+            "profile=r4-library-witness; unstarted; empty; 0H Opt; 0B Island; 0L Grizzly Bears; 0L Island; 0L Swamp; 1L Forest".into(),
+            "cast 0; pay 1; choice; recover; pickc -; settle", "zone 2=H0; lib_order 0=3,4", vec![Told::Scry(1)]),
+        // Fog: each attacker's whole hit is prevented.
+        (&[record!("27e9db49-7af7-4bef-ad4c-bf5dfb92030d")], "0H Fog; 0B Forest; 0B Grizzly Bears*2; libs Forest*6".into(),
+            "play 0 pay=1 check; atk 2->1,3->1; blk -; to Main2", "life 1=40", vec![Told::Prevented(2.into(), true); 2]),
+        // Mossbridge Troll regenerates, then is tapped by it.
+        (&[record!("87aa466e-7985-40ff-bef6-dcae35fe0106")], "0B Mossbridge Troll; 0H Murder; 0B Swamp*3; libs Forest*4".into(),
+            "play 1 t=0 pay=2..=4", "zone 0=B; tap 0=y", vec![Told::Kept("regenerated", false), Told::Tap(1, true)]),
+        // Hyena Umbra is named though Gaze of Granite destroys it anyway.
+        (&[record!("354affb3-1be7-4a9e-91da-2989eb54f62d"), record!("103d9ad0-d655-4bd5-a899-e9f8869e333d")],
+            "0B Grizzly Bears; 0H Hyena Umbra; 0H Gaze of Granite; 0B Plains; 0B Swamp*4; 0B Forest; libs Forest*4".into(),
+            "play 1 t=0 pay=3; play 2 x=2 pay=4..=8", "zone 0=B; zone 1=G0", vec![Told::Kept("aura", true)]),
+        // Act of Treason: stolen as it resolves, returned in the cleanup step.
+        (&[record!("9d08af23-9f4a-4097-9abc-3b17475ab744")], "0H Act of Treason; 0B Mountain*3; 1B Grizzly Bears; libs Forest*6".into(),
+            "play 0 t=4 pay=1..=3 check; next_turn", "ctrl 4=1", vec![Told::Control(1, 0, 'r'), Told::Control(0, 1, 't')]),
     ];
     for (cards, board, script, state, want) in rows {
         let mut g = setup(cards, &board);
