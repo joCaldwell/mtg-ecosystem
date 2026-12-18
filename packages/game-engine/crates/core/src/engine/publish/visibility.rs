@@ -3915,7 +3915,7 @@ fn publish_full(
                         && !looked_set.contains(&object.id)
                 });
                 let disclosed =
-                    actuals::unordered_visibility_order(_txn, unordered.map(|object| object.id));
+                    actuals::unordered_visibility_order(_txn, unordered.map(|object| object.id))?;
                 let disclosed_set = disclosed.iter().copied().collect::<BTreeSet<_>>();
                 (looked, looked_set, disclosed, disclosed_set)
             } else {

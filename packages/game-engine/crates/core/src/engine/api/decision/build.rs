@@ -568,7 +568,17 @@ fn beginning_candidates(
         // CR 712.8b-c, 712.9: evaluate each candidate using its chosen
         // face, including when the front and back have different types.
         let graveyard = obj.zone == (Zone::Graveyard { owner: player });
-        let exile = obj.zone == Zone::Exile;
+        // CR 723.3c: only prepare copies can be cast from exile by a
+        // different player after control of the prepared permanent changes.
+        let exile = obj.zone == Zone::Exile
+            && (txn.card_owner(id.card) == Some(player)
+                || txn
+                    .state
+                    .rules
+                    .tokens
+                    .get(&id.card)
+                    .and_then(tokens::TokenIdentity::prepare_source)
+                    .is_some());
         let library_top = obj.zone == (Zone::Library { owner: player })
             && txn.top_library_card(player) == Some(id.card);
         if priority && (hand || command || graveyard || exile || library_top) {

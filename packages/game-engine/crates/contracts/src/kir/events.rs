@@ -1474,6 +1474,9 @@ pub fn check_event(
                 Enters { .. } => &mut entry,
                 DealsDamage { .. } | IsDealtDamage { .. } => &mut damage,
                 _ if grouped => return Err(overlap()),
+                // CR 305.1, 603.6a: playing a land or moving a card out
+                // of a graveyard can be the very same entry.
+                LandPlayed { .. } | Moves { to: None, .. } => &mut entry,
                 _ => continue,
             };
             if previous
