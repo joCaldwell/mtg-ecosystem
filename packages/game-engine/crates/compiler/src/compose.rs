@@ -1560,7 +1560,8 @@ fn compose_face(
                         .collect();
                     let (wards, keywords): (Vec<_>, Vec<_>) =
                         listed.iter().cloned().partition(|k| k.keyword == "ward");
-                    let text = &result.lines[block].text;
+                    let line = &result.lines[block];
+                    let text = &line.text;
                     let rules_text = ability_word(word, text)?;
                     // CR 116.2f, 116.2h: this definition has one hand action.
                     if keywords
@@ -1737,7 +1738,7 @@ fn compose_face(
                         [one] if one.keyword == "equip" => {
                             definition
                                 .activated
-                                .push(keywords::equip(one, label, rules_text)?);
+                                .push(keywords::equip(one, label, rules_text, line)?);
                             labels.activated.push(label);
                         }
                         [one]
@@ -1788,7 +1789,7 @@ fn compose_face(
                                 "kicker" | "multikicker" | "squad"
                             ) =>
                         {
-                            let declaration = keywords::linked_cost(one, label, text)?;
+                            let declaration = keywords::linked_cost(one, label, line)?;
                             let squad = declaration.identity == mtg_contracts::SQUAD_COST;
                             let spell = definition
                                 .spell
@@ -1826,7 +1827,7 @@ fn compose_face(
                                 .ok_or_else(|| unsupported("keyword", "keyword:buyback:source"))?;
                             spell
                                 .optional_additional_costs
-                                .push(keywords::buyback(one, label, text)?);
+                                .push(keywords::buyback(one, label, line)?);
                         }
                         // CR 702.74a: evoke is an alternative cost of a
                         // permanent spell plus the entering sacrifice trigger.
@@ -1837,7 +1838,7 @@ fn compose_face(
                             {
                                 return Err(unsupported("keyword", "keyword:evoke:source"));
                             }
-                            definition.alternative_cost = Some(keywords::evoke(one, label, text)?);
+                            definition.alternative_cost = Some(keywords::evoke(one, label, line)?);
                             definition
                                 .triggered
                                 .push(TriggeredAbility::evoke_sacrifice(label));
@@ -1887,7 +1888,7 @@ fn compose_face(
                             }
                             definition
                                 .activated
-                                .push(keywords::unearth(one, label, text)?);
+                                .push(keywords::unearth(one, label, line)?);
                             labels.activated.push(label);
                         }
                         // CR 702.30a: echo is a triggered ability of a permanent.
@@ -2005,7 +2006,7 @@ fn compose_face(
                             if !spell_kind || definition.can_cast_from_graveyard() {
                                 return Err(unsupported("keyword", "keyword:flashback:source"));
                             }
-                            let (mana, payment) = keywords::flashback(one, text)?;
+                            let (mana, payment) = keywords::flashback(one, line)?;
                             definition.flashback = Some(mana);
                             definition.graveyard_costs.extend(payment);
                         }

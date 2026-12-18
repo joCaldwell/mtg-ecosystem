@@ -411,7 +411,8 @@ impl<A: LifeAmount> ActivationCost<A> {
                 ),
                 CostTerm::RemovePlayerCounters { counter, amount } => (
                     8,
-                    battlefield
+                    (battlefield
+                        || zone == FunctioningZone::Graveyard && !immediate && self.0.len() == 1)
                         && *counter == PlayerCounterKind::Energy
                         && *amount > Quantity::zero()
                         && (!immediate || self.taps_source())
