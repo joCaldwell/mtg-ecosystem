@@ -14,6 +14,8 @@ export const COUNTER_LABELS = {
   shield: "Shield",
   stun: "Stun",
   oil: "Oil",
+  level: "Level",
+  lore: "Lore",
 } as const;
 export type CounterKind = keyof typeof COUNTER_LABELS;
 /** A counter's display name; any name that is not a known kind shows as typed
