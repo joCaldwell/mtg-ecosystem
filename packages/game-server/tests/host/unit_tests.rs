@@ -661,6 +661,7 @@ mod broker {
             source: activations[0].source.clone(),
             option: activations[0].option,
             output: activations[0].output,
+            hybrid: vec![],
         };
         assert_eq!(staged.fill, std::slice::from_ref(&plains));
         let staging = PaymentAdviceRequest {

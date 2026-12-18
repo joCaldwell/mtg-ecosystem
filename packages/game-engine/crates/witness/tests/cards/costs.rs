@@ -555,6 +555,14 @@ fn delve_convoke_and_improvise_payments() {
     assert_eq!(unfunded.mana_hint, Some(ManaHint::Insufficient));
     assert!(unfunded.cancel);
 
+    // CR 122.1, 605.3a: Vivid Marsh's counter-removing ability still counts.
+    let vivid = record!("20b32052-f66f-4eb8-b56e-00d531907f19");
+    let board = "0H Grizzly Bears; 0H Colossal Dreadmaw; 0B Forest; 0B Vivid Marsh";
+    let g = setup(&[vivid], &format!("any; empty; {board}"));
+    let candidates = vec![2];
+    let hint = g.observe_seat(0).decision.unwrap().mana_hint;
+    assert_eq!(hint, Some(ManaHint::ShortCasts { candidates }));
+
     use super::payment_advice::{DRUDGE_SKELETONS, GLORIOUS_ANTHEM};
     let keep = record!("79638767-fbc7-451a-b29f-d93f2ac6f102");
     let refuge = record!("07462467-e4a3-409e-bcef-9cc92ca4c299");

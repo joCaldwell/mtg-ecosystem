@@ -15,6 +15,7 @@ pub use canonical::{canonical_into, canonical_write};
 mod color_hybrid_cost;
 pub use color_hybrid_cost::{
     ColorHybridSymbol, HybridOutcome, HybridPayment, color_hybrid_cost, hybrid_outcomes,
+    mana_announcements,
 };
 mod cycling;
 

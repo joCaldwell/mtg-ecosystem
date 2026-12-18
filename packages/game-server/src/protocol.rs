@@ -360,6 +360,9 @@ pub struct PaymentActivation {
     pub output: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<mtg_contracts::Color>,
+    /// `PlannedMana.hybrid`: the announced half of each hybrid symbol.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hybrid: Vec<mtg_contracts::HybridPayment>,
 }
 
 /// Core's whole-payment advice for the entry on the stack.
@@ -426,6 +429,7 @@ impl PaymentAdviceResponse {
                         option: row.option,
                         output: row.output,
                         color: row.color,
+                        hybrid: row.hybrid,
                     })
                     .collect(),
             },
@@ -440,6 +444,7 @@ impl PaymentAdviceResponse {
                         source: row.source.clone(),
                         option: row.option,
                         output: row.output,
+                        hybrid: row.hybrid.clone(),
                     })
                     .collect::<Vec<_>>(),
                 taps.as_slice(),

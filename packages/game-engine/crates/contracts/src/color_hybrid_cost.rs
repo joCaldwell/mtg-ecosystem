@@ -149,6 +149,34 @@ pub fn hybrid_outcomes(symbols: &[ColorHybridSymbol]) -> Result<Vec<HybridOutcom
     }
 }
 
+/// CR 107.4e, 601.2f, 602.2b: each all-mana announcement of `symbols` with
+/// the mana cost it fixes on top of `base`, in candidate order; no symbols
+/// leave `base` alone. Life and `{2}` halves are left to the seat.
+pub fn mana_announcements(
+    base: Option<&ManaCost>,
+    symbols: &[ColorHybridSymbol],
+) -> Vec<(Option<ManaCost>, Vec<HybridPayment>)> {
+    let mut costs = vec![(base.cloned(), vec![])];
+    for symbol in symbols {
+        costs = costs
+            .into_iter()
+            .flat_map(|(cost, chosen)| {
+                symbol.colors.iter().filter_map(move |payment| {
+                    let mut cost = cost.clone().unwrap_or(ManaCost {
+                        generic: Quantity::zero(),
+                        colored: vec![],
+                    });
+                    cost.colored.push(payment.color()?);
+                    let mut chosen = chosen.clone();
+                    chosen.push(*payment);
+                    Some((Some(cost), chosen))
+                })
+            })
+            .collect();
+    }
+    costs
+}
+
 pub fn color_hybrid_cost(text: &str) -> Option<(ManaCost, Vec<ColorHybridSymbol>)> {
     ordinary_cost(text).filter(|(_, hybrid)| !hybrid.is_empty())
 }
