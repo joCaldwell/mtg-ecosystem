@@ -18428,6 +18428,28 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 614.1c, 723.3a: the source enters with `designation`. Only\n`Prepared` is admitted; the mark needs a prepare spell (723.3a).",
+            "properties": {
+              "enters_designated": {
+                "additionalProperties": false,
+                "properties": {
+                  "designation": {
+                    "$ref": "#/definitions/ObjectDesignation"
+                  }
+                },
+                "required": [
+                  "designation"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "enters_designated"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "pay_life_or_enter_tapped": {
                 "additionalProperties": false,
@@ -42756,6 +42778,28 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 614.1c, 723.3a: the source enters with `designation`. Only\n`Prepared` is admitted; the mark needs a prepare spell (723.3a).",
+            "properties": {
+              "enters_designated": {
+                "additionalProperties": false,
+                "properties": {
+                  "designation": {
+                    "$ref": "#/definitions/ObjectDesignation"
+                  }
+                },
+                "required": [
+                  "designation"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "enters_designated"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "pay_life_or_enter_tapped": {
                 "additionalProperties": false,
@@ -65846,6 +65890,28 @@
             },
             "required": [
               "enters_tapped"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.1c, 723.3a: the source enters with `designation`. Only\n`Prepared` is admitted; the mark needs a prepare spell (723.3a).",
+            "properties": {
+              "enters_designated": {
+                "additionalProperties": false,
+                "properties": {
+                  "designation": {
+                    "$ref": "#/definitions/ObjectDesignation"
+                  }
+                },
+                "required": [
+                  "designation"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "enters_designated"
             ],
             "type": "object"
           },
