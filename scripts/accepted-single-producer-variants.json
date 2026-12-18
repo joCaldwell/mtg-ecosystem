@@ -26,5 +26,6 @@
  {"variant": "SetExpr::TappedFor", "item": "CAP-264"},
  {"variant": "Amount::CommanderIdentityColors", "item": "CAP-275"},
  {"variant": "Atom::ClassLevel", "item": "CAP-284"},
- {"variant": "Verb::SetClassLevel", "item": "CAP-284"}
+ {"variant": "Verb::SetClassLevel", "item": "CAP-284"},
+ {"variant": "StaticEffect::EntersDesignated", "item": "CAP-291"}
 ]
