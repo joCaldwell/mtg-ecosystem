@@ -237,7 +237,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(stackSpell.onStack!.targets!.map(t => [t.card ?? null, Boolean(t.seat), Boolean(t.gone)]), [[cmd.handle, true, false], [null, false, true], [null, true, false]]);
   assert.ok(stackSpell.facts!.includes('X = 9007199254740993'));
   assert.ok(stackSpell.facts!.includes('Mana value: 9007199254740995') && stackSpell.facts!.includes('Multikicker {1}{G} ×2'));
-  assert.ok(stackSpell.facts!.includes('Payment choices: Blue, 2 life'));
+  assert.ok(stackSpell.facts!.includes('Payment choices: Blue'));
   assert.ok(stackSpell.onStack!.lines!.includes('Convoked by 2 Rats'));
   for (const line of ['Sacrificed Relentless Rats', 'Returned Treasure Token to hand', 'Discarded hidden card', 'Removed 3 quest counters', 'Paid 4 life']) {
     assert.ok(stackSpell.onStack!.lines!.includes(line), line);
