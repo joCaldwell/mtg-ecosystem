@@ -246,8 +246,6 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const lostQualities = object.keyword_changes?.lost_qualities ?? [];
     const facts = [
       object.designations?.monstrous ? 'Monstrous' : null,
-      level !== null ? classLevelMark(level).label : null,
-      object.designations?.prepared ? PREPARED.label : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaders.length ? `Goaded by ${goaders.join(', ')}` : null,
       commander ? 'Commander' : null,

@@ -233,8 +233,6 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // Shown, never enforced (CR 302.6).
       entered ? "Entered this turn" : null,
       bearer ? RING_BEARER.label : null,
-      onField && obj.class_level ? classLevelMark(obj.class_level).label : null,
-      onField && obj.prepared ? PREPARED.label : null,
       host ? `Attached to ${nameOf(host)}` : null,
       enchants !== undefined ? `Attached to ${seatName(view, enchants)}` : null,
       tucked.length ? `Equipped or enchanted by ${tucked.map(nameOf).join(", ")}` : null,
