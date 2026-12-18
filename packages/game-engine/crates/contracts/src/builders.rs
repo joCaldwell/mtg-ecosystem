@@ -643,7 +643,7 @@ impl ActivatedAbility {
     /// beginning of the next end step. If it would leave the battlefield,
     /// exile it instead of putting it anywhere else. Activate only as a
     /// sorcery." The keyword line `block` prints it.
-    pub fn unearth(block: u32, cost: ManaCost) -> Self {
+    pub fn unearth(block: u32, cost: ActivationCost<kir::Amount>) -> Self {
         let mut delayed = kir::Node::delayed_permanent_move(
             block,
             kir::DelayedEvent::step(
@@ -683,14 +683,14 @@ impl ActivatedAbility {
             x_mana: 0,
             hybrid_mana: vec![],
             restriction: None,
-            cost: ActivationCost(vec![CostTerm::Mana { cost }]),
+            cost,
             program,
             modal: None,
             cost_changes: vec![],
         }
     }
 
-    /// CR 113.6m, 400.7: a graveyard or hand ability paying only mana whose
+    /// CR 113.6m, 400.7: a graveyard or hand ability whose
     /// effect moves this card out of that zone, optionally ("you may"), and
     /// reads nothing of it afterward but the delayed exile of the object it
     /// became (CR 702.84a's unearth). The card stays in its zone until the
@@ -699,7 +699,10 @@ impl ActivatedAbility {
         matches!(
             self.functioning_zone,
             FunctioningZone::Graveyard | FunctioningZone::Hand
-        ) && self.cost.mana_only().is_some()
+        ) && (self.cost.mana_only().is_some()
+            || self.functioning_zone == FunctioningZone::Graveyard
+                && self.cost.0.len() == 1
+                && self.cost.energy().is_some())
             && self.modal.is_none()
             && self.program.targets.is_empty()
             && match self.program.instructions.as_slice() {

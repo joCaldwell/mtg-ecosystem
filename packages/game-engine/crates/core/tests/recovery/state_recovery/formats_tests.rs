@@ -614,7 +614,10 @@ fn registered_move_capture() -> Game {
         colored: vec![Color::G],
     };
     let cat = edit_def(B, "Grizzly Bears", |b| {
-        b.activated.push(ActivatedAbility::unearth(0, mc))
+        b.activated.push(ActivatedAbility::unearth(
+            0,
+            mtg_contracts::ActivationCost(vec![CostTerm::Mana { cost: mc }]),
+        ))
     });
     let gy = Zone::Graveyard { owner: PlayerId(0) };
     let b = Board::from_catalog(cat, "fmt")
