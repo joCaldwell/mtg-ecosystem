@@ -12,6 +12,8 @@ fn answer_ward(g: &mut Game, pay: Option<&str>) {
     let d = g.next_choice();
     assert!(d.player == PlayerId(0) && d.reason == Reason::OptionalEffect);
     assert_restorable(g);
+    // CR 118.12: seat 1 sees seat 0 paying for ward.
+    check(g, "choosing 1=0,0,0,p");
     let cmd = match pay {
         Some("") => "opt y",
         Some(l) => &format!("opt y; pay {l}"),
@@ -27,7 +29,7 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
             &[TOMAKUL_HONOR_GUARD],
             "any; seed=31; 0H Unsummon; 0B Island*3; 1B Tomakul Honor Guard; libs Island*6",
         );
-        exec(&mut g, "cast 0; t 4; pay 1");
+        exec(&mut g, "cast 0; t 4; req; chk choosing 1=0,0,0,p; pay 1");
         assert!(g.state.rules.stack.len() == 2 && g.state.rules.stack[1].controller == PlayerId(1));
         answer_ward(&mut g, pay.then_some("2,3"));
         exec(&mut g, "settle");
@@ -95,7 +97,7 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
             .game(TraceMode::Detailed);
         exec(
             &mut g,
-            "cast 0; t 4; pay 1; req; restore; chk reason=1:OrderTriggers; chk offer_count=2; order 0,1",
+            "cast 0; t 4; pay 1; req; restore; chk reason=1:OrderTriggers; chk choosing 0=1,1,0; chk offer_count=2; order 0,1",
         );
         assert!(
             g.req().reason == Reason::Priority

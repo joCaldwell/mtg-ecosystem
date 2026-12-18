@@ -434,6 +434,14 @@ pub struct VisibleKeywordChanges {
     pub gained: Vec<KeywordAbility>,
     /// CR 613.1f, 707.2: copiable keywords absent from current values, sorted.
     pub lost: Vec<KeywordAbility>,
+    /// CR 702.16a, 613.1f, 707.2: current protection qualities absent from
+    /// copiable values. Face-down permanents have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gained_qualities: Vec<mtg_contracts::kir::Pred>,
+    /// CR 702.16a, 613.1f, 707.2: copiable protection qualities absent from
+    /// current values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost_qualities: Vec<mtg_contracts::kir::Pred>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -996,6 +1004,10 @@ pub struct VisibleChoosing<O = ObjectHandle> {
     pub answers: Vec<(PlayerId, bool)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fate: Option<PickFate>,
+    /// CR 601.2g-h, 602.2b, 605.3a, 118.12: the chooser is paying a cost.
+    /// Public and the same for every seat; it names no pick or payment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paying: bool,
 }
 impl<O> VisibleChoosing<O> {
     pub fn convert<T: for<'a> From<&'a O>>(&self) -> VisibleChoosing<T> {
@@ -1005,6 +1017,7 @@ impl<O> VisibleChoosing<O> {
             picks: self.picks.iter().map(|(p, o)| (*p, T::from(o))).collect(),
             answers: self.answers.clone(),
             fate: self.fate,
+            paying: self.paying,
         }
     }
 }

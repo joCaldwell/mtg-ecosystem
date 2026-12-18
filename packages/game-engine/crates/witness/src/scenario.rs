@@ -25,7 +25,7 @@
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
-//!   `qualities <c>=<name,...|->`, `blocks <blocker>=<attacker|!attacker>`, `kw_changes <c>=<gained>/<lost>` (comma lists, `-` for empty), or `kw_changes <c>=-` for no change,
+//!   `qualities <c>=<name,...|->[/<lost>]`, `blocks <blocker>=<attacker|!attacker>`, `kw_changes <c>=<gained>/<lost>` (comma lists, `-` for empty), or `kw_changes <c>=-` for no change,
 //!   `col <c>=<W,U,...|->`, `mana <s>=<R:2,G:1|->`, `mana_abils <c>=<W,U|->`, `subtypes <c>=<s1,s2|->`,
 //!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`,
 //!   `can_cast[_grant] <c>=<y|n|text=mana[=term|term][@name|-]>`, `stack_cast <seat>=<flashback|->@name|-`,
@@ -34,7 +34,7 @@
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `reason <life|->=Pay`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
-//!   `choosing V=C,M,N[,k|s][,2y,3n]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
+//!   `choosing V=C,M,N[,k|s][,2y,3n][,p]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
 use mtg_contracts::{
     CardFace, Color, HybridPayment, KeywordAbility, PickFate, Quantity, kir::CounterKind,
 };
@@ -1145,7 +1145,7 @@ fn check_one(g: &Game, raw: &str) {
                 for (p, yes) in c.answers {
                     text.push_str(&format!(",{}{}", p.0, if yes { 'y' } else { 'n' }));
                 }
-                text
+                text + ["", ",p"][c.paying as usize]
             });
             assert_eq!(got.as_deref().unwrap_or("-"), rhs, "{raw}");
         }
@@ -1252,12 +1252,13 @@ fn check_one(g: &Game, raw: &str) {
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
             if key == "qualities" {
-                let names = row
-                    .protection_qualities
-                    .iter()
-                    .map(|q| q.protection_name().unwrap())
-                    .collect::<Vec<_>>();
-                assert_eq!(names, values(rhs).collect::<Vec<_>>(), "{raw}");
+                let changes = row.keyword_changes.as_ref();
+                let lost = changes.map_or(&[][..], |c| &c.lost_qualities);
+                let rows = [&row.protection_qualities[..], lost];
+                for (got, want) in rows.iter().zip(rhs.split('/')) {
+                    let names = got.iter().map(|q| q.protection_name().unwrap());
+                    assert!(names.eq(values(want)), "{raw}");
+                }
                 return;
             }
             match &row.keyword_changes {
