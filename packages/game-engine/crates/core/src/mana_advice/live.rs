@@ -40,6 +40,8 @@ pub struct ActivationAdvice {
     pub option: u32,
     pub output: Option<u32>,
     pub color: Option<Color>,
+    /// CR 107.4e: the announced half of each of the option's hybrid symbols.
+    pub hybrid: Vec<mtg_contracts::HybridPayment>,
 }
 
 /// A preview for the viewer's current mana payment: a spell or ability being
@@ -269,6 +271,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
                 source: row.source,
                 option,
                 output: Some(output),
+                hybrid: row.hybrid,
             })
         })
         .collect::<Option<_>>()?;
@@ -435,14 +438,20 @@ fn source<'a>(
                 | ManaEffect::Other => continue 'options,
             }
         }
-        let cost = offered
-            .cost
-            .clone()
-            .filter(|cost| cost.generic != Quantity::zero() || !cost.colored.is_empty());
-        for (output, symbols) in (0u32..).zip(&offered.outputs) {
+        // CR 107.4e, 602.2b: each announcement fixes one cost; the object
+        // is still used at most once.
+        let announcements =
+            mtg_contracts::mana_announcements(offered.cost.as_ref(), &offered.hybrid);
+        work.charge(announcements.len() * offered.outputs.len())?;
+        for ((output, symbols), (cost, hybrid)) in ((0u32..).zip(&offered.outputs))
+            .flat_map(|output| announcements.iter().map(move |a| (output, a)))
+        {
             if symbols.is_empty() {
                 continue;
             }
+            let cost = cost
+                .clone()
+                .filter(|cost| cost.generic != Quantity::zero() || !cost.colored.is_empty());
             rows.push(Source {
                 energy: Quantity::zero(),
                 object_index,
@@ -468,8 +477,8 @@ fn source<'a>(
                     .into_iter()
                     .collect(),
                 flex,
-                cost: cost.clone(),
-                hybrid: vec![],
+                cost,
+                hybrid: hybrid.clone(),
                 harm,
             });
         }

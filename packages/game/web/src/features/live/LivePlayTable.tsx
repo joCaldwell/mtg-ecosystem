@@ -5,7 +5,7 @@ import type { CheckDraft } from '../../session/controller.ts';
 import { useDraftCheck } from '../decisions/useDraftCheck.ts';
 import { commandMessage } from '../opening/CommandStatus.tsx';
 import { bindingKey, completeDecision, draftValue, setDraftValue, xCost, type DecisionCompletion, type DecisionRequest, type Label, type LocalDraft, type Option } from '../../decisions/controls.ts';
-import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
+import { adviceAt, autoPayState, costText, finishAnswer, loadAdvice, optionCostText, paymentSources, paymentStack, poolText, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutopilotAsk, type AutopilotResult, type AutoPayRun, type PassStops, type Pilot, type PilotPass, type PilotStatus, type PlannedMana, type Production } from '../../decisions/payment.ts';
 import { PaymentCost, PaymentStrip } from './PaymentStrip.tsx';
 import { addYield, autoPassStep, DECLARE_LABELS, dropRule, hostPassStops, hostYield, pausedLabel, putRule, sameKey, stepName, toggleStop, yieldLabel, type AbilityMute, type PassRule, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { muteItems } from './ability-mutes.ts';
@@ -814,7 +814,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const best = offeredAs(staging?.recommended.filter(r => r.source === chooser) ?? [])[0];
     const options = available.get(chooser) ?? [];
     for (const p of best ? [best, ...options.filter(o => o !== best)] : options) choices.push({ mana: p.mana,
-      label: [p.ability.cost && costText(p.ability.cost), p.effect, p.ability.restricted && (p.ability.eligible ? 'restricted' : 'restricted · not for this cost'),
+      label: [optionCostText(p.ability), p.effect, p.ability.restricted && (p.ability.eligible ? 'restricted' : 'restricted · not for this cost'),
         !p.mana.length && 'Choose on activation'].filter(Boolean).join(' · '),
       choose: () => commit(p) });
   } else if ((follow || orderAt) && pick && asked && !edited) {

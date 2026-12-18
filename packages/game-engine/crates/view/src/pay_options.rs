@@ -11,9 +11,9 @@ const MAX_MANA: usize = 64;
 
 /// True when the pool is empty, the cost has no alternative payment
 /// (`alternatives`: convoke, improvise or delve), every option is
-/// reversible, costless, unrestricted, without effects and adds exactly one
-/// mana, and exactly one multiset of source signatures (the colors a
-/// source can add) pays the cost.
+/// reversible, costless (no hybrid symbol either), unrestricted, without
+/// effects and adds exactly one mana, and exactly one multiset of source
+/// signatures (the colors a source can add) pays the cost.
 pub fn equivalent_payments(
     cost: &ManaCost,
     pool: &ManaPool,
@@ -39,6 +39,7 @@ pub fn equivalent_payments(
             if !option.reversible
                 || option.restricted
                 || option.cost.is_some()
+                || !option.hybrid.is_empty()
                 || !option.effects.is_empty()
                 || option.outputs.is_empty()
                 || option.outputs.iter().any(|output| output.len() != 1)

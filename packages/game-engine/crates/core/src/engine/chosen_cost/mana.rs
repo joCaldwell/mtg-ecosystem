@@ -203,17 +203,19 @@ fn search_chosen_funding(
 }
 
 fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
-    Ok(board_interference(txn, true)?.is_none())
+    Ok(board_interference(txn, true, false)?.is_none())
 }
 
 /// CR 601.2g-h, 605.3, 611.3a: what the board lets a payment change, or
 /// `None` when an effect can change production mid-payment. `proof` also
 /// refuses what the funding proof reads exactly but the ceiling bounds:
 /// a move replacement, and battlefield-read productions next to costs
-/// that change the facts they count.
+/// that change the facts they count. `counters_move` says a source the
+/// caller counts has a cost that moves counters (CR 122.1, 602.2b).
 pub(super) fn board_interference(
     txn: &RulesTxn,
     proof: bool,
+    counters_move: bool,
 ) -> Result<Option<BoardReads>, String> {
     use crate::query::production::{damage_moves_counters, mana_reads_pt, static_interference};
     use effects::ResolvedEffectKind;
@@ -223,7 +225,10 @@ pub(super) fn board_interference(
     };
     use mtg_view::ResolvedChange;
 
-    let mut board = BoardReads::default();
+    let mut board = BoardReads {
+        counters_move,
+        ..BoardReads::default()
+    };
     // CR 611.2c: resolved characteristic and control changes already
     // have fixed recipients, but a condition can end the effect mid-payment.
     for effect in txn

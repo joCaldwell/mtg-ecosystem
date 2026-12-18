@@ -381,6 +381,10 @@ pub struct ManaOption {
     /// The mana the ability's own cost needs, paid in a nested payment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<ManaCost>,
+    /// CR 107.4e, 602.2b: the cost's printed hybrid symbols, announced as
+    /// the ability is activated and paid with `cost`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hybrid: Vec<mtg_contracts::ColorHybridSymbol>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<ManaEffect>,
     /// CR 734.1: a cancelled payment reverses this activation; false when

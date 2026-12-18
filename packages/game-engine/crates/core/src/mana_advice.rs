@@ -477,34 +477,6 @@ impl Planner<'_> {
     }
 }
 
-/// CR 107.4e, 601.2f, 602.2b: every announcement of the ability's hybrid
-/// symbols with the mana cost it fixes, in candidate order; an ability
-/// without hybrid symbols has its one printed cost.
-fn hybrid_costs(
-    ability: &ManaAbility,
-) -> Vec<(Option<ManaCost>, Vec<mtg_contracts::HybridPayment>)> {
-    let mut costs = vec![(ability.costs.mana().cloned(), vec![])];
-    for symbol in &ability.hybrid_mana {
-        costs = costs
-            .into_iter()
-            .flat_map(|(cost, chosen)| {
-                symbol.colors.iter().filter_map(move |payment| {
-                    let color = payment.color()?;
-                    let mut cost = cost.clone().unwrap_or(ManaCost {
-                        generic: Quantity::zero(),
-                        colored: vec![],
-                    });
-                    cost.colored.push(color);
-                    let mut chosen = chosen.clone();
-                    chosen.push(*payment);
-                    Some((Some(cost), chosen))
-                })
-            })
-            .collect();
-    }
-    costs
-}
-
 fn controlled_permanent(view: &PermittedView, object: &VisibleObject) -> bool {
     object.zone == Zone::Battlefield && !object.phased_out && object.controller == view.viewer
 }
@@ -1476,7 +1448,9 @@ fn plan_quote(
                 };
                 // CR 107.4e, 602.2b: each announcement fixes one cost; the
                 // object is still used at most once.
-                for (cost, hybrid) in hybrid_costs(ability) {
+                for (cost, hybrid) in
+                    mtg_contracts::mana_announcements(ability.costs.mana(), &ability.hybrid_mana)
+                {
                     sources.push(Source {
                         object_index,
                         energy: ability.costs.energy().cloned().unwrap_or_default(),

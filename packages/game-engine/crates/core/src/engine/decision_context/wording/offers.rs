@@ -1385,6 +1385,9 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
             label.mana = Some(cost);
             parts.push("Pay".into());
         }
+        if !option.hybrid.is_empty() {
+            parts.push(format!("Pay {}", hybrid_symbols(&option.hybrid)));
+        }
         let mut extras = Some(extras);
         for effect in option.effects {
             if effect == ManaEffect::Other {
@@ -1551,13 +1554,10 @@ fn cost_term_words<A>(term: &CostTerm<mtg_contracts::ManaCost, A>) -> Option<Str
     })
 }
 
-/// CR 605.3a: what a mana ability costs and does beyond its mana, life,
-/// tap and sacrifice, which the menu says apart.
+/// CR 605.3a: what a mana ability costs and does beyond its mana, hybrid
+/// mana, life, tap and sacrifice, which the menu says apart.
 fn mana_ability_extras(ability: &mtg_contracts::ManaAbility) -> Vec<String> {
     let mut words = Vec::new();
-    if !ability.hybrid_mana.is_empty() {
-        words.push(format!("Pay {}", hybrid_symbols(&ability.hybrid_mana)));
-    }
     for term in &ability.costs.0 {
         match term {
             CostTerm::TapSource
