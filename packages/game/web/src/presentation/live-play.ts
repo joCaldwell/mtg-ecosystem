@@ -566,7 +566,7 @@ function counters(object: VisibleObject): PlayBadge[] {
     if (kind.counter === 'minus_one_minus_one') return counterBadge('m1m1', '−1/−1', counter.count);
     if (kind.counter === 'loyalty') return counterBadge('loyalty', 'Loyalty', counter.count);
     if (kind.counter === 'shield') return counterBadge('shield', 'Shield', counter.count);
-    const name = kind.counter === 'keyword' ? kind.keyword.replaceAll('_', ' ') : kind.counter === 'named' ? kind.name : kind.counter;
+    const name = counterName(kind);
     const label = name[0]!.toUpperCase() + name.slice(1);
     return counterBadge(kind.counter === 'named' ? kind.name : JSON.stringify(kind), label, counter.count);
   });

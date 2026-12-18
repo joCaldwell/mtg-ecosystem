@@ -3506,6 +3506,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 702.87a, 711.2: level symbols read these counters.",
+            "properties": {
+              "counter": {
+                "const": "level",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 702.62a, 701.56a: suspend and time travel read and change them.",
             "properties": {
               "counter": {
@@ -8232,6 +8246,11 @@
             "type": "string"
           },
           {
+            "const": "level_counters_v1",
+            "description": "CR 702.87a, 711.2: level counters.",
+            "type": "string"
+          },
+          {
             "const": "enter_as_copy_v1",
             "description": "CR 707.5, 614.1c: a permanent may enter as a copy of one on the\nbattlefield.",
             "type": "string"
@@ -11047,6 +11066,20 @@
             "properties": {
               "counter": {
                 "const": "lore",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.87a, 711.2: level symbols read these counters.",
+            "properties": {
+              "counter": {
+                "const": "level",
                 "type": "string"
               }
             },
@@ -23726,6 +23759,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 702.87a, 711.2: level symbols read these counters.",
+            "properties": {
+              "counter": {
+                "const": "level",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 702.62a, 701.56a: suspend and time travel read and change them.",
             "properties": {
               "counter": {
@@ -32255,6 +32302,20 @@
             "properties": {
               "counter": {
                 "const": "lore",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.87a, 711.2: level symbols read these counters.",
+            "properties": {
+              "counter": {
+                "const": "level",
                 "type": "string"
               }
             },
@@ -55267,6 +55328,20 @@
             "properties": {
               "counter": {
                 "const": "lore",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.87a, 711.2: level symbols read these counters.",
+            "properties": {
+              "counter": {
+                "const": "level",
                 "type": "string"
               }
             },

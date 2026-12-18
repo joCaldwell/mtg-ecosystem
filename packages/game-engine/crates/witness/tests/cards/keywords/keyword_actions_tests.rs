@@ -637,3 +637,24 @@ fn class_levels() {
         ),
     ]);
 }
+
+// CR 702.87a, 711.2–5: level up stays printed, each symbol gates its box and abilities.
+#[test]
+fn level_symbols() {
+    run_cases(&[
+        (
+            "Hada Spy Patrol levels only at sorcery speed and gains shroud in its upper band",
+            &[record!(witness_only "8db3152a-11b1-4c59-a745-1c40a9b235b7")],
+            "any; step=Upkeep; 0B Hada Spy Patrol; 1B Grizzly Bears; 0B Island*9; libs Island*6",
+            "chk pt 0=1/1; chk no_kw 0=shroud; chk blocks 1=0; chk can_act 0=n; to Main; chk can_act 0=y; use 0 pay=2..=4; use 0 pay=5..=7; chk ctr 0:level=2; chk pt 0=2/2; chk blocks 1=!0; chk no_kw 0=shroud; recover; use 0 pay=8..=10",
+            "ctr 0:level=3; pt 0=3/3; has_kw 0=shroud; blocks 1=!0",
+        ),
+        (
+            "Kazandu Tuskcaller gains its Elephant activation at two level counters",
+            &[record!(witness_only "ee60ccae-b3ae-47a1-a0bb-2fe51645e95d")],
+            "any; 0B Kazandu Tuskcaller; 0B Forest*4",
+            "use 0 pay=1,2; chk can_act_grant 0=n; use 0 pay=3,4; chk ctr 0:level=2; act_grant 0; recover; settle",
+            "tap 0=y; tok 0:Elephant Token=1; pt T0=3/3",
+        ),
+    ]);
+}
