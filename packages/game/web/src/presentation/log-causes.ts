@@ -67,6 +67,8 @@ const MADE: Partial<Record<Action['action']['keyword'], (by: number, e: Moved) =
   manifest_dread: (by, { from, to }) => from.zone === 'library' && from.owner === by && (to.zone === 'battlefield' || to.zone === 'graveyard'),
   explore: (by, { from, to }) => from.zone === 'library' && from.owner === by && (to.zone === 'hand' || to.zone === 'graveyard'),
   connive: (by, { from, to }) => from.zone === 'hand' && from.owner === by && to.zone === 'graveyard',
+  // CR 701.22a: a scry moves nothing; its bottom cards are a placement.
+  scry: () => false,
 };
 /** The events a keyword action made: core sends it after them, so the unbroken run just
  * before it, of one cause, of what the action does. A mill names its own cards. */
@@ -76,7 +78,8 @@ export function madeBy(events: readonly VisibleTableEvent[], under: readonly (Un
     const e = events[i]!;
     if (e.kind === 'batch') continue;
     const counters = e.kind === 'counters_changed' && e.holder.entity === 'object' && action.objects.includes(e.holder.object);
-    if (under[i] !== under[at] || !(counters || (e.kind === 'moved' && made(action.player, e)))) break;
+    const bottom = e.kind === 'library_placed' && action.action.keyword === 'scry' && e.owner === action.player && e.end === 'bottom';
+    if (under[i] !== under[at] || !(counters || bottom || (e.kind === 'moved' && made(action.player, e)))) break;
     out.add(i);
   }
   return out;
