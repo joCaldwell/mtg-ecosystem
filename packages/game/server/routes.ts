@@ -1,6 +1,6 @@
 import { ServiceError, type ApplicationRequest } from "@mtg-ecosystem/deck-builder/application";
 import type { createGameCoordinator } from "./games.ts";
-import type { SeatChoice } from "../shared/contracts.ts";
+import type { Opponents, SeatChoice } from "../shared/contracts.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
@@ -30,6 +30,11 @@ function server(value: unknown): string | undefined {
 function board(value: unknown): BoardStart {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new ServiceError("That is not a board.");
   return value as BoardStart;
+}
+/** One mode for each of seats 1-3, an unused seat's included. */
+function opponents(value: unknown): Opponents {
+  if (!Array.isArray(value) || value.length !== 3 || !value.every(mode => mode === "bot" || mode === "passive")) throw new ServiceError("Choose how each of the three opponents plays.");
+  return value as Opponents;
 }
 /** Four seats: seat 0 is the human's deck; seats 1–3 are explicit bot seats. */
 function seats(value: unknown): SeatChoice[] {
@@ -93,7 +98,7 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/games" && body.board !== undefined)
-    return sendJson(200, await games.launchBoard(actor, board(body.board), num(body.deck_id, "deck_id", 1), body.request_id, server(body.server_id)));
+    return sendJson(200, await games.launchBoard(actor, board(body.board), opponents(body.opponents), num(body.deck_id, "deck_id", 1), body.request_id, server(body.server_id)));
   if (req.method === "POST" && url.pathname === "/api/games") return sendJson(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id)));
   if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons() });
   // The deck builder's "playable now" marks: the list (revalidated by its

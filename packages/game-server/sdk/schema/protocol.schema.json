@@ -1468,8 +1468,6 @@
             "token_not_loaded",
             "token_size_unknown",
             "too_many_tokens",
-            "seat_unused",
-            "no_opponent",
             "illegal_attachment",
             "no_loyalty",
             "saga_finished",
@@ -1557,6 +1555,11 @@
           "type": "string"
         },
         {
+          "const": "no_opponent",
+          "description": "CR 104.2a: fewer than two seats play.",
+          "type": "string"
+        },
+        {
           "const": "bad_reference",
           "description": "A seat or handle that names nothing on this board.",
           "type": "string"
@@ -1637,12 +1640,6 @@
     "BoardSeat": {
       "oneOf": [
         {
-          "enum": [
-            "unused"
-          ],
-          "type": "string"
-        },
-        {
           "additionalProperties": false,
           "properties": {
             "playing": {
@@ -1653,6 +1650,11 @@
             "playing"
           ],
           "type": "object"
+        },
+        {
+          "const": "unused",
+          "description": "Starts as a player who has left the game (CR 800.4a).",
+          "type": "string"
         }
       ]
     },
