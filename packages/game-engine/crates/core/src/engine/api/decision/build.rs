@@ -559,13 +559,35 @@ fn beginning_candidates(
         summary.unresolved || summary.grant_ability || !txn.state.rules.effects.is_empty();
     let has_type_changes =
         summary.unresolved || summary.layer_type || !txn.state.rules.effects.is_empty();
+    let has_copy_effects = !txn.state.rules.copy_effects().is_empty();
+    let has_tokens = !txn.state.rules.tokens.is_empty();
     let visible = &txn.state.knowledge.visibility[player.0 as usize]
         .handles
         .entries;
     for &id in visible.values() {
         // Visibility retains handles for known earlier incarnations.
-        let Ok(obj) = txn.current(id) else { continue };
-        if !txn.visible_to(player, obj) {
+        let Some(obj) = txn.current_opt(id) else {
+            continue;
+        };
+        if !priority {
+            if !obj.present_on_battlefield() || obj.controller != player {
+                continue;
+            }
+        } else {
+            let relevant = match obj.zone {
+                Zone::Battlefield => obj.phased_out.is_none() && obj.controller == player,
+                Zone::Hand { owner }
+                | Zone::Command { owner }
+                | Zone::Graveyard { owner }
+                | Zone::Library { owner } => owner == player,
+                Zone::Exile => true,
+                Zone::Stack => false,
+            };
+            if !relevant {
+                continue;
+            }
+        }
+        if matches!(obj.zone, Zone::Library { .. }) && !txn.visible_to(player, obj) {
             continue;
         }
         let hand = obj.zone == (Zone::Hand { owner: player });
@@ -578,17 +600,20 @@ fn beginning_candidates(
         // different player after control of the prepared permanent changes.
         let exile = obj.zone == Zone::Exile
             && (txn.card_owner(id.card) == Some(player)
-                || txn
-                    .state
-                    .rules
-                    .tokens
-                    .get(&id.card)
-                    .and_then(tokens::TokenIdentity::prepare_source)
-                    .is_some());
+                || (has_tokens
+                    && txn
+                        .state
+                        .rules
+                        .tokens
+                        .get(&id.card)
+                        .and_then(tokens::TokenIdentity::prepare_source)
+                        .is_some()));
         let library_top = obj.zone == (Zone::Library { owner: player })
             && txn.top_library_card(player) == Some(id.card);
+        let mut cached_root = None;
         if priority && (hand || command || graveyard || exile || library_top) {
             let root = txn.card_definition(id.card)?;
+            cached_root = Some(root);
             let check_graveyard_grants = graveyard
                 && (has_external_play_permissions
                     || root.static_abilities.iter().any(|a| {
@@ -662,14 +687,37 @@ fn beginning_candidates(
                 }
             }
         }
+        let mut may_be_room = has_copy_effects || obj.copy.is_some();
         let copiable_def =
             if controlled || (priority && (hand || graveyard) && obj.exiled_face_down.is_none()) {
-                Some(txn.copiable_definition(id)?)
+                if obj.face_down.is_none()
+                    && obj.copy.is_none()
+                    && obj.face() == CardFace::Front
+                    && !has_copy_effects
+                {
+                    let def = match cached_root {
+                        Some(root) => root,
+                        None => txn.card_definition(id.card)?,
+                    };
+                    if def.room.is_some() {
+                        may_be_room = true;
+                        if obj.zone == Zone::Battlefield {
+                            Some(txn.copiable_definition(id)?)
+                        } else {
+                            Some(def)
+                        }
+                    } else {
+                        Some(def)
+                    }
+                } else {
+                    may_be_room = true;
+                    Some(txn.copiable_definition(id)?)
+                }
             } else {
                 None
             };
         // CR 709.5e, 116.2m: unlock each locked half of a Room.
-        if priority && controlled && rooms::is_room(txn, id)? {
+        if priority && controlled && may_be_room && rooms::is_room(txn, id)? {
             for half in [
                 mtg_contracts::kir::SplitHalf::Left,
                 mtg_contracts::kir::SplitHalf::Right,
@@ -687,7 +735,9 @@ fn beginning_candidates(
             && (has_granted_abilities
                 || has_type_changes
                 || copiable_def.is_none_or(|d| {
-                    !d.mana_abilities.is_empty() || d.characteristics.has_type(CardKind::Land)
+                    (!obj.tapped || d.mana_abilities.iter().any(|m| !m.taps_source()))
+                        && (!d.mana_abilities.is_empty()
+                            || d.characteristics.has_type(CardKind::Land))
                 }))
             && txn.validate_mana_activation(player, id).is_ok()
         {
@@ -711,19 +761,21 @@ fn beginning_candidates(
                 }
             }
             // CR 707.9a: abilities copy exceptions added to its values.
-            for (index, key) in txn.gained_abilities(obj).iter().enumerate() {
-                match key.resolve(txn)? {
-                    copiable_identity::Gained::Triggered(_) => continue,
-                    copiable_identity::Gained::Activated(_) => {}
-                }
-                let ability = ActivatedAbilityIdentity::Gained {
-                    index: u32::try_from(index).map_err(|_| "gained ability index limit")?,
-                };
-                if txn.validate_activation(player, id, ability).is_ok() {
-                    actions.push(Action::ActivateAbility {
-                        object: id,
-                        ability,
-                    });
+            if has_copy_effects || has_tokens || obj.copy.is_some() {
+                for (index, key) in txn.gained_abilities(obj).iter().enumerate() {
+                    match key.resolve(txn)? {
+                        copiable_identity::Gained::Triggered(_) => continue,
+                        copiable_identity::Gained::Activated(_) => {}
+                    }
+                    let ability = ActivatedAbilityIdentity::Gained {
+                        index: u32::try_from(index).map_err(|_| "gained ability index limit")?,
+                    };
+                    if txn.validate_activation(player, id, ability).is_ok() {
+                        actions.push(Action::ActivateAbility {
+                            object: id,
+                            ability,
+                        });
+                    }
                 }
             }
         }

@@ -10,7 +10,18 @@ use crate::engine::*;
 pub struct Published {
     pub(super) rules: RulesState,
     pub(super) cache: visibility::ProjectionCache,
-    knowledge: Vec<Shared<visibility::Knowledge>>,
+    knowledge: ViewerSlots,
+}
+#[cfg(debug_assertions)]
+impl Published {
+    pub(super) fn last_view_for(
+        &self,
+        viewer: usize,
+    ) -> Option<&stored_history::StoredPermittedView> {
+        self.knowledge
+            .get(viewer)
+            .and_then(|k| k.last_view.as_ref())
+    }
 }
 
 impl Frame {
@@ -141,13 +152,62 @@ impl Published {
     /// a new rules field must be classified here before this compiles.
     fn projects_same_rows(&self, rules: &RulesTables) -> bool {
         let RulesTables {
+            retained_auxiliary_charge: _,
+            // Decision identity and execution counters: token keys read the
+            // revision, no projection does.
+            revision: _,
+            rule_steps: _,
+            players,
+            objects,
+            active,
+            turn_owner,
+            turn,
+            history,
+            timestamps,
+            // Refreshed by the reuse path together with the frame.
+            priority: _,
+            passes: _,
+            next_stack_id,
+            stack,
+            frames,
+            frame,
+            pending: _,
+            next_batch_id: _,
+            next_event_sequence: _,
+            cold,
+        } = rules;
+        let was = &self.rules;
+        // Cheapest and most often different first. The large tables compare
+        // by shared allocation before they compare by value.
+        let hot_same = (frames == &was.frames && *frame == was.frame
+            || (frame.shows_nothing(frames) && was.frame.shows_nothing(&was.frames)))
+            && objects.shares_rows(&was.objects)
+            && Shared::same(stack, &was.stack)
+            // Rows show whether an object entered this turn; the step and the
+            // land count are refreshed by the reuse path, except that kept mana
+            // empties at Cleanup (CR 514.2) and changes `VisiblePlayer::emptying_mana`.
+            && turn.number == was.turn.number
+            && ((turn.step == TurnStep::Cleanup) == (was.turn.step == TurnStep::Cleanup)
+                || players.iter().all(|p| p.kept_mana.is_empty()))
+            && *active == was.active
+            && *turn_owner == was.turn_owner
+            && *players == was.players
+            && *history == was.history
+            && *timestamps == was.timestamps
+            && *next_stack_id == was.next_stack_id;
+        if !hot_same {
+            return false;
+        }
+        if Shared::same(cold, &was.cold) {
+            return true;
+        }
+        let ColdRules {
             mana_ability_uses,
             activation_uses: _,
             trigger_uses: _,
             action_uses: _,
             tokens,
             emblems,
-            retained_auxiliary_charge: _,
             typed_fault: _,
             match_state,
             effects,
@@ -181,65 +241,29 @@ impl Published {
             cleanup_repeat,
             simultaneous_losses,
             losing_players,
-            // Decision identity and execution counters: token keys read the
-            // revision, no projection does.
-            revision: _,
-            rule_steps: _,
-            players,
             cards,
-            objects,
-            active,
-            turn_owner,
             monarch,
             citys_blessing,
-            turn,
             original_seating,
             play_permission_uses,
-            history,
             commanders,
             commander_returns,
             linked_exile,
             linked_returns: _,
-            timestamps,
             // A queued concession and an accepted input suppress the decision
             // token only; the departure itself changes players and objects.
             pending_concessions: _,
-            // Refreshed by the reuse path together with the frame.
-            priority: _,
-            passes: _,
-            next_stack_id,
-            stack,
             detached,
-            frames,
-            frame,
-            pending: _,
-            next_batch_id: _,
-            next_event_sequence: _,
-        } = rules;
-        let was = &self.rules;
-        // Cheapest and most often different first. The large tables compare
-        // by shared allocation before they compare by value.
-        (frames == &was.frames && *frame == was.frame || (frame.shows_nothing(frames) && was.frame.shows_nothing(&was.frames)))
-            && objects.shares_rows(&was.objects)
-            && Shared::same(stack, &was.stack)
-            && Shared::same(effects, &was.effects)
+        } = &**cold;
+        Shared::same(effects, &was.effects)
             && *pending_effects == was.pending_effects
             && Shared::same(libraries, &was.libraries)
             && Shared::same(graveyards, &was.graveyards)
             && Arc::ptr_eq(cards, &was.cards)
             && Arc::ptr_eq(tokens, &was.tokens)
             && *emblems == was.emblems
-            // Rows show whether an object entered this turn; the step and the
-            // land count are refreshed by the reuse path, except that kept mana
-            // empties at Cleanup (CR 514.2) and changes `VisiblePlayer::emptying_mana`.
-            && turn.number == was.turn.number
-            && ((turn.step == TurnStep::Cleanup) == (was.turn.step == TurnStep::Cleanup)
-                || players.iter().all(|p| p.kept_mana.is_empty()))
-            && *active == was.active
-            && *turn_owner == was.turn_owner
             && *monarch == was.monarch
             && *citys_blessing == was.citys_blessing
-            && *players == was.players
             && *pending_triggers == was.pending_triggers
             && *departed_facts == was.departed_facts
             && *random_outcomes == was.random_outcomes
@@ -263,13 +287,10 @@ impl Published {
             && *losing_players == was.losing_players
             && *original_seating == was.original_seating
             && *play_permission_uses == was.play_permission_uses
-            && *history == was.history
             && *detached == was.detached
             && *next_effect_id == was.next_effect_id
             && *next_damage_transaction_id == was.next_damage_transaction_id
             && *next_trigger_id == was.next_trigger_id
-            && *timestamps == was.timestamps
-            && *next_stack_id == was.next_stack_id
     }
 
     pub(super) fn same_viewer(&self, viewer: usize, state: &State) -> bool {
@@ -333,7 +354,7 @@ fn republish_rows(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<bool,
             .then(|| {
                 last.with_header(
                     priority,
-                    &txn.state.rules.passes,
+                    txn.state.rules.passes.clone(),
                     txn.state.rules.turn.clone(),
                     choosing,
                 )
