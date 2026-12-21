@@ -206,6 +206,8 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   const rulesOff = playtest && endable ? () => setEnding({ busy: false, rulesOff: true }) : undefined;
   async function end() {
     const leave = ending?.rulesOff ? playtest : undefined;
+    // Over behind the question: ending it now would replace a result the host has yet to record.
+    if (leave && loadFinalGame(gameId)) return leave();
     setEnding({ busy: true, rulesOff: !!leave });
     try {
       const { game: ended } = await api.endGame(gameId);

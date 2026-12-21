@@ -258,5 +258,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
           {waiting.detail && <p>{waiting.detail}</p>}
           {waiting.httpStatus && <small>HTTP {waiting.httpStatus}</small>}
           {waiting.canRetry && emptyActions}
+          {back?.playtest && <button type="button" onClick={back.playtest}>Back to playtest</button>}
         </section></>}</GameSurface></TableMinWidth>;
 }
