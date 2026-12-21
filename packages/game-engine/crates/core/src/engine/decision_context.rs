@@ -318,7 +318,7 @@ fn granted_line(
 }
 /// CR 603.7, 113.10: the text a label shows for `block`: the clause at
 /// `at` the face recorded, else the block's line.
-fn block_line(
+pub(super) fn block_line(
     labels: &mtg_contracts::SourceLabels,
     at: Option<ClauseAt>,
     block: u32,
@@ -343,6 +343,32 @@ fn grant_clause_at(grant: ability_layers::GrantKey) -> ClauseAt {
 /// The clause key of the follow-up or granted ability `entry` is.
 fn entry_clause_at(entry: &StackInstance, block: u32) -> Option<ClauseAt> {
     match entry.kind {
+        StackKind::Activated {
+            ability:
+                ActivatedAbilityIdentity::Exception {
+                    static_index,
+                    exception_index,
+                },
+            ..
+        }
+        | StackKind::Triggered {
+            ability:
+                EffectiveTriggerAbility::Gained {
+                    gained:
+                        AbilityKey {
+                            location:
+                                GainedAbilityLocation::Exception {
+                                    static_index,
+                                    exception_index,
+                                },
+                            ..
+                        },
+                },
+            ..
+        } => Some(ClauseAt::Static {
+            static_ability: static_index,
+            change: exception_index,
+        }),
         StackKind::Triggered {
             ability: EffectiveTriggerAbility::Followup { .. },
             ..
@@ -763,7 +789,10 @@ fn trigger_candidate_source(
             };
             let d = txn.face_definition(trigger.source_key().ok()?).ok()?;
             // CR 113.7: a granted trigger names the object that has it.
-            let granted = matches!(ability, EffectiveTriggerAbility::Granted { .. });
+            let granted = matches!(
+                ability,
+                EffectiveTriggerAbility::Granted { .. } | EffectiveTriggerAbility::Gained { .. }
+            );
             let oracle_id = if granted || d.oracle_id.starts_with("token:") {
                 txn.visible_ability_oracle_id(source).ok()?.into()
             } else {

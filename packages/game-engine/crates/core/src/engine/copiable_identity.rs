@@ -54,7 +54,7 @@ pub struct ValuesKey<C = CardId> {
 }
 
 /// CR 707.2, 707.3, 708.2: the copiable values a permanent is a copy of: a
-/// card's face (a copy of a copy names the original's) with the activated
+/// card's face (a copy of a copy names the original's) with the
 /// abilities copy exceptions added to them (CR 707.9a), or the face-down
 /// characteristics; either way with the characteristics its exceptions
 /// changed (CR 707.9b).
@@ -144,17 +144,14 @@ impl AbilityKey {
                 exception_index,
             } => {
                 let labels = txn.face_definition(self.key).ok()?.source_labels.as_ref()?;
-                labels
-                    .clause(ClauseAt::Static {
+                decision_context::block_line(
+                    labels,
+                    Some(ClauseAt::Static {
                         static_ability: static_index,
                         change: exception_index,
-                    })
-                    .or_else(|| {
-                        labels
-                            .blocks
-                            .get(*labels.statics.get(static_index as usize)? as usize)
-                            .map(String::as_str)
-                    })
+                    }),
+                    *labels.statics.get(static_index as usize)?,
+                )
             }
         }
     }
@@ -244,17 +241,16 @@ impl CopiedValues {
     /// takes, what its exceptions gained and changed included.
     pub(crate) fn of(txn: &RulesTxn, original: ObjectId) -> Result<Self, String> {
         let values = txn.copiable_values(CopiableView::Live(original))?;
+        let gained = txn.gained_abilities(txn.current(original)?).to_vec();
+        let changes = values.changes.to_vec();
         Ok(match values.key {
             // CR 709.5b: a copy of a Room has both doors and its own marks.
             Some(key) => Self::Card {
                 key: ValuesKey { lock: None, ..key },
-                gained: txn.gained_abilities(txn.current(original)?).to_vec(),
-                changes: values.changes.to_vec(),
+                gained,
+                changes,
             },
-            None => Self::FaceDown {
-                gained: txn.gained_abilities(txn.current(original)?).to_vec(),
-                changes: values.changes.to_vec(),
-            },
+            None => Self::FaceDown { gained, changes },
         })
     }
 
@@ -837,13 +833,31 @@ fn gained_abilities<'a>(txn: &'a RulesTxn, object: &'a Object) -> &'a [AbilityKe
     if object.face_down.is_some() {
         return &[];
     }
-    let copy = txn.effective_copy(object).or_else(|| {
-        match &txn.state.rules.tokens.get(&object.id.card)?.spec {
-            tokens::TokenTemplate::TokenCopy { original_copy, .. } => original_copy.as_ref(),
-            _ => None,
+    if let Some(copy) = txn.effective_copy(object) {
+        return copy.gained();
+    }
+    // CR 707.3: a token's generated definition holds only the base face.
+    // Follow earlier tokens until the first saved copy, never past a face-down original.
+    let mut card = object.id.card;
+    while let Some(token) = txn.state.rules.tokens.get(&card) {
+        let tokens::TokenTemplate::TokenCopy {
+            original,
+            original_face_down: false,
+            original_copy,
+            ..
+        } = &token.spec
+        else {
+            break;
+        };
+        if let Some(copy) = original_copy {
+            return copy.gained();
         }
-    });
-    copy.map_or(&[], CopiedValues::gained)
+        if original.card >= card {
+            break;
+        }
+        card = original.card;
+    }
+    &[]
 }
 
 fn values_key(txn: &RulesTxn, object: ObjectId) -> Result<ValuesKey, String> {

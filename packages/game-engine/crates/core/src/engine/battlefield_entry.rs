@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use events::EntryOverride;
-use mtg_contracts::kir::{Amount, CounterKind, Scope};
+use mtg_contracts::kir::{Amount, CopyException, CounterKind, Scope};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -505,7 +505,7 @@ fn enter_as_copy(
         let mut values = CopiedValues::of(txn, original)?;
         for (index, exception) in exceptions.iter().enumerate() {
             match exception {
-                mtg_contracts::kir::CopyException::Ability { .. } => {
+                CopyException::Ability { .. } => {
                     // CR 614.12: bind the static before replacing this iteration's face.
                     let key = match &entrant.copy {
                         Some(CopiedValues::Card { key, .. }) => *key,
@@ -526,7 +526,7 @@ fn enter_as_copy(
                         },
                     });
                 }
-                mtg_contracts::kir::CopyException::ThisAbility {} => {
+                CopyException::ThisAbility {} => {
                     return Err("entry copy cannot retain an activation".into());
                 }
                 change => values.change(std::slice::from_ref(change)),

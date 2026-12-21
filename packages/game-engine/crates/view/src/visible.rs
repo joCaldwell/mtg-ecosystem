@@ -1907,7 +1907,7 @@ impl<O, E> ManaAbilityIdentity<O, E> {
 /// or one its copiable values gained from a copy exception, an index into
 /// `VisibleObject::gained_abilities` (CR 707.9a). A gained ability is part
 /// of the copiable values (layer 1), not a grant (layer 6); only an action
-/// names one, and its stack item names the printed ability it is.
+/// names one, and its stack item names the defining activation or exception.
 #[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,

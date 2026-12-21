@@ -559,7 +559,7 @@ pub enum Layer {
     PowerToughnessModify,
 }
 
-/// A quoted ability a layer-6 effect grants (CR 113.10, 613.1f).
+/// A quoted ability granted by a continuous or copy effect (CR 113.10, 613.1f, 707.9a).
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
