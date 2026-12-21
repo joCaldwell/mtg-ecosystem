@@ -225,6 +225,7 @@ export function productions(source: PaymentSource, name: string): Production[] {
         case 'life': return e.amount ? `${e.amount} life` : 'life';
         case 'sacrifice': return e.source ? `sacrifice ${name}` : 'sacrifice';
         case 'tap_other': return 'tap another';
+        case 'remove_counters': return 'remove a counter';
         case 'other': return 'additional effect';
       }
     });
