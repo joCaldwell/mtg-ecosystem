@@ -72,9 +72,10 @@ function targetGroups(info: PlayStackInfo | undefined): { mode?: string; targets
  * text); null when it has none. */
 export function stackLine(card: PlayCard): ReactNode {
   const info = card.onStack, lines = info?.lines ?? [];
-  const targets = targetGroups(info).flatMap((group) => [group.mode, targetText(group.targets)].filter(Boolean).join(' ') || []).join(' · ');
-  if (!targets && !lines.length) return null;
-  return <>{targets}{targets && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></>;
+  const groups = info?.targets?.length ? targetGroups(info) : [];
+  if (!groups.length && !lines.length) return null;
+  return <>{groups.map(({ mode, targets }, i) => <Fragment key={i}>{i > 0 && ' · '}{mode && <><PlayManaText text={mode} />{' '}</>}{targetText(targets)}</Fragment>)}
+    {groups.length && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></>;
 }
 
 /** A row's second line: its stack line, an ability's led by its kind, as it

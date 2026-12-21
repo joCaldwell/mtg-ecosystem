@@ -396,7 +396,7 @@ export function stepProgress(request: Decision, progress: DecisionContext['progr
 export function modeSlotNames(context: DecisionContext | null, request: Decision | null, modes: readonly string[] | undefined): DecisionContext | null {
   if (!context?.slots || !modes?.length || request?.reason.reason !== 'targets' || request.shape.shape !== 'pick') return context;
   const { specs } = request.reason;
-  const at = request.shape.slots.map(({ role }) => role.role === 'target' ? specs[role.spec]?.mode ?? null : null);
+  const at = request.shape.slots.map(({ role }) => role.role === 'target' ? specs.find((spec) => spec.slot === role.spec)?.mode ?? null : null);
   return { ...context, slots: context.slots.map((slot, i) => {
     const mode = at[i], line = mode == null || slot.original ? null : modes[mode]?.replace(/\.$/, '');
     return line ? { ...slot, name: at.filter((other) => other === mode).length > 1 ? `${line} · ${slot.name}` : line } : slot;
