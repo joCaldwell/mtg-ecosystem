@@ -27,7 +27,7 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       (o.attached_player !== undefined && (!onField || o.attached_to !== null || o.attached_player > seats ||
         (o.attached_player > 0 && f.opponents[o.attached_player - 1]!.defeated_turn !== null))) ||
       // Seats exist; a board-only seat owns only tokens; another seat's token
-      // is on the battlefield, or a spell's copy on the stack; the controller is
+      // is on the battlefield, a spell's copy on the stack or an emblem; the controller is
       // the last seat given control, or else the owner, as off the
       // battlefield; a face-down permanent sits with the creatures (CR
       // 708.2a).
@@ -42,7 +42,7 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       (o.foretold !== undefined && (!o.face_down || !f.zones.exile.includes(id))) ||
       // Only a permanent phases out (CR 702.26b).
       (o.phased_out && !onField) ||
-      (o.entered !== undefined && !onField) ||
+      ((o.entered !== undefined || o.control_changed !== undefined || o.timestamp !== undefined) && !onField) ||
       (o.damage !== undefined && !onField) ||
       // A blocker is on the battlefield, not attacking, and blocks attackers there.
       (o.blocking !== undefined && (!onField || o.attacking !== null ||
@@ -55,7 +55,7 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       (o.modes !== undefined && !f.zones.stack.includes(id)) ||
       // An ability is on the stack, its controller's; any seat may have one.
       (o.ability && (!f.zones.stack.includes(id) || o.token || o.controller !== o.owner || o.control.length > 0)) ||
-      (o.owner !== 0 && !o.ability && (o.token ? !onField && !(o.copy && f.zones.stack.includes(id)) : !f.opponents[o.owner - 1]!.deck)) ||
+      (o.owner !== 0 && !o.ability && (o.token ? !onField && !(o.copy && f.zones.stack.includes(id)) && !(s.cards[o.oracle_id]!.emblem && f.zones.command.includes(id)) : !f.opponents[o.owner - 1]!.deck)) ||
       (!onField && o.controller !== o.owner) ||
       (o.attacking_permanent !== undefined && (o.attacking === null ||
         (o.attacking_permanent.id !== undefined && !f.zones.battlefield.includes(o.attacking_permanent.id)))) ||

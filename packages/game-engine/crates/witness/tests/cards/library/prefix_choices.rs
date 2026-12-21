@@ -5,6 +5,9 @@ const COLLECTED_COMPANY: &str = record!("0bbcb563-09b3-499d-a9cc-3a6d7501dd81");
 const FORBIDDEN_ALCHEMY: &str = record!("66d65cda-e3d1-4a00-8ff3-c6d5ef0ab0c1");
 const DIABOLIC_VISION: &str = record!("6b7b1a71-812d-4ff5-b38b-94d1cf634143");
 const COURT_HUSSAR: &str = record!("74fedfc4-3eb7-4845-9d3e-9d5243a0062a");
+const NESSIAN_WANDERER: &str = record!("45703364-660a-4e73-a467-5ee47d936c1a");
+const SEAL_OF_PRIMORDIUM: &str = record!("f14dbb39-c9f9-4f64-b22a-38dba28f5b1e");
+const EXPRESSIVE_ITERATION: &str = record!("c7aecca5-2f67-4245-ab2d-e723d8b23a67");
 
 #[test]
 fn prefix_choice_table_scenarios() {
@@ -22,6 +25,27 @@ fn prefix_choice_table_scenarios() {
             "profile=r4-library-witness; empty; 0H Court Hussar; 0B Island*3; 0L Forest; 0L Grizzly Bears; 0L Lightning Bolt; 0L Island",
             "play 0 pay=1..=3 prio; choice; chk reason=0:OrderTriggers; chk offer_count=2; order 0,1; choice; chk reason=0:ChooseInspected; chk offer_count=3; chk offer_slot 0=1..1; chk private 0=3; pickc 5; choice; chk reason=0:OrderLibraryBottom; orderc 4,6; settle",
             "zone 5=H0; lib_order 0=7,4,6",
+        ),
+        (
+            "nessian wanderer puts the land it picked into hand",
+            &[NESSIAN_WANDERER, SEAL_OF_PRIMORDIUM],
+            "empty; 0H Seal of Primordium; 0B Nessian Wanderer; 0B Forest*2; 0L Grizzly Bears; 0L Island; 0L Storm Crow; 0L Plains",
+            "play 0 pay=2,3 prio; choice; chk reason=0:ChooseInspected; chk offer_objs=5; chk offer_slot 0=0..1; chk private 0=3; recover; pickc 5; settle",
+            "zone 5=H0; lib_order 0=7,4,6",
+        ),
+        (
+            "expressive iteration offers each card once and lets the exiled land be played this turn",
+            &[EXPRESSIVE_ITERATION],
+            "0H Expressive Iteration; 0B Island; 0B Mountain; 0L Storm Crow; 0L Grizzly Bears; 0L Forest; 0L Plains",
+            "play 0 pay=1,2 prio; choice; chk offer_objs=3,4,5; chk offer_to=hand; chk private 0=3; pickc 3; choice; chk offer_objs=4,5; chk private 0=2; pickc 4; choice; chk offer_objs=5; pickc 5; settle; chk zone 3=H0; chk lib_order 0=6,4; chk zone 5=E; chk can_land 5=y; to_turn 1; to_turn 0; to_main 0",
+            "zone 5=E; can_land 5=n",
+        ),
+        (
+            "expressive iteration on two cards exiles nothing",
+            &[EXPRESSIVE_ITERATION],
+            "0H Expressive Iteration; 0B Island; 0B Mountain; 0L Storm Crow; 0L Grizzly Bears",
+            "play 0 pay=1,2 prio; choice; pickc 3; choice; chk offer_objs=4; pickc 4; settle",
+            "zone 3=H0; lib_order 0=4; exile=0",
         ),
     ]);
 }

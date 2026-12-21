@@ -1,4 +1,5 @@
 //! Object-reference resolution inside the block walker.
+use super::related::{described, revealed_cards, revealed_this_way};
 use super::*;
 
 pub(super) struct ObjectRefOutcome {
@@ -130,6 +131,21 @@ impl Walker<'_> {
                 };
                 self.named.push((named, path.to_owned()));
             }
+            // CR 608.2c, 701.20a: "all land cards revealed this way" are
+            // those of the cards an earlier instruction revealed.
+            Reference::Object(ObjectRef::All(all))
+                if revealed_this_way(&all.filter) && self.reveals_library(path) =>
+            {
+                let reveal = self.library_reveal(path)?;
+                if described(&all.filter) {
+                    self.refine(reveal.clone());
+                }
+                self.refer(
+                    path.to_owned(),
+                    step_result(reveal, StepResultRole::Objects),
+                );
+                self.named.push((Named::Selection, path.to_owned()));
+            }
             Reference::Object(object) if evidence::evaluated(object) => {
                 self.evaluated(path.to_owned());
                 let named = match role {
@@ -210,7 +226,7 @@ impl Walker<'_> {
                         || (result.role == StepResultRole::Selection
                             && result.step.ends_with("/for")))
                 {
-                    self.refined.push(result.step.clone());
+                    self.refine(result.step.clone());
                     if let Some(choice) = step_of(path)
                         && matches!(
                             self.paths.effect(choice),
@@ -246,7 +262,8 @@ impl Walker<'_> {
             // selection was drawn from that the selection left, as the
             // remainder of the instruction that moves them.
             Reference::Object(ObjectRef::Rest(rest))
-                if rest.of.is_none() && rest.exclude.is_none() =>
+                if rest.exclude.is_none()
+                    && rest.of.as_deref().is_none_or(revealed_cards) =>
             {
                 // CR 608.2c-d: after "choose N ... at random", the
                 // objects of its pool the pick left.
@@ -254,6 +271,12 @@ impl Walker<'_> {
                 let pick = previous_step(step).filter(|pick| {
                     matches!(self.paths.effect(pick), Some(ast::Effect::ChooseRandom(_)))
                 });
+                // "The rest of the revealed cards" are those of the one group.
+                if rest.of.is_some()
+                    && (pick.is_some() || self.refined != [self.library_reveal(path)?])
+                {
+                    return Err(no("rest:group"));
+                }
                 let group = match pick {
                     Some(pick) => pick,
                     None => {

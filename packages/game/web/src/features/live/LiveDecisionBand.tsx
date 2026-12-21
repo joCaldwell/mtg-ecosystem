@@ -94,7 +94,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
       {'members' in option ? <GroupedChoice group={option} busy={row.busy} /> : rowButton(option, false)}</Fragment>)}
   </> : null;
   const barAlert = row ? stepNote ?? refusal ?? row.alert : null;
-  const prompt = !stage.browsed && payment.produce && !payment.production && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payingFor ?? explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
+  const strip = !stage.browsed && payment.produce && !payment.production && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payingFor ?? explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={payment.shape} paid={payment.paid} committed={payment.committed} projected={payment.projected} plan={payment.plan} pool={model.player.pool}
     entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers} tapped={payment.produce.tapped}
     pay={payment.payable ? payment.pay : null} auto={payment.answered && payment.suggested.length ? () => payment.stage(payment.fill) : null}
@@ -102,8 +102,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
     insufficient={payment.insufficient} alternative={payment.alternative ?? null} proceed={payment.proceed ? {
       label: payment.finishing || !payment.continuing ? payment.alternative ?? 'Continue' : 'Continue', disabled: !payment.finishing && !payment.continuing,
       onSelect: payment.plan.length && !payment.finishing ? payment.pay : () => respond(finishAnswer(true)),
-    } : null} /> : row ? <>
-    <TableDecisionBar label={row.name} busy={row.busy}
+    } : null} /> : row ? <TableDecisionBar label={row.name} busy={row.busy}
       // A row of other commits under the same request, as the opening hand's
       // after the setup row its draft was not ready for, measures again.
       layoutKey={`${requestKey}:${state.focus ?? ''}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}`}
@@ -111,9 +110,8 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
       alert={barAlert} options={rowOptions} note={row.note && <PlayManaText text={row.note} />} trayed={row.trayed || !!row.find} trayLabel={row.trayLabel}
       find={row.find && <TableActionFind label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
-      stack />
-    {notes && <TableActions className={`${styles.row} ${styles.over}`} label="Table status">{notes}</TableActions>}
-  </> : notes && <TableActions className={styles.row} label="Table status">{notes}</TableActions>;
+      stack /> : null;
+  const prompt = strip || notes ? <>{strip}{notes && <TableActions className={strip ? `${styles.row} ${styles.over}` : styles.row} label="Table status">{notes}</TableActions>}</> : null;
   // In play the band is always there, at one height, so nothing in it moves the cards.
-  return model.handReveal === 'full' ? prompt || null : <div className={styles.band}>{prompt}</div>;
+  return model.handReveal === 'full' ? prompt : <div className={styles.band}>{prompt}</div>;
 }
