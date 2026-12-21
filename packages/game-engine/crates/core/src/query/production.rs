@@ -20,6 +20,9 @@ pub(crate) struct BoardReads {
     /// Something can put counters on an object during a payment
     /// ([`damage_moves_counters`]); then `Atom::Counters` is unstable.
     pub counters_move: bool,
+    /// CR 302.6: some counted source is a creature that only haste lets
+    /// tap. For any other source a haste change cannot change production.
+    pub haste_matters: bool,
 }
 
 /// Whether a static can change production during payment. The caller
@@ -86,7 +89,9 @@ pub(crate) fn static_interference(
                     | Change::RemoveKeywords { keywords }
                     | Change::ForbidKeywords { keywords } => {
                         charge(keywords.len())?;
-                        reaches_source && keywords.contains(&KeywordAbility::Haste)
+                        reaches_source
+                            && board.haste_matters
+                            && keywords.contains(&KeywordAbility::Haste)
                     }
                 };
                 if interferes {

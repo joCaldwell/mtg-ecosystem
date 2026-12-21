@@ -1,13 +1,15 @@
 //! Advice for a committed payment offer, using only the seat's view and public definitions.
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::{Planner, Source, Work, active_face, departure_stable, object_rows};
+use super::{Planner, Source, Work, active_face, definition_faces, departure_stable, object_rows};
 use crate::query::production::{
-    BoardReads, damage_moves_counters, mana_reads_pt, static_interference, triggers_on_mana_tap,
+    BoardReads, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
+    triggers_on_mana_tap,
 };
 use mtg_contracts::kir::{Change, GrantedAbility, StaticEffect};
 use mtg_contracts::{
-    CardKind, Catalog, Color, CostTerm, Definition, FunctioningZone, ManaProduction, Quantity,
+    CardKind, Catalog, ChosenCostAction, Color, CostCardZone, CostTerm, CounterPlacementSubject,
+    Definition, FunctioningZone, ManaProduction, ObjectCost, Quantity,
 };
 use mtg_view::{
     Action, Answer, Candidate, ManaEffect, ManaSource, ObjectHandle, Observation, PayAnswer,
@@ -93,16 +95,18 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             return None;
         }
     }
+    let mut limit = Limit::Free;
+    let mut own = None;
     match anchor {
         // The spell or ability being put on the stack (CR 601.2g-h, 602.2b)
         // or, mid-resolution, the resolving entry (CR 608.2d, 118.12).
         PaymentAnchor::Stack { stack } => {
             let entry = view.stack.last()?;
-            if entry.handle.as_ref() != Some(stack)
-                || !mana_only_entry(catalog, view, &objects, entry, &mut work)?
-            {
+            if entry.handle.as_ref() != Some(stack) {
                 return None;
             }
+            limit = entry_limit(catalog, view, &objects, entry, &mut work)?;
+            own = (entry.ability.as_ref()).and_then(|ability| ability.source.current.as_ref());
         }
         // CR 116.2b, 709.5e, 508.1h-j, 509.1d-f: a special action or a cost
         // to attack or block uses no stack. Life due with it is the seat's.
@@ -111,6 +115,9 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
         PaymentAnchor::Object { .. } | PaymentAnchor::Declaration => return None,
     }
 
+    if limit == Limit::Refuse {
+        return None;
+    }
     work.charge(1 + cost.colored.len() + pool.restricted.len())?;
     if let Some(spend) = pool.spend(cost) {
         let pay = match step {
@@ -205,6 +212,9 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             });
         }
     }
+    if limit == Limit::Plain {
+        proved.retain(|source| !source.sacrifices && !source.harm && Some(source.handle) != own);
+    }
     let offered = offered_sources.keys().copied().collect();
     if proved.is_empty() || !stable_production(catalog, view, &offered, &mut work)? {
         return None;
@@ -228,10 +238,14 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
         departed: Default::default(),
         pool: pool.unrestricted.clone(),
         scoped_mana,
+        held: BTreeMap::new(),
+        holds: false,
+        held_back: false,
         plan: vec![],
+        flows: vec![],
         taps: tapped.clone(),
     };
-    if !planner.fund(cost, false, &mut work)? || planner.plan.len() > MAX_ACTIVATIONS {
+    if !planner.plan_cost(cost, &mut work)? || planner.plan.len() > MAX_ACTIVATIONS {
         return None;
     }
     let taps = planner.taps;
@@ -272,14 +286,85 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
     })
 }
 
-/// The stack entry a payment belongs to has no part but mana left to pay.
-fn mana_only_entry(
+/// Which sources a plan may use while other terms of the same cost are
+/// still to pay. CR 601.2g-h: the mana window comes before them, so a plan
+/// must leave each one payable. The strictest answer wins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Limit {
+    /// No mana source can spend what the other terms need.
+    Free,
+    /// Only sources that keep every permanent, counter and life total, and
+    /// never the source of the ability being activated.
+    Plain,
+    /// No plan: the seat pays by hand.
+    Refuse,
+}
+
+/// The strictest limit among cost terms still to pay.
+fn cost_limit<'t, A: 't>(
+    terms: impl IntoIterator<Item = &'t CostTerm<mtg_contracts::ManaCost, A>>,
+    work: &mut Work,
+) -> Option<Limit> {
+    // A plain source moves no counter, so a filter may read them.
+    let chosen = |filter| {
+        if tap_stable(filter, false) {
+            Limit::Plain
+        } else {
+            Limit::Refuse
+        }
+    };
+    let mut limit = Limit::Free;
+    for term in terms {
+        work.charge(1)?;
+        limit = limit.max(match term {
+            CostTerm::Mana { .. } | CostTerm::RemovePlayerCounters { .. } => Limit::Free,
+            CostTerm::TapSource
+            | CostTerm::PayLife { .. }
+            | CostTerm::RemoveSourceCounters { .. }
+            | CostTerm::PlaceCounters {
+                subject: CounterPlacementSubject::Source,
+                ..
+            }
+            | CostTerm::Loyalty { .. } => Limit::Plain,
+            CostTerm::PlaceCounters {
+                subject: CounterPlacementSubject::Chosen { filter },
+                ..
+            }
+            | CostTerm::RemoveChosenCounters { filter, .. } => chosen(filter),
+            CostTerm::Object { cost } => {
+                let (action, filter) = match cost {
+                    ObjectCost::Source { action } => (*action, None),
+                    ObjectCost::Chosen(cost) => (cost.action, Some(&cost.filter)),
+                };
+                match action {
+                    ChosenCostAction::Discard
+                    | ChosenCostAction::Reveal
+                    | ChosenCostAction::Exile {
+                        from: CostCardZone::Graveyard | CostCardZone::Hand,
+                    } => Limit::Free,
+                    // Any untapped permanent may be the one to tap.
+                    ChosenCostAction::Tap if filter.is_some() => Limit::Refuse,
+                    ChosenCostAction::Tap
+                    | ChosenCostAction::Sacrifice
+                    | ChosenCostAction::ReturnToHand
+                    | ChosenCostAction::Exile {
+                        from: CostCardZone::Battlefield,
+                    } => filter.map_or(Limit::Plain, chosen),
+                }
+            }
+        });
+    }
+    Some(limit)
+}
+
+/// What the stack entry a payment belongs to still has to pay.
+fn entry_limit(
     catalog: &Catalog,
     view: &PermittedView,
     objects: &BTreeMap<&String, (usize, &VisibleObject)>,
     entry: &VisibleStackEntry,
     work: &mut Work,
-) -> Option<bool> {
+) -> Option<Limit> {
     let incomplete = |spell: bool| {
         view.stack
             .iter()
@@ -287,63 +372,58 @@ fn mana_only_entry(
             .count()
     };
     if entry.cast_complete {
-        return Some(incomplete(false) == 0);
+        return (incomplete(false) == 0).then_some(Limit::Free);
     }
     if entry.controller != view.viewer || entry.triggered.is_some() {
-        return Some(false);
+        return None;
     }
     if let Some(ability) = &entry.ability {
-        return Some(
-            incomplete(false) == 1 && mana_only_activation(catalog, objects, ability, entry, work)?,
-        );
+        return (incomplete(false) == 1)
+            .then(|| activation_limit(catalog, objects, ability, entry, work))?;
     }
     if incomplete(true) != 1 {
-        return Some(false);
+        return None;
     }
     let (_, spell) = *objects.get(&entry.spell.as_ref()?.0)?;
     if spell.zone != Zone::Stack || spell.controller != view.viewer || spell.token.is_some() {
-        return Some(false);
+        return None;
     }
-    mana_only_cast(active_face(catalog, spell)?, entry, work)
+    cast_limit(catalog, view, active_face(catalog, spell)?, entry, work)
 }
 
-/// CR 602.2b: a printed ability whose whole cost is mana, with no hybrid
-/// or mode left to read; any other activation needs manual control.
-fn mana_only_activation(
+/// CR 602.2b: a printed ability with no hybrid or mode left to read; any
+/// other activation needs manual control.
+fn activation_limit(
     catalog: &Catalog,
     objects: &BTreeMap<&String, (usize, &VisibleObject)>,
     ability: &VisibleAbility,
     entry: &VisibleStackEntry,
     work: &mut Work,
-) -> Option<bool> {
+) -> Option<Limit> {
     let index = ability.ability.printed_index()?;
     let (_, source) = *objects.get(&ability.source.current.as_ref()?.0)?;
     let activated = active_face(catalog, source)?
         .activated
         .get(index as usize)?;
-    work.charge(1 + activated.cost.0.len())?;
-    Some(
-        activated.modal.is_none()
-            && activated.hybrid_mana.is_empty()
-            && entry.hybrid_colors.is_empty()
-            && (activated.cost.0.iter()).all(|term| matches!(term, CostTerm::Mana { .. })),
-    )
+    work.charge(1)?;
+    if activated.modal.is_some()
+        || !activated.hybrid_mana.is_empty()
+        || !entry.hybrid_colors.is_empty()
+    {
+        return None;
+    }
+    cost_limit(&activated.cost.0, work)
 }
 
-fn mana_only_cast(
+/// The view doesn't say from which zone the spell was cast, so every
+/// printed route counts (CR 601.2b).
+fn cast_limit(
+    catalog: &Catalog,
+    view: &PermittedView,
     definition: &Definition,
     entry: &VisibleStackEntry,
     work: &mut Work,
-) -> Option<bool> {
-    // CR 601.2g–h: the offer already excludes reserved tap payers and
-    // quotes the remainder. Delve still chooses after the mana window.
-    if definition.delve
-        || definition.retrace
-        || definition.escape.is_some()
-        || !definition.graveyard_costs.is_empty()
-    {
-        return Some(false);
-    }
+) -> Option<Limit> {
     let hybrid = &definition.characteristics.hybrid_mana;
     work.charge(hybrid.len() + entry.hybrid_colors.len())?;
     if entry.hybrid_colors.len() != hybrid.len()
@@ -353,21 +433,37 @@ fn mana_only_cast(
             .zip(hybrid)
             .any(|(choice, symbol)| choice.color().is_none() || !symbol.colors.contains(choice))
     {
-        return Some(false);
+        return None;
+    }
+    let mut limit = cost_limit(&definition.graveyard_costs, work)?;
+    // CR 702.66a: the seat chooses what to exile after the mana window, which
+    // changes the mana due. A sacrificed source would be a card to exile.
+    if definition.delve {
+        work.charge(view.objects.len())?;
+        let graveyard = Zone::Graveyard { owner: view.viewer };
+        limit = limit.max(if view.objects.iter().any(|o| o.zone == graveyard) {
+            Limit::Refuse
+        } else {
+            Limit::Plain
+        });
+    }
+    // CR 118.9, 601.2f-h: the spell's own permission, or another card's.
+    let permission = match &entry.permission_oracle_id {
+        Some(id) => std::slice::from_ref(catalog.definition_by_oracle_id(id)?),
+        None => &[],
+    };
+    for face in std::iter::once(definition).chain(definition_faces(permission)) {
+        if let Some(cost) = face.play_permission_cost() {
+            limit = limit.max(cost_limit(&cost.terms, work)?);
+        }
     }
     // The quote already includes announced X and the mana component.
     if let Some(modal) = &definition.modal_spell {
-        let mask = entry.mode_mask?;
-        let terms = modal.selected_cost_terms(mask, entry.copy).ok()?;
-        work.charge(1 + terms.len())?;
-        if terms
-            .iter()
-            .any(|term| !matches!(term, CostTerm::Mana { .. }))
-        {
-            return Some(false);
-        }
+        let terms = modal.selected_cost_terms(entry.mode_mask?, entry.copy);
+        limit = limit.max(cost_limit(&terms.ok()?, work)?);
     }
-    // Prove that every possible selected program has no other term left.
+    let selected = entry.selected_additional_costs.as_deref().unwrap_or(&[]);
+    // Every program may be the selected one.
     for program in definition
         .spell
         .iter()
@@ -379,41 +475,16 @@ fn mana_only_cast(
                 .flat_map(|modal| modal.selections.values()),
         )
     {
-        work.charge(1 + program.additional_costs.len())?;
-        if let Some(selected) = &entry.selected_additional_costs {
-            work.charge(selected.len() * program.optional_additional_costs.len())?;
-            let chosen = |id: &str| selected.iter().any(|row| row.id == id);
-            if program
-                .optional_additional_costs
-                .iter()
-                .any(|cost| chosen(&cost.identity) && cost.mana_only().is_none())
-                // CR 118.9: an announced alternative's life or objects.
-                || definition.alternative_cost.as_ref().is_some_and(|cost| {
-                    chosen(&cost.identity)
-                        && cost
-                            .terms
-                            .iter()
-                            .any(|term| !matches!(term, CostTerm::Mana { .. }))
-                })
-            {
-                return Some(false);
+        limit = limit.max(cost_limit(&program.additional_costs, work)?);
+        // CR 118.9: an announced alternative's life or objects.
+        for cost in (program.optional_additional_costs.iter()).chain(&definition.alternative_cost) {
+            work.charge(1 + selected.len())?;
+            if selected.iter().any(|row| row.id == cost.identity) {
+                limit = limit.max(cost_limit(&cost.terms, work)?);
             }
         }
-        if program.additional_costs.iter().any(|term| match term {
-            CostTerm::Mana { .. } => false,
-            CostTerm::TapSource
-            | CostTerm::Object { .. }
-            | CostTerm::PayLife { .. }
-            | CostTerm::RemovePlayerCounters { .. }
-            | CostTerm::RemoveSourceCounters { .. }
-            | CostTerm::PlaceCounters { .. }
-            | CostTerm::RemoveChosenCounters { .. }
-            | CostTerm::Loyalty { .. } => true,
-        }) {
-            return Some(false);
-        }
     }
-    Some(true)
+    Some(limit)
 }
 
 /// CR 605.3a: each output of the source's offered options that the plan
@@ -518,7 +589,13 @@ fn stable_production(
     if !view.emblems.is_empty() {
         return None;
     }
-    let board = board_reads(catalog, view, work)?;
+    let mut board = board_reads(catalog, view, work)?;
+    // CR 302.6: a creature that isn't offered can only become a source.
+    board.haste_matters = view.objects.iter().any(|object| {
+        offered.contains(&object.handle.0)
+            && !object.attack_ready
+            && (object.characteristics.as_ref()).is_none_or(|c| c.has_type(CardKind::Creature))
+    });
     for object in &view.objects {
         work.charge(1)?;
         if !relevant_zone(&object.zone)
