@@ -44,8 +44,8 @@ use printed::excludes_this;
 pub(crate) use printed::{
     lower_card_filter, lower_cast_filter, lower_cost_permanent_filter, lower_declaration_filter,
     lower_event_filter, lower_linked_card_filter, lower_linked_event_filter,
-    lower_permanent_filter, lower_search_filter, lower_stack_control, lower_stack_spell_filter,
-    lower_static_filter,
+    lower_permanent_filter, lower_picked_card_filter, lower_search_filter, lower_stack_control,
+    lower_stack_spell_filter, lower_static_filter,
 };
 use scope::chosen_type_atom;
 pub(crate) use scope::{

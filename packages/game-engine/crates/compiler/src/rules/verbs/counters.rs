@@ -344,7 +344,7 @@ pub(super) fn transfer(
 }
 
 /// CR 608.2d: "any number" with no printed maximum.
-fn any_number(count: &ast::Amount) -> bool {
+pub(super) fn any_number(count: &ast::Amount) -> bool {
     matches!(count, ast::Amount::Chosen(n) if n.minimum == 0 && n.maximum.is_none())
 }
 
