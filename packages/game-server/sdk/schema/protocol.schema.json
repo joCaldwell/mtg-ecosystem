@@ -26230,10 +26230,20 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 611.2a-b: from resolution, the controller may play or cast the\nexact exiled cards of `what` until `until`. A card that leaves exile\nis a new object the permission does not name (CR 400.7).",
+          "description": "CR 611.2a-c, 400.7: grant play from exile or the graveyard.\nA granted ability fixes its recipients as the effect begins.",
           "properties": {
             "action": {
               "$ref": "#/$defs/PlayAction"
+            },
+            "cost": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PermissionCost"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "until": {
               "$ref": "#/$defs/Until"
