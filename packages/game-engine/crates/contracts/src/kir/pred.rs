@@ -714,13 +714,6 @@ impl Pred {
 }
 
 impl SetExpr {
-    /// CR 607.2a: every card linked to the invocation's source.
-    pub fn linked_exile() -> Self {
-        Self::LinkedExile {
-            filter: Pred::default(),
-        }
-    }
-
     /// The parts of a union, or the set itself.
     pub fn parts(&self) -> &[SetExpr] {
         match self {

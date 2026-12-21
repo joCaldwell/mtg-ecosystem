@@ -178,7 +178,12 @@ pub(super) fn lower(
             {
                 return Err(operand("play_card_subject", "linked_exile_cards"));
             }
-            (SetExpr::linked_exile(), false)
+            (
+                SetExpr::LinkedExile {
+                    filter: kir::Pred::default(),
+                },
+                false,
+            )
         }
         // CR 707.12a: "the copy" / "the copies" an earlier step made.
         (copies @ ast::ObjectRef::CopyResult(mention), None, None) => {
