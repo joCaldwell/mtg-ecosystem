@@ -200,9 +200,9 @@ export function useLiveBar({
   const passedSource = (pass: PilotPass | undefined) => pass && (pass.oracle ? printed.get(pass.oracle) : tokenSource?.(pass));
   const passedName = (object: string) => sourceName(cardAt(object)?.face.name)
     ?? passedSource(turnPasses.find((p) => p.object === object))?.name;
-  /** An object a pass waited out, never itself passed: as its yield was taken on this page, else as the stack last showed it.
+  /** An object a pass waited out, never itself passed: as the stack last showed it, else as its yield was taken on this page.
    * After a reload with the object gone, the host's yield names only its id. */
-  const waitedName = (object: string) => passedName(object) ?? yieldName(object) ?? sourceName(lastStacked(beats, object)?.face.name);
+  const waitedName = (object: string) => passedName(object) ?? sourceName(lastStacked(beats, object)?.face.name) ?? yieldName(object);
   const passedImage = (pass: PilotPass) => decisionImage(pass.object ? cardAt(pass.object) : undefined, passedSource(pass));
   // A stop the stack emptied back into: the object the host passed last in
   // this step, once its departure is the latest thing that happened and has

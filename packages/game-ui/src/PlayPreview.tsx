@@ -140,8 +140,8 @@ export function PlayPreview({ card, dock, alternate, effects, offers, onHold, on
   // (CR 708.5), otherwise its back; either way marked, with whatever stats the host states.
   const down = current.faceDown;
   const real = down ? current.hiddenFace : face;
-  // Drawn as text (text cards, no art, or art that failed), the face prints the line the image fact stands in for.
-  const { textFace, onFail } = useTextFace(real?.image), text = !!real && textFace(real);
+  // Drawn as text (text cards, no art, or art that failed or is still being asked for), the face prints the line the image fact stands in for.
+  const { textFace, onFail } = useTextFace(real?.image), [artText, setArtText] = useState(false), text = !!real && (textFace(real) || artText);
   const facts = (current.facts ?? []).filter((fact) => !(text && real === shown && fact === current.imageFact));
   const frame = useRef<HTMLDivElement>(null), faceBox = useRef<HTMLDivElement>(null), lines = useRef<HTMLDivElement>(null), rows = useRef<HTMLDivElement>(null);
   // While a chip is pointed at, the shorter lines of its card keep the chips where they are.
@@ -179,7 +179,7 @@ export function PlayPreview({ card, dock, alternate, effects, offers, onHold, on
     style={{ left: dock.left, top: dock.top, '--game-preview-w': `${dock.width}px` } as CSSProperties}>
     <div ref={frame} className={styles.frame}>
       <div ref={faceBox} className={styles.card} data-tapped={current.tapped || undefined}>
-        {real ? <PlayFaceView face={real} textOnly={text} className={styles.face} priority="high" onFail={onFail} />
+        {real ? <PlayFaceView face={real} textOnly={!!real && textFace(real)} className={styles.face} priority="high" onFail={onFail} onText={setArtText} />
           : <span className={styles.back} />}
         {down && <span className={styles.downMark}>Face-down</span>}
         {stats && (down || face === shown) && <span className={styles.stats}>{stats}</span>}
