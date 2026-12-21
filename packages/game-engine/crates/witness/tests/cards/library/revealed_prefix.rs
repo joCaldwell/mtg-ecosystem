@@ -3,6 +3,8 @@ use super::*;
 
 const GRISLY_SALVAGE: &str = record!("a89ebf63-63c9-42cd-98b4-ec852cd9b0a8");
 const COILING_ORACLE: &str = record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f");
+const MULCH: &str = record!("12c03a03-36bf-487e-b8be-e55399525da5");
+const BOUNTY_OF_SKEMFAR: &str = record!("e4bfe005-7c4e-4178-ae41-a28eb2352ad1");
 
 fn known_prefix(g: &Game, seat: u8) -> Vec<(u32, String)> {
     let mut known: Vec<_> = g
@@ -74,7 +76,7 @@ fn grisly_salvage_reveals_publicly_and_mills_the_rest() {
 }
 
 #[test]
-fn coiling_oracle_reveals_a_land_or_nonland_or_skips_an_empty_library() {
+fn revealed_prefix_table_scenarios() {
     run_cases(&[
         (
             "land to battlefield",
@@ -96,6 +98,20 @@ fn coiling_oracle_reveals_a_land_or_nonland_or_skips_an_empty_library() {
             "profile=top-card-otherwise; empty; 0H Coiling Oracle; 0B Forest; 0B Island; 1L Forest",
             "cast 0; pay 1,2; settle",
             "zone 0=B; zone 1=B; zone 2=B; lib 0=0; lib 1=1",
+        ),
+        (
+            "mulch takes every land without asking",
+            &[MULCH],
+            "empty; 0H Mulch; 0B Forest*2; 0L Plains; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest",
+            "cast 0; pay 1,2; settle",
+            "zone 3=H0; zone 4=G0; zone 5=H0; zone 6=G0; lib_order 0=7",
+        ),
+        (
+            "bounty of skemfar's declined land is among the rest",
+            &[BOUNTY_OF_SKEMFAR],
+            "empty; 0H Bounty of Skemfar; 0B Forest*3; 0L Plains; 0L Llanowar Elves; 0L Grizzly Bears; 0L Lightning Bolt; 0L Storm Crow; 0L Sol Ring; 0L Island",
+            "cast 0; pay 1..=3; choice; chk offer_objs=4; chk offer_slot 0=0..1; pickc -; choice; chk offer_objs=5; pickc 5; settle",
+            "zone 5=H0; lib_order 0=10,6,7,9,4,8",
         ),
     ]);
 }

@@ -1,5 +1,5 @@
 import type { SeatResume } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, foretoldMark, handBadge, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
@@ -33,7 +33,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const printed = printedCards(metadata, tokens);
   const tones = seatTones(view);
   const ordered = orderOpponents(view);
-  const name = (player: number) => player === view.viewer ? 'You' : `Seat ${player + 1}`;
+  const name = (player: number) => playerName(view, player);
   const commanderName = (c: View['commanders'][number]) => printed.cards.get(c.oracle_id)?.faces[0]?.name;
   const commander = (player: number) => {
     const names = view.commanders.filter((c) => c.history.owner === player).map(commanderName).filter((n): n is string => Boolean(n));
@@ -118,6 +118,17 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   });
 }
 
+/** Only the stack's cards of one committed view, as `livePlayModel` shows
+ * them: a page can bring dozens of views, and the beats need no more. */
+export function liveStackCards(view: View, cursor: string, printed: Printings, images: CardImages): readonly PlayCard[] {
+  if (!view.stack.length) return [];
+  const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
+  const shared = { view, byHandle, printed, images, tones: seatTones(view), name: (player: number) => playerName(view, player) };
+  return buildStack({ ...shared, cursor, card: createCardBuilder(shared) }).cards;
+}
+
+const playerName = (view: View, player: number) => player === view.viewer ? 'You' : `Seat ${player + 1}`;
+
 /** The band after the viewer's chip: the engine's live turn order from the
  * viewer on, then seats that have left the game, which stay as pills. */
 function orderOpponents(view: View): View['players'][number][] {
@@ -172,8 +183,11 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
   name: (player: number) => string;
 }) {
   // A commander card, by Oracle identity and owner (CR 903.3), in any zone.
-  const commanderOf = (object: VisibleObject) => object.token || object.copied_oracle_id ? undefined
-    : view.commanders.find((c) => c.oracle_id === object.oracle_id && c.history.owner === object.owner);
+  // A merged permanent is each commander that is one of its cards (CR 903.3c).
+  const commanderOf = (object: VisibleObject) => {
+    const cards = object.merged?.length ? object.merged.map((part) => part.oracle_id) : object.token || object.copied_oracle_id ? [] : [object.oracle_id];
+    return view.commanders.find((c) => cards.includes(c.oracle_id) && c.history.owner === object.owner);
+  };
   // CR 607.2a, 406.3: follow only links in this view. Even if the viewer
   // can inspect a face-down card, its link shows the same back as the pile.
   const exiles = new Map<string, string[]>();
@@ -207,9 +221,13 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const foretold = object.exile_permission?.designation === 'foretold' ? object.exile_permission.after_turn ?? null : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const linked = exiles.get(object.handle);
-    const goaders = object.designations?.goaders.map(name) ?? [];
+    const goaders = object.designations?.goaders.map(name) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
     const shown = facesOf(object, printed, images);
     const doors = roomDoors(object, printed);
+    // The cards beneath the one shown add their abilities to it (CR 702.140e), unless it is face down (CR 613.2b).
+    const under = object.merged?.slice(1) ?? [];
+    const added = object.face_down ? [] : under.flatMap((part) => part.text?.split('\n') ?? []);
+    const rules = [...added, ...(object.granted_abilities?.length ? grantLines(object) ?? [] : [])];
     // The current types, only where they differ from the face's type line
     // (less its supertypes, of which only a lost Legendary is said). Art prints
     // the copied card's own line, without what a copy's exceptions changed.
@@ -224,10 +242,12 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const owned = object.zone.zone === 'battlefield' && object.owner !== object.controller;
     const lostQualities = object.keyword_changes?.lost_qualities ?? [];
     const facts = [
-      object.designations?.monstrous ? 'Monstrous' : null,
+      object.designations?.monstrous ? MONSTROUS.label : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
-      goaders.length ? `Goaded by ${goaders.join(', ')}` : null,
+      goaded ? goaded.label : null,
       commander ? 'Commander' : null,
+      under.length ? `Merged with ${under.map((part) => (part.name ? `${part.name}${part.face_down ? ' (face down)' : ''}` : 'a face-down card')).join(', ')}` : null,
+      ...added,
       owned ? `Owned by ${object.owner === view.viewer ? 'you' : name(object.owner)}` : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
@@ -272,12 +292,13 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       ...(doors ? { doors } : {}),
       counters: counters(object),
       marks: [
-        ...(object.designations?.monstrous ? [{ key: 'monstrous', short: 'Monstrous', label: 'Monstrous' }] : []),
+        ...faceDownAbilityMarks(object.face_down_abilities),
+        ...(object.designations?.monstrous ? [MONSTROUS] : []),
         ...(object.designations?.ring_bearer ? [RING_BEARER] : []),
         // CR 717.2b: absent is level 1, which the printed card already shows.
         ...(level !== null ? [classLevelMark(level)] : []),
         ...(object.designations?.prepared ? [PREPARED] : []),
-        ...(goaders.length ? [{ key: 'goaded', short: 'Goaded', label: `Goaded by ${goaders.join(', ')}` }] : []),
+        ...(goaded ? [goaded] : []),
         ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
         // Keywords core says it lost (CR 613.1f), struck through over its printed face.
@@ -288,7 +309,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
         ...(tax ? [tax] : []),
       ],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
-      ...(facts.length ? { facts } : {}), ...(object.granted_abilities?.length ? { rules: grantLines(object) ?? [] } : {}),
+      ...(facts.length ? { facts } : {}), ...(rules.length || object.granted_abilities?.length ? { rules } : {}),
       ...(now && shown.face.image && object.copy_exceptions ? { imageFact: now } : {}),
       seat: seatHandle(object.controller),
       ...(owned ? { owner: { seat: seatHandle(object.owner), tone: object.owner === view.viewer ? 0 : tones.get(object.owner) ?? 0 } } : {}),

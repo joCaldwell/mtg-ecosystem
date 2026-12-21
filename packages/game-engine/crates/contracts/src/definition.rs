@@ -46,7 +46,7 @@ pub struct Definition {
     /// CR 601.2h, 702.34a, 702.133a: nonmana costs of the printed graveyard route.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub graveyard_costs: Vec<CostTerm>,
-    /// CR 702.37a-b: the morph or megamorph ability of this card.
+    /// CR 702.37a-b, 702.168a: the morph, megamorph or disguise ability of this card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face_down: Option<FaceDownCast>,
     /// CR 702.81a: this instant or sorcery may also be cast from its owner's
@@ -195,6 +195,7 @@ impl Definition {
                 if term.chosen_object().is_some_and(|cost| cost.action == ChosenCostAction::Discard))
     }
 
+    #[inline]
     pub fn face(&self, face: CardFace) -> Option<&Self> {
         match face {
             CardFace::Front => Some(self),
@@ -206,6 +207,7 @@ impl Definition {
     /// The parts a player may choose to cast or play from a zone other than
     /// the battlefield (CR 702.146a, 709.3a, 712.8b, 712.9, 716.3).
     /// The permission check establishes the origin for the chosen face.
+    #[inline]
     pub fn faces(&self) -> impl Iterator<Item = CardFace> {
         let back = matches!(
             self.layout,

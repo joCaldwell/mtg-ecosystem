@@ -18,11 +18,14 @@ pub enum LibraryPartitionDestination {
     Graveyard,
 }
 
-/// CR 708.2a: absent a listing, a face-down entrant is a textless 2/2.
+/// CR 708.2a: absent a listing, a face-down entrant is a 2/2 creature.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FaceDownEntry {
+    /// CR 701.58a: the default creature also has ward {2}.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ward: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listing: Option<Box<FaceDownListing>>,
 }

@@ -332,6 +332,7 @@ fn validate_trigger_source(
     }
     let intrinsic = match ability {
         EffectiveTriggerAbility::Gained { .. }
+        | EffectiveTriggerAbility::FaceDown { .. }
         | EffectiveTriggerAbility::Intrinsic { .. }
         | EffectiveTriggerAbility::Granted { .. } => Some(txn.effective_trigger(key, ability)?),
         EffectiveTriggerAbility::Followup { .. } => None,
@@ -1501,9 +1502,14 @@ fn validate_trigger_branch(
             member,
             change: m,
             card,
+            part,
         } => {
             if let Some(facts) = card {
                 txn.validate_fact_identity(facts)?;
+            }
+            let arrival = witness.arrival();
+            if part.is_some() && arrival.is_none() {
+                return Err("snapshot trigger names no part of its move".into());
             }
             let subject = if witness.enters() {
                 m.successor
@@ -1545,15 +1551,19 @@ fn validate_trigger_branch(
                         not_from,
                         to,
                     } => {
+                        let Some(arrival) = &arrival else {
+                            return Err("snapshot trigger names no moved card".into());
+                        };
                         let moved = if pattern.looks_back() {
-                            m.previous
+                            arrival.previous
                         } else {
-                            m.successor
+                            arrival.successor
                         };
                         witness.involves_graveyard()
                             && cast_zone_holds(*from, *not_from, m.from, controller)
                             && to.is_none_or(|to| {
-                                history_query::zone_matches(to, Some(m.destination), controller)
+                                let reached = Some(arrival.destination);
+                                history_query::zone_matches(to, reached, controller)
                             })
                             && match card {
                                 Some(facts) => {
@@ -1838,6 +1848,7 @@ fn validate_trigger_occurrence<'a>(
         && (!matches!(
             ability,
             EffectiveTriggerAbility::Gained { .. }
+                | EffectiveTriggerAbility::FaceDown { .. }
                 | EffectiveTriggerAbility::Intrinsic { .. }
                 | EffectiveTriggerAbility::Granted { .. }
         ) || matches!(
@@ -1931,7 +1942,7 @@ fn validate_trigger_occurrence<'a>(
                 .iter()
                 .map(|member| WitnessMember::Actual(member.id.clone())),
         )
-        .any(|member| !seen.insert_committed(event, source, ability, member, repeat))
+        .any(|member| !seen.insert_committed(event, (source, key), ability, member, repeat))
     {
         return Err("snapshot duplicate committed trigger member".into());
     }
@@ -2500,6 +2511,12 @@ fn effective_trigger(
     match ability {
         EffectiveTriggerAbility::Gained { gained: origin } => {
             origin.triggered(txn).map(std::borrow::Cow::Borrowed)
+        }
+        EffectiveTriggerAbility::FaceDown { origin, index } => {
+            if key.is_some() {
+                return Err("face-down trigger with a printed key".into());
+            }
+            origin.trigger(txn, index).map(std::borrow::Cow::Borrowed)
         }
         EffectiveTriggerAbility::Intrinsic { index } => txn
             .face_definition(key.ok_or("intrinsic trigger without its values key")?)?

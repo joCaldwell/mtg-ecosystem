@@ -337,7 +337,7 @@ fn collect_designation_trigger(
     };
     let binding = txn.followup_event_binding(&witness)?;
     txn.enqueue_trigger(
-        EffectiveTriggerAbility::Rule { ability },
+        (EffectiveTriggerAbility::Rule { ability }, None),
         monarch.into(),
         None,
         None,
@@ -512,10 +512,19 @@ pub(super) fn apply_designation(
             return Err("selection no longer controlled".into());
         }
         // CR 701.54a: even a phased-out former bearer is superseded.
-        for permanent in txn.rules_mut().objects.values_mut() {
-            if permanent.controller == *controller {
-                permanent.designations.ring_bearer = false;
-            }
+        if txn
+            .state
+            .rules
+            .objects
+            .values()
+            .any(|p| p.controller == *controller && p.designations.ring_bearer)
+        {
+            txn.rules_mut().objects.mutate_where(
+                |p| p.controller == *controller && p.designations.ring_bearer,
+                |permanent| {
+                    permanent.designations.ring_bearer = false;
+                },
+            );
         }
     }
     let marks = &mut txn

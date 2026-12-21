@@ -386,8 +386,8 @@ fn apply_library_shuffle(
     if found.is_some_and(|object| txn.zone(object) != Some(Zone::Library { owner: player })) {
         return Err("found card is outside the shuffled library".into());
     }
-    let rules = txn.rules_mut();
-    let library = rules.libraries.entry(player).or_default();
+    let cold = &mut *txn.rules_mut().cold;
+    let library = cold.libraries.entry(player).or_default();
     if library.len() > capacities::OWNED_LIMIT + capacities::TOKEN_CAPACITY as usize {
         return Err("shuffle library exceeds the physical card and token bound".into());
     }
@@ -400,12 +400,13 @@ fn apply_library_shuffle(
     }
     // CR 111.6, 701.24a, 707.10: only cards participate in the
     // permutation. Noncard objects stay in the zone until SBAs.
+    let tokens = &cold.tokens;
     let positions: Vec<_> = library
         .iter()
         .enumerate()
-        .filter_map(|(i, card)| (!rules.tokens.contains_key(card)).then_some(i))
+        .filter_map(|(i, card)| (!tokens.contains_key(card)).then_some(i))
         .collect();
-    let state = rules
+    let state = cold
         .match_state
         .as_mut()
         .ok_or("missing trusted match randomness")?;

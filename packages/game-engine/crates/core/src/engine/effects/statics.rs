@@ -537,8 +537,8 @@ impl RulesTxn {
         player_restricted(self, player, action)
     }
 
-    /// CR 101.2, 601.3, 601.3e, 708.4: whether a rule says `player` can't
-    /// cast a spell with `spell`, the characteristics of the proposal's
+    /// CR 101.2, 205.4e, 601.3, 601.3e, 708.4: whether a rule says `player`
+    /// can't cast a spell with `spell`, the characteristics of the proposal's
     /// chosen face or its face-down characteristics. Read where a cast
     /// begins, where a resolution casts, and when a departure rechecks a
     /// proposal (CR 800.4a); never after payment (CR 601.2e).
@@ -798,6 +798,9 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     fn level_matches(&self, cmp: Cmp, level: u8) -> crate::query::Tri {
         self.target.designations.level_matches(cmp, level).into()
     }
+    fn face_down(&self) -> crate::query::Tri {
+        self.target.face_down.is_some().into()
+    }
     fn tapped(&self) -> crate::query::Tri {
         self.target.tapped.into()
     }
@@ -919,14 +922,18 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
         self.txn.is_equipped(self.target).map(Into::into)
     }
     fn try_stat_bound(&self, value: &Amount) -> Result<Option<Quantity>, String> {
-        // CR 509.1b: a relative term reads the affected creature now.
+        // CR 509.1b: a relative term reads the affected creature, or the
+        // source, now.
         Ok(match value {
             Amount::SignedStatOf {
-                object: Ref::Recipient,
+                object: object @ (Ref::Recipient | Ref::Source),
                 stat,
-            } => match self.holder.recipient {
-                Some(recipient) if self.txn.current(recipient).is_ok() => {
-                    let values = self.txn.characteristics(recipient)?;
+            } => match match object {
+                Ref::Source => self.holder.source,
+                _ => self.holder.recipient,
+            } {
+                Some(object) if self.txn.current(object).is_ok() => {
+                    let values = self.txn.characteristics(object)?;
                     match stat {
                         mtg_contracts::kir::Stat::Power => values.power,
                         mtg_contracts::kir::Stat::Toughness => values.toughness,
@@ -2158,12 +2165,33 @@ fn cast_prohibited(
     player: PlayerId,
     spell: &Characteristics,
 ) -> Result<bool, String> {
+    if spell.legendary
+        && (spell.has_type(CardKind::Instant) || spell.has_type(CardKind::Sorcery))
+        && !controls_legend_to_cast(txn, player)?
+    {
+        return Ok(true);
+    }
     for action in player_restrictions(txn, player, None)? {
         if let PlayerAction::Cast { spells } = action
             && spells
                 .matches_characteristics(spell)
                 .ok_or("unread cast prohibition filter")?
         {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// CR 205.4e: a legendary instant or sorcery needs a legendary creature or
+/// planeswalker under the caster's control, read after layer 4.
+fn controls_legend_to_cast(txn: &RulesTxn, player: PlayerId) -> Result<bool, String> {
+    for o in txn.state.rules.objects.values() {
+        if !o.present_on_battlefield() || o.controller != player {
+            continue;
+        }
+        let c = txn.structural_characteristics(o.id)?;
+        if c.legendary && (c.has_type(CardKind::Creature) || c.has_type(CardKind::Planeswalker)) {
             return Ok(true);
         }
     }
@@ -2350,7 +2378,7 @@ fn static_cost_changes(
     let object = Object {
         id: proposed,
         controller: caster,
-        face_down: face_down.then_some(FaceDown::Cast),
+        face_down: FaceDown::cast(txn, object.id.card, face_down)?,
         ..object.clone()
     };
     let definition = txn.proposal_definition(proposed, face_down)?;
@@ -2505,7 +2533,7 @@ fn has_flash_permission(
     let object = Object {
         id: ObjectId { face, ..object.id },
         controller: caster,
-        face_down: face_down.then_some(FaceDown::Cast),
+        face_down: FaceDown::cast(txn, object.id.card, face_down)?,
         ..object.clone()
     };
     // CR 708.4: a face-down cast reads the face-down spell's values, its

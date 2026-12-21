@@ -653,8 +653,8 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             },
         ) if players.first() == Some(player) && i == index && *index > 0 => {
             let sizes = txn.opening_library_sizes;
-            let rules = txn.rules_mut();
-            let library = rules
+            let cold = &mut *txn.rules_mut().cold;
+            let library = cold
                 .libraries
                 .get_mut(player)
                 .ok_or("missing shuffle library")?;
@@ -663,7 +663,7 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             {
                 return Err("invalid shuffle range".into());
             }
-            let state = rules.match_state.as_mut().ok_or("missing match random")?;
+            let state = cold.match_state.as_mut().ok_or("missing match random")?;
             let ordinal = &mut state.library_shuffles[player.0 as usize];
             let stream = stream_id(LIBRARY_SHUFFLE, *player, *ordinal)?;
             let word = state.random.word(stream)?;
@@ -908,7 +908,7 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             txn.stamp_opening_hand_turn_owner(player);
             txn.rules_mut().priority = player;
             let number = txn.state.rules.turn.number;
-            txn.rules_mut().turn = TurnState::new(number, TurnStep::Untap);
+            txn.rules_mut().turn = Shared::new(TurnState::new(number, TurnStep::Untap));
             txn.rules_mut().frame = Frame::EnterStep;
             txn.rules_mut()
                 .match_state

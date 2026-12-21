@@ -18,8 +18,22 @@ enum QuantityRepr {
 }
 
 impl Quantity {
+    #[inline]
     pub fn zero() -> Self {
         Self(Small(0))
+    }
+
+    #[inline]
+    pub fn is_zero(&self) -> bool {
+        matches!(self.0, Small(0))
+    }
+
+    #[inline]
+    pub fn is_positive(&self) -> bool {
+        match &self.0 {
+            Small(value) => *value > 0,
+            Big(value) => value.sign() == Sign::Plus,
+        }
     }
 
     pub fn from_u64(value: u64) -> Self {
@@ -42,6 +56,7 @@ impl Quantity {
         }
     }
 
+    #[inline]
     pub fn is_negative(&self) -> bool {
         match &self.0 {
             Small(value) => *value < 0,
@@ -149,6 +164,7 @@ impl Default for Quantity {
 }
 
 impl Ord for Quantity {
+    #[inline]
     fn cmp(&self, other: &Self) -> Ordering {
         match (&self.0, &other.0) {
             (Small(left), Small(right)) => left.cmp(right),
@@ -161,6 +177,7 @@ impl Ord for Quantity {
 }
 
 impl PartialOrd for Quantity {
+    #[inline]
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
@@ -212,8 +229,30 @@ impl fmt::Debug for QuantityRepr {
 }
 
 impl Serialize for Quantity {
+    #[inline]
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&self.to_string())
+        match &self.0 {
+            Small(value) => {
+                let mut buf = [0u8; 24];
+                let mut n = value.unsigned_abs();
+                let mut i = buf.len();
+                loop {
+                    i -= 1;
+                    buf[i] = b'0' + (n % 10) as u8;
+                    n /= 10;
+                    if n == 0 {
+                        break;
+                    }
+                }
+                if *value < 0 {
+                    i -= 1;
+                    buf[i] = b'-';
+                }
+                let text = std::str::from_utf8(&buf[i..]).expect("ascii quantity");
+                s.serialize_str(text)
+            }
+            Big(value) => s.serialize_str(&value.to_string()),
+        }
     }
 }
 

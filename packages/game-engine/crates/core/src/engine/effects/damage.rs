@@ -912,7 +912,7 @@ fn apply_effect_event(
         }
         ProposedEvent::CleanupEffects => {
             let (owner, turn) = (txn.state.rules.turn_owner, txn.state.rules.turn.number);
-            let expired = txn
+            let expired: Vec<_> = txn
                 .state
                 .rules
                 .effects
@@ -920,22 +920,47 @@ fn apply_effect_event(
                 .filter(|e| !e.survives_cleanup(owner, turn))
                 .map(|e| e.id)
                 .collect();
-            txn.rules_mut()
-                .effects
-                .retain(|e| e.survives_cleanup(owner, turn));
+            if !expired.is_empty() {
+                txn.rules_mut()
+                    .effects
+                    .retain(|e| e.survives_cleanup(owner, turn));
+            }
             // CR 514.2, 611.2a, 613.7: an entry copy made "until end of
             // turn" ends; the copy it covered is in effect again.
-            for object in txn.rules_mut().objects.values_mut() {
-                if let Some(CopyEnd { then }) = object.copy_ends.take() {
-                    object.copy = then;
-                }
-            }
-            let previous = txn
-                .rules_mut()
+            if txn
+                .state
+                .rules
                 .objects
-                .values_mut()
-                .filter_map(|o| o.clear_damage(true).map(|amount| (o.id, amount)))
-                .collect();
+                .values()
+                .any(|o| o.copy_ends.is_some())
+            {
+                txn.rules_mut().objects.mutate_where(
+                    |o| o.copy_ends.is_some(),
+                    |object| {
+                        if let Some(CopyEnd { then }) = object.copy_ends.take() {
+                            let merges = object.merged.len().saturating_sub(1);
+                            object.copy = CopiedValues::rebased(object.copy.take(), merges, then);
+                        }
+                    },
+                );
+            }
+            let mut previous = Vec::new();
+            if txn
+                .state
+                .rules
+                .objects
+                .values()
+                .any(|o| o.marked_damage.is_positive() || o.deathtouch_damage)
+            {
+                txn.rules_mut().objects.mutate_where(
+                    |o| o.marked_damage.is_positive() || o.deathtouch_damage,
+                    |o| {
+                        if let Some(amount) = o.clear_damage(true) {
+                            previous.push((o.id, amount));
+                        }
+                    },
+                );
+            }
             Ok(EventFacts {
                 expired_effects: expired,
                 cleared_damage: previous,
@@ -1037,18 +1062,10 @@ fn write_damage(
         // Loyalty, lifelink, deathtouch and commander damage read the full hit.
         let places_counters = match d.recipient {
             DamageRecipient::Player { player } => {
-                if tx.kind == DamageKind::Combat
-                    && txn
-                        .state
-                        .rules
-                        .commanders
-                        .history(d.source.object.card)
-                        .is_some()
-                {
-                    commanders
-                        .entry((d.source.object.card, player))
-                        .or_default()
-                        .add(&d.amount);
+                if tx.kind == DamageKind::Combat {
+                    for card in txn.commander_cards(d.source.components()) {
+                        commanders.entry((card, player)).or_default().add(&d.amount);
+                    }
                 }
                 infect
             }

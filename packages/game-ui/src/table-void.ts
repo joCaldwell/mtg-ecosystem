@@ -302,7 +302,8 @@ export class TableVoidEngine {
     if (this.open && !this.motion) target.dataset.voidShown = '';
     this.resize.observe(target);
     const host = this.root.offsetParent;
-    if (host) this.resize.observe(host);
+    // Its border box: a tray opening or closing changes only its padding.
+    if (host) this.resize.observe(host, { box: 'border-box' });
     this.measure();
     if (!this.open) this.show(true);
     return () => {

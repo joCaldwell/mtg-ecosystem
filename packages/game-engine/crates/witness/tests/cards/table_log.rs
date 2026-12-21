@@ -140,3 +140,20 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         assert_eq!(seats.map(told), [(); 4].map(|()| want.clone()), "{board}");
     }
 }
+
+/// CR 731.3a: only its owner knows the order a merged permanent's cards take
+/// in the library.
+#[test]
+fn no_opponent_is_told_a_merged_permanents_library_order() {
+    const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+    const TIME_EBB: &str = record!("30cc8f7b-3c28-40f5-8f8f-157e8212280b");
+    let told = ["0,1", "1,0"].map(|order| {
+        let mut g = setup(
+            &[HERON, TIME_EBB],
+            "any; 0H Dreamtail Heron; 0H Time Ebb; 0B Grizzly Bears; 0B Island*7; libs Forest*3",
+        );
+        exec(&mut g, "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1; t 2; pay 7..=9; choice");
+        g.capture_table_events(|g| exec(g, &format!("order {order}; settle")))
+    });
+    assert_eq!(told[0][1..], told[1][1..]);
+}

@@ -1,7 +1,7 @@
 //! Read-only payment advice preview: plan execution and ability/resolution payments.
 //! CR 601.2g-h, 602.2b, 605.3, 608.2d.
 use PayAnswer::{Finish, Spend};
-use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
+use mtg_core::mana_advice::{ActivationAdvice, PaymentAdvice, payment_advice};
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
 
@@ -56,6 +56,33 @@ fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
     sources.iter().any(|s| s.candidate == i).then_some(i)
 }
 
+/// CR 605.3a: activates one planned source, then pays its own mana cost as
+/// automatic payments do: by the fixed rule, from all the mana floating.
+fn activate(g: &mut Game, view: &Observation, step: &ActivationAdvice) -> Observation {
+    let d = view.decision.as_ref().unwrap();
+    let mut pay = PayAnswer::Activate {
+        source: source_index(d, &step.source).unwrap(),
+        option: Some(step.option),
+        output: step.output,
+    };
+    let mut view = view.clone();
+    loop {
+        answer(g, &view, Answer::Pay { pay });
+        view = read(g, 0);
+        let Some(d) = &view.decision else { return view };
+        let Shape::Pay { cost, pool, .. } = &d.shape else {
+            return view;
+        };
+        pay = match &d.reason {
+            Reason::Mana { source: Some(_) } => Finish {
+                undo_on_failure: true,
+            },
+            Reason::SpendMana { source: Some(_) } => pool.spend(cost).expect("source paid"),
+            _ => return view,
+        };
+    }
+}
+
 /// CR 601.2g-h, 602.2b, 605.3, 608.2d: payment advice plans and executes spell, ability, and unless-pays costs.
 #[test]
 fn payment_advice_plans_spells_abilities_and_resolution_payments() {
@@ -77,14 +104,7 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
     };
     assert!(taps.is_empty() && activations.len() == 4);
     for step in &activations {
-        let d = view.decision.as_ref().unwrap();
-        let pay = PayAnswer::Activate {
-            source: source_index(d, &step.source).unwrap(),
-            option: Some(step.option),
-            output: step.output,
-        };
-        answer(&mut g, &view, Answer::Pay { pay });
-        view = read(&mut g, 0);
+        view = activate(&mut g, &view, step);
     }
     for expect_finish in [true, false] {
         let Some(PaymentAdvice::Answer {
@@ -164,9 +184,16 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
 /// CR 701.36a, 707.2, 709.5: a populated Soldier or a Room with one
 /// unlocked door leaves the next spell's mana plan available. CR 116.2b,
 /// 709.5e: a payable unlock, a special action, gets its own plan.
+/// CR 302.6: a haste grant changes no land. CR 605.3a: a Signet is paid with
+/// mana the cost's coloured symbols don't need, whichever colour the fixed
+/// rule spends first. CR 601.2h: a plan leaves the other costs payable and
+/// the seat's to choose, and delve, which changes the mana due, gets none.
+/// CR 118.3, 122.1: a land's counter is spent only when nothing else pays.
 #[test]
-fn payment_advice_after_populate_or_unlock() {
-    for (cards, board, steps) in [
+fn payment_advice_pays_what_it_names() {
+    let signet = record!("2fda4fe7-8b0c-489c-a000-6d358e614e34");
+    let vivid = &[record!("20b32052-f66f-4eb8-b56e-00d531907f19")][..];
+    for (cards, board, steps, after) in [
         (
             &[
                 record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
@@ -174,21 +201,79 @@ fn payment_advice_after_populate_or_unlock() {
             ][..],
             "any; 0H Raise the Alarm; 0H Rootborn Defenses; 0H Grizzly Bears; 0B Plains*5; 0B Forest*2",
             "play 0 pay=3,4; cast 1; pay 5,6,7; choice; pickc T0; settle_stack; chk tok 0=3; recover; cast 2",
+            "",
         ),
         (
             &[record!(witness_only "b9ac4856-5cdb-479f-b0f5-7fa0b232a5ff")][..],
             "any; 0H Bottomless Pool; 0H Grizzly Bears; 0B Island*5; 0B Forest*2",
             "cast_back 0; pay 2..=6; settle_stack; chk zone 0=B; cast 1",
+            "",
         ),
         (
             &[record!(witness_only "b9ac4856-5cdb-479f-b0f5-7fa0b232a5ff")][..],
             "any; 0B Bottomless Pool; 0B Island*5",
             "unlock_right 0",
+            "",
         ),
         (
             &[record!("e49b902f-a556-4dab-8928-93caf0a3f609")][..],
             "any; 0H Spiked Corridor; 0H Grizzly Bears; 0B Mountain*4; 0B Forest*2",
             "cast 0; pay 2..=5; settle_stack; chk tok 0=3; cast 1",
+            "",
+        ),
+        (
+            &[record!("a972630e-651e-439d-9412-5be50da9b934")][..],
+            "any; 0H Grizzly Bears; 0B Invigorating Hot Spring; 0B Forest*2",
+            "cast 0",
+            "",
+        ),
+        (
+            &[signet, record!("ab9f03b4-eb67-4709-904d-abf4d491f0ee")][..],
+            "any; 0H Ash Zealot; 0B Mountain; 0B Island*2; 0B Izzet Signet",
+            "cast 0",
+            "",
+        ),
+        (
+            &[signet, record!("cc7f290f-ca00-4285-9bdb-4b4402444f30")][..],
+            "any; 0H Lord of Atlantis; 0B Island; 0B Mountain; 0B Izzet Signet",
+            "cast 0",
+            "",
+        ),
+        (
+            &[signet, record!("d04356f1-0e1a-4689-8e54-f88c4c6dd936")][..],
+            "any; 0H Nivix Guildmage; 0B Mountain; 0B Izzet Signet",
+            "cast 0",
+            "",
+        ),
+        (
+            &[record!("3adbd963-e85d-4569-963a-4472594f06f9")][..],
+            "any; 0H Woe Strider; 0B Swamp*3",
+            "cast 0",
+            "",
+        ),
+        (
+            &[record!("24227761-b50e-4b9e-93a2-e82d053b3e3d")][..],
+            "any; 0H Fling; 0B Grizzly Bears; 0B Mountain*2",
+            "cast 0; t p1",
+            "chk reason=0:SacrificeCost; pickc 1",
+        ),
+        (
+            &[record!("2549bc57-9ffb-4053-9f10-f2a5f792b845")][..],
+            "any; 0B Myriad Landscape; 0B Plains*2",
+            "act 0",
+            "",
+        ),
+        (
+            vivid,
+            "any; 0H Vivid Marsh; 0H Grizzly Bears; 0B Swamp",
+            "land 0; to_main 1; to_main 0; chk ctr 0:charge=2; cast 1",
+            "chk ctr 0:charge=1",
+        ),
+        (
+            vivid,
+            "any; 0H Vivid Marsh; 0H Grizzly Bears; 0B Forest",
+            "land 0; to_main 1; to_main 0; cast 1",
+            "chk tap 0=y; chk ctr 0:charge=2",
         ),
     ] {
         let mut g = setup(cards, board);
@@ -202,14 +287,7 @@ fn payment_advice_after_populate_or_unlock() {
             match next {
                 PaymentAdvice::Plan { activations, .. } => {
                     for step in activations {
-                        let d = view.decision.as_ref().unwrap();
-                        let pay = PayAnswer::Activate {
-                            source: source_index(d, &step.source).unwrap(),
-                            option: Some(step.option),
-                            output: step.output,
-                        };
-                        answer(&mut g, &view, Answer::Pay { pay });
-                        view = read(&mut g, 0);
+                        view = activate(&mut g, &view, &step);
                     }
                 }
                 PaymentAdvice::Answer { answer: next, .. } => {
@@ -218,6 +296,8 @@ fn payment_advice_after_populate_or_unlock() {
                 }
             }
         }
+        exec(&mut g, after);
+        view = read(&mut g, 0);
         let done = match anchor {
             PaymentAnchor::Stack { stack } => (view.view.stack.iter())
                 .any(|row| row.handle.as_ref() == Some(&stack) && row.cast_complete),
@@ -227,6 +307,12 @@ fn payment_advice_after_populate_or_unlock() {
         };
         assert!(done, "{board}");
     }
+    let mut g = setup(
+        &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836")],
+        "any; 0H Treasure Cruise; 0B Island*8; 0G Forest",
+    );
+    exec(&mut g, "cast 0; req");
+    assert_no_advice(&g, PlayerId(0));
 }
 
 /// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own payment.

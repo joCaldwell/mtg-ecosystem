@@ -367,6 +367,7 @@ fn new_zone_object(
         face_down,
         copy: None,
         copy_ends: None,
+        merged: Vec::new(),
         tapped: modifiers.tapped,
         attached_to: modifiers.attached_to,
         attachment_timestamp: timestamp.filter(|_| modifiers.attached_to.is_some()),
@@ -439,6 +440,9 @@ pub(super) fn entry_definition<'a>(
         } else if let Some(CopiedValues::Card { key, .. }) = entrant.copy {
             // CR 707.5: the values it enters as a copy of.
             txn.face_definition(key)?
+        } else if let Some(copy @ CopiedValues::Merged { .. }) = &entrant.copy {
+            txn.copied_definition(entrant.id, None, Some(copy))?
+                .current()?
         } else if let Some(token) = token {
             token.generated_definition()?
         } else {
@@ -455,6 +459,24 @@ pub(in crate::engine) fn own_entry_copy(own: &Definition) -> Option<(usize, &Sta
         .map(|ability| &ability.effect)
         .enumerate()
         .find(|(_, effect)| matches!(effect, StaticEffect::EnterAsCopy { .. }))
+}
+
+/// The values that printed the "enters as a copy" rule `index` of `entrant`,
+/// and its index there.
+fn entry_rule_key(
+    txn: &RulesTxn,
+    entrant: &Object,
+    index: usize,
+) -> Result<(copiable_identity::ValuesKey, u32), String> {
+    let index = u32::try_from(index).map_err(|_| "copy static index limit")?;
+    match &entrant.copy {
+        Some(CopiedValues::Card { key, .. }) => Ok((*key, index)),
+        Some(copy @ CopiedValues::Merged { .. }) => txn
+            .copied_definition(entrant.id, None, Some(copy))?
+            .origin(copiable_identity::AbilityList::Statics, index),
+        Some(CopiedValues::FaceDown { .. }) => Err("face-down copy rule".into()),
+        None => Ok((copiable_identity::ValuesKey::of_spell(entrant.id), index)),
+    }
 }
 
 fn enter_as_copy(
@@ -505,19 +527,11 @@ fn enter_as_copy(
             match exception {
                 CopyException::Ability { .. } => {
                     // CR 614.12: bind the static before replacing this iteration's face.
-                    let key = match &entrant.copy {
-                        Some(CopiedValues::Card { key, .. }) => *key,
-                        Some(CopiedValues::FaceDown { .. }) => {
-                            return Err("face-down copy rule".into());
-                        }
-                        None => copiable_identity::ValuesKey::of_spell(entrant.id),
-                    };
+                    let (key, static_index) = entry_rule_key(txn, entrant, static_index)?;
                     values.gain(AbilityKey {
                         key,
                         location: GainedAbilityLocation::Exception {
-                            static_index: static_index
-                                .try_into()
-                                .map_err(|_| "copy static index limit")?,
+                            static_index,
                             exception_index: index
                                 .try_into()
                                 .map_err(|_| "copy exception index limit")?,
@@ -530,10 +544,6 @@ fn enter_as_copy(
                 change => values.change(std::slice::from_ref(change)),
             }
         }
-        let key = match &values {
-            CopiedValues::Card { key, .. } => Some(*key),
-            CopiedValues::FaceDown { .. } => None,
-        };
         entrant.copy_ends = match duration {
             None => {
                 untimed = Some(values.clone());
@@ -549,10 +559,11 @@ fn enter_as_copy(
         // CR 707.9e: a later copy effect undoes an earlier one's
         // additional effects.
         last = Some((extra, *tapped));
-        rule = match key {
-            Some(key) if applied_keys.insert(key) => own_entry_copy(definition),
-            _ => None,
-        };
+        rule = own_entry_copy(definition);
+        if let Some((index, _)) = rule {
+            let (key, _) = entry_rule_key(txn, entrant, index)?;
+            rule = rule.filter(|_| applied_keys.insert(key));
+        }
     }
     let Some((extra, tapped)) = last else {
         return Ok(EntryCopy::Entered(None));
@@ -758,20 +769,14 @@ fn own_entry_statics(
     }
     // CR 614.12: the choice belongs to this incoming incarnation. Any
     // unanswered request suspends the entire entry transaction.
-    if let Some(choice) = definition.static_abilities.iter().find_map(|ability| {
-        if let StaticEffect::ChooseOnEntry { choice } = &ability.effect {
-            Some(choice.clone())
-        } else {
-            None
-        }
-    }) {
+    if let Some(choice) = definition.entry_choice() {
         let shown = txn.current(previous).ok().filter(|object| {
                 object.face_down.is_none()
                     && (!matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
                         || matches!(object.zone, Zone::Hand { owner } if owner == entrant.controller))
             }).map(|object| object.id);
         entrant.entry_selection =
-            Some(txn.entry_value(previous, entrant.controller, shown, choice)?);
+            Some(txn.entry_value(previous, entrant.controller, shown, choice.clone())?);
     }
     // CR 122.6, 614.1c, 715.3a: these counters are part of the entry,
     // one contained placement per kind.
@@ -904,8 +909,8 @@ fn entry_choice(txn: &RulesTxn, object: ObjectId) -> Result<Option<EntryChoice>,
         .filter(|current| current.id.incarnation == object.incarnation)
         .ok_or("missing prospective entry object")?;
     let face_down = current.face_down.filter(|_| current.zone == Zone::Stack);
-    let definition = if face_down.is_some() {
-        face_down::face_down_definition()
+    let definition = if let Some(origin) = face_down {
+        origin.definition(txn)?
     } else {
         txn.proposal_definition(object, false)?
     };

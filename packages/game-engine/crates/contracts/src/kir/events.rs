@@ -142,6 +142,8 @@ pub enum ObjectStatus {
     Designated(ObjectDesignation),
     /// CR 717.2a: the source became this level.
     ClassLevel(u8),
+    /// CR 702.140d: a mutating creature spell merged with the source.
+    Mutated,
 }
 
 /// One event an ordinary triggered ability triggers on (CR 603.2).
@@ -1315,6 +1317,7 @@ fn event_players(player: &PlayerExpr) -> bool {
 /// identity with the source or its host.
 fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
     let ok = match atom {
+        Atom::FaceUp | Atom::FaceDown => reads.permanent,
         Atom::ClassLevel { .. } => false,
         Atom::Type { .. }
         | Atom::NotType { .. }
@@ -1408,6 +1411,7 @@ fn type_comparison_set(set: &SetExpr) -> bool {
 /// What an event's object predicate may read beyond its own facts.
 #[derive(Clone, Copy, Default)]
 struct ObjectReads {
+    permanent: bool,
     /// CR 903.3: the commander designation of the physical permanent.
     commander: bool,
     /// CR 607.2d: the source's linked creature-type choice.
@@ -1918,6 +1922,16 @@ fn check_event_branches(
             object,
             attachment,
             ObjectReads {
+                permanent: matches!(
+                    pattern,
+                    EventPattern::Enters { .. }
+                        | EventPattern::Dies { .. }
+                        | EventPattern::LeavesBattlefield { .. }
+                        | EventPattern::Sacrifices { .. }
+                        | EventPattern::BecomesTapped { .. }
+                        | EventPattern::Attacks { .. }
+                        | EventPattern::Blocks { .. }
+                ),
                 commander,
                 linked_type,
                 graveyard_owner: matches!(

@@ -1,6 +1,6 @@
 import { playerAttachments, type PlayEffect } from './play-effect-model.ts';
 import type { PlayAmount, PlayBadge, PlayCard, PlayFace, PlayTableModel } from './play-model.ts';
-export { attachedKind, attackedShort } from './play-model.ts';
+export { attachedKind, attackedShort, commanderShort } from './play-model.ts';
 
 /** Badges and faces both tables build the same way; each host supplies its
  * own numbers and names. */
@@ -46,6 +46,18 @@ export const RING_BEARER: PlayBadge = { key: 'ring-bearer', short: 'Ring', label
 /** CR 723.3a: a permanent with the prepared designation. */
 export const PREPARED: PlayBadge = { key: 'prepared', short: 'Prepared', label: 'Prepared' };
 
+/** CR 701.37b: a permanent that became monstrous, also named in its facts. */
+export const MONSTROUS: PlayBadge = { key: 'monstrous', short: 'Monstrous', label: 'Monstrous' };
+
+/** The players who goaded a permanent (CR 701.15), by name; its label is its fact too. */
+export function goadedBadge(names: readonly string[]): PlayBadge {
+  return { key: 'goaded', short: 'Goaded', label: `Goaded by ${names.join(', ')}` };
+}
+
+/** What both logs say as a permanent is goaded (before its name) or becomes
+ * monstrous (after it). */
+export const DESIGNATED = { goaded: 'Goaded', monstrous: ' became monstrous' } as const;
+
 /** CR 717.2b: a Class above level 1 (level 1 is what the card prints). */
 export function classLevelMark(level: number): PlayBadge {
   return { key: 'class-level', short: `Level ${level}`, label: `Level ${level}` };
@@ -59,6 +71,11 @@ export function temptationsBadge(value: PlayAmount, adjustable = false): PlayBad
 /** CR 702.131c. A public designation shared by live and manual seats. */
 export function citysBlessingBadge(active: boolean) {
   return { key: 'citys_blessing', short: "City's blessing", label: "The city's blessing", icon: 'citys_blessing' as const, active };
+}
+
+/** CR 708.2: public abilities in the supplied values, including on face-up copies. */
+export function faceDownAbilityMarks(lines: readonly string[] = []): PlayBadge[] {
+  return lines.map((label, index) => ({ key: `face-down-ability-${index}`, short: label, label }));
 }
 
 /** Current abilities on a player, with no counter total or stepper. */
@@ -83,6 +100,19 @@ export function printedStats(face: { readonly power?: string | null; readonly to
 export function facePair(faces: readonly PlayFace[], shown: number): Pick<PlayCard, 'face' | 'otherFace'> {
   const face = faces[shown] ?? faces[0]!;
   return { face, otherFace: faces.length > 1 ? faces[shown === 0 ? 1 : 0] ?? null : null };
+}
+
+/** A fused split spell is both its halves (CR 702.102b): both names, each
+ * half's own lines, then the lines they share (the Fuse reminder) once, and
+ * both printed costs side by side (CR 709.4b), never summed. */
+export function fusedHalves(halves: readonly Pick<PlayFace, 'name' | 'manaCost' | 'text'>[]): { name: string; manaCost: string | null; text: string } {
+  const rows = halves.map((half) => (half.text ?? '').split('\n').filter(Boolean));
+  const shared = rows[0]!.filter((line) => rows.every((row) => row.includes(line)));
+  return {
+    name: halves.map((half) => half.name).join(' // '),
+    manaCost: halves.flatMap((half) => half.manaCost ? [half.manaCost] : []).join(' // ') || null,
+    text: [...rows.flatMap((row) => row.filter((line) => !shared.includes(line))), ...shared].join('\n'),
+  };
 }
 
 /** What every player sees of a card in exile face down: a card back with no

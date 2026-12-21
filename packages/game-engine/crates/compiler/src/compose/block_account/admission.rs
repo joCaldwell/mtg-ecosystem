@@ -170,8 +170,8 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         ),
         E::Variant32(e) => e.effect == ast::EffectVariant32Effect::Prepare,
         E::Variant37(phase) => phase.effect == ast::EffectVariant37Effect::PhaseOut,
-        // CR 701.40a: manifest, never cloak.
-        E::Variant27(manifest) => manifest.effect == ast::EffectVariant27Effect::Manifest,
+        // CR 701.40a, 701.58a: manifest and cloak.
+        E::Variant27(_) => true,
         // CR 701.62a.
         E::ManifestDread(_) => true,
         // CR 601.2d, 608.2d: a count distributed among targets or chosen permanents; "you may" peels.
@@ -479,9 +479,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
         // CR 603.8: a state trigger reads only its condition.
         T::State(_) => trigger.first_unread_field(&["condition"]).is_none(),
         T::PutIntoZone(put) => super::super::events::leave_destination(put).is_some(),
-        T::Variant33(change) => {
-            matches!(change.trigger, ast::TriggerVariant33Trigger::TurnedFaceUp)
-        }
+        T::Variant33(_) => true,
         _ => matches!(
             trigger,
             T::AnyOf(_)
@@ -547,6 +545,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::DamageHistory(_)
             | C::RingTempted(_)
             | C::RingBearerChoice(_)
+            | C::StrictAttributeExtremum(_)
             | C::Designation(_)
             | C::IsFilter(_)
             | C::Kicked(_)
@@ -616,6 +615,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::ManaSpent(_)
             | A::ManaSymbols(_)
             | A::Minus(_)
+            | A::MutationCount(_)
             | A::OpponentCount(_)
             | A::PerPlayerExtremum(_)
             | A::PlayerActionCount(_)

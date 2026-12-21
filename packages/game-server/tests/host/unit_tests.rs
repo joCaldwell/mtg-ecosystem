@@ -13,6 +13,25 @@ fn fixture_catalog() -> mtg_contracts::Catalog {
         .clone()
 }
 
+/// Seat 0's opening observation in the shared client fixture.
+fn opening_observation() -> mtg_core::Observation {
+    let opening = include_str!("../../../game/fixtures/foundations-opening/opening-seat0.json");
+    let mut opening: serde_json::Value = serde_json::from_str(opening).unwrap();
+    serde_json::from_value(opening["resume"]["state"]["observation"].take()).unwrap()
+}
+
+/// The standard four-deck match, seat 0 first.
+fn pod_config() -> mtg_core::MatchConfig {
+    let first = mtg_core::PlayerId(0);
+    mtg_core::MatchConfig::for_profile("commander-foundations-v1", [3; 32], first).unwrap()
+}
+
+/// Seats played by `modes`, unpaced.
+fn seats(modes: &str) -> mtg_server::policy::Seats {
+    let automation = mtg_server::policy::Automation::parse(&format!("{modes}@0"));
+    mtg_server::policy::Seats::scripted(automation.unwrap())
+}
+
 struct TempDir(std::path::PathBuf);
 impl TempDir {
     fn new(prefix: &str) -> Self {
@@ -135,8 +154,8 @@ mod autopilot {
     use mtg_contracts::Color;
 
     use mtg_core::{
-        Action, ActivatedAbilityIdentity, Answer, Candidate, ManaHint, ObjectHandle, Observation,
-        PlayerId, Reason, TurnStep,
+        Action, ActivatedAbilityIdentity, Answer, Candidate, ManaHint, ObjectHandle, PlayerId,
+        Reason, TurnStep,
     };
     use mtg_server::autopilot::*;
     use mtg_server::protocol::{PassStops, PilotWhy, Verdict};
@@ -148,13 +167,8 @@ mod autopilot {
     /// holds a pass back until the seat asks, and logs what it answered.
     #[test]
     fn host_verdicts_on_the_pass_moments() {
-        let opening: Value = serde_json::from_str(include_str!(
-            "../../../game/fixtures/foundations-opening/opening-seat0.json"
-        ))
-        .unwrap();
         let moments: Value = serde_json::from_str(include_str!("../pass-moments.json")).unwrap();
-        let mut observation: Observation =
-            serde_json::from_value(opening["resume"]["state"]["observation"].clone()).unwrap();
+        let mut observation = super::opening_observation();
         observation.view.turn_owner = PlayerId(1);
         let opened = observation.decision.as_mut().unwrap();
         opened.reason = Reason::Priority;
@@ -262,13 +276,8 @@ mod autopilot {
     /// The host announces the one payable cost outcome outside Full control.
     #[test]
     fn host_announces_the_only_cost_outcome() {
-        let opening: Value = serde_json::from_str(include_str!(
-            "../../../game/fixtures/foundations-opening/opening-seat0.json"
-        ))
-        .unwrap();
         let moments: Value = serde_json::from_str(include_str!("../pass-moments.json")).unwrap();
-        let mut observation: Observation =
-            serde_json::from_value(opening["resume"]["state"]["observation"].clone()).unwrap();
+        let mut observation = super::opening_observation();
         let decision = observation.decision.as_mut().unwrap();
         decision.reason = Reason::ManaCostChoices;
         decision.mana_hint = Some(ManaHint::CostOutcomes {
@@ -502,12 +511,7 @@ mod broker {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let catalog = super::fixture_catalog();
-        let config = mtg_core::MatchConfig::for_profile(
-            "commander-foundations-v1",
-            [3; 32],
-            mtg_core::PlayerId(0),
-        )
-        .unwrap();
+        let config = super::pod_config();
         let mut fixture = super::resume_reader::Fixture::new();
         fixture.settle();
         let request_at = |resume: SeatResume| {
@@ -1149,19 +1153,17 @@ mod network {
 
 mod policy {
 
-    use mtg_core::{Answer, JointRule, Shape, Slot};
+    use mtg_core::{Answer, Candidate, Flag, JointRule, Shape, Slot};
     use mtg_server::policy::*;
 
     #[test]
     fn scripted_cancels_a_payment_that_keeps_rewinding() {
         use serde_json::json;
-        let opening = include_str!("../../../game/fixtures/foundations-opening/opening-seat0.json");
-        let mut fixture: serde_json::Value = serde_json::from_str(opening).unwrap();
-        let o = &mut fixture["resume"]["state"]["observation"];
+        let o = &mut serde_json::to_value(super::opening_observation()).unwrap();
         o["decision"]["reason"] = json!({"reason": "mana"});
         o["decision"]["cancel"] = true.into();
         o["decision"]["candidates"] = json!([{"candidate": "action", "action": {"action": "activate_mana", "object": "prism"}}]);
-        let mut seats = Seats::scripted(Automation::parse("0@0").unwrap());
+        let mut seats = super::seats("bot,person,person,person");
         let mut answer = |sources: serde_json::Value| {
             o["decision"]["shape"] = json!({"shape": "pay", "cost": {"generic": "0", "colored": ["U"]}, "pool": {"unrestricted": {}},
                 "step": {"step": "produce", "sources": sources, "tap_payers": [], "tapped": [], "equivalent": false}});
@@ -1201,10 +1203,7 @@ mod policy {
             }
         );
 
-        let opening = include_str!("../../../game/fixtures/foundations-opening/opening-seat0.json");
-        let fixture: serde_json::Value = serde_json::from_str(opening).unwrap();
-        let mut obs: mtg_core::Observation =
-            serde_json::from_value(fixture["resume"]["state"]["observation"].clone()).unwrap();
+        let mut obs = super::opening_observation();
         let d = obs.decision.as_mut().unwrap();
         d.reason = mtg_core::Reason::ChosenObjectCost {
             action: mtg_core::CostChoiceAction::Tap,
@@ -1225,13 +1224,22 @@ mod policy {
                 min: 7.into(),
             }],
         };
-        let mut seats = Seats::scripted(Automation::parse("0@0").unwrap());
-        assert_eq!(
-            seats.decide(0, &obs, 0).unwrap(),
-            Answer::Pick {
-                picks: vec![vec![1, 2, 3]]
-            }
-        );
+        let mut seats = super::seats("bot,person,person,person");
+        let picks = vec![vec![1, 2, 3]];
+        assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
+
+        // A passive seat attacks if it must (CR 508.1d) and declines every "you may".
+        let d = obs.decision.as_mut().unwrap();
+        d.reason = mtg_core::Reason::Attackers;
+        let (slots, rules) = (vec![slot], vec![]);
+        d.shape = Shape::Pick { slots, rules };
+        let mut seats = super::seats("passive,bot,bot,bot");
+        let picks = vec![vec![0]];
+        assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
+        let offer = [Flag::Accept, Flag::Decline].map(|flag| Candidate::Flag { flag });
+        obs.decision.as_mut().unwrap().candidates = offer.into();
+        let picks = vec![vec![1]];
+        assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
     }
 }
 
@@ -1453,17 +1461,11 @@ mod recovery_hashes {
         thread::{self},
     };
 
-    use mtg_core::{MatchConfig, PlayerId, Prepared};
+    use mtg_core::Prepared;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn game() -> Game {
-        Game::new(
-            Prepared::admit_pod(
-                super::fixture_catalog(),
-                MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(0)).unwrap(),
-            )
-            .unwrap(),
-        )
+        Game::new(Prepared::admit_pod(super::fixture_catalog(), super::pod_config()).unwrap())
     }
     fn job(game: &Game, sequence: u64) -> AfterHashJob {
         AfterHashJob {
@@ -1600,12 +1602,7 @@ mod resume_reader {
             let worker = Worker::create(
                 &directory,
                 catalog(),
-                mtg_core::MatchConfig::for_profile(
-                    "commander-foundations-v1",
-                    [3; 32],
-                    mtg_core::PlayerId(0),
-                )
-                .unwrap(),
+                super::pod_config(),
                 "a1",
                 std::time::Instant::now(),
             )
@@ -2025,7 +2022,7 @@ mod views {
 
 mod worker {
     use mtg_contracts::{Catalog, canonical, digest};
-    use mtg_core::{Answer, Budget, CoreInputIdentity, Game, MatchConfig, PlayerId};
+    use mtg_core::{Answer, Budget, CoreInputIdentity, Game, PlayerId};
     use mtg_server::codec::exact as strict_read;
     use mtg_server::protocol::{
         CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, ExecutionStatus,
@@ -2077,7 +2074,7 @@ mod worker {
         let worker = Worker::create(
             &temp.pod(),
             catalog(),
-            MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(0)).unwrap(),
+            super::pod_config(),
             "a1",
             Instant::now(),
         )
@@ -2166,7 +2163,7 @@ mod worker {
     }
     #[test]
     fn automated_seats_answer_through_the_command_path_and_fall_back_to_scripted() {
-        use mtg_server::policy::{Automation, PolicyInput, Scripted, SeatPolicy, Seats, Threaded};
+        use mtg_server::policy::{PolicyInput, Scripted, SeatPolicy, Threaded};
         struct Slow(Scripted);
         impl SeatPolicy for Slow {
             fn decide(&mut self, input: &PolicyInput<'_>) -> Result<Answer, String> {
@@ -2181,12 +2178,8 @@ mod worker {
             }
         }
         let (temp, mut worker) = create();
-        let automation = Automation {
-            seats: [false, true, true, true],
-            pace: Duration::ZERO,
-        };
         worker.set_automation(
-            Seats::scripted(automation)
+            super::seats("person,bot,bot,bot")
                 .with_policy(
                     1,
                     Box::new(Threaded::spawn(Slow(Scripted::default()))),
@@ -2276,8 +2269,7 @@ mod worker {
         // A crash inside a step drops the whole step: recovery is back at
         // the previous step's digested head.
         let mut worker = recovered;
-        let all = Automation::parse("0123@0").unwrap();
-        worker.set_automation(Seats::scripted(all));
+        worker.set_automation(super::seats("bot,bot,bot,bot"));
         worker.store.begin_batch().unwrap();
         worker.automate().unwrap();
         assert!(worker.head.sequence > head.sequence + 1);
@@ -2286,17 +2278,15 @@ mod worker {
         assert_eq!(worker.head, head);
         // A seat answering past the streak limit in one step pauses the match.
         worker.streak_limit = 1;
-        worker.set_automation(Seats::scripted(all));
+        worker.set_automation(super::seats("bot,bot,bot,bot"));
         while worker.step(Instant::now(), Worker::advance).unwrap() == ExecutionStatus::Running {}
         let stalled = PauseReason::AutomationFailed;
         assert_eq!(worker.host.phase, WorkerPhase::Paused { reason: stalled });
     }
     #[test]
     fn hosted_dynamic_profile_plays_its_deck_projection_and_recovers() {
-        use mtg_server::policy::{Automation, Seats};
         let temp = Temp::new();
-        let mut config =
-            MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(0)).unwrap();
+        let mut config = super::pod_config();
         config.profile = mtg_core::HOSTED_DYNAMIC_PROFILE.into();
         // The match catalog is exactly the decks' cards.
         let mut projection = catalog();
@@ -2315,10 +2305,7 @@ mod worker {
             Instant::now(),
         )
         .unwrap();
-        worker.set_automation(Seats::scripted(Automation {
-            seats: [true; 4],
-            pace: Duration::ZERO,
-        }));
+        worker.set_automation(super::seats("bot,passive,bot,bot"));
         let turn = |worker: &Worker| observe(&worker.game, 0).map_or(0, |o| o.view.turn.number);
         for _ in 0..10_000 {
             if turn(&worker) > 4 {
@@ -2327,6 +2314,12 @@ mod worker {
             worker.step(Instant::now(), Worker::advance).unwrap();
         }
         assert!(turn(&worker) > 4);
+        // CR 514.1: the passive seat played none of its eight cards.
+        let view = observe(&worker.game, 1).unwrap().view;
+        let owner = PlayerId(1);
+        let grave = |o: &&mtg_core::VisibleObject| o.zone == mtg_core::Zone::Graveyard { owner };
+        let discarded = view.objects.iter().filter(grave).count();
+        assert_eq!((view.players[1].hand_count, discarded), (7, 1));
         let head = worker.head.clone();
         drop(worker);
         let recovered = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
@@ -2415,13 +2408,10 @@ mod worker {
     fn autopilot_passes_and_pays_for_the_human_inside_one_step() {
         use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
         use mtg_core::{Reason, TurnStep};
-        use mtg_server::policy::{Automation, Scripted, Seats};
+        use mtg_server::policy::Scripted;
         use mtg_server::protocol::AutoPay;
         let (_temp, mut worker) = create();
-        worker.set_automation(Seats::scripted(Automation {
-            seats: [false, true, true, true],
-            pace: Duration::ZERO,
-        }));
+        worker.set_automation(super::seats("person,bot,bot,bot"));
         // Every step ends at its bound, so each can publish.
         worker.step_budget = Duration::ZERO;
         let pilot = |worker: &mut Worker, pay: Option<AutoPay>| {
@@ -2864,12 +2854,9 @@ mod worker {
     #[test]
     fn snapshot_and_tail_recovery_matches_a_full_replay() {
         use mtg_core::PayAnswer::Finish;
-        use mtg_server::policy::{Automation, Scripted, Seats};
+        use mtg_server::policy::{Scripted, Seats};
         let (temp, mut worker) = create();
-        worker.set_automation(Seats::scripted(Automation {
-            seats: [true; 4],
-            pace: Duration::ZERO,
-        }));
+        worker.set_automation(super::seats("bot,bot,bot,bot"));
         while worker.snapshot_sequence == 0 {
             worker
                 .step(now(&worker), |w, at| match w.host.phase {

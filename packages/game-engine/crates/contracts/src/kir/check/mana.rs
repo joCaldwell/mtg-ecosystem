@@ -145,6 +145,23 @@ impl Walk<'_, '_> {
                 }
                 _ => return unaudited("counted mana zone"),
             },
+            // CR 208.3, 608.2h: the greatest stat among permanents, the
+            // source's own "other" aside; only a creature has power.
+            greatest @ Amount::Greatest { .. }
+                if immediate.is_some()
+                    && let Some((
+                        SetExpr::Matching {
+                            zone: zone @ ZoneExpr::Battlefield,
+                            filter,
+                        },
+                        stat,
+                    )) = greatest.greatest_stat() =>
+            {
+                if stat != Stat::ManaValue && !filter.only_creatures() {
+                    return unaudited("greatest stat of noncreatures");
+                }
+                return Self::audited_filter(zone, &self.without_source_exclusion(filter)?);
+            }
             // Core reads an immediate count only over a matching set.
             Amount::Count { .. } if immediate.is_none() => {}
             Amount::CountersOn {
@@ -654,8 +671,8 @@ fn controlled(condition: &Cond) -> bool {
         Cond::Not { condition } => controlled(condition),
         Cond::All { conditions } => conditions.iter().all(controlled),
         Cond::Exists {
-            set: SetExpr::LinkedExile {},
-        } => true,
+            set: SetExpr::LinkedExile { filter },
+        } => filter.is_empty(),
         Cond::Exists {
             set:
                 SetExpr::Matching {

@@ -29,6 +29,16 @@ export interface Move {
   source: ZoneName | null;
   /** The source was read from another player's counts: it picks the verb, never shown as "from". */
   guessed?: true;
+  /** One card of a merged permanent: core's move for it, and whether another card covered it. */
+  readonly part?: { readonly move: Moved; readonly covered: boolean };
+}
+
+/** Core's move for the card a merged permanent showed: the one naming it or, where this viewer had no name for it,
+ * one that names no card beneath: a face-down card's is named as it leaves (CR 708.9), a token's need not be. */
+function shownMove([top, ...under]: NonNullable<VisibleObject['merged']>, moves: readonly Moved[]): Moved | undefined {
+  if (top!.oracle_id) return moves.find((m) => m.oracle_id === top!.oracle_id);
+  const rest = moves.filter((m) => !m.oracle_id || !under.some((card) => card.oracle_id === m.oracle_id));
+  return rest.find((m) => !!m.oracle_id === !!top!.face_down) ?? rest[0];
 }
 
 /** A card that left one zone and one that arrived in another, with no
@@ -77,6 +87,23 @@ export function pairMoves(lines: Lines, before: View, view: View, events: readon
     const o = arrived.find((a) => a.handle === e.successor), prior = was.get(e.previous);
     if (o && prior && !source.has(o) && free.delete(prior)) source.set(o, prior);
   }
+  // A merged permanent leaves as one move per card (CR 731.3), all from its one handle.
+  const parts = new Map<VisibleObject, NonNullable<Move['part']>>(), apart: Move[] = [];
+  for (const prior of gone) {
+    if (!prior.merged?.length) continue;
+    const left = events.filter((e): e is Moved => e.kind === 'moved' && e.previous === prior.handle), shown = shownMove(prior.merged, left);
+    if (left.length) free.delete(prior);
+    for (const move of left) {
+      const part = { move, covered: move !== shown }, o = arrived.find((a) => a.handle === move.successor);
+      const back = move.to.zone === 'exile' && !!move.successor ? events.find((e): e is Moved => e.kind === 'moved' && e.previous === move.successor && e.to.zone === 'battlefield') : undefined;
+      const again = back && arrived.find((a) => a.handle === back.successor);
+      if (o) { source.set(o, prior); parts.set(o, part); }
+      // Exiled and put back at once: `through` says both.
+      else if (again) source.set(again, prior);
+      // A token beneath ceases to exist where it went, unnamed (CR 704.5d).
+      else if (move.oracle_id || !part.covered) apart.push({ from: prior, to: null, source: 'battlefield', part });
+    }
+  }
   // A card exiled and put back within this view: the move that exiled it reads too.
   const through = new Map<VisibleObject, { readonly at: number; readonly from: ZoneName }>();
   for (const o of arrived) {
@@ -99,8 +126,8 @@ export function pairMoves(lines: Lines, before: View, view: View, events: readon
     if (from) { free.delete(from); source.set(o, from); }
   }
   // What left reads before what arrived: "left the battlefield", then "Put … onto".
-  const moves: Move[] = [...free].map((g) => ({ from: g, to: null, source: g.zone.zone }));
-  for (const o of arrived) { const from = source.get(o) ?? null; moves.push({ from, to: o, source: from?.zone.zone ?? null }); }
+  const moves: Move[] = [...[...free].map((g) => ({ from: g, to: null, source: g.zone.zone })), ...apart];
+  for (const o of arrived) { const from = source.get(o) ?? null, part = parts.get(o); moves.push({ from, to: o, source: from?.zone.zone ?? null, ...(part ? { part } : {}) }); }
   return { was, now, moves, through, source, spellEntry, copy };
 }
 
@@ -112,10 +139,6 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
   // A land played this turn: the active player's land count went up.
   const landDrop = (o: VisibleObject) => o.zone.zone === 'battlefield' && isType(o, 'land') && o.controller === view.active
     && view.turn.number === before.turn.number && view.turn.lands_played > before.turn.lands_played;
-  /** Land plays the turn's count leaves for other zones (CR 305.2a): any land
-   * that left hand, or arrived from nowhere this viewer saw, may be the play. */
-  const elsewhere = (view.turn.number === before.turn.number ? view.turn.lands_played - before.turn.lands_played : 0)
-    - moves.filter(({ from, to, source }) => to?.zone.zone !== 'stack' && (source === 'hand' ? isType(from!, 'land') : !from && !!to && landDrop(to))).length;
   // A move core names says which hidden zone the card left, face down
   // included (CR 400.1, 406.3); only the card stays hidden.
   for (const m of moves) {
@@ -124,6 +147,11 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
     const e = m.to && !m.from ? events.find((e): e is Moved => e.kind === 'moved' && e.successor === m.to!.handle) : undefined;
     if (e?.from.zone === 'hand' || e?.from.zone === 'library') m.source = e.from.zone;
   }
+  /** Land plays the turn's count leaves for other zones (CR 305.2a): any land
+   * that left hand, or arrived from nowhere this viewer saw and core doesn't
+   * name as leaving the library, may be the play. */
+  const elsewhere = (view.turn.number === before.turn.number ? view.turn.lands_played - before.turn.lands_played : 0)
+    - moves.filter(({ from, to, source }) => to?.zone.zone !== 'stack' && (from ? source === 'hand' && isType(from, 'land') : !!to && source !== 'library' && landDrop(to))).length;
   const destination = new Map<VisibleObject, ZoneName>();
   /** A card that stopped showing in a hidden zone (another player's hand)
    * with nothing seen arriving: it may not have moved at all. */
@@ -250,14 +278,16 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
   const leads = (player: number, what: Did['what'], card: Card, ...said: LogPart[]) => lines.add(player, [cardPart(card), ...said], { did: { what, cards: [card], words: said } });
   // CR 701.21a: core marks the move that left the battlefield, found by its battlefield handle even for a token
   // that ceased to exist. A replaced move keeps its own words.
-  const buried = (from: VisibleObject, o: VisibleObject, why: LogPart[], sacrificed = !!movedFrom.get(from.handle)?.sacrificed) => (sacrificed && !why.length ? lines.group(from.controller, 'Sacrificed', o, { what: 'sacrificed' })
-    : isType(from, 'creature') && !why.length ? leads(from.controller, 'died', o, ' died') : leads(from.controller, 'graveyard', o, ' went to the graveyard', ...why));
+  // Of a merged creature's cards only the one it showed says it died or was sacrificed: one creature did (CR 700.4).
+  const buried = (from: VisibleObject, o: Card, why: LogPart[], covered = false, sacrificed = !!movedFrom.get(from.handle)?.sacrificed) => (sacrificed && !why.length && !covered ? lines.group(from.controller, 'Sacrificed', o, { what: 'sacrificed' })
+    : isType(from, 'creature') && !why.length && !covered ? leads(from.controller, 'died', o, ' died') : leads(from.controller, 'graveyard', o, ' went to the graveyard', ...why));
   // A spell that resolved and whose permanent was gone again by this view: its own line is above, this is its end.
+  // One that merged left with its host, a move of its own (below).
   for (const [i, e] of events.entries()) {
-    if (e.kind !== 'moved' || e.from.zone !== 'battlefield' || e.to.zone !== 'graveyard' || !events.some((d) => d.kind === 'departed' && d.successor && d.successor === e.previous)) continue;
+    if (e.kind !== 'moved' || e.from.zone !== 'battlefield' || e.to.zone !== 'graveyard' || was.has(e.previous!) || !events.some((d) => d.kind === 'departed' && d.successor && d.successor === e.previous)) continue;
     const object = ended(events, e.successor, now);
     lines.at = i;
-    if (object) buried(object, object, instead(e.replaced ?? undefined, [view, before]), !!e.sacrificed);
+    if (object) buried(object, object, instead(e.replaced ?? undefined, [view, before]), false, !!e.sacrificed);
   }
   for (const [o, exiled] of through) {
     const prior = sourceMap.get(o);
@@ -265,28 +295,28 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
     lines.group(prior?.zone.zone === 'battlefield' ? prior.controller : o.owner, ` was exiled${exiled.from === 'battlefield' ? '' : ` from ${ZONE_WORDS[exiled.from]}`}`, o, { subject: true, what: 'exiled' });
   }
   for (const m of moves) {
-    const { from, to } = m, source = m.source;
+    const { from, to, part } = m, source = m.source;
     if (to && departed.has(to.handle)) continue;
     const pushed = to?.zone.zone === 'stack' ? spellEntry(view, to.handle)?.handle : undefined;
     // A cast from a hand or library has no moved event; one from a public zone has both.
     lines.at = eventAt(events, (e) => e.kind === 'moved' && !!to && e.successor === to.handle)
       ?? eventAt(events, (e) => e.kind === 'pushed' && !!pushed && e.handle === pushed)
-      ?? eventAt(events, (e) => e.kind === 'moved' && !!from && e.previous === from.handle);
+      ?? eventAt(events, (e) => (part ? e === part.move : e.kind === 'moved' && !!from && e.previous === from.handle));
     const words = source && !m.guessed ? ` from ${ZONE_WORDS[source]}` : '';
-    const why = instead(hop(m), [view, before]);
+    const why = instead(part ? part.move.replaced ?? undefined : hop(m), [view, before]);
     // Every move to a hand reads one way, a token's (gone at once, CR 704.5d) too.
     const returned = (card: Card) => lines.group((to ?? from!).owner, 'Returned', card, { after: [` to hand${source !== 'battlefield' ? words : ''}`, ...why], what: 'returned' });
     if (from && source === 'stack' && from.handle in casting) { delete casting[from.handle]; continue; }
     if (from && reported.has(from.handle)) continue;
     if (!to) {
       // A token that left the battlefield ceases to exist where it went (CR 704.5d), so only the host's moves say where.
-      const host = went(from!.handle), where = host?.to.zone ?? destination.get(from!);
-      // CR 708.9: a face-down card is shown to every player as it leaves.
-      const left: Card = from!.face_down && host?.oracle_id ? { oracle_id: host.oracle_id } : from!;
+      const host = part?.move ?? went(from!.handle), where = host?.to.zone ?? destination.get(from!);
+      // CR 708.9: a face-down card is shown to every player as it leaves; core names each card of a merged permanent.
+      const left: Card = (from!.face_down || part) && host?.oracle_id ? { oracle_id: host.oracle_id } : from!;
       // A token outside the battlefield ceases to exist (CR 704.5d, 111.7): no line.
       if ((source === 'stack' && copy(from!, before)) || unseen.has(from!) || (source !== 'battlefield' && from!.token)) continue;
-      if (where === 'exile') lines.group(source === 'battlefield' ? from!.controller : from!.owner, ' was exiled', from!, { after: why, subject: true, what: 'exiled' });
-      else if (where === 'graveyard' && source === 'battlefield') buried(from!, from!, why);
+      if (where === 'exile') lines.group(source === 'battlefield' ? from!.controller : from!.owner, ' was exiled', part ? left : from!, { after: why, subject: true, what: 'exiled' });
+      else if (where === 'graveyard' && source === 'battlefield') buried(from!, part ? left : from!, why, part?.covered);
       else if (where === 'hand') returned(left);
       else if (where === 'library') leads(from!.owner, 'library', left, host?.position ? ` was put${END_WORDS[host.position]}` : ' was put into the library', ...why);
       else leads(source === 'battlefield' ? from!.controller : from!.owner, 'left', from!, ` left ${ZONE_WORDS[source!]}`, ...why);
@@ -316,7 +346,7 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
         }
         break;
       case 'graveyard':
-        if (source === 'battlefield') buried(from!, to, why);
+        if (source === 'battlefield') buried(from!, to, why, part?.covered);
         // Resolved, countered or with every target gone (CR 608.2b): the
         // view does not say which, so the line names only the move.
         else if (source === 'stack') lines.add(spellEntry(before, from!.handle)?.controller ?? to.owner, [{ object: to }, ' left the stack for the graveyard']);

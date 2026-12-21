@@ -604,10 +604,11 @@ fn announce_ability(
     let cost = txn.object_activated(object, ability)?.cost.clone();
     let cast_from = txn.current(object)?.zone;
     let source_handles = txn.capture_trigger_source_handles(object)?;
-    // CR 113.7a: a granted ability keeps its grantor's face and facts.
-    let grantor = match ability.granted() {
+    // CR 113.7a: a granted ability keeps its grantor's face and facts; a
+    // borrowed one is printed on the card `defining` names (CR 607.2a).
+    let grantor = match stacked.granted() {
         Some(grant) => Some(Box::new(actions::GrantorRecord {
-            key: ability_layers::grant_face_key(txn, *grant)?,
+            key: ability_layers::grant_origin(txn, *grant)?.0,
             grantor: ability_layers::capture_grant(txn, *grant)?,
         })),
         None => None,
@@ -633,11 +634,12 @@ fn announce_ability(
     let source_facts = txn.object_before(object)?;
     // CR 602.2a, 113.7a: the activated values, fixed as it is put on the
     // stack (CR 701.27g): a face-down holder has none (CR 708.2a), and a
-    // granted ability runs its grantor's (CR 113.10a); a gained ability's
-    // are the face it is printed on (CR 707.9a).
-    let source_key = match ability {
-        ActivatedAbilityIdentity::Gained { .. } => Some(defining),
-        _ => txn.fact_key(&source_facts)?,
+    // granted ability runs its grantor's (CR 113.10a); a gained or borrowed
+    // ability's are the face it is printed on (CR 607.2a, 707.9a), and a
+    // merged holder's those of its own component (CR 702.140e).
+    let source_key = match stacked {
+        ActivatedAbilityIdentity::Granted { .. } => txn.fact_key(&source_facts)?,
+        _ => Some(defining),
     };
     let entry = StackInstance {
         target_update: None,
@@ -704,7 +706,7 @@ fn announce_ability(
         stack_id: id,
         original_object: object,
         graveyard_slot: None,
-        prior_passes: txn.state.rules.passes.clone(),
+        prior_passes: txn.state.rules.passes.to_vec(),
         mana_activations: vec![],
         undo_mana: false,
         revealed_hand_consumed: false,
@@ -1026,6 +1028,8 @@ fn validate_activated_entry(
 /// CR 602.2b, 601.2h–i, 707.10: a copy keeps the source and original
 /// payer. Of these terms only the departure writes history, immediately
 /// before the completed activation. Its successor may since have moved.
+/// The entry's values may be another card's (CR 607.2a, 707.9a), so they
+/// prove nothing about the source.
 fn validate_source_exile(
     txn: &RulesTxn,
     entry: &StackInstance,
@@ -1043,7 +1047,6 @@ fn validate_source_exile(
         || fact.zone != Zone::Battlefield
         || fact.controller != activator
         || fact.phased_out.is_some()
-        || txn.fact_key(fact)? != entry.source_key
         || rules
             .cards
             .get(&source.card)
@@ -1096,7 +1099,7 @@ fn validate_source_exile(
                 && (source.incarnation.checked_add(1) != Some(live.id.incarnation)
                     || live.zone == Zone::Exile)
         }
-        None => !txn.is_live(fact.owner) || rules.tokens.contains_key(&source.card),
+        None => txn.is_rowless(source),
     };
     if !paid || !departed || (terms.taps_source() && !fact.tapped) {
         return Err("snapshot battlefield exile payment invariant".into());

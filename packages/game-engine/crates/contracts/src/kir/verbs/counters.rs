@@ -150,6 +150,25 @@ pub enum SplitHalf {
 }
 
 impl CounterKind {
+    /// CR 122.1: the permanent counter printed as `name`, when its rules
+    /// execute. Loyalty has its own readers.
+    pub fn printed(name: &str) -> Option<Self> {
+        let kind = match name {
+            "+1/+1" => Self::PlusOnePlusOne,
+            "-1/-1" => Self::MinusOneMinusOne,
+            "stun" => Self::Stun,
+            "lore" => Self::Lore,
+            "level" => Self::Level,
+            "time" => Self::Time,
+            "shield" => Self::Shield,
+            "finality" => Self::Finality,
+            name => match serde_json::from_value(name.into()) {
+                Ok(keyword) => Self::Keyword { keyword },
+                Err(_) => Self::Named { name: name.into() },
+            },
+        };
+        kind.admitted().then_some(kind)
+    }
     /// CR 122.1: a kind whose complete rules the engine executes. The
     /// kernel check and every validated state admit exactly these.
     pub fn admitted(&self) -> bool {

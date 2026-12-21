@@ -1,5 +1,6 @@
 //! "Sacrifice" (CR 701.21).
 use super::*;
+use crate::operands::GreatestAmong;
 
 /// CR 701.21a: one designated permanent, or a choice among the
 /// qualifying permanents each instructed player controls.
@@ -84,18 +85,18 @@ pub(super) fn lower(
     {
         return Err(step("sacrifice", "choice"));
     }
-    if let Some(property) = greatest_property(&selection.filter) {
+    if let Some(greatest) = crate::operands::greatest_among(&selection.filter)? {
         // CR 101.4, 608.2h: each member of the group sacrifices among the
-        // creatures it controls with the greatest power, measured once as
+        // permanents it controls with the greatest stat, measured once as
         // the sacrifice is performed; the choices come in APNAP order and
         // the permanents leave together.
         if !player.is_group() {
-            return Err(operand("sacrifice_filter", "greatest_power:player"));
+            return Err(operand("sacrifice_filter", "greatest:player"));
         }
         let path = crate::references::player_path(who)
             .ok_or_else(|| operand("sacrifice_filter", "chooser"))?;
         return super::for_each::member_loop(cx, &path, player, |cx, var| {
-            member_sacrifice(cx, sacrifice, selection, property, var)
+            member_sacrifice(cx, sacrifice, selection, &greatest, var)
         });
     }
     let count = pilot_amount(cx, &selection.count)?;
@@ -259,77 +260,43 @@ fn lower_sacrifice_filter(filter: &ast::ObjectFilter, context: Context) -> Resul
     lower_filter(filter, context)
 }
 
-// CR 608.2h: the archive repeats the population in the extremum and in
-// allOf. Both must name the same creatures controlled by the chooser.
-fn greatest_power_filter(
-    filter: &mut ast::ObjectFilter,
-    printed: &ast::ObjectFilter,
-    property: &ast::PropertyConstraint,
+/// CR 608.2h: the population is the permanents the chooser controls that
+/// `filter` names. The archive repeats it on the set, and both mentions of
+/// its controller must name the chooser.
+fn own_population(
+    filter: &ast::ObjectFilter,
+    greatest: &GreatestAmong<'_>,
     who: &ast::PlayerRef,
 ) -> Result<(), Failure> {
-    let ast::Amount::AttributeExtremum(extremum) = property.comparison.value.as_ref() else {
-        return Err(operand("sacrifice_filter", "greatest_power_population"));
-    };
-    if property.property != ast::PropertyConstraintProperty::Power
-        || property.comparison.op != ast::ComparisonOp::Eq
-        || extremum.attribute != ast::ObjectFilterImplicitComparisonAttribute::Power
-        || extremum.extremum != ast::AmountAttributeExtremumExtremum::Maximum
-        || filter.all_of.as_deref() != Some(std::slice::from_ref(extremum.among.as_ref()))
-    {
-        return Err(operand("sacrifice_filter", "greatest_power_population"));
-    }
-    let mut population = extremum.among.as_ref().clone();
-    filter.all_of = None;
-    filter.properties = None;
+    let mut population = greatest.population();
     let chooser = match (population.control.take(), population.controlled_by.take()) {
         (Some(ast::ObjectFilterControl::ThatPlayer), None) => true,
         (None, Some(_)) => {
-            // References are keyed by the original nodes. Check both
-            // printed mentions before reducing the cloned population.
             let Some(path) = crate::references::player_path(who) else {
                 return Err(operand("sacrifice_filter", "chooser"));
             };
+            // References are keyed by the original nodes.
             let names_chooser = |set: &ast::ObjectFilter| {
                 matches!(set.controlled_by.as_deref(), Some(they @ ast::PlayerRef::They(_))
                     if crate::references::player(they).is_some_and(|r| r.names_member(&path)))
             };
-            names_chooser(&extremum.among)
-                && printed
-                    .all_of
-                    .as_ref()
-                    .is_some_and(|sets| sets.iter().all(names_chooser))
+            names_chooser(greatest.among) && greatest.copy.is_some_and(names_chooser)
         }
         _ => false,
     };
-    if !chooser || population != *filter {
-        return Err(operand("sacrifice_filter", "greatest_power_population"));
+    if !chooser || greatest.copy.is_none() || population != *filter {
+        return Err(operand("sacrifice_filter", "greatest:population"));
     }
     Ok(())
 }
 
-/// The one property of a sacrifice filter that compares with an extremum
-/// ("with the greatest power among ...").
-fn greatest_property(printed: &ast::ObjectFilter) -> Option<&ast::PropertyConstraint> {
-    match printed.properties.as_deref() {
-        Some([property])
-            if matches!(
-                property.comparison.value.as_ref(),
-                ast::Amount::AttributeExtremum(_)
-            ) =>
-        {
-            Some(property)
-        }
-        _ => None,
-    }
-}
-
-/// CR 608.2h: member `var` of a group sacrifices among the creatures it
-/// controls whose power is the greatest among the creatures it controls.
+/// CR 608.2h: member `var` of a group sacrifices among the permanents it
+/// controls whose stat is the greatest among those it controls.
 fn member_sacrifice(
     cx: &mut StepCx<'_>,
     sacrifice: &ast::EffectSacrifice,
     selection: &ast::ObjectRefFilter,
-    property: &ast::PropertyConstraint,
+    greatest: &GreatestAmong<'_>,
     var: u32,
 ) -> Result<Instruction, Failure> {
     let who = &sacrifice.who;
@@ -341,9 +308,10 @@ fn member_sacrifice(
         return Err(operand("sacrifice_filter", "member"));
     }
     let count = pilot_amount(cx, &selection.count)?;
-    let mut source_filter = (*selection.filter).clone();
+    let mut source_filter = greatest.rest.clone();
     let other = source_filter.other.take();
-    greatest_power_filter(&mut source_filter, &selection.filter, property, who)?;
+    own_population(&source_filter, greatest, who)?;
+    let property = greatest.property;
     let value = pilot_amount(cx, &property.comparison.value)?;
     let member_controls = |filter: &Pred| {
         filter.0.contains(&Atom::ControlledBy {
@@ -356,9 +324,9 @@ fn member_sacrifice(
                 zone: kir::ZoneExpr::Battlefield,
                 filter,
             },
-            kir::Stat::Power,
+            _,
         )) if member_controls(filter) => {}
-        _ => return Err(operand("sacrifice_filter", "greatest_power_population")),
+        _ => return Err(operand("sacrifice_filter", "greatest:population")),
     }
     let mut filter = lower_sacrifice_filter(&source_filter, cx.context)?;
     filter

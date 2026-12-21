@@ -227,6 +227,7 @@ pub(super) fn board_interference(
 
     let mut board = BoardReads {
         counters_move,
+        haste_matters: true,
         ..BoardReads::default()
     };
     // CR 611.2c: resolved characteristic and control changes already
@@ -265,7 +266,7 @@ pub(super) fn board_interference(
     // Read the rules-visible battlefield once. In particular a face-down object
     // has its copiable face-down definition, including for its controller.
     // One pass collects what the board reads, the next what may change it.
-    let mut battlefield: Vec<(&Object, &Definition)> = Vec::new();
+    let mut battlefield: Vec<(&Object, &Definition, Vec<&ManaAbility>)> = Vec::new();
     for card in txn.state.rules.battlefield_cards() {
         let Some(object) = txn.state.rules.objects.get(card) else {
             continue;
@@ -274,7 +275,15 @@ pub(super) fn board_interference(
             continue;
         }
         let definition = txn.copiable_definition(object.id)?;
-        board.reads_pt |= definition.mana_abilities.iter().any(mana_reads_pt);
+        // CR 607.2a: borrowed abilities are read where they are now, since
+        // their static doesn't name them.
+        let mut abilities: Vec<&ManaAbility> = definition.mana_abilities.iter().collect();
+        for (grant, ability) in txn.granted_mana_abilities(object.id)? {
+            if matches!(grant, ability_layers::GrantKey::Borrowed { .. }) {
+                abilities.push(ability);
+            }
+        }
+        board.reads_pt |= abilities.iter().any(|ability| mana_reads_pt(ability));
         for effect in txn.static_abilities_in(object, FunctioningZone::Battlefield)? {
             board.counters_move |= damage_moves_counters(effect);
             if let StaticEffect::Continuous { changes, .. } = effect {
@@ -284,11 +293,11 @@ pub(super) fn board_interference(
                 });
             }
         }
-        battlefield.push((object, definition));
+        battlefield.push((object, definition, abilities));
     }
     let mut reads_battlefield = false;
     let mut changes_counted_facts = false;
-    for (object, definition) in battlefield {
+    for (object, definition, abilities) in battlefield {
         if definition
             .triggered
             .iter()
@@ -304,7 +313,7 @@ pub(super) fn board_interference(
         }
         // Costs can remove a color or change a replacement's count.
         // Only combine independent offers when those reads stay valid.
-        reads_battlefield |= definition.mana_abilities.iter().any(|ability| {
+        reads_battlefield |= abilities.iter().any(|ability| {
             matches!(
                 ability.production,
                 ManaProduction::EachColorAmong { .. }
@@ -314,8 +323,7 @@ pub(super) fn board_interference(
                     }
             )
         });
-        changes_counted_facts |= definition
-            .mana_abilities
+        changes_counted_facts |= abilities
             .iter()
             .any(|ability| ability.costs.has_source_object_cost(Sacrifice))
             || definition

@@ -39,6 +39,8 @@ pub(super) fn layered_predicate(
         }
         | Atom::Tapped
         | Atom::Untapped
+        | Atom::FaceUp
+        | Atom::FaceDown
         | Atom::Attacking { .. }
         | Atom::Unblocked
         | Atom::Blocking
@@ -106,7 +108,7 @@ pub(in crate::kir) fn condition_set(set: &SetExpr) -> bool {
         | SetExpr::Result { .. }
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
-        | SetExpr::LinkedExile {}
+        | SetExpr::LinkedExile { .. }
         | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. }
@@ -179,7 +181,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
                 | ObjectDesignation::RingBearer,
         }
         | Atom::Tapped
-        | Atom::Untapped
+        | Atom::Untapped | Atom::FaceUp | Atom::FaceDown
         | Atom::Token
         | Atom::NotToken => battlefield,
         Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
@@ -300,6 +302,7 @@ pub fn cda_amount(amount: &Amount) -> bool {
         | Amount::CountersOn { .. }
         | Amount::Total { .. }
         | Amount::CostPayments { .. }
+        | Amount::Mutations {}
         | Amount::Distinct {
             characteristic: DistinctCharacteristic::Power,
             ..

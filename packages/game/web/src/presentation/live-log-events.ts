@@ -1,5 +1,5 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { rollLine } from '@multiverse/game-ui/badges';
+import { DESIGNATED, rollLine } from '@multiverse/game-ui/badges';
 import { COLOR_WORDS } from './live-faces.ts';
 import { apnap, causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
 import { seatHandle, type View } from './live-printings.ts';
@@ -204,8 +204,8 @@ export function designated(lines: Lines, was: ReadonlyMap<string, VisibleObject>
     if (e.kind !== 'object_designated' || !object) continue;
     lines.at = i;
     const { designation: d } = e;
-    if (d === 'goaded') lines.group(e.player, 'Goaded', object);
-    else if (d === 'monstrous') lines.group(e.player, ' became monstrous', object, { subject: true });
+    if (d === 'goaded') lines.group(e.player, DESIGNATED.goaded, object);
+    else if (d === 'monstrous') lines.group(e.player, DESIGNATED.monstrous, object, { subject: true });
     else if (typeof d === 'object') lines.add(e.player, ['Unlocked ', { object, half: d.unlocked.half }]);
   }
   lines.at = undefined;
@@ -289,7 +289,7 @@ export function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<
   lines.at = undefined;
 }
 
-/** Life, counters, the monarch, the city's blessing, shuffles and leaving the game, by player. */
+/** Life, counters, the monarch, the city's blessing, emblems, shuffles and leaving the game, by player. */
 export function players(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
   shuffles(lines, before, view, events);
   for (const player of view.players) {
@@ -321,6 +321,9 @@ export function players(lines: Lines, before: View, view: View, events: readonly
     if (player.monarch && !prior.monarch) lines.add(id, ['Became the monarch']);
     // Core sends no event for it; a player keeps it for the rest of the game (CR 702.131a-b).
     if (player.citys_blessing && !prior.citys_blessing) lines.add(id, ["Got the city's blessing"]);
+    // A player's emblems come in creation order and go only when they leave the game (CR 800.4a).
+    const emblems = ({ emblems = [] }: View) => emblems.filter((e) => e.owner === id);
+    for (const { creator } of emblems(view).slice(emblems(before).length)) lines.add(id, ['Got an emblem from ', { oracle_id: creator }]);
     const left = events.findIndex((e) => e.kind === 'player_left' && e.player === id), gone = events[left];
     const removed = gone?.kind === 'player_left' && gone.permanents ? `\u00a0· ${gone.permanents} permanent${gone.permanents === 1 ? '' : 's'} removed` : '';
     lines.at = left < 0 ? undefined : left;

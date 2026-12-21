@@ -299,6 +299,22 @@ pub struct ManaAbility {
 }
 
 impl ManaAbility {
+    /// CR 305.6: "{T}: Add [mana symbol]", as a basic land type gives it.
+    pub fn intrinsic(color: Color) -> Self {
+        Self {
+            restriction: None,
+            condition: None,
+            costs: ActivationCost(vec![crate::CostTerm::TapSource]),
+            hybrid_mana: vec![],
+            production: ManaProduction::Fixed {
+                symbols: vec![color],
+            },
+            spend_restriction: None,
+            riders: vec![],
+            source_block: 0,
+        }
+    }
+
     pub fn taps_source(&self) -> bool {
         self.costs.taps_source()
     }

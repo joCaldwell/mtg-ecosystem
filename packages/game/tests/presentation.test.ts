@@ -150,6 +150,10 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(hidden.face, { name: 'Face-down', typeLine: null, stats: null });
   assert.equal(hidden.hiddenFace?.name, printed.get(obj.oracle_id)?.name, 'its controller sees a face-down card (CR 708.5)');
   assert.equal(decisionImage(hidden, printed.get(obj.oracle_id)), null);
+  // CR 613.2b, 702.140e: a pile showing its face-down card has no ability of the cards beneath, and names only what this seat may see.
+  obj.merged = [{ oracle_id: '', face_down: true }, { oracle_id: 'under', name: 'Under', text: 'Flying' }, { oracle_id: '', face_down: true }];
+  assert.deepEqual(findCard(livePlayModel(fd, metadata, route)!).facts?.filter(f => /Merged|Flying/.test(f)), ['Merged with Under, a face-down card']);
+  obj.merged = [];
   assert.ok(decisionImage(undefined, printed.get(obj.oracle_id))?.startsWith('/api/card-images/private/grid/'));
   // CR 406.3, 702.143a: a foretold card is a card back to every seat, its face only to its owner, marked for all.
   const ex = structuredClone(fd);
@@ -234,7 +238,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
       mode_targets: [[{ list: 'player_targets', index: 0 }], [], [{ list: 'targets', index: 0 }]], bound: { objects: [{ announced: cmd.handle, current: cmd.handle }], amount: null, action: { exile: { from: 'graveyard' } } } },
     // A sacrificed Blood token's ability keeps the token's name (CR 111.4) and creator.
     { spell: null, controller: 0, cast_complete: true, targets: [], handle: 'b1', bound: { objects: [{ announced: cmd.handle, current: cmd.handle }], amount: null, action: 'discard' }, ability: { handle: 'b1', oracle_id: '', source_name: 'Blood Token', creator_oracle_id: creator, ability: { ability: 'printed', index: 0 }, source: { announced: 'gone-2', current: null } } },
-    { spell: null, controller: 1, cast_complete: true, targets: [], handle: 'curse', triggered: { handle: 'curse', ability: { origin: 'intrinsic', index: 0 }, oracle_id: cmd.oracle_id, source: { announced: cmd.handle, current: cmd.handle } } },
+    { spell: null, controller: 1, cast_complete: true, targets: [], handle: 'curse', event_reads: [{ kind: 'stack', stack: 'b1' }], triggered: { handle: 'curse', ability: { origin: 'intrinsic', index: 0 }, oracle_id: cmd.oracle_id, source: { announced: cmd.handle, current: cmd.handle } } },
   ];
   const grantor = metadata.cards.find((c) => c.oracle_id !== spell.oracle_id && c.faces.length === 1)!;
   v.stack[0]!.permission_oracle_id = grantor.oracle_id;
@@ -281,8 +285,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const passed = departedToken({ source_name: 'Blood Token', creator_oracle_id: creator }, bloods, route);
   assert.deepEqual([passed?.name, passed?.image], ['Blood Token', art]);
   assert.deepEqual(stTable.stack!.cards[3]!.onStack!.lines, ['Discarded Back Name']);
-  // A Curse's trigger names whom the Curse enchants.
-  assert.deepEqual(stTable.stack!.cards[4]!.onStack!.lines, ['Enchanted player: You']);
+  // A trigger names the ability its event saw (ward's, CR 702.21a), a Curse's whom it enchants.
+  assert.deepEqual(stTable.stack!.cards[4]!.onStack!.lines, ['Ability: Blood Token', 'Enchanted player: You']);
   const cmdCard = stTable.player.zones[0]!.cards.find(c => c.id === cmd.handle)!;
   assert.ok(cmdCard.facts?.includes('Attached to You'));
   assert.ok(cmdCard.facts?.includes("Can't block") && cmdCard.facts.includes('Chosen color: Red'));

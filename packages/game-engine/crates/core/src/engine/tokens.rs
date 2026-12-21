@@ -10,7 +10,7 @@ use mtg_contracts::{
 // Generic live-object cap. Physical token identities are never reused,
 // including after a token ceases; history is retained independently.
 pub const TOKEN_CAPACITY: u32 = capacities::TOKEN_CAPACITY;
-const TOKEN_ID_START: u32 = 1 << 31;
+pub(super) const TOKEN_ID_START: u32 = 1 << 31;
 pub(super) fn quantity_is_zero(n: &Quantity) -> bool {
     *n == Quantity::zero()
 }
@@ -382,7 +382,9 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
         return view(
             txn.copiable_values(CopiableView::Live(original))?,
             live.face_down,
-            txn.effective_copy(live).cloned(),
+            txn.effective_copy(live)
+                .map(|copy| txn.frozen_copy(CopiableView::Live(original), copy))
+                .transpose()?,
         );
     }
     // CR 608.2h, 603.10a: the resolving source's kept facts, or any other
@@ -404,18 +406,18 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
             .ok_or("token copy original has no last known battlefield facts")?;
         (last.transforms, last.face_down, last.copy.clone())
     };
-    view(
-        txn.copiable_values(CopiableView::Fact {
-            source: original,
-            transforms,
-            face_down,
-            copy: copy.as_ref(),
-            // CR 709.5b: a token copy of a Room has both doors.
-            lock: None,
-        })?,
+    let values = CopiableView::Fact {
+        source: original,
+        transforms,
         face_down,
-        copy.clone(),
-    )
+        copy: copy.as_ref(),
+        // CR 709.5b: a token copy of a Room has both doors.
+        lock: None,
+    };
+    let kept = (copy.as_ref())
+        .map(|copy| txn.frozen_copy(values, copy))
+        .transpose()?;
+    view(txn.copiable_values(values)?, face_down, kept)
 }
 
 /// What a token copy of an original takes (CR 707.2, 707.8a, 707.9): the
@@ -651,8 +653,9 @@ fn allocated_capacity_count(txn: &RulesTxn) -> usize {
         txn.state
             .rules
             .objects
-            .keys()
-            .filter(|id| txn.state.rules.tokens.contains_key(id))
+            .values()
+            .flat_map(Object::components)
+            .filter(|id| txn.state.rules.tokens.contains_key(&id.card))
             .count()
     }
 }
@@ -1332,6 +1335,10 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
     {
         return Err("snapshot token capacity invariant".into());
     }
+    let board = txn.prepared.loaded_board();
+    if board.is_some_and(|board| txn.state.rules.tokens.len() < board.token_count()) {
+        return Err("snapshot board token invariant".into());
+    }
     for (i, (id, t)) in txn.state.rules.tokens.iter().enumerate() {
         if Some(id.0)
             != u32::try_from(i)
@@ -1354,6 +1361,18 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
             })
         {
             return Err("snapshot token physical identity invariant".into());
+        }
+        // No instruction made a board's own token: the board gives it whole.
+        if let Some(loaded) = board.and_then(|board| board.token(*id)) {
+            let card = txn.state.rules.cards.get(id);
+            if *t != loaded.identity
+                || card.is_none_or(|card| {
+                    card.owner != loaded.owner || card.oracle_id != format!("token:{}", id.0)
+                })
+            {
+                return Err("snapshot board token invariant".into());
+            }
+            continue;
         }
         if let TokenTemplate::PrepareCopy { prepare_oracle_id } = &t.spec {
             // CR 723.3c: after casting, the source may be unprepared or gone.

@@ -35,13 +35,13 @@ pub use entry::{
     AnchorOption, EntryChoiceSpec, EntryCopyCounter, entry_counter_kind, entry_tap_filter,
 };
 use entry::{choice_predicate_linked, validate_entry};
-use grants::graveyard_grant;
-pub(super) use grants::held_trigger_supported;
+use grants::{borrowed_abilities_supported, graveyard_grant};
 pub use grants::{
-    emblem_static_supported, emblem_triggered_supported, granted_activated_supported,
-    granted_creator_refused, granted_mana_supported, granted_program_creates_trigger,
-    granted_triggered_supported,
+    borrowed_activated_supported, borrowed_mana_supported, emblem_static_supported,
+    emblem_triggered_supported, granted_activated_supported, granted_creator_refused,
+    granted_mana_supported, granted_program_creates_trigger, granted_triggered_supported,
 };
+pub(super) use grants::{held_trigger_supported, reads_linked};
 use replacement::validate_replacement_rule;
 pub use replacement::{
     CounterRecipients, QuantityEvent, ReplacementOrigin, TokenAugmentCount, TokenChange,
@@ -654,9 +654,10 @@ impl StaticEffect {
                 if changes.iter().any(|c| {
                     matches!(
                         c,
-                        Change::GrantAbility {
-                            ability: GrantedAbility::Activated(_)
-                        }
+                        Change::AbilitiesOf { .. }
+                            | Change::GrantAbility {
+                                ability: GrantedAbility::Activated(_)
+                            }
                     )
                 }) =>
             {

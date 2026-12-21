@@ -12,6 +12,19 @@ pub struct PlayerLastKnown {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) restricted_mana: Vec<RestrictedMana>,
 }
+impl PlayerLastKnown {
+    /// CR 800.4i: `row`'s last known information, for a seat with no cards.
+    pub(super) fn without_cards(row: &Player) -> Self {
+        Self {
+            life: row.life.clone(),
+            mana: row.mana.clone(),
+            restricted_mana: row.restricted_mana.clone(),
+            hand_count: 0,
+            graveyard: vec![],
+            devotion: vec![],
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExternalInput {
@@ -132,6 +145,14 @@ impl CommanderLedger {
             .into_iter()
             .collect()
     }
+    pub fn has_lethal_commander_damage(&self, player: PlayerId) -> bool {
+        let threshold = Quantity::from(21);
+        self.records.values().any(|h| {
+            h.combat_damage
+                .get(&player)
+                .is_some_and(|n| *n >= threshold)
+        })
+    }
 }
 
 impl RulesTxn {
@@ -249,7 +270,7 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
     {
         events.push(publish::table_events::Beat::Resolving(
             top.id,
-            txn.state.rules.passes.clone(),
+            txn.state.rules.passes.to_vec(),
         ));
     }
     txn.rules_mut().passes.clear();
@@ -459,7 +480,10 @@ fn begin_departure(
     let revealed: Vec<ObjectId> = removed
         .iter()
         .copied()
-        .filter(|o| txn.is_face_down(*o))
+        .filter(|o| {
+            let covered = |o: &Object| o.face_down_component().is_some();
+            txn.is_face_down(*o) || txn.current(*o).is_ok_and(covered)
+        })
         .collect();
     if !revealed.is_empty() {
         for viewer in 0..txn.state.knowledge.visibility.len() {
@@ -642,7 +666,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
                     .filter(|p| live.contains(p))
                     .collect()
             } else {
-                vec![]
+                SmallPlayers::new()
             };
         }
     }

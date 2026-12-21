@@ -174,9 +174,9 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             object(&tapped.what)?;
         }
-        T::Variant33(face_up) if face_up.trigger == ast::TriggerVariant33Trigger::TurnedFaceUp => {
+        T::Variant33(change) => {
             reads(&["what"])?;
-            object(&face_up.what)?;
+            object(&change.what)?;
         }
         T::AnyOf(_) => reads(&["events"])?,
         T::UnlocksDoor(_) => reads(&["who", "door"])?,
@@ -499,7 +499,9 @@ pub(super) fn pattern(
                 let mut plain = printed.clone();
                 let relation = shared_value(printed, &mut plain, |operand| {
                     if super::linked_exile::read(operand) {
-                        Ok(SetExpr::LinkedExile {})
+                        Ok(SetExpr::LinkedExile {
+                            filter: kir::Pred::default(),
+                        })
                     } else {
                         Err(fail("characteristicRelations"))
                     }
@@ -1172,11 +1174,16 @@ pub(super) fn pattern(
             }
             _ => Err(trigger_field(name, "who")),
         },
-        T::Variant33(face_up) => {
-            let attached = match object(&face_up.what) {
+        T::Variant33(change) => {
+            let status = match change.trigger {
+                ast::TriggerVariant33Trigger::TurnedFaceUp => kir::ObjectStatus::FaceUp,
+                // CR 702.140d: this creature is what a mutating spell merged with.
+                ast::TriggerVariant33Trigger::Mutates => kir::ObjectStatus::Mutated,
+            };
+            let attached = match object(&change.what) {
                 Some(Subject::Source) => Some(EventPattern::BecomesStatus {
                     object: Pred::source(),
-                    status: kir::ObjectStatus::FaceUp,
+                    status,
                 }),
                 _ => None,
             };

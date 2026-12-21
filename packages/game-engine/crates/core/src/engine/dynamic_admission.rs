@@ -103,6 +103,7 @@ pub enum DeckGapCode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CardGapCode {
     InvalidOracleId,
@@ -124,16 +125,18 @@ pub enum CardGapCode {
     CopyCapacityUnreviewed,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CardGapIssue {
     pub code: CardGapCode,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason_code: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<Capability>,
 }
 impl CardGapIssue {
-    fn new(code: CardGapCode) -> Self {
+    pub(super) fn new(code: CardGapCode) -> Self {
         Self {
             code,
             reason_code: None,
@@ -417,30 +420,47 @@ pub fn playable_oracle_ids(artifact: &BulkArtifact) -> Result<Vec<String>, Strin
         .collect())
 }
 
-fn inspect_index_row(row: &BulkIndexRow, role: DeckRole, issues: &mut Vec<CardGapIssue>) {
+/// Why the row compiled to nothing that executes.
+fn compile_gap(row: &BulkIndexRow) -> Option<CardGapIssue> {
     let code = match row.status {
-        BulkStatus::LoweredValidated => None,
-        BulkStatus::Unsupported => Some(CardGapCode::CompilerUnsupported),
-        BulkStatus::Invalid => Some(CardGapCode::CompilerInvalid),
-        BulkStatus::Unparsed => Some(
+        BulkStatus::LoweredValidated => return None,
+        BulkStatus::Unsupported => CardGapCode::CompilerUnsupported,
+        BulkStatus::Invalid => CardGapCode::CompilerInvalid,
+        BulkStatus::Unparsed
             if row
                 .reason_code
                 .as_deref()
-                .is_some_and(|s| s.starts_with("archive_excluded:"))
-            {
-                CardGapCode::ArchiveExcluded
-            } else {
-                CardGapCode::Unparsed
-            },
-        ),
+                .is_some_and(|s| s.starts_with("archive_excluded:")) =>
+        {
+            CardGapCode::ArchiveExcluded
+        }
+        BulkStatus::Unparsed => CardGapCode::Unparsed,
     };
-    if let Some(code) = code {
-        issues.push(CardGapIssue {
-            code,
-            reason_code: row.reason_code.clone(),
-            capabilities: Vec::new(),
-        });
+    Some(CardGapIssue {
+        code,
+        reason_code: row.reason_code.clone(),
+        capabilities: Vec::new(),
+    })
+}
+
+/// A card's definition by its compile alone, no deck rule asked.
+pub(super) fn compiled_definition<'a>(
+    artifact: &'a BulkArtifact,
+    id: &str,
+) -> Result<&'a Definition, CardGapIssue> {
+    let missing = || CardGapIssue::new(CardGapCode::ArchiveMissing);
+    if !is_oracle_id(id) {
+        return Err(CardGapIssue::new(CardGapCode::InvalidOracleId));
     }
+    if let Some(issue) = compile_gap(artifact.lookup(id).ok_or_else(missing)?) {
+        return Err(issue);
+    }
+    let catalog = artifact.catalog().catalog();
+    catalog.definition_by_oracle_id(id).ok_or_else(missing)
+}
+
+fn inspect_index_row(row: &BulkIndexRow, role: DeckRole, issues: &mut Vec<CardGapIssue>) {
+    issues.extend(compile_gap(row));
     match row.facts.commander_legality {
         CommanderLegality::Legal => {}
         CommanderLegality::NotLegal => {
@@ -480,20 +500,36 @@ pub fn inspect_definition(
             issues.push(CardGapIssue::new(CardGapCode::BasicLandColor));
         }
     }
-    // Every validated definition executes (CR 113.3: each ability is a cell
-    // with an executor), so the headless tier adds no card gap of its own.
+    issues.extend(copy_capacity_gap(d));
+}
+
+/// Every validated definition executes (CR 113.3: each ability is a cell
+/// with an executor), so the headless tier adds no card gap of its own.
+pub(super) fn copy_capacity_gap(d: &Definition) -> Option<CardGapIssue> {
     let copies: Vec<_> = d
         .requirements()
         .into_iter()
         .filter(|c| copy_capacity_unreviewed(*c))
         .collect();
-    if !copies.is_empty() {
-        issues.push(CardGapIssue {
-            code: CardGapCode::CopyCapacityUnreviewed,
-            reason_code: None,
-            capabilities: copies,
-        });
-    }
+    (!copies.is_empty()).then_some(CardGapIssue {
+        code: CardGapCode::CopyCapacityUnreviewed,
+        reason_code: None,
+        capabilities: copies,
+    })
+}
+
+/// `catalog` with only the cards of `ids`.
+pub(super) fn project_catalog(catalog: &Catalog, ids: BTreeSet<&str>) -> Result<Catalog, String> {
+    let definitions = ids.into_iter().map(|id| {
+        let definition = catalog.definition_by_oracle_id(id);
+        definition.cloned().ok_or("validated definition vanished")
+    });
+    Ok(Catalog {
+        schema_version: catalog.schema_version,
+        rules_edition: catalog.rules_edition.clone(),
+        rules_sha256: catalog.rules_sha256.clone(),
+        definitions: definitions.collect::<Result<_, _>>()?,
+    })
 }
 
 fn copy_capacity_unreviewed(capability: Capability) -> bool {
@@ -649,19 +685,9 @@ impl<'a> DynamicPodTemplate<'a> {
     ) -> Result<Self, DynamicAdmissionError> {
         let catalog = artifact.catalog().catalog();
         let decks = decks.each_ref().map(|rows| NormalizedDeck::new(rows));
-        let mut selected = BTreeMap::<&str, &Definition>::new();
-        for row in decks.iter().flat_map(|deck| &deck.cards) {
-            let definition = catalog
-                .definition_by_oracle_id(&row.oracle_id)
-                .ok_or_else(|| unavailable("validated deck definition vanished".into()))?;
-            selected.insert(&row.oracle_id, definition);
-        }
-        let projection = Catalog {
-            schema_version: catalog.schema_version,
-            rules_edition: catalog.rules_edition.clone(),
-            rules_sha256: catalog.rules_sha256.clone(),
-            definitions: selected.into_values().cloned().collect(),
-        };
+        let selected =
+            (decks.iter().flat_map(|deck| &deck.cards)).map(|row| row.oracle_id.as_str());
+        let projection = project_catalog(catalog, selected.collect()).map_err(unavailable)?;
         Ok(Self {
             decks,
             projection: ValidatedCatalog::detached(projection).map_err(unavailable)?,

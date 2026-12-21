@@ -5,8 +5,10 @@ use crate::*;
 /// The keyword row (CR 702): evergreen keywords with no parameters.
 fn keyword(d: &Definition, k: KeywordAbility) -> bool {
     use KeywordAbility as K;
-    // CR 702.131b. Spell ascend (702.131a) needs a resolving instruction.
-    if k == K::Ascend {
+    // CR 702.131b: spell ascend (702.131a) needs a resolving instruction.
+    // CR 702.11b, 702.12b, 702.18a: hexproof, indestructible and shroud
+    // are written for any permanent.
+    if matches!(k, K::Ascend | K::Hexproof | K::Indestructible | K::Shroud) {
         return matches!(
             d.characteristics.kind,
             CardKind::Artifact
@@ -48,15 +50,12 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
                 | K::FirstStrike
                 | K::DoubleStrike
                 | K::Menace
-                | K::Hexproof
-                | K::Shroud
                 | K::Flying
                 | K::Reach
                 | K::Vigilance
                 | K::Haste
                 | K::Lifelink
                 | K::Deathtouch
-                | K::Indestructible
                 // CR 702.16a-f: printed protection from one fixed color.
                 | K::ProtectionFromWhite
                 | K::ProtectionFromBlue
@@ -78,9 +77,12 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
                 | K::Flanking
                 | K::Decayed
         ),
-        CardKind::Artifact | CardKind::Enchantment => matches!(k, K::Flash | K::Indestructible),
-        CardKind::Land => k == K::Indestructible,
-        CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker | CardKind::Kindred => false,
+        CardKind::Artifact | CardKind::Enchantment => k == K::Flash,
+        CardKind::Land
+        | CardKind::Instant
+        | CardKind::Sorcery
+        | CardKind::Planeswalker
+        | CardKind::Kindred => false,
     }
 }
 
@@ -316,9 +318,12 @@ pub(super) fn check_alternative_costs(d: &Definition) -> Result<(), String> {
         })
         .collect::<Vec<_>>();
     if d.alternative_spell.is_some()
-        && d.alternative_cost
-            .as_ref()
-            .is_none_or(|cost| cost.identity != crate::OVERLOAD_COST)
+        && d.alternative_cost.as_ref().is_none_or(|cost| {
+            !matches!(
+                cost.identity.as_str(),
+                crate::OVERLOAD_COST | crate::MUTATE_COST
+            )
+        })
     {
         return cell("keyword", "alternative-program");
     }
@@ -397,6 +402,22 @@ pub(super) fn check_alternative_costs(d: &Definition) -> Result<(), String> {
                             && alternate.additional_costs == base.additional_costs
                             && alternate.optional_additional_costs == base.optional_additional_costs
                     }) => {}
+        // CR 702.140a: only a creature spell mutates, and its target rides on
+        // the alternative program alone.
+        Some(cost)
+            if cost.identity == crate::MUTATE_COST
+                && !cost.repeatable
+                && cost.condition.is_none()
+                && cost.permanent_completion.is_none()
+                && evoke_triggers.is_empty()
+                && c.kind == CardKind::Creature
+                && d.back_face.is_none()
+                && !d.announces_x()
+                && c.hybrid_mana.is_empty()
+                && cost.mana_only().is_some_and(valid_alternative_mana)
+                && d.spell
+                    .as_ref()
+                    .is_some_and(|base| d.alternative_spell == Some(base.mutating())) => {}
         Some(cost)
             if cost.identity == crate::DISTURB_COST
                 && !cost.repeatable

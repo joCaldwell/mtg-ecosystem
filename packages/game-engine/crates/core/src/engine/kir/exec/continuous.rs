@@ -170,6 +170,7 @@ fn fixed_resolved_change(
         Change::SwitchPowerToughness => ResolvedChange::SwitchPowerToughness,
         Change::Controller { .. } | Change::Copy { .. } => return Ok(None),
         Change::GrantAbility { .. }
+        | Change::AbilitiesOf { .. }
         | Change::AddSupertype { .. }
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. } => {
@@ -242,7 +243,7 @@ fn continuous_kind(
         } => entry
             .kind
             .event_binding()?
-            .live_object(txn, *role)
+            .live_object(txn, *role)?
             .into_iter()
             .collect(),
         SetExpr::One {
@@ -421,8 +422,8 @@ fn copy_effect(
                     location: GainedAbilityLocation::Printed { index },
                 };
                 // CR 708.2: face-down values have no abilities to add to.
-                if let CopiedValues::Card { gained, .. } = &mut values {
-                    gained.push(ability);
+                if !matches!(values, CopiedValues::FaceDown { .. }) {
+                    values.gain(ability);
                 }
             }
             CopyException::Ability { .. } => return Err("quoted ability outside entry copy".into()),

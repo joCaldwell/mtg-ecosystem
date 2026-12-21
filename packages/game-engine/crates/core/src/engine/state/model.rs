@@ -234,6 +234,12 @@ pub struct Object {
     /// (CR 613.7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_ends: Option<CopyEnd>,
+    /// CR 731.2: the components of this merged permanent, topmost first and
+    /// this object's own card among them; empty while nothing merged with
+    /// it. Only this row holds the others, each as the incarnation it was
+    /// when it merged. `copy` holds the values they give it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<ObjectId>,
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
@@ -267,12 +273,16 @@ impl StackInstance {
 }
 /// CR 708.2a: how a face-down spell or permanent came to be face down,
 /// which decides how it may be turned face up.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FaceDown {
-    /// CR 702.37c, 702.168a: cast face down for a printed face-down cost,
+    /// CR 702.37c: cast face down for a printed face-down cost,
     /// or resolved from such a spell.
     Cast,
+    /// CR 702.168b: cast with disguise.
+    Disguised,
+    /// CR 701.58a: cloaked by an effect.
+    Cloaked,
     /// CR 701.40a: manifested from a library; turned face up for its mana
     /// cost if it is a creature card (CR 701.40b) or for a printed
     /// face-down cost (CR 701.40c).

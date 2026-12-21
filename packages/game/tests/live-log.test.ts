@@ -9,6 +9,7 @@ import { decisionBudget, enqueue, heldSeat, overdue, owedBy, stepBeats, withArri
 import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
 import { observeLog, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
+import { keepLog, takeLog } from '../web/src/session/effects/kept-table.ts';
 import opening from './current-opening.ts';
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 
@@ -63,6 +64,19 @@ function lines(log: LiveLog, v: View = log.view!): string[] {
   return liveLogPanel(log, v, metadata).turns.flatMap((row) => row.turns ?? [row]).flatMap((turn) => turn.runs().flatMap((run) =>
     run.lines.flatMap((line) => [`${run.seat ? run.name : 'You'}: ${line.parts.map(text).join('')}${line.digest ? ` · ${line.digest}` : ''}`, ...(line.details ?? []).map((d) => `  ${d.parts.map(text).join('')}`)])));
 }
+
+test('a reload keeps the lines this tab read, and the log goes on', () => {
+  const kept = new Map<string, string>(), was = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) } });
+  try {
+    const held = view({ objects: [card('h', 'land', hand())] }), played = view({ lands: 1, objects: [card('l', 'land', field)] });
+    const before = read(held, played);
+    keepLog(before);
+    const after = observeLog(takeLog('match'), 'match', steps(played, view({ lands: 1, objects: [card('l', 'land', field)], players: [seat(0, { life: '38' }), seat(1)] })));
+    assert.ok(lines(before).length);
+    assert.deepEqual(lines(after), [...lines(before), 'You: Lost 2 life (38)']);
+  } finally { if (was) Object.defineProperty(globalThis, 'sessionStorage', was); else Reflect.deleteProperty(globalThis, 'sessionStorage'); }
+});
 
 test('public ballots are visible on resume and logged once as a vote progresses', () => {
   const vote = { id: 0, turn: 3, source: { kind: 'spell' as const, oracle_id: 'bolt' }, options: ['death', 'torture'] };
@@ -146,12 +160,15 @@ test('a land drop, a cast and its resolution; another player casts from a hidden
   assert.deepEqual(turn.counts, { drawn: 0, lands: 1, spells: 2 });
   assert.deepEqual(turn.played.map((p) => [p.card.name, p.seat]), [['Plain Land', 0], ['Bear', 0], ['Relic', 1]]);
 });
-test('a land played from the graveyard reads as a land play from there', () => {
+test('a land played from the graveyard or the library reads as a land play from there', () => {
   const log = read(view({ objects: [card('g1', 'land', yard())] }), view({ lands: 1, objects: [card('b1', 'land', field)] }));
   assert.deepEqual(lines(log), ['You: Played [Plain Land] from the graveyard']);
   assert.equal(liveLogPanel(log, log.view!, metadata).turns[0]!.counts.lands, 1);
   const both = read(view({ objects: [card('g2', 'land', yard()), card('h2', 'land', hand())] }), view({ lands: 1, objects: [card('b2', 'land', field), card('b3', 'land', field)] }));
   assert.deepEqual(lines(both).sort(), ['You: Played [Plain Land]', 'You: Put [Plain Land] onto the battlefield from the graveyard']);
+  // Core names a card played off the library's top, never seen there.
+  const [c, d] = steps(view(), view({ lands: 1, objects: [card('b4', 'land', field)] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [c!, { ...d!, events: [{ kind: 'moved', from: { zone: 'library', owner: 0 }, to: field, previous: 't', successor: 'b4' }] }])), ['You: Played [Plain Land] from the library']);
 });
 test('core\'s phasing reads where it happened: out before the spell resolves, in under the new turn, as is an upkeep trigger', () => {
   const bear = (extra = {}) => card('b1', 'bear', field, 1, extra), zap = card('g3', 'bolt', yard()), triggered = { ability: { origin: 'intrinsic' as const, index: 0 }, handle: 't', oracle_id: 'alpha', source: null };
@@ -196,6 +213,10 @@ test('an activation completing between views is named once unless withdrawn', ()
   const bears = view({ objects: [card('r', 'relic', field, 1, { copied_oracle_id: 'bear' })] }), became = { kind: 'became_copy', object: 'r', copied_oracle_id: 'bear' } as const;
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...steps(view(), bears)[1]!, events: [push, by('resolution'), became, end] }])),
     [expected[0], `${expected[1]} · Relic became a copy of Bear`, '  [Relic] became a copy of [Bear]']);
+  // CR 607.2a, 113.7a: a borrowed ability is printed on the exiled card; its source keeps the name.
+  const borrowed = view({ objects: [card('r', 'relic', field, 1, { granted_abilities: [{ grantor_oracle_id: 'bear', kind: 'activated', text: 'From Bear: {T}', id: { grant: 'borrowed', grantor: 'r', member: 'x', change: 0, static_ability: 0, position: { kind: 'activated', index: 0 } } }] })] });
+  const [lent, used] = steps(borrowed, borrowed);
+  assert.deepEqual(lines(observeLog(null, 'match', [lent!, { ...used!, events: [{ ...push, ability: { ...push.ability, oracle_id: 'bear' } }, end] }])), expected);
   // Thraben Gargoyle: its transform ability turns the source over as it resolves, and keeps the name it was activated under, whenever the source turned.
   const side = (active_face: 'front' | 'back') => view({ objects: [card('r', 'gargoyle', field, 1, { faces: { layout: 'transforming', front_name: 'Thraben Gargoyle', back_name: 'Stonewing Antagonizer', active_face } })] });
   const up = { ...push, ability: { ...push.ability, oracle_id: 'gargoyle' } }, waits = (v: View) => ({ ...v, stack: [spell('', 1, { handle: 'k', spell: null, ability: up.ability })] });
@@ -485,6 +506,18 @@ test("core's designations: goaded, monstrous, and a Room's door by its printed h
   assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [designated('b1', 'goaded'), designated('b2', 'goaded'), designated('a1', 'monstrous'), designated('r1', { unlocked: { half: 'right' } })] }])),
     ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door]']);
 });
+test('a mutating spell says what it merged with or that it entered alone, and a merged creature says where each card went (CR 702.140, 731.3)', () => {
+  const merged = [{ oracle_id: 'alpha', name: 'Alpha' }, { oracle_id: 'bear', name: 'Bear' }], aim = { announced: 'b', current: 'b', legal: true, role: null };
+  const host = card('b', 'bear', field), cast = [card('s', 'alpha', stack)], pile = card('b', 'alpha', field, 0, { merged });
+  const after = (from: View, to: View, ...events: unknown[]) => { const [p, q] = steps(from, to); return lines(observeLog(null, 'match', [p!, { ...q!, events: events as Event[] }])); };
+  const lands = (successor: string) => [by('resolution', 's'), ended('s', { destination: field, successor })], went = (to: Zone) => ['alpha', 'bear'].map((oracle_id) => ({ kind: 'moved', from: field, to, previous: 'b', oracle_id }));
+  const aimed = [spell('s', 0, { handle: 's', targets: [aim] as never })];
+  assert.deepEqual(after(view({ objects: [host, ...cast], stack: aimed }), view({ objects: [pile] }), ...lands('b')), ['You: [Alpha] resolved · merged with your Bear', '  Targeted your [Bear]']);
+  assert.deepEqual(after(view({ objects: cast, stack: aimed }), view({ objects: [card('n', 'alpha', field)] }), ...lands('n')), ['You: [Alpha] resolved · entered as its own creature, its target was gone']);
+  assert.deepEqual(after(view({ objects: [pile] }), view(), ...went(hand())), ['You: Returned 2 to hand: [Alpha], [Bear]']);
+  assert.deepEqual(after(view({ objects: [pile] }), view(), ...went(yard())), ['You: [Alpha] died', 'You: [Bear] went to the graveyard']);
+  assert.deepEqual(after(view({ objects: [pile] }), view(), ...went(yard()).map((e) => ({ ...e, sacrificed: true }))), ['You: Sacrificed [Alpha]', 'You: [Bear] went to the graveyard']);
+});
 const exile: Zone = { zone: 'exile' };
 test('face-down cards pair by a shared identity, or as a face-down spell resolving', () => {
   const down = { face_down: true } as Partial<VisibleObject>;
@@ -576,8 +609,9 @@ test('a player leaving reads after the life it cost, with the permanents removed
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'life_changed', player: 1, previous: '3', current: '-2' },
     { kind: 'player_left', player: 1, objects: ['l1', 'l2'], permanents: 2 }] }])), ['Seat 2: Lost 5 life (-2)', 'Seat 2: Left the game\u00a0· 2 permanents removed']);
 });
-test('the monarch and the city\'s blessing read once gained', () => {
-  assert.deepEqual(lines(read(view(), view({ players: [seat(0, { monarch: true, citys_blessing: true }), seat(1)] }))), ['You: Became the monarch', "You: Got the city's blessing"]);
+test('the monarch, the city\'s blessing and an emblem read once gained', () => {
+  const emblems = [{ owner: 0, creator: 'alpha', abilities: ['Fly.'] }], players = [seat(0, { monarch: true, citys_blessing: true }), seat(1)];
+  assert.deepEqual(lines(read(view({ emblems: [{ ...emblems[0]!, owner: 1 }] }), view({ players, emblems }), view({ players, emblems }))), ['You: Became the monarch', "You: Got the city's blessing", 'You: Got an emblem from [Alpha]']);
 });
 
 test('rounds keep counting passes around the table after the first player leaves', () => {

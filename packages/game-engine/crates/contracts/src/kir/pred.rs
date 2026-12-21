@@ -117,6 +117,11 @@ pub enum Atom {
     Tapped,
     #[serde(deserialize_with = "no_operands")]
     Untapped,
+    /// CR 110.5, 708.2: status of the permanent, independent of its copiable values.
+    #[serde(deserialize_with = "no_operands")]
+    FaceUp,
+    #[serde(deserialize_with = "no_operands")]
+    FaceDown,
     /// CR 506.4: an attacking creature; with `defender`, one attacking a
     /// player or planeswalker that passes the test (CR 506.2, 508.1b). A
     /// creature whose planeswalker was removed from combat attacks no one
@@ -245,8 +250,8 @@ impl Atom {
             self,
             Atom::SharesValue {
                 characteristic: SharedCharacteristic::Name,
-                set: SetExpr::LinkedExile {}
-            }
+                set: SetExpr::LinkedExile { filter }
+            } if filter.is_empty()
         )
     }
 
@@ -599,7 +604,12 @@ pub enum SetExpr {
     /// CR 607.2a, 607.3, 400.7: the cards now in exile that the linked
     /// exile instruction of this object put there, read by the invocation's
     /// source incarnation; every such card, and none of an earlier object.
-    LinkedExile {},
+    /// `filter` narrows them by their own characteristics and is read only
+    /// by [`Change::AbilitiesOf`]; every other reader refuses one.
+    LinkedExile {
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        filter: Pred,
+    },
     /// CR 400.7, 702.51c: the exact permanents tapped to pay this cost of
     /// the spell, or of the spell that became this permanent.
     TappedFor { cost: TapCost },

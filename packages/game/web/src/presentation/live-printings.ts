@@ -8,6 +8,12 @@ export function seatHandle(player: number): string {
   return `seat:${player}`;
 }
 
+/** CR 113.7a, 708.2: an anonymous intrinsic trigger keeps its public line
+ * even when its source turns up or leaves. */
+export function anonymousTrigger(trigger: View['stack'][number]['triggered']): string | null {
+  return trigger?.ability.origin === 'intrinsic' && trigger.oracle_id == null ? trigger.text ?? null : null;
+}
+
 /** The permitted view a live table renders. */
 export type View = Observation['view'];
 export type VisibleObject = View['objects'][number];
@@ -167,6 +173,9 @@ export function departedToken(source: TokenNamed, tokens: TokenPrintings, images
 /** Whether core names an ability's or effect's source as a card other than
  * the one `object` shows: the source has become a copy of something else
  * since (CR 113.7a, 707.2), or is face down. Otherwise the object's own face
- * says it better, as a double-faced card's active one does. */
+ * says it better, as a double-faced card's active one does. A borrowed
+ * ability is named for the card it is printed on, and `object` is still its
+ * source (CR 607.2a). */
 export const namedApart = (object: VisibleObject, oracleId: string | null | undefined): boolean =>
-  !!oracleId && (object.face_down || (object.copied_oracle_id ?? object.oracle_id) !== oracleId);
+  !!oracleId && (object.face_down || ((object.copied_oracle_id ?? object.oracle_id) !== oracleId
+    && !object.granted_abilities?.some((g) => g.id.grant === 'borrowed' && g.grantor_oracle_id === oracleId)));

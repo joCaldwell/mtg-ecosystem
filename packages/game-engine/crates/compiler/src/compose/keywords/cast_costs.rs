@@ -271,11 +271,37 @@ pub(in crate::compose) fn overload(
     block: u32,
     text: &str,
 ) -> Result<OptionalCostDeclaration, Failure> {
+    alternate_program(
+        keyword,
+        mtg_contracts::OVERLOAD_COST,
+        "Overload",
+        block,
+        text,
+    )
+}
+
+/// CR 702.140a: mutate is an alternative mana cost.
+pub(in crate::compose) fn mutate(
+    keyword: &ast::KeywordInstance,
+    block: u32,
+    text: &str,
+) -> Result<OptionalCostDeclaration, Failure> {
+    alternate_program(keyword, mtg_contracts::MUTATE_COST, "Mutate", block, text)
+}
+
+/// An alternative mana cost that also changes the spell's program.
+fn alternate_program(
+    keyword: &ast::KeywordInstance,
+    identity: &str,
+    name: &str,
+    block: u32,
+    text: &str,
+) -> Result<OptionalCostDeclaration, Failure> {
     Ok(OptionalCostDeclaration {
-        identity: mtg_contracts::OVERLOAD_COST.into(),
+        identity: identity.into(),
         source_block: block,
         terms: vec![CostTerm::Mana {
-            cost: keyword_mana(keyword, "Overload", text)?,
+            cost: keyword_mana(keyword, name, text)?,
         }],
         repeatable: false,
         permanent_completion: None,
@@ -416,7 +442,7 @@ pub(in crate::compose) fn mode_cost_instance(
     }))
 }
 
-/// CR 702.37a-b: "Morph [cost]" or "Megamorph [cost]" with one fixed mana
+/// CR 702.37a-b, 702.168a,e: morph, megamorph or disguise with one fixed mana
 /// cost. Nonmana morph costs (reveal, discard, life, return, sacrifice)
 /// reject under `keyword:{name}:cost`.
 pub(in crate::compose) fn face_down(
@@ -424,6 +450,10 @@ pub(in crate::compose) fn face_down(
     text: &str,
 ) -> Result<FaceDownCast, Failure> {
     let (kind, name) = match keyword.keyword.as_str() {
+        "disguise" if text.contains("{X}") => {
+            return Err(unsupported("keyword", "keyword:disguise:x"));
+        }
+        "disguise" => (FaceDownKind::Disguise, "Disguise"),
         "morph" => (FaceDownKind::Morph, "Morph"),
         "megamorph" => (FaceDownKind::Megamorph, "Megamorph"),
         other => return Err(unsupported("keyword", format!("keyword:{other}"))),

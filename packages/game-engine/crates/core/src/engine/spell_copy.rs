@@ -820,6 +820,7 @@ pub(super) fn original_targets(
     choice: &ResolutionChoice,
 ) -> Result<Vec<Candidate<Rules>>, String> {
     let targets = match choice {
+        ResolutionChoice::MergePlace => vec![],
         ResolutionChoice::Retarget { affected } => {
             let entry = txn.entry(*affected)?;
             freeze_target_tuple(entry, txn.program_for(entry)?)?
@@ -1374,7 +1375,7 @@ fn place_spell_copies(
     rules
         .stack
         .iter_mut()
-        .chain(rules.detached.values_mut())
+        .chain(rules.cold.detached.values_mut())
         .find(|entry| entry.id == frame.stack_id)
         .ok_or("missing resolving copy owner")?
         .cast_children

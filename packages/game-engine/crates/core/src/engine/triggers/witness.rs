@@ -92,72 +92,117 @@ impl RulesTxn {
     ) -> Result<(), String> {
         collect_trigger_witness(self, before, event, witness)
     }
-
-    #[inline]
-    pub(super) fn collect_trigger_witness_staged(
-        &mut self,
-        before: Option<ActualTriggerContext<'_>>,
-        event: TriggerOccurrenceId,
-        witness: TriggerEventWitness,
-    ) -> Result<(), String> {
-        collect_trigger_witness_staged(self, before, event, witness)
-    }
 }
 
 fn collect_trigger_witness(
-    txn: &mut RulesTxn,
-    before: Option<ActualTriggerContext<'_>>,
-    event: TriggerOccurrenceId,
-    witness: TriggerEventWitness,
-) -> Result<(), String> {
-    // Prepare the complete payload/history transaction off-state as well.
-    // Even a direct collector failure publishes no sibling, handle or trace.
-    let mut staged = txn.fork();
-    staged.in_rule_step = txn.in_rule_step;
-    match staged.collect_trigger_witness_staged(before, event, witness) {
-        Ok(()) => {
-            txn.commit_staged_state(staged);
-            Ok(())
-        }
-        Err(reason) => {
-            txn.rules_mut().typed_fault = staged.state.rules.typed_fault.clone();
-            Err(reason)
-        }
-    }
-}
-
-fn collect_trigger_witness_staged(
     txn: &mut RulesTxn,
     mut before: Option<ActualTriggerContext<'_>>,
     event: TriggerOccurrenceId,
     witness: TriggerEventWitness,
 ) -> Result<(), String> {
-    let after = txn.pre_event();
-    // CR 601.2i: the paid cast has its own occurrence id. Mana spent
-    // shares the cast witness but must not fire the watch again.
-    if matches!(event, TriggerOccurrenceId::Cast(_)) {
-        txn.collect_delayed_triggers(&after, &event, &witness)?;
+    // Prepare the complete payload/history transaction off-state, lazily
+    // forking only if a delayed trigger or normal trigger actually mutates
+    // state. Even a direct collector failure publishes nothing.
+    let mut staged: Option<RulesTxn> = None;
+    let outcome = (|| -> Result<(), String> {
+        // CR 601.2i: the paid cast has its own occurrence id. Mana spent
+        // shares the cast witness but must not fire the watch again.
+        if matches!(event, TriggerOccurrenceId::Cast(_))
+            && !txn.state.rules.resolution_triggers.is_empty()
+        {
+            let out = staged.get_or_insert_with(|| {
+                let mut s = txn.fork();
+                s.in_rule_step = txn.in_rule_step;
+                s
+            });
+            out.collect_delayed_triggers(txn, &event, &witness)?;
+        }
+        // CR 603.6c, 603.10a: "from anywhere" never looks back, even
+        // when a permanent dies. The same move can also have look-back
+        // observers, as can a card leaving a graveyard and entering play.
+        let passes: &[Option<bool>] = if witness.leaves_graveyard() || witness.dies() {
+            &[Some(false), Some(true)]
+        } else {
+            &[None]
+        };
+        for &split in passes {
+            collect_pass(txn, &mut staged, before.as_mut(), &event, &witness, split)?;
+        }
+        if let Some(out) = staged.as_mut() {
+            out.check_history_capacity()?;
+        } else {
+            txn.check_history_capacity()?;
+        }
+        Ok(())
+    })();
+    match outcome {
+        Ok(()) => {
+            if let Some(out) = staged {
+                txn.commit_staged_state(out);
+            }
+            Ok(())
+        }
+        Err(reason) => {
+            if let Some(out) = staged {
+                txn.rules_mut().typed_fault = out.state.rules.typed_fault.clone();
+            }
+            Err(reason)
+        }
     }
-    // CR 603.6c, 603.10a: "from anywhere" never looks back, even
-    // when a permanent dies. The same move can also have look-back
-    // observers, as can a card leaving a graveyard and entering play.
-    let passes: &[Option<bool>] = if witness.leaves_graveyard() || witness.dies() {
-        &[Some(false), Some(true)]
-    } else {
-        &[None]
-    };
-    for &split in passes {
-        collect_pass(txn, &after, before.as_mut(), &event, &witness, split)?;
-    }
-    txn.check_history_capacity()?;
-    Ok(())
+}
+
+/// Cards in battlefield/graveyard/exile that carry at least one intrinsic or
+/// copy-gained triggered ability, in ascending `CardId` order. Cached in
+/// `LayerCache` so common trigger scans skip lands and triggerless permanents.
+fn intrinsic_trigger_cards(observers: &RulesTxn) -> &[CardId] {
+    observers
+        .state
+        .rules
+        .intrinsic_trigger_cards_cache()
+        .get_or_init(|| {
+            let mut cards = Vec::new();
+            for &card in observers.state.rules.objects.outside_libraries() {
+                let Some(object) = observers.state.rules.objects.get(&card) else {
+                    continue;
+                };
+                let interesting = match object.zone {
+                    Zone::Graveyard { .. } => {
+                        observers
+                            .copiable_definition(object.id)
+                            .map_or(true, |def| {
+                                def.triggered
+                                    .iter()
+                                    .any(|a| a.functioning_zone == FunctioningZone::Graveyard)
+                            })
+                    }
+                    Zone::Exile if object.exiled_face_down.is_none() => {
+                        observers
+                            .copiable_definition(object.id)
+                            .map_or(true, |def| !def.triggered.is_empty())
+                            || !observers.gained_abilities(object).is_empty()
+                    }
+                    Zone::Battlefield if object.present_on_battlefield() => {
+                        observers
+                            .copiable_definition(object.id)
+                            .map_or(true, |def| !def.triggered.is_empty())
+                            || !observers.gained_abilities(object).is_empty()
+                    }
+                    _ => false,
+                };
+                if interesting {
+                    cards.push(card);
+                }
+            }
+            cards.into()
+        })
+        .as_ref()
 }
 
 /// One collection pass: with `split`, only the patterns that do (`true`) or
 /// don't look back.
 fn collect_pass(
-    txn: &mut RulesTxn,
     after: &RulesTxn,
+    staged: &mut Option<RulesTxn>,
     mut before: Option<&mut ActualTriggerContext<'_>>,
     event: &TriggerOccurrenceId,
     witness: &TriggerEventWitness,
@@ -222,11 +267,21 @@ fn collect_pass(
         Card(&'a Object),
         Emblem(&'a emblems::Emblem),
     }
-    let objects = observers
-        .state
-        .rules
-        .objects
-        .values()
+    let summary = observers.static_summary();
+    let may_have_granted_triggers =
+        summary.unresolved || summary.grant_ability || !observers.state.rules.effects.is_empty();
+    let use_intrinsic_cache = !may_have_granted_triggers
+        && !source_status
+        && cast_source.is_none()
+        && !matches!(&witness, TriggerEventWitness::StaticApplied { .. });
+    let candidate_cards: &[CardId] = if use_intrinsic_cache {
+        intrinsic_trigger_cards(observers)
+    } else {
+        observers.state.rules.objects.outside_libraries()
+    };
+    let objects = candidate_cards
+        .iter()
+        .filter_map(|card| observers.state.rules.objects.get(card))
         .filter(|object| {
             !matches!(object.zone, Zone::Library { .. } | Zone::Command { .. })
                 && (!source_status || Some(object.id) == subject)
@@ -242,9 +297,6 @@ fn collect_pass(
         .iter()
         .filter(|_| !source_status)
         .map(Holder::Emblem);
-    let summary = observers.static_summary();
-    let may_have_granted_triggers =
-        summary.unresolved || summary.grant_ability || !observers.state.rules.effects.is_empty();
     // CR 707.9a: a copy can trigger even when its base face cannot.
     let no_triggers = |object: &Object| -> Result<bool, String> {
         Ok(!may_have_granted_triggers
@@ -329,7 +381,9 @@ fn collect_pass(
         let chosen = object
             .and_then(|object| object.entry_selection.as_ref())
             .and_then(|selection| selection.chosen_type());
-        for (ability, definition) in abilities {
+        for held in abilities {
+            let (ability, definition) = (held.ability, held.definition);
+            let printed = || held.key.ok_or("printed trigger without its values key");
             for pattern in definition.condition.event_alternatives() {
                 if pattern.casts_source() != object.is_some_and(|object| object.zone == Zone::Stack)
                     || split.is_some_and(|back| pattern.looks_back() != back)
@@ -376,7 +430,7 @@ fn collect_pass(
                         (EffectiveTriggerAbility::Intrinsic { index }, Some(object)) => {
                             Ok(TriggerUse {
                                 source: object.id,
-                                key: observers.values_key(object.id)?,
+                                key: printed()?,
                                 ability: index,
                             })
                         }
@@ -387,12 +441,13 @@ fn collect_pass(
                 // the source's controller has not yet taken the action this
                 // turn through this incarnation's ability. Accepting the
                 // action at resolution records it.
+                let live_txn = staged.as_ref().unwrap_or(after);
                 let action_taken = definition.condition.action_once_each_turn()
                     && match (ability, object) {
                         (EffectiveTriggerAbility::Intrinsic { index }, Some(object)) => {
-                            txn.state.rules.action_uses.contains(&ActionUse {
+                            live_txn.state.rules.action_uses.contains(&ActionUse {
                                 source: object.id,
-                                key: observers.values_key(object.id)?,
+                                key: printed()?,
                                 ability: index,
                                 player: you,
                             })
@@ -401,9 +456,9 @@ fn collect_pass(
                     };
                 if matches
                     && !action_taken
-                    && use_key.is_none_or(|key| !txn.state.rules.trigger_uses.contains(&key))
+                    && use_key.is_none_or(|key| !live_txn.state.rules.trigger_uses.contains(&key))
                     // CR 102.1, 500.1: "during your turn" or an opponent's.
-                    && super::in_turn_window(txn, definition.condition.turn(), you)
+                    && super::in_turn_window(live_txn, definition.condition.turn(), you)
                     && match object {
                         Some(object) => matches!(
                             (definition.functioning_zone, object.zone),
@@ -612,10 +667,7 @@ fn collect_pass(
                                 &TriggerInstance {
                                     ability,
                                     source: object.map(|object| object.id),
-                                    key: match &source_facts {
-                                        Some(facts) => observers.fact_key(facts)?,
-                                        None => None,
-                                    },
+                                    key: held.key,
                                     controller: you,
                                     source_facts: source_facts.as_ref(),
                                     witness: &matched_witness,
@@ -638,6 +690,11 @@ fn collect_pass(
                         // CR 114.5: a command-zone gate keeps its evidence on the
                         // trigger, without inventing a card for the card trace.
                         if let Some(facts) = &source_facts {
+                            let txn = staged.get_or_insert_with(|| {
+                                let mut s = after.fork();
+                                s.in_rule_step = after.in_rule_step;
+                                s
+                            });
                             txn.record_event(Event::TriggerConditionChecked {
                                 source: facts.object,
                                 controller: you,
@@ -652,6 +709,11 @@ fn collect_pass(
                             continue;
                         }
                     }
+                    let txn = staged.get_or_insert_with(|| {
+                        let mut s = after.fork();
+                        s.in_rule_step = after.in_rule_step;
+                        s
+                    });
                     // CR 603.2c: the placement has one occurrence per
                     // settled counter. A once-per-turn ability uses only one.
                     let mut units = 1;
@@ -734,7 +796,7 @@ fn collect_pass(
                             *ordinal = index / times;
                         }
                         txn.enqueue_trigger(
-                            ability,
+                            (ability, held.key),
                             players,
                             source_facts,
                             grantor,
@@ -1217,6 +1279,7 @@ fn additional_triggers<'a>(
         || !matches!(
             ability,
             EffectiveTriggerAbility::Gained { .. }
+                | EffectiveTriggerAbility::FaceDown { .. }
                 | EffectiveTriggerAbility::Intrinsic { .. }
                 | EffectiveTriggerAbility::Granted { .. }
         )

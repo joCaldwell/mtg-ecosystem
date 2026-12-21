@@ -351,6 +351,8 @@ pub(in crate::engine) fn noun_phrase(
             Atom::Basic => before.push("basic".into()),
             Atom::Tapped => before.push("tapped".into()),
             Atom::Untapped => before.push("untapped".into()),
+            Atom::FaceUp => before.push("face-up".into()),
+            Atom::FaceDown => before.push("face-down".into()),
             Atom::Attacking { .. } => before.push("attacking".into()),
             Atom::Blocking => before.push("blocking".into()),
             Atom::Modified => before.push("modified".into()),
@@ -826,6 +828,8 @@ pub(in crate::engine) fn format_condition(
                 match atom {
                     Atom::Tapped => states.push("tapped"),
                     Atom::Untapped => states.push("untapped"),
+                    Atom::FaceUp => states.push("face-up"),
+                    Atom::FaceDown => states.push("face-down"),
                     Atom::Attacking { .. } => states.push("attacking"),
                     Atom::Blocking => states.push("blocking"),
                     Atom::ControlledBy { player } if filter.0.len() == 1 => {
@@ -1129,32 +1133,16 @@ pub(in crate::engine) fn viewer_object_name(
         .state
         .rules
         .tokens
-        .get(&object.id.card)
+        .get(&object.top().card)
         .filter(|t| t.is_token(object))
     {
-        let copied = if txn.effective_copy(object).is_some() {
-            txn.copied_oracle_id(&txn.copiable_values(CopiableView::Live(object.id)).ok()?)
-                .ok()
-                .flatten()
-        } else {
-            token.spec.copied_oracle_id().map(str::to_owned)
-        };
+        let copied = txn.object_copied_oracle_id(object).ok()?;
         if copied.is_none() {
             return Some(token.generated_definition().ok()?.name.clone());
         }
     }
-    let physical = txn.physical_definition(object.id.card).ok()?;
-    let copied = if txn.effective_copy(object).is_some() {
-        txn.copied_oracle_id(&txn.copiable_values(CopiableView::Live(object.id)).ok()?)
-            .ok()
-            .flatten()
-    } else {
-        txn.state
-            .rules
-            .tokens
-            .get(&object.id.card)
-            .and_then(|c| c.spec.copied_oracle_id().map(str::to_owned))
-    };
+    let physical = txn.physical_definition(object.top().card).ok()?;
+    let copied = txn.object_copied_oracle_id(object).ok()?;
     let card_def = copied
         .as_deref()
         .and_then(|oid| txn.prepared.catalog.definition_by_oracle_id(oid))
@@ -1190,7 +1178,7 @@ pub(in crate::engine) fn viewer_object_name(
                     txn.state
                         .rules
                         .tokens
-                        .get(&object.id.card)
+                        .get(&object.top().card)
                         .filter(|t| t.is_token(object))
                         .and_then(|t| t.generated_definition().ok().map(|d| d.name.clone()))
                 })
@@ -1252,22 +1240,12 @@ pub(in crate::engine) fn effect_source_name(
         let same_card = if oracle_id.is_empty() {
             true
         } else {
-            let copied = if txn.effective_copy(object).is_some() {
-                txn.copiable_values(CopiableView::Live(object.id))
-                    .ok()
-                    .and_then(|v| txn.copied_oracle_id(&v).ok().flatten())
-            } else {
-                txn.state
-                    .rules
-                    .tokens
-                    .get(&object.id.card)
-                    .and_then(|c| c.spec.copied_oracle_id().map(str::to_owned))
-            };
+            let copied = txn.object_copied_oracle_id(object).ok().flatten();
             let physical_oid = txn
                 .state
                 .rules
                 .cards
-                .get(&object.id.card)
+                .get(&object.top().card)
                 .map(|c| c.oracle_id.as_str())
                 .unwrap_or("");
             let is_named_apart = copied.as_deref().is_some_and(|c| c != oracle_id)
@@ -1296,7 +1274,7 @@ fn object_hidden(txn: &RulesTxn, viewer: PlayerId, object_id: ObjectId) -> bool 
             .state
             .rules
             .tokens
-            .get(&object.id.card)
+            .get(&object.top().card)
             .is_some_and(|t| t.is_token(object))
 }
 
@@ -2153,9 +2131,9 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
 }
 
 pub(in crate::engine) fn granted_ability_meta(
-    ability: &mtg_contracts::kir::GrantedAbility,
+    ability: crate::query::GrantedRef<'_>,
 ) -> (mtg_view::GrantedAbilityKind, bool, bool) {
-    use mtg_contracts::kir::GrantedAbility as G;
+    use crate::query::GrantedRef as G;
     match ability {
         G::Mana(m) => (
             mtg_view::GrantedAbilityKind::Mana,

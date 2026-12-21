@@ -92,19 +92,24 @@ def cargo_build(source, profile, targets, log, target=None):
 
 
 SIM_TARGETS = '-p mtg-sim --bin mtg-sim -p mtg-compiler --example compare-archive-tiers'
-SERVER_TARGETS = '-p mtg-server --features schema --bin mtg-server'
+
+
+def server_targets(source):
+    manifest = (Path(source) / 'packages/game-server/Cargo.toml').read_text()
+    features = ' --features schema' if '\nschema =' in manifest else ''
+    return f'-p mtg-server{features} --bin mtg-server'
 
 
 def build(source, out, profile, target=None, log=None, server=False):
     """Build both binaries from `source`; copy them to `out`. With `server`, also
-    build `mtg-server` with `--features schema` and return its path in the target."""
+    build `mtg-server` with `--features schema` when defined and return its path."""
     started = time.monotonic()
     built = cargo_build(source, profile, SIM_TARGETS, log or out / 'build.log', target)
     for name, relative in BINARIES.items():
         shutil.copy2(built / relative, out / name)
     if server:
         server_log = (Path(log).with_name('server-build.log') if log else out / 'server-build.log')
-        built = cargo_build(source, profile, SERVER_TARGETS, server_log, target)
+        built = cargo_build(source, profile, server_targets(source), server_log, target)
     seconds = round(time.monotonic() - started, 1)
     return (seconds, built / 'mtg-server') if server else seconds
 

@@ -90,6 +90,7 @@ impl Walk<'_, '_> {
         match amount {
             Amount::Fixed { .. } => Ok(()),
             Amount::CostPayments { identity } => {
+                self.reads_links = true;
                 if self.scan
                     || (!self.env.granted
                         && self.env.context != Context::Spell
@@ -103,6 +104,17 @@ impl Walk<'_, '_> {
                     Ok(())
                 } else {
                     kind("unlinked payment count")
+                }
+            }
+            // CR 702.140d: only an ability of the merged permanent counts it.
+            Amount::Mutations {} => {
+                if self.scan
+                    || (self.env.context != Context::Spell
+                        && self.env.source_zone == FunctioningZone::Battlefield)
+                {
+                    Ok(())
+                } else {
+                    kind("mutation count without a permanent")
                 }
             }
             // CR 601.2f: read only as a spell cost change's multiplier.
@@ -377,6 +389,7 @@ impl Walk<'_, '_> {
                 ..
             }
             | Amount::CostPayments { .. }
+            | Amount::Mutations {}
             | Amount::History { .. } => Ok(()),
             // CR 102.3, 608.2h: the controller's live opponents.
             Amount::CountPlayers { players } if players.is_opponents_of_you() => Ok(()),

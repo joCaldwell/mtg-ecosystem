@@ -1,18 +1,20 @@
 //! Advice for a committed payment offer, using only the seat's view and public definitions.
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::{Planner, Source, Work, active_face, departure_stable, object_rows};
+use super::{Planner, Source, Work, active_face, definition_faces, departure_stable, object_rows};
 use crate::query::production::{
-    BoardReads, damage_moves_counters, mana_reads_pt, static_interference, triggers_on_mana_tap,
+    BoardReads, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
+    triggers_on_mana_tap,
 };
 use mtg_contracts::kir::{Change, GrantedAbility, StaticEffect};
 use mtg_contracts::{
-    CardKind, Catalog, Color, CostTerm, Definition, FunctioningZone, ManaProduction, Quantity,
+    CardKind, Catalog, ChosenCostAction, Color, CostCardZone, CostTerm, CounterPlacementSubject,
+    Definition, FunctioningZone, ManaProduction, ObjectCost, Quantity,
 };
 use mtg_view::{
-    Action, Answer, Candidate, ManaEffect, ManaSource, ObjectHandle, Observation, PayAnswer,
-    PayStep, PaymentAnchor, PermittedView, Reason, Shape, TapPick, TapSymbol, VisibleAbility,
-    VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
+    Action, Answer, Candidate, Decision, ManaEffect, ManaSource, ObjectHandle, Observation,
+    PayAnswer, PayStep, PaymentAnchor, PermittedView, Reason, Shape, TapPick, TapSymbol, Viewer,
+    VisibleAbility, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,9 +62,9 @@ pub fn payment_advice_with_limit(
     advice(catalog, observation, limit)
 }
 
-fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<PaymentAdvice> {
+fn advice(catalog: &Catalog, observation: &Observation, steps: usize) -> Option<PaymentAdvice> {
     let mut work = Work {
-        remaining: Some(limit),
+        remaining: Some(steps),
     };
     let view = &observation.view;
     let decision = observation.decision.as_ref()?;
@@ -93,24 +95,33 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             return None;
         }
     }
-    match anchor {
+    let entry = match anchor {
         // The spell or ability being put on the stack (CR 601.2g-h, 602.2b)
         // or, mid-resolution, the resolving entry (CR 608.2d, 118.12).
         PaymentAnchor::Stack { stack } => {
             let entry = view.stack.last()?;
-            if entry.handle.as_ref() != Some(stack)
-                || !mana_only_entry(catalog, view, &objects, entry, &mut work)?
-            {
+            if entry.handle.as_ref() != Some(stack) {
                 return None;
             }
+            Some(entry)
         }
         // CR 116.2b, 709.5e, 508.1h-j, 509.1d-f: a special action or a cost
         // to attack or block uses no stack. Life due with it is the seat's.
-        PaymentAnchor::Object { object } if objects.contains_key(&object.0) && life.is_none() => {}
-        PaymentAnchor::Declaration if life.is_none() => {}
+        PaymentAnchor::Object { object } if objects.contains_key(&object.0) && life.is_none() => {
+            None
+        }
+        PaymentAnchor::Declaration if life.is_none() => None,
         PaymentAnchor::Object { .. } | PaymentAnchor::Declaration => return None,
-    }
+    };
+    let limit = |counters: bool, work: &mut Work| match entry {
+        Some(entry) => entry_limit(catalog, view, &objects, entry, counters, work),
+        None => Some(Limit::Free),
+    };
 
+    let first = limit(false, &mut work)?;
+    if first == Limit::Refuse {
+        return None;
+    }
     work.charge(1 + cost.colored.len() + pool.restricted.len())?;
     if let Some(spend) = pool.spend(cost) {
         let pay = match step {
@@ -124,12 +135,66 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             answer: Answer::Pay { pay },
         });
     }
-    let PayStep::Produce {
-        sources,
-        tap_payers,
-        tapped,
+    let payment = Payment {
+        catalog,
+        view,
+        decision,
+        objects: &objects,
+        own: entry
+            .and_then(|entry| entry.ability.as_ref())
+            .and_then(|ability| ability.source.current.as_ref()),
+    };
+    if let Some(plan) = plan(&payment, first, false, &mut work)? {
+        return Some(plan);
+    }
+    // CR 118.3, 122.1: a counter is spent only when nothing else pays.
+    let last = limit(true, &mut work)?;
+    if last == Limit::Refuse {
+        return None;
+    }
+    plan(&payment, last, true, &mut work)?
+}
+
+/// A payment offer that the pool alone doesn't pay.
+struct Payment<'a> {
+    catalog: &'a Catalog,
+    view: &'a PermittedView,
+    decision: &'a Decision<Viewer>,
+    objects: &'a BTreeMap<&'a String, (usize, &'a VisibleObject)>,
+    /// The source of the ability being activated.
+    own: Option<&'a ObjectHandle>,
+}
+
+/// One pass over the offered sources, with the options that remove counters
+/// from their source only under `counters`. None ends the advice: the offer
+/// isn't proved or the work budget is spent. `Some(None)` when this pass
+/// finds no plan.
+fn plan(
+    payment: &Payment<'_>,
+    limit: Limit,
+    counters: bool,
+    work: &mut Work,
+) -> Option<Option<PaymentAdvice>> {
+    let Payment {
+        catalog,
+        view,
+        decision,
+        objects,
+        own,
+    } = *payment;
+    let Shape::Pay {
+        anchor: Some(anchor),
+        cost,
+        pool,
+        step:
+            PayStep::Produce {
+                sources,
+                tap_payers,
+                tapped,
+                ..
+            },
         ..
-    } = step
+    } = &decision.shape
     else {
         return None;
     };
@@ -148,7 +213,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
         if offered_sources.insert(&object.handle.0, offer).is_some() {
             return None;
         }
-        proved.extend(source(catalog, view, index, object, offer, &mut work)?);
+        proved.extend(source(catalog, view, index, object, offer, counters, work)?);
     }
     // CR 702.51a-b, 702.126a: the offer already deducts reservations.
     // An open payer can cover just one offered symbol. C stands for a
@@ -191,6 +256,8 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
                 scoped: true,
                 payer: Some((payer.candidate, pay.via.into())),
                 stable_after_departure: true,
+                removes_counters: false,
+                stable_after_counters: true,
                 tap_other: None,
                 amount: 1.into(),
                 production: ManaProduction::Fixed {
@@ -205,8 +272,15 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             });
         }
     }
+    if limit == Limit::Plain {
+        proved.retain(|source| !source.sacrifices && !source.harm && Some(source.handle) != own);
+    }
     let offered = offered_sources.keys().copied().collect();
-    if proved.is_empty() || !stable_production(catalog, view, &offered, &mut work)? {
+    if proved.is_empty() || counters && !proved.iter().any(|source| source.removes_counters) {
+        return Some(None);
+    }
+    // Production that taps can change is no steadier once counters move.
+    if !stable_production(catalog, view, &offered, counters, work)? {
         return None;
     }
     let mut scoped_mana = BTreeMap::<Color, Quantity>::new();
@@ -226,21 +300,26 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
         used: vec![false; view.objects.len()],
         tapped: vec![false; view.objects.len()],
         departed: Default::default(),
+        counters_removed: false,
         pool: pool.unrestricted.clone(),
         scoped_mana,
+        held: BTreeMap::new(),
+        holds: false,
+        held_back: false,
         plan: vec![],
+        flows: vec![],
         taps: tapped.clone(),
     };
-    if !planner.fund(cost, false, &mut work)? || planner.plan.len() > MAX_ACTIVATIONS {
-        return None;
+    if !planner.plan_cost(cost, work)? || planner.plan.len() > MAX_ACTIVATIONS {
+        return Some(None);
     }
     let taps = planner.taps;
     if planner.plan.is_empty() && taps.len() == tapped.len() {
-        return None;
+        return Some(None);
     }
     work.charge(planner.plan.len() + taps.len())?;
-    if !taps.is_empty() {
-        decision.shape.assign_taps(&taps).ok()?;
+    if !taps.is_empty() && decision.shape.assign_taps(&taps).is_err() {
+        return Some(None);
     }
     let activations = planner
         .plan
@@ -265,21 +344,98 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             })
         })
         .collect::<Option<_>>()?;
-    Some(PaymentAdvice::Plan {
+    Some(Some(PaymentAdvice::Plan {
         anchor: anchor.clone(),
         activations,
         taps,
-    })
+    }))
 }
 
-/// The stack entry a payment belongs to has no part but mana left to pay.
-fn mana_only_entry(
+/// Which sources a plan may use while other terms of the same cost are
+/// still to pay. CR 601.2g-h: the mana window comes before them, so a plan
+/// must leave each one payable. The strictest answer wins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Limit {
+    /// No mana source can spend what the other terms need.
+    Free,
+    /// Only sources that keep every permanent and life total, and never the
+    /// source of the ability being activated. The last pass may still take
+    /// counters from one: `cost_limit` then refuses every other term that
+    /// could need them.
+    Plain,
+    /// No plan: the seat pays by hand.
+    Refuse,
+}
+
+/// The strictest limit among cost terms still to pay, for a pass that may
+/// remove `counters` from its sources.
+fn cost_limit<'t, A: 't>(
+    terms: impl IntoIterator<Item = &'t CostTerm<mtg_contracts::ManaCost, A>>,
+    counters: bool,
+    work: &mut Work,
+) -> Option<Limit> {
+    let chosen = |filter| {
+        if tap_stable(filter, counters) {
+            Limit::Plain
+        } else {
+            Limit::Refuse
+        }
+    };
+    let mut limit = Limit::Free;
+    for term in terms {
+        work.charge(1)?;
+        limit = limit.max(match term {
+            CostTerm::Mana { .. } | CostTerm::RemovePlayerCounters { .. } => Limit::Free,
+            CostTerm::TapSource
+            | CostTerm::PayLife { .. }
+            | CostTerm::RemoveSourceCounters { .. }
+            | CostTerm::PlaceCounters {
+                subject: CounterPlacementSubject::Source,
+                ..
+            }
+            | CostTerm::Loyalty { .. } => Limit::Plain,
+            // The one counter that pays it might be the one a source removes.
+            CostTerm::RemoveChosenCounters { .. } if counters => Limit::Refuse,
+            CostTerm::PlaceCounters {
+                subject: CounterPlacementSubject::Chosen { filter },
+                ..
+            }
+            | CostTerm::RemoveChosenCounters { filter, .. } => chosen(filter),
+            CostTerm::Object { cost } => {
+                let (action, filter) = match cost {
+                    ObjectCost::Source { action } => (*action, None),
+                    ObjectCost::Chosen(cost) => (cost.action, Some(&cost.filter)),
+                };
+                match action {
+                    ChosenCostAction::Discard
+                    | ChosenCostAction::Reveal
+                    | ChosenCostAction::Exile {
+                        from: CostCardZone::Graveyard | CostCardZone::Hand,
+                    } => Limit::Free,
+                    // Any untapped permanent may be the one to tap.
+                    ChosenCostAction::Tap if filter.is_some() => Limit::Refuse,
+                    ChosenCostAction::Tap
+                    | ChosenCostAction::Sacrifice
+                    | ChosenCostAction::ReturnToHand
+                    | ChosenCostAction::Exile {
+                        from: CostCardZone::Battlefield,
+                    } => filter.map_or(Limit::Plain, chosen),
+                }
+            }
+        });
+    }
+    Some(limit)
+}
+
+/// What the stack entry a payment belongs to still has to pay.
+fn entry_limit(
     catalog: &Catalog,
     view: &PermittedView,
     objects: &BTreeMap<&String, (usize, &VisibleObject)>,
     entry: &VisibleStackEntry,
+    counters: bool,
     work: &mut Work,
-) -> Option<bool> {
+) -> Option<Limit> {
     let incomplete = |spell: bool| {
         view.stack
             .iter()
@@ -287,63 +443,74 @@ fn mana_only_entry(
             .count()
     };
     if entry.cast_complete {
-        return Some(incomplete(false) == 0);
+        return (incomplete(false) == 0).then_some(Limit::Free);
     }
     if entry.controller != view.viewer || entry.triggered.is_some() {
-        return Some(false);
+        return None;
     }
     if let Some(ability) = &entry.ability {
-        return Some(
-            incomplete(false) == 1 && mana_only_activation(catalog, objects, ability, entry, work)?,
-        );
+        return (incomplete(false) == 1)
+            .then(|| activation_limit(catalog, objects, ability, entry, counters, work))?;
     }
     if incomplete(true) != 1 {
-        return Some(false);
+        return None;
     }
     let (_, spell) = *objects.get(&entry.spell.as_ref()?.0)?;
     if spell.zone != Zone::Stack || spell.controller != view.viewer || spell.token.is_some() {
-        return Some(false);
+        return None;
     }
-    mana_only_cast(active_face(catalog, spell)?, entry, work)
+    cast_limit(
+        catalog,
+        view,
+        active_face(catalog, spell)?,
+        entry,
+        counters,
+        work,
+    )
 }
 
-/// CR 602.2b: a printed ability whose whole cost is mana, with no hybrid
-/// or mode left to read; any other activation needs manual control.
-fn mana_only_activation(
+/// CR 602.2b: a printed ability with no hybrid or mode left to read; any
+/// other activation needs manual control.
+fn activation_limit(
     catalog: &Catalog,
     objects: &BTreeMap<&String, (usize, &VisibleObject)>,
     ability: &VisibleAbility,
     entry: &VisibleStackEntry,
+    counters: bool,
     work: &mut Work,
-) -> Option<bool> {
+) -> Option<Limit> {
     let index = ability.ability.printed_index()?;
     let (_, source) = *objects.get(&ability.source.current.as_ref()?.0)?;
-    let activated = active_face(catalog, source)?
-        .activated
-        .get(index as usize)?;
-    work.charge(1 + activated.cost.0.len())?;
-    Some(
-        activated.modal.is_none()
-            && activated.hybrid_mana.is_empty()
-            && entry.hybrid_colors.is_empty()
-            && (activated.cost.0.iter()).all(|term| matches!(term, CostTerm::Mana { .. })),
-    )
+    // CR 607.2a, 707.9a: a borrowed or copy-gained ability is printed on the
+    // card the item names; one with two faces leaves the face unsaid.
+    let definition = if ability.oracle_id == source.values_oracle_id() {
+        active_face(catalog, source)?
+    } else {
+        catalog
+            .definition_by_oracle_id(&ability.oracle_id)
+            .filter(|card| card.back_face.is_none())?
+    };
+    let activated = definition.activated.get(index as usize)?;
+    work.charge(1)?;
+    if activated.modal.is_some()
+        || !activated.hybrid_mana.is_empty()
+        || !entry.hybrid_colors.is_empty()
+    {
+        return None;
+    }
+    cost_limit(&activated.cost.0, counters, work)
 }
 
-fn mana_only_cast(
+/// The view doesn't say from which zone the spell was cast, so every
+/// printed route counts (CR 601.2b).
+fn cast_limit(
+    catalog: &Catalog,
+    view: &PermittedView,
     definition: &Definition,
     entry: &VisibleStackEntry,
+    counters: bool,
     work: &mut Work,
-) -> Option<bool> {
-    // CR 601.2g–h: the offer already excludes reserved tap payers and
-    // quotes the remainder. Delve still chooses after the mana window.
-    if definition.delve
-        || definition.retrace
-        || definition.escape.is_some()
-        || !definition.graveyard_costs.is_empty()
-    {
-        return Some(false);
-    }
+) -> Option<Limit> {
     let hybrid = &definition.characteristics.hybrid_mana;
     work.charge(hybrid.len() + entry.hybrid_colors.len())?;
     if entry.hybrid_colors.len() != hybrid.len()
@@ -353,21 +520,37 @@ fn mana_only_cast(
             .zip(hybrid)
             .any(|(choice, symbol)| choice.color().is_none() || !symbol.colors.contains(choice))
     {
-        return Some(false);
+        return None;
+    }
+    let mut limit = cost_limit(&definition.graveyard_costs, counters, work)?;
+    // CR 702.66a: the seat chooses what to exile after the mana window, which
+    // changes the mana due. A sacrificed source would be a card to exile.
+    if definition.delve {
+        work.charge(view.objects.len())?;
+        let graveyard = Zone::Graveyard { owner: view.viewer };
+        limit = limit.max(if view.objects.iter().any(|o| o.zone == graveyard) {
+            Limit::Refuse
+        } else {
+            Limit::Plain
+        });
+    }
+    // CR 118.9, 601.2f-h: the spell's own permission, or another card's.
+    let permission = match &entry.permission_oracle_id {
+        Some(id) => std::slice::from_ref(catalog.definition_by_oracle_id(id)?),
+        None => &[],
+    };
+    for face in std::iter::once(definition).chain(definition_faces(permission)) {
+        if let Some(cost) = face.play_permission_cost() {
+            limit = limit.max(cost_limit(&cost.terms, counters, work)?);
+        }
     }
     // The quote already includes announced X and the mana component.
     if let Some(modal) = &definition.modal_spell {
-        let mask = entry.mode_mask?;
-        let terms = modal.selected_cost_terms(mask, entry.copy).ok()?;
-        work.charge(1 + terms.len())?;
-        if terms
-            .iter()
-            .any(|term| !matches!(term, CostTerm::Mana { .. }))
-        {
-            return Some(false);
-        }
+        let terms = modal.selected_cost_terms(entry.mode_mask?, entry.copy);
+        limit = limit.max(cost_limit(&terms.ok()?, counters, work)?);
     }
-    // Prove that every possible selected program has no other term left.
+    let selected = entry.selected_additional_costs.as_deref().unwrap_or(&[]);
+    // Every program may be the selected one.
     for program in definition
         .spell
         .iter()
@@ -379,53 +562,30 @@ fn mana_only_cast(
                 .flat_map(|modal| modal.selections.values()),
         )
     {
-        work.charge(1 + program.additional_costs.len())?;
-        if let Some(selected) = &entry.selected_additional_costs {
-            work.charge(selected.len() * program.optional_additional_costs.len())?;
-            let chosen = |id: &str| selected.iter().any(|row| row.id == id);
-            if program
-                .optional_additional_costs
-                .iter()
-                .any(|cost| chosen(&cost.identity) && cost.mana_only().is_none())
-                // CR 118.9: an announced alternative's life or objects.
-                || definition.alternative_cost.as_ref().is_some_and(|cost| {
-                    chosen(&cost.identity)
-                        && cost
-                            .terms
-                            .iter()
-                            .any(|term| !matches!(term, CostTerm::Mana { .. }))
-                })
-            {
-                return Some(false);
+        limit = limit.max(cost_limit(&program.additional_costs, counters, work)?);
+        // CR 118.9: an announced alternative's life or objects.
+        for cost in (program.optional_additional_costs.iter()).chain(&definition.alternative_cost) {
+            work.charge(1 + selected.len())?;
+            if selected.iter().any(|row| row.id == cost.identity) {
+                limit = limit.max(cost_limit(&cost.terms, counters, work)?);
             }
         }
-        if program.additional_costs.iter().any(|term| match term {
-            CostTerm::Mana { .. } => false,
-            CostTerm::TapSource
-            | CostTerm::Object { .. }
-            | CostTerm::PayLife { .. }
-            | CostTerm::RemovePlayerCounters { .. }
-            | CostTerm::RemoveSourceCounters { .. }
-            | CostTerm::PlaceCounters { .. }
-            | CostTerm::RemoveChosenCounters { .. }
-            | CostTerm::Loyalty { .. } => true,
-        }) {
-            return Some(false);
-        }
     }
-    Some(true)
+    Some(limit)
 }
 
 /// CR 605.3a: each output of the source's offered options that the plan
 /// may name: a fixed production whose cost is mana at most. None when the
 /// source itself is unproved. Only eligible restricted mana can fund this
-/// purchase. Chosen objects and unknown effects need the seat.
+/// purchase. Chosen objects and unknown effects need the seat. An option
+/// that removes counters from the source is named only under `counters`.
 fn source<'a>(
     catalog: &Catalog,
     view: &'a PermittedView,
     object_index: usize,
     object: &'a VisibleObject,
     offer: &ManaSource,
+    counters: bool,
     work: &mut Work,
 ) -> Option<Vec<Source<'a>>> {
     if object.zone != Zone::Battlefield || object.controller != view.viewer || object.phased_out {
@@ -439,9 +599,15 @@ fn source<'a>(
     // A departed object can change a count or event this source reads, so
     // only sources whose every mana ability ignores them keep their rows.
     let printed = object_rows(catalog, object).and_then(|rows| rows.mana());
+    let stable = |counters| {
+        printed.is_some_and(|abilities| {
+            (abilities.iter()).all(|ability| departure_stable(ability, counters))
+        })
+    };
     let stable_after_departure = !(object.granted_abilities.iter())
         .any(|granted| granted.kind == mtg_view::GrantedAbilityKind::Mana)
-        && printed.is_some_and(|abilities| abilities.iter().all(departure_stable));
+        && stable(false);
+    let stable_after_counters = stable_after_departure && stable(true);
     let mut rows = Vec::new();
     'options: for (option, offered) in (0u32..).zip(&offer.options) {
         work.charge(1 + offered.outputs.len() + offered.effects.len())?;
@@ -450,13 +616,16 @@ fn source<'a>(
             continue;
         }
         let mut sacrifices = false;
+        let mut removes_counters = false;
         let mut harm = !offered.reversible;
         for effect in &offered.effects {
             match effect {
                 ManaEffect::Damage { .. } | ManaEffect::Life { .. } => harm = true,
                 ManaEffect::Sacrifice { source: true } => sacrifices = true,
+                ManaEffect::RemoveCounters if counters => removes_counters = true,
                 ManaEffect::Sacrifice { source: false }
                 | ManaEffect::TapOther
+                | ManaEffect::RemoveCounters
                 | ManaEffect::Other => continue 'options,
             }
         }
@@ -486,6 +655,8 @@ fn source<'a>(
                 scoped: offered.restricted,
                 payer: None,
                 stable_after_departure,
+                removes_counters,
+                stable_after_counters,
                 tap_other: None,
                 amount: 1.into(),
                 production: ManaProduction::Fixed {
@@ -512,13 +683,22 @@ fn stable_production(
     catalog: &Catalog,
     view: &PermittedView,
     offered: &BTreeSet<&String>,
+    counters: bool,
     work: &mut Work,
 ) -> Option<bool> {
     // CR 114.4: card rows alone cannot prove that production is stable.
     if !view.emblems.is_empty() {
         return None;
     }
-    let board = board_reads(catalog, view, work)?;
+    let mut board = board_reads(catalog, view, work)?;
+    // CR 122.1: a counter may be a source's cost.
+    board.counters_move |= counters;
+    // CR 302.6: a creature that isn't offered can only become a source.
+    board.haste_matters = view.objects.iter().any(|object| {
+        offered.contains(&object.handle.0)
+            && !object.attack_ready
+            && (object.characteristics.as_ref()).is_none_or(|c| c.has_type(CardKind::Creature))
+    });
     for object in &view.objects {
         work.charge(1)?;
         if !relevant_zone(&object.zone)

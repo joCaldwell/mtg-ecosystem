@@ -10,6 +10,12 @@ const MARDU_SCOUT: &str = record!("c18ab011-c5e0-4174-b623-d89e4d745ce6");
 const BLOODGHAST: &str = record!("e97f9c2b-b41e-4f36-9245-77c0ac125647");
 const SCOURGE: &str = record!("32972d7a-c7c6-437c-8e7c-6c7d56b130e4");
 const LIER: &str = record!("f224db3d-cdd2-43f2-b625-4b861efa6449");
+const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+const NOTE: &str = record!("49c0aac5-d650-4ada-a194-3bf77f104bc1");
+const HEMOPHAGE: &str = record!("46bfdcec-7cdc-413e-aa77-ed98b64f147b");
+const CLONE: &str = record!("42226b87-0746-4ebf-9fd0-108d508462af");
+const YOUNG_WOLF: &str = record!("8b492764-10b6-4506-be11-22daa9220a91");
+const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 const DEMONIC_EMBRACE: &str = record!("d185c829-ef12-403a-a071-7520a0293d4a");
 
 #[test]
@@ -21,6 +27,50 @@ fn alternative_cost_and_graveyard_scenarios() {
             "0H Mulldrifter; 0B Island*3",
             "cast 0; chk offer_cost=evoke=2+U; add_cost evoke; req; restore; chk cost=2+U; pay 1..=3; settle_order",
             "hand 0=2; zone 0=G0",
+        ),
+        (
+            "a commander mutates twice into one permanent and leaves as three cards",
+            &[HERON, HEMOPHAGE],
+            "any; 0H Dreamtail Heron; 0H Insatiable Hemophage; 0H Unsummon; 0B! Isamaru, Hound of Konda; 0B Island*5; 0B Swamp*3; libs Island*5",
+            "cast 0; add_cost mutate; t 3; pay 4..=7; choice; restore; inst 0; settle_order; \
+             chk pt 3=3/4; chk kw 3=Flying; chk hand 0=3; \
+             cast 1; add_cost mutate; t 3; pay 9..=11; choice; inst 1; settle_order; \
+             chk pt 3=3/4; chk kw 3=Deathtouch,Flying; chk hand 0=3; chk life 0=42; chk life 1=38; chk life 2=38; chk life 3=38; \
+             cast 2; t 3; pay 8; choice; restore; flag cmd; settle",
+            "zone 3=C0; zone 0=H0; zone 1=H0; hand 0=4",
+        ),
+        (
+            "a mutating spell whose target left enters as a creature",
+            &[HERON],
+            "any; 0H Dreamtail Heron; 0B Grizzly Bears; 0B Island*4; 1H Unsummon; 1B Island; libs Island*4",
+            "cast 0; add_cost mutate; t 1; pay 2..=5; pass; cast 6; t 1; pay 7; settle_order",
+            "zone 1=H0; zone 0=B; pt 0=3/4; kw 0=Flying; hand 0=1",
+        ),
+        (
+            // CR 702.140e, 731.2e: covered by a face-up card, a cloaked creature keeps its ward.
+            "mutate over a cloaked creature keeps its ward",
+            &[NOTE, HERON],
+            "any; 0B Ransom Note; 0L Grizzly Bears; 0H Dreamtail Heron; 0B Island*6; 1H Unsummon; 1B Island; libs Island*4",
+            "act 0; mode 0; pay 3,4; settle; chk face_down 1=y; cast 2; add_cost mutate; t 1; pay 5..=8; choice; inst 0; settle_order; pass; cast 9; t 1; pay 10; req; chk stack=2; choice; restore; opt n; settle",
+            "zone 9=G1; zone 1=B; face_down 1=n; pt 1=3/4; kw 1=Flying",
+        ),
+        (
+            // CR 702.140e: each of two components with the same values has its own trigger.
+            "a card mutating onto a copy of itself triggers twice",
+            &[CLONE, HERON],
+            "any; 0B Dreamtail Heron; 0H Clone; 0H Unsummon; 0B Island*9; libs Island*5",
+            "cast 1; pay 3..=6; to_choice; pickc 0; settle; cast 2; t 0; pay 7; settle; \
+             cast 0; add_cost mutate; t 1; pay 8..=11; choice; inst 0; to_pending; chk triggers=2; restore; settle_order",
+            "hand 0=2; pt 1=3/4; triggers=0",
+        ),
+        (
+            // CR 731.3c, 702.93a: undying returns every card, each with its counter.
+            "undying returns both cards of a merged permanent",
+            &[YOUNG_WOLF, HERON, MURDER],
+            "any; 0B Young Wolf; 0H Dreamtail Heron; 0H Murder; 0B Island*4; 0B Swamp*3; libs Island*5",
+            "cast 1; add_cost mutate; t 0; pay 3..=6; choice; inst 0; settle_order; \
+             cast 2; t 0; pay 7..=9; choice; restore; order 0,1; settle",
+            "zone 0=B; zone 1=B; ctr 0:+1/+1=1; ctr 1:+1/+1=1; pt 0=2/2; pt 1=4/5",
         ),
         (
             "evoke decline reverses when short on mana",
@@ -58,7 +108,7 @@ fn alternative_cost_and_graveyard_scenarios() {
                 record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7"), // Thought Scour
             ],
             "0H Past in Flames; 0G Act of Treason; 0H Thought Scour; 0B Mountain*7; 0B Island; 1B Grizzly Bears; 0L Act of Treason*3",
-            "play 0 pay=3..=6; play 2 t=p0 pay=10; chk zone 13=G0; chk can_cast 13=n; cast 1; t 11; chk cost=2+R; pay 7..=9; recover; settle",
+            "play 0 pay=3..=6; play 2 t=p0 pay=10; chk zone 13=G0; chk can_cast 13=n; chk can_cast 1=Flashback Act of Treason=2+R@Past in Flames; cast 1; t 11; chk cost=2+R; pay 7..=9; recover; chk stack_cast 1=flashback@Past in Flames; settle",
             "zone 1=E; ctrl 11=0",
         ),
         (

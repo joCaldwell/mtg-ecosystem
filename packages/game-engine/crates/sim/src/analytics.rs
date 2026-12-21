@@ -476,15 +476,17 @@ impl EventSink for AnalyticsSink<'_> {
 }
 
 fn note_hand(facts: &mut [SeatFacts; 4], movement: &MoveOutcome, draw: DrawKind) {
-    if let Zone::Hand { owner } = movement.destination {
-        let row = &mut facts[seat(owner)];
-        row.in_hand.insert(movement.successor.card);
-        match draw {
-            DrawKind::Draw => {
-                row.drawn.insert(movement.successor.card);
+    for moved in movement.arrivals() {
+        if let Zone::Hand { owner } = moved.destination {
+            let row = &mut facts[seat(owner)];
+            row.in_hand.insert(moved.successor.card);
+            match draw {
+                DrawKind::Draw => {
+                    row.drawn.insert(moved.successor.card);
+                }
+                DrawKind::Unresolved => row.unresolved_draws += 1,
+                DrawKind::Acquisition => {}
             }
-            DrawKind::Unresolved => row.unresolved_draws += 1,
-            DrawKind::Acquisition => {}
         }
     }
 }

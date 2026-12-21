@@ -157,13 +157,13 @@ impl CombatRequirement {
 
 /// CR 509.1b: a block restriction's filter, read at declaration. A power or
 /// toughness term may compare with the affected creature's own value (bound
-/// as `Recipient`), read at the same declaration.
+/// as `Recipient`) or the source's, read at the same declaration.
 fn block_filter_valid(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
         Atom::Power {
             value:
                 Amount::SignedStatOf {
-                    object: Ref::Recipient,
+                    object: Ref::Recipient | Ref::Source,
                     stat: Stat::Power | Stat::Toughness,
                 },
             ..
@@ -171,7 +171,7 @@ fn block_filter_valid(filter: &Pred) -> bool {
         | Atom::Toughness {
             value:
                 Amount::SignedStatOf {
-                    object: Ref::Recipient,
+                    object: Ref::Recipient | Ref::Source,
                     stat: Stat::Power | Stat::Toughness,
                 },
             ..

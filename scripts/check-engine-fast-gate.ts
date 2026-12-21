@@ -269,6 +269,9 @@ export const PHASE_AREAS: Readonly<Record<string, readonly string[]>> = {
     "packages/game-engine/crates/de",
     "packages/game-engine/crates/core/Cargo.toml",
     "packages/game-engine/crates/core/src/engine.rs",
+    "packages/game-engine/crates/core/src/engine/board/types.rs",
+    "packages/game-engine/crates/core/src/engine/combat.rs",
+    "packages/game-engine/crates/core/src/engine/dynamic_admission.rs",
     "packages/game-engine/crates/core/src/profile_data.rs",
     "packages/game-engine/crates/core/src/engine/api/decision/tests.rs",
     "packages/game-engine/crates/core/tests/rules/rules_kernel/contracts_view_tests.rs",
@@ -332,6 +335,7 @@ const HARNESS_PRIORITY: Record<string, number> = {
   recovery: 80,
   rules: 70,
   host: 60,
+  mtg_env: 55,
   mtg_compiler: 40,
 };
 

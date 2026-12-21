@@ -112,7 +112,7 @@ impl VerbDesc for Tokens {
             Evaluated::CopyCard { what, count } => {
                 let exiled = match what {
                     SetExpr::LiveResult { zone, .. } => *zone == ResultZone::Exile,
-                    SetExpr::LinkedExile {} => true,
+                    SetExpr::LinkedExile { .. } => true,
                     _ => false,
                 };
                 if !exiled || count.as_fixed().is_none() {
