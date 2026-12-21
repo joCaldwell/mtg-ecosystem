@@ -199,41 +199,6 @@ fn object_core(
     let printed_active = object.present_on_battlefield()
         && object.face_down.is_none()
         && !txn.printed_abilities_lost_with_sources(object.id, static_sources)?;
-    let token = if let Some(token) = txn
-        .state
-        .rules
-        .tokens
-        .get(&object.id.card)
-        .filter(|t| t.is_token(object))
-    {
-        let printed_recipe = match &token.spec {
-            tokens::TokenTemplate::Recipe(recipe)
-                if printed_active && recipe.abilities.matches(definition) =>
-            {
-                Some(recipe)
-            }
-            _ => None,
-        };
-        Some(VisibleToken {
-            name: token.generated_definition()?.name.clone(),
-            keywords: token.generated_definition()?.keywords.clone(),
-            quiet: printed_recipe.is_some_and(|recipe| {
-                recipe.abilities.static_abilities.is_empty()
-                    && recipe.abilities.triggered.is_empty()
-            }),
-            mana_template: printed_recipe
-                .filter(|recipe| !recipe.abilities.mana_abilities.is_empty())
-                .and_then(mtg_contracts::PredefinedToken::of),
-            // CR 708.2: a face-down token shows no printing.
-            creator_oracle_id: if object.face_down.is_some() {
-                None
-            } else {
-                txn.token_creator_oracle_id(token)?
-            },
-        })
-    } else {
-        None
-    };
     // CR 707.2, 707.3, 613.2a: the printed card a copy's values came from:
     // what a copy effect it has now reads, or a token or spell copy's saved
     // card.
@@ -254,6 +219,40 @@ fn object_core(
             Some(token) => tokens::token_copy_exceptions(txn, object.id.card, token)?,
             None => vec![],
         },
+    };
+    let token = if let Some(token) = txn
+        .state
+        .rules
+        .tokens
+        .get(&object.id.card)
+        .filter(|t| t.is_token(object))
+    {
+        // CR 111.3, 701.36a, 707.2: populate copies the recipe's text.
+        // A copied printing is read through its catalog identity instead.
+        let recipe = printed_active && copied_oracle_id.is_none();
+        Some(VisibleToken {
+            name: token.generated_definition()?.name.clone(),
+            keywords: token.generated_definition()?.keywords.clone(),
+            quiet: recipe
+                && definition.static_abilities.is_empty()
+                && definition.triggered.is_empty(),
+            mana_template: if recipe
+                && !definition.mana_abilities.is_empty()
+                && copy_exceptions.is_empty()
+            {
+                mtg_contracts::PredefinedToken::of_definition(definition)
+            } else {
+                None
+            },
+            // CR 708.2: a face-down token shows no printing.
+            creator_oracle_id: if object.face_down.is_some() {
+                None
+            } else {
+                txn.token_creator_oracle_id(token)?
+            },
+        })
+    } else {
+        None
     };
     // CR 708.2a, 707.9a: both reads use the face-down values or the
     // copied face with its exceptions, even for a viewer who knows the card.

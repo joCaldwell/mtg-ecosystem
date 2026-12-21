@@ -30811,13 +30811,13 @@
               "$ref": "#/$defs/PredefinedToken"
             }
           ],
-          "description": "Identifies the checked predefined template (CR 111.10) when the token's whole\nrecipe is the template's, all active printed abilities equal it, including\ncosts and output, and it prints a mana ability. Omitted means unproved. This identifies\nabilities. Read the object row for usability and use the existing token\nidentity for display."
+          "description": "CR 111.10, 707.2: the token's copiable values match this whole\npredefined recipe, including its active printed mana abilities,\ncosts and output. Omitted means unproved. Read the object row\nfor usability and the token identity for display."
         },
         "name": {
           "type": "string"
         },
         "quiet": {
-          "description": "CR 111.3, 111.10, 613.1f: a face-up battlefield recipe token\nwhose printed abilities still match and have no static or triggered\nrows. Keywords are separate (`keywords`), as are granted abilities.\nAbsence gives no proof.",
+          "description": "CR 111.3, 613.1f, 707.2: the face-up battlefield token has\nactive recipe text with no static or triggered abilities, including\nwhen it copied that text. Keywords and grants are separate.\nAbsence gives no proof.",
           "type": "boolean"
         }
       },
