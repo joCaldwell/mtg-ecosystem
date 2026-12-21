@@ -184,11 +184,7 @@ impl Walk<'_, '_> {
         rule: Option<&crate::ManaUnitRule>,
         kept: bool,
     ) -> Result<(), KirError> {
-        if self
-            .env
-            .event
-            .is_some_and(|event| event.taps_for_mana())
-        {
+        if self.env.event.is_some_and(|event| event.taps_for_mana()) {
             return if rule.is_none() && !kept && immediate_trigger_mana_output(player, production) {
                 Ok(())
             } else {

@@ -6,8 +6,9 @@ use super::*;
 impl RulesTxn {
     /// CR 603.8: every state trigger whose condition holds now and that has
     /// no instance pending or on the stack, in object-id order.
+    #[inline]
     pub(in crate::engine) fn collect_state_triggers(&mut self) -> Result<(), String> {
-        collect_state_triggers(self)
+        collect_state_triggers_impl(self)
     }
 }
 
@@ -66,7 +67,7 @@ fn instance_exists(txn: &RulesTxn, source: ObjectId, ability: EffectiveTriggerAb
         })
 }
 
-fn collect_state_triggers(txn: &mut RulesTxn) -> Result<(), String> {
+fn collect_state_triggers_impl(txn: &mut RulesTxn) -> Result<(), String> {
     let sources = state_trigger_sources(txn);
     for &source in sources.iter() {
         let mut triggered = vec![];

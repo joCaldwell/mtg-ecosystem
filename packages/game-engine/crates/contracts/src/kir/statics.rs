@@ -2495,28 +2495,32 @@ pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
     held_trigger_supported(a, crate::FunctioningZone::Command)
         && a.condition.match_if().is_none_or(|gate| {
             HistoryQuery::compared(gate).is_some_and(|(q, _, _)| *q == HistoryQuery::temptations())
-                && a
-                    .condition
+                && a.condition
                     .event()
                     .is_some_and(|event| super::check_trigger_gate(event, gate).is_ok())
         })
-        && !a.condition.event().into_iter().flat_map(EventPattern::alternatives).any(|event| {
-            event.casts_source()
-                || event.object().is_some_and(super::check::names_object)
-                || matches!(
-                    event,
-                    EventPattern::Cast {
-                        targets_source: true,
-                        ..
-                    }
-                )
-                || event.discards_source()
-                || event.taps_for_mana()
-                || matches!(
-                    event,
-                    EventPattern::BecomesTarget { .. } | EventPattern::BecomesStatus { .. }
-                )
-        })
+        && !a
+            .condition
+            .event()
+            .into_iter()
+            .flat_map(EventPattern::alternatives)
+            .any(|event| {
+                event.casts_source()
+                    || event.object().is_some_and(super::check::names_object)
+                    || matches!(
+                        event,
+                        EventPattern::Cast {
+                            targets_source: true,
+                            ..
+                        }
+                    )
+                    || event.discards_source()
+                    || event.taps_for_mana()
+                    || matches!(
+                        event,
+                        EventPattern::BecomesTarget { .. } | EventPattern::BecomesStatus { .. }
+                    )
+            })
 }
 
 /// CR 509.1b: a block restriction's filter, read at declaration. A power or

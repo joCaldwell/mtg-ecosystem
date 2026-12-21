@@ -44,9 +44,7 @@ impl VerbDesc for MoveZone {
                     walk.reference(object)?;
                 } else if walk.env.context != Context::Triggered
                     || !walk.env.event.is_some_and(|event| {
-                        event
-                            
-                            .supplies_object(EventObjectRole::ZoneChangeSuccessor)
+                        event.supplies_object(EventObjectRole::ZoneChangeSuccessor)
                     })
                 {
                     return scope("move has no zone-change event successor");
@@ -440,7 +438,6 @@ impl Walk<'_, '_> {
             ) if self.env.context == Context::Triggered
                 && self.env.event.is_some_and(|event| {
                     event
-                        
                         .alternatives()
                         .all(|event| matches!(event, EventPattern::Dies { .. }))
                 }) =>
@@ -599,9 +596,7 @@ impl Walk<'_, '_> {
                         event,
                         EventPattern::Dies { .. } | EventPattern::LeavesBattlefield { .. }
                     )
-                }) && event
-                    
-                    .supplies_object(EventObjectRole::ZoneChangeSuccessor)
+                }) && event.supplies_object(EventObjectRole::ZoneChangeSuccessor)
             }) && (*controller == PlayerExpr::you(self.env.context)
                 || *controller == PlayerExpr::OwnerOf { object: *object }) =>
             {

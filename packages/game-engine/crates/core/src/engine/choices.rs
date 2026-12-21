@@ -25,9 +25,10 @@ pub(super) fn intervening(definition: &TriggeredAbility) -> Result<Option<Cond>,
 /// ability resolves. Otherwise it is the first of an intervening "if"'s two
 /// reads. The executes tier admits at most one of them.
 pub(super) fn match_condition(definition: &TriggeredAbility) -> Result<Option<Cond>, String> {
-    let (Some(condition), Some(pattern)) =
-        (definition.condition.match_if(), definition.condition.event())
-    else {
+    let (Some(condition), Some(pattern)) = (
+        definition.condition.match_if(),
+        definition.condition.event(),
+    ) else {
         return intervening(definition);
     };
     if definition.condition.intervening_if().is_some()

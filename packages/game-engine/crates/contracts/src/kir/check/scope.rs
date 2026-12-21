@@ -321,10 +321,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::SourceSuccessor
                 if self.env.aura
                     && self.env.context == Context::Triggered
-                    && self
-                        .env
-                        .event
-                        .is_some_and(|event| event.host_departs()) =>
+                    && self.env.event.is_some_and(|event| event.host_departs()) =>
             {
                 RefKind::Object
             }
@@ -371,7 +368,6 @@ impl<'a, 'e> Walk<'a, 'e> {
         self.env.context == Context::Triggered
             && self.env.event.is_some_and(|event| {
                 event
-                    
                     .alternatives()
                     .all(|branch| matches!(branch, EventPattern::BecomesTarget { .. }))
             })

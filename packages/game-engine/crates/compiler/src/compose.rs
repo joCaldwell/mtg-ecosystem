@@ -923,7 +923,10 @@ fn trigger(
         ..
     } = &mut ability.condition
     else {
-        return Err(invalid("abilities.trigger", "event trigger lowered without its event"));
+        return Err(invalid(
+            "abilities.trigger",
+            "event trigger lowered without its event",
+        ));
     };
     *window = your_turn;
     let Some((nth, per_player)) = occurrence else {

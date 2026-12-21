@@ -343,9 +343,10 @@ impl Walk<'_, '_> {
             Ref::EventObject { role }
                 if self.env.context == Context::Triggered
                     && self.env.source_zone == FunctioningZone::Battlefield
-                    && self.env.event.is_some_and(|event| {
-                        event.supplies_battlefield_object(*role)
-                    }) =>
+                    && self
+                        .env
+                        .event
+                        .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
             {
                 copy_original(OriginalDomain::Reference)
             }

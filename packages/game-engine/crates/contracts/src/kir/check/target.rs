@@ -53,7 +53,6 @@ impl TargetSite<'_> {
         // value; the other events that name a spell do not.
         let cast_spell = self.event.is_some_and(|event| {
             event
-                
                 .alternatives()
                 .all(|e| matches!(e, EventPattern::Cast { .. } | EventPattern::Copy { .. }))
         });

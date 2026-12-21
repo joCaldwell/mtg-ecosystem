@@ -4978,6 +4978,11 @@
           "type": "string"
         },
         {
+          "const": "state_trigger_v1",
+          "description": "CR 603.8: a state trigger.",
+          "type": "string"
+        },
+        {
           "const": "trigger_turn_history_v1",
           "description": "CR 603.2: a turn ordinal or \"triggers only once each turn\", read from\nthe public per-turn ledger.",
           "type": "string"
@@ -24330,7 +24335,7 @@
       ]
     },
     "TriggerCondition": {
-      "description": "CR 603.2: an ordinary triggered ability's event, and the intervening\n\"if\" it checks when the event occurs and again as it resolves (CR 603.4).\n[`kir::check_event`] admits the pattern and [`kir::check_cond`] at the\ntrigger site the condition.",
+      "description": "CR 603.2, 603.8: an ordinary triggered ability's event, and the intervening\n\"if\" it checks when the event occurs and again as it resolves (CR 603.4).\n[`kir::check_event`] admits the pattern and [`kir::check_cond`] at the\ntrigger site the condition.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -24383,6 +24388,28 @@
           },
           "required": [
             "event"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 603.8: a state trigger. It triggers whenever the game state\nmatches `condition`, read at [`kir::CondSite::Rule`] for the source,\nand not again while an instance of it from the same source\nincarnation is pending or on the stack.",
+          "properties": {
+            "state": {
+              "additionalProperties": false,
+              "properties": {
+                "condition": {
+                  "$ref": "#/$defs/CondOutbound"
+                }
+              },
+              "required": [
+                "condition"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "state"
           ],
           "type": "object"
         }

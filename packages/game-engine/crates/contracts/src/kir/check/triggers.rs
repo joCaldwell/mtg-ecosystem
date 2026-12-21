@@ -56,10 +56,7 @@ fn resolution_trigger_shell(program: &SpellProgram) -> Result<(), KirError> {
 impl Walk<'_, '_> {
     /// CR 603.7: check registration in the creator's scope and supply
     /// the turn watch's event to the triggered body.
-    fn delayed_event(
-        &mut self,
-        event: &DelayedEvent,
-    ) -> Result<Option<EventPattern>, KirError> {
+    fn delayed_event(&mut self, event: &DelayedEvent) -> Result<Option<EventPattern>, KirError> {
         if let Some(slot) = event.watched_target() {
             // CR 601.2c, 603.7c: the enclosing program supplies the
             // announced permanent; the event tests its identity only.

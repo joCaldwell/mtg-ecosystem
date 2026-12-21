@@ -987,7 +987,9 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                                     .is_some_and(|trigger| {
                                         matches!(
                                             trigger.condition.event(),
-                                            Some(mtg_contracts::kir::EventPattern::ManaSpent { .. })
+                                            Some(
+                                                mtg_contracts::kir::EventPattern::ManaSpent { .. }
+                                            )
                                         )
                                     });
                             start = units.end;

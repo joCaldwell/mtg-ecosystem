@@ -1531,7 +1531,10 @@ fn enchant_target(targets: &[TargetSpec]) -> bool {
 /// The event row: an admitted event pattern and intervening condition
 /// (CR 603.2, 603.4) on a battlefield permanent's triggered ability.
 fn triggered_mana_body(a: &TriggeredAbility) -> Result<(), String> {
-    if a.condition.event().is_some_and(kir::EventPattern::taps_for_mana) {
+    if a.condition
+        .event()
+        .is_some_and(kir::EventPattern::taps_for_mana)
+    {
         if a.programs().any(|p| !p.targets.is_empty()) {
             return cell("trigger", "mana-production:targets");
         }
@@ -3226,11 +3229,12 @@ fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
         return cell("trigger", "mana_spent:units");
     }
     for created in d.mana_abilities.iter().filter_map(creates) {
-        if !d
-            .triggered
-            .get(created)
-            .is_some_and(|a| matches!(a.condition.event(), Some(kir::EventPattern::ManaSpent { .. })))
-        {
+        if !d.triggered.get(created).is_some_and(|a| {
+            matches!(
+                a.condition.event(),
+                Some(kir::EventPattern::ManaSpent { .. })
+            )
+        }) {
             return cell("trigger", "mana_spent:missing");
         }
     }

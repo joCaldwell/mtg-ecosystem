@@ -2134,7 +2134,13 @@ impl TriggerCondition {
         }
     }
     pub fn your_turn(&self) -> bool {
-        matches!(self, Self::Event { your_turn: true, .. })
+        matches!(
+            self,
+            Self::Event {
+                your_turn: true,
+                ..
+            }
+        )
     }
     pub fn once_each_turn(&self) -> bool {
         matches!(
@@ -2198,7 +2204,8 @@ impl TriggerCondition {
     }
     /// Stable reporting vocabulary, independent of the serde representation.
     pub fn reporting_key(&self) -> &'static str {
-        self.event().map_or("state", kir::EventPattern::reporting_key)
+        self.event()
+            .map_or("state", kir::EventPattern::reporting_key)
     }
 }
 /// Exact step predicates; delayed and conditional boundaries are excluded.

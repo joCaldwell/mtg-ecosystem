@@ -120,9 +120,10 @@ impl Walk<'_, '_> {
             HistoryWindow::CommittedCast
                 if self.env.context != Context::Spell
                     && !(query.paid_identity().is_some()
-                        && self.env.event.is_some_and(|event| {
-                            *event == EventPattern::self_enters()
-                        })) =>
+                        && self
+                            .env
+                            .event
+                            .is_some_and(|event| *event == EventPattern::self_enters())) =>
             {
                 scope("committed cast history requires a spell invocation")
             }
@@ -163,8 +164,7 @@ impl Walk<'_, '_> {
             Cond::Compare { .. }
                 if self.env.context == Context::Triggered
                     && self.env.event.is_some_and(|event| {
-                        matches!(event, EventPattern::Cast { .. })
-                            && !event.casts_source()
+                        matches!(event, EventPattern::Cast { .. }) && !event.casts_source()
                     })
                     && HistoryQuery::compared(condition)
                         .is_some_and(|(query, _, _)| query.event_mana_test()) =>
