@@ -85,6 +85,39 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     if decided_by.is_some() {
         return Err(step("move-zone", "optional"));
     }
+    if let Some(entry) = entry.as_deref().filter(|e| e.face_down.is_some()) {
+        let ast::BattlefieldEntryModifiers {
+            face_down: Some(face),
+            attacking: None,
+            counters: None,
+            blocking: None,
+            attached_to: None,
+            face: None,
+        } = entry
+        else {
+            return Err(step("move-zone", "entry.faceDown.modifiers"));
+        };
+        if !library::zone_is(to, ast::Zone::Battlefield, None, None)
+            || who.is_some()
+            || order.is_some()
+            || tapped.is_some()
+        {
+            return Err(step("move-zone", "entry.faceDown.destination"));
+        }
+        let ast::BattlefieldEntryModifiersFaceDown { characteristics } = face.as_ref();
+        let Some(listing) = characteristics.as_deref() else {
+            return Err(step("move-zone", "entry.faceDown.characteristics"));
+        };
+        return successor_move(
+            cx,
+            movement,
+            false,
+            vec![],
+            None,
+            Some(lower_listing(listing)?),
+        )?
+        .ok_or_else(|| step("move-zone", "entry.faceDown.successor"));
+    }
     let (counters, attacking) = entry_modifiers(cx, entry.as_deref())?;
     if (!counters.is_empty() || attacking.is_some())
         && !library::zone_is(to, ast::Zone::Battlefield, None, None)
@@ -131,7 +164,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Ok(cx.act(Verb::Move {
                 what: set,
                 to: Destination::Battlefield {
-                    face_down: false,
+                    face_down: None,
                     controller,
                     tapped: *tapped == Some(true),
                     counters: vec![],
@@ -149,7 +182,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Ok(cx.act(Verb::Move {
                 what: set,
                 to: Destination::Battlefield {
-                    face_down: false,
+                    face_down: None,
                     controller: PlayerExpr::you(cx.context),
                     tapped: false,
                     counters: vec![],
@@ -171,7 +204,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Ok(cx.act(Verb::Move {
                 what: SetExpr::LinkedExile {},
                 to: Destination::Battlefield {
-                    face_down: false,
+                    face_down: None,
                     controller: PlayerExpr::you(cx.context),
                     tapped: false,
                     counters: vec![],
@@ -195,7 +228,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Ok(cx.act(Verb::Move {
                 what: SetExpr::Captured {},
                 to: Destination::Battlefield {
-                    face_down: false,
+                    face_down: None,
                     controller: PlayerExpr::you(cx.context),
                     tapped: false,
                     counters: vec![],
@@ -233,7 +266,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Ok(cx.act(Verb::Move {
                 what,
                 to: Destination::Battlefield {
-                    face_down: false,
+                    face_down: None,
                     controller,
                     tapped: *tapped == Some(true),
                     counters: vec![],
@@ -241,38 +274,21 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 },
             }));
         }
-        // CR 400.7e, 603.6c, 110.2a: a dies trigger returns the card the
-        // creature became, under the trigger's controller or, as printed,
-        // under that card's owner.
-        let tapped_entry = *tapped == Some(true);
-        let probe = Destination::Battlefield {
-            face_down: false,
-            controller: PlayerExpr::you(cx.context),
-            tapped: tapped_entry,
-            counters: vec![],
+        if let Some(instruction) = successor_move(
+            cx,
+            movement,
+            *tapped == Some(true),
+            counters.clone(),
             attacking,
-        };
-        if let Some(object) = referent::successor(cx, what, &probe)? {
-            let controller = match controller {
-                Some(ast::EffectMoveZoneController::Owner) => PlayerExpr::OwnerOf { object },
-                None | Some(ast::EffectMoveZoneController::You) => PlayerExpr::you(cx.context),
-            };
-            return Ok(cx.act(Verb::Move {
-                what: SetExpr::One { object },
-                to: Destination::Battlefield {
-                    face_down: false,
-                    controller,
-                    tapped: tapped_entry,
-                    counters,
-                    attacking,
-                },
-            }));
+            None,
+        )? {
+            return Ok(instruction);
         }
         if *controller == Some(ast::EffectMoveZoneController::Owner) {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
         let entry = Destination::Battlefield {
-            face_down: false,
+            face_down: None,
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
             counters: vec![],
@@ -320,7 +336,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         return Ok(Instruction::move_target(
             slot,
             Destination::Battlefield {
-                face_down: false,
+                face_down: None,
                 controller: PlayerExpr::you(cx.context),
                 tapped: *tapped == Some(true),
                 counters,
@@ -479,7 +495,7 @@ fn owner_return(
             body: Box::new(kir::Node::Do(Verb::Move {
                 what: SetExpr::One { object },
                 to: Destination::Battlefield {
-                    face_down: false,
+                    face_down: None,
                     controller: PlayerExpr::OwnerOf { object },
                     tapped,
                     counters: vec![],
@@ -503,7 +519,7 @@ fn own_card_destination(
     if library::zone_is(to, ast::Zone::Battlefield, None, None) {
         let (counters, attacking) = entry_modifiers(cx, entry)?;
         return Ok(Destination::Battlefield {
-            face_down: false,
+            face_down: None,
             controller: PlayerExpr::you(cx.context),
             tapped,
             counters,
@@ -695,4 +711,68 @@ fn entry_modifiers(
         })
         .collect::<Result<_, _>>()
         .map(|counters| (counters, attacking))
+}
+
+// CR 400.7e, 603.6c, 110.2a: a dies trigger returns the card the
+// creature became, under its owner's or the trigger's controller's control.
+fn successor_move(
+    cx: &mut StepCx<'_>,
+    movement: &ast::EffectMoveZone,
+    tapped: bool,
+    counters: Vec<kir::EntryCounter>,
+    attacking: Option<kir::AttackEntry>,
+    face_down: Option<kir::FaceDownEntry>,
+) -> Result<Option<Instruction>, Failure> {
+    let mut to = Destination::Battlefield {
+        face_down,
+        controller: PlayerExpr::you(cx.context),
+        tapped,
+        counters,
+        attacking,
+    };
+    let Some(object) = referent::successor(cx, &movement.what, &to)? else {
+        return Ok(None);
+    };
+    if let Destination::Battlefield { controller, .. } = &mut to
+        && movement.controller == Some(ast::EffectMoveZoneController::Owner)
+    {
+        *controller = PlayerExpr::OwnerOf { object };
+    }
+    Ok(Some(cx.act(Verb::Move {
+        what: SetExpr::One { object },
+        to,
+    })))
+}
+
+fn lower_listing(listing: &ast::FaceDownCharacteristics) -> Result<kir::FaceDownEntry, Failure> {
+    let ast::FaceDownCharacteristics {
+        types,
+        subtypes,
+        power,
+        toughness,
+    } = listing;
+    let stat = |amount: Option<&ast::Amount>, field| {
+        amount
+            .map(|amount| match amount {
+                ast::Amount::Fixed(fixed) => Ok(fixed.value.into()),
+                _ => Err(step("move-zone", field)),
+            })
+            .transpose()
+    };
+    Ok(kir::FaceDownEntry {
+        listing: Some(Box::new(kir::FaceDownListing {
+            types: types
+                .iter()
+                .map(|kind| {
+                    crate::operands::card_kind(kind, "entry.faceDown.characteristics.types")
+                })
+                .collect::<Result<_, _>>()?,
+            subtypes: subtypes.clone(),
+            power: stat(power.as_deref(), "entry.faceDown.characteristics.power")?,
+            toughness: stat(
+                toughness.as_deref(),
+                "entry.faceDown.characteristics.toughness",
+            )?,
+        })),
+    })
 }

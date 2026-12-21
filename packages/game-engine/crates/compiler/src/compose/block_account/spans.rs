@@ -208,6 +208,16 @@ pub(super) fn spans(
                 if !kept.is_empty() && sentence.starts_with("Spend this mana only") {
                     folded.push((a, b, vec![format!("/effects/{}", kept.len() - 1)]));
                 } else if let Some(owner) = kept_len.checked_sub(1).and_then(|i| {
+                    let j = one_step(effects.get(i)?, |step| matches!(step,
+                        ast::Effect::MoveZone(m) if m.entry.as_ref().and_then(|e| e.face_down.as_ref()).is_some_and(|f| f.characteristics.is_some())
+                    ))?;
+                    let owner = vec![format!("/effects/{i}/steps/{j}/entry/faceDown/characteristics")];
+                    ((sentence.starts_with("It's ") || sentence.starts_with("They're "))
+                        && !folded.iter().any(|(_, _, owners)| *owners == owner)).then_some(owner)
+                }) {
+                    // CR 708.2a: the next sentence specifies the entrant's values.
+                    folded.push((a, b, owner));
+                } else if let Some(owner) = kept_len.checked_sub(1).and_then(|i| {
                     let j = one_step(effects.get(i)?, |step| {
                         matches!(step, ast::Effect::AddMana(add)
                         if add.kept_until.as_ref().is_some_and(|kept| {
