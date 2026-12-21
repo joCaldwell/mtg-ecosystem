@@ -1,6 +1,6 @@
 /** Finite all-White Commander development policy. Only permitted DTOs enter it. */
 import type { Candidate, Observation, Answer, PublicManifest } from '../client.ts';
-import type { ManaCost, VisibleObject } from '../../generated/stream.js';
+import type { ManaCost, VisibleObject } from '../../generated/protocol-types.js';
 import { minimumPick } from './foundations-consumer.ts';
 
 function fail(): never { throw new Error('commander_policy_unsupported'); }

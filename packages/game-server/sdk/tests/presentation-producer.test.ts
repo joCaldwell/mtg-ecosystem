@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { producePresentation, producePresentationFromCatalogBytes } from '@multiverse/game-server-sdk/presentation-producer';
-import type { PublicManifest } from '../generated/manifest.js';
+import type { PublicManifest } from '../generated/protocol-types.js';
 import { canonical, presentation, sha256 } from '../../tools/client-artifacts.ts';
 import { PRESENTATION_PRODUCER_SHA256, PRESENTATION_SCHEMA_SHA256 } from '../generated/presentation-identity.ts';
 const catalog = JSON.parse(fs.readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));

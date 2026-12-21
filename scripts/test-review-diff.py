@@ -78,12 +78,13 @@ class ListingTests(unittest.TestCase):
             tags = [{'type': 'object', 'properties': {'kind': {'const': 'fixed'}, field: {'type': 'integer'}}}]
             if extra_tag:
                 tags.append({'type': 'object', 'properties': {'kind': {'const': extra_tag}}})
-            return {'schema': {'protocol_version': 2, 'routes': [],
-                               'command': {'properties': {'verb': {'$ref': '#/definitions/Amount'}},
-                                           'definitions': {'Amount': {'oneOf': tags}}}},
+            return {'schema': {'$schema': 'http://json-schema.org/draft-07/schema#', 'protocol_version': 2, 'routes': [],
+                               'roots': {'command': {'$ref': '#/$defs/CommandEnvelope'}},
+                               '$defs': {'CommandEnvelope': {'properties': {'verb': {'$ref': '#/$defs/Amount'}}},
+                                         'Amount': {'oneOf': tags}}},
                     'bootstrap': {'properties': {'seat': {'enum': ['a', 'b']}}}}
         names = rd.sdk_names(export(), {})
-        self.assertLessEqual({'root:command', 'root:command.verb', 'Amount', 'Amount.kind', 'Amount.kind=fixed',
+        self.assertLessEqual({'root:command', 'root:command.verb', 'CommandEnvelope', 'Amount', 'Amount.kind', 'Amount.kind=fixed',
                               'Amount.amount', 'root:bootstrap.seat=a', 'root:presentation'}, names)
         new = rd.sdk_names(export('var', field='value'), {})
         self.assertEqual((sorted(new - names), sorted(names - new)),
