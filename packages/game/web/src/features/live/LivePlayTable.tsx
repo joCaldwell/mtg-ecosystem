@@ -201,8 +201,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Library arrangements (scry, surveil, ordering) are answered in the
   // library panel or on the stage, never by table clicks.
   const handKey = handIds.join(' ');
+  const theirs = (h: string) => { const o = view.objects.find((x) => x.handle === h); return o?.zone.zone === 'hand' && o.owner !== view.viewer ? o.owner : null; };
   const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h),
-    (h) => { const o = view.objects.find((x) => x.handle === h); return !!o && (PILED.has(o.zone.zone) || o.zone.zone === 'hand' && o.owner !== view.viewer); }, explanation) : null,
+    (h) => theirs(h) !== null || PILED.has(view.objects.find((x) => x.handle === h)?.zone.zone ?? ''), explanation,
+    (h) => { const seat = theirs(h); return seat === null ? [] : view.objects.flatMap((o) => (theirs(o.handle) === seat && cardAt(o.handle) ? [o.handle] : [])); }) : null,
   [asked, explanation, cards, aliases, handKey, view]);
   const pick = useMemo(() => {
     const found = asked && !library ? tablePick(asked, labels, explanation) : null;

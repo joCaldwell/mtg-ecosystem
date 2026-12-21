@@ -119,6 +119,8 @@ export interface StageChoose {
   readonly max: number;
   readonly chosen: readonly string[];
   readonly onChoose: (chosen: readonly string[]) => void;
+  /** Cards shown beside the choices that the decision may not take: they dim and inspect. */
+  readonly off?: ReadonlySet<string> | undefined;
 }
 
 const NO_ROWS: readonly LibraryRow[] = [];
@@ -358,9 +360,9 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   const asMenu = rows.length > PICK_BUTTONS || (trio && menus);
   const item = (id: string, row: LibraryRow | null, index: number, lower: boolean, split: boolean) => {
     const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && !whole && rows.length > 1;
-    const chosen = !!choose?.chosen.includes(whole ? row!.id : id), line = noted ? stackLine(shown) : null, describedBy = choose && noted ? `${notes}${id}` : undefined;
+    const chosen = !!choose?.chosen.includes(whole ? row!.id : id), off = !!choose?.off?.has(id), line = noted ? stackLine(shown) : null, describedBy = choose && noted ? `${notes}${id}` : undefined;
     return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined} data-split={split || undefined}
-      data-dragging={drag?.moved && drag.id === id || undefined}>
+      data-dragging={drag?.moved && drag.id === id || undefined} data-off={off || undefined}>
       {row && !fixed && !grouped && <span className={styles.place} data-stage-words="">{place(row, index)}</span>}
       <button type="button" className={styles.card} data-face="" data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
         aria-label={!row || fixed ? shown.face.name : `${named(id)}, ${place(row, index)}`}
@@ -372,7 +374,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
         onClick={(e) => {
           if (!dragged.current && !drag?.moved) {
             // With groups chosen whole, the click is the group's.
-            if (!choose) play.inspect(shown, e.currentTarget); else if (!whole) toggle(id);
+            if (!choose || off) play.inspect(shown, e.currentTarget); else if (!whole) toggle(id);
           }
           dragged.current = false;
         }} onKeyDown={(e) => key(e, id)}>
@@ -394,7 +396,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
       </span>}
       {choose && !whole && <span className={styles.pick} data-stage-words="">
         <button type="button" aria-pressed={chosen} aria-label={`Choose ${shown.face.name}`} aria-describedby={describedBy}
-          disabled={busy || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}><Word word="Choose" /></button>
+          disabled={busy || off || (!chosen && choose.max !== 1 && choose.chosen.length >= choose.max)} onClick={() => toggle(id)}><Word word="Choose" /></button>
       </span>}
     </div>;
   };

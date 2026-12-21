@@ -167,7 +167,7 @@ export function useLiveStage({
         ? <CenterStage key={identity} title={stageTitle} source={stageSource} detail={stageDetail} card={(id) => cardAt(id)!} busy={!current || !!carried}
           rows={onStage.rows} grouped={!!onStage.piles} placement={shelved.placement} onChange={(placement) => setShelf({ ...shelved, placement })} />
         : <CenterStage key={identity} title={stageTitle} source={stageSource} detail={stageDetail} card={(id) => cardAt(id)!} busy={!current || !!carried} {...onStage.piles}
-          choose={{ ids: onStage.ids, max: onStage.max, chosen: shelved.chosen, onChoose: (chosen) => setShelf({ ...shelved, chosen }) }} /> }
+          choose={{ ids: onStage.ids, off: onStage.off, max: onStage.max, chosen: shelved.chosen, onChoose: (chosen) => setShelf({ ...shelved, chosen }) }} /> }
     : stackStage ?? (galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null);
 
   return {

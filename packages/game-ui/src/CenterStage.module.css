@@ -68,6 +68,8 @@
 .card:hover { transform: translateY(-4px); }
 .card:focus-visible { outline: 2px solid #ffd883; outline-offset: 3px; }
 .item[data-dragging] .card { opacity: .18; }
+/* A card the decision may not take, as the Gallery dims it. */
+.item[data-off]:not(:hover, :focus-within) .card { opacity: .37; filter: saturate(.46); }
 /* A chosen card: lifted, in a gold ring. */
 .card[data-chosen] { transform: translateY(-6px); box-shadow: 0 0 0 2px #e8b34f, 0 12px 24px rgb(0 0 0 / .7); }
 .item[data-dragging] .pick { opacity: .5; }
