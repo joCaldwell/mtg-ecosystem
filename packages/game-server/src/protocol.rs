@@ -135,11 +135,8 @@ pub struct ClientConfig {
     )]
     pub server_origin: String,
 }
-pub fn presentation_descriptor_schema() -> Schema {
-    schema::<PresentationDescriptor>(true)
-}
 pub fn client_config_schema() -> Schema {
-    schema::<ClientConfig>(true)
+    schema::<ClientConfig>()
 }
 
 /// Only public open-decklist facts. No seed, private profile digest or state ID.
@@ -189,9 +186,6 @@ impl PublicManifest {
             catalog,
         })
     }
-}
-pub fn manifest_schema() -> Schema {
-    schema::<PublicManifest>(true)
 }
 
 /// Transport counters serialize as decimal strings, separate from core counters.
@@ -342,14 +336,6 @@ impl DraftCheckRequest {
     }
 }
 
-pub fn draft_check_request_schema() -> Schema {
-    schema::<DraftCheckRequest>(false)
-}
-
-pub fn draft_check_schema() -> Schema {
-    safe_numeric_schema(schema::<DraftCheckResponse>(true))
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PaymentActivation {
@@ -463,14 +449,6 @@ impl PaymentAdviceResponse {
             staged,
         })
     }
-}
-
-pub fn payment_advice_request_schema() -> Schema {
-    schema::<PaymentAdviceRequest>(false)
-}
-
-pub fn payment_advice_schema() -> Schema {
-    safe_numeric_schema(schema::<PaymentAdviceResponse>(true))
 }
 
 /// The answers a seat asks the host to give for it (autopilot.rs): its
@@ -778,12 +756,6 @@ pub struct PilotPass {
     pub why: PilotWhy,
     pub times: u32,
 }
-pub fn autopilot_request_schema() -> Schema {
-    schema::<AutopilotRequest>(false)
-}
-pub fn autopilot_schema() -> Schema {
-    schema::<AutopilotResult>(true)
-}
 
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1004,76 +976,117 @@ pub struct SeatBootstrap {
     pub catalog_sha256: String,
 }
 pub fn bootstrap_schema() -> Schema {
-    schema::<SeatBootstrap>(false)
+    schema::<SeatBootstrap>()
 }
 pub fn resume_schema() -> Schema {
-    safe_numeric_schema(schema::<SeatResume>(true))
+    schema::<SeatResume>()
+}
+
+/// Every root message of the wire protocol, compiled under one shared `$defs`.
+#[derive(JsonSchema)]
+#[allow(dead_code)]
+struct ProtocolRoots {
+    autopilot: AutopilotResult,
+    autopilot_request: AutopilotRequest,
+    client_config: ClientConfig,
+    command: CommandEnvelope,
+    draft_check: DraftCheckResponse,
+    draft_check_request: DraftCheckRequest,
+    execution: CommandExecution,
+    manifest: PublicManifest,
+    payment_advice: PaymentAdviceResponse,
+    payment_advice_request: PaymentAdviceRequest,
+    presentation_descriptor: PresentationDescriptor,
+    resume: SeatResume,
+    stream: StreamPage,
+    submission: SubmissionResult,
+}
+
+fn draft07_settings() -> SchemaSettings {
+    // Draft7 has tuple items supported by our generated TypeScript consumer.
+    // https://docs.rs/schemars/1.2.3/schemars/generate/struct.SchemaSettings.html
+    SchemaSettings::draft07()
+        .with(|s| {
+            s.definitions_path = "#/$defs/".into();
+        })
+        .for_serialize()
+}
+
+/// One self-contained Draft-07 schema document defining every shared protocol
+/// type once under `$defs` and referencing it from `roots`.
+pub fn protocol_schema() -> Value {
+    let generated = serde_json::to_value(
+        draft07_settings()
+            .into_generator()
+            .into_root_schema_for::<ProtocolRoots>(),
+    )
+    .expect("generated protocol schema");
+    let mut defs = generated["$defs"].clone();
+    constrain_safe_integers(&mut defs);
+    serde_json::json!({
+        "$schema": generated["$schema"],
+        "$defs": defs,
+        "protocol_version": PROTOCOL_VERSION,
+        "roots": generated["properties"],
+        "routes": ROUTES,
+    })
 }
 
 #[doc(hidden)]
-pub fn schema<T: JsonSchema>(outbound: bool) -> Schema {
-    // Draft7 has tuple items supported by our generated TypeScript consumer.
-    // https://docs.rs/schemars/1.2.3/schemars/generate/struct.SchemaSettings.html
-    let settings = SchemaSettings::draft07();
-    let settings = if outbound {
-        settings.for_serialize()
-    } else {
-        settings.for_deserialize()
-    };
-    settings.into_generator().into_root_schema_for::<T>()
+pub fn schema<T: JsonSchema>() -> Schema {
+    let mut value = serde_json::to_value(
+        draft07_settings()
+            .into_generator()
+            .into_root_schema_for::<T>(),
+    )
+    .expect("generated schema");
+    constrain_safe_integers(&mut value);
+    Schema::try_from(value).expect("generated schema object")
 }
 pub fn command_schema() -> Schema {
-    schema::<CommandEnvelope>(false)
+    schema::<CommandEnvelope>()
 }
 pub fn stream_schema() -> Schema {
-    safe_numeric_schema(schema::<StreamPage>(true))
+    schema::<StreamPage>()
 }
-fn safe_numeric_schema(input: Schema) -> Schema {
-    let mut schema = serde_json::to_value(input).expect("generated schema");
-    fn constrain(value: &mut Value) {
-        match value {
-            Value::Object(fields) => {
-                let integer = fields.get("type").is_some_and(|t| {
-                    t == "integer"
-                        || t.as_array()
-                            .is_some_and(|a| a.iter().any(|t| t == "integer"))
-                });
-                if integer {
-                    if fields
-                        .get("maximum")
-                        .and_then(Value::as_f64)
-                        .is_none_or(|n| n > JS_MAX_SAFE_INTEGER as f64)
-                    {
-                        fields.insert("maximum".into(), JS_MAX_SAFE_INTEGER.into());
-                    }
-                    if fields
-                        .get("minimum")
-                        .and_then(Value::as_f64)
-                        .is_none_or(|n| n < -(JS_MAX_SAFE_INTEGER as f64))
-                    {
-                        fields.insert("minimum".into(), (-(JS_MAX_SAFE_INTEGER as i64)).into());
-                    }
+fn constrain_safe_integers(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            let integer = fields.get("type").is_some_and(|t| {
+                t == "integer"
+                    || t.as_array()
+                        .is_some_and(|a| a.iter().any(|t| t == "integer"))
+            });
+            if integer && !fields.contains_key("const") {
+                if fields
+                    .get("maximum")
+                    .and_then(Value::as_f64)
+                    .is_none_or(|n| n > JS_MAX_SAFE_INTEGER as f64)
+                {
+                    fields.insert("maximum".into(), JS_MAX_SAFE_INTEGER.into());
                 }
-                for child in fields.values_mut() {
-                    constrain(child);
+                if fields
+                    .get("minimum")
+                    .and_then(Value::as_f64)
+                    .is_none_or(|n| n < -(JS_MAX_SAFE_INTEGER as f64))
+                {
+                    fields.insert("minimum".into(), (-(JS_MAX_SAFE_INTEGER as i64)).into());
                 }
             }
-            Value::Array(values) => {
-                for child in values {
-                    constrain(child);
-                }
+            for child in fields.values_mut() {
+                constrain_safe_integers(child);
             }
-            _ => {}
         }
+        Value::Array(values) => {
+            for child in values {
+                constrain_safe_integers(child);
+            }
+        }
+        _ => {}
     }
-    constrain(&mut schema);
-    Schema::try_from(schema).expect("generated schema object")
 }
 pub fn submission_schema() -> Schema {
-    schema::<SubmissionResult>(true)
-}
-pub fn execution_schema() -> Schema {
-    schema::<CommandExecution>(true)
+    schema::<SubmissionResult>()
 }
 
 /// Reused validator with no remote-reference features or request-controlled schemas.
