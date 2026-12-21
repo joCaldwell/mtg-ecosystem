@@ -6,7 +6,7 @@ import { useGameServers } from "../../api/useGameServers.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { cancelDeckImagePrefetch, prefetchDeckImages } from "../../app/deck-image-cache.ts";
 import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
-import { DeckThumbnail } from "../../mtg/index.ts";
+import { DeckArt, DeckThumbnail } from "../../mtg/index.ts";
 import { ButtonLink, Dot, EmptyState, ErrorLine, Loading, Page, PageHeader, Icon, Segmented, Select, useLocalStorage, type SelectOption } from "../../ui/index.ts";
 import { OpenGame, openGame } from "./GameLaunch.tsx";
 import { SavedGames } from "./SavedGames.tsx";
@@ -54,8 +54,8 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
   const runOn = host && (!host.disabled || launching === host.value) ? { server: host.value === SITE ? undefined : host.value } : null;
   const [view, setView] = useLocalStorage("play.view", value => value === "list" ? "list" : "gallery", String);
   const pickedDeck = !open && deckId !== undefined ? decks.data?.find(deck => deck.id === deckId) : undefined;
-  const openDeck = open ? decks.data?.find(deck => deck.id === open.deck.deck_id && deck.revision === open.deck.revision) : undefined;
-  const prefetchDeckId = open ? openDeck?.id : deckId;
+  const openDeck = open ? decks.data?.find(deck => deck.id === open.deck.deck_id) : undefined;
+  const prefetchDeckId = open ? (openDeck?.revision === open.deck.revision ? openDeck.id : undefined) : deckId;
   const prefetchRevision = open ? openDeck?.revision : pickedDeck?.revision;
   useEffect(() => () => cancelDeckImagePrefetch(), []);
   // Warm the picked deck's (or unchanged open game's) card images in document
@@ -85,9 +85,11 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
   }, [decks.loading, servers.loading]);
   return <Page width="lg" header={<PageHeader hideTitle title="New game" />}>
     <div className={styles.setup}>
-      {open && <OpenGame game={open} deck={display ? display.get(open.deck.deck_id) ?? null : undefined} onChanged={games.reload} />}
+      {open && <DeckArt variant="game" cards={openDeck?.commander_art} priority="high" named>
+        <OpenGame game={open} deckName={decks.loading ? undefined : openDeck?.name ?? null} onChanged={games.reload} />
+      </DeckArt>}
       <div className={styles.controls}>
-        <strong>Commander</strong>
+        <strong>{open ? "Next game" : "Commander"}</strong>
         {servers.error && !servers.data ? <ErrorLine action={{ label: "Try again", onAction: servers.reload }}>Couldn't load your servers.</ErrorLine> : !servers.data ? <Loading /> : <>
           {hosts.length > 0 && <Select aria-label="Server" fitLabel value={host?.value ?? ""} disabled={launching !== null}
             options={hosts} onChange={value => navigate({ page: "play", ...(deckId === undefined ? {} : { deckId }), server: value })} />}
@@ -103,7 +105,7 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
       {decks.error && !decks.data ? <ErrorLine action={{ label: "Try again", onAction: decks.reload }}>Couldn't load your decks.</ErrorLine> : decks.loading ? <Loading /> : decks.data && (decks.data.length === 0
         ? <EmptyState icon="decks" title={deckId ? "Deck unavailable" : "You have no decks to play yet"} action={<ButtonLink variant="primary" href={href({ page: "decks" })}>Start a deck</ButtonLink>} />
         : <>
-          <span className={styles.summary}>You and 3 automated opponents</span>
+          <span className={styles.summary}>{open ? "Commander with 3 automated opponents" : "You and 3 automated opponents"}</span>
           <Lobby deckId={deckId} decks={decks.data} gallery={view === "gallery"} host={games.loading ? null : runOn}
             gameOpen={!!open} onConflict={games.reload}
             onLaunching={on => {

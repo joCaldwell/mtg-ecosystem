@@ -120,7 +120,8 @@ try {
     const game = { id: 'a'.repeat(32), state: 'active', deck: { deck_id: deck.id, revision: deck.revision } };
     await page.route('**/api/games', route => route.fulfill({ json: { games: [game] } }));
     await page.goto(`/play?deck=${deck.id}&server=site`);
-    await page.getByRole('button', { name: 'Resume', exact: true }).waitFor();
+    await page.getByRole('region', { name: deck.name, exact: true }).getByRole('button', { name: 'Resume' }).waitFor();
+    assert.equal(await page.getByRole('heading', { name: 'Saved games' }).count(), 0);
     await page.getByRole('link', { name: 'Manage servers' }).click();
     await page.getByRole('link', { name: 'Add server' }).first().click();
     await page.getByRole('link', { name: 'Back to Play' }).click();
