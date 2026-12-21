@@ -236,7 +236,7 @@ fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         | SetExpr::Result { .. }
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
-        | SetExpr::LinkedExile {}
+        | SetExpr::LinkedExile { .. }
         | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. }

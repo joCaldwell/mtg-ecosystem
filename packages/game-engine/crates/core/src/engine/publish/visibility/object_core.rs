@@ -398,6 +398,14 @@ fn object_core(
                             .unwrap_or_default();
                         (oracle, face)
                     }
+                    // CR 607.2a: printed on the front face of the card it is
+                    // borrowed from.
+                    GrantedAbilityId::Borrowed { member, .. } => (
+                        txn.key_oracle_id(copiable_identity::ValuesKey::of_card(member))
+                            .ok()
+                            .flatten(),
+                        mtg_view::ViewCardFace::Front,
+                    ),
                     GrantedAbilityId::Effect { effect, .. } => match effect {
                         EffectKey::Resolved { id } => txn
                             .effect_row(id)

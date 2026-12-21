@@ -85,6 +85,11 @@ pub enum Change {
     /// recipients have. It belongs to the object that has it: that object
     /// pays its costs and "you" is whoever activates it (CR 109.5).
     GrantAbility { ability: GrantedAbility },
+    /// Layer 6 (CR 607.2a, 613.1f): every activated ability, mana abilities
+    /// included (CR 605.1a), of the cards in `of`, read as the change
+    /// applies. A static alone gives it, from its own linked exile; each
+    /// ability belongs to the object that has it, as a quoted one does.
+    AbilitiesOf { of: SetExpr },
     /// Layer 5 (CR 105.3, 613.1e): `Set` makes the recipient's colors
     /// exactly `colors`; `Add` adds them to its other colors.
     Colors { op: ChangeOp, colors: ColorsValue },
@@ -283,6 +288,12 @@ impl Change {
         self.grants_keywords() || matches!(self, Self::QualityProtection { .. })
     }
 
+    /// CR 113.10a, 607.2a: whether this gives an ability other than a
+    /// keyword, quoted or borrowed.
+    pub fn grants_ability(&self) -> bool {
+        matches!(self, Self::GrantAbility { .. } | Self::AbilitiesOf { .. })
+    }
+
     /// Grants representable by KeywordAbility only.
     pub fn grants_keywords(&self) -> bool {
         matches!(
@@ -321,7 +332,8 @@ impl Change {
             | Self::RemoveKeywords { .. }
             | Self::RemoveAllAbilities { .. }
             | Self::ForbidKeywords { .. }
-            | Self::GrantAbility { .. } => Layer::Ability,
+            | Self::GrantAbility { .. }
+            | Self::AbilitiesOf { .. } => Layer::Ability,
             Self::Colors { .. } => Layer::Color,
             Self::AddSupertype { .. }
             | Self::AddTypes { .. }
