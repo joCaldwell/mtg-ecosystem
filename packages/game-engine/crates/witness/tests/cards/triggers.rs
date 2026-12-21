@@ -162,6 +162,17 @@ fn core_triggers_apnap_intervening_entered_dies_and_attacks() {
         "hand 0=1",
     );
 
+    // CR 603.3b, 118.12a, 120.3a: order both enters triggers before the opponent decides.
+    run(
+        &[
+            ELEMENTAL_BOND,
+            record!(witness_only "c8f1e3bd-bbf0-4750-b054-03553fc61850"),
+        ],
+        "0B Elemental Bond; 0H Demanding Dragon; 0B Mountain*5; 1B Grizzly Bears; libs Island*6",
+        "play 1 pay=2..=6 prio; choice; chk reason=0:OrderTriggers; order 0,1; choice; t p1; choice; chk reason=1:OptionalEffect; chk offer_objs=7; recover; flag n; settle",
+        "life 1=35; zone 7=B; hand 0=1",
+    );
+
     // Simultaneous dies lookback + tribal attack trigger.
     let mut g = setup(
         &[UNDEAD_AUGUR],
