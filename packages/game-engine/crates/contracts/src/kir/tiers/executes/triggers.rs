@@ -145,7 +145,7 @@ fn event_trigger(
                 object, counter: kir::CounterKind::Lore, threshold, increasing: true,
             } if *object == kir::Pred::source() && *threshold == chapter && chapter > 0)
             || a.condition.once_each_turn()
-            || a.condition.your_turn()
+            || a.condition.turn().is_some()
             || a.condition.intervening_if().is_some())
     {
         return cell("trigger", "saga_chapter:source_or_restriction");
@@ -381,7 +381,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
             .condition
             .event()
             .is_some_and(kir::EventPattern::casts_source)
-            && (ability.condition.once_each_turn() || ability.condition.your_turn())
+            && (ability.condition.once_each_turn() || ability.condition.turn().is_some())
         {
             return cell("trigger", "self-cast-announcement");
         }

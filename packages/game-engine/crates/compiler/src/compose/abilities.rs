@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::TurnWindow;
 
 pub(super) fn activation(
     costs: &[ast::Cost],
@@ -102,8 +103,10 @@ pub(super) fn activation_header(
 }
 
 /// CR 603.2: a triggered ability's event, intervening clause and effects.
-/// "[event] during your turn" (CR 102.1, 500.1) lowers the event without
-/// the window, then requires the controller to be the active player. "Your/
+/// "[event] during your turn" or "during each opponent's turn" (CR 102.1,
+/// 102.3, 500.1) lowers the event without the window, then records whose turn
+/// the event must occur in. A beginning-of-step event of each player's turn
+/// narrows to opponents' turns instead, as "each opponent's [step]" does. "Your/
 /// their Nth [filtered] spell or card each turn" lowers the event without
 /// the ordinal, then attaches it to the cast, draw, life-gain, cycle or surveil
 /// pattern it counts; any other qualified event, period or count rejects by
@@ -121,9 +124,10 @@ pub(super) fn trigger(
     if let Some(state) = events::state(event.0) {
         return state_trigger(event.0, state, modifiers, effects, condition, block, vars);
     }
-    let your_turn = match modifiers.during {
-        None => false,
-        Some(ast::TurnOwner::Your) => true,
+    let mut turn = match modifiers.during {
+        None => None,
+        Some(ast::TurnOwner::Your) => Some(TurnWindow::Controller),
+        Some(ast::TurnOwner::EachOpponent) => Some(TurnWindow::Opponent),
         Some(_) => return Err(unsupported("compose.block", "trigger:window:during")),
     };
     let reject =
@@ -146,7 +150,7 @@ pub(super) fn trigger(
         .transpose()?;
     let mut ability = trigger_event(card, event, effects, condition, block, vars)?;
     let TriggerCondition::Event {
-        your_turn: window,
+        turn: window,
         pattern,
         match_if,
         ..
@@ -157,7 +161,16 @@ pub(super) fn trigger(
             "event trigger lowered without its event",
         ));
     };
-    *window = your_turn;
+    if let (Some(TurnWindow::Opponent), EventPattern::StepBegins { active, .. }) =
+        (turn, &mut *pattern)
+    {
+        if *active != PlayerExpr::EachPlayer {
+            return Err(unsupported("compose.block", "trigger:window:during:step"));
+        }
+        *active = PlayerExpr::opponents(Context::Triggered);
+        turn = None;
+    }
+    *window = turn;
     let Some((nth, per_player)) = occurrence else {
         return Ok(ability);
     };
@@ -314,7 +327,7 @@ fn trigger_event(
         match_if,
         once_each_turn: false,
         action_once_each_turn: false,
-        your_turn: false,
+        turn: None,
     };
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     if let Some(pump) = object_effect {

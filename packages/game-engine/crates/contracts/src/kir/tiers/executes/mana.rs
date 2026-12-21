@@ -68,7 +68,7 @@ pub(super) fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
         if spent
             && (creators != 1
                 || a.condition.once_each_turn()
-                || a.condition.your_turn()
+                || a.condition.turn().is_some()
                 || a.condition.intervening_if().is_some()
                 || a.modal.is_some())
         {

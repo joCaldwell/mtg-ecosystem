@@ -24473,9 +24473,16 @@
                 "pattern": {
                   "$ref": "#/$defs/EventPattern"
                 },
-                "your_turn": {
-                  "description": "\"[Event] during your turn\": the event occurs while the ability's\ncontroller is the active player (CR 102.1, 500.1).",
-                  "type": "boolean"
+                "turn": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/TurnWindow"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "\"[Event] during your turn\" or \"during each opponent's turn\": whose\nturn the event occurs in, read as it occurs (CR 102.1, 500.1)."
                 }
               },
               "required": [
@@ -24964,6 +24971,14 @@
         "only_your_turn"
       ],
       "type": "object"
+    },
+    "TurnWindow": {
+      "description": "CR 102.1, 102.3, 500.1: the turn an event trigger's event must occur in,\nby its active player: the ability's controller, or an opponent of them.",
+      "enum": [
+        "controller",
+        "opponent"
+      ],
+      "type": "string"
     },
     "UntapStepRule": {
       "description": "CR 502.3: \"effects can keep one or more of a player's permanents from\nuntapping\". Read once as the step builds its set, from current control\nand characteristics.",

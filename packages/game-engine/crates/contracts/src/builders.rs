@@ -366,7 +366,7 @@ impl TriggeredAbility {
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
-                your_turn: false,
+                turn: None,
             },
             program,
         }
@@ -410,7 +410,7 @@ impl TriggeredAbility {
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
-                your_turn: false,
+                turn: None,
             },
             program,
         }
@@ -570,7 +570,7 @@ impl TriggeredAbility {
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
-                your_turn: false,
+                turn: None,
             },
             program,
         }

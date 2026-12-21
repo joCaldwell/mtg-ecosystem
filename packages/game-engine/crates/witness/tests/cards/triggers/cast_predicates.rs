@@ -1,5 +1,5 @@
 //! Cast & cast-or-copy trigger predicates: announced-X MV, historic, mana-spent, Magecraft, cast-from-zone.
-//! CR 113.6k, 202.3e, 601.2i, 603.2c/3b, 608.2h, 700.6, 702.34a, 707.10.
+//! CR 102.3, 113.6k, 202.3e, 601.2i, 603.2c/3b, 608.2h, 700.6, 702.34a, 707.10.
 use mtg_witness::{check, exec, record, run_cases, setup};
 
 const PROWLER: &str = record!("d9c0e089-92ca-4fbd-9ddd-1802ac3553c9");
@@ -20,6 +20,7 @@ const ARTISAN: &str = record!("19409704-09c4-4a4b-a5a7-f95120b425db");
 const BYGONE: &str = record!("494dc919-e429-491b-b19b-5037499e2dd6");
 const VANGUARD: &str = record!("3da6d24b-ecbd-4a41-a37e-84a19b243414");
 const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
+const ALELA: &str = record!("1cae5752-b4af-4a8f-8c8c-2493e163083b");
 
 #[test]
 fn cast_spell_predicates_and_self_cast_triggers() {
@@ -91,6 +92,14 @@ fn cast_spell_predicates_and_self_cast_triggers() {
             "any; 0B Ash Zealot; 0H Lightning Bolt; 0G Flaring Pain; 1G Flaring Pain; 0B Mountain*2; 1B Mountain; libs Island*6",
             "play 1 t=p1 pay=4; chk life 0=40; play 2 pay=5; chk life 0=37; pass; play 3 pay=6",
             "life 0=37; life 1=34",
+        ),
+        (
+            "Alela makes one Faerie Rogue for two spells on an opponent's turn, none on its own",
+            &[ALELA],
+            "0B Alela, Cunning Conqueror; 0H Lightning Bolt*3; 0B Mountain*3; libs Island*6",
+            "to_turn 1; pass 3; cast 1; t p1; pay 4; settle; pass 3; cast 2; t p1; pay 5; settle; \
+             chk tok 0=1; to_turn 0; cast 3; t p1; pay 6; settle",
+            "tok 0=1; life 1=31",
         ),
     ]);
 
