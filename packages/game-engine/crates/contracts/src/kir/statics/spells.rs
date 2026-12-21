@@ -349,9 +349,13 @@ pub enum SpellCostChange {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum CastOrigin {
-    From { zone: HistoryZone },
+    From {
+        zone: HistoryZone,
+    },
     /// "From anywhere other than [zone]".
-    NotFrom { zone: HistoryZone },
+    NotFrom {
+        zone: HistoryZone,
+    },
 }
 
 impl SpellCostChange {

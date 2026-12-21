@@ -63,7 +63,7 @@ pub(super) fn spell_cost(x: &ast::StaticEffectCostModification) -> Result<Static
 /// CR 601.2a: "[spells] you cast from [zone]" and "from anywhere other
 /// than [zone]": the zone the cast began in, "your" zones the static
 /// controller's.
-fn cast_origin(scope: &ast::CostModificationScopeCast) -> Result<Option<CastOrigin>, Failure> {
+fn cast_origin(scope: &ast::CostModificationScopeCast) -> Result<Option<kir::CastOrigin>, Failure> {
     let reject = || gap("cost-modification:from");
     let origin = |zone: &ast::ZoneRef| crate::rules::triggers::cast_origin(zone).ok_or_else(reject);
     match (scope.from.as_deref(), scope.not_from.as_deref()) {
@@ -81,9 +81,9 @@ fn cast_origin(scope: &ast::CostModificationScopeCast) -> Result<Option<CastOrig
                 depth: *depth,
                 owner: owner.clone(),
             })?;
-            Ok(Some(CastOrigin::From { zone }))
+            Ok(Some(kir::CastOrigin::From { zone }))
         }
-        (None, Some(not_from)) => Ok(Some(CastOrigin::NotFrom {
+        (None, Some(not_from)) => Ok(Some(kir::CastOrigin::NotFrom {
             zone: origin(not_from)?,
         })),
         _ => Err(reject()),
@@ -373,13 +373,11 @@ fn bound_cost_change(
                 ast::CostModificationChangeDirection::Increase => {
                     SpellCostChange::Increase { mana }
                 }
-                ast::CostModificationChangeDirection::Reduce => {
-                    SpellCostChange::Reduce {
-                        mana,
-                        floor: false,
-                        colored_only: false,
-                    }
-                }
+                ast::CostModificationChangeDirection::Reduce => SpellCostChange::Reduce {
+                    mana,
+                    floor: false,
+                    colored_only: false,
+                },
             };
             Ok((change, Some(cost_amount(&binding.value)?)))
         }
@@ -435,12 +433,10 @@ fn cost_change(change: &ast::CostModificationChange) -> Result<SpellCostChange, 
     let mana = mana_cost(&text).map_err(|_| gap("cost-modification:symbols"))?;
     Ok(match change.direction {
         ast::CostModificationChangeDirection::Increase => SpellCostChange::Increase { mana },
-        ast::CostModificationChangeDirection::Reduce => {
-            SpellCostChange::Reduce {
-                        mana,
-                        floor: false,
-                        colored_only: false,
-                    }
-        }
+        ast::CostModificationChangeDirection::Reduce => SpellCostChange::Reduce {
+            mana,
+            floor: false,
+            colored_only: false,
+        },
     })
 }
