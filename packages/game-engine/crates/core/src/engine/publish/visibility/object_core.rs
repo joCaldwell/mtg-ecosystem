@@ -16,6 +16,7 @@ pub(super) struct GrantedRow {
 #[derive(Clone)]
 pub(super) struct ObjectCore {
     pub(super) faces: Option<VisibleFaces>,
+    pub(super) face_down_abilities: Vec<mtg_view::VisibleAbilityLine>,
     pub(super) keywords: Vec<String>,
     pub(super) protection_qualities: Vec<String>,
     pub(super) keyword_changes: Option<mtg_view::VisibleKeywordChanges>,
@@ -321,7 +322,21 @@ fn object_core(
     } else {
         (vec![], vec![], None)
     };
+    // CR 613.1f, 708.2: use the same ordered, ability-loss filtered
+    // identities as target collection, even on a face-up copy.
+    let face_down_abilities = if (object.zone == Zone::Battlefield || object.zone == Zone::Stack)
+        && FaceDown::ability_origin(txn, object)?.is_some()
+    {
+        txn.object_triggered_abilities(object.id)?
+            .into_iter()
+            .filter(|(identity, _)| matches!(identity, EffectiveTriggerAbility::FaceDown { .. }))
+            .map(|_| mtg_view::VisibleAbilityLine(face_down::WARD_LABEL.to_owned()))
+            .collect()
+    } else {
+        vec![]
+    };
     Ok(ObjectCore {
+        face_down_abilities,
         copy_exceptions,
         names: txn
             .object_names(object)?
@@ -383,6 +398,14 @@ fn object_core(
                             .unwrap_or_default();
                         (oracle, face)
                     }
+                    // CR 607.2a: printed on the front face of the card it is
+                    // borrowed from.
+                    GrantedAbilityId::Borrowed { member, .. } => (
+                        txn.key_oracle_id(copiable_identity::ValuesKey::of_card(member))
+                            .ok()
+                            .flatten(),
+                        mtg_view::ViewCardFace::Front,
+                    ),
                     GrantedAbilityId::Effect { effect, .. } => match effect {
                         EffectKey::Resolved { id } => txn
                             .effect_row(id)

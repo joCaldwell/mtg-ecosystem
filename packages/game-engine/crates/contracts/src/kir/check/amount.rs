@@ -90,6 +90,7 @@ impl Walk<'_, '_> {
         match amount {
             Amount::Fixed { .. } => Ok(()),
             Amount::CostPayments { identity } => {
+                self.reads_links = true;
                 if self.scan
                     || (!self.env.granted
                         && self.env.context != Context::Spell

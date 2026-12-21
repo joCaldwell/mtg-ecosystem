@@ -654,8 +654,8 @@ fn controlled(condition: &Cond) -> bool {
         Cond::Not { condition } => controlled(condition),
         Cond::All { conditions } => conditions.iter().all(controlled),
         Cond::Exists {
-            set: SetExpr::LinkedExile {},
-        } => true,
+            set: SetExpr::LinkedExile { filter },
+        } => filter.is_empty(),
         Cond::Exists {
             set:
                 SetExpr::Matching {

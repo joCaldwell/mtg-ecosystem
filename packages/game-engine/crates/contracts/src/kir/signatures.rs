@@ -132,7 +132,7 @@ impl OperandClass {
             SetExpr::Result { .. }
             | SetExpr::LiveResult { .. }
             | SetExpr::Captured {}
-            | SetExpr::LinkedExile {}
+            | SetExpr::LinkedExile { .. }
             | SetExpr::TappedFor { .. } => Some(Self::StepResult),
             SetExpr::Revealed { .. } => Some(Self::Bound),
             // Each part is classified on its own (`sets`).

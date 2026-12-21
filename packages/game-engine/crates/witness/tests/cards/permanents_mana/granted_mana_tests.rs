@@ -2,7 +2,6 @@
 //! and departed grantors. CR 106.7, 109.5, 113.7a/10a, 302.6, 303.4, 605.3a, 613.1f/7, 800.4a.
 use super::*;
 use crate::granted_activated::grant_of;
-use mtg_contracts::kir::GrantedAbility;
 use mtg_core::ManaAbilityIdentity;
 use mtg_witness::{check, exec, record, setup};
 
@@ -105,8 +104,8 @@ fn static_granted_mana_abilities_timestamps_and_departed_grantor() {
             assert_eq!(a.kind, GrantedAbilityKind::Mana);
             assert_eq!(
                 mtg_core::mana_advice::granted_ability(&g.prepared.catalog, a),
-                Some(&GrantedAbility::Mana(
-                    g.granted_mana_abilities(mine)[0].1.clone()
+                Some(mtg_core::query::GrantedRef::Mana(
+                    &g.granted_mana_abilities(mine)[0].1
                 ))
             );
         }

@@ -364,6 +364,8 @@ mod tests { fn test() { let _ = Verb::Draw { amount: 2 }; } }
 """}
         self.assertEqual(single_producer_kir_variants(sources, groups),
                          {'Verb::Draw': 'compiler/src/rules.rs:6'})
+        sources['contracts/src/builders.rs'] = 'fn draw() -> Verb { Verb::Draw { amount: 1 } }'
+        self.assertEqual(single_producer_kir_variants(sources, groups), {})
 
     def test_rust_guardrails_accept_zero_cells_after_table_removal(self):
         self.write_guardrail_sources(self.out)

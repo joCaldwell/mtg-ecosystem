@@ -24,7 +24,7 @@ pub(super) fn move_draft(
     // CR 702.37c, 708.3–4, 708.9: only a face-down cast, a face-down
     // permanent spell resolving or an explicit face-down entry enters face down.
     let face_down = match destination {
-        Zone::Stack => face_down_cast.then_some(FaceDown::Cast),
+        Zone::Stack => FaceDown::cast(prior, previous.id.card, face_down_cast)?,
         Zone::Battlefield if previous.zone == Zone::Stack => previous.face_down,
         Zone::Battlefield => modifiers.face_down,
         _ => None,

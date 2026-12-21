@@ -378,7 +378,6 @@ fn validate_permanent_mana_costs(
 ) -> Result<(), String> {
     let o = txn.current(source)?;
     let a = &txn.mana_ability_at(source, slot)?;
-    let index = slot.printed();
     // CR 602.5, 605.1a: a ban that covers mana abilities forbids printed
     // and granted slots alike (CR 101.2a).
     if txn.activation_forbidden(player, source, true)? {
@@ -393,7 +392,7 @@ fn validate_permanent_mana_costs(
             .check_activation_source_terms(player, source, &a.costs)
             .is_err()
         || (a.restriction.is_some()
-            && index.is_none_or(|index| txn.mana_ability_index_used(source, index)))
+            && (slot.printed().is_none() || txn.mana_slot_used(source, slot)))
         || a.condition
             .as_ref()
             .is_some_and(|c| txn.activation_condition_check(player, source, c).is_err())
@@ -1139,11 +1138,11 @@ fn settle_mana_ability(
             .ability
             .restriction
             .and(a.printed_index())
-            .map(|index| rules_txn.mana_use_key(a.source, index))
+            .map(|_| rules_txn.mana_use_key(a.source, a.slot))
             .transpose()?,
         previously_used: a
             .printed_index()
-            .is_some_and(|index| rules_txn.mana_ability_index_used(a.source, index)),
+            .is_some_and(|_| rules_txn.mana_slot_used(a.source, a.slot)),
         condition: a
             .ability
             .condition

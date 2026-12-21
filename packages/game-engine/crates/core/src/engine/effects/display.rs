@@ -351,6 +351,8 @@ pub(in crate::engine) fn noun_phrase(
             Atom::Basic => before.push("basic".into()),
             Atom::Tapped => before.push("tapped".into()),
             Atom::Untapped => before.push("untapped".into()),
+            Atom::FaceUp => before.push("face-up".into()),
+            Atom::FaceDown => before.push("face-down".into()),
             Atom::Attacking { .. } => before.push("attacking".into()),
             Atom::Blocking => before.push("blocking".into()),
             Atom::Modified => before.push("modified".into()),
@@ -826,6 +828,8 @@ pub(in crate::engine) fn format_condition(
                 match atom {
                     Atom::Tapped => states.push("tapped"),
                     Atom::Untapped => states.push("untapped"),
+                    Atom::FaceUp => states.push("face-up"),
+                    Atom::FaceDown => states.push("face-down"),
                     Atom::Attacking { .. } => states.push("attacking"),
                     Atom::Blocking => states.push("blocking"),
                     Atom::ControlledBy { player } if filter.0.len() == 1 => {
@@ -2153,9 +2157,9 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
 }
 
 pub(in crate::engine) fn granted_ability_meta(
-    ability: &mtg_contracts::kir::GrantedAbility,
+    ability: crate::query::GrantedRef<'_>,
 ) -> (mtg_view::GrantedAbilityKind, bool, bool) {
-    use mtg_contracts::kir::GrantedAbility as G;
+    use crate::query::GrantedRef as G;
     match ability {
         G::Mana(m) => (
             mtg_view::GrantedAbilityKind::Mana,

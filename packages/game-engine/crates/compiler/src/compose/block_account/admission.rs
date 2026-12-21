@@ -170,8 +170,8 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         ),
         E::Variant32(e) => e.effect == ast::EffectVariant32Effect::Prepare,
         E::Variant37(phase) => phase.effect == ast::EffectVariant37Effect::PhaseOut,
-        // CR 701.40a: manifest, never cloak.
-        E::Variant27(manifest) => manifest.effect == ast::EffectVariant27Effect::Manifest,
+        // CR 701.40a, 701.58a: manifest and cloak.
+        E::Variant27(_) => true,
         // CR 701.62a.
         E::ManifestDread(_) => true,
         // CR 601.2d, 608.2d: a count distributed among targets or chosen permanents; "you may" peels.
