@@ -324,8 +324,9 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
         None,
         &lock,
     )?;
+    let spend = txn.permission_spend(entry.play_permission.as_ref());
     txn.chosen_cost_funding(
-        &mana,
+        &mtg_contracts::mana_spend::payable(&mana, spend),
         ChosenFunding {
             player: entry.controller,
             use_on: txn.announced_mana_use(entry)?,

@@ -79,6 +79,7 @@ pub fn staged_payment(
 ) -> Option<StagedPayment> {
     let Shape::Pay {
         cost,
+        tap_cost,
         pool,
         step: PayStep::Produce {
             sources, tapped, ..
@@ -99,7 +100,12 @@ pub fn staged_payment(
             },
         )
         .collect::<Vec<_>>();
-    let payment = Payment { cost, pool, offers };
+    let payment = Payment {
+        cost,
+        any_symbol: tap_cost.is_some(),
+        pool,
+        offers,
+    };
     let paid = payment.progress(staged, &[])?;
     // The decision cost already reflects the reserved prefix. A staged
     // activation takes precedence over using that same permanent to tap.
@@ -196,6 +202,8 @@ fn announced(option: &ManaOption, hybrid: &[HybridPayment]) -> Option<Option<Man
 
 struct Payment<'a> {
     cost: &'a ManaCost,
+    /// CR 609.4b: `cost` counts the symbols taps pay as generic.
+    any_symbol: bool,
     pool: &'a ManaPool,
     offers: Vec<(&'a ObjectHandle, &'a ManaSource)>,
 }
@@ -270,8 +278,10 @@ impl<'a> Payment<'a> {
         let mut due = self.cost.generic.clone();
         for tap in taps {
             match tap.pay?.symbol {
-                TapSymbol::Generic => due.subtract(&1.into()),
-                TapSymbol::Color(c) => scoped.entry(c).or_default().add(&1.into()),
+                TapSymbol::Color(c) if !self.any_symbol => {
+                    scoped.entry(c).or_default().add(&1.into())
+                }
+                _ => due.subtract(&1.into()),
             }
         }
         for bucket in &self.pool.restricted {

@@ -72,7 +72,7 @@ impl VerbDesc for Play {
                 Ok(Tiers::EXECUTES)
             }
             // CR 611.2a-b, 400.7: the permission names only the exact exiled
-            // successors of an earlier step and lasts through a stated turn,
+            // successors of an earlier step, whoever owns them, and lasts through a stated turn,
             // until a stated step of the controller's, while that card
             // remains exiled, or for as long as a bound on
             // the source or its controller holds.
@@ -80,6 +80,7 @@ impl VerbDesc for Play {
                 what,
                 action,
                 cost,
+                spend,
                 until,
             } => {
                 let exile = matches!(
@@ -148,6 +149,9 @@ impl VerbDesc for Play {
                     if !eligible {
                         return unaudited("flashback requires instant or sorcery cards");
                     }
+                }
+                if spend.is_some() && (!exile || matches!(until, Until::AsLongAs { .. })) {
+                    return unaudited("play permission spending");
                 }
                 if !exile && !graveyard {
                     return unaudited("play permission subject or duration");

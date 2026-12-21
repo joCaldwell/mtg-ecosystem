@@ -269,7 +269,6 @@ fn playable_land_face(
         .ok_or("card has no selected face")?;
     Ok(definition.characteristics.kind == CardKind::Land
         && definition.capabilities.contains(&Capability::LandPlayV1)
-        && txn.state.rules.cards[&card].owner == player
         && (object.zone == (Zone::Hand { owner: player })
             || txn.may_play_land_with_permission(player, object, face)?))
 }
