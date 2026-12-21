@@ -49,7 +49,6 @@ const PlayPage = lazy(() => chunks.play().then(m => ({ default: m.PlayPage })));
 const ConnectServerPage = lazy(() => chunks.servers().then(m => ({ default: m.ConnectServerPage })));
 const ServersPage = lazy(() => chunks.servers().then(m => ({ default: m.ServersPage })));
 const PlaygroupsPage = lazy(() => chunks.playgroups().then(m => ({ default: m.PlaygroupsPage })));
-const PlaygroupPage = lazy(() => chunks.playgroups().then(m => ({ default: m.PlaygroupPage })));
 const PublicDeckPage = lazy(() => chunks.shared().then(m => ({ default: m.PublicDeckPage })));
 const PublicProfilePage = lazy(() => chunks.profile().then(m => ({ default: m.PublicProfilePage })));
 registerLiveGameLoader(chunks.live_game);
@@ -105,7 +104,7 @@ function screen(route: Route): ReactNode {
     case "playgroups":
       return <PlaygroupsPage />;
     case "playgroup":
-      return <PlaygroupPage id={route.id} key={route.id} />;
+      return <PlaygroupsPage id={route.id} key={route.id} />;
     case "design":
       return <StyleguidePage />;
     case "shared":
