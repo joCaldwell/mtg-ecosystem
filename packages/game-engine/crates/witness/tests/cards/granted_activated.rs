@@ -1,7 +1,7 @@
 //! CR 113.7a, 113.10a, 201.5a, 302.6, 602.1a/5d, 608.2h, 611.2c, 613.1f/7, 701.21a, 702.6a: granted activated abilities.
 use mtg_contracts::kir::{Change, StaticEffect};
 use mtg_core::{ActivatedAbilityIdentity, GrantedAbilityId, testkit::*};
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 const HOLD_FOR_RANSOM: &str = record!("0c9336c0-c0ec-4fb4-af7c-a7766265e927");
 const HERMETIC_STUDY: &str = record!("792d7818-ee5c-4254-b969-7b50f475c629");
@@ -14,6 +14,10 @@ const HERD_HEIRLOOM: &str = record!("78b6dd40-c182-4037-a4d3-9fd012b2c584");
 const LIGHTNING_VOLLEY: &str = record!("93b6083b-f49a-4641-b76f-8ccbec22f91d");
 const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
 const WANDERING_FUMAROLE: &str = record!("741c51f1-cfbe-4c29-ac8f-ca6bcd2652f9");
+
+const DARK_IMPOSTOR: &str = record!(witness_only "96e25887-e556-423a-8a69-0cd148216f6a");
+const STEWARD_OF_THE_HARVEST: &str = record!(witness_only "1bb7a942-c4b9-47a2-9782-3ec3efcdaff5");
+const VAMPIRE_HOUNDS: &str = record!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb");
 
 /// Identify the first quoted ability granted by a static on this card.
 pub(super) fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
@@ -187,4 +191,24 @@ fn granted_activated_abilities_aura_static_and_resolved_effects() {
         exec(&mut g, "settle; recover");
         check(&g, want);
     }
+}
+
+#[test]
+fn abilities_of_the_cards_exiled_with_a_permanent() {
+    run_cases(&[
+        (
+            "dark impostor activates an exiled creature's ability as its own until the card leaves with its owner (CR 607.2a, 113.10, 800.4a)",
+            &[DARK_IMPOSTOR, VAMPIRE_HOUNDS],
+            "any; 0B Dark Impostor; 1B Vampire Hounds; 0H Grizzly Bears; 0B Swamp*6; libs Island*6",
+            "chk can_act_grant 0=n; use 0 t=1 pay=3..=8; settle; chk pt 0=3/3; chk can_act_grant 0=y; act_grant 0; pickc 2; recover; settle; chk zone 2=G0; chk pt 0=5/5; concede 1; settle",
+            "zone 1=gone; can_act_grant 0=n; pt 0=5/5",
+        ),
+        (
+            "steward of the harvest gives your creatures an exiled land's mana ability (CR 305.6, 302.6)",
+            &[STEWARD_OF_THE_HARVEST],
+            "any; 0H Steward of the Harvest; 0B Grizzly Bears; 1B Grizzly Bears; 0G Forest; 0B Forest*4; libs Island*6",
+            "chk mana_abils 1=-; cast 0; pay 4..=7; choice; t 3; settle; chk zone 3=E; chk mana_abils 2=-; chk can_mana 0=n; mana 1; req",
+            "mana 0=G:1; tap 1=y",
+        ),
+    ]);
 }

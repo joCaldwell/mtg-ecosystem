@@ -50,6 +50,7 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
             ast::AbilityNode::Filter(filter) => reads |= linked_filter(filter),
             _ => {}
         });
+        reads |= !borrowed_operands(block).is_empty();
         // CR 702.75a: a keyword whose trigger exiles is the face's
         // exiling ability as a printed one is.
         let keyword_exiles = matches!(block, ast::Ability::Keywords(ability)
@@ -99,7 +100,7 @@ pub(crate) fn producer(blocks: &[ast::Ability], index: usize) -> bool {
 }
 
 fn reads(blocks: &[ast::Ability], index: usize) -> bool {
-    let mut reads = false;
+    let mut reads = !borrowed_operands(&blocks[index]).is_empty();
     blocks[index].visit_operands(|_, node| match node {
         ast::AbilityNode::Object(ast::ObjectRef::Related(related)) => {
             reads |= exiled_card(related);
@@ -292,7 +293,7 @@ pub(crate) fn read_operands(blocks: &[ast::Ability], index: usize) -> Vec<String
     if !links.readers.contains(&index) {
         return vec![];
     }
-    let mut paths = vec![];
+    let mut paths = borrowed_operands(&blocks[index]);
     blocks[index].visit_operands(|path, node| match node {
         // CR 400.3: "its owner" of the moved read names each card's owner.
         ast::AbilityNode::Object(ast::ObjectRef::Related(related)) if exiled_card(related) => {
@@ -306,6 +307,82 @@ pub(crate) fn read_operands(blocks: &[ast::Ability], index: usize) -> Vec<String
         }
         _ => {}
     });
+    paths
+}
+
+/// CR 113.10, 607.2a: in a reader block, "all activated abilities of all
+/// [type] cards exiled with this": the linked cards of the listed card types,
+/// each read as its own printed characteristics (CR 205.2). `None` for every
+/// other set.
+pub(crate) fn borrowed(
+    grant: &ast::GainedAbilityAbilitiesOf,
+    subject: &ast::ObjectRef,
+) -> Result<Option<kir::SetExpr>, Failure> {
+    if !READER.with(Cell::get) {
+        return Ok(None);
+    }
+    let Some(filter) = borrowed_filter(grant, subject) else {
+        return Ok(None);
+    };
+    let atoms = filter
+        .types
+        .iter()
+        .flatten()
+        .map(|name| {
+            crate::operands::card_kind(name, "filter").map(|kind| kir::Atom::Type { kind })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Some(kir::SetExpr::LinkedExile {
+        filter: kir::Pred(atoms),
+    }))
+}
+
+/// The linked cards whose activated abilities a static gives `subject`. "it"
+/// is the static's own source when that source is its subject (CR 608.2c).
+fn borrowed_filter<'a>(
+    grant: &'a ast::GainedAbilityAbilitiesOf,
+    subject: &ast::ObjectRef,
+) -> Option<&'a ast::ObjectFilter> {
+    let ast::ObjectRef::All(all) = &*grant.of else {
+        return None;
+    };
+    let filter = &all.filter;
+    let activated = grant.kinds == [ast::GainedAbilityAbilitiesOfKindsItem::Activated];
+    (activated
+        && grant.except.is_none()
+        && filter.cls == Some(ast::ObjectFilterCls::Card)
+        && crate::operands::present_fields(filter)
+            .iter()
+            .all(|field| ["cls", "relation", "types"].contains(field))
+        && matches!(filter.relation.as_deref(), Some(ast::ObjectRelation::LinkedExile(linked))
+            if linked.period.is_none() && linked.who.is_none()
+                && (source(&linked.source)
+                    || matches!(&*linked.source, ast::ObjectRef::It(_)) && source(subject))))
+    .then_some(filter)
+}
+
+/// The operand paths of the sets a static `block` reads through
+/// [`borrowed_filter`].
+fn borrowed_operands(block: &ast::Ability) -> Vec<String> {
+    let ast::Ability::Static(ability) = block else {
+        return vec![];
+    };
+    let ast::StaticEffect::Modify(modify) = &*ability.effect else {
+        return vec![];
+    };
+    let mut paths = vec![];
+    for (m, modifier) in modify.modifiers.iter().enumerate() {
+        let ast::StaticModifier::Abilities(gained) = modifier else {
+            continue;
+        };
+        for (a, grant) in gained.abilities.iter().enumerate() {
+            if let ast::GainedAbility::AbilitiesOf(grant) = grant
+                && borrowed_filter(grant, &modify.what).is_some()
+            {
+                paths.push(format!("/effect/modifiers/{m}/abilities/{a}/of"));
+            }
+        }
+    }
     paths
 }
 
