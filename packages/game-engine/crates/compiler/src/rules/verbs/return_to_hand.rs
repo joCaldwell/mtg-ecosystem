@@ -153,7 +153,7 @@ pub(super) fn lower(
     // CR 607.2a, 400.3: the cards linked to the source.
     if crate::compose::linked_exile::read(what) {
         return Ok(cx.act(Verb::Move {
-            what: SetExpr::LinkedExile {},
+            what: SetExpr::linked_exile(),
             to: Destination::OwnerHand,
         }));
     }

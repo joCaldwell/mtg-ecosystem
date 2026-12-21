@@ -22,7 +22,7 @@ pub(super) fn lower(
     // "that card" is the card an earlier exile of this instruction moved.
     let (what, spells) = if crate::compose::linked_exile::read(&effect.what) {
         (
-            SetExpr::LinkedExile {},
+            SetExpr::linked_exile(),
             crate::compose::linked_exile::spell_cards(),
         )
     } else {

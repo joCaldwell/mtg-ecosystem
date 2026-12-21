@@ -585,7 +585,7 @@ fn view_condition(
                 .find(|p| p.player == you)
                 .map(|p| i64::from(p.hand_count)),
             // CR 607.2a: the face-up exiled rows the view links to the source.
-            SetExpr::LinkedExile {} => {
+            SetExpr::LinkedExile { .. } => {
                 let source = &source?.handle;
                 i64::try_from(
                     view.objects
@@ -1412,6 +1412,10 @@ fn plan_quote(
                 .as_ref()
                 .is_some_and(|rule| !rule.permits_resolution_payment())
                 || !usable_printed(ability, o, &life)
+                // CR 602.5b: the view says only whether the source's own
+                // ability was used, not a borrowed one.
+                || (ability.restriction.is_some()
+                    && matches!(identity, ManaAbilityIdentity::Granted { .. }))
                 || !condition_holds(view, o, ability.condition.as_ref())
             {
                 continue;

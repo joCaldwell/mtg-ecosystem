@@ -246,8 +246,8 @@ impl Atom {
             self,
             Atom::SharesValue {
                 characteristic: SharedCharacteristic::Name,
-                set: SetExpr::LinkedExile {}
-            }
+                set: SetExpr::LinkedExile { filter }
+            } if filter.is_empty()
         )
     }
 
@@ -601,7 +601,12 @@ pub enum SetExpr {
     /// CR 607.2a, 607.3, 400.7: the cards now in exile that the linked
     /// exile instruction of this object put there, read by the invocation's
     /// source incarnation; every such card, and none of an earlier object.
-    LinkedExile {},
+    /// `filter` narrows them by their own characteristics and is read only
+    /// by [`Change::AbilitiesOf`]; every other reader refuses one.
+    LinkedExile {
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        filter: Pred,
+    },
     /// CR 400.7, 702.51c: the exact permanents tapped to pay this cost of
     /// the spell, or of the spell that became this permanent.
     TappedFor { cost: TapCost },
@@ -709,6 +714,13 @@ impl Pred {
 }
 
 impl SetExpr {
+    /// CR 607.2a: every card linked to the invocation's source.
+    pub fn linked_exile() -> Self {
+        Self::LinkedExile {
+            filter: Pred::default(),
+        }
+    }
+
     /// The parts of a union, or the set itself.
     pub fn parts(&self) -> &[SetExpr] {
         match self {

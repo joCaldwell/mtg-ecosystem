@@ -199,9 +199,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             // Tapped, summoning sick or used up: unusable all payment.
             if (taps_source && !tappable)
                 || (ability.restriction.is_some()
-                    && slot
-                        .printed()
-                        .is_none_or(|index| txn.mana_ability_index_used(id, index)))
+                    && (slot.printed().is_none() || txn.mana_slot_used(id, slot)))
             {
                 continue;
             }

@@ -36,6 +36,97 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
         && !a.cost.exiles_source()
 }
 
+/// CR 607.2a, 613.1f: a static that gives the abilities of the cards exiled
+/// with it. Tapping for a cost must not change who has them, and card types
+/// alone name the cards, so no reader needs more than their own values.
+pub(super) fn borrowed_abilities_supported(
+    affects: &Scope,
+    of: &SetExpr,
+    definition: &crate::Definition,
+) -> bool {
+    affects.filter().is_none_or(|filter| !untap_status(&filter))
+        && matches!(of, SetExpr::LinkedExile { filter } if filter
+            .0
+            .iter()
+            .all(|atom| matches!(atom, Atom::Type { .. } | Atom::AnyType { .. })))
+        // CR 406.3: a card exiled face down has no abilities to give.
+        && !definition.face_programs().into_iter().any(|program| {
+            program
+                .instructions
+                .iter()
+                .any(|crate::Instruction::Kernel { node, .. }| {
+                    node.any_verb(&mut |verb| verb.exiles_linked_face_down())
+                })
+        })
+}
+
+/// CR 113.6, 607.1, 607.5a: whether another object can have this activated
+/// ability of a card. It works on the battlefield, is not a loyalty ability
+/// (CR 606.3) and reads nothing its own card's other abilities recorded. An
+/// ability that fails is not offered.
+pub fn borrowed_activated_supported(a: &crate::ActivatedAbility) -> bool {
+    let conditions = a
+        .restriction
+        .iter()
+        .filter_map(|r| r.condition.as_ref())
+        .chain(a.cost_changes.iter().filter_map(|c| c.condition.as_ref()));
+    a.functioning_zone == crate::FunctioningZone::Battlefield
+        && !a
+            .cost
+            .0
+            .iter()
+            .any(|term| matches!(term, crate::CostTerm::Loyalty { .. }))
+        && !conditions.into_iter().any(reads_linked)
+        && !a.programs().any(|program| {
+            program.targets.iter().any(|target| {
+                (target.filter.iter())
+                    .filter_map(|filter| filter.predicate.as_ref())
+                    .any(Pred::reads_source_type)
+            }) || program
+                .instructions
+                .iter()
+                .any(|crate::Instruction::Kernel { node, .. }| super::super::uses_links(node))
+        })
+}
+
+/// [`borrowed_activated_supported`] for a mana ability (CR 605.1a). A spend
+/// effect's trigger is indexed by a printed face, so it stays with its card.
+pub fn borrowed_mana_supported(a: &crate::ManaAbility) -> bool {
+    let replacement = match &a.production {
+        crate::ManaProduction::Instead {
+            condition: crate::ManaReplacementCondition::Controlled { condition },
+            ..
+        } => Some(condition),
+        _ => None,
+    };
+    !a.production.reads_source_chosen()
+        && !replacement
+            .into_iter()
+            .chain(&a.condition)
+            .any(reads_linked)
+        && !a.riders.iter().any(super::super::uses_links)
+        && a.spend_restriction
+            .as_ref()
+            .is_none_or(|r| !r.reads_creature_type_choice() && r.on_spend.is_none())
+}
+
+/// CR 607.2a: a condition that asks about the cards linked to its source.
+pub(in crate::kir) fn reads_linked(condition: &Cond) -> bool {
+    condition.any_cond(&mut |condition| {
+        matches!(
+            condition,
+            Cond::Exists {
+                set: SetExpr::LinkedExile { .. },
+            } | Cond::Compare {
+                left: Amount::Count {
+                    set: SetExpr::LinkedExile { .. },
+                },
+                ..
+            }
+        )
+    })
+}
+
 /// CR 113.10a, 603.1-603.4: a granted trigger functions on the battlefield
 /// and its source is the holder. A static condition gates the grant in
 /// layer 6 (CR 611.3a, 613.1f), so the trigger exists only while it holds

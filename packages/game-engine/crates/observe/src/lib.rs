@@ -138,9 +138,20 @@ fn zone(z: Zone) -> i32 {
 /// pads the list; a digit of one denotes the first printed mode.
 /// CR 113.10a: a granted ability's grantor (a static's), its kind (0 a
 /// static's grant, 1 a resolved effect's), and its static ability or grant
-/// step and change packed in fixed width.
+/// step and change packed in fixed width. A borrowed one (kind 2) is its
+/// exiled card, linked to one grantor (CR 607.2a), and its position there.
 fn granted(grant: &GrantedAbilityId) -> (Option<&ObjectHandle>, i32, i32) {
     let (kind, slot, change) = match grant {
+        GrantedAbilityId::Borrowed {
+            member, position, ..
+        } => {
+            let (table, index) = match position {
+                BorrowedPosition::Activated { index } => (0, *index),
+                BorrowedPosition::Mana { index } => (1, *index),
+                BorrowedPosition::Intrinsic { color: c } => (2, color(*c) as u32),
+            };
+            return (Some(member), 2, packed(table, index));
+        }
         GrantedAbilityId::Static {
             static_ability,
             change,
@@ -148,8 +159,11 @@ fn granted(grant: &GrantedAbilityId) -> (Option<&ObjectHandle>, i32, i32) {
         } => (0, *static_ability, *change),
         GrantedAbilityId::Effect { step, change, .. } => (1, *step, *change),
     };
-    let packed = i32::try_from(slot.min(0x7fff) << 16 | change.min(0xffff)).unwrap_or(i32::MAX);
-    (grant.grantor(), kind, packed)
+    (grant.grantor(), kind, packed(slot, change))
+}
+
+fn packed(slot: u32, change: u32) -> i32 {
+    i32::try_from(slot.min(0x7fff) << 16 | change.min(0xffff)).unwrap_or(i32::MAX)
 }
 
 fn packed_modes(indices: &[u8]) -> i32 {

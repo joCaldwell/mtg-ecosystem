@@ -289,45 +289,11 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
     Ok(())
 }
 
-/// CR 607.2a: a condition that asks about the cards linked to its source.
-fn reads_linked(condition: &kir::Cond) -> bool {
-    match condition {
-        kir::Cond::Exists {
-            set: kir::SetExpr::LinkedExile {},
-        }
-        | kir::Cond::Compare {
-            left:
-                kir::Amount::Count {
-                    set: kir::SetExpr::LinkedExile {},
-                },
-            ..
-        } => true,
-        kir::Cond::Not { condition } => reads_linked(condition),
-        kir::Cond::All { conditions } => conditions.iter().any(reads_linked),
-        _ => false,
-    }
-}
-
 /// CR 607.2a: count linked-exile producers and readers across `d`'s abilities,
 /// rejecting self-cast announcements with turn restrictions along the way.
 /// A producer is an ability whose program links any exile; the chapters
 /// one Saga block prints share its program and are one producer (CR 715.2c).
 pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), String> {
-    let links = |verb: &kir::Verb| {
-        matches!(
-            verb,
-            kir::Verb::Move {
-                to: kir::Destination::ExileLinkedToSource { .. },
-                ..
-            } | kir::Verb::Search {
-                search: kir::SearchSpec {
-                    to: kir::Destination::ExileLinkedToSource { .. },
-                    ..
-                },
-                ..
-            }
-        )
-    };
     let mut chapters: Vec<&SpellProgram> = vec![];
     let mut linked_exiles = 0;
     let mut linked_reads = 0;
@@ -347,7 +313,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
                 .flat_map(|program| &program.instructions)
                 .map(|Instruction::Kernel { node, .. }| node)
         };
-        if nodes().any(|node| node.any_verb(&mut |verb| links(verb)))
+        if nodes().any(|node| node.any_verb(&mut kir::Verb::exiles_linked))
             && !(chapter && chapters.contains(&program))
         {
             linked_exiles += 1;
@@ -360,15 +326,15 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
                 kir::Node::Do(
                     kir::Verb::ReturnFromLinkedExile
                     | kir::Verb::Move {
-                        what: kir::SetExpr::LinkedExile {},
+                        what: kir::SetExpr::LinkedExile { .. },
                         ..
                     }
                     | kir::Verb::CopyCard {
-                        what: kir::SetExpr::LinkedExile {},
+                        what: kir::SetExpr::LinkedExile { .. },
                         ..
                     }
                     | kir::Verb::Play {
-                        what: kir::SetExpr::LinkedExile {},
+                        what: kir::SetExpr::LinkedExile { .. },
                         ..
                     },
                 )
@@ -376,7 +342,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
                 | kir::Node::ForEach {
                     over:
                         kir::Domain::Objects {
-                            set: kir::SetExpr::LinkedExile {},
+                            set: kir::SetExpr::LinkedExile { .. },
                         },
                     ..
                 } => linked_reads += 1,
@@ -403,7 +369,15 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
                 .filter_map(|ability| ability.restriction.as_ref()?.condition.as_ref()),
         );
     linked_reads += conditions
-        .filter(|condition| reads_linked(condition))
+        .filter(|condition| kir::statics::reads_linked(condition))
+        .count();
+    linked_reads += (d.static_abilities.iter())
+        .filter_map(|ability| match &ability.effect {
+            kir::StaticEffect::Continuous { changes, .. } => Some(changes),
+            _ => None,
+        })
+        .flatten()
+        .filter(|change| matches!(change, kir::Change::AbilitiesOf { .. }))
         .count();
     for ability in &d.triggered {
         if let Some(kir::EventPattern::BecomesTapped { object, .. }) = ability.condition.event()

@@ -332,7 +332,11 @@ fn object_core(
             .into_iter()
             .map(|(grant, ability)| {
                 let own = ability_layers::grant_source(txn, grant) == Some(object.id);
-                (grant, ability.clone(), txn.granted_line(grant, None, own))
+                (
+                    grant,
+                    ability.to_owned(),
+                    txn.granted_line(grant, None, own),
+                )
             })
             .collect(),
         statics: if printed_active {

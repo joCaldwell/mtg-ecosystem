@@ -418,7 +418,7 @@ fn move_members(
         return txn.live_result(task, *step, *zone, filter);
     }
     // CR 607.2a: the linked cards, read by the source incarnation.
-    if matches!(what, SetExpr::Revealed { .. } | SetExpr::LinkedExile {}) {
+    if matches!(what, SetExpr::Revealed { .. } | SetExpr::LinkedExile { .. }) {
         return txn.evaluated_objects(task, what);
     }
     if let Some(member) = manifest_member(txn, task, what)? {
@@ -1253,7 +1253,7 @@ fn surviving_move_members(
             object: Ref::BoundVar { .. },
         }
         | SetExpr::Captured {} => txn.resolution_capture_members(txn.kernel_root()?)?,
-        SetExpr::LinkedExile {} => linked_members(txn)?,
+        SetExpr::LinkedExile { .. } => linked_members(txn)?,
         _ => vec![],
     };
     Ok(objects
@@ -1278,7 +1278,7 @@ fn surviving_move_members(
                     object: Ref::BoundVar { .. },
                 }
                 | SetExpr::Captured {}
-                | SetExpr::LinkedExile {} => captured.contains(o),
+                | SetExpr::LinkedExile { .. } => captured.contains(o),
                 SetExpr::One {
                     object:
                         Ref::EventObject {
@@ -1487,7 +1487,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     } else {
         &[]
     };
-    let linked = if matches!(what, SetExpr::LinkedExile {}) {
+    let linked = if matches!(what, SetExpr::LinkedExile { .. }) {
         linked_members(txn)?
     } else {
         vec![]
@@ -1533,7 +1533,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         }),
         SetExpr::Revealed { var, .. } => matches!(task.bindings.get(var),
                 Some(Binding::Inspected { cards, .. }) if cards.contains(object)),
-        SetExpr::LinkedExile {} => linked.contains(object),
+        SetExpr::LinkedExile { .. } => linked.contains(object),
         // CR 400.7e: the card the event object became, and only it.
         SetExpr::One {
             object:

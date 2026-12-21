@@ -593,8 +593,9 @@ impl Checker<'_> {
                 }
                 // CR 607.2a, 406.3: the cards in exile linked to the source
                 // of a mana ability; a face-down card is counted, unseen.
-                SetExpr::LinkedExile {}
-                    if matches!(self.site, CondSite::Activation { source: true }) =>
+                SetExpr::LinkedExile { filter }
+                    if filter.is_empty()
+                        && matches!(self.site, CondSite::Activation { source: true }) =>
                 {
                     Ok(())
                 }

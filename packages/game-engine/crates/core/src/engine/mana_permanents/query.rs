@@ -64,13 +64,14 @@ impl RulesTxn {
         activation_matches(self, a)
     }
 
+    /// The use row of `source`'s printed ability at `slot` (CR 602.5b).
     #[inline]
     pub(in crate::engine) fn mana_use_key(
         &self,
         source: ObjectId,
-        index: u32,
+        slot: ManaSlot,
     ) -> Result<ManaAbilityUse, String> {
-        mana_use_key(self, source, index)
+        mana_use_key(self, source, slot)
     }
 
     /// Whether the source's first printed mana ability was used this turn.
@@ -80,8 +81,8 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn mana_ability_index_used(&self, source: ObjectId, index: u32) -> bool {
-        mana_ability_index_used(self, source, index)
+    pub(in crate::engine) fn mana_slot_used(&self, source: ObjectId, slot: ManaSlot) -> bool {
+        mana_slot_used(self, source, slot)
     }
 
     #[inline]
@@ -261,9 +262,10 @@ fn granted_mana_with_sources<'a>(
         .granted_abilities(object, sources)?
         .into_iter()
         .filter_map(|(grant, ability)| match ability {
-            mtg_contracts::kir::GrantedAbility::Mana(ability) => Some((grant, ability)),
-            mtg_contracts::kir::GrantedAbility::Activated(_)
-            | mtg_contracts::kir::GrantedAbility::Triggered(_) => None,
+            ability_layers::GrantedRef::Mana(ability) => Some((grant, ability)),
+            ability_layers::GrantedRef::Activated(_) | ability_layers::GrantedRef::Triggered(_) => {
+                None
+            }
         })
         .collect())
 }
@@ -358,22 +360,33 @@ fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String
     Ok(ability.as_ref() == Some(&a.ability) && a.rider as usize <= a.ability.riders.len())
 }
 
-fn mana_use_key(txn: &RulesTxn, source: ObjectId, index: u32) -> Result<ManaAbilityUse, String> {
+/// CR 602.5b, 607.2a: a borrowed ability is keyed by the card it is printed
+/// on, as a copy-gained one is (CR 707.9a).
+fn mana_use_key(
+    txn: &RulesTxn,
+    source: ObjectId,
+    slot: ManaSlot,
+) -> Result<ManaAbilityUse, String> {
     Ok(ManaAbilityUse {
         source,
-        key: txn.values_key(source)?,
+        key: match slot.borrowed_from() {
+            Some(card) => copiable_identity::ValuesKey::of_card(card),
+            None => txn.values_key(source)?,
+        },
         kind: ManaAbilityKind::Mana,
-        index,
+        index: slot
+            .printed()
+            .ok_or("no use row for a quoted mana ability")?,
         turn: txn.state.rules.turn.number,
     })
 }
 
 fn mana_ability_used(txn: &RulesTxn, source: ObjectId) -> bool {
-    txn.mana_ability_index_used(source, 0)
+    txn.mana_slot_used(source, ManaSlot::Printed(0))
 }
 
-fn mana_ability_index_used(txn: &RulesTxn, source: ObjectId, index: u32) -> bool {
-    txn.mana_use_key(source, index)
+fn mana_slot_used(txn: &RulesTxn, source: ObjectId, slot: ManaSlot) -> bool {
+    txn.mana_use_key(source, slot)
         .is_ok_and(|key| txn.state.rules.mana_ability_uses.contains(&key))
 }
 
@@ -676,8 +689,7 @@ fn validate_mana_condition_receipt(
     // The condition is the ability's as it was activated: the face its
     // receipt kept (CR 113.7a). A token that ceased to exist after its
     // activation keeps no definition to compare with; any other source does.
-    let before = &receipt.source;
-    let definition = match txn.fact_definition(before) {
+    let definition = match mana_receipt_face(txn, receipt) {
         Ok(definition) => definition,
         Err(_) if txn.current(source).is_err() => return Ok(()),
         Err(e) => return Err(e),

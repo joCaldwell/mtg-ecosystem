@@ -81,7 +81,7 @@ pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
 impl<O, E> VisibleTriggerAbility<O, E> {
     pub fn map_handles<T, F>(
         self,
-        convert: impl FnOnce(O) -> T,
+        convert: impl FnMut(O) -> T,
         effect: impl FnOnce(E) -> F,
     ) -> VisibleTriggerAbility<T, F> {
         match self {

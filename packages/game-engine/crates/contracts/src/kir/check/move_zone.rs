@@ -228,7 +228,7 @@ impl Walk<'_, '_> {
                     zone: ResultZone::Exile,
                     ..
                 }
-                | SetExpr::LinkedExile {} => {}
+                | SetExpr::LinkedExile { .. } => {}
                 _ => return unaudited("owner return set"),
             }
         }
@@ -653,8 +653,8 @@ impl Walk<'_, '_> {
             }
             // CR 607.2a, 400.3: the cards linked to the source go to their
             // owners' hands or onto the battlefield under its controller.
-            (SetExpr::LinkedExile {}, Destination::OwnerHand) => Ok(Tiers::EXECUTES),
-            (SetExpr::LinkedExile {}, Destination::Battlefield { controller, .. })
+            (SetExpr::LinkedExile { .. }, Destination::OwnerHand) => Ok(Tiers::EXECUTES),
+            (SetExpr::LinkedExile { .. }, Destination::Battlefield { controller, .. })
                 if *controller == PlayerExpr::you(self.env.context) =>
             {
                 Ok(Tiers::EXECUTES)
@@ -969,7 +969,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
             out.insert(Capability::BoardWipesV1);
         }
         // CR 607.2a: a linked ability moves the cards its pair exiled.
-        SetExpr::LinkedExile {} => {
+        SetExpr::LinkedExile { .. } => {
             out.insert(Capability::LinkedZoneReturnV1);
         }
         SetExpr::One { .. } => {

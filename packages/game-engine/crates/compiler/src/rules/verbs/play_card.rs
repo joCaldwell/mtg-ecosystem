@@ -178,7 +178,7 @@ pub(super) fn lower(
             {
                 return Err(operand("play_card_subject", "linked_exile_cards"));
             }
-            (SetExpr::LinkedExile {}, false)
+            (SetExpr::linked_exile(), false)
         }
         // CR 707.12a: "the copy" / "the copies" an earlier step made.
         (copies @ ast::ObjectRef::CopyResult(mention), None, None) => {

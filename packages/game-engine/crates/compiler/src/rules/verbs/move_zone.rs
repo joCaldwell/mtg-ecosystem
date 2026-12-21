@@ -208,10 +208,10 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 {
                     return Ok(cx.act(Verb::ReturnFromLinkedExile));
                 }
-                return Ok(owner_return(cx, SetExpr::LinkedExile {}, false, None));
+                return Ok(owner_return(cx, SetExpr::linked_exile(), false, None));
             }
             return Ok(cx.act(Verb::Move {
-                what: SetExpr::LinkedExile {},
+                what: SetExpr::linked_exile(),
                 to: Destination::Battlefield {
                     face_down: None,
                     controller: PlayerExpr::you(cx.context),

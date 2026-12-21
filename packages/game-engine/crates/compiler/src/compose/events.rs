@@ -499,7 +499,7 @@ pub(super) fn pattern(
                 let mut plain = printed.clone();
                 let relation = shared_value(printed, &mut plain, |operand| {
                     if super::linked_exile::read(operand) {
-                        Ok(SetExpr::LinkedExile {})
+                        Ok(SetExpr::linked_exile())
                     } else {
                         Err(fail("characteristicRelations"))
                     }
