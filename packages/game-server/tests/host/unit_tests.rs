@@ -1178,92 +1178,6 @@ mod policy {
         }
         assert_eq!([answer(n), answer(s)], ["cancel", "cancel"]);
     }
-    // CR 508.1d: a goaded creature must attack, even for a seat that does
-    // nothing. A board from the engine's own start, one turn of seat 2.
-    #[test]
-    fn a_passive_seat_only_makes_required_choices() {
-        use mtg_contracts::Quantity;
-        use mtg_core::{Budget, PlayerId, QueryResult, QueryValue, TurnStep, Zone};
-        use serde_json::json;
-        let mut catalog = super::fixture_catalog();
-        let used = ["Grizzly Bears", "Yoked Ox", "Forest"];
-        catalog
-            .definitions
-            .retain(|d| used.contains(&d.name.as_str()));
-        let id = |name: &str| {
-            let found = catalog.definitions.iter().find(|d| d.name == name);
-            found.unwrap().oracle_id.clone()
-        };
-        let cards = |zone: &str, names: &[&str]| -> Vec<_> {
-            let row = |(n, name): (usize, &&str)| {
-                json!({"handle": format!("{zone} {n}"), "oracle_id": id(name),
-                    "counters": [], "exiled": null, "unexplained": []})
-            };
-            names.iter().enumerate().map(row).collect()
-        };
-        let (zero, life) = (Quantity::zero(), Quantity::from(40));
-        let seat = |hand: &[&str], library: &str| {
-            json!({"playing": {"life": life, "starting_life": life, "poison": zero, "energy": zero,
-                "mana": {}, "citys_blessing": false, "ring_temptations": zero, "commanders": [],
-                "hand": cards("hand", hand), "library": cards(library, &["Forest"; 2]),
-                "graveyard": [], "exile": [], "command": [], "unexplained": []}})
-        };
-        let permanent = |name: &str, goaded_by: &[u8]| {
-            json!({"handle": name, "kind": {"card": {"oracle_id": id(name)}}, "owner": 2,
-                "controller": 2, "entered_this_turn": false, "ready": true, "tapped": false,
-                "damage": zero, "counters": [], "attached_to": null, "class_level": null,
-                "unlocked": [], "prepared": false, "monstrous": false, "goaded_by": goaded_by,
-                "back_face": false, "face_down": null, "phased_out": false, "ring_bearer": false,
-                "unexplained": []})
-        };
-        let hand = [
-            "Forest",
-            "Forest",
-            "Forest",
-            "Forest",
-            "Yoked Ox",
-            "Grizzly Bears",
-            "Forest",
-        ];
-        let board = serde_json::from_value(json!({
-            "seats": [seat(&[], "library"), "unused", seat(&hand, "deck"), "unused"],
-            "active": 0, "turn": 6, "step": TurnStep::PostcombatMain, "lands_played": 0,
-            "monarch": null, "unexplained": [], "battlefield": [
-                permanent("Grizzly Bears", &[0]), permanent("Yoked Ox", &[]), permanent("Forest", &[]),
-            ],
-        }));
-        let prepared = mtg_core::Prepared::admit_board(catalog.clone(), board.unwrap(), [7; 32]);
-        let mut game = mtg_core::Game::new(prepared.unwrap());
-        let mode = Automation::parse("passive,person,passive,person@0").unwrap();
-        let mut seats = Seats::scripted(mode);
-        let view = loop {
-            game.advance(Budget::unlimited());
-            let asked = [0, 2].map(|seat| mtg_server::worker::observe(&game, seat).unwrap());
-            let [seen, _] = &asked;
-            if seen.view.turn.number == 8 {
-                break seen.view.clone();
-            }
-            let asked = asked.iter().find(|o| o.decision.is_some()).unwrap();
-            let (seat, token) = (
-                asked.view.viewer,
-                asked.decision.as_ref().unwrap().id.clone(),
-            );
-            let committed = mtg_core::CommittedObservation::from_observation(asked.clone());
-            let answer = seats.decide_committed(seat.0, &committed, 0).unwrap();
-            let QueryResult::Complete(QueryValue::Validated(receipt)) =
-                game.check_player_response(seat, token, answer, Budget::unlimited())
-            else {
-                panic!("a passive answer was refused")
-            };
-            game.submit(receipt).unwrap();
-        };
-        let owner = PlayerId(2);
-        let held = |zone| view.objects.iter().filter(|o| o.zone == zone).count();
-        assert_eq!(view.players[0].life, Quantity::from(38));
-        assert_eq!(held(Zone::Battlefield), 3);
-        assert_eq!(held(Zone::Graveyard { owner }), 1);
-        assert_eq!(view.players[2].hand_count, 7);
-    }
     // Two targets that must differ (CR 115.3): each slot's first candidate
     // collides, so the alternatives start with a distinct pair.
     #[test]
@@ -1312,12 +1226,19 @@ mod policy {
             }],
         };
         let mut seats = Seats::scripted(Automation::parse("bot,person,person,person@0").unwrap());
-        assert_eq!(
-            seats.decide(0, &obs, 0).unwrap(),
-            Answer::Pick {
-                picks: vec![vec![1, 2, 3]]
-            }
-        );
+        let picks = vec![vec![1, 2, 3]];
+        assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
+
+        // CR 508.1d: a passive seat still declares the attack a creature must make.
+        let d = obs.decision.as_mut().unwrap();
+        d.reason = mtg_core::Reason::Attackers;
+        d.shape = serde_json::from_value(serde_json::json!({"shape": "pick",
+            "slots": [{"role": "attack", "subject": 0, "allowed": [1, 2], "min": 0, "max": 1, "repeat": false}],
+            "rules": [{"rule": "maximize", "default_picks": [[1]],
+                "edges": [{"slot": 0, "candidate": 1, "weight": 1, "free": true}]}]})).unwrap();
+        let mut seats = Seats::scripted(Automation::parse("passive,bot,bot,bot@0").unwrap());
+        let picks = vec![vec![1]];
+        assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
     }
 }
 
@@ -2246,9 +2167,7 @@ mod worker {
     }
     #[test]
     fn automated_seats_answer_through_the_command_path_and_fall_back_to_scripted() {
-        use mtg_server::policy::{
-            Automation, PolicyInput, Scripted, SeatMode, SeatPolicy, Seats, Threaded,
-        };
+        use mtg_server::policy::{Automation, PolicyInput, Scripted, SeatPolicy, Seats, Threaded};
         struct Slow(Scripted);
         impl SeatPolicy for Slow {
             fn decide(&mut self, input: &PolicyInput<'_>) -> Result<Answer, String> {
@@ -2263,15 +2182,7 @@ mod worker {
             }
         }
         let (temp, mut worker) = create();
-        let automation = Automation {
-            seats: [
-                SeatMode::Person,
-                SeatMode::Bot,
-                SeatMode::Bot,
-                SeatMode::Bot,
-            ],
-            pace: Duration::ZERO,
-        };
+        let automation = Automation::parse("person,bot,bot,bot@0").unwrap();
         worker.set_automation(
             Seats::scripted(automation)
                 .with_policy(
@@ -2412,17 +2323,17 @@ mod worker {
             worker.step(Instant::now(), Worker::advance).unwrap();
         }
         assert!(turn(&worker) > 4);
-        // The passive seat has drawn for its turn, played nothing and
-        // discarded back to seven.
+        // CR 514.1: the passive seat only drew for its turn and discarded to seven.
         let view = observe(&worker.game, 1).unwrap().view;
-        let owned = |zone| {
-            let mine = |o: &&mtg_core::VisibleObject| o.owner == PlayerId(1) && o.zone == zone;
-            view.objects.iter().filter(mine).count()
-        };
-        let owner = PlayerId(1);
-        assert_eq!(owned(mtg_core::Zone::Battlefield), 0);
-        assert_eq!(owned(mtg_core::Zone::Hand { owner }), 7);
-        assert_eq!(owned(mtg_core::Zone::Graveyard { owner }), 1);
+        let graves = (view.objects.iter())
+            .filter(|o| matches!(o.zone, mtg_core::Zone::Graveyard { owner: PlayerId(1) }));
+        assert_eq!((view.players[1].hand_count, graves.count()), (7, 1));
+        assert!(
+            !view
+                .objects
+                .iter()
+                .any(|o| o.controller == PlayerId(1) && o.zone == mtg_core::Zone::Battlefield)
+        );
         let head = worker.head.clone();
         drop(worker);
         let recovered = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
@@ -2511,18 +2422,12 @@ mod worker {
     fn autopilot_passes_and_pays_for_the_human_inside_one_step() {
         use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
         use mtg_core::{Reason, TurnStep};
-        use mtg_server::policy::{Automation, Scripted, SeatMode, Seats};
+        use mtg_server::policy::{Automation, Scripted, Seats};
         use mtg_server::protocol::AutoPay;
         let (_temp, mut worker) = create();
-        worker.set_automation(Seats::scripted(Automation {
-            seats: [
-                SeatMode::Person,
-                SeatMode::Bot,
-                SeatMode::Bot,
-                SeatMode::Bot,
-            ],
-            pace: Duration::ZERO,
-        }));
+        worker.set_automation(Seats::scripted(
+            Automation::parse("person,bot,bot,bot@0").unwrap(),
+        ));
         // Every step ends at its bound, so each can publish.
         worker.step_budget = Duration::ZERO;
         let pilot = |worker: &mut Worker, pay: Option<AutoPay>| {

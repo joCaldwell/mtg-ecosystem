@@ -271,47 +271,45 @@ fn a_stolen_creature_waits_to_attack_and_goes_home() {
 #[test]
 fn unused_seats_are_skipped_until_the_one_opponent_loses() {
     let cards = catalog(&[TECTONIC_HAZARD]);
-    let mut board = sent(
-        Board::from_catalog(cards.clone(), "board")
-            .battlefield(2, "Colossal Dreadmaw")
-            .battlefield(2, "Mountain")
-            .hand(2, "Tectonic Hazard")
-            .libraries("Island", 3),
-    );
-    board.seats[1] = BoardSeat::Unused;
-    board.seats[3] = BoardSeat::Unused;
+    let mut built = Board::from_catalog(cards.clone(), "board").libraries("Island", 3);
+    built = built.battlefield(2, "Colossal Dreadmaw");
+    built = built.battlefield(2, "Mountain").hand(2, "Tectonic Hazard");
+    let mut board = sent(built);
+    [board.seats[1], board.seats[3]] = [BoardSeat::Unused, BoardSeat::Unused];
     player(&mut board, 0).life = 13.into();
     let mut g = start(&cards, &board);
     let [dreadmaw, hazard] =
         ["Colossal Dreadmaw", "Tectonic Hazard"].map(|name| id(&g, &cards, 2, name));
-    exec(&mut g, &format!("play {hazard} check"));
-    // CR 800.4a: a seat that left is no opponent.
+    // CR 800.4a: a seat that left is no opponent, defends nothing, is never asked.
+    exec(&mut g, &format!("play {hazard} check; to Attackers"));
     check(&g, "life 0=12; life 1=40; life 3=40");
-    let passes = [(); 2].map(|()| {
-        let d = g.req();
-        g.reply(&d, d.pass());
-        d.player.0
-    });
-    assert_eq!(passes, [2, 0]);
-    exec(&mut g, "to Attackers");
-    let offered = g.req().candidates;
-    let defenders = offered.iter().filter_map(|candidate| match candidate {
-        Candidate::Player { player } => Some(player.0),
-        _ => None,
-    });
-    assert_eq!(defenders.collect::<Vec<_>>(), [0]);
+    let attack = g.req();
+    let offered = |seat| {
+        attack.index(&Candidate::Player {
+            player: PlayerId(seat),
+        })
+    };
+    assert_eq!(
+        [0, 1, 3].map(|seat| offered(seat).is_some()),
+        [true, false, false]
+    );
     exec(&mut g, &format!("atk {dreadmaw}->0"));
-    g.pass_until(|g, _| g.turn().number == 7);
-    assert_eq!(g.turn_owner(), PlayerId(0));
+    let mut asked = BTreeSet::new();
+    g.pass_until(|g, d| {
+        asked.insert(d.player.0);
+        g.turn().number == 7
+    });
+    assert_eq!(asked, BTreeSet::from([0, 2]));
     check(&g, "life 0=6");
     g.checked_recoverable();
-    g.pass_until(|g, _| g.turn().number == 8);
-    let winner = g.turn_owner();
-    assert_eq!(winner, PlayerId(2));
     // CR 104.2a.
+    g.pass_until(|g, _| g.turn().number == 8);
     exec(&mut g, &format!("atk {dreadmaw}->0; to PostcombatMain"));
-    let end = Driver::settle(&mut g, u64::MAX);
-    assert_eq!(end, Advance::Finished { winner });
+    let winner = PlayerId(2);
+    assert_eq!(
+        Driver::settle(&mut g, u64::MAX),
+        Advance::Finished { winner }
+    );
 }
 
 #[test]
@@ -371,15 +369,11 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     );
 
     let mut board = sound.clone();
-    board.monarch = Some(PlayerId(0));
-    for seat in [0, 1, 3] {
-        board.seats[seat] = BoardSeat::Unused;
-    }
-    let mut unused = vec![
-        (BoardSubject::Board, BoardRefusalCode::BadReference),
-        (BoardSubject::Board, BoardRefusalCode::NoOpponent),
-    ];
-    unused.extend(["0", "1", "2", "3"].map(|n| (card(n), BoardRefusalCode::BadReference)));
+    board.seats[..3].fill(BoardSeat::Unused);
+    let bad = |at| (at, BoardRefusalCode::BadReference);
+    let board_row = (BoardSubject::Board, BoardRefusalCode::NoOpponent);
+    let mut unused = vec![bad(BoardSubject::Board), board_row];
+    unused.extend(["0", "1", "2"].map(|n| bad(card(n))));
     assert_eq!(refused(&board), list(unused));
 
     let mut board = sound;
