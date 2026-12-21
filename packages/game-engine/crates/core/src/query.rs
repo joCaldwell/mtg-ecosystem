@@ -17,12 +17,12 @@ pub(crate) mod production;
 
 use crate::{PermittedView, PlayerId, PlayerStatus, VisibleObject, Zone};
 use mtg_contracts::kir::{
-    Amount, Atom, AttackDefenderTest, AttackPlayerTest, Cmp, CounterKind, PlayerExpr, Pred, Ref,
-    ZoneExpr,
+    Amount, Atom, AttackDefenderTest, AttackPlayerTest, ChosenValue, Cmp, CounterKind,
+    CreatureType, ObjectDesignation, PlayerExpr, Pred, Ref, ZoneExpr,
 };
 use mtg_contracts::{
-    CardKind, Characteristics, CreaturePowerFilter, KeywordAbility, PermanentFilter, Quantity,
-    TargetDomain,
+    CardKind, Characteristics, Color, CreaturePowerFilter, KeywordAbility, PermanentFilter,
+    Quantity, TargetDomain,
 };
 use std::borrow::Cow;
 use std::convert::Infallible;
@@ -140,33 +140,74 @@ pub(crate) fn player_in(expr: &PlayerExpr, player: Option<PlayerId>, view: Playe
 /// The facts one object exposes to the predicates below. `None` and
 /// [`Tri::Unknown`] mean the reader does not know the fact.
 pub trait ObjectFacts {
-    fn zone(&self) -> Zone;
-    fn owner(&self) -> Option<PlayerId>;
-    /// CR 903.3: whether the card was designated for this player's deck.
-    fn commander_for(&self, _player: Option<PlayerId>) -> Tri {
+    fn zone(&self) -> Zone {
+        Zone::Battlefield
+    }
+    fn owner(&self) -> Option<PlayerId> {
+        None
+    }
+    /// CR 903.3: the player whose deck designated this card as its commander.
+    /// `None` means unknown; `Some(None)` means not a commander.
+    fn commander_owner(&self) -> Option<Option<PlayerId>> {
+        None
+    }
+    fn controller(&self) -> PlayerId {
+        PlayerId(0)
+    }
+    fn phased_out(&self) -> bool {
+        false
+    }
+    fn level_matches(&self, _cmp: Cmp, _level: u8) -> Tri {
         Tri::Unknown
     }
-    fn controller(&self) -> PlayerId;
-    fn phased_out(&self) -> bool;
-    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool;
-    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri;
-    fn tapped(&self) -> bool;
-    fn is_token(&self) -> bool;
+    fn designated(&self, _designation: ObjectDesignation) -> Tri {
+        Tri::Unknown
+    }
+    fn tapped(&self) -> Tri {
+        Tri::Unknown
+    }
+    fn is_token(&self) -> Tri {
+        Tri::Unknown
+    }
     /// Card types of the object's copiable values (CR 707.2).
-    fn copiable(&self) -> Option<Cow<'_, Characteristics>>;
+    fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
+        None
+    }
     /// Current card types, before color and power effects apply.
-    fn structural(&self) -> Option<Cow<'_, Characteristics>>;
+    fn structural(&self) -> Option<Cow<'_, Characteristics>> {
+        None
+    }
     /// Current card types and colors.
-    fn current(&self) -> Option<Cow<'_, Characteristics>>;
+    fn current(&self) -> Option<Cow<'_, Characteristics>> {
+        None
+    }
     /// Fully derived characteristics, including power and toughness.
-    fn derived(&self) -> Option<Cow<'_, Characteristics>>;
-    fn has_keyword(&self, keyword: KeywordAbility) -> Tri;
-    fn controller_is_live(&self) -> Tri;
+    fn derived(&self) -> Option<Cow<'_, Characteristics>> {
+        None
+    }
+    fn has_keyword(&self, _keyword: KeywordAbility) -> Tri {
+        Tri::Unknown
+    }
+    fn controller_is_live(&self) -> Tri {
+        Tri::Unknown
+    }
+    /// CR 102.2–102.3, 800.4a: whether `player` is still in the game.
+    fn player_is_live(&self, player: PlayerId) -> Tri {
+        if player == self.controller() {
+            self.controller_is_live()
+        } else {
+            Tri::Unknown
+        }
+    }
     /// CR 506.4: whom the object attacks; `Some(None)` when it is not
     /// attacking, `None` when the reader does not know.
-    fn attacked(&self) -> Option<Option<Attacked>>;
+    fn attacked(&self) -> Option<Option<Attacked>> {
+        None
+    }
     /// CR 506.4: a blocker stays a blocking creature after its attacker leaves.
-    fn blocking(&self) -> Tri;
+    fn blocking(&self) -> Tri {
+        Tri::Unknown
+    }
     /// CR 509.1h: an unblocked attacking creature. Only the rules core's
     /// live reader knows it.
     fn unblocked(&self) -> Tri {
@@ -187,12 +228,90 @@ pub trait ObjectFacts {
     }
     /// CR 201.2: the object's names; empty when it has none (CR 708.2a).
     /// None means this reader cannot see them.
-    fn names(&self) -> Option<Vec<&str>>;
+    fn names(&self) -> Option<Vec<&str>> {
+        None
+    }
     /// CR 202.3e: the mana value from the copiable values; None when
     /// hidden. Each X is 0 here; a reader that sees a spell on the stack
     /// counts its announced X.
     fn mana_value(&self) -> Option<Quantity> {
         self.copiable().map(|c| c.printed_mana_value())
+    }
+    /// CR 607.2d: the source's linked color choice (`None` = unknown,
+    /// `Some(None)` = source chose no color).
+    fn source_chosen_color(&self) -> Option<Option<Color>> {
+        None
+    }
+    /// CR 607.2d: the source's linked creature-type choice (`None` = unknown,
+    /// `Some(None)` = source chose no creature type).
+    fn source_chosen_creature_type(&self) -> Option<Option<CreatureType>> {
+        None
+    }
+    /// CR 201.5, 301.5, 303.4, 400.7: whether this object is `reference`.
+    fn matches_identity(&self, _reference: &Ref) -> Tri {
+        Tri::Unknown
+    }
+    /// CR 301.5, 303.4b: whether this object is attached to `host`.
+    fn attached_to_ref(&self, _host: &Ref) -> Tri {
+        Tri::Unknown
+    }
+}
+
+/// Fallible overlay over [`ObjectFacts`] for core readers that propagate
+/// invariant errors (`RulesTxn` reads and relative stat bounds). Infallible
+/// readers enter through [`InfallibleFacts`].
+pub(crate) trait TryObjectFacts {
+    type Error;
+    type Facts: ObjectFacts + ?Sized;
+
+    fn base(&self) -> &Self::Facts;
+    fn try_structural(&self) -> Result<Option<Cow<'_, Characteristics>>, Self::Error> {
+        Ok(self.base().structural())
+    }
+    fn try_names(&self) -> Result<Option<Vec<&str>>, Self::Error> {
+        Ok(self.base().names())
+    }
+    fn try_designated(&self, designation: ObjectDesignation) -> Result<Tri, Self::Error> {
+        Ok(self.base().designated(designation))
+    }
+    fn try_modified(&self) -> Result<Tri, Self::Error> {
+        Ok(self.base().modified())
+    }
+    fn try_equipped(&self) -> Result<Tri, Self::Error> {
+        Ok(self.base().equipped())
+    }
+    fn try_mana_value(&self) -> Result<Option<Quantity>, Self::Error> {
+        Ok(self.base().mana_value())
+    }
+    fn try_stat_bound(&self, value: &Amount) -> Result<Option<Quantity>, Self::Error> {
+        Ok(value.as_fixed().cloned())
+    }
+}
+
+struct InfallibleFacts<'a, T: ObjectFacts + ?Sized>(&'a T);
+
+impl<T: ObjectFacts + ?Sized> TryObjectFacts for InfallibleFacts<'_, T> {
+    type Error = Infallible;
+    type Facts = T;
+
+    fn base(&self) -> &T {
+        self.0
+    }
+}
+
+/// Characteristic-only facts (for token replacement recipes and similar
+/// characteristic checks that have no game object yet).
+pub(crate) struct CharacteristicsFacts<'a>(pub &'a Characteristics);
+
+impl ObjectFacts for CharacteristicsFacts<'_> {
+    fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(Cow::Borrowed(self.0))
+    }
+    fn structural(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(Cow::Borrowed(self.0))
+    }
+    fn current(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(Cow::Borrowed(self.0))
     }
 }
 
@@ -256,11 +375,16 @@ pub(crate) fn matches_permanent_filter_with_source<E>(
 ) -> Result<Tri, E> {
     if !present(object)
         || (filter.opponent && object.controller() == you)
-        || (filter.tapped && !object.tapped())
+        || (filter.tapped && object.tapped() == Tri::No)
     {
         return Ok(Tri::No);
     }
-    let mut typed = known(object.current(), |c| {
+    let mut typed = if filter.tapped {
+        object.tapped()
+    } else {
+        Tri::Yes
+    }
+    .and(known(object.current(), |c| {
         !matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
             && (filter.types.is_empty() || filter.types.iter().any(|kind| c.has_type(*kind)))
             && !filter.non_types.iter().any(|kind| c.has_type(*kind))
@@ -268,7 +392,7 @@ pub(crate) fn matches_permanent_filter_with_source<E>(
                 .colors
                 .iter()
                 .any(|color| filter.non_colors.contains(color))
-    });
+    }));
     if typed != Tri::No
         && let Some(predicate) = &filter.predicate
     {
@@ -304,23 +428,39 @@ pub(crate) fn matches_permanent_filter_with_source<E>(
     })))
 }
 
-/// The players a kernel predicate may name without reading an invocation.
-fn controlled_by(object: &impl ObjectFacts, view: PlayerView, player: &PlayerExpr) -> Tri {
+/// CR 102.2–102.3, 108.3, 109.5, 303.4m, 800.4a: whether `candidate` satisfies
+/// a player expression read without an invocation. `require_live` checks that
+/// `candidate` is still in the game for opponent / each-player tests
+/// (CR 800.4a: a departed player controls nothing).
+fn matches_player(
+    object: &(impl ObjectFacts + ?Sized),
+    view: PlayerView,
+    expr: &PlayerExpr,
+    candidate: PlayerId,
+    require_live: bool,
+) -> Tri {
     let you = view.you;
-    match player {
+    let live = || {
+        if require_live {
+            object.player_is_live(candidate)
+        } else {
+            Tri::Yes
+        }
+    };
+    match expr {
         PlayerExpr::Is {
             who: Ref::AttachedPlayer,
         } => view
             .enchanted_player
-            .map_or(Tri::Unknown, |p| (object.controller() == p).into()),
+            .map_or(Tri::Unknown, |p| (candidate == p).into()),
         PlayerExpr::Is {
             who: Ref::Controller { .. },
-        } => (object.controller() == you).into(),
-        // CR 102.2-102.3, 800.4a: an opponent who has left controls nothing.
-        player if player.is_opponents_of_you() => {
-            Tri::from(object.controller() != you).and(object.controller_is_live())
+        } => (candidate == you).into(),
+        // CR 102.2–102.3: with no teams, each other player is each opponent.
+        expr if expr.is_opponents_of_you() || expr.is_each_other_than_you() => {
+            Tri::from(candidate != you).and(live())
         }
-        PlayerExpr::EachPlayer => object.controller_is_live(),
+        PlayerExpr::EachPlayer => live(),
         _ => Tri::Unknown,
     }
 }
@@ -340,138 +480,178 @@ fn compare_quantities(actual: &Quantity, cmp: Cmp, value: &Quantity) -> bool {
     }
 }
 
-/// One conjunct of a kernel predicate. Card types and supertypes are the
-/// object's current structural ones (CR 205, 613.1d), colors its current
-/// colors (CR 613.1e), power, toughness and keywords fully derived
-/// (CR 613.1f, 613.4). An operand this reader cannot evaluate is `Unknown`.
-pub fn matches_atom(object: &impl ObjectFacts, view: PlayerView, atom: &Atom) -> Tri {
+/// The sole Rust evaluator for a KIR [`Atom`] against an object's facts.
+/// Card types, supertypes and subtypes read layer 4 (`try_structural`,
+/// CR 205, 613.1d), colors layer 5 (`current`, CR 613.1e), keywords layer 6
+/// (`has_keyword`, CR 613.1f), and power/toughness layer 7 (`derived`,
+/// CR 208.3, 613.4). Any fact a reader does not supply yields [`Tri::Unknown`].
+pub(crate) fn try_matches_atom<F: TryObjectFacts>(
+    object: &F,
+    view: PlayerView,
+    atom: &Atom,
+) -> Result<Tri, F::Error> {
+    let base = object.base();
     let you = view.you;
-    match atom {
+    let stat = |select: fn(&Characteristics) -> Option<&Quantity>,
+                cmp: Cmp,
+                value: &Amount|
+     -> Result<Tri, F::Error> {
+        let Some(c) = base.derived() else {
+            return Ok(Tri::Unknown);
+        };
+        let Some(bound) = object.try_stat_bound(value)? else {
+            return Ok(Tri::No);
+        };
+        // CR 208.3: a noncreature permanent has no power or toughness; off the
+        // battlefield, a noncreature object has its printed power and toughness.
+        let has_pt = base.zone() != Zone::Battlefield || c.has_type(CardKind::Creature);
+        Ok(
+            (has_pt && select(&c).is_some_and(|actual| compare_quantities(actual, cmp, &bound)))
+                .into(),
+        )
+    };
+    Ok(match atom {
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::AnyType { .. }
+        | Atom::Subtype { .. }
+        | Atom::NotSubtype { .. }
         | Atom::Legendary
         | Atom::NotLegendary
         | Atom::Basic
-        | Atom::NotBasic => known(object.structural(), |c| {
+        | Atom::NotBasic => known(object.try_structural()?, |c| {
             atom.matches_characteristics(c).unwrap()
         }),
         // CR 202.1, 613.2a: the mana cost is a copiable value.
-        Atom::ManaCostX {} => known(object.copiable(), |c| {
+        Atom::ManaCostX {} => known(base.copiable(), |c| {
             atom.matches_characteristics(c).unwrap()
         }),
-        Atom::Subtype { .. } | Atom::NotSubtype { .. } => known(object.derived(), |c| {
-            atom.matches_characteristics(c).unwrap()
-        }),
-        Atom::Color { .. } | Atom::NotColor { .. } => known(object.current(), |c| {
-            atom.matches_characteristics(c).unwrap()
-        }),
+        Atom::Color { .. } | Atom::NotColor { .. } => {
+            known(base.current(), |c| atom.matches_characteristics(c).unwrap())
+        }
         // CR 201.2, 708.2a: one of the object's names is (or none is) the
         // printed name; an object with no name is named nothing.
         Atom::Named { name } => object
-            .names()
+            .try_names()?
             .map_or(Tri::Unknown, |names| names.contains(&name.as_str()).into()),
-        Atom::NotNamed { name } => object.names().map_or(Tri::Unknown, |names| {
+        Atom::NotNamed { name } => object.try_names()?.map_or(Tri::Unknown, |names| {
             (!names.contains(&name.as_str())).into()
         }),
-        Atom::ControlledBy { player } => controlled_by(object, view, player),
-        Atom::CommanderOf { player } if player.is_you() => object.commander_for(Some(you)),
-        Atom::CommanderOf {
-            player: PlayerExpr::EachPlayer,
-        } => object.commander_for(None),
-        Atom::CommanderOf { .. } => Tri::Unknown,
+        // CR 607.2d: read the source's linked entry choice.
+        Atom::SourceChosenColor {} => match base.source_chosen_color() {
+            None => Tri::Unknown,
+            Some(None) => Tri::No,
+            Some(Some(color)) => known(base.current(), |c| c.colors.contains(&color)),
+        },
+        Atom::SourceChosenCreatureType {} => match base.source_chosen_creature_type() {
+            None => Tri::Unknown,
+            Some(None) => Tri::No,
+            Some(Some(kind)) => match (ChosenValue::CreatureType { kind }).atom(false) {
+                Some(chosen) => try_matches_atom(object, view, &chosen)?,
+                None => Tri::No,
+            },
+        },
+        Atom::ControlledBy { player } => {
+            matches_player(base, view, player, base.controller(), true)
+        }
+        // CR 903.3: commander designation is an attribute of the card itself.
+        Atom::CommanderOf { player } => match base.commander_owner() {
+            None => Tri::Unknown,
+            Some(None) => Tri::No,
+            Some(Some(owner)) => matches_player(base, view, player, owner, false),
+        },
         // CR 608.2h: the candidate alone cannot supply a comparison set.
         Atom::SharesValue { .. } => Tri::Unknown,
-        Atom::OwnedBy { player } => match (object.owner(), player) {
-            (
-                Some(owner),
-                PlayerExpr::Is {
-                    who: Ref::Controller { .. },
-                },
-            ) => (owner == you).into(),
-            (Some(owner), player) if player.is_opponents_of_you() => (owner != you).into(),
-            _ => Tri::Unknown,
-        },
-        Atom::ClassLevel { cmp, level } => object.level_matches(*cmp, *level).into(),
-        Atom::Designated { designation } => object.designated(*designation),
-        Atom::Tapped => object.tapped().into(),
-        Atom::Untapped => (!object.tapped()).into(),
-        Atom::Attacking { defender } => {
-            attacking_matches(object.attacked(), defender.as_ref(), you)
-        }
-        Atom::Unblocked => object.unblocked(),
-        Atom::Blocking => object.blocking(),
-        Atom::Token => object.is_token().into(),
-        Atom::NotToken => (!object.is_token()).into(),
-        Atom::Keyword { keyword } => object.has_keyword(*keyword),
-        Atom::NotKeyword { keyword } => object.has_keyword(*keyword).negate(),
-        // CR 208.1: only a creature has power and toughness.
-        Atom::Power { cmp, value } => known(object.derived(), |c| {
-            c.has_type(CardKind::Creature) && compare(c.power.as_ref(), *cmp, value)
+        Atom::OwnedBy { player } => base.owner().map_or(Tri::Unknown, |owner| {
+            matches_player(base, view, player, owner, false)
         }),
-        Atom::Toughness { cmp, value } => known(object.derived(), |c| {
-            c.has_type(CardKind::Creature) && compare(c.toughness.as_ref(), *cmp, value)
-        }),
+        Atom::ClassLevel { cmp, level } => base.level_matches(*cmp, *level),
+        Atom::Designated { designation } => object.try_designated(*designation)?,
+        Atom::Tapped => base.tapped(),
+        Atom::Untapped => base.tapped().negate(),
+        Atom::Attacking { defender } => attacking_matches(base.attacked(), defender.as_ref(), you),
+        Atom::Unblocked => base.unblocked(),
+        Atom::Blocking => base.blocking(),
+        Atom::Token => base.is_token(),
+        Atom::NotToken => base.is_token().negate(),
+        Atom::Keyword { keyword } => base.has_keyword(*keyword),
+        Atom::NotKeyword { keyword } => base.has_keyword(*keyword).negate(),
+        Atom::Power { cmp, value } => stat(|c| c.power.as_ref(), *cmp, value)?,
+        Atom::Toughness { cmp, value } => stat(|c| c.toughness.as_ref(), *cmp, value)?,
         Atom::ManaValue { cmp, value } => object
-            .mana_value()
+            .try_mana_value()?
             .map_or(Tri::Unknown, |v| compare(Some(&v), *cmp, value).into()),
         Atom::Counters {
             counter,
             cmp,
             value,
-        } => object
+        } => base
             .counters(counter.as_ref())
             .map_or(Tri::Unknown, |actual| {
                 compare_quantities(&actual, *cmp, value).into()
             }),
-        Atom::Modified => object.modified(),
-        Atom::Equipped => object.equipped(),
-        // Identity against an invocation's reference, and the host an
-        // attachment names, are the caller's facts.
-        Atom::Is { .. }
-        | Atom::IsNot { .. }
-        | Atom::AttachedTo { .. }
-        | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {}
-        | Atom::ChosenValue { .. }
-        | Atom::History { .. } => Tri::Unknown,
-        Atom::AnyOf { alternatives } => match_alternatives(alternatives, &|atom| {
-            Ok::<_, Infallible>(matches_atom(object, view, atom))
-        })
-        .unwrap_or_else(|never| match never {}),
-    }
+        Atom::Modified => object.try_modified()?,
+        Atom::Equipped => object.try_equipped()?,
+        Atom::Is { object: reference } => base.matches_identity(reference),
+        Atom::IsNot { object: reference } => base.matches_identity(reference).negate(),
+        Atom::AttachedTo { host } => base.attached_to_ref(host),
+        Atom::ChosenValue { .. } | Atom::History { .. } => Tri::Unknown,
+        Atom::AnyOf { alternatives } => {
+            match_alternatives(alternatives, &|atom| try_matches_atom(object, view, atom))?
+        }
+    })
+}
+
+/// One conjunct of a kernel predicate. Delegates to [`try_matches_atom`].
+pub fn matches_atom(object: &impl ObjectFacts, view: PlayerView, atom: &Atom) -> Tri {
+    try_matches_atom(&InfallibleFacts(object), view, atom).unwrap_or_else(|never| match never {})
+}
+
+/// CR 608.2h: whether an object satisfies every conjunct of a kernel
+/// predicate, propagating errors from [`TryObjectFacts`].
+pub(crate) fn try_matches_pred<F: TryObjectFacts>(
+    object: &F,
+    view: PlayerView,
+    pred: &Pred,
+) -> Result<Tri, F::Error> {
+    match_pred(pred, &|atom| try_matches_atom(object, view, atom))
 }
 
 /// CR 608.2h: whether an object satisfies every conjunct of a kernel
 /// predicate, relative to `you`. Zone membership is the caller's question.
 pub fn matches_pred(object: &impl ObjectFacts, you: PlayerId, pred: &Pred) -> Tri {
-    match_pred(pred, &|atom| {
-        Ok::<_, Infallible>(matches_atom(object, you.into(), atom))
-    })
-    .unwrap_or_else(|never| match never {})
+    try_matches_pred(&InfallibleFacts(object), you.into(), pred)
+        .unwrap_or_else(|never| match never {})
 }
 
 fn match_pred<E>(pred: &Pred, leaf: &impl Fn(&Atom) -> Result<Tri, E>) -> Result<Tri, E> {
-    pred.0.iter().try_fold(Tri::Yes, |all, atom| {
+    let mut all = Tri::Yes;
+    for atom in &pred.0 {
         let matched = match atom {
             Atom::AnyOf { alternatives } => match_alternatives(alternatives, leaf)?,
             _ => leaf(atom)?,
         };
-        Ok(all.and(matched))
-    })
+        all = all.and(matched);
+        if all == Tri::No {
+            return Ok(Tri::No);
+        }
+    }
+    Ok(all)
 }
 
 fn match_alternatives<E>(
     alternatives: &[Pred],
     leaf: &impl Fn(&Atom) -> Result<Tri, E>,
 ) -> Result<Tri, E> {
-    alternatives.iter().try_fold(Tri::No, |found, pred| {
-        Ok(match (found, match_pred(pred, leaf)?) {
-            (Tri::Yes, _) | (_, Tri::Yes) => Tri::Yes,
+    let mut found = Tri::No;
+    for pred in alternatives {
+        found = match (found, match_pred(pred, leaf)?) {
+            (Tri::Yes, _) | (_, Tri::Yes) => return Ok(Tri::Yes),
             (Tri::No, Tri::No) => Tri::No,
             _ => Tri::Unknown,
-        })
-    })
+        };
+    }
+    Ok(found)
 }
 
 /// CR 110.1, 702.26b, 608.2h: whether a phased-in battlefield permanent
@@ -545,26 +725,26 @@ pub fn matches_zone_pred(
             if object.phased_out() {
                 Tri::No
             } else {
-                object.commander_for(Some(you))
+                matches_atom(object, you.into(), &pred.0[0])
             }
         }
         ZoneExpr::Battlefield => matches_battlefield_pred(object, you, pred),
         ZoneExpr::Graveyard { of } if of.is_you() => {
-            if object.zone() == (Zone::Graveyard { owner: you }) && !object.is_token() {
+            if object.zone() == (Zone::Graveyard { owner: you }) && object.is_token() == Tri::No {
                 matches_pred(object, you, pred)
             } else {
                 Tri::No
             }
         }
         ZoneExpr::Exile => {
-            if object.zone() == Zone::Exile && !object.is_token() {
+            if object.zone() == Zone::Exile && object.is_token() == Tri::No {
                 matches_pred(object, you, pred)
             } else {
                 Tri::No
             }
         }
         ZoneExpr::Graveyards => {
-            if matches!(object.zone(), Zone::Graveyard { .. }) && !object.is_token() {
+            if matches!(object.zone(), Zone::Graveyard { .. }) && object.is_token() == Tri::No {
                 matches_pred(object, you, pred)
             } else {
                 Tri::No
@@ -589,7 +769,7 @@ pub fn matches_target_domain(
     domain: &TargetDomain,
 ) -> Tri {
     let own_graveyard_card = || {
-        if object.zone() != (Zone::Graveyard { owner: you }) || object.is_token() {
+        if object.zone() != (Zone::Graveyard { owner: you }) || object.is_token() != Tri::No {
             return Tri::No;
         }
         object
@@ -599,7 +779,7 @@ pub fn matches_target_domain(
     match domain {
         TargetDomain::GraveyardCard { opponents_only } => match object.zone() {
             Zone::Graveyard { owner }
-                if !object.is_token() && (!*opponents_only || owner != you) =>
+                if object.is_token() == Tri::No && (!*opponents_only || owner != you) =>
             {
                 object
                     .owner()
@@ -637,7 +817,7 @@ pub fn matches_target_domain(
             owner_slot: _,
             maximum: _,
         } => {
-            if matches!(object.zone(), Zone::Graveyard { .. }) && !object.is_token() {
+            if matches!(object.zone(), Zone::Graveyard { .. }) && object.is_token() == Tri::No {
                 Tri::Unknown
             } else {
                 Tri::No
@@ -647,6 +827,33 @@ pub fn matches_target_domain(
         | TargetDomain::Stack { .. }
         | TargetDomain::StackOrBattlefield
         | TargetDomain::AnyPlayer => Tri::No,
+    }
+}
+
+struct StackSpellFacts<'a> {
+    characteristics: &'a Characteristics,
+    mana_value: &'a Quantity,
+    controller: PlayerId,
+}
+
+impl ObjectFacts for StackSpellFacts<'_> {
+    fn zone(&self) -> Zone {
+        Zone::Stack
+    }
+    fn controller(&self) -> PlayerId {
+        self.controller
+    }
+    fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(Cow::Borrowed(self.characteristics))
+    }
+    fn structural(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(Cow::Borrowed(self.characteristics))
+    }
+    fn current(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(Cow::Borrowed(self.characteristics))
+    }
+    fn mana_value(&self) -> Option<Quantity> {
+        Some(self.mana_value.clone())
     }
 }
 
@@ -661,16 +868,26 @@ pub fn stack_object_matches_predicate(
     chooser: PlayerId,
     predicate: &Pred,
 ) -> bool {
-    predicate.0.iter().all(|atom| match atom {
-        Atom::ControlledBy { player } => player.is_you() && controller == chooser,
-        Atom::AnyOf { alternatives } => alternatives.iter().any(|alternative| {
-            stack_object_matches_predicate(spell, controller, chooser, alternative)
-        }),
-        Atom::ManaValue { cmp, value } => {
-            spell.is_none_or(|(_, mana_value)| compare(Some(mana_value), *cmp, value))
-        }
-        _ => spell.is_none_or(|(spell, _)| atom.matches_characteristics(spell).unwrap_or(false)),
-    })
+    match spell {
+        Some((characteristics, mana_value)) => matches_pred(
+            &StackSpellFacts {
+                characteristics,
+                mana_value,
+                controller,
+            },
+            chooser,
+            predicate,
+        )
+        .is_yes(),
+        None => match_pred(predicate, &|atom| {
+            Ok::<_, Infallible>(match atom {
+                Atom::ControlledBy { player } => (player.is_you() && controller == chooser).into(),
+                _ => Tri::Yes,
+            })
+        })
+        .unwrap_or_else(|never| match never {})
+        .is_yes(),
+    }
 }
 
 /// A visible object alone. Facts that need the surrounding view are unknown;
@@ -701,17 +918,17 @@ impl ObjectFacts for VisibleObject {
     fn phased_out(&self) -> bool {
         self.phased_out
     }
-    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
-        self.designations.level_matches(cmp, level)
+    fn level_matches(&self, cmp: Cmp, level: u8) -> Tri {
+        self.designations.level_matches(cmp, level).into()
     }
-    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
+    fn designated(&self, designation: ObjectDesignation) -> Tri {
         self.designations.has(designation).into()
     }
-    fn tapped(&self) -> bool {
-        self.tapped
+    fn tapped(&self) -> Tri {
+        self.tapped.into()
     }
-    fn is_token(&self) -> bool {
-        self.token.is_some()
+    fn is_token(&self) -> Tri {
+        self.token.is_some().into()
     }
     fn names(&self) -> Option<Vec<&str>> {
         self.names
@@ -785,10 +1002,10 @@ impl InView<'_> {
 }
 
 impl ObjectFacts for InView<'_> {
-    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
+    fn level_matches(&self, cmp: Cmp, level: u8) -> Tri {
         self.object.level_matches(cmp, level)
     }
-    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
+    fn designated(&self, designation: ObjectDesignation) -> Tri {
         self.object.designated(designation)
     }
     fn counters(&self, kind: Option<&CounterKind>) -> Option<Quantity> {
@@ -807,10 +1024,10 @@ impl ObjectFacts for InView<'_> {
     fn phased_out(&self) -> bool {
         self.object.phased_out
     }
-    fn tapped(&self) -> bool {
-        self.tapped
+    fn tapped(&self) -> Tri {
+        self.tapped.into()
     }
-    fn is_token(&self) -> bool {
+    fn is_token(&self) -> Tri {
         self.object.is_token()
     }
     fn names(&self) -> Option<Vec<&str>> {
@@ -832,12 +1049,15 @@ impl ObjectFacts for InView<'_> {
         self.object.has_keyword(keyword)
     }
     fn controller_is_live(&self) -> Tri {
+        self.player_is_live(self.object.controller)
+    }
+    fn player_is_live(&self, player: PlayerId) -> Tri {
         self.view
             .players
             .iter()
-            .find(|player| player.player == self.object.controller)
-            .map_or(Tri::Unknown, |player| {
-                (player.status == PlayerStatus::Live).into()
+            .find(|row| row.player == player)
+            .map_or(Tri::Unknown, |row| {
+                (row.status == PlayerStatus::Live).into()
             })
     }
     fn attacked(&self) -> Option<Option<Attacked>> {

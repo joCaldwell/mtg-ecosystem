@@ -53,18 +53,6 @@ impl RulesTxn {
         static_predicate(self, filter, holder, target, characteristics, controller)
     }
 
-    #[inline]
-    pub(super) fn static_atom(
-        &self,
-        atom: &Atom,
-        holder: Holder,
-        target: &Object,
-        characteristics: &Characteristics,
-        controller: PlayerId,
-    ) -> Result<bool, String> {
-        static_atom(self, atom, holder, target, characteristics, controller)
-    }
-
     /// CR 509.1b, 613.11: a combat restriction's filter against the current
     /// object at a declaration, after every layer, including its keywords
     /// and power. "You" is the restriction source's controller.
@@ -770,6 +758,209 @@ impl<'a> Holder<'a> {
     }
 }
 
+/// `ObjectFacts` / `TryObjectFacts` view for static-effect and declaration
+/// filters over caller-supplied layer characteristics and optional settled
+/// layer-6 keywords.
+struct StaticObject<'a> {
+    txn: &'a RulesTxn,
+    holder: &'a Holder<'a>,
+    target: &'a Object,
+    characteristics: &'a Characteristics,
+    controller: PlayerId,
+    keywords: Option<&'a [KeywordAbility]>,
+}
+
+impl StaticObject<'_> {
+    fn live(&self) -> object_facts::DerivedObject<'_> {
+        self.txn.object_facts(self.target)
+    }
+}
+
+impl crate::query::ObjectFacts for StaticObject<'_> {
+    fn zone(&self) -> Zone {
+        self.target.zone
+    }
+    fn owner(&self) -> Option<PlayerId> {
+        self.live().owner()
+    }
+    fn commander_owner(&self) -> Option<Option<PlayerId>> {
+        self.live().commander_owner()
+    }
+    fn controller(&self) -> PlayerId {
+        self.controller
+    }
+    fn phased_out(&self) -> bool {
+        self.target.phased_out.is_some()
+    }
+    fn level_matches(&self, cmp: Cmp, level: u8) -> crate::query::Tri {
+        self.target.designations.level_matches(cmp, level).into()
+    }
+    fn tapped(&self) -> crate::query::Tri {
+        self.target.tapped.into()
+    }
+    fn is_token(&self) -> crate::query::Tri {
+        self.live().is_token()
+    }
+    fn copiable(&self) -> Option<std::borrow::Cow<'_, Characteristics>> {
+        Some(std::borrow::Cow::Borrowed(self.characteristics))
+    }
+    fn structural(&self) -> Option<std::borrow::Cow<'_, Characteristics>> {
+        Some(std::borrow::Cow::Borrowed(self.characteristics))
+    }
+    fn current(&self) -> Option<std::borrow::Cow<'_, Characteristics>> {
+        Some(std::borrow::Cow::Borrowed(self.characteristics))
+    }
+    fn derived(&self) -> Option<std::borrow::Cow<'_, Characteristics>> {
+        self.keywords
+            .map(|_| std::borrow::Cow::Borrowed(self.characteristics))
+    }
+    fn has_keyword(&self, keyword: KeywordAbility) -> crate::query::Tri {
+        self.keywords.map_or(crate::query::Tri::Unknown, |kw| {
+            kw.contains(&keyword).into()
+        })
+    }
+    fn controller_is_live(&self) -> crate::query::Tri {
+        self.txn.is_live(self.controller).into()
+    }
+    fn player_is_live(&self, player: PlayerId) -> crate::query::Tri {
+        self.txn.is_live(player).into()
+    }
+    fn attacked(&self) -> Option<Option<crate::query::Attacked>> {
+        self.live().attacked()
+    }
+    fn unblocked(&self) -> crate::query::Tri {
+        self.live().unblocked()
+    }
+    fn blocking(&self) -> crate::query::Tri {
+        self.live().blocking()
+    }
+    fn counters(&self, kind: Option<&mtg_contracts::kir::CounterKind>) -> Option<Quantity> {
+        Some(self.target.counters_of(kind))
+    }
+    fn mana_value(&self) -> Option<Quantity> {
+        Some(self.characteristics.stack_mana_value(self.holder.spell_x))
+    }
+    fn source_chosen_color(&self) -> Option<Option<Color>> {
+        Some(match self.holder.selection {
+            Some(EntrySelection::Color { color }) => Some(color),
+            _ => None,
+        })
+    }
+    fn source_chosen_creature_type(&self) -> Option<Option<mtg_contracts::kir::CreatureType>> {
+        Some(match self.holder.selection {
+            Some(EntrySelection::CreatureType { kind }) => Some(kind),
+            _ => None,
+        })
+    }
+    fn matches_identity(&self, reference: &Ref) -> crate::query::Tri {
+        use crate::query::Tri;
+        match reference {
+            Ref::Source => self
+                .holder
+                .source
+                .map_or(Tri::Unknown, |source| (source == self.target.id).into()),
+            // CR 301.5, 303.4: the object the source is attached to.
+            Ref::AttachedTo => self
+                .holder
+                .attached_to
+                .map_or(Tri::Unknown, |host| (host == self.target.id).into()),
+            _ => Tri::Unknown,
+        }
+    }
+    fn attached_to_ref(&self, host: &Ref) -> crate::query::Tri {
+        use crate::query::Tri;
+        match host {
+            // CR 301.5a, 303.4b: a permanent attached to the source.
+            Ref::Source => self.holder.source.map_or(Tri::Unknown, |source| {
+                self.target.is_attached_to(source).into()
+            }),
+            // CR 301.5, 303.4: a permanent attached to the source's host.
+            Ref::AttachedTo => self
+                .holder
+                .attached_to
+                .map_or(Tri::No, |host| self.target.is_attached_to(host).into()),
+            _ => Tri::Unknown,
+        }
+    }
+}
+
+impl crate::query::TryObjectFacts for StaticObject<'_> {
+    type Error = String;
+    type Facts = Self;
+
+    fn base(&self) -> &Self {
+        self
+    }
+    fn try_names(&self) -> Result<Option<Vec<&str>>, String> {
+        // CR 201.2, 613.1a: names are copiable values, settled in layer 1.
+        self.txn.object_names(self.target).map(Some)
+    }
+    fn try_designated(
+        &self,
+        designation: mtg_contracts::kir::ObjectDesignation,
+    ) -> Result<crate::query::Tri, String> {
+        use mtg_contracts::kir::ObjectDesignation::*;
+        Ok(match designation {
+            Monstrous | Prepared | Unlocked { .. } => self.target.designations.has(designation),
+            RingBearer => self.target.ring_bearer(),
+            Goaded => self.txn.object_designations(self.target)?.has(designation),
+        }
+        .into())
+    }
+    fn try_modified(&self) -> Result<crate::query::Tri, String> {
+        self.txn
+            .is_modified(self.target, self.controller)
+            .map(Into::into)
+    }
+    fn try_equipped(&self) -> Result<crate::query::Tri, String> {
+        self.txn.is_equipped(self.target).map(Into::into)
+    }
+    fn try_stat_bound(&self, value: &Amount) -> Result<Option<Quantity>, String> {
+        // CR 509.1b: a relative term reads the affected creature now.
+        Ok(match value {
+            Amount::SignedStatOf {
+                object: Ref::Recipient,
+                stat,
+            } => match self.holder.recipient {
+                Some(recipient) if self.txn.current(recipient).is_ok() => {
+                    let values = self.txn.characteristics(recipient)?;
+                    match stat {
+                        mtg_contracts::kir::Stat::Power => values.power,
+                        mtg_contracts::kir::Stat::Toughness => values.toughness,
+                        _ => return Err("unbound relative stat".into()),
+                    }
+                }
+                _ => return Err("unbound relative stat".into()),
+            },
+            value => value.as_fixed().cloned(),
+        })
+    }
+}
+
+fn eval_static_predicate(
+    txn: &RulesTxn,
+    filter: &Pred,
+    holder: Holder,
+    target: &Object,
+    characteristics: &Characteristics,
+    controller: PlayerId,
+    keywords: Option<&[KeywordAbility]>,
+) -> Result<bool, String> {
+    let facts = StaticObject {
+        txn,
+        holder: &holder,
+        target,
+        characteristics,
+        controller,
+        keywords,
+    };
+    let view = crate::query::PlayerView {
+        you: holder.you,
+        enchanted_player: holder.enchanted_player,
+    };
+    crate::query::try_matches_pred(&facts, view, filter).map(crate::query::Tri::is_yes)
+}
+
 fn static_predicate(
     txn: &RulesTxn,
     filter: &Pred,
@@ -778,136 +969,15 @@ fn static_predicate(
     characteristics: &Characteristics,
     controller: PlayerId,
 ) -> Result<bool, String> {
-    for atom in &filter.0 {
-        if !txn.static_atom(atom, holder.clone(), target, characteristics, controller)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn static_atom(
-    txn: &RulesTxn,
-    atom: &Atom,
-    holder: Holder,
-    target: &Object,
-    characteristics: &Characteristics,
-    controller: PlayerId,
-) -> Result<bool, String> {
-    Ok(match atom {
-        Atom::Type { kind } => characteristics.has_type(*kind),
-        Atom::NotType { kind } => !characteristics.has_type(*kind),
-        Atom::AnyType { kinds } => kinds.iter().any(|k| characteristics.has_type(*k)),
-        Atom::Subtype { subtype } => characteristics.has_subtype(subtype),
-        Atom::NotSubtype { subtype } => !characteristics.has_subtype(subtype),
-        Atom::Basic => characteristics.basic,
-        Atom::NotBasic => !characteristics.basic,
-        Atom::ManaCostX {} => characteristics.mana_cost_x > 0,
-        Atom::Legendary => characteristics.legendary,
-        Atom::NotLegendary => !characteristics.legendary,
-        Atom::Color { color } => characteristics.colors.contains(color),
-        Atom::NotColor { color } => !characteristics.colors.contains(color),
-        // CR 201.2, 613.1a: names are copiable values, settled in layer 1.
-        Atom::Named { name } => txn.object_names(target)?.contains(&name.as_str()),
-        Atom::NotNamed { name } => !txn.object_names(target)?.contains(&name.as_str()),
-        Atom::SourceChosenColor {} => matches!(holder.selection,
-                Some(EntrySelection::Color { color }) if characteristics.colors.contains(&color)),
-        // CR 205.3: a source-linked type choice is read through the one
-        // membership mapping a resolution choice uses.
-        Atom::SourceChosenCreatureType {} => match holder.selection {
-            Some(EntrySelection::CreatureType { kind }) => {
-                match (mtg_contracts::kir::ChosenValue::CreatureType { kind }).atom(false) {
-                    Some(atom) => txn.static_atom(&atom, holder, target, characteristics, controller)?,
-                    None => false,
-                }
-            }
-            _ => false,
-        },
-        // A resolution choice is bound before any filter is read; a
-        // static reading never sees one.
-        Atom::ChosenValue { .. } => false,
-        Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::AttachedPlayer } } => holder.enchanted_player == Some(controller),
-        Atom::ControlledBy { player } => txn.static_player(player, holder.you, controller),
-        Atom::OwnedBy { player } => txn
-            .state
-            .rules
-            .cards
-            .get(&target.id.card)
-            .is_some_and(|card| txn.static_player(player, holder.you, card.owner)),
-        // CR 903.3: commander designation belongs to the card and no
-        // layer changes it.
-        Atom::CommanderOf { player } => txn
-            .state
-            .rules
-            .commanders
-            .history(target.id.card)
-            .is_some_and(|history| txn.static_player(player, holder.you, history.owner)),
-        Atom::Token => txn.state.rules.tokens.contains_key(&target.id.card),
-        Atom::NotToken => !txn.state.rules.tokens.contains_key(&target.id.card),
-        Atom::ClassLevel { cmp, level } => target.designations.level_matches(*cmp, *level),
-        Atom::Designated {designation}=>match designation {
-            mtg_contracts::kir::ObjectDesignation::Monstrous=>target.designations.monstrous,
-            mtg_contracts::kir::ObjectDesignation::RingBearer=>target.ring_bearer(),
-            _=>txn.object_designations(target)?.has(*designation),
-        },
-        Atom::Tapped => target.tapped,
-        Atom::Untapped => !target.tapped,
-        Atom::Attacking { defender } => crate::query::attacking_matches(
-            Some(txn.state.rules.combat.iter().find(|attack| attack.attacker == target.id).map(Attacker::attacked)),
-            defender.as_ref(),
-            holder.you,
-        ) == crate::query::Tri::Yes,
-        Atom::Unblocked => txn.unblocked_attacker(|attacker| attacker == target.id),
-        Atom::Blocking => txn.state.rules.blocking_creatures.contains(&target.id),
-        Atom::ManaValue { cmp, value } => value.as_fixed().is_some_and(|bound| {
-            static_compare(&characteristics.stack_mana_value(holder.spell_x), *cmp, bound)
-        }),
-        Atom::Counters {
-            counter,
-            cmp,
-            value,
-        } => static_compare(&target.counters_of(counter.as_ref()), *cmp, value),
-        Atom::Modified => txn.is_modified(target, controller)?,
-        Atom::IsNot { object } => {
-            *object == Ref::Source && holder.source.is_some_and(|source| source != target.id)
-        }
-        // CR 301.5, 303.4: the object the source is attached to.
-        Atom::Is {
-            object: Ref::AttachedTo,
-        } => holder.attached_to == Some(target.id),
-        // CR 301.5a, 303.4b: a permanent attached to the source; the
-        // checker admits this host in a static's own Exists and, with the
-        // next host, at the top of a battlefield count.
-        Atom::AttachedTo { host: Ref::Source } => {
-            holder.source.is_some_and(|source| target.is_attached_to(source))
-        }
-        // CR 301.5, 303.4: a permanent attached to the object the source is
-        // attached to ("each Equipment attached to equipped creature"); an
-        // unattached source has no host, so nothing matches.
-        Atom::AttachedTo {
-            host: Ref::AttachedTo,
-        } => holder
-            .attached_to
-            .is_some_and(|host| target.is_attached_to(host)),
-        Atom::AnyOf { alternatives } => {
-            for p in alternatives {
-                if txn.static_predicate(p, holder.clone(), target, characteristics, controller)? {
-                    return Ok(true);
-                }
-            }
-            false
-        }
-        Atom::Power { .. }
-        | Atom::Toughness { .. }
-        | Atom::Keyword { .. }
-        | Atom::NotKeyword { .. }
-        | Atom::Is { .. }
-        // CR 611.2b: any other host is read only by a duration's set.
-        | Atom::AttachedTo { .. }
-        | Atom::History { .. }
-        | Atom::Equipped
-        | Atom::SharesValue { .. } => false,
-    })
+    eval_static_predicate(
+        txn,
+        filter,
+        holder,
+        target,
+        characteristics,
+        controller,
+        None,
+    )
 }
 
 fn declaration_matches(
@@ -944,69 +1014,15 @@ fn declaration_predicate(
     characteristics: &Characteristics,
     keywords: &[KeywordAbility],
 ) -> Result<bool, String> {
-    // CR 509.1b: a relative term reads the affected creature now.
-    let bound = |value: &Amount| -> Result<Option<Quantity>, String> {
-        Ok(match value {
-            Amount::SignedStatOf {
-                object: Ref::Recipient,
-                stat,
-            } => match holder.recipient {
-                Some(recipient) if txn.current(recipient).is_ok() => {
-                    let values = txn.characteristics(recipient)?;
-                    match stat {
-                        mtg_contracts::kir::Stat::Power => values.power.clone(),
-                        mtg_contracts::kir::Stat::Toughness => values.toughness.clone(),
-                        _ => return Err("unbound relative stat".into()),
-                    }
-                }
-                _ => return Err("unbound relative stat".into()),
-            },
-            value => value.as_fixed().cloned(),
-        })
-    };
-    let stat = |value: &Option<Quantity>, cmp: &Cmp, other: &Amount| {
-        Ok::<_, String>(
-            value
-                .as_ref()
-                .zip(bound(other)?)
-                .is_some_and(|(value, bound)| static_compare(value, *cmp, &bound)),
-        )
-    };
-    for atom in &filter.0 {
-        let holds = match atom {
-            Atom::Power { cmp, value } => stat(&characteristics.power, cmp, value)?,
-            Atom::Toughness { cmp, value } => stat(&characteristics.toughness, cmp, value)?,
-            Atom::Keyword { keyword } => keywords.contains(keyword),
-            Atom::NotKeyword { keyword } => !keywords.contains(keyword),
-            Atom::AnyOf { alternatives } => {
-                let mut any = false;
-                for p in alternatives {
-                    if txn.declaration_predicate(
-                        p,
-                        holder.clone(),
-                        target,
-                        characteristics,
-                        keywords,
-                    )? {
-                        any = true;
-                        break;
-                    }
-                }
-                any
-            }
-            other => txn.static_atom(
-                other,
-                holder.clone(),
-                target,
-                characteristics,
-                target.controller,
-            )?,
-        };
-        if !holds {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    eval_static_predicate(
+        txn,
+        filter,
+        holder,
+        target,
+        characteristics,
+        target.controller,
+        Some(keywords),
+    )
 }
 
 fn spell_values(

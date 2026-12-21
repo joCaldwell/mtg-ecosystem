@@ -512,13 +512,6 @@ impl DamageRecipient {
         }
     }
 }
-fn static_compare(left: &Quantity, cmp: Cmp, right: &Quantity) -> bool {
-    match cmp {
-        Cmp::Exactly => left == right,
-        Cmp::AtMost => left <= right,
-        Cmp::AtLeast => left >= right,
-    }
-}
 
 /// A setter's place in the timestamp order: its timestamp and, for a static
 /// ability, its source's APNAP rank (`Object::keyword_rank`); `None` for a

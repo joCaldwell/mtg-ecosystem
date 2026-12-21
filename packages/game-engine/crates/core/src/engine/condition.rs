@@ -651,8 +651,9 @@ impl Walk<'_, '_, '_> {
                 txn.current(read.source)
                     .is_ok_and(|o| o.phased_out.is_none()),
             ),
-            // CR 701.37b, 110.5: the source's monstrous designation and tap
-            // status, the facts the checker admits here.
+            // CR 701.37b, 110.5: the source's monstrous designation, class
+            // level and tap status, the facts the checker admits here without
+            // reading layers.
             (
                 CondCtx::Static { source, .. },
                 Cond::Satisfies {
@@ -660,21 +661,40 @@ impl Walk<'_, '_, '_> {
                     filter,
                 },
             ) => {
-                let mut holds = true;
-                for atom in &filter.0 {
-                    holds &= match atom {
-                        Atom::Designated {
-                            designation: mtg_contracts::kir::ObjectDesignation::Monstrous,
-                        } => source.designations.monstrous,
-                        Atom::ClassLevel { cmp, level } => {
-                            source.designations.level_matches(*cmp, *level)
+                struct SourceStatus<'a>(&'a Object);
+                impl ObjectFacts for SourceStatus<'_> {
+                    fn zone(&self) -> Zone {
+                        self.0.zone
+                    }
+                    fn controller(&self) -> PlayerId {
+                        self.0.controller
+                    }
+                    fn phased_out(&self) -> bool {
+                        self.0.phased_out.is_some()
+                    }
+                    fn level_matches(&self, cmp: Cmp, level: u8) -> Tri {
+                        self.0.designations.level_matches(cmp, level).into()
+                    }
+                    fn designated(
+                        &self,
+                        designation: mtg_contracts::kir::ObjectDesignation,
+                    ) -> Tri {
+                        match designation {
+                            mtg_contracts::kir::ObjectDesignation::Monstrous => {
+                                self.0.designations.monstrous.into()
+                            }
+                            _ => Tri::Unknown,
                         }
-                        Atom::Tapped => source.tapped,
-                        Atom::Untapped => !source.tapped,
-                        _ => return Err("unchecked static source condition".into()),
-                    };
+                    }
+                    fn tapped(&self) -> Tri {
+                        self.0.tapped.into()
+                    }
                 }
-                Some(holds)
+                match query::matches_pred(&SourceStatus(source), source.controller, filter) {
+                    Tri::Yes => Some(true),
+                    Tri::No => Some(false),
+                    Tri::Unknown => return Err("unchecked static source condition".into()),
+                }
             }
             (
                 CondCtx::Resolution { .. },
@@ -1212,7 +1232,7 @@ impl Walk<'_, '_, '_> {
             .filter(|o| {
                 let facts = txn.object_facts(o);
                 o.zone == (Zone::Graveyard { owner })
-                    && !facts.is_token()
+                    && facts.is_token() == Tri::No
                     && query::matches_pred(&facts, you, filter) == Tri::Yes
             })
             .collect())
@@ -1242,7 +1262,7 @@ impl Walk<'_, '_, '_> {
                     .filter(|o| {
                         let facts = txn.object_facts(o);
                         matches!(o.zone, Zone::Graveyard { .. })
-                            && !facts.is_token()
+                            && facts.is_token() == Tri::No
                             && query::matches_pred(&facts, you, filter) == Tri::Yes
                     })
                     .count()
