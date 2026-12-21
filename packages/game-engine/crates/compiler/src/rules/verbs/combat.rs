@@ -218,7 +218,8 @@ pub(super) fn lower_rule(
 /// CR 508.1c, 608.2c, 611.2b: "each of those creatures can't attack you [or
 /// planeswalkers you control] for as long as it has a [kind] counter on it",
 /// on the creatures the enclosing choice chose. The archive records the
-/// bound as the rule's condition.
+/// bound as the rule's condition; `compose::printed` certifies that it reads
+/// "as long as", not "if".
 pub(super) fn cant_attack_you(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,

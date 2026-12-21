@@ -28,5 +28,6 @@
  {"variant": "Verb::SetClassLevel", "item": "CAP-284"},
  {"variant": "StaticEffect::EntersDesignated", "item": "CAP-291"},
  {"variant": "Amount::Mutations", "item": "CAP-310"},
- {"variant": "Verb::CreateEmblem", "item": "BOARD-7"}
+ {"variant": "Verb::CreateEmblem", "item": "BOARD-7"},
+ {"variant": "CombatRequirement::CantAttackPlayer", "item": "CAP-323"}
 ]

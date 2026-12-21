@@ -519,6 +519,20 @@ impl Carriers {
                         ));
                     }
                 }
+                // CR 611.2b: "[they] can't attack you for as long as [...]"
+                // with no other duration: the archive folds its bound into
+                // the rule's condition.
+                ast::AbilityNode::Effect(ast::Effect::CombatRule(step))
+                    if step.duration.is_none()
+                        && matches!(&*step.rule, ast::CombatRule::AttackRestriction(_)) =>
+                {
+                    let bound = format!("{path}/rule/conditionKind");
+                    for (at, clause) in &mut clauses {
+                        if *at == bound && matches!(clause, PrintedClause::Condition) {
+                            *clause = PrintedClause::Duration;
+                        }
+                    }
+                }
                 // CR 608.2d: "you may [Y] instead" is the alternative's
                 // printed choice, folded by the parser into the step.
                 ast::AbilityNode::Effect(ast::Effect::SelfReplacement(step))

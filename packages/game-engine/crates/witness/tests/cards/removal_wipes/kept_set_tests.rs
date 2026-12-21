@@ -11,6 +11,9 @@ const FELIDAR: &str = record!("43296f8b-58d9-446e-a538-1c4921552c41");
 const VALEFOR: &str = record!("67d29e56-9ca8-46bc-9ee0-20184e867ce4");
 const DREDGE: &str = record!("10e286b0-7245-4c30-a7a9-6d4a9c49b0a7");
 const ANT: &str = record!("abe377f8-35f0-4dea-a681-91d31a36815c");
+const PROMISE: &str = record!("e1d294e8-67b1-4a4a-86b8-f98f28a327d9");
+const HEXMAGE: &str = record!("fcb2a95b-cef0-4b29-8b2b-538f380aff2b");
+const YANLING: &str = record!("5f39accf-62fd-407a-a147-781210569d33");
 const PATRON: &str = record!("fb084141-cb80-479e-b5d4-114c1f31eb6c");
 
 /// Tragic Arrogance (ruling 2015-06-22): the Myr fills both the forced
@@ -124,4 +127,26 @@ fn agitator_ant_goads_what_each_player_chose_to_grow() {
         [0, 2, 3, 4].map(|card| goaded(&g, card)),
         [false, true, false, true]
     );
+}
+
+/// Promise of Loyalty: each player keeps the creature they put a vow counter
+/// on, which can't attack you or your planeswalkers while it has the counter
+/// (CR 508.1c, 611.2b).
+#[test]
+fn promise_of_loyalty_binds_each_kept_creature_while_it_has_its_counter() {
+    let mut g = setup(
+        &[PROMISE, HEXMAGE, YANLING],
+        "any; 0H Promise of Loyalty; 0B Plains*5; 0B Grizzly Bears*2; 1B Grizzly Bears*2; \
+         1B Swamp*2; 1H Vampire Hexmage; 0B Mu Yanling, Celestial Wind",
+    );
+    exec(&mut g, "play 0 pay=1..=5 prio; pass 4; req; chk offer_objs=6,7; pickc 6; req");
+    check(&g, "offer_objs=8,9");
+    assert_recoverable_pending(&g);
+    exec(&mut g, "pickc 9; settle; chk ctr 6:vow=1; chk ctr 9:vow=1");
+    check(&g, "zone 6=B; zone 7=G0; zone 8=G1; zone 9=B");
+    exec(&mut g, "to_turn 1; to Attackers; restore; chk no_offer=p0; chk no_offer=13");
+    exec(&mut g, "atk 9->2; to Main2; chk life 2=38; play 12 pay=10,11 check");
+    // Without its counter the creature attacks you and your planeswalkers.
+    exec(&mut g, "use 12 t=9; settle; chk ctr 9:vow=0; to_turn 1; to Attackers; restore");
+    exec(&mut g, "chk has_offer=p0; chk has_offer=13; atk 9->0; to Main2; chk life 0=38");
 }

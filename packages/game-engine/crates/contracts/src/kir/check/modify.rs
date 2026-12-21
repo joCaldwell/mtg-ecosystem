@@ -227,6 +227,18 @@ impl VerbDesc for Modify {
                     },
                 ..
             } => Ok(()),
+            // CR 611.2c: one restriction for each chosen object, which it
+            // saves, so its origin needs no binding.
+            Verb::RestrictCombat {
+                affects:
+                    CombatProhibitionScope::Target {
+                        target:
+                            SetExpr::Pool {
+                                pool: Ref::BoundVar { .. },
+                            },
+                    },
+                ..
+            } if !walk.iterated => Ok(()),
             // CR 701.3a: an attachment completes as it is performed.
             Verb::Attach { .. } => Ok(()),
             Verb::Continuous { .. }
