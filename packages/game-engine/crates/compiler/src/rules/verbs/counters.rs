@@ -45,6 +45,9 @@ pub(crate) fn member_placement(put: &ast::EffectPutCounters) -> Option<&ast::Obj
     .then_some(selection)
 }
 
+/// The counters one instruction puts on each object it names.
+pub(super) type Placed = (kir::CounterKind, Amount);
+
 /// CR 101.4, 122.6, 608.2d: "each player [may] put [counters] on a creature
 /// they control": each player in APNAP order chooses among their own
 /// permanents, then each puts the counters on what they chose. `None` for
@@ -52,7 +55,7 @@ pub(crate) fn member_placement(put: &ast::EffectPutCounters) -> Option<&ast::Obj
 pub(super) fn member_choice(
     cx: &mut StepCx<'_>,
     put: &ast::EffectPutCounters,
-) -> Result<Option<(kir::ChoiceBy, kir::ChoiceDomain, (kir::CounterKind, Amount))>, Failure> {
+) -> Result<Option<(kir::ChoiceBy, kir::ChoiceDomain, Placed)>, Failure> {
     let ast::EffectPutCounters {
         optional,
         decided_by,

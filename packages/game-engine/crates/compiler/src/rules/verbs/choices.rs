@@ -6,7 +6,7 @@ struct ResolutionChoice {
     domain: kir::ChoiceDomain,
     chosen: crate::operands::Chosen,
     /// The counters the choosing instruction itself puts on what it chose.
-    places: Option<(kir::CounterKind, Amount)>,
+    places: Option<counters::Placed>,
 }
 
 /// CR 608.2c-d, 706.2: a resolution choice ("choose a <type>", a roll without
