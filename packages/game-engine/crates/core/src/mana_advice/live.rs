@@ -76,6 +76,7 @@ fn advice(catalog: &Catalog, observation: &Observation, steps: usize) -> Option<
         anchor,
         cost,
         life,
+        tap_cost: _,
         pool,
         step,
     } = &decision.shape
@@ -237,6 +238,9 @@ fn plan(
     work.charge(tapped.len() + tap_payers.len())?;
     let reserved: BTreeSet<_> = tapped.iter().map(|pick| pick.candidate).collect();
     let allow_generic = !cost.colored.contains(&Color::C) && cost.generic > Quantity::zero();
+    // CR 609.4b: under `tap_cost` every tap is a generic credit, so offer
+    // only taps that fit the owed symbols together.
+    let joint = decision.shape.joint_taps();
     for payer in tap_payers {
         if reserved.contains(&payer.candidate) {
             continue;
@@ -251,12 +255,19 @@ fn plan(
         // creature under both keywords convokes for generic).
         let mut seen = vec![];
         for pay in &payer.pays {
-            if seen.contains(&pay.symbol) {
+            let tap = TapPick {
+                candidate: payer.candidate,
+                pay: Some(*pay),
+            };
+            if seen.contains(&pay.symbol) || joint.as_ref().is_some_and(|taps| !taps.contains(&tap))
+            {
                 continue;
             }
             seen.push(pay.symbol);
             let color = match &pay.symbol {
                 TapSymbol::Generic if allow_generic => Color::C,
+                _ if joint.is_some() && allow_generic => Color::C,
+                _ if joint.is_some() => continue,
                 TapSymbol::Generic | TapSymbol::Color(Color::C) => continue,
                 TapSymbol::Color(c) => *c,
             };
@@ -270,7 +281,7 @@ fn plan(
                 taps: true,
                 sacrifices: false,
                 scoped: true,
-                payer: Some((payer.candidate, pay.via.into())),
+                payer: Some(tap),
                 stable_after_departure: true,
                 counts_departing: false,
                 removes_counters: false,

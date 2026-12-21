@@ -9,7 +9,7 @@ import { ingestCards, toRow } from "../src/ingest.ts";
 import { commanderPair } from "../src/deck/roles.ts";
 import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory } from "../src/deck/service.ts";
 import { OWNER } from "./actors.ts";
-import { tokenPrintings } from "../src/deck/tokens.ts";
+import { knownTokens, tokenPrintings } from "../src/deck/tokens.ts";
 import { ServiceError } from "../src/errors.ts";
 import { FIXTURES } from "./fixtures.ts";
 import { AGENT, add, cut, newDeck, testDb } from "./helpers.ts";
@@ -220,5 +220,9 @@ test("token printings name each creator's tokens as facts only, for a capped lis
   db.prepare("INSERT INTO card_token_links VALUES (?, ?)").run(creator, "t-1");
   const { kind: _k, image_small: _s, image_art_crop: _a, artist: _r, ...facts } = token;
   assert.deepEqual(tokenPrintings(db, [creator, creator]), { creators: { [creator]: [facts] } });
+  const id = "1b5d2a6e-1c3f-4e8a-9d7b-2f6c8e1a4b3d";
+  db.prepare("INSERT INTO token_catalog VALUES (?, ?)").run(id, JSON.stringify({ ...token, oracle_id: id }));
+  db.prepare("INSERT INTO card_token_links VALUES (?, ?)").run(creator, id);
+  assert.deepEqual(knownTokens(db, [id, creator]), { tokens: { [id]: { ...facts, oracle_id: id, makers: [creator] } } });
   assert.throws(() => tokenPrintings(db, Array.from({ length: 101 }, (_, i) => creator.replace(/.{3}$/, String(i).padStart(3, "0")))), ServiceError);
 });

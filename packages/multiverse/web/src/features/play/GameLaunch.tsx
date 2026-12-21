@@ -1,5 +1,5 @@
 import { GameLaunch as GameGameLaunch, OpenGame as GameOpenGame } from "@multiverse/game/launch";
-export { openGame } from "@multiverse/game/launch";
+export { admissionMessage, openGame } from "@multiverse/game/launch";
 import type { GameRecord, SeatChoice } from "../../api/client.ts";
 import { gameBrowserHost } from "../../app/game-host.ts";
 export function GameLaunch(props: { seats: SeatChoice[]; server?: string; onLaunching(launching: boolean): void; onConflict(): void }) {

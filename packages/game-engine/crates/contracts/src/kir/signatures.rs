@@ -810,6 +810,7 @@ pub enum Evaluated<'a> {
         what: &'a SetExpr,
         action: PlayAction,
         cost: Option<&'a PermissionCost>,
+        spend: Option<SpendAs>,
         until: &'a Until,
     },
     Play {
@@ -1122,6 +1123,7 @@ impl Verb {
                 what,
                 action,
                 cost,
+                spend,
                 until,
             } => Some((
                 &GRANT_PLAY,
@@ -1129,6 +1131,7 @@ impl Verb {
                     what,
                     action: *action,
                     cost: cost.as_ref(),
+                    spend: *spend,
                     until,
                 },
             )),

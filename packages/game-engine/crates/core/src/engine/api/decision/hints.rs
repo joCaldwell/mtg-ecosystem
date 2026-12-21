@@ -3,6 +3,7 @@
 use super::*;
 use chosen_cost::{Bound, bound_short};
 use face_down::SpecialActionKind;
+use mtg_contracts::mana_spend::payable;
 
 // An upper bound: each source counts once toward every set of colours
 // that holds one it offers. Overlap (a creature that both convokes and
@@ -142,15 +143,24 @@ fn cast_short(
     face: CardFace,
     face_down: bool,
 ) -> Option<bool> {
-    // CR 903.8: a commander is offered from its owner's command zone, and
-    // its quote already holds the tax.
     let object = txn.current(card).ok()?;
-    if !matches!(
-        object.zone,
-        Zone::Hand { owner } | Zone::Command { owner } if owner == player
-    ) {
-        return None;
-    }
+    let spend = match object.zone {
+        // CR 903.8: a commander is offered from its owner's command zone,
+        // and its quote already holds the tax.
+        Zone::Hand { owner } | Zone::Command { owner } if owner == player => None,
+        // CR 609.4b, 611.2a: a resolved permission says how mana pays.
+        Zone::Exile => {
+            let proposal = txn
+                .priority_spell_announcement(player, card.card, face, face_down)
+                .ok()?;
+            let id = proposal.play_permission?;
+            if !matches!(id, casting::PlayPermissionId::Resolved(_)) {
+                return None;
+            }
+            txn.permission_spend(Some(&id))
+        }
+        _ => return None,
+    };
     let source = ObjectId { face, ..card };
     let def = txn.proposal_definition(source, face_down).ok()?;
     if !def.characteristics.hybrid_mana.is_empty() {
@@ -208,7 +218,7 @@ fn cast_short(
     // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
     let keywords = payments::proposed_tap_keywords(txn, player, card, def).ok()?;
     for cost in &costs {
-        if !short(txn, player, def, keywords, cost, mana)? {
+        if !short(txn, player, def, keywords, &payable(cost, spend), mana)? {
             return Some(false);
         }
     }
@@ -227,6 +237,7 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
         .for_use(|| txn.announced_mana_use(entry))
         .all;
     let outcomes = mtg_contracts::hybrid_outcomes(txn.entry_hybrid_symbols(entry).ok()?).ok()?;
+    let spend = txn.permission_spend(entry.play_permission.as_ref());
     let mut unpayable = vec![];
     let mut open = vec![];
     for (i, candidate) in d.candidates.iter().enumerate() {
@@ -240,6 +251,7 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
         if reducible {
             total.generic = Quantity::zero();
         }
+        let total = payable(&total, spend);
         if !txn.can_pay_life(player, life).ok()? || short(txn, player, def, keywords, &total, mana)?
         {
             unpayable.push(i as u32);
