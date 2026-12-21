@@ -1854,7 +1854,22 @@ where
                 format!("{} casts", player_name(viewer, *caster))
             };
             let zone = cast_zone(*from, *caster, viewer);
-            if !*next {
+            // The printed line that gives the ability, as the effect's own.
+            let line = match *gives {
+                SpellGift::Trigger { step } => txn.granted_line(
+                    ability_layers::GrantKey::Effect {
+                        effect: EffectKey::Resolved { id: effect.id },
+                        step,
+                        change: 0,
+                    },
+                    Some(effect.origin.face_key()),
+                    true,
+                ),
+                _ => None,
+            };
+            if let Some(line) = line {
+                text = line;
+            } else if !*next {
                 text = format!("Spells {casts}{zone} gain an ability from {source_name}");
             } else {
                 match noun_phrase(spells, NounBase::Spell, Some(viewer), controller) {
