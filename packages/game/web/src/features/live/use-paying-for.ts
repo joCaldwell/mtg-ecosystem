@@ -3,9 +3,9 @@ import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../..
 import { MANA_REASONS } from '../../decisions/payment.ts';
 
 /** What the viewer's payment pays for, in core's words for the action they
- * chose at priority ("Cast Lightning Bolt", "Cast face down"): core names a
- * payment only after its source ("Face-down spell"), not the action. Kept
- * through that action's decisions, mana sub-decisions included; priority
+ * chose at priority ("Cast Lightning Bolt", "Unlock Shattered Yard"): core
+ * names a payment after its source ("Face-down spell") or, with none,
+ * "Payment", never the action. Kept through that action's decisions, mana sub-decisions included; priority
  * returning, or any other decision once a payment has shown, forgets it.
  * `key` names the asked decision. */
 export function usePayingFor(asked: DecisionRequest | null, key: string) {
