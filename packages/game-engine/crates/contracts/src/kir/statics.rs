@@ -51,10 +51,10 @@ pub(super) use scopes::enchants_player;
 use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_valid};
 use spells::validate_spell_or_player_rule;
 pub use spells::{
-    ActivationBan, ActivationProhibition, Allowance, HandSizeChange, LookAudience, PlayerAction,
-    PlayerRestriction, SpellAbilityGrant, SpellCostChange, SpellRule, SpellRuleGift, TapKeyword,
-    activation_cost_change_supported, cast_spell_filter_admitted, cast_trigger_admitted,
-    program_grants_ability,
+    ActivationBan, ActivationProhibition, Allowance, CastOrigin, HandSizeChange, LookAudience,
+    PlayerAction, PlayerRestriction, SpellAbilityGrant, SpellCostChange, SpellRule, SpellRuleGift,
+    TapKeyword, activation_cost_change_supported, cast_spell_filter_admitted,
+    cast_trigger_admitted, program_grants_ability,
 };
 pub(crate) use spells::{cost_amount, counts_all_counter_kinds};
 
@@ -194,6 +194,15 @@ pub enum StaticRule {
         /// target the spell announced is in this scope.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         targets: Option<Scope>,
+        /// CR 601.2a, 601.2f: the change applies only to a spell cast from
+        /// (or not from) this zone, read from where the cast began.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cast_from: Option<CastOrigin>,
+        /// CR 601.2f: "the Nth [spell] you cast each turn": the caster's
+        /// earlier casts this turn the affects filter matches number N-1.
+        /// The cast being made is recorded only once it is paid for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cast_if: Option<Cond>,
     },
     MaximumHandSize {
         player: PlayerExpr,
@@ -805,6 +814,16 @@ fn validate_rule(
     };
     if counts_all_counter_kinds(multiplier, condition) {
         return invalid("all-kinds-counter-count");
+    }
+    if let StaticRule::SpellCost {
+        affects,
+        caster,
+        cast_if: Some(cast_if),
+        ..
+    } = rule
+        && !spells::ordinal_cast_if(cast_if, affects, caster)
+    {
+        return invalid("spell-cost:cast-if");
     }
     // CR 604.1, 611.3a: read as the rule applies, over the
     // current game; a battlefield static reads its permanent.
