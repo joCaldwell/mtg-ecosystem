@@ -1,6 +1,5 @@
 //! CR 401.1, 603.3d, 608.2d, 701.26a–b: resolution instruction choices, impossibility filtering, and candidate labels.
 use super::next_choice;
-use mtg_contracts::kir::ValueKind;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record as r7, setup};
 
@@ -28,7 +27,7 @@ fn choose_instr(g: &mut Game, q: u64, want_idx: &[u8], pick: u8) {
         (
             PlayerId(0),
             &Reason::ChooseValue {
-                kind: ValueKind::Instruction
+                kind: ChooseValueKind::Instruction
             }
         )
     );

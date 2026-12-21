@@ -1,6 +1,5 @@
 //! Votes between two named words: turn-order voting, public incremental ballots, majority vs tie,
 //! mid-vote voter concession, and per-option vote counting. CR 101.4b, 122.1, 701.38a-b, 800.4a.
-use mtg_contracts::kir::ValueKind;
 use mtg_core::{Ballot, DecisionSourceKind, testkit::*};
 use mtg_witness::{check, exec, record, setup};
 
@@ -28,7 +27,7 @@ fn settle_vote(g: &mut Game, plan: [Option<u32>; 4]) -> Vec<u8> {
             }
             Reason::Priority => Driver::pass(g),
             Reason::ChooseValue {
-                kind: ValueKind::Vote,
+                kind: ChooseValueKind::Vote,
             } => {
                 assert_eq!(
                     d.candidates,

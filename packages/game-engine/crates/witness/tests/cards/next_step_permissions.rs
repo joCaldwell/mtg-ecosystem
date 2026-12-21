@@ -1,6 +1,6 @@
 //! Next-step play permissions ("until your next end step / upkeep") and departed controllers.
 //! CR 500.4, 611.2a, 800.4j, 800.4m.
-use mtg_contracts::{BeginningStep, kir::Until};
+use mtg_contracts::kir::Until;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -70,7 +70,7 @@ fn next_step_permissions_end_on_controllers_matching_step() {
     let [(id, _)] = perms(&g).try_into().unwrap();
     let bound = VisibleDuration::UntilStepOf {
         player: PlayerId(0),
-        step: BeginningStep::End,
+        step: "end step".into(),
     };
     for seat in 0..4 {
         assert_eq!(seen_durations(&g, seat), vec![bound.clone()]);
@@ -109,7 +109,7 @@ fn next_step_permissions_end_on_controllers_matching_step() {
             seen_durations(&g, 2),
             vec![VisibleDuration::UntilStepOf {
                 player: PlayerId(0),
-                step: BeginningStep::Upkeep,
+                step: "upkeep".into(),
             }]
         );
         at(&mut g, 0, 0, TurnStep::End);

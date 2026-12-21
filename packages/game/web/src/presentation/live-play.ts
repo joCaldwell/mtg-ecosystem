@@ -90,9 +90,9 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const stack = buildStack({ view, cursor: read.next, byHandle, printed, images, tones, name, card });
   const pileCards = new Map<string, readonly PlayCard[]>();
   const pilesOf = createPileBuilder({ view, byHandle, graveyards, printed, images, inZone, card, pileCards });
-  const { names, effects } = buildEffects({ view, byHandle, printed, images, name });
+  const { effects } = buildEffects({ view, byHandle, printed, images, name });
   // A seat that has left, or any seat once the game is over, holds no pool.
-  const pool = (player: View['players'][number]) => read.outcome || player.status === 'left' ? {} : { pool: livePool(player, names) };
+  const pool = (player: View['players'][number]) => read.outcome || player.status === 'left' ? {} : { pool: livePool(player) };
   return withPlayerAttachments({
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? playerBadges(viewer) : [],
@@ -215,7 +215,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     // the copied card's own line, without what a copy's exceptions changed.
     const types = c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
       ? `${cardTypes(c).join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
-    const line = shown.face.image && object.copy_exceptions?.length ? faceOf({ ...object, copy_exceptions: [] }, printed, images).typeLine : shown.face.typeLine;
+    const line = shown.face.image && object.copy_exceptions ? faceOf({ ...object, copy_exceptions: null }, printed, images).typeLine : shown.face.typeLine;
     const unlegendary = !c?.legendary && /\bLegendary\b/.test(line ?? '');
     const now = types && (unlegendary || types.toLowerCase() !== line?.replace(/\b(Legendary|Basic|Snow|World) /g, '').toLowerCase())
       ? `Now: ${unlegendary ? 'nonlegendary ' : ''}${types}` : null;
@@ -290,7 +290,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       ],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
       ...(facts.length ? { facts } : {}), ...(object.granted_abilities?.length ? { rules: grantLines(object) ?? [] } : {}),
-      ...(now && shown.face.image && object.copy_exceptions?.length ? { imageFact: now } : {}),
+      ...(now && shown.face.image && object.copy_exceptions ? { imageFact: now } : {}),
       seat: seatHandle(object.controller),
       ...(owned ? { owner: { seat: seatHandle(object.owner), tone: object.owner === view.viewer ? 0 : tones.get(object.owner) ?? 0 } } : {}),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
@@ -379,7 +379,7 @@ function buildEffects({ view, byHandle, printed, images, name }: {
     },
     oracle: (oracleId) => printed.cards.get(oracleId)?.faces.map((f) => f.name).join(' // ') ?? null,
     source: (origin) => {
-      const object = origin.source.current ? byHandle.get(origin.source.current) : undefined;
+      const object = origin.source?.current ? byHandle.get(origin.source.current) : undefined;
       const print = origin.oracle_id ? printed.cards.get(origin.oracle_id) : undefined;
       const single = print?.faces.length === 1 ? print.faces[0] : undefined;
       const face = object && !namedApart(object, origin.oracle_id) ? faceOf(object, printed, images) : null;

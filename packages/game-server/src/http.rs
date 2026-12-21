@@ -31,6 +31,7 @@ const POLL_LINGER: Duration = Duration::from_millis(50);
 pub struct HostedMatch {
     pub credentials: CredentialHashes,
     pub manifest: PublicManifest,
+    pub catalog: mtg_contracts::Catalog,
     pub broker: Broker,
     /// Per-seat long-poll owner: a new poll takes the seat and the held one
     /// returns 429, so a dropped browser poll never locks the seat out.
@@ -41,6 +42,7 @@ impl HostedMatch {
     pub fn new(
         credentials: CredentialHashes,
         manifest: PublicManifest,
+        catalog: mtg_contracts::Catalog,
         broker: Broker,
     ) -> Result<Self, String> {
         if credentials.match_id != manifest.match_id || !valid_match_id(&manifest.match_id) {
@@ -49,6 +51,7 @@ impl HostedMatch {
         Ok(Self {
             credentials,
             manifest,
+            catalog,
             broker,
             polls: std::array::from_fn(|_| watch::Sender::new(0)),
             resumes: std::array::from_fn(|_| Arc::new(Semaphore::new(1))),
@@ -575,7 +578,7 @@ async fn payment_advice(
         protocol::MAX_PAYMENT_ADVICE_REQUEST_BYTES,
         |r: &PaymentAdviceRequest| r.protocol_version,
         |item, request, resume| {
-            PaymentAdviceResponse::for_publication(&item.manifest.catalog, request, resume)
+            PaymentAdviceResponse::for_publication(&item.catalog, request, resume)
         },
     )
     .await

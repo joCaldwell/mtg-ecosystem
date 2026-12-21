@@ -901,15 +901,16 @@ pub fn stack_object_matches_predicate(
 /// use [`in_view`] to supply them.
 impl ObjectFacts for VisibleObject {
     fn counters(&self, kind: Option<&CounterKind>) -> Option<Quantity> {
-        (self.zone == Zone::Battlefield).then(|| {
-            counter_balance(
-                kind,
-                &self.plus_one_counters,
-                &self.loyalty_counters,
-                self.counters
-                    .iter()
-                    .map(|stack| (&stack.kind, &stack.count)),
-            )
+        (self.zone == Zone::Battlefield).then(|| match kind {
+            Some(kind) => self.counter_count(kind),
+            None => {
+                let mut total = self.plus_one_counters.clone();
+                total.add(&self.loyalty_counters);
+                for stack in &self.counters {
+                    total.add(&stack.count);
+                }
+                total
+            }
         })
     }
 
@@ -948,21 +949,30 @@ impl ObjectFacts for VisibleObject {
     // A permitted view publishes a derived record. The copiable facts queried
     // from it are the mana value and the types of cards off the battlefield.
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
-        self.characteristics.as_ref().map(Cow::Borrowed)
+        self.characteristics
+            .as_ref()
+            .map(|c| Cow::Owned(c.to_characteristics()))
     }
     fn structural(&self) -> Option<Cow<'_, Characteristics>> {
-        self.characteristics.as_ref().map(Cow::Borrowed)
+        self.characteristics
+            .as_ref()
+            .map(|c| Cow::Owned(c.to_characteristics()))
     }
     fn current(&self) -> Option<Cow<'_, Characteristics>> {
-        self.characteristics.as_ref().map(Cow::Borrowed)
+        self.characteristics
+            .as_ref()
+            .map(|c| Cow::Owned(c.to_characteristics()))
     }
     fn derived(&self) -> Option<Cow<'_, Characteristics>> {
-        self.characteristics.as_ref().map(Cow::Borrowed)
+        self.characteristics
+            .as_ref()
+            .map(|c| Cow::Owned(c.to_characteristics()))
     }
     // Publication lists all keywords on phased-in creatures and the three
     // protection/targetability keywords on other visible permanents.
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
-        if self.keywords.contains(&keyword) {
+        let wire = mtg_view::keyword_wire(keyword);
+        if self.keywords.contains(&wire) {
             return Tri::Yes;
         }
         let published = present(self)
@@ -1101,5 +1111,44 @@ impl ObjectFacts for InView<'_> {
         } else {
             Tri::Unknown
         }
+    }
+}
+
+/// CR 113.7a, 113.10a: the quoted ability `grant` names in the face
+/// `definition` it reads: a static's change, or the change of a resolving
+/// grant step (`Definition::grant_steps`). It is read from the grant
+/// itself, so it exists after the grantor, effect or recipient is gone.
+pub fn granted_ability<'a, O, E>(
+    definition: &'a mtg_contracts::Definition,
+    grant: &mtg_view::GrantedAbilityId<O, E>,
+) -> Result<&'a mtg_contracts::kir::GrantedAbility, String> {
+    let change = match *grant {
+        mtg_view::GrantedAbilityId::Static {
+            static_ability,
+            change,
+            ..
+        } => match &definition
+            .static_abilities
+            .get(static_ability as usize)
+            .ok_or("missing granting static")?
+            .effect
+        {
+            mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
+                changes.get(change as usize)
+            }
+            _ => None,
+        },
+        mtg_view::GrantedAbilityId::Effect { step, change, .. } => {
+            match definition.grant_steps().get(step as usize) {
+                Some((_, mtg_contracts::kir::Verb::Continuous { changes, .. })) => {
+                    changes.get(change as usize)
+                }
+                _ => return Err("missing resolving grant step".into()),
+            }
+        }
+    };
+    match change {
+        Some(mtg_contracts::kir::Change::GrantAbility { ability }) => Ok(ability),
+        _ => Err("grant names no granted ability".into()),
     }
 }

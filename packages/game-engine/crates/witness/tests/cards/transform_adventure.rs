@@ -53,10 +53,10 @@ fn transforming_dfcs_activation_trigger_delayed_face_and_timestamp() {
     for s in [0, 1] {
         let f = seen(&g, s, &p.oracle_id).unwrap().faces.unwrap();
         assert!(
-            f.layout == FaceLayout::Transforming
+            f.layout == ViewFaceLayout::Transforming
                 && f.front_name == "Ulvenwald Captive"
                 && f.back_name == "Ulvenwald Abomination"
-                && f.active_face == Some(CardFace::Back)
+                && f.active_face == Some(ViewCardFace::Back)
         );
     }
     exec(&mut g, "recover; atk 0->1; blk -; to Main2");
@@ -71,7 +71,7 @@ fn transforming_dfcs_activation_trigger_delayed_face_and_timestamp() {
             .faces
             .unwrap()
             .active_face,
-        Some(CardFace::Front)
+        Some(ViewCardFace::Front)
     );
     assert!(seen(&g, 1, &p.oracle_id).is_none());
 
@@ -88,7 +88,7 @@ fn transforming_dfcs_activation_trigger_delayed_face_and_timestamp() {
     check(&g, "transforms 0=1; pt 0=4/3");
     assert_eq!(
         seen(&g, 1, &foid).unwrap().faces.unwrap().active_face,
-        Some(CardFace::Back)
+        Some(ViewCardFace::Back)
     );
     exec(&mut g, "atk 0->1; blk -; to Main2; recover");
     check(&g, "life 0=44");
@@ -166,7 +166,7 @@ fn adventure_and_commander_adventure_lifecycle() {
                 .faces
                 .unwrap()
                 .active_face
-                == Some(CardFace::Front)
+                == Some(ViewCardFace::Front)
     );
 
     exec(&mut g, "cast_back 0");
@@ -189,9 +189,9 @@ fn adventure_and_commander_adventure_lifecycle() {
         let (ch, f) = (sp.characteristics.unwrap(), sp.faces.unwrap());
         assert!(
             sp.zone == Zone::Stack
-                && f.active_face == Some(CardFace::Back)
+                && f.active_face == Some(ViewCardFace::Back)
                 && f.back_name == "Petty Theft"
-                && ch.kind == CardKind::Instant
+                && ch.has_type(CardKind::Instant)
                 && ch.printed_mana_value() == 2.into()
                 && sp.names == Some(vec!["Petty Theft".into()])
         );
@@ -210,9 +210,8 @@ fn adventure_and_commander_adventure_lifecycle() {
         let o = seen(&g, s, &p.oracle_id).unwrap();
         let f = o.faces.unwrap();
         assert!(
-            o.exile_permission.map(|e| e.designation)
-                == Some(mtg_contracts::ExileDesignation::Adventure)
-                && f.active_face == Some(CardFace::Front)
+            o.exile_permission.map(|e| e.designation) == Some(VisibleExileDesignation::Adventure)
+                && f.active_face == Some(ViewCardFace::Front)
                 && o.names == Some(vec!["Brazen Borrower".into()])
         );
     }

@@ -201,52 +201,55 @@ pub(super) fn project_or_reuse_stored_object(
         Some(copy) if !copy.is_token(object) => copy.spec.copied_oracle_id().unwrap_or_default(),
         Some(_) => "",
     };
-    let fast_fields_match = row.owner == physical.owner
-        && row.controller == object.controller
-        && row.zone == object.zone
-        && row.tapped == object.tapped
-        && row.attack_ready == object.attack_ready
-        && row.face_down == object.face_down.is_some()
-        && row.phased_out == object.phased_out.is_some()
-        && row.entered_this_turn == (object.battlefield_entry_turn == Some(turn_number))
-        && row.loyalty_used_this_turn == (object.loyalty_used_turn == Some(turn_number))
-        && row.marked_damage == object.marked_damage
-        && row.plus_one_counters == object.plus_one_counters
-        && row.loyalty_counters == object.loyalty_counters
-        && row.entry_selection == object.entry_selection
-        && row.attached_player == object.attached_to.and_then(AttachmentHost::player)
-        && row.exile_permission == visible_exile_permission(object)
-        && row.oracle_id == expected_oracle_id
-        && row.counters.len() == object.counters.len()
-        && row
-            .counters
-            .iter()
-            .zip(&object.counters)
-            .all(|(a, b)| a.kind == b.kind && a.count == b.count)
-        && row.mana_ability_used == core.mana_ability_used
-        && row.keywords == core.keywords
-        && row.face_down_abilities == core.face_down_abilities
-        && row.protection_qualities == core.protection_qualities
-        && row.keyword_changes == core.keyword_changes
-        && row.statics == core.statics
-        && row.restrictions == core.restrictions
-        && row.activation_ban == core.activation_ban
-        && row.token == core.token
-        && row.designations == core.designations
-        && row.characteristics.as_ref() == Some(&core.characteristics)
-        && (if identified {
-            row.faces == core.faces
-                && row.names.as_deref() == Some(core.names.as_slice())
-                && row.copied_oracle_id == core.copied_oracle_id
-                && row.gained_abilities == core.gained
-                && row.copy_exceptions == core.copy_exceptions
-        } else {
-            row.faces.is_none()
-                && row.names.as_deref() == Some(&[][..])
-                && row.copied_oracle_id.is_none()
-                && row.gained_abilities.is_empty()
-                && row.copy_exceptions.is_empty()
-        });
+    let fast_fields_match =
+        row.owner == physical.owner
+            && row.controller == object.controller
+            && row.zone == object.zone
+            && row.tapped == object.tapped
+            && row.attack_ready == object.attack_ready
+            && row.face_down == object.face_down.is_some()
+            && row.phased_out == object.phased_out.is_some()
+            && row.entered_this_turn == (object.battlefield_entry_turn == Some(turn_number))
+            && row.loyalty_used_this_turn == (object.loyalty_used_turn == Some(turn_number))
+            && row.marked_damage == object.marked_damage
+            && row.plus_one_counters == object.plus_one_counters
+            && row.loyalty_counters == object.loyalty_counters
+            && row.entry_selection
+                == object
+                    .entry_selection
+                    .as_ref()
+                    .map(EntrySelection::to_visible)
+            && row.attached_player == object.attached_to.and_then(AttachmentHost::player)
+            && row.exile_permission == visible_exile_permission(object)
+            && row.oracle_id == expected_oracle_id
+            && row.counters.len() == object.counters.len()
+            && row.counters.iter().zip(&object.counters).all(|(a, b)| {
+                a.kind == mtg_view::counter_kind_label(&b.kind) && a.count == b.count
+            })
+            && row.mana_ability_used == core.mana_ability_used
+            && row.keywords == core.keywords
+            && row.face_down_abilities == core.face_down_abilities
+            && row.protection_qualities == core.protection_qualities
+            && row.keyword_changes == core.keyword_changes
+            && row.statics == core.statics
+            && row.restrictions == core.restrictions
+            && row.activation_ban == core.activation_ban
+            && row.token == core.token
+            && row.designations == core.designations
+            && row.characteristics.as_ref() == Some(&core.characteristics)
+            && (if identified {
+                row.faces == core.faces
+                    && row.names.as_deref() == Some(core.names.as_slice())
+                    && row.copied_oracle_id == core.copied_oracle_id
+                    && row.gained_abilities == core.gained
+                    && row.copy_exceptions == core.copy_exceptions
+            } else {
+                row.faces.is_none()
+                    && row.names.as_deref() == Some(&[][..])
+                    && row.copied_oracle_id.is_none()
+                    && row.gained_abilities.is_empty()
+                    && row.copy_exceptions.is_none()
+            });
     if fast_fields_match {
         let attached_to_matches = match object
             .attached_to
@@ -288,19 +291,26 @@ pub(super) fn project_or_reuse_stored_object(
                 let mut offered = core
                     .granted
                     .iter()
-                    .map(|(grant, ability, text)| {
+                    .map(|(grant, meta)| {
                         let id = grant.try_map_handles(handle, effect_handle)?;
-                        Ok((*grant, id, ability, text))
+                        Ok((*grant, id, meta))
                     })
                     .collect::<Result<Vec<_>, String>>()?;
-                ability_layers::order_grant_offers(txn, &mut offered, |(grant, id, _, _)| {
+                ability_layers::order_grant_offers(txn, &mut offered, |(grant, id, _)| {
                     Some((*grant, id.grantor().cloned()))
                 });
-                row.granted_abilities.iter().zip(offered).all(
-                    |(existing, (_, id, ability, text))| {
-                        existing.id == id && existing.ability == *ability && existing.text == *text
-                    },
-                )
+                row.granted_abilities
+                    .iter()
+                    .zip(offered)
+                    .all(|(existing, (_, id, meta))| {
+                        existing.id == id
+                            && existing.kind == meta.kind
+                            && existing.text == meta.text
+                            && existing.grantor_oracle_id == meta.grantor_oracle_id
+                            && existing.grantor_face == meta.grantor_face
+                            && existing.mana_reads_pt == meta.mana_reads_pt
+                            && existing.mana_tap_trigger == meta.mana_tap_trigger
+                    })
             }
         };
         if attached_to_matches && attachments_match && exiled_by_matches && granted_match {
@@ -361,7 +371,7 @@ fn project_exiled_face_down<H, E>(
         granted_abilities: vec![],
         statics: vec![],
         gained_abilities: vec![],
-        copy_exceptions: vec![],
+        copy_exceptions: None,
         restrictions: vec![],
         activation_ban: None,
         attachments: vec![],
@@ -462,12 +472,12 @@ fn project_visible_object<H: Clone + Ord, E>(
     };
     let mut offered = granted
         .into_iter()
-        .map(|(grant, ability, text)| {
+        .map(|(grant, meta)| {
             let id = grant.try_map_handles(&handle, &effect_handle)?;
-            Ok((grant, id, ability, text))
+            Ok((grant, id, meta))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    ability_layers::order_grant_offers(txn, &mut offered, |(grant, id, _, _)| {
+    ability_layers::order_grant_offers(txn, &mut offered, |(grant, id, _)| {
         Some((*grant, id.grantor().cloned()))
     });
     let identified = txn.object_identity_visible(viewer, object);
@@ -481,7 +491,10 @@ fn project_visible_object<H: Clone + Ord, E>(
         None
     };
     Ok(VisibleObject {
-        entry_selection: object.entry_selection.clone(),
+        entry_selection: object
+            .entry_selection
+            .as_ref()
+            .map(EntrySelection::to_visible),
         faces: faces.filter(|_| identified),
         face_down: object.face_down.is_some(),
         exiled_by,
@@ -497,7 +510,15 @@ fn project_visible_object<H: Clone + Ord, E>(
         keyword_changes,
         granted_abilities: offered
             .into_iter()
-            .map(|(_, id, ability, text)| mtg_view::VisibleGrantedAbility { id, ability, text })
+            .map(|(_, id, meta)| mtg_view::VisibleGrantedAbility {
+                id,
+                kind: meta.kind,
+                text: meta.text,
+                grantor_oracle_id: meta.grantor_oracle_id,
+                grantor_face: meta.grantor_face,
+                mana_reads_pt: meta.mana_reads_pt,
+                mana_tap_trigger: meta.mana_tap_trigger,
+            })
             .collect(),
         statics,
         restrictions,
@@ -507,7 +528,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         // `oracle_id` and `faces`.
         copied_oracle_id: copied_oracle_id.filter(|_| identified),
         gained_abilities: gained.into_iter().filter(|_| identified).collect(),
-        copy_exceptions: copy_exceptions.into_iter().filter(|_| identified).collect(),
+        copy_exceptions: copy_exceptions.filter(|_| identified),
         mana_ability_used,
         plus_one_counters: object.plus_one_counters.clone(),
         loyalty_counters: object.loyalty_counters.clone(),
@@ -516,7 +537,7 @@ fn project_visible_object<H: Clone + Ord, E>(
             .counters
             .iter()
             .map(|stack| mtg_view::VisibleCounter {
-                kind: stack.kind.clone(),
+                kind: mtg_view::counter_kind_label(&stack.kind),
                 count: stack.count.clone(),
             })
             .collect(),

@@ -111,12 +111,20 @@ fn counterspell_regeneration_shield_and_umbra_scenarios() {
         },
     );
     let d = g.req();
+    let restricted = bucket
+        .iter()
+        .enumerate()
+        .map(|(i, u)| RestrictedSpend {
+            bucket: i as u32,
+            amount: u.amount.clone(),
+        })
+        .collect();
     g.reply(
         &d,
         Answer::Pay {
             pay: PayAnswer::SpendRestricted {
                 unrestricted: BTreeMap::new(),
-                restricted: bucket,
+                restricted,
             },
         },
     );

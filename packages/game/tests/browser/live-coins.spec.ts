@@ -29,7 +29,7 @@ test('a published lost call queues beside its source or under the seat strip', a
   observation.decision_context = null;
   view.objects.push({ handle, oracle_id: card.oracle_id, names: [card.name], zone: { zone: 'battlefield' },
     controller: 1, owner: 1, attack_ready: false, marked_damage: '0', tapped: false,
-    characteristics: { basic: false, color_identity: [], colors: [], kind: 'artifact', legendary: false,
+    characteristics: { basic: false, colors: [], kind: 'artifact', legendary: false,
       mana_cost: { colored: [], generic: '0' }, power: null, toughness: null, subtypes: [] } });
   const outcome = (id: number): NonNullable<Observation['view']['random_outcomes']>[number] => ({
     id, kind: 'coin', player: id === 2 ? 2 : 1, turn: view.turn.number,
@@ -63,7 +63,7 @@ test('a published lost call queues beside its source or under the seat strip', a
   await page.route('**/v1/**', (route) => {
     const url = new URL(route.request().url()), path = url.pathname;
     if (path.endsWith('/manifest')) return route.fulfill({ json: {
-      ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog,
+      ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0,
     } });
     if (path.endsWith('/presentation')) return route.fulfill({ json: {
       catalog_sha256, path: `/presentation/${digest}.json`, presentation_schema_sha256: PRESENTATION_SCHEMA_SHA256,

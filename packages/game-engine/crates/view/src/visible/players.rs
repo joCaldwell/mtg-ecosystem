@@ -37,10 +37,9 @@ pub struct VisiblePlayer<O = ObjectHandle> {
     /// Unrestricted mana only; restricted units are in `restricted_mana`.
     pub mana: BTreeMap<Color, Quantity>,
     /// CR 106.4a-b: players announce the mana left in their pools, so pools
-    /// are public. CR 106.6: restricted units keep their canonical
-    /// (restriction, color) buckets; the visible total is `mana` plus these.
+    /// are public. CR 106.6: restricted units keep their canonical order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub restricted_mana: Vec<mtg_contracts::RestrictedMana>,
+    pub restricted_mana: Vec<VisibleRestrictedMana>,
     /// CR 106.4, 500.5, 514.2: the mana by color, restricted units included,
     /// the engine empties from this pool as the current step ends; mana kept
     /// until end of turn stays out of it until a cleanup step ends. Absent
@@ -49,14 +48,13 @@ pub struct VisiblePlayer<O = ObjectHandle> {
     pub emptying_mana: BTreeMap<Color, Quantity>,
     pub hand_count: u32,
     pub library_count: u32,
-    /// CR 101.2: actions a static rule now forbids this player, sorted.
-    /// Absent means the server proved no such rule applies.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub restrictions: Vec<mtg_contracts::kir::PlayerAction>,
+    /// CR 119.8: a static rule forbids this player from losing/paying life.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cant_lose_life: bool,
     /// CR 702.11c, 702.18a: this player's current keyword abilities, sorted
     /// without duplicates. Absent means the player has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<KeywordAbility>,
+    pub keywords: Vec<String>,
 }
 
 impl<O> VisiblePlayer<O> {
@@ -86,7 +84,7 @@ impl<O> VisiblePlayer<O> {
             emptying_mana: self.emptying_mana.clone(),
             hand_count: self.hand_count,
             library_count: self.library_count,
-            restrictions: self.restrictions.clone(),
+            cant_lose_life: self.cant_lose_life,
             keywords: self.keywords.clone(),
         }
     }
@@ -108,7 +106,7 @@ impl<O> VisiblePlayer<O> {
             emptying_mana: self.emptying_mana,
             hand_count: self.hand_count,
             library_count: self.library_count,
-            restrictions: self.restrictions,
+            cant_lose_life: self.cant_lose_life,
             keywords: self.keywords,
         }
     }

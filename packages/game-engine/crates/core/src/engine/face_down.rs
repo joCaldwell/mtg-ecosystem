@@ -704,14 +704,11 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                 return txn.abandon_special_action(&payment);
             }
             let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
+            let use_on = special_action_use(txn, payment.kind, payment.object)?;
+            let restricted =
+                txn.resolve_restricted_spend(payment.player, use_on.clone(), restricted)?;
             let due = payment.due();
-            txn.validate_spending(
-                payment.player,
-                &due,
-                special_action_use(txn, payment.kind, payment.object)?,
-                unrestricted,
-                restricted,
-            )?;
+            txn.validate_spending(payment.player, &due, use_on, unrestricted, &restricted)?;
             txn.commit_batch(
                 BatchCause::SpecialAction {
                     player: payment.player,
@@ -724,7 +721,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                             player: payment.player,
                             cost: due,
                             spending: unrestricted.clone(),
-                            restricted: restricted.to_vec(),
+                            restricted,
                         },
                     }]
                     .into_iter()

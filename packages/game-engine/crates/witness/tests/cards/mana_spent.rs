@@ -1,5 +1,4 @@
 //! Mana-spent conditions (CR 601.2h) and mana-ability delayed triggers (CR 106.6, 603.7a/e).
-use mtg_contracts::kir::LibraryPartitionDestination;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
 use std::collections::BTreeMap;
@@ -27,12 +26,21 @@ fn spend_restricted(g: &mut Game, unrestricted: BTreeMap<Color, Quantity>) {
     let Shape::Pay { pool, .. } = d.shape.clone() else {
         panic!("{d:?}")
     };
+    let restricted = pool
+        .restricted
+        .iter()
+        .enumerate()
+        .map(|(i, u)| RestrictedSpend {
+            bucket: i as u32,
+            amount: u.amount.clone(),
+        })
+        .collect();
     g.reply(
         &d,
         Answer::Pay {
             pay: PayAnswer::SpendRestricted {
                 unrestricted,
-                restricted: pool.restricted,
+                restricted,
             },
         },
     );
@@ -55,7 +63,7 @@ fn settle_scries(g: &mut Game) -> Vec<usize> {
     let mut scries = vec![];
     g.resolve_with(|_, d| match &d.reason {
         Reason::LibraryPartition {
-            destination: LibraryPartitionDestination::Bottom,
+            destination: LibraryPartitionEnd::Bottom,
         } => {
             assert_eq!(d.player, PlayerId(0));
             scries.push(d.candidates.len());
