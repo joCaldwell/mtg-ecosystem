@@ -194,11 +194,7 @@ impl Walk<'_, '_> {
         if *player != PlayerExpr::you(self.env.context) {
             return unaudited("unbound mana recipient");
         }
-        if self.env.context == Context::Triggered
-            && !self
-                .env
-                .event
-                .is_some_and(|event| stack_mana_trigger(event))
+        if self.env.context == Context::Triggered && !self.env.event.is_some_and(stack_mana_trigger)
         {
             return unaudited("trigger mana origin");
         }
