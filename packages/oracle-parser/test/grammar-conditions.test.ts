@@ -38,8 +38,15 @@ test("condition histories, combat/damage/payment history, and subset conditions"
     ["Adamant — If at least three black mana was spent to cast this spell, mill four cards.", ([a]) => assert.ok(a.kind === "spell")],
     ["Coven — At the beginning of combat on your turn, if you control three or more creatures with different powers, this creature gains flying until end of turn.", ([a]) => assert.ok(a.kind === "triggered")],
     ["At the beginning of your upkeep, if you control four or more Demons with different names, you win the game.", ([a]) => assert.ok(a.kind === "triggered")],
+    ["Whenever an opponent attacks with creatures, if two or more of those creatures are attacking you and/or planeswalkers you control, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.condition?.condition === "declared-attackers" && a.condition.read === "current" && a.condition.defenders.length === 2)],
+    ["Whenever an opponent attacks, if they attacked you and/or a planeswalker you control, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.condition?.condition === "declared-attackers" && a.condition.read === "declared" && a.condition.comparison.op === "ge")],
+    ["Whenever another player attacks with two or more creatures, they draw a card if none of those creatures attacked you.", ([a]) => assert.ok(a.kind === "triggered" && a.effects[0].condition?.condition === "declared-attackers" && a.effects[0].condition.comparison.op === "eq")],
+    ["Whenever a player attacks one of your opponents, if that opponent has more life than another of your opponents, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.condition?.condition === "life-total")],
   ]);
   for (const bad of [
+    // The trigger's own "attacks you" already picks out some of its attackers.
+    "Whenever an opponent attacks you, if two or more of those creatures are attacking you, draw a card.",
+    "Whenever a player attacks one of your opponents, they draw a card if none of those creatures attacked you.",
     "When this creature enters, if each creature is renowned, draw a card.",
     "When this creature enters, if it was kicked with its {W}, draw a card.",
   ]) {

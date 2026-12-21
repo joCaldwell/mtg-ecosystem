@@ -59,6 +59,14 @@ pub enum Cond {
         step: u32,
         is: StepDecision,
     },
+    /// CR 508.3d, 508.6, 603.4: how many creatures of the triggering
+    /// declaration match `defender` as `read` says.
+    DeclaredAttackers {
+        defender: super::AttackDefenderTest,
+        read: AttackRead,
+        cmp: Cmp,
+        count: u32,
+    },
     Not {
         condition: Box<Cond>,
     },
@@ -86,7 +94,8 @@ impl Cond {
             | Self::Satisfies { .. }
             | Self::Designated { .. }
             | Self::Measured { .. }
-            | Self::Decision { .. } => Ok(()),
+            | Self::Decision { .. }
+            | Self::DeclaredAttackers { .. } => Ok(()),
         }
     }
 
@@ -96,6 +105,20 @@ impl Cond {
         self.try_walk(&mut |c| if wanted(c) { Err(()) } else { Ok(()) })
             .is_err()
     }
+}
+
+/// Which attack a [`Cond::DeclaredAttackers`] reads of each creature.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AttackRead {
+    /// CR 508.6: whom it was declared attacking ("attacked").
+    Declared,
+    /// CR 506.4, 608.2h: what it is attacking now, or was as it left the
+    /// battlefield ("are attacking"). Removed from combat, it attacks
+    /// nothing.
+    Current,
 }
 
 /// CR 118.3, 118.12: the decision a resolving optional action or cost

@@ -392,6 +392,55 @@ fn lower_clause(
                 n,
             )
         }
+        // CR 508.6, 603.4: the creatures of the triggering declaration.
+        C::DeclaredAttackers(test) => {
+            let ast::ConditionDeclaredAttackers {
+                read,
+                defenders,
+                comparison,
+            } = test.as_ref();
+            let (cmp, n) = compared(site, comparison)?;
+            Cond::DeclaredAttackers {
+                defender: crate::operands::attacked_player(defenders, &site.you)?,
+                read: match read {
+                    ast::ConditionDeclaredAttackersRead::Declared => kir::AttackRead::Declared,
+                    ast::ConditionDeclaredAttackersRead::Current => kir::AttackRead::Current,
+                },
+                cmp,
+                count: n.to_u32().ok_or_else(|| reject("comparison-bound"))?,
+            }
+        }
+        // CR 119.1, 603.4: "if that opponent has more life than another of
+        // your opponents": some opponent has less. That player, who never
+        // has less life than themself, needs no exclusion.
+        C::LifeTotal(life)
+            if site.at == ReadAt::Source
+                && let ast::Amount::LifeTotal(total) = life.comparison.value.as_ref()
+                && let Some(than) = another_opponent(&total.of) =>
+        {
+            let ast::ConditionLifeTotal { who, comparison } = life.as_ref();
+            let subject = event_participant(site, who)?;
+            require(
+                site,
+                comparison.op == ast::ComparisonOp::Gt
+                    && event_participant(site, than)? == subject,
+                "comparison",
+            )?;
+            let member = site.vars.bind();
+            Cond::AnyPlayer {
+                var: member.id(),
+                players: PlayerExpr::opponents_of(site.you.clone()),
+                condition: Box::new(not(Cond::Compare {
+                    left: kir::Amount::LifeOf {
+                        player: PlayerExpr::Is {
+                            who: kir::Ref::BoundVar { id: member.id() },
+                        },
+                    },
+                    cmp: Cmp::AtLeast,
+                    right: kir::Amount::LifeOf { player: subject },
+                })),
+            }
+        }
         C::LifeTotal(life) => {
             let ast::ConditionLifeTotal { who, comparison } = life.as_ref();
             if let ast::Amount::LifeTotal(total) = comparison.value.as_ref() {
@@ -958,6 +1007,20 @@ fn player(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<PlayerExp
         require(site, resolved(path)? == Some(lowered.clone()), "player")?;
     }
     Ok(lowered)
+}
+
+/// "Another of your opponents" beside "that opponent": the player it sets
+/// aside.
+pub(super) fn another_opponent(who: &ast::PlayerRef) -> Option<&ast::PlayerRef> {
+    let ast::PlayerRef::Filtered(who) = who else {
+        return None;
+    };
+    let than = who.filter.other_than.as_deref()?;
+    (who.random.is_none()
+        && matches!(*who.base, ast::PlayerRef::AnOpponent(_))
+        && crate::operands::player_filter_fields(&who.filter) == ["otherThan"]
+        && matches!(than, ast::PlayerRef::ThatPlayer(_)))
+    .then_some(than)
 }
 
 fn event_participant(site: &Site<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {

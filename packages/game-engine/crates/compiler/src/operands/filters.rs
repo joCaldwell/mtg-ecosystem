@@ -275,7 +275,9 @@ pub(crate) fn lower_filter_for(
         });
     }
     if let Some(defenders) = &filter.attacking {
-        atoms.push(attacked_player(defenders, you)?);
+        atoms.push(Atom::Attacking {
+            defender: Some(attacked_player(defenders, you)?),
+        });
     }
     match filter.non_token {
         None => {}
@@ -346,8 +348,16 @@ pub(crate) fn attacked_planeswalker(
     you: &PlayerExpr,
     error: impl Fn(&str) -> Failure,
 ) -> Result<PlayerExpr, Failure> {
+    planeswalker_controller(one_filter(what), you, error)
+}
+
+fn planeswalker_controller(
+    filter: Option<&ast::ObjectFilter>,
+    you: &PlayerExpr,
+    error: impl Fn(&str) -> Failure,
+) -> Result<PlayerExpr, Failure> {
     let reject = || error("");
-    let filter = one_filter(what).ok_or_else(reject)?;
+    let filter = filter.ok_or_else(reject)?;
     let types = filter.types.as_deref().ok_or_else(reject)?;
     if types.iter().any(|kind| kind == "battle") {
         return Err(error(":battle"));
@@ -370,18 +380,25 @@ pub(crate) fn attacked_planeswalker(
     }
 }
 
-/// CR 506.2, 508.1b: board and target filters read the same alternatives
-/// relative to the controller of the spell or ability.
-pub(super) fn attacked_player(
+/// CR 506.2, 508.1b: board and target filters, and a condition on declared
+/// attackers, read the same alternatives relative to the controller of the
+/// spell or ability.
+pub(crate) fn attacked_player(
     defenders: &[ast::CombatDefender],
     you: &PlayerExpr,
-) -> Result<Atom, Failure> {
+) -> Result<kir::AttackDefenderTest, Failure> {
     use ast::CombatDefender::{Object, Player};
     let reject = |detail: &str| operand("filter", format!("attacking:{detail}"));
     let (defender, planeswalker_controller) = match defenders {
         [Player(player)] => (player, None),
         [Player(player), Object(object)] | [Object(object), Player(player)] => {
-            let controller = attacked_planeswalker(&object.what, you, |suffix| {
+            // CR 508.1b: each creature attacks one of them, so "planeswalkers
+            // you control" is "a planeswalker you control".
+            let filter = match &*object.what {
+                ast::ObjectRef::Each(each) => Some(&*each.filter),
+                what => one_filter(what),
+            };
+            let controller = planeswalker_controller(filter, you, |suffix| {
                 reject(&format!("object{suffix}"))
             })?;
             (player, Some(controller))
@@ -401,9 +418,7 @@ pub(super) fn attacked_player(
     if !test.filter_readable() {
         return Err(reject("binding"));
     }
-    Ok(Atom::Attacking {
-        defender: Some(test),
-    })
+    Ok(test)
 }
 
 /// CR 201.2, 201.6: "named <name>" and "not named <name>" compare the
@@ -732,7 +747,6 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         blocking,
         blocked_by,
         attacking,
-        attacking_lookup,
         permanent,
         commander,
         non_commander,
@@ -791,7 +805,7 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         relation,
         from_among,
     } = filter;
-    let fields: [(&'static str, bool); 79] = [
+    let fields: [(&'static str, bool); 78] = [
         (
             "characteristic_relations",
             characteristic_relations.is_some(),
@@ -816,7 +830,6 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         ("blocking", blocking.is_some()),
         ("blocked_by", blocked_by.is_some()),
         ("attacking", attacking.is_some()),
-        ("attacking_lookup", attacking_lookup.is_some()),
         ("permanent", permanent.is_some()),
         ("commander", commander.is_some()),
         ("non_commander", non_commander.is_some()),

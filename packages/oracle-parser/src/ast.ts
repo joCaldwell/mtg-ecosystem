@@ -2994,12 +2994,12 @@ export type Condition =
   | { condition: "graveyard-position"; what: ObjectRef; graveyard: ZoneRef;
       above: { match: "directly"; filter: ObjectFilter } | { match: "count"; filter: ObjectFilter; comparison: Comparison } }
   | { condition: "cards-in-hand"; who: PlayerRef; comparison: Comparison }
-  /** "If they attacked you and/or a planeswalker you control", the
-   * intervening condition of a player-attacks declaration trigger: at
-   * least one creature `who` declared as an attacker in that triggering
-   * declaration is attacking one of `defenders` (CR 506.3, 508.1b, 603.4).
-   * No period is printed; the declaration is the trigger event's. */
-  | { condition: "declaration-attacked"; who: PlayerRef; defenders: CombatDefender[] }
+  /** How many creatures of the enclosing player-attacks trigger's
+   * declaration have one of `defenders`. "declared": "if they attacked you",
+   * "none of those creatures attacked you", as declared (CR 508.6).
+   * "current": "two or more of those creatures are attacking you", now, or
+   * as they last were on the battlefield (CR 506.4, 608.2h). */
+  | { condition: "declared-attackers"; read: "declared" | "current"; defenders: CombatDefender[]; comparison: Comparison }
   /** "If you can't sacrifice a creature": `who` could not begin the earlier
    * instruction of this resolution that the clause restates (CR 118.12,
    * 608.2c). The restatement identifies that step, which need not be the
@@ -3573,9 +3573,6 @@ export interface ObjectFilter {
   /** CR 508.1b, 506.4c: currently attacking one of these players or
    * permanents; an attacker whose planeswalker/battle left combat matches none. */
   attacking?: CombatDefender[];
-  /** An attacker from the triggering declaration uses its last known
-   * attack relation if it already left the battlefield (CR 608.2h). */
-  attackingLookup?: "current-or-last-known";
   /** Permanent card/spell: has a permanent card type, independent of zone. */
   permanent?: true;
   /** CR 903.3: persistent card designation, not a card type or subtype. */

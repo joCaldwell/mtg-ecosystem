@@ -486,6 +486,9 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
         fn decision(&self, _: u32) -> Result<bool, KirError> {
             self.object(&Ref::Source, &Pred::default()).map(|()| false)
         }
+        fn whole_declaration(&self) -> bool {
+            self.0
+        }
     }
     let (upkeep, open_s, closed_s) = (EventPattern::your_upkeep(), Scope(true), Scope(false));
     let own =
