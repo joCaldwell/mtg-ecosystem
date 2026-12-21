@@ -489,6 +489,10 @@ pub(super) fn lower(
     })
 }
 
+/// Appends a later chosen mode's sentences to a selection, against the base ability.
+pub(crate) type AppendMode<'a, A> =
+    dyn Fn(&A, &mut SpellProgram, &[ast::Sentence]) -> Result<(), Failure> + 'a;
+
 /// A modal activated or triggered ability. Every mode lowers as a complete
 /// ability of the same block through `lower_mode`; the modes must agree on
 /// everything but their programs (event, intervening condition, cost, zone
@@ -502,7 +506,7 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
     header: Header,
     site: &control::Site<'_>,
     mut lower_mode: impl FnMut(&[ast::Sentence]) -> Result<A, Failure>,
-    append_mode: Option<&dyn Fn(&A, &mut SpellProgram, &[ast::Sentence]) -> Result<(), Failure>>,
+    append_mode: Option<&AppendMode<'_, A>>,
     program: impl Fn(&mut A) -> &mut SpellProgram,
 ) -> Result<(A, ModalSpell), Failure> {
     let declared = printed(effects, line, header, site)?;
