@@ -256,6 +256,13 @@ pub enum VisibleTableEvent {
         object: ObjectHandle,
         source: ObjectHandle,
     },
+    /// CR 709.5e, 701.15a, 701.37a: the player who gave the designation
+    /// can differ from the permanent's controller.
+    ObjectDesignated {
+        player: PlayerId,
+        object: ObjectHandle,
+        designation: mtg_contracts::kir::ObjectDesignation,
+    },
     CountersChanged {
         holder: PlayerTargetEntity,
         counter: mtg_contracts::kir::CounterKind,

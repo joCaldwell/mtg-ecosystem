@@ -30265,6 +30265,35 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 709.5e, 701.15a, 701.37a: the player who gave the designation\ncan differ from the permanent's controller.",
+          "properties": {
+            "designation": {
+              "$ref": "#/$defs/ObjectDesignation"
+            },
+            "kind": {
+              "const": "object_designated",
+              "type": "string"
+            },
+            "object": {
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "object",
+            "designation"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "counter": {
               "$ref": "#/$defs/CounterKind"

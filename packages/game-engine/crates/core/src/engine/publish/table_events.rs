@@ -67,6 +67,7 @@ pub(in crate::engine) enum Beat {
     Tap(Vec<ObjectId>, bool),
     Token(PlayerId, ObjectId),
     PrepareCopy(PlayerId, ObjectId, ObjectId),
+    Designated(PlayerId, ObjectId, mtg_contracts::kir::ObjectDesignation),
     Counters(CounterChange),
     Damage(Box<ActualDamage>, DamageKind),
     /// CR 615.1a: one hit's summed prevented amount, to that recipient.
@@ -289,6 +290,23 @@ impl TableEvents {
                     push(Beat::BecameCopy(*target, values.clone()));
                 } else if matches!(cause, BatchCause::Instruction { .. }) {
                     push(Beat::EffectStarted);
+                }
+            }
+            if let ProposedEvent::DesignateObject {
+                controller,
+                object,
+                designation,
+            } = facts.proposed
+            {
+                use mtg_contracts::kir::ObjectDesignation::*;
+                match designation {
+                    Unlocked { .. } | Goaded | Monstrous => {
+                        push(Beat::Designated(controller, object, designation));
+                    }
+                    // CR 701.54a: Tempt names the chosen creature.
+                    RingBearer => {}
+                    // CR 723.3c: PrepareCopyCreated names the prepared permanent.
+                    Prepared => {}
                 }
             }
             for beat in facts::beats(facts)
@@ -725,6 +743,11 @@ impl Beat {
                 creator,
                 object: new(id)?,
                 source: new(source)?,
+            },
+            Self::Designated(player, id, designation) => Event::ObjectDesignated {
+                player,
+                object: new(id).or_else(|| old(id))?,
+                designation,
             },
             Self::Counters(ref c) => Event::CountersChanged {
                 holder: match c.holder {

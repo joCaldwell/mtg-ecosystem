@@ -41,24 +41,34 @@ fn aftermath() {
     ]);
 }
 
-/// CR 702.102a-d: fused from hand, one spell pays both costs, keeps its face
-/// through recovery and destroys both halves' targets.
 /// CR 709.5d-h: a cast door unlocks as the Room enters and fires its own
 /// unlock trigger; the other door's text applies only after its unlock.
 #[test]
 fn rooms() {
-    mtg_witness::run_cases(&[(
-        "Glassworks unlocks on entry; Shattered Yard pings only once unlocked",
+    let mut g = setup(
         &[
             record!("4122720b-cad9-4ebb-b458-be71411c21e3"),
             record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
         ],
         "any; 0H Glassworks; 1B Yoked Ox; 0B Mountain*5; life 1=20; life 2=20; life 3=20",
-        "cast 0; pay 2,3,4; to_choice; t 1; settle; chk zone 0=B; chk zone 1=G1; to End; settle; chk life 1=20; to_main 0; unlock_right 0; pay 2..=6; chk stack=0; recover; to End; settle",
-        "life 1=19; life 2=19; life 3=19; zone 0=B",
-    )]);
+    );
+    exec(&mut g, "cast 0; pay 2,3,4; to_choice; t 1; settle");
+    check(&g, "zone 0=B; zone 1=G1");
+    exec(&mut g, "to End; settle; chk life 1=20; to_main 0");
+    let seats = g.capture_table_events(|g| exec(g, "unlock_right 0; pay 2..=6"));
+    for (seat, events) in seats.iter().enumerate() {
+        let room = g.handle_for(PlayerId(seat as u8), g.obj(0)).unwrap();
+        assert!(events.iter().any(|e| matches!(e, VisibleTableEvent::ObjectDesignated {
+            player: PlayerId(0), object, designation: kir::ObjectDesignation::Unlocked { half: kir::SplitHalf::Right }
+        } if *object == room)));
+    }
+    exec(&mut g, "chk stack=0; recover; to End; settle");
+    check(&g, "life 1=19; life 2=19; life 3=19; zone 0=B");
+    g.checked_recoverable();
 }
 
+/// CR 702.102a-d: fused from hand, one spell pays both costs, keeps its face
+/// through recovery and destroys both halves' targets.
 #[test]
 fn fuse() {
     mtg_witness::run_cases(&[(
