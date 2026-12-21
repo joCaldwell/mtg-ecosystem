@@ -545,6 +545,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::DamageHistory(_)
             | C::RingTempted(_)
             | C::RingBearerChoice(_)
+            | C::StrictAttributeExtremum(_)
             | C::Designation(_)
             | C::IsFilter(_)
             | C::Kicked(_)

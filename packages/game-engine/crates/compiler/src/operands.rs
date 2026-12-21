@@ -10,6 +10,7 @@
 use super::*;
 
 mod amounts;
+mod extremum;
 mod filters;
 mod players;
 mod printed;
@@ -26,6 +27,7 @@ pub(crate) use amounts::{
     lower_other_casts_mana_value, lower_x_binding, lower_zone_destination, measured_attribute,
     object_counter_kind, signed_fixed, source_counter_amount,
 };
+pub(crate) use extremum::{GreatestAmong, greatest_among};
 pub(crate) use filters::{
     FilterSite, attacked_planeswalker, board_filter, lower_board_set, lower_counter_comparison,
     lower_filter, lower_filter_for, lower_fixed_property, lower_object_filter, measured_property,

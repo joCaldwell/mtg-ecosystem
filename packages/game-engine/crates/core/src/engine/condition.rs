@@ -1164,6 +1164,17 @@ impl Walk<'_, '_, '_> {
     fn board(&self, filter: &Pred) -> Result<Vec<ObjectId>, String> {
         let txn = self.txn;
         let you = self.ctx.you(txn)?;
+        // CR 608.2h: each computed comparison is measured once.
+        let absent = Resolved::Absent(mtg_contracts::kir::AbsentReason::NotPerformed);
+        let measured = filter.measured(&mut |value| {
+            Ok::<_, String>(Some(
+                self.current_amount(value)?
+                    .map_or_else(|| absent.clone(), Resolved::Present),
+            ))
+        })?;
+        let Resolved::Present(filter) = measured else {
+            return Ok(Vec::new());
+        };
         let mut controller = None;
         let mut hosts = Vec::new();
         let mut rest = Vec::with_capacity(filter.0.len());
@@ -1379,7 +1390,7 @@ impl Walk<'_, '_, '_> {
                     },
                 stat: stat @ (Stat::Power | Stat::Toughness),
             } => txn.total_stat(self.board(filter)?, *stat)?,
-            // CR 202.3: the greatest mana value among the matching
+            // CR 202.3, 208.1: the greatest stat among the matching
             // permanents; zero when none match.
             greatest @ Amount::Greatest { .. }
                 if let Some((

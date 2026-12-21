@@ -15,6 +15,79 @@ const BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
 const FAITHS_REWARD: &str = record!("2fbb6703-3517-4117-9ca4-45e90a6216ce");
 const SMALLPOX: &str = record!("7bd22c98-0782-447f-a5fa-4281585a3eab");
 
+/// CR 107.1b, 208.3, 603.4, 608.2h: a power, toughness, mana value, counter or hand count bounds
+/// a set, a condition or an amount as it stands when that instruction applies.
+#[test]
+fn comparisons_with_values_read_when_they_apply() {
+    const PRIMAL_EMPATHY: &str = record!("24645d9e-5e6d-411d-be41-c2bd1659937f");
+    const SELVALA: &str = record!("1d725121-e50c-42f0-9128-56802f07c89e");
+    run_cases(&[
+        (
+            "Blast Zone destroys only the mana value its counters last showed",
+            &[record!("393a254f-be31-431a-9341-a51286f8cbce")],
+            "any; 0H Blast Zone; 0B Island*5; 1B Sol Ring; 1B Grizzly Bears; 1B Royal Assassin; libs Island*8",
+            "land 0; req; act 0; x 1; pay 1,2; settle; chk ctr 0:charge=2; to_turn 0; to_main 0; act 0.1; pay 3,4,5; settle",
+            "zone 0=G0; zone 6=B; zone 7=G1; zone 8=B",
+        ),
+        (
+            "Nightmare Unmaking spares power equal to the hand",
+            &[record!("285fecb7-f872-454d-ac2f-bc5615c70cd8")],
+            "any; 0H Nightmare Unmaking; 0H Island*2; 0B Swamp*5; 1B Llanowar Elves; 1B Grizzly Bears; 1B Colossal Dreadmaw",
+            "cast 0; mode 0; pay 3,4,5,6,7; settle",
+            "zone 8=B; zone 9=B; zone 10=E",
+        ),
+        (
+            "Primal Empathy draws on a tie",
+            &[PRIMAL_EMPATHY],
+            "any; 0B Primal Empathy; 0B Grizzly Bears; 1B Isamaru, Hound of Konda; libs Island*8",
+            "to_turn 0",
+            "hand 0=1; ctr 1:+1=0",
+        ),
+        (
+            "Primal Empathy adds a counter when behind",
+            &[PRIMAL_EMPATHY],
+            "any; 0B Primal Empathy; 0B Grizzly Bears; 1B Colossal Dreadmaw; libs Island*8",
+            "to_turn 0",
+            "hand 0=0; ctr 1:+1=1",
+        ),
+        (
+            "Selvala: a tied entrant draws nothing, a strictly greater one draws after it dies",
+            &[SELVALA],
+            "any; 0B Selvala, Heart of the Wilds; 0H Grizzly Bears; 0H Colossal Dreadmaw; 0H Murder; 0B Forest*8; 0B Swamp*3; libs Island*8",
+            "play 1 pay=4,5 prio; settle; chk hand 0=2; play 2 pay=6..=11 prio; pass 4; req; chk stack=1; play 3 t=2 pay=12,13,14 prio; pass 4; req; chk zone 2=G0; choice; opt y; settle",
+            "hand 0=1",
+        ),
+        (
+            "Selvala adds mana equal to her side's greatest power",
+            &[SELVALA],
+            "any; profile=mana-production; 0B Selvala, Heart of the Wilds; 0B Colossal Dreadmaw; 0B Forest; 1B Yargle and Multani; libs Island*8",
+            "mana 0; pay 2; cols R,R,G,G,U,W; req",
+            "mana 0=W:1,U:1,R:2,G:2",
+        ),
+        (
+            "Selvala adds nothing for a negative greatest power",
+            &[SELVALA, record!("377c217b-ddad-4e1a-9122-f347113d3dfa")],
+            "any; profile=mana-production; 0B Selvala, Heart of the Wilds; 0H Agony Warp; 0B Island; 0B Swamp; 0B Forest; 1B Grizzly Bears; libs Island*8",
+            "play 1 t=0,5 pay=2,3 prio; settle; chk pt 0=-1/3; mana 0; pay 4; req",
+            "mana 0=-; tap 0=y",
+        ),
+        (
+            "Arbor Adherent reads the other creatures' toughness",
+            &[record!("9640225a-8f31-495f-b9de-53ed348ff24b")],
+            "any; profile=mana-production; 0B Arbor Adherent; 0B Storm Crow; 1B Colossal Dreadmaw; libs Island*8",
+            "mana 0; pick 1; col U; req",
+            "mana 0=U:2",
+        ),
+        (
+            "Thickest in the Thicket counts its target's own power",
+            &[record!("4d60dae0-7be4-4859-99ac-781a27bcfd93")],
+            "any; 0H Thickest in the Thicket; 0B Forest*5; 0B Grizzly Bears; 0B Colossal Dreadmaw; libs Island*8",
+            "play 0 pay=1..=5 prio; choice; t 6; settle",
+            "ctr 6:+1=2; pt 6=4/4; ctr 7:+1=0",
+        ),
+    ]);
+}
+
 #[test]
 fn filter_terms_chosen_type_bounds_modified_and_shared_characteristics() {
     run_cases(&[
