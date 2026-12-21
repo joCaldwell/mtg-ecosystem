@@ -1,5 +1,5 @@
-//! CR 400.7j, 508.1m, 601.2i, 603.12, 608.2h and 903.8: counted attacks, command-zone casts,
-//! reflexive payment triggers, monarch, linked exile, linked abilities, amass, and GY permissions.
+//! CR 400.7j, 508.1m, 601.2i, 603.8, 603.12, 608.2h and 903.8: counted attacks, command-zone casts,
+//! state triggers, reflexive payment triggers, monarch, linked exile, linked abilities, amass, and GY permissions.
 use super::*;
 use mtg_witness::{exec, record, run_cases, setup};
 
@@ -19,6 +19,9 @@ const GRAVECRAWLER: &str = record!("09ff28b1-b6c9-48e6-b12e-2f0e644f709f");
 const ZUL_ASHUR: &str = record!("a7c6c9b3-91f2-4ecf-b2b0-b0edd96974d9");
 const STAFF: &str = record!("0c4e2c90-c17b-42cc-b4d7-cf75970fbe90");
 const BATS: &str = record!("0636b6c3-0662-420a-b30d-f0a14e7c512d");
+const ENDREK: &str = record!("47a0079f-3544-45bc-a32a-bd93844c8c43");
+const THRULL_CHAMPION: &str = record!("728f0a3f-722d-4936-ade8-31883499f56d");
+const VIPER: &str = record!("8957f7c2-040c-4048-9f21-efa7c97682b7");
 
 #[test]
 fn trigger_vocabulary_monarch_linked_exile_amass_and_gy_permissions() {
@@ -64,6 +67,13 @@ fn trigger_vocabulary_monarch_linked_exile_amass_and_gy_permissions() {
             "any; 0H Staff of the Storyteller; 0B Mirkwood Bats; 0B Plains*2; libs Island*6",
             "cast 0; pay 2,3; settle_order",
             "tok 0=1; ctr 0:story=1; life 1=39",
+        ),
+        (
+            "endrek sahr's state trigger fires once while stacked, then resolves (CR 603.8)",
+            &[ENDREK, THRULL_CHAMPION, VIPER],
+            "0B Endrek Sahr, Master Breeder; 0B Thrull Champion*5; 0B Forest*4; 0H Ambush Viper*2; libs Island*6",
+            "cast 10; pay 6,7; pass 4; req; chk tok 0=2; chk stack=2; cast 11; pay 8,9; pass 4; req; chk tok 0=4; chk stack=3; restore; settle",
+            "zone 0=G0; stack=0",
         ),
         (
             "gravecrawler self-permission and zul ashur graveyard grant",
