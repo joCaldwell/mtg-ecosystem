@@ -172,7 +172,7 @@
 .words { display: contents; overflow-wrap: anywhere; }
 .words > span { grid-column: 1 / -1; }
 .words > b { font-weight: 650; color: var(--game-text, #f5f5f5); }
-.words small { margin-inline-start: .5em; white-space: nowrap; font-size: 1em; font-weight: 500; color: var(--game-muted, #b0b0b0); }
+.words small { white-space: nowrap; font-size: 1em; font-weight: 500; color: var(--game-muted, #b0b0b0); }
 /* Attached cards by name; pointing at one shows it in the frame. */
 .attached {
   list-style: none;

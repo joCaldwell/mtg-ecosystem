@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { PlayCandidate } from './play-adapter.ts';
 import type { PlayEffect } from './play-effect-model.ts';
 import { attachmentTree } from './play-groups.ts';
@@ -223,7 +223,7 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
             {part.faceDown && !part.hiddenFace ? <span className={styles.thumb}><span className={styles.back} /></span>
               : <span className={styles.thumb}><PlayFaceView face={{ ...(part.hiddenFace ?? part.face), text: null, typeLine: null, manaCost: null, stats: null }} /></span>}
             <span className={styles.words}>
-              <b>{(part.hiddenFace ?? part.face).name}{[part.hiddenFace && 'Face-down', part.tag].filter(Boolean).map((tag) => <small key={tag as string}>{tag}</small>)}</b>
+              <b>{(part.hiddenFace ?? part.face).name}{[part.hiddenFace && 'Face-down', part.tag].filter(Boolean).map((tag) => <Fragment key={tag as string}> <small>{tag}</small></Fragment>)}</b>
               {part.rules?.map((line, at) => <span key={at}><PlayManaText text={line} /></span>)}
             </span>
           </li>)}
