@@ -271,12 +271,11 @@ export function tableRow(view: PlaytestView): FixRow | null {
   if (active && !others.includes(active)) return { key: "left", title: seatName(view, active), reason: "They left the game during their turn.", seat: active,
     fixes: [{ label: "Next turn", act: { type: "next-turn" } }] };
   // CR 726.4, 727.4: another player gets it, and the table doesn't say who.
-  const had = (name: "monarch" | "initiative") => { const at = opponents.findIndex((o) => o.defeated_turn !== null && o[name]); return at < 0 ? null : at + 1; };
-  const monarch = had("monarch"), initiative = had("initiative");
-  if (monarch) return { key: "monarch", title: seatName(view, monarch), reason: "They left the game as the monarch.", ask: "Who is it now?",
-    fixes: live.map((seat) => ({ label: seat ? seatName(view, seat) : "You", act: { type: "designation", name: "monarch", value: true, ...(seat ? { seat } : {}) } })) };
-  if (initiative) return { key: "initiative", title: seatName(view, initiative), reason: "The game can't use the initiative yet.",
-    fixes: [{ label: "Clear initiative", act: { type: "batch", actions: [true, false].map((value) => ({ type: "designation" as const, name: "initiative" as const, value })) } }] };
+  for (const [name, reason] of [["monarch", "They left the game as the monarch."], ["initiative", "They left the game with the initiative."]] as const) {
+    const left = opponents.findIndex((o) => o.defeated_turn !== null && o[name]) + 1;
+    if (left) return { key: name, title: seatName(view, left), reason, ask: name === "monarch" ? "Who is it now?" : "Who has it now?",
+      fixes: live.map((seat) => ({ label: seat ? seatName(view, seat) : "You", act: { type: "designation", name, value: true, ...(seat ? { seat } : {}) } })) };
+  }
   return others.length <= 3 ? null : { key: "crowded", title: "This table", reason: "A game has at most three opponents.", ask: "Remove one",
     fixes: others.map((seat) => ({ label: seatName(view, seat), act: { type: "out", seat } })) };
 }
