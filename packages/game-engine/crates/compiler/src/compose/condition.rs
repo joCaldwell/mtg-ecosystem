@@ -676,8 +676,8 @@ fn control_one(
                 return opponent_controls(site, filter, Cmp::AtLeast, 1.into());
             }
             let who = player(site, &format!("{path}/who"), who)?;
-            if let Some(greatest) = greatest_mana_value(site, filter, &who)? {
-                return Ok(greatest);
+            if let Some(greatest) = crate::operands::greatest_among(filter)? {
+                return controls_greatest(site, &greatest, who);
             }
             Ok(Cond::Exists {
                 set: (site.set)(filter, Some(who))?,
@@ -710,52 +710,25 @@ fn control_one(
     }
 }
 
-/// CR 202.3, 603.4: "if you control the [kind] with the greatest mana
-/// value", compared with the entire set including the controller's own
-/// permanents. Ties qualify; an empty own set does not.
-fn greatest_mana_value(
+/// CR 208.1, 202.3, 603.4: "if you control the [kind] with the greatest
+/// [stat]", among the entire population, the controller's own permanents
+/// included. Ties qualify; a player with none has no such permanent.
+fn controls_greatest(
     site: &Site<'_>,
-    filter: &ast::ObjectFilter,
-    who: &PlayerExpr,
-) -> Result<Option<Cond>, Failure> {
-    let only_type = |filter: &ast::ObjectFilter, kind: &str| {
-        present_fields(filter) == ["types"] && filter.types.as_deref() == Some(&[kind.to_owned()])
+    greatest: &crate::operands::GreatestAmong<'_>,
+    who: PlayerExpr,
+) -> Result<Cond, Failure> {
+    greatest.check_population()?;
+    let population = public_set(&greatest.population(), &site.you, None, || {
+        (site.reject)("control")
+    })?;
+    let mut set = (site.set)(&greatest.rest, Some(who))?;
+    let kir::SetExpr::Matching { filter, .. } = &mut set else {
+        return Err((site.reject)("control"));
     };
-    let (true, Some([kind]), Some([property])) = (
-        present_fields(filter) == ["types", "properties"],
-        filter.types.as_deref(),
-        filter.properties.as_deref(),
-    ) else {
-        return Ok(None);
-    };
-    if property.property != ast::PropertyConstraintProperty::ManaValue
-        || property.comparison.op != ast::ComparisonOp::Eq
-        || !matches!(property.comparison.value.as_ref(), ast::Amount::AttributeExtremum(most)
-            if most.extremum == ast::AmountAttributeExtremumExtremum::Maximum
-                && most.attribute == ast::ObjectFilterImplicitComparisonAttribute::ManaValue
-                && only_type(&most.among, kind))
-    {
-        return Ok(None);
-    }
-    let kind = card_kind(kind, "abilities.condition").map_err(|_| (site.reject)("control"))?;
-    let all = kir::SetExpr::battlefield(kir::Pred(vec![Atom::Type { kind }]));
-    let own = kir::SetExpr::battlefield(kir::Pred(vec![
-        Atom::Type { kind },
-        Atom::ControlledBy {
-            player: who.clone(),
-        },
-    ]));
     let member = site.vars.bind();
-    Ok(Some(Cond::All {
-        conditions: vec![
-            Cond::Exists { set: own.clone() },
-            Cond::Compare {
-                left: kir::Amount::greatest_stat_of(member.id(), own, kir::Stat::ManaValue),
-                cmp: Cmp::Exactly,
-                right: kir::Amount::greatest_stat_of(member.id(), all, kir::Stat::ManaValue),
-            },
-        ],
-    }))
+    filter.0.push(greatest.compare(member.id(), population)?);
+    Ok(Cond::Exists { set })
 }
 
 /// "if [player] controls N or more [filter]", and CR 102.2-102.3: "if an
