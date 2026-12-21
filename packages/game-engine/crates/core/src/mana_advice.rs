@@ -693,7 +693,7 @@ impl Planner<'_> {
             };
             add_mana(pool, &made);
             if let Some(tap) = &source.payer {
-                self.taps.push(tap.clone());
+                self.taps.push(*tap);
                 continue;
             }
             self.flows.push(Flow {
