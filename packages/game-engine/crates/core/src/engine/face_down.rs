@@ -285,22 +285,20 @@ fn printed_hybrid(
 /// costs with one do not compile.
 pub(super) fn special_action_use(
     txn: &RulesTxn,
-    payment: &SpecialPayment,
+    kind: SpecialActionKind,
+    object: ObjectId,
 ) -> Result<payments::ManaUse, String> {
-    let x_cost = match payment.kind {
+    let x_cost = match kind {
         SpecialActionKind::TurnFaceUp {
             route: FaceUpRoute::ManaCost,
         } => {
-            txn.physical_definition(payment.object.card)?
+            txn.physical_definition(object.card)?
                 .characteristics
                 .mana_cost_x
                 > 0
         }
         SpecialActionKind::Unlock { half } => {
-            rooms::door(txn, payment.object, half)?
-                .characteristics
-                .mana_cost_x
-                > 0
+            rooms::door(txn, object, half)?.characteristics.mana_cost_x > 0
         }
         _ => false,
     };
@@ -310,7 +308,7 @@ pub(super) fn special_action_use(
 impl RulesTxn {
     /// The mana cost `player` pays for the special action `kind` on `object`.
     #[inline]
-    fn special_action_cost(
+    pub(super) fn special_action_cost(
         &self,
         kind: SpecialActionKind,
         player: PlayerId,
@@ -584,7 +582,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
             if !txn.can_pay_for(
                 payment.player,
                 &payment.due(),
-                special_action_use(txn, &payment)?,
+                special_action_use(txn, payment.kind, payment.object)?,
             )? || !txn.can_pay_life(payment.player, &payment.life())?
             {
                 if *undo_mana {
@@ -609,7 +607,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
             txn.validate_spending(
                 payment.player,
                 &due,
-                special_action_use(txn, &payment)?,
+                special_action_use(txn, payment.kind, payment.object)?,
                 unrestricted,
                 restricted,
             )?;
@@ -692,7 +690,7 @@ fn validate_special_payment(txn: &RulesTxn, payment: &SpecialPayment) -> Result<
             && !(txn.can_pay_for(
                 payment.player,
                 &payment.due(),
-                special_action_use(txn, payment)?,
+                special_action_use(txn, payment.kind, payment.object)?,
             )? && txn.can_pay_life(payment.player, &payment.life())?))
     {
         return Err("special action payment invariant".into());
