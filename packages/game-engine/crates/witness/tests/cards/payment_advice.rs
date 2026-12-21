@@ -297,7 +297,7 @@ fn payment_advice_pays_what_it_names() {
         &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836")],
         "any; 0H Treasure Cruise; 0B Island*8; 0G Forest",
     );
-    exec(&mut g, "cast 0");
+    exec(&mut g, "cast 0; req");
     assert_no_advice(&g, PlayerId(0));
 }
 
