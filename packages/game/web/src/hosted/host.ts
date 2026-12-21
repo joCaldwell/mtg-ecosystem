@@ -55,6 +55,7 @@ export interface GameBrowserHost {
   useSavedGames(): SavedGamesQuery;
   ui: {
     Button: ComponentType<{ children?: ReactNode; disabled?: boolean; onClick?: () => void; variant?: "primary" | "ghost"; size?: "sm"; "aria-describedby"?: string }>;
+    Toolbar: ComponentType<{ label: string; children: ReactNode }>;
     ButtonLink: ComponentType<{ children?: ReactNode; href: string }>;
     /** Error form A: one quiet line, for a field, a button row or a dialog. */
     ErrorLine: ComponentType<{ children: ReactNode; action?: { label: string; onAction(): void }; id?: string }>;
