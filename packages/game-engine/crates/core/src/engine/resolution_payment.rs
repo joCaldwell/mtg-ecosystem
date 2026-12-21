@@ -101,7 +101,7 @@ impl RulesTxn {
         apply_resolution_hybrid(self, resume, cost, choice)
     }
 
-    /// CR 118.3, 734.1: a started payment the payer may decline can be
+    /// CR 118.12, 734.1: a started payment the payer may decline can be
     /// cancelled; a required one cannot.
     #[inline]
     pub(super) fn resolution_payment_cancellable(
@@ -113,7 +113,7 @@ impl RulesTxn {
 
     /// CR 734.1: an abandoned resolution payment reverses its mana
     /// activations when `undo` asks; `declined` is the payer's choice not to
-    /// pay (CR 118.3, 608.2c), otherwise they could not.
+    /// pay (CR 118.12), otherwise they could not.
     #[inline]
     pub(super) fn abandon_resolution_payment(
         &mut self,
