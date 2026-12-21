@@ -272,12 +272,10 @@ fn a_stolen_creature_waits_to_attack_and_goes_home() {
     board.battlefield[0].phased_out = true;
     let mut g = start(&cards, &board);
     g.checked_recoverable();
-    exec(
-        &mut g,
-        &format!(
-            "chk phased {bears}=y; chk phased {aura}=y; to_turn 2; chk attach {aura}={bears}; chk ctrl {bears}=2; play {naturalize} t={aura} check; chk ctrl {bears}=0"
-        ),
+    let script = format!(
+        "chk phased {bears}=y; chk phased {aura}=y; to_turn 2; chk attach {aura}={bears}; chk ctrl {bears}=2; play {naturalize} t={aura} check; chk ctrl {bears}=0"
     );
+    exec(&mut g, &script);
     board.battlefield[0].controller = PlayerId(0);
     let opened = admit(&cards, &board);
     assert!(matches!(opened, Err(BoardAdmissionError::Refused { .. })));
@@ -293,9 +291,8 @@ fn a_back_a_face_down_card_and_an_exiled_card_play_on() {
         built = built.card(name, 2, 2, zone);
     }
     let mut board = sent(built);
-    board.battlefield[..2]
-        .iter_mut()
-        .for_each(|card| card.back_face = true);
+    board.battlefield[0].back_face = true;
+    board.battlefield[1].back_face = true;
     use BoardFaceDown::*;
     for (at, kind) in [(2, Morph), (3, Disguise), (4, Manifest), (5, Cloak)] {
         board.battlefield[at].face_down = Some(kind);
