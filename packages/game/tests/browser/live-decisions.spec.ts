@@ -220,6 +220,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
         finally { db.close(); }
       });
       if (read.state.status !== 'available') throw Error('fixture');
+      // A concession: the view moves (with `leaves` the seat is out) while the host still reports it pending.
+      if (command.command.kind === 'concede') { commands.push(command.command); await commit(); await route.fulfill({ json: { status: 'accepted', command_id: command.command_id } }); return; }
       await expect.poll(saved).toContain(body); expect(command.expected_revision).toBe(read.next); expect(command.command.token).toBe(read.state.observation.decision?.token);
       commands.push(command.command.answer);
       if (options.refuse) { await route.fulfill({ json: { status: 'rejected', reason: 'invalid_response', command_id: command.command_id } }); return; }
@@ -307,6 +309,16 @@ test('a seat that leaves mid-payment drops the payment', async ({ page }) => {
   await page.getByRole('button', { name: 'Pay', exact: true }).first().click();
   await expect(page.getByRole('button', { name: 'Pay', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Library, / }).first()).toBeVisible();
+});
+
+test('the concede dialog closes once the seat is out, though the host has not yet reported the concession', async ({ page }) => {
+  const proof = await host(page, 'priority', { leaves: true });
+  proof.release();
+  await page.getByRole('button', { name: 'Game', exact: true }).click();
+  await menuItem(page, 'Concede…').click();
+  await page.getByRole('dialog', { name: 'Concede this game?' }).getByRole('button', { name: 'Concede', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Concede this game?' })).toHaveCount(0);
+  expect(proof.commands).toEqual([{ kind: 'concede' }]);
 });
 
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {

@@ -35,6 +35,13 @@ export function moveFocus(table: HTMLElement, from: HTMLElement, key: string): b
   return true;
 }
 
+/** Focus for a board decision whose opener is leaving: the board's first
+ * candidate, else a pile holding one, else the table, never the page. */
+export function focusBoardChoice(table: HTMLElement | null | undefined): void {
+  (table?.querySelector<HTMLElement>('[data-play-field] [data-play-card][data-candidate]')
+    ?? table?.querySelector<HTMLElement>('[data-play-rail] [data-play-pile][data-candidates] > button') ?? table)?.focus({ preventScroll: true });
+}
+
 /** The battlefield background: a drag-box selects, a plain click clears. */
 export function Battlefield({ children, seat, order }: { children: ReactNode; seat?: PlaySeat | undefined;
   /** Every lane's slots in order (laneOrder): a change slides the whole board's cards. */
