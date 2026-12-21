@@ -13974,6 +13974,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
+          "description": "The priority candidates this player provably can't pay for, by index:\ncasts, activations, and the special actions that cost mana (unlock a\ndoor, turn face up, foretell, suspend).",
           "properties": {
             "candidates": {
               "items": {
