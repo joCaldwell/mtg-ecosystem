@@ -279,6 +279,7 @@ pub(super) fn lower_activated_block(
                 direct_sentences(sentences)?;
                 activation(costs, sentences, timing, idx, printed_costs, block.vars)
             },
+            None,
             |a: &mut ActivatedAbility| &mut a.program,
         )?;
         if face.spell_kind {

@@ -38,7 +38,12 @@ struct Printed<'a> {
     options: &'a [ast::ModalOption],
     repeat: bool,
     conditional_count: Option<ConditionalModeCount>,
+    /// CR 601.2c, 115.3: "Each mode must target a different player."
+    distinct_players: bool,
 }
+
+/// The printed rule that every chosen mode targets a different player.
+const DISTINCT_PLAYERS: &str = ". Each mode must target a different player.";
 
 fn printed<'a>(
     effects: &'a [ast::Sentence],
@@ -83,7 +88,7 @@ fn printed<'a>(
         keyword: None,
         unchosen: None,
         conditional_count,
-        distinct_target_players: None,
+        distinct_target_players,
         chooser: None,
     } = step.as_ref()
     else {
@@ -125,6 +130,18 @@ fn printed<'a>(
         (Header::Spell, Some(p)) => p.strip_prefix("Choose "),
         (_, p) => p,
     };
+    // CR 601.2c: the distinct-player sentence ends the count phrase that
+    // otherwise ends at the bullets' dash.
+    let distinct_players = distinct_target_players.is_some();
+    let distinct_phrase = match (distinct_players, phrase) {
+        (true, Some(p)) => Some(
+            p.strip_suffix(DISTINCT_PLAYERS)
+                .map(|count| format!("{count} —"))
+                .ok_or_else(|| unsupported_modal("printed_distinct_players"))?,
+        ),
+        _ => None,
+    };
+    let phrase = distinct_phrase.as_deref().or(phrase);
     let repeat = matches!(header, Header::Spell)
         && phrase == Some("three. You may choose the same mode more than once.");
     if allow_repeat.is_some() != repeat {
@@ -223,6 +240,17 @@ fn printed<'a>(
             "conditional-count-header"
         }));
     }
+    // The account certifies the distinct-player sentence as the
+    // declaration's own.
+    if distinct_players
+        && !segments.iter().any(|(fields, start, end)| {
+            fields.as_slice() == ["/effects/0"]
+                && *end == first.len()
+                && *start + DISTINCT_PLAYERS.len() < first.len()
+        })
+    {
+        return Err(unsupported_modal("printed_distinct_players"));
+    }
     for (index, (bullet, option)) in labels.iter().zip(options).enumerate() {
         // CR 207.2c–d: ability words and flavor words have no rules meaning.
         // Check the archive label against the same certified printed bullet.
@@ -264,6 +292,7 @@ fn printed<'a>(
         options,
         repeat,
         conditional_count: alternate,
+        distinct_players,
     })
 }
 
@@ -278,6 +307,16 @@ fn declaration(
     mode_cost: Option<ModeCost>,
     combine: impl Fn(&[usize]) -> Result<SpellProgram, Failure>,
 ) -> Result<ModalSpell, Failure> {
+    // CR 601.2c, 115.3: each chosen mode names one targeted player, so a
+    // selection's slots follow its modes.
+    if declared.distinct_players
+        && (declared.repeat
+            || modes.iter().any(
+                |mode| !matches!(mode.targets.as_slice(), [target] if target.domain.is_player()),
+            ))
+    {
+        return Err(unsupported_modal("distinct_players_mode_target"));
+    }
     let mut archive_targets = Vec::new();
     for mode in &modes {
         if mode.instructions.is_empty() {
@@ -310,7 +349,7 @@ fn declaration(
     };
     for (mask, indexes) in modal.announced_choices() {
         let chosen = || indexes.iter().map(|&index| &modes[index]);
-        let selection = if declared.repeat
+        let mut selection = if declared.repeat
             || chosen().filter(|mode| !mode.targets.is_empty()).count() > 1
         {
             if chosen().any(|mode| {
@@ -338,6 +377,11 @@ fn declaration(
             }
             selection
         };
+        if declared.distinct_players {
+            for target in &mut selection.targets {
+                target.announcement.distinct_from = (0..target.slot).collect();
+            }
+        }
         modal.selections.insert(mask, selection);
     }
     Ok(modal)
@@ -445,17 +489,24 @@ pub(super) fn lower(
     })
 }
 
+/// Appends a later chosen mode's sentences to a selection, against the base ability.
+pub(crate) type AppendMode<'a, A> =
+    dyn Fn(&A, &mut SpellProgram, &[ast::Sentence]) -> Result<(), Failure> + 'a;
+
 /// A modal activated or triggered ability. Every mode lowers as a complete
 /// ability of the same block through `lower_mode`; the modes must agree on
 /// everything but their programs (event, intervening condition, cost, zone
 /// and restriction), which the returned base ability keeps with an empty
-/// program of the same timing.
+/// program of the same timing. A selection of several targeted modes starts
+/// from its first mode's program; `append_mode` appends each later mode
+/// against the base ability, above the modes before it (CR 700.2, 608.2c).
 pub(super) fn lower_ability<A: Clone + PartialEq>(
     effects: &[ast::Sentence],
     line: &SourceLine,
     header: Header,
     site: &control::Site<'_>,
     mut lower_mode: impl FnMut(&[ast::Sentence]) -> Result<A, Failure>,
+    append_mode: Option<&AppendMode<'_, A>>,
     program: impl Fn(&mut A) -> &mut SpellProgram,
 ) -> Result<(A, ModalSpell), Failure> {
     let declared = printed(effects, line, header, site)?;
@@ -505,8 +556,18 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
     }) {
         return Err(unsupported_modal("ability_mode_resolution_trigger"));
     }
-    let modal = declaration(modes, declared, timing, site, None, |_| {
-        Err(unsupported_modal("multiple_targets_in_ability_selection"))
+    let options = declared.options;
+    let firsts = modes.clone();
+    let modal = declaration(modes, declared, timing, site, None, |indexes| {
+        let (Some(append_mode), [first, rest @ ..]) = (append_mode, indexes) else {
+            return Err(unsupported_modal("multiple_targets_in_ability_selection"));
+        };
+        let mut selection = firsts[*first].clone();
+        for &index in rest {
+            direct_sentences(&options[index].effects)?;
+            append_mode(&base, &mut selection, &options[index].effects)?;
+        }
+        Ok(selection)
     })?;
     Ok((base, modal))
 }

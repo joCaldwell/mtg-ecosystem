@@ -179,6 +179,15 @@ pub(super) fn lower_triggered_block(
                     direct_sentences(sentences)?;
                     lower(sentences)
                 },
+                Some(&|ability: &TriggeredAbility, program, sentences| {
+                    crate::rules::append_triggered_mode(
+                        &ability.condition,
+                        sentences,
+                        idx,
+                        program,
+                        block.vars,
+                    )
+                }),
                 |a: &mut TriggeredAbility| &mut a.program,
             )?;
             ability.modal = Some(modal);

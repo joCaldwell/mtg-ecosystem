@@ -708,20 +708,23 @@ pub(super) fn validate_target_bindings(
             return Err("unbound, duplicate, or noncontiguous target occurrence".into());
         }
     }
+    // CR 115.3, 601.2c: "another target" names distinct objects; "each
+    // mode must target a different player" names distinct players. A
+    // distinct pair shares one object or player route.
     for target in &p.targets {
         let announcement = &target.announcement;
+        let route = target.route();
         if announcement
             .distinct_from
             .windows(2)
             .any(|pair| pair[0] >= pair[1])
             || announcement.distinct_from.iter().any(|slot| {
                 *slot >= target.slot
-                    || !domain(&target.domain).is_some_and(|(route, _)| route == Route::Object)
-                    || !domain(&p.targets[*slot as usize].domain)
-                        .is_some_and(|(route, _)| route == Route::Object)
+                    || !matches!(route, Some(Route::Object | Route::Player))
+                    || p.targets[*slot as usize].route() != route
             })
         {
-            return cell("target", "distinct_from_requires_earlier_object_slots");
+            return cell("target", "distinct_from_requires_earlier_same_route_slots");
         }
     }
     if !p.independent_routes(modal && context == Some(Context::Spell))

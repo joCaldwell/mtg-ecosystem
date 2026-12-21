@@ -240,24 +240,38 @@ fn announced_target_count_valid(
         return Ok(entry.targets.iter().collect::<BTreeSet<_>>().len() == count);
     }
     // CR 115.3: one counted occurrence names each object and player once.
-    // Independent slots require distinct objects only where their
-    // announcement says so.
-    Ok((program.target_group().is_none()
+    // Independent slots require distinct objects or players only where
+    // their announcement says so; a distinct pair shares one route, read
+    // from whichever column binds each slot.
+    let mut bound = BTreeMap::new();
+    for (spec, column, index) in choices::target_bindings(program, count)? {
+        let pick = match column {
+            TargetRoute::Object => entry
+                .targets
+                .get(index)
+                .map(|&object| TargetEntity::Object { object }),
+            TargetRoute::Player => entry
+                .player_targets
+                .get(index)
+                .map(|&player| TargetEntity::Player { player }),
+            TargetRoute::Entity => entry.entity_targets.get(index).copied(),
+            TargetRoute::Stack | TargetRoute::StackOrBattlefield => None,
+        };
+        let Some(pick) = pick else { continue };
+        if spec
+            .announcement
+            .distinct_from
+            .iter()
+            .any(|prior| bound.get(prior) == Some(&pick))
+        {
+            return Ok(false);
+        }
+        bound.insert(spec.slot, pick);
+    }
+    Ok(program.target_group().is_none()
         || entry.targets.iter().collect::<BTreeSet<_>>().len() == entry.targets.len()
             && entry.entity_targets.iter().collect::<BTreeSet<_>>().len()
                 == entry.entity_targets.len())
-        && program
-            .targets
-            .iter()
-            .zip(&entry.targets)
-            .all(|(spec, object)| {
-                spec.announcement.distinct_from.iter().all(|&prior| {
-                    entry
-                        .targets
-                        .get(prior as usize)
-                        .is_some_and(|prior| prior != object)
-                })
-            }))
 }
 
 /// CR 601.2c, 800.4a: keep one distinct seat per pick, even after departure.

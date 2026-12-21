@@ -7,6 +7,8 @@ const TRUFFLESNOUT: &str = record!("8a15841a-dcb6-454a-b865-43a067f42b4e");
 const COLISEUM_BEHEMOTH: &str = record!("076cf4f1-b3d4-4175-b976-938ad851cc0e");
 const FEROCIFICATION: &str = record!("814e06c0-9b61-4a64-8c67-73a8eb00a768");
 const GLAMERMITE: &str = record!("a7b0d897-38c0-4f90-81e8-3c5b8d31a607");
+const VINDICTIVE_LICH: &str = record!("6dc7f837-158f-4ccf-86a5-a07a20891ec5");
+const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 
 fn masks(d: &Decision<Rules>) -> Vec<u8> {
     crate::distinct_modes(d).into_keys().collect()
@@ -153,4 +155,45 @@ fn modal_triggered_and_activated_abilities_selection_validation_and_removal() {
         .libraries("Island", 4)
         .start();
     check(&g, "can_act 0=n");
+}
+
+#[test]
+fn modal_trigger_modes_target_different_players() {
+    // Vindictive Lich: each chosen mode needs its own opponent; one opponent left gets one-mode selections.
+    let lich = |out: &str| {
+        let mut g = setup(
+            &[VINDICTIVE_LICH, MURDER],
+            "any; 0B Vindictive Lich; 0H Murder; 0B Swamp*3; 1B Grizzly Bears; libs Island*4",
+        );
+        exec(
+            &mut g,
+            &format!("{out}play 1 t=0 pay=2..=4 prio; choice; chk reason=0:ChooseModes"),
+        );
+        g
+    };
+    let mut g = lich("");
+    assert_eq!(masks(&g.next_test_decision()), (1..=7).collect::<Vec<_>>());
+    exec(&mut g, "mode 0,2; req; chk reason=Targets");
+    let d = g.next_test_decision();
+    let p1 = vec![
+        d.index(&Candidate::Player {
+            player: PlayerId(1),
+        })
+        .unwrap(),
+    ];
+    assert!(
+        g.respond(
+            d.player,
+            d.id,
+            Answer::Pick {
+                picks: vec![p1.clone(), p1]
+            }
+        )
+        .is_err()
+    );
+    exec(&mut g, "t p1,p2; settle; recover");
+    check(&g, "zone 5=G1; life 1=40; life 2=35");
+
+    let g = lich("concede 2; concede 3; ");
+    assert_eq!(masks(&g.next_test_decision()), [0b001, 0b010, 0b100]);
 }
