@@ -951,6 +951,10 @@ pub(super) fn create_prepare_copy(txn: &mut RulesTxn, source: ObjectId) -> Resul
     };
     let object = txn.new_zone_object(id, controller, Zone::Exile, None, None, &Default::default());
     txn.rules_mut().objects.insert(card, object);
+    // CR 111.1, 723.3c: this is a table result only, never a token creation.
+    if let Some(events) = &mut txn.table_events {
+        events.prepare_copies.push((controller, id, source));
+    }
     Ok(())
 }
 

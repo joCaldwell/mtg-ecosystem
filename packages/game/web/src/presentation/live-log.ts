@@ -362,7 +362,21 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   const spellEntry = (v: View, handle: string) => v.stack.find((entry) => entry.spell === handle);
   const gone = [...was.values()].filter((o) => { const n = now.get(o.handle); return !n || !sameZone(n, o); });
   const free = new Set(gone);
-  const arrived = view.objects.filter((o) => { const prior = was.get(o.handle); return o.zone.zone !== 'library' && !(prior && sameZone(prior, o)); });
+  // CR 723.3c: the copy starts in exile. Exclude it before pairing moves
+  // so it can't take a matching card's departure or get a second line.
+  const prepareCopies = new Set<string>();
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'prepare_copy_created') continue;
+    prepareCopies.add(e.object);
+    const permanent = now.get(e.source) ?? was.get(e.source) ?? ended(events, e.source, now);
+    lines.at = i;
+    lines.add(e.creator, ['Created a prepare copy of ', permanent ? { object: permanent } : 'a permanent'], {}, lines.now);
+  }
+  lines.at = undefined;
+  const arrived = view.objects.filter((o) => {
+    const prior = was.get(o.handle);
+    return o.zone.zone !== 'library' && !prepareCopies.has(o.handle) && !(prior && sameZone(prior, o));
+  });
   const source = new Map<VisibleObject, VisibleObject>();
   for (const o of arrived) { const prior = was.get(o.handle); if (prior && free.delete(prior)) source.set(o, prior); }
   // Core names which card went where; like cards pair by guess only without it.
