@@ -83,6 +83,7 @@ impl Driver {
                     domain: TargetDomain::AnyDamageTarget,
                     announcement: Default::default(),
                     filter: None,
+                    mode: None,
                 }],
                 instructions: vec![Instruction::act(
                     mtg_contracts::kir::Verb::damage(

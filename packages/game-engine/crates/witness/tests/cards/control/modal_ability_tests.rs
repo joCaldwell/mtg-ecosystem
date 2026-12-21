@@ -191,7 +191,29 @@ fn modal_trigger_modes_target_different_players() {
         )
         .is_err()
     );
-    exec(&mut g, "t p1,p2; settle; recover");
+    // CR 601.2c, 700.2c: each slot and each announced target names its mode.
+    let Reason::Targets { specs, .. } = &d.reason else {
+        panic!("target decision")
+    };
+    let modes: Vec<_> = specs.iter().map(|spec| spec.mode).collect();
+    assert_eq!(modes, [Some(0), Some(1)]);
+    exec(&mut g, "t p1,p2");
+    let view = g.observe_seat(0).view;
+    let entry = view.stack.last().unwrap();
+    let seats: Vec<Vec<_>> = entry
+        .mode_targets
+        .iter()
+        .map(|refs| {
+            refs.iter()
+                .map(|r| {
+                    assert_eq!(r.list, StackTargetList::PlayerTargets);
+                    entry.player_targets[r.index as usize]
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(seats, [[PlayerId(1)], [PlayerId(2)]]);
+    exec(&mut g, "settle; recover");
     check(&g, "zone 5=G1; life 1=40; life 2=35");
 
     let g = lich("concede 2; concede 3; ");
