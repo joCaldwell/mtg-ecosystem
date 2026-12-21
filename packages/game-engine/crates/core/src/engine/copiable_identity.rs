@@ -20,7 +20,7 @@ pub(crate) enum CopiableView<'a> {
     Fact {
         source: ObjectId,
         transforms: u32,
-        face_down: bool,
+        face_down: Option<FaceDown>,
         copy: Option<&'a CopiedValues>,
         lock: Option<rooms::LockState>,
     },
@@ -71,6 +71,7 @@ pub enum CopiedValues<C = CardId> {
         changes: Vec<CopyException>,
     },
     FaceDown {
+        origin: FaceDown,
         #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
         gained: Vec<AbilityKey<C>>,
         /// CR 707.9b: a copy of face-down values keeps its exceptions.
@@ -213,7 +214,11 @@ impl<C> CopiedValues<C> {
                 gained,
                 changes,
             },
-            Self::FaceDown { .. } => CopiedValues::FaceDown { gained, changes },
+            Self::FaceDown { origin, .. } => CopiedValues::FaceDown {
+                origin: *origin,
+                gained,
+                changes,
+            },
         })
     }
 
@@ -250,7 +255,16 @@ impl CopiedValues {
                 gained,
                 changes,
             },
-            None => Self::FaceDown { gained, changes },
+            None => {
+                let live = txn.current(original)?;
+                let origin = FaceDown::values(live.face_down, txn.effective_copy(live))
+                    .ok_or("missing face-down values")?;
+                Self::FaceDown {
+                    origin,
+                    gained,
+                    changes,
+                }
+            }
         })
     }
 
@@ -284,7 +298,7 @@ impl CopiedValues {
                 .all(|ability| ability.resolve(txn).is_ok())
             && match self {
                 Self::Card { key, .. } => key.lock.is_none() && txn.face_definition(*key).is_ok(),
-                Self::FaceDown { .. } => true,
+                Self::FaceDown { origin, .. } => origin.definition(txn).is_ok(),
             }
     }
 }
@@ -718,7 +732,7 @@ impl RulesTxn {
     pub(crate) fn copied_definition<'t: 'c, 'c>(
         &'t self,
         original: ObjectId,
-        face_down: bool,
+        face_down: Option<FaceDown>,
         copy: Option<&'c CopiedValues>,
     ) -> Result<CopiableValues<'t, 'c>, String> {
         copied_definition(self, original, face_down, copy)
@@ -853,7 +867,7 @@ fn gained_abilities<'a>(txn: &'a RulesTxn, object: &'a Object) -> &'a [AbilityKe
     while let Some(token) = txn.state.rules.tokens.get(&card) {
         let tokens::TokenTemplate::TokenCopy {
             original,
-            original_face_down: false,
+            original_face_down: None,
             original_copy,
             ..
         } = &token.spec
@@ -923,7 +937,7 @@ fn token_creator_oracle_id<'t>(
             // that token's creator, through any copy effect it had.
             tokens::TokenTemplate::TokenCopy {
                 original,
-                original_face_down: false,
+                original_face_down: None,
                 original_copy,
                 copied_oracle_id: None,
             } => {
@@ -986,7 +1000,7 @@ fn card_oracle_id(txn: &RulesTxn, card: Option<CardId>) -> Result<Option<String>
 fn copied_definition<'txn: 'c, 'c>(
     txn: &'txn RulesTxn,
     original: ObjectId,
-    face_down: bool,
+    face_down: Option<FaceDown>,
     copy: Option<&'c CopiedValues>,
 ) -> Result<CopiableValues<'txn, 'c>, String> {
     copiable_values(
@@ -1022,7 +1036,7 @@ fn copiable_values<'txn: 'c, 'c>(
             (
                 id.card,
                 live.face(),
-                live.face_down.is_some(),
+                live.face_down,
                 live.zone != Zone::Stack,
                 txn.effective_copy(live),
                 (live.zone == Zone::Battlefield).then(|| rooms::LockState::of(&live.designations)),
@@ -1060,7 +1074,7 @@ fn copiable_values<'txn: 'c, 'c>(
             (
                 source.card,
                 entry.program_face(),
-                txn.is_face_down(source),
+                txn.is_face_down(source).then_some(FaceDown::Cast),
                 false,
                 None,
                 None,
@@ -1069,19 +1083,26 @@ fn copiable_values<'txn: 'c, 'c>(
         CopiableView::Spell {
             original,
             face_down,
-        } => (original.card, original.face, face_down, false, None, None),
+        } => (
+            original.card,
+            original.face,
+            face_down.then_some(FaceDown::Cast),
+            false,
+            None,
+            None,
+        ),
     };
     // CR 708.2: a face-down permanent has no exceptions; a copy of
     // face-down values keeps its own (CR 707.9b).
-    if face_down || matches!(copy, Some(CopiedValues::FaceDown { .. })) {
+    if let Some(origin) = FaceDown::values(face_down, copy) {
         return Ok(CopiableValues {
             copied_face: false,
-            definition: face_down::face_down_definition(),
+            definition: origin.definition(txn)?,
             face: CardFace::Front,
             card: None,
             key: None,
             changes: match copy {
-                Some(copy) if !face_down => copy.changes(),
+                Some(copy) if face_down.is_none() => copy.changes(),
                 _ => &[],
             },
             lock: None,

@@ -236,3 +236,27 @@ fn manifest_manifest_dread_and_hideaway() {
          to Main2; chk can_land 10=n",
     );
 }
+
+#[test]
+fn listed_face_down_entry() {
+    let mut g = setup(
+        &[record!("1fa20b05-cc06-4fb7-ae76-677a29e2185a"), AINOK],
+        "any; 0B Yedora, Grave Gardener; 0B Ainok Survivalist; 0H Lightning Bolt; 0B Mountain",
+    );
+    exec(&mut g, "play 2 t=1 pay=3 prio; to_choice");
+    let moves = capture_moves(&mut g, |g| exec(g, "opt y; settle"));
+    let forest = seen(&g.observe_seat(1), Zone::Battlefield);
+    assert!(forest.face_down && forest.oracle_id.is_empty() && forest.names == Some(vec![]));
+    let c = forest.characteristics.unwrap();
+    assert!(
+        c.has_type(CardKind::Land) && c.has_subtype("Forest") && !c.has_type(CardKind::Creature)
+    );
+    assert!(matches!(
+        moves[1].as_slice(),
+        [(Zone::Graveyard { .. }, Zone::Battlefield, _, _, None)]
+    ));
+    exec(
+        &mut g,
+        "chk can_face_up_cost 1=n; chk can_face_up 1=y; mana 1; req; chk tap 1=y; chk mana 0=G:1; recover",
+    );
+}

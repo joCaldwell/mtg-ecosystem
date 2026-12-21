@@ -118,6 +118,7 @@ pub fn witness_scenario(catalog: impl Into<PreparedCatalog>, config: ScenarioCon
         );
     }
     Prepared {
+        listings: Default::default(),
         catalog_digest,
         profile_digest: digest(&config).unwrap(),
         catalog,
@@ -1336,7 +1337,7 @@ impl GameTestkit for Game {
             crate::engine::copiable_identity::CopiableView::Fact {
                 source,
                 transforms: 0,
-                face_down: false,
+                face_down: None,
                 copy: None,
                 lock: None,
             },

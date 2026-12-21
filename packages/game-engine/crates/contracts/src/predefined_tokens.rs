@@ -538,7 +538,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                                 tapped: true,
                                 counters: vec![],
                                 attacking: None,
-                                face_down: false,
+                                face_down: None,
                             },
                             group: None,
                             reveal: false,

@@ -9816,8 +9816,14 @@
               "type": "array"
             },
             "face_down": {
-              "description": "CR 701.40a, 708.2a: the entrant is manifested, entering face down\nas a 2/2 creature its controller may turn face up for its mana\ncost if it is a creature card (CR 701.40b).",
-              "type": "boolean"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FaceDownEntry"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "tapped": {
               "type": "boolean"
@@ -11569,6 +11575,23 @@
       ],
       "type": "object"
     },
+    "FaceDownEntry": {
+      "additionalProperties": false,
+      "description": "CR 708.2a: absent a listing, a face-down entrant is a textless 2/2.",
+      "properties": {
+        "listing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FaceDownListing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
     "FaceDownKind": {
       "description": "The printed keyword that lets a card be cast face down (CR 702.37a-b).",
       "oneOf": [
@@ -11583,6 +11606,51 @@
           "type": "string"
         }
       ]
+    },
+    "FaceDownListing": {
+      "additionalProperties": false,
+      "description": "CR 708.2: the entire type line and stats supplied by the effect.",
+      "properties": {
+        "power": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subtypes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "toughness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "types": {
+          "items": {
+            "$ref": "#/$defs/CardKind"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "types",
+        "subtypes",
+        "power",
+        "toughness"
+      ],
+      "type": "object"
     },
     "FaceLayout": {
       "description": "How the two printed parts of one physical card relate (CR 712, 716).\n<https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt>",
