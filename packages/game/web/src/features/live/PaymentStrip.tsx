@@ -119,7 +119,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
   const continues = !alternative && proceed;
   return <TableActions className={styles.strip} label={prompt} busy={busy} backdrop>
     <div className={styles.info} data-zone="l">
-      <b title={prompt}>{name}</b>
+      <b title={spokenMana(prompt)}><PlayManaText text={name} /></b>
       <StackPaymentCost {...cost} />
       {cost.paid?.funding && <span>Needs {costText(cost.paid.funding)}</span>}
       <PlayManaChips pool={pool} owner="You" />
