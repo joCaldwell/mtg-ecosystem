@@ -344,7 +344,8 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     let fact = UnexplainedFact::Initiative;
     player(&mut board, 0).exile[0].counters = vec![("loyalty".into(), 1.into())];
     player(&mut board, 1).unexplained.push(fact);
-    board.battlefield[0].counters = vec![("generic".into(), 1.into())];
+    let name: String = "generic".into();
+    board.battlefield[0].counters = vec![(name.clone(), 1.into())];
     board.battlefield[0].ring_bearer = true;
     board.battlefield[2].kind = BoardPermanentKind::Card {
         oracle_id: oracle_id(&cards, "Dark Impostor").into(),
@@ -359,12 +360,7 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
             (BoardSubject::Board, NotMainPhase),
             (card("4"), StatusNotAllowed),
             (BoardSubject::Player(PlayerId(1)), Unexplained { fact }),
-            (
-                card("0"),
-                CounterUnknown {
-                    name: "generic".into()
-                }
-            ),
+            (card("0"), CounterUnknown { name }),
             (card("0"), StatusNotAllowed),
             (card("2"), RemembersExiledCard),
             (card("3"), Unexplained { fact: merged }),
@@ -382,16 +378,12 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     let mut board = sound;
     board.battlefield[0].damage = 2.into();
     let with = vec![BoardHandle("2".into())];
+    let reason = CreatureLossReason::LethalDamage;
     assert_eq!(
         refused(&cards, &board),
         [
             (card("1"), SameLegend { with }),
-            (
-                card("0"),
-                WouldDie {
-                    reason: CreatureLossReason::LethalDamage
-                }
-            ),
+            (card("0"), WouldDie { reason }),
         ]
     );
 }
