@@ -516,6 +516,7 @@ test('a mutating spell says what it merged with or that it entered alone, and a 
   assert.deepEqual(after(view({ objects: cast, stack: aimed }), view({ objects: [card('n', 'alpha', field)] }), ...lands('n')), ['You: [Alpha] resolved · entered as its own creature, its target was gone']);
   assert.deepEqual(after(view({ objects: [pile] }), view(), ...went(hand())), ['You: Returned 2 to hand: [Alpha], [Bear]']);
   assert.deepEqual(after(view({ objects: [pile] }), view(), ...went(yard())), ['You: [Alpha] died', 'You: [Bear] went to the graveyard']);
+  assert.deepEqual(after(view({ objects: [pile] }), view(), ...went(yard()).map((e) => ({ ...e, sacrificed: true }))), ['You: Sacrificed [Alpha]', 'You: [Bear] went to the graveyard']);
 });
 const exile: Zone = { zone: 'exile' };
 test('face-down cards pair by a shared identity, or as a face-down spell resolving', () => {

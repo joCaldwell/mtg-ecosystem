@@ -33,10 +33,12 @@ export interface Move {
   readonly part?: { readonly move: Moved; readonly covered: boolean };
 }
 
-/** Whether another card of the merged permanent covered the one `move` names. */
-function coveredBy(merged: NonNullable<VisibleObject['merged']>, { oracle_id }: Moved): boolean {
-  const [top, ...under] = merged;
-  return top!.oracle_id ? oracle_id !== top!.oracle_id : under.some((card) => card.oracle_id === oracle_id);
+/** Core's move for the card a merged permanent showed: the one naming it or, where this viewer had no name for it,
+ * one that names no card beneath: a face-down card's is named as it leaves (CR 708.9), a token's need not be. */
+function shownMove([top, ...under]: NonNullable<VisibleObject['merged']>, moves: readonly Moved[]): Moved | undefined {
+  if (top!.oracle_id) return moves.find((m) => m.oracle_id === top!.oracle_id);
+  const rest = moves.filter((m) => !m.oracle_id || !under.some((card) => card.oracle_id === m.oracle_id));
+  return rest.find((m) => !!m.oracle_id === !!top!.face_down) ?? rest[0];
 }
 
 /** A card that left one zone and one that arrived in another, with no
@@ -87,14 +89,20 @@ export function pairMoves(lines: Lines, before: View, view: View, events: readon
   }
   // A merged permanent leaves as one move per card (CR 731.3), all from its one handle.
   const parts = new Map<VisibleObject, NonNullable<Move['part']>>(), apart: Move[] = [];
-  for (const move of events) {
-    const prior = move.kind === 'moved' && move.previous ? was.get(move.previous) : undefined;
-    if (move.kind !== 'moved' || !prior?.merged?.length || !gone.includes(prior)) continue;
-    const part = { move, covered: coveredBy(prior.merged, move) }, o = arrived.find((a) => a.handle === move.successor);
-    free.delete(prior);
-    if (o) { source.set(o, prior); parts.set(o, part); }
-    // A token beneath ceases to exist where it went, unnamed (CR 704.5d).
-    else if (move.oracle_id || !part.covered) apart.push({ from: prior, to: null, source: 'battlefield', part });
+  for (const prior of gone) {
+    if (!prior.merged?.length) continue;
+    const left = events.filter((e): e is Moved => e.kind === 'moved' && e.previous === prior.handle), shown = shownMove(prior.merged, left);
+    if (left.length) free.delete(prior);
+    for (const move of left) {
+      const part = { move, covered: move !== shown }, o = arrived.find((a) => a.handle === move.successor);
+      const back = move.to.zone === 'exile' && !!move.successor ? events.find((e): e is Moved => e.kind === 'moved' && e.previous === move.successor && e.to.zone === 'battlefield') : undefined;
+      const again = back && arrived.find((a) => a.handle === back.successor);
+      if (o) { source.set(o, prior); parts.set(o, part); }
+      // Exiled and put back at once: `through` says both.
+      else if (again) source.set(again, prior);
+      // A token beneath ceases to exist where it went, unnamed (CR 704.5d).
+      else if (move.oracle_id || !part.covered) apart.push({ from: prior, to: null, source: 'battlefield', part });
+    }
   }
   // A card exiled and put back within this view: the move that exiled it reads too.
   const through = new Map<VisibleObject, { readonly at: number; readonly from: ZoneName }>();
@@ -270,12 +278,13 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
   const leads = (player: number, what: Did['what'], card: Card, ...said: LogPart[]) => lines.add(player, [cardPart(card), ...said], { did: { what, cards: [card], words: said } });
   // CR 701.21a: core marks the move that left the battlefield, found by its battlefield handle even for a token
   // that ceased to exist. A replaced move keeps its own words.
-  // Of a merged creature's cards only the one it showed says it died: one creature did (CR 700.4).
-  const buried = (from: VisibleObject, o: Card, why: LogPart[], covered = false, sacrificed = !!movedFrom.get(from.handle)?.sacrificed) => (sacrificed && !why.length ? lines.group(from.controller, 'Sacrificed', o, { what: 'sacrificed' })
+  // Of a merged creature's cards only the one it showed says it died or was sacrificed: one creature did (CR 700.4).
+  const buried = (from: VisibleObject, o: Card, why: LogPart[], covered = false, sacrificed = !!movedFrom.get(from.handle)?.sacrificed) => (sacrificed && !why.length && !covered ? lines.group(from.controller, 'Sacrificed', o, { what: 'sacrificed' })
     : isType(from, 'creature') && !why.length && !covered ? leads(from.controller, 'died', o, ' died') : leads(from.controller, 'graveyard', o, ' went to the graveyard', ...why));
   // A spell that resolved and whose permanent was gone again by this view: its own line is above, this is its end.
+  // One that merged left with its host, a move of its own (below).
   for (const [i, e] of events.entries()) {
-    if (e.kind !== 'moved' || e.from.zone !== 'battlefield' || e.to.zone !== 'graveyard' || !events.some((d) => d.kind === 'departed' && d.successor && d.successor === e.previous)) continue;
+    if (e.kind !== 'moved' || e.from.zone !== 'battlefield' || e.to.zone !== 'graveyard' || was.has(e.previous!) || !events.some((d) => d.kind === 'departed' && d.successor && d.successor === e.previous)) continue;
     const object = ended(events, e.successor, now);
     lines.at = i;
     if (object) buried(object, object, instead(e.replaced ?? undefined, [view, before]), false, !!e.sacrificed);
