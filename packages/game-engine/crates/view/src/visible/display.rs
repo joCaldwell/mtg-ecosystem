@@ -16,6 +16,10 @@ pub struct VisibleComponent {
     /// Its printed or token name; absent where the viewer may not look.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// CR 702.140e: the rules text its abilities have here, as its own or
+    /// copied values print it; absent for a component that gives none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
     /// CR 731.2e: it is face down, on top or covered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,

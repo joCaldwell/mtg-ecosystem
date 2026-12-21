@@ -126,7 +126,25 @@ pub(super) fn visible_components(
     viewer: PlayerId,
     object: &Object,
 ) -> Result<Vec<mtg_view::VisibleComponent>, String> {
+    if object.merged.is_empty() {
+        return Ok(vec![]);
+    }
     let face_down = object.face_down_component();
+    let copy = txn.effective_copy(object);
+    let host = (object.id.card, object.face());
+    // CR 613.2a: a later copy effect leaves no component its own values.
+    let values = CopiedValues::components(copy, host, object.merged.len() - 1);
+    let text = |id: &ObjectId| {
+        let (cards, entered) = values.as_ref()?;
+        let &(card, face) = cards.iter().find(|(card, _)| *card == id.card)?;
+        let key = match entered {
+            Some(CopiedValues::Card { key, .. }) if card == host.0 => *key,
+            Some(_) if card == host.0 => return None,
+            _ => copiable_identity::ValuesKey::printed(card, face),
+        };
+        let labels = txn.face_definition(key).ok()?.source_labels.as_ref()?;
+        (!labels.text.is_empty()).then(|| labels.text.clone())
+    };
     let row = |id: &ObjectId| {
         let face_down = face_down == Some(*id);
         let named = !face_down || txn.component_visible(viewer, object);
@@ -143,6 +161,7 @@ pub(super) fn visible_components(
                 Some(token) => Some(token.generated_definition()?.name.clone()),
                 None => Some(txn.physical_definition(id.card)?.name.clone()),
             },
+            text: text(id).filter(|_| !face_down),
             face_down,
         })
     };

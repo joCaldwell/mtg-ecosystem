@@ -172,8 +172,11 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
   name: (player: number) => string;
 }) {
   // A commander card, by Oracle identity and owner (CR 903.3), in any zone.
-  const commanderOf = (object: VisibleObject) => object.token || object.copied_oracle_id ? undefined
-    : view.commanders.find((c) => c.oracle_id === object.oracle_id && c.history.owner === object.owner);
+  // A merged permanent is each commander that is one of its cards (CR 903.3c).
+  const commanderOf = (object: VisibleObject) => {
+    const cards = object.merged?.length ? object.merged.map((part) => part.oracle_id) : object.token || object.copied_oracle_id ? [] : [object.oracle_id];
+    return view.commanders.find((c) => cards.includes(c.oracle_id) && c.history.owner === object.owner);
+  };
   // CR 607.2a, 406.3: follow only links in this view. Even if the viewer
   // can inspect a face-down card, its link shows the same back as the pile.
   const exiles = new Map<string, string[]>();
@@ -210,6 +213,10 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const goaders = object.designations?.goaders.map(name) ?? [];
     const shown = facesOf(object, printed, images);
     const doors = roomDoors(object, printed);
+    // The cards beneath the one shown add their abilities to it (CR 702.140e).
+    const under = object.merged?.slice(1) ?? [];
+    const added = under.flatMap((part) => part.text?.split('\n') ?? []);
+    const rules = [...added, ...(object.granted_abilities?.length ? grantLines(object) ?? [] : [])];
     // The current types, only where they differ from the face's type line
     // (less its supertypes, of which only a lost Legendary is said). Art prints
     // the copied card's own line, without what a copy's exceptions changed.
@@ -228,6 +235,8 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaders.length ? `Goaded by ${goaders.join(', ')}` : null,
       commander ? 'Commander' : null,
+      under.length ? `Merged with ${under.map((part) => part.name ?? 'a face-down card').join(', ')}` : null,
+      ...added,
       owned ? `Owned by ${object.owner === view.viewer ? 'you' : name(object.owner)}` : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
@@ -289,7 +298,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
         ...(tax ? [tax] : []),
       ],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
-      ...(facts.length ? { facts } : {}), ...(object.granted_abilities?.length ? { rules: grantLines(object) ?? [] } : {}),
+      ...(facts.length ? { facts } : {}), ...(rules.length || object.granted_abilities?.length ? { rules } : {}),
       ...(now && shown.face.image && object.copy_exceptions ? { imageFact: now } : {}),
       seat: seatHandle(object.controller),
       ...(owned ? { owner: { seat: seatHandle(object.owner), tone: object.owner === view.viewer ? 0 : tones.get(object.owner) ?? 0 } } : {}),
