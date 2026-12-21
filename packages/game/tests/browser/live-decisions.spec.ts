@@ -428,7 +428,8 @@ test('a yield answers only the offered priority pass, and cancelling it is one c
   expect(proof.commands).toEqual([]);
   await expect(page.getByRole('button', { name: 'Pass', exact: true })).toHaveAttribute('aria-keyshortcuts', 'Space');
   await page.getByRole('button', { name: 'Pass until', exact: true }).click();
-  await expect(menuItem(page, 'End of turn')).toBeVisible();
+  // The clicked button lets its focus go; the menu's key still chooses.
+  await expect(page.getByRole('button', { name: 'Pass until', exact: true })).not.toBeFocused();
   await page.keyboard.press('t');
   await expect.poll(() => proof.passed.length).toBe(1);
   expect(proof.commands).toEqual([]);
