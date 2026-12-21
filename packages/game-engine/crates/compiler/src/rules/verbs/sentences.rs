@@ -1,0 +1,565 @@
+use super::*;
+
+type DeferredX<'a> = (&'a ast::Amount, Failure);
+
+/// Resolves the sentence's X binding (`bound` and any deferred `result_x`)
+/// and validates reread stability.
+fn resolve_sentence_x<'a>(
+    cx: &mut StepCx<'_>,
+    sentence: &'a ast::Sentence,
+    x_readers: &[bool],
+    counter_x: bool,
+) -> Result<(Option<Amount>, Option<DeferredX<'a>>), Failure> {
+    let bound = pilot_x_binding(cx, sentence);
+    // CR 608.2c, 608.2h: an X that counts an earlier step's result
+    // ("where X is the number of creatures destroyed this way") is
+    // read by its one later step, which joins that step.
+    let (bound, result_x) = match bound {
+        Ok(bound) => (bound, None),
+        Err(failure) => match (
+            sentence.bindings.as_deref(),
+            x_readers.iter().rposition(|r| *r),
+        ) {
+            (Some([binding]), Some(_)) if x_readers.iter().filter(|r| **r).count() == 1 => {
+                (None, Some((&*binding.value, failure)))
+            }
+            _ => return Err(failure),
+        },
+    };
+    // CR 107.3a, 602.2b: a "Remove X counters" cost fixes X as it is paid.
+    let fixed_x = bound.is_none() && result_x.is_none() && counter_x;
+    let bound = bound.or_else(|| {
+        fixed_x.then_some(Amount::Var {
+            of: Ref::CostResult {
+                role: kir::StepRole::Amount,
+            },
+        })
+    });
+    // CR 107.3f: an X only this sentence's optional payment prints is
+    // the X its payer chooses, which the payment's `IfPays` binds.
+    let bound = match bound {
+        None if result_x.is_none() && x_readers.contains(&true) => {
+            crate::references::bind_payment_x(sentence, || cx.vars.bind().hold()).map(|id| {
+                Amount::Var {
+                    of: Ref::BoundVar { id },
+                }
+            })
+        }
+        bound => bound,
+    };
+    // CR 107.3, 118.12a: an X only the sentence's "unless pays {X}"
+    // reads goes to that payment.
+    if !fixed_x
+        && let Some(x) = &bound
+        && !(x_readers.iter().all(|reads| !reads)
+            && crate::references::defer_x_to_payment(sentence, x))
+    {
+        stable_rereads(&sentence.steps, x_readers, x)?;
+    }
+    Ok((bound, result_x))
+}
+
+/// CR 701.47a: creation, choice, counters and the additive type change
+/// occur during one resolution.
+fn lower_amass(
+    cx: &mut StepCx<'_>,
+    s: &ast::Effect,
+    amass: &ast::EffectAmass,
+    reads_step: bool,
+    bound: Option<&Amount>,
+    result_x: Option<&DeferredX<'_>>,
+) -> Result<[Instruction; 2], Failure> {
+    reads_only(s, &["subtype", "amount"])?;
+    // CR 701.47a, 608.2h: the shared step reader, so "amass X,
+    // where X is ..." reads the sentence's bound X once.
+    if reads_step {
+        if let Some((_, original)) = result_x {
+            return Err(original.clone());
+        }
+        cx.x = bound.cloned();
+    }
+    let amount = pilot_amount(cx, &amass.amount)?;
+    if cx.x.is_some() && !cx.x_consumed {
+        return Err(unsupported("bindings", "unconsumed count binding"));
+    }
+    let subtype = kir::CreatureType::from_name(&amass.subtype)
+        .ok_or_else(|| step("amass", "creature-subtype"))?;
+    let player = PlayerExpr::you(cx.context);
+    let armies = kir::SetExpr::Matching {
+        zone: kir::ZoneExpr::Battlefield,
+        filter: kir::Pred(vec![
+            kir::Atom::Type {
+                kind: CardKind::Creature,
+            },
+            kir::Atom::Subtype {
+                subtype: "Army".into(),
+            },
+            kir::Atom::ControlledBy {
+                player: player.clone(),
+            },
+        ]),
+    };
+    let army = cx.vars.bind();
+    let chosen = kir::SetExpr::Pool {
+        pool: kir::Ref::BoundVar { id: army.id() },
+    };
+    let source_block = cx.source_block;
+    Ok([
+        Instruction::Kernel {
+            source_block,
+            node: kir::Node::If {
+                condition: kir::Cond::Not {
+                    condition: Box::new(kir::Cond::Exists {
+                        set: armies.clone(),
+                    }),
+                },
+                then: Box::new(kir::Node::Do(Verb::CreateTokens {
+                    controller: player,
+                    parts: vec![kir::TokenPart {
+                        count: Amount::fixed(1),
+                        token: kir::TokenSpec::Recipe(TokenRecipe::creature(
+                            vec![Color::B],
+                            vec![subtype.name().into(), "Army".into()],
+                            0.into(),
+                            0.into(),
+                        )),
+                    }],
+                    tapped: false,
+                    attacking: None,
+                })),
+                otherwise: None,
+            },
+        },
+        Instruction::Kernel {
+            source_block,
+            node: kir::Node::Choose {
+                var: army.id(),
+                chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+                domain: kir::ChoiceDomain::Objects {
+                    set: armies,
+                    minimum: Amount::fixed(1),
+                    maximum: Amount::fixed(1),
+                },
+                body: Box::new(kir::Node::Seq(vec![
+                    kir::Node::Do(Verb::put_counters(
+                        chosen.clone(),
+                        kir::CounterKind::PlusOnePlusOne,
+                        amount,
+                    )),
+                    kir::Node::Do(continuous::effect(
+                        chosen,
+                        vec![kir::Change::Subtypes {
+                            op: kir::ChangeOp::Add,
+                            family: kir::SubtypeFamily::Creature,
+                            subtypes: vec![subtype.name().into()],
+                        }],
+                        kir::Until::Indefinite,
+                    )),
+                ])),
+            },
+        },
+    ])
+}
+
+fn push_step_instruction(
+    program: &mut SpellProgram,
+    s: &ast::Effect,
+    instruction: Instruction,
+    result_from: Option<usize>,
+    context: Context,
+) -> Result<(), Failure> {
+    if let Some(from) = result_from
+        && matches!(s, ast::Effect::ModifyCharacteristics(m) if m.stated_as.is_some())
+    {
+        continuous::on_entry(program, from, instruction, context)?;
+    } else if let Some(from) = result_from {
+        card_result::join_instructions(program, from, instruction);
+        crate::references::joined(from);
+        if let Some(Instruction::Kernel {
+            node: kir::Node::Seq(nodes),
+            ..
+        }) = program.instructions.get(from)
+        {
+            crate::references::joined_reader(s, from, nodes.len() - 1);
+        }
+    } else {
+        program.instructions.push(instruction);
+        crate::references::lowered(s, program.instructions.len() - 1);
+    }
+    Ok(())
+}
+
+pub(crate) fn append_spell_effects(
+    program: &mut SpellProgram,
+    effects: &[ast::Sentence],
+    block: usize,
+    slots: &mut BTreeMap<String, u32>,
+    scope: impl Into<Scope>,
+    context: Context,
+    vars: &VarIds,
+) -> Result<(), Failure> {
+    let scope = scope.into();
+    if effects.is_empty() {
+        return Err(unsupported("abilities.effects", "empty spell effects"));
+    }
+    let source_block = source_block(block)?;
+    // CR 701.20a, 701.20e: an inspection's id is held for the rest of the
+    // block, whose readers fold into its body.
+    let _inspections = vars.scope();
+    let mut split = None;
+    let mut sentences = effects.iter().peekable();
+    let mut declared = declaration::announce(
+        &mut StepCx::new(program, slots, scope, context, source_block, vars),
+        &mut sentences,
+    )?;
+    while let Some(sentence) = sentences.next() {
+        if sentence.condition.is_some() || sentence.condition_kind.is_some() {
+            return Err(unsupported(
+                "effects.condition",
+                "unconsumed conditional instruction",
+            ));
+        }
+        let chosen;
+        let sentence = match declared {
+            Some(object) if target_group::names_chosen(sentence) => {
+                chosen = target_group::announce_chosen(sentence, object);
+                declared = None;
+                &chosen[0]
+            }
+            _ => sentence,
+        };
+        if sentence.steps.is_empty() {
+            return Err(invalid("effects.steps", "empty instruction group"));
+        }
+        lower_sentence_steps(
+            program,
+            effects,
+            sentence,
+            &mut sentences,
+            &mut split,
+            block,
+            source_block,
+            slots,
+            scope,
+            context,
+            vars,
+        )?;
+    }
+    if split.is_some() {
+        return Err(step("separate-piles", "missing_disposition"));
+    }
+    // A declaration no instruction announced (a measured prefix) leaves its
+    // slots unbound; the target proof then rejects the block (CR 601.2c).
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_sentence_steps<'a>(
+    program: &mut SpellProgram,
+    effects: &'a [ast::Sentence],
+    sentence: &ast::Sentence,
+    sentences: &mut std::iter::Peekable<std::slice::Iter<'a, ast::Sentence>>,
+    split: &mut Option<piles::Split>,
+    block: usize,
+    source_block: u32,
+    slots: &mut BTreeMap<String, u32>,
+    scope: Scope,
+    context: Context,
+    vars: &VarIds,
+) -> Result<(), Failure> {
+    let x_readers: Vec<bool> = sentence.steps.iter().map(reads_x).collect();
+    let (bound, result_x) = resolve_sentence_x(
+        &mut StepCx::new(program, slots, scope, context, source_block, vars),
+        sentence,
+        &x_readers,
+        scope.counter_x,
+    )?;
+    let reads = |range| {
+        (bound.is_some() || result_x.is_some())
+            && x_readers
+                .get(range)
+                .is_some_and(|r: &[bool]| r.contains(&true))
+    };
+    let member_sequence = card_result::member_quantity_sequence(sentence);
+    let mut members = None;
+    let mut at = 0;
+    while let Some(s) = sentence.steps.get(at) {
+        let mut cx = StepCx::new(program, slots, scope, context, source_block, vars);
+        if split.is_some() || matches!(s, ast::Effect::SeparatePiles(_)) {
+            piles::lower(&mut cx, split, s)?;
+            at += 1;
+            continue;
+        }
+        if let Some((range, subjects)) = &member_sequence
+            && at == *range.start()
+        {
+            let players = pilot_player(&mut cx, subjects[0])?;
+            let member = vars.bind();
+            for who in subjects {
+                let path = crate::references::player_path(who)
+                    .ok_or_else(|| operand("ref", "member_unplaced"))?;
+                member.name(&path);
+            }
+            members = Some((players, member, cx.program.instructions.len()));
+        }
+        // CR 701.23a, 701.24a: a search run spans its reveal, move and
+        // shuffle steps. Only its count ("up to X ...") reads a bound X.
+        if matches!(s, ast::Effect::Search(_)) {
+            if reads(at..at + 1) {
+                if let Some((_, original)) = &result_x {
+                    return Err(original.clone());
+                }
+                cx.x = bound.clone();
+            }
+            let consumed = search_run::lower(&mut cx, sentence, at, sentences)?;
+            if (cx.x.is_some() && !cx.x_consumed) || reads(at + 1..at + consumed) {
+                return Err(unsupported("bindings", "unconsumed count binding"));
+            }
+            at += consumed;
+            continue;
+        }
+        // CR 705.1-705.2: a flip's printed outcomes lower inside the
+        // coin's scope, each as its own sentences.
+        if matches!(s, ast::Effect::FlipCoin(_)) {
+            let last = at + 1 == sentence.steps.len() && sentences.peek().is_none();
+            if reads(at..at + 1) {
+                return Err(unsupported("bindings", "unconsumed count binding"));
+            }
+            let instruction = coin::lower(&mut cx, s, last, |branch, slots, effects| {
+                append_spell_effects(branch, effects, block, slots, scope, context, vars)
+            })?;
+            program.instructions.push(instruction);
+            crate::references::lowered(s, program.instructions.len() - 1);
+            at += 1;
+            continue;
+        }
+        // CR 701.38a: a vote encloses every later sentence of its
+        // block, the readers of its tally.
+        if matches!(s, ast::Effect::Vote(_)) {
+            if at + 1 != sentence.steps.len() || reads(at..at + 1) {
+                return Err(step("vote", "following_steps"));
+            }
+            let rest = &effects[effects.len() - sentences.len()..];
+            sentences.by_ref().for_each(drop);
+            let instruction = vote::lower(&mut cx, s, rest, |branch, slots, effects| {
+                append_spell_effects(branch, effects, block, slots, scope, context, vars)
+            })?;
+            program.instructions.push(instruction);
+            crate::references::lowered(s, program.instructions.len() - 1);
+            at += 1;
+            continue;
+        }
+        // CR 706.3a: a roll's result table lowers inside the die's
+        // scope, each row as its own sentences.
+        if matches!(s, ast::Effect::RollDice(roll) if roll.table.is_some()) {
+            let last = at + 1 == sentence.steps.len() && sentences.peek().is_none();
+            if reads(at..at + 1) {
+                return Err(unsupported("bindings", "unconsumed count binding"));
+            }
+            let instruction = random::table(&mut cx, s, last, |branch, slots, effects| {
+                append_spell_effects(branch, effects, block, slots, scope, context, vars)
+            })?;
+            program.instructions.push(instruction);
+            crate::references::lowered(s, program.instructions.len() - 1);
+            at += 1;
+            continue;
+        }
+        if let ast::Effect::Amass(amass) = s {
+            let instructions = lower_amass(
+                &mut cx,
+                s,
+                amass,
+                reads(at..at + 1),
+                bound.as_ref(),
+                result_x.as_ref(),
+            )?;
+            program.instructions.extend(instructions);
+            at += 1;
+            continue;
+        }
+        // CR 608.2c-d: a choice among a library prefix's inspected cards,
+        // which the block's inspection fold gives its readers.
+        if !reads(at..at + 1)
+            && let Some(instructions) = selection::lower(&mut cx, s)?
+        {
+            program.instructions.extend(instructions);
+            at += 1;
+            continue;
+        }
+        // A group step that reads a bound X stays on the single-target
+        // path, which rejects the counted occurrence: one printed count
+        // is never re-evaluated per member (CR 608.2h). "Up to X target"
+        // reads it once, as its computed count (CR 601.2c).
+        let computed = reads(at..at + 1) && result_x.is_none() && target_group::computed_count(s);
+        if computed {
+            cx.x = bound.clone();
+        }
+        if (!reads(at..at + 1) || computed)
+            && let Some(instructions) = target_group::lower(&mut cx, s)?
+        {
+            if cx.x.is_some() && !cx.x_consumed {
+                return Err(unsupported("bindings", "unconsumed count binding"));
+            }
+            let one = instructions.len() == 1;
+            program.instructions.extend(instructions);
+            if one {
+                crate::references::lowered(s, program.instructions.len() - 1);
+            }
+            at += 1;
+            continue;
+        }
+        // CR 701.35a: one announced permanent detained by two rule
+        // changes on its one slot.
+        if !reads(at..at + 1)
+            && let ast::Effect::Detain(detain) = s
+        {
+            reads_only(s, &["what"])?;
+            let instructions = combat::detain(&mut cx, &detain.what)?;
+            program.instructions.extend(instructions);
+            at += 1;
+            continue;
+        }
+        if reads(at..at + 1) {
+            cx.x = match &result_x {
+                Some((value, original)) => {
+                    // Deferring only admits a binding that joins a result.
+                    let targets = cx.program.targets.len();
+                    match pilot_amount(&mut cx, value) {
+                        Ok(amount)
+                            if cx.result_from.is_some()
+                                && !contains_x(&amount)
+                                && cx.program.targets.len() == targets =>
+                        {
+                            Some(amount)
+                        }
+                        _ => return Err(original.clone()),
+                    }
+                }
+                None => bound.clone(),
+            };
+        }
+        if let ast::Effect::SetPt(setter) = s
+            && let Some(next @ ast::Effect::ModifyCharacteristics(modify)) =
+                sentence.steps.get(at + 1)
+            && next
+                .first_unread_field(&["what", "modifiers", "snapshot", "duration"])
+                .is_none()
+            && let Some(duration) = modify.duration.as_deref()
+            && continuous::all_types_with_setter(setter, &modify.what, &modify.modifiers, duration)
+        {
+            let instruction = continuous::set_pt(&mut cx, setter, true)?;
+            if cx.x.is_some() && !cx.x_consumed {
+                return Err(unsupported("bindings", "unconsumed count binding"));
+            }
+            program.instructions.push(instruction);
+            at += 2;
+            continue;
+        }
+        // CR 701.20a, 401.4, 608.2c: a reveal "until" and the words after
+        // it, in its sentence and the next ones, that move its cards.
+        if !reads(at..sentence.steps.len())
+            && let Some(put) = reveal::until_put(
+                &mut cx,
+                s,
+                &sentence.steps[at + 1..],
+                &sentences.clone().collect::<Vec<_>>(),
+            )
+        {
+            let (instruction, taken) = put?;
+            program.instructions.push(instruction);
+            sentences.by_ref().take(taken).for_each(drop);
+            at = sentence.steps.len();
+            continue;
+        }
+        if try_lower_resolution_choice(&mut cx, s, sentence, at, sentences, reads(at..at + 2))? {
+            at += 2;
+            continue;
+        }
+        // CR 614.15: an alternative lowers as though its original never
+        // happened, since only one of them does; the original's own
+        // instruction then precedes it again.
+        if cx.x.is_none() && reads_x(s) && !matches!(s, ast::Effect::Variant105(_)) {
+            cx.x = tap::result_x(&mut cx, s)?;
+        }
+        let original = set_aside_original(&mut cx, s);
+        let instruction = lower_step(&mut cx, s);
+        cx.program.instructions.extend(original);
+        let instruction = instruction?;
+        if cx.x.is_some() && !cx.x_consumed {
+            return Err(unsupported("bindings", "unconsumed count binding"));
+        }
+        let result_from = cx.result_from;
+        push_step_instruction(program, s, instruction, result_from, context)?;
+        if let Some((range, _)) = &member_sequence
+            && at == *range.end()
+        {
+            let (players, member, start) = members.take().expect("started member sequence");
+            if program.instructions.len() != start + 1 || result_from != Some(start) {
+                return Err(operand("amount", "quantity_member_scope"));
+            }
+            let Some(Instruction::Kernel {
+                node: node @ kir::Node::Seq(_),
+                source_block,
+            }) = program.instructions.pop()
+            else {
+                return Err(operand("amount", "quantity_member_scope"));
+            };
+            program.instructions.push(Instruction::Kernel {
+                node: kir::Node::ForEach {
+                    var: member.id(),
+                    over: kir::Domain::Players { players },
+                    body: Box::new(node),
+                },
+                source_block,
+            });
+        }
+        at += 1;
+    }
+    Ok(())
+}
+
+/// The original's own instruction, set aside while its printed "instead"
+/// alternative `step` lowers (CR 614.15): the last instruction, when the
+/// account placed `step` as an alternative and its original there.
+fn set_aside_original(cx: &mut StepCx<'_>, step: &ast::Effect) -> Option<Instruction> {
+    let path = crate::references::step_path(step)?;
+    let original = format!("{}/original", path.strip_suffix("/instead/0")?);
+    let at = crate::references::instruction_of(&original)?;
+    if at + 1 != cx.program.instructions.len() {
+        return None;
+    }
+    cx.program.instructions.pop()
+}
+
+/// CR 608.2c-d: scope each resolution choice to its own action. If
+/// the action lowered its own "may", choose only after accepting it.
+pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
+    let scope = cx.vars.scope();
+    let outer = cx.choice.take();
+    let instruction = lower_action(cx, s);
+    let Some((var, chooser, domain)) = std::mem::replace(&mut cx.choice, outer) else {
+        // Inspections intentionally hold their bindings for later steps.
+        scope.hold();
+        return instruction;
+    };
+    let Instruction::Kernel { node, source_block } = instruction?;
+    let choose = |body| kir::Node::Choose {
+        var,
+        chooser: kir::ChoiceBy::decision(chooser),
+        domain,
+        body,
+    };
+    let node = match node {
+        kir::Node::Optional {
+            chooser,
+            up_to,
+            node,
+        } => kir::Node::Optional {
+            chooser,
+            up_to,
+            node: Box::new(choose(node)),
+        },
+        node => choose(Box::new(node)),
+    };
+    Ok(Instruction::Kernel { source_block, node })
+}

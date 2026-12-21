@@ -1,0 +1,106 @@
+use super::*;
+
+/// CR 115.10a, 608.2d: only printed targets announce slots. A set
+/// selected during resolution acts as a single operand of the verb.
+pub(super) fn printed_set(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    requirement: TargetRequirement,
+) -> Result<SetExpr, Failure> {
+    match what {
+        ast::ObjectRef::Filter(selection) => Ok(SetExpr::Pool {
+            pool: choose_permanents(cx, selection, PlayerExpr::you(cx.context), false)?,
+        }),
+        _ => printed_target(cx, what, requirement).map(SetExpr::target),
+    }
+}
+
+/// CR 601.2c, 608.2b: a printed target, with the player its filter's
+/// "that player" or "defending player" resolved to.
+pub(super) fn printed_target(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    requirement: TargetRequirement,
+) -> Result<u32, Failure> {
+    let controller = match crate::operands::target_occurrence(what) {
+        Ok((printed, ..)) => printed_controller(cx, printed, None)?,
+        Err(_) => None,
+    };
+    // CR 601.2c: "that player" in a per-player pick is the pick's player.
+    let controller = match controller {
+        Some(PlayerExpr::Is {
+            who: Ref::BoundVar { id },
+        }) if cx.pick_player == Some(id) => Some(PlayerExpr::Is {
+            who: Ref::PickPlayer,
+        }),
+        other => other,
+    };
+    let reads = match crate::operands::target_occurrence(what) {
+        Ok((printed, ..)) => target_reads(cx, printed, controller.as_ref()),
+        Err(_) => TargetReads::new(cx.context, cx.x.is_none()),
+    };
+    bind_printed_target(cx.program, cx.slots, what, requirement, &reads)
+}
+
+/// CR 601.2c, 608.2b: what a target's printed description reads. "That
+/// spell" resolves through the block account, so `printed` is the account's
+/// own node; another object's stat is not read when targets are chosen.
+pub(super) fn target_reads<'a>(
+    cx: &StepCx<'_>,
+    printed: &ast::ObjectFilter,
+    controller: Option<&'a PlayerExpr>,
+) -> TargetReads<'a> {
+    let event_stat = |amount: &ast::Amount| match crate::operands::measured_attribute(amount)? {
+        (object @ (ast::ObjectRef::That(_) | ast::ObjectRef::It(_)), stat) => {
+            match referent::resolve(cx, object).ok()? {
+                object @ Ref::EventObject { .. } => Some(Amount::StatOf { object, stat }),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    TargetReads {
+        controller,
+        measured: printed
+            .properties
+            .iter()
+            .flatten()
+            .map(|property| event_stat(&property.comparison.value))
+            .collect(),
+        ..TargetReads::new(cx.context, cx.x.is_none())
+    }
+}
+
+/// CR 115.2, 601.2c: a printed target card in a graveyard.
+pub(super) fn graveyard_target(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    own_only: bool,
+) -> Result<u32, Failure> {
+    let (printed, ..) = crate::operands::target_occurrence(what)?;
+    let reads = target_reads(cx, printed, None);
+    bind_graveyard_target(cx.program, cx.slots, what, own_only, &reads)
+}
+
+/// The zone a target prints, other than the battlefield a permanent is on.
+pub(super) fn printed_target_zone(what: &ast::ObjectRef) -> Option<&ast::ZoneRef> {
+    match what {
+        ast::ObjectRef::Target(target) => crate::operands::target_zone(&target.filter)
+            .filter(|zone| !crate::operands::battlefield(zone)),
+        _ => None,
+    }
+}
+
+/// CR 115.2: a target is a permanent unless its description names another
+/// zone.
+pub(super) fn zoned_target(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    requirement: TargetRequirement,
+) -> Result<SetExpr, Failure> {
+    if printed_target_zone(what).is_some() {
+        graveyard_target(cx, what, false).map(SetExpr::target)
+    } else {
+        printed_set(cx, what, requirement)
+    }
+}
