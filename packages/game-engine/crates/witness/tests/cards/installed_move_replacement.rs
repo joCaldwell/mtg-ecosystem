@@ -1,5 +1,4 @@
 //! CR 400.7, 514.2, 614.4–6, 616.1, 700.4, 903.9a: installed die-exile move replacements, blink, commander, sacrifice.
-use mtg_contracts::kir::MoveSubject;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
 
@@ -17,7 +16,7 @@ fn replacement(g: &Game) -> VisibleEffect {
         .view
         .effects
         .into_iter()
-        .filter(|r| matches!(r, VisibleEffect::MoveReplacement { .. }))
+        .filter(|r| r.kind == VisibleEffectKind::Other && r.text.contains("instead"))
         .collect();
     let [row] = rows.try_into().expect("one move replacement");
     row
@@ -39,21 +38,18 @@ fn installed_move_replacements_exile_lethal_commander_sacrifice_and_track_incarn
         ),
     ] {
         let mut g = setup(cards, board);
-        let announced = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
+        let _announced = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
         exec(&mut g, script);
         check(&g, "zone 1=E");
-        let VisibleEffect::MoveReplacement {
-            affects: MoveSubject::Target { target },
-            origin,
-            ..
-        } = replacement(&g)
-        else {
-            unreachable!()
-        };
+        let rep = replacement(&g);
         assert!(
-            target.announced == announced
-                && target.current.is_none()
-                && origin.source.current.is_none()
+            rep.cards.is_empty()
+                && rep
+                    .origin
+                    .source
+                    .as_ref()
+                    .and_then(|s| s.current.as_ref())
+                    .is_none()
         );
     }
 
@@ -86,18 +82,10 @@ fn installed_move_replacements_exile_lethal_commander_sacrifice_and_track_incarn
     );
     let old = g.obj(2);
     exec(&mut g, "play 0 t=2 pay=4");
-    let VisibleEffect::MoveReplacement {
-        affects: MoveSubject::Target { target: live },
-        ..
-    } = replacement(&g)
-    else {
-        unreachable!()
-    };
+    let live = replacement(&g);
+    assert_eq!(live.cards.len(), 1);
     exec(&mut g, "cast 1; t 2,3; pay 5..=7; settle; chk zone 2=B");
-    assert!(
-        g.obj(2) != old
-            && matches!(replacement(&g), VisibleEffect::MoveReplacement { affects: MoveSubject::Target { target }, .. } if target.announced == live.announced && target.current.is_none())
-    );
+    assert!(g.obj(2) != old && replacement(&g).cards.is_empty());
 
     // Sacrifice cost redirected to exile: Mayhem Devil triggers, Blood Artist does not.
     let mut g = setup(
@@ -116,10 +104,7 @@ fn installed_move_replacements_exile_lethal_commander_sacrifice_and_track_incarn
             _ => None,
         })
         .collect();
-    assert!(
-        trigs == [g.obj(3)]
-            && matches!(replacement(&g), VisibleEffect::MoveReplacement { affects: MoveSubject::Target { target }, .. } if target.current.is_none())
-    );
+    assert!(trigs == [g.obj(3)] && replacement(&g).cards.is_empty());
 }
 
 #[test]

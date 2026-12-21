@@ -1,8 +1,6 @@
 //! Unit tests moved from `mtg-observe` so `mtg-observe` compiles once
 //! (`[lib] test = false`).
-use mtg_contracts::{
-    CURRENT_IR_VERSION, Catalog, Color, RULES_EDITION, RULES_SHA256, RestrictedMana,
-};
+use mtg_contracts::{CURRENT_IR_VERSION, Catalog, Color, RULES_EDITION, RULES_SHA256};
 use mtg_core::{Answer, Decision, JointRule, PermittedView, Shape, TurnState, TurnStep, Viewer};
 use mtg_observe::{
     action::{Composer, STOP, Step},
@@ -92,10 +90,57 @@ fn restricted_mana_leaves_intrinsic_supply_incomplete() {
     }));
     let pool = BTreeMap::from([(Color::C, 2.into())]);
     let turn = serde_json::to_string(&TurnState::new(1, TurnStep::PrecombatMain)).unwrap();
-    let raw = r#"{"viewer":0,"active":0,"turn_owner":0,"turn":$T,"live_turn_order":[0],"commanders":[],"priority":0,"objects":[],"stack":[],"players":[{"player":0,"status":"live","life":"40","mana":{"C":"2"},"restricted_mana":[],"hand_count":0,"library_count":0,"graveyard":[],"exile":[],"library_shuffles":0,"poison_counters":"0","energy_counters":"0","monarch":false,"restrictions":[]}],"effects":[],"combat":[]}"#;
+    let raw = r#"{"viewer":0,"active":0,"turn_owner":0,"turn":$T,"live_turn_order":[0],"commanders":[],"priority":0,"objects":[],"stack":[],"players":[{"player":0,"status":"live","life":"40","mana":{"C":"2"},"restricted_mana":[],"hand_count":0,"library_count":0,"graveyard":[],"exile":[],"library_shuffles":0,"poison_counters":"0","energy_counters":"0","monarch":false}],"effects":[],"combat":[]}"#;
     let mut view: PermittedView = serde_json::from_str(&raw.replace("$T", &turn)).unwrap();
     assert_eq!(intrinsic_supply(&cat, &view), (pool.clone(), true));
-    let rm: RestrictedMana = serde_json::from_str(r#"{"restriction":{"permit":[{"purchase":"activation","source":[],"battlefield":false}]},"color":"U","amount":"1"}"#).unwrap();
+    let rm = mtg_core::VisibleRestrictedMana {
+        key: "test".into(),
+        color: Color::U,
+        amount: 1.into(),
+        label: "Spend only to activate abilities of sources".into(),
+        short_label: "abilities".into(),
+    };
     view.players[0].restricted_mana.push(rm);
     assert_eq!(intrinsic_supply(&cat, &view), (pool, false));
+
+    // Card-type candidates encode via their capitalized names, and creature restrictions encode via enum kind.
+    let mut obj: mtg_core::VisibleObject = serde_json::from_value(serde_json::json!({
+        "handle":"v0-o0","oracle_id":"","owner":0,"controller":0,"zone":{"zone":"battlefield"},
+        "tapped":false,"attack_ready":true,"marked_damage":"0",
+        "restrictions":[{"kind":"cant_block","label":"ignored-label"}]
+    }))
+    .unwrap();
+    view.objects.push(std::mem::replace(
+        &mut obj,
+        serde_json::from_value(serde_json::json!({
+            "handle":"v0-o1","oracle_id":"","owner":0,"controller":0,"zone":{"zone":"battlefield"},
+            "tapped":false,"attack_ready":true,"marked_damage":"0"
+        }))
+        .unwrap(),
+    ));
+    let decision: Decision<Viewer> = serde_json::from_value(serde_json::json!({
+        "token":"t","player":0,"reason":{"reason":"choose_value","kind":"card_type"},
+        "candidates": mtg_contracts::kir::CardTypeName::PERMANENT.iter().map(|&k| serde_json::json!({
+            "candidate":"card_type","kind": mtg_core::card_type_name_label(k)
+        })).collect::<Vec<_>>(),
+        "shape":{"shape":"pick","slots":[{"role":{"role":"choice"},"subject":null,"allowed":[0,1,2,3,4,5],"min":1,"max":1,"repeat":false}],"rules":[]}
+    }))
+    .unwrap();
+    let obs = mtg_core::Observation {
+        observation_version: mtg_core::formats::OBSERVATION_VERSION,
+        view,
+        decision: Some(decision.clone()),
+        decision_context: None,
+    };
+    let Step::Choose(choices) = Composer::compose(&decision, &[], None).unwrap() else {
+        panic!()
+    };
+    let row = mtg_observe::encode(&cat, &obs, 0, &choices, false).unwrap();
+    assert_eq!(row.ent_num[0][13], 1 << 1);
+    for (i, kind) in mtg_contracts::kir::CardTypeName::PERMANENT
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(row.cand[i][3], i32::from(kind.index()));
+    }
 }

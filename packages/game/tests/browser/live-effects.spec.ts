@@ -40,16 +40,18 @@ async function host(page: Page, effects = true, edit?: (view: Extract<SeatResume
   };
   const now = view.turn.number;
   view.effects = [
-    { effect: 'continuous', handle: 'fx-pump', origin: by(theirs), targets: [{ announced: mine, current: mine }],
-      changes: [{ change: 'power_toughness', deltas: [{ power: '2', toughness: '2' }] }, { change: 'add_keywords', keywords: ['flying'] }],
-      duration: { duration: 'end_of_turn', turn: now } },
-    { effect: 'damage_cant_be_prevented', handle: 'fx-unpreventable', origin: by(theirs), kind: 'all', duration: { duration: 'end_of_turn', turn: now } },
-    { effect: 'prevent_damage', handle: 'fx-fog', origin: by(land), kind: 'combat', duration: { duration: 'end_of_combat', turn: now } },
-    { effect: 'combat_prohibition', handle: 'fx-pacify', origin: by(mine), affects: { scope: 'target', target: { announced: theirs, current: theirs } },
-      restriction: 'cant_block', duration: { duration: 'until_turn_of', player: 0 } },
-    { effect: 'regeneration_shield', handle: 'fx-shield', origin: by(land), target: { announced: mine, current: mine },
-      duration: { duration: 'as_long_as', pending: false, cond: { cond: 'satisfies', object: { ref: 'source' }, filter: [{ atom: 'untapped' }] } } },
-    { effect: 'player_restriction', handle: 'fx-life', origin: by(mine), players: [1, 2, 3], action: 'gain_life', duration: { duration: 'indefinite' } },
+    { kind: 'continuous', handle: 'fx-pump', origin: by(theirs), text: '+2/+2, gains flying', affects: 'Isamaru, Hound of Konda', cards: [mine],
+      duration: { duration: 'end_of_turn', turn: now }, mark: { icon: 'up', tone: 'good' } },
+    { kind: 'other', handle: 'fx-unpreventable', origin: by(theirs), text: 'Damage can’t be prevented', affects: 'everyone', table: true,
+      duration: { duration: 'end_of_turn', turn: now }, mark: { icon: 'bolt', tone: 'bad' } },
+    { kind: 'prevent_damage', handle: 'fx-fog', origin: by(land), text: 'Prevent all combat damage', affects: 'everyone', table: true,
+      duration: { duration: 'end_of_combat', turn: now }, mark: { icon: 'shield', tone: 'good' } },
+    { kind: 'other', handle: 'fx-pacify', origin: by(mine), text: 'Can’t block', affects: 'Yargle and Multani', cards: [theirs],
+      duration: { duration: 'until_turn_of', player: 0 }, mark: { icon: 'ban', tone: 'bad' } },
+    { kind: 'other', handle: 'fx-shield', origin: by(land), text: 'Regeneration shield', affects: 'Isamaru, Hound of Konda', cards: [mine],
+      duration: { duration: 'as_long_as', pending: false, condition: 'Plains is untapped' }, mark: { icon: 'shield', tone: 'accent' } },
+    { kind: 'player_rule', handle: 'fx-life', origin: by(mine), text: 'Can’t gain life', affects: 'Seat 2, Seat 3, Seat 4', players: [1, 2, 3],
+      duration: { duration: 'indefinite' }, mark: { icon: 'nolife', tone: 'bad' }, player_rule: { does: 'can’t gain life', solo_capital: true } },
   ];
   if (!effects) view.effects = [];
   edit?.(view);
@@ -57,7 +59,7 @@ async function host(page: Page, effects = true, edit?: (view: Extract<SeatResume
   await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
   await page.route('**/v1/**', async route => {
     const incoming = route.request(), path = new URL(incoming.url()).pathname;
-    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog } }); return; }
+    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0 } }); return; }
     if (path.endsWith('/presentation')) {
       await route.fulfill({ json: { catalog_sha256: read.catalog_sha256, path: `/presentation/${presentationSha}.json`, presentation_schema_sha256: PRESENTATION_SCHEMA_SHA256,
         presentation_sha256: presentationSha, presentation_version: 1, producer_sha256: PRESENTATION_PRODUCER_SHA256 } }); return;

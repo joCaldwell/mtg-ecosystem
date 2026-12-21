@@ -618,7 +618,7 @@ fn beginning_candidates(
                     for source in txn.graveyard_cast_choices(player, obj, face)? {
                         actions.push(Action::CastGranted {
                             card: id,
-                            face,
+                            face: face.into(),
                             source,
                         });
                     }
@@ -678,7 +678,7 @@ fn beginning_candidates(
                 if txn.validate_special_action(kind, player, id).is_ok() {
                     actions.push(Action::UnlockDoor {
                         permanent: id,
-                        half,
+                        half: half.into(),
                     });
                 }
             }

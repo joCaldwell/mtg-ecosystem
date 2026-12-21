@@ -46,7 +46,7 @@ const policies = await import('@multiverse/game-server-sdk/policies');
 const producer = await import('@multiverse/game-server-sdk/presentation-producer');
 assert.equal(root.GameClient, browser.GameClient);
 assert.equal(typeof policies.foundationsPolicy, 'function');
-assert.equal(typeof producer.producePresentation, 'function');
+assert.equal(typeof producer.producePresentationFromCatalogBytes, 'function');
 console.log(JSON.stringify({ sdk_public_runtime: 'verified', schema_sha256: build.schema_sha256,
   generation_sha256: build.generation_sha256, build_sha256: sha(read('dist/build.json')),
   exports: ['.', './browser', './policies', './presentation-producer'] }));

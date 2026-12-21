@@ -114,7 +114,7 @@ impl RulesTxn {
 
     /// A resolved effect row and whether it is pending (CR 611.2b).
     #[inline]
-    pub(super) fn effect_row(&self, id: EffectId) -> Option<(&ResolvedEffect, bool)> {
+    pub(in crate::engine) fn effect_row(&self, id: EffectId) -> Option<(&ResolvedEffect, bool)> {
         effect_row(self, id)
     }
 

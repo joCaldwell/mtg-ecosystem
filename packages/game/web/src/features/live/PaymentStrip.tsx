@@ -43,10 +43,9 @@ interface StackCostProps extends CostProps {
 /** CR 601.2f, 602.2b: a locked change keeps its full amount even when
  * the final cost hits a floor. Only spells have printed mana symbols. */
 function StackPaymentCost({ entry, view, cardAt, makers, ...cost }: StackCostProps) {
-  const changes = entry?.cost_changes?.map(({ source, gone, change }) => {
-    const amount = 'reduce' in change ? `−${costText(change.reduce.mana)}` : `+${costText(change.increase.mana)}`;
+  const changes = entry?.cost_changes?.map(({ source, gone, label }) => {
     const name = source ? makers?.get(source) ?? (gone ? undefined : cardAt(source)?.face.name) : undefined;
-    return `${amount} from ${name ?? (gone ? 'former source' : 'source')}`;
+    return `${label} from ${name ?? (gone ? 'former source' : 'source')}`;
   }) ?? [];
   const spell = entry?.spell ? entry : undefined;
   return <PaymentCost {...cost} spell={spell} changes={changes} tax={BigInt(entry?.tax ?? 0)}
@@ -65,7 +64,6 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   const total = BigInt(shape.cost.generic);
   // The life this payment will still take, as core counts it (CR 119.4).
   const life = shape.life && shape.life !== '0' ? shape.life : null;
-  const hasChosenCosts = !!spell?.selected_additional_costs?.length;
   // CR 118.9d: the route replaces all printed symbols, including X and hybrid.
   const route = spell?.base_cost;
   const manaText = route ? costText(route) : printed;
@@ -79,7 +77,9 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   // Taps pay the generic due, tax included, the base pip first.
   const all = total + full.generic, taxDue = tax < all ? tax : all, generic = all - taxDue, baseTaps = full.generic < generic ? full.generic : generic;
   const tapText = [...full.colored.filter(c => c.at === null).map(c => `{${c.color}}`), full.generic > 0n && `{${full.generic}}`].filter(Boolean).join(', ');
-  const showPrinted = symbols.length > 0 && (!!route || !!spell?.hybrid_colors?.length || !!base?.mana_cost_x || changes.length > 0 || hasChosenCosts);
+  // Core lists a chosen alternative cost (evoke) as a chosen cost too: it is the route itself unless the mana differs.
+  const hasChosenCosts = !!spell?.selected_additional_costs?.length && !(route && generic === BigInt(route.generic) && full.colored.length === route.colored.length);
+  const showPrinted = symbols.length > 0 && (!!spell?.hybrid_colors?.length || !route && !!base?.mana_cost_x || changes.length > 0 || hasChosenCosts);
   const remaining = paid && [due(paid) > 0n && `{${due(paid)}}`, ...paid.remaining.colored.map(c => `{${c}}`), paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
   // Spoken, never the braces: "3 generic, black, −2 generic from Price of Fame, 1 generic, black".
   const description = spokenMana([showPrinted && symbols.map(s => `{${s}}`).join(''), ...changes, costText(shape.cost), tax > 0n && `includes ${tax} tax`, tapText && `${tapText} tapped`,

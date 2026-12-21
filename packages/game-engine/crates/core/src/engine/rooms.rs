@@ -23,8 +23,8 @@ impl LockState {
     pub(crate) fn of(designations: &mtg_view::ObjectDesignations) -> Self {
         match designations.unlocked.as_slice() {
             [] => Self::Locked,
-            [SplitHalf::Left] => Self::Left,
-            [SplitHalf::Right] => Self::Right,
+            [mtg_view::DoorHalf::Left] => Self::Left,
+            [mtg_view::DoorHalf::Right] => Self::Right,
             _ => Self::Both,
         }
     }
@@ -76,7 +76,7 @@ pub(super) fn settle_doors(
         .get_mut(&id.card)
         .ok_or("missing Room entrant")?
         .designations
-        .unlocked = vec![half];
+        .unlocked = vec![half.into()];
     Ok(())
 }
 
@@ -110,7 +110,7 @@ pub(super) fn unlock_cost(
     if !o.present_on_battlefield() || o.controller != player || !is_room(txn, object)? {
         return Err("unlocking needs a Room you control".into());
     }
-    if o.designations.unlocked.contains(&half) {
+    if o.designations.unlocked.contains(&half.into()) {
         return Err("that door is already unlocked".into());
     }
     // Priority is checked as the action starts (`validate_special_action`);

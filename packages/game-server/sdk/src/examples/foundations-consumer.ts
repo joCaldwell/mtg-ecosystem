@@ -173,9 +173,6 @@ async function checkManifest(value: PublicManifest, matchId: string, expectedPro
   if (value.match_id !== matchId || value.protocol_version !== PROTOCOL_VERSION
     || value.profile !== expectedProfile || !hex(value.engine_build_id) || !hex(value.server_build_id) || !hex(value.catalog_sha256)
     || !Number.isInteger(value.starting_player) || value.starting_player < 0 || value.starting_player > 3) throw new ConsumerFailure('manifest_identity');
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical(value.catalog)));
-  const actual = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-  if (actual !== value.catalog_sha256) throw new ConsumerFailure('manifest_identity');
   return canonical(value);
 }
 function identifier(viewer: number, ordinal: number): string {

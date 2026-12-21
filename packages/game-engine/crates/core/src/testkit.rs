@@ -349,6 +349,8 @@ pub trait GameTestkit {
     fn creatures(&self, player: PlayerId, attacking: bool) -> Vec<ObjectId>;
     fn current(&self, id: ObjectId) -> Result<&Object, String>;
     fn current_keywords(&self, object: ObjectId) -> Vec<KeywordAbility>;
+    /// CR 101.2: the actions `player` cannot take now.
+    fn player_restrictions(&self, player: PlayerId) -> Vec<mtg_contracts::kir::PlayerAction>;
     /// Each mana ability statics grant `object`, by its grant (CR 113.10a).
     fn granted_mana_abilities(
         &self,
@@ -892,6 +894,9 @@ impl GameTestkit for Game {
     }
     fn current_keywords(&self, object: ObjectId) -> Vec<KeywordAbility> {
         RulesTxn::current_keywords(self, object).unwrap()
+    }
+    fn player_restrictions(&self, player: PlayerId) -> Vec<mtg_contracts::kir::PlayerAction> {
+        RulesTxn::player_restrictions_with_sources(self, player, None).unwrap()
     }
     fn granted_mana_abilities(
         &self,

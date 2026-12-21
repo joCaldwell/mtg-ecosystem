@@ -261,11 +261,11 @@ pub enum VisibleTableEvent {
     ObjectDesignated {
         player: PlayerId,
         object: ObjectHandle,
-        designation: mtg_contracts::kir::ObjectDesignation,
+        designation: VisibleObjectDesignation,
     },
     CountersChanged {
         holder: PlayerTargetEntity,
-        counter: mtg_contracts::kir::CounterKind,
+        counter: String,
         previous: Quantity,
         current: Quantity,
     },

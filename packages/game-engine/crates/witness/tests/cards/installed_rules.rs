@@ -1,5 +1,4 @@
 //! CR 101.2, 120.3c, 514.2, 608.2c, 611.2a–c, 615.12: installed damage-cant-be-prevented & player rules.
-use mtg_contracts::kir::{DamageKindFilter, PlayerAction};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -10,8 +9,8 @@ const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 
 #[derive(Debug, PartialEq)]
 enum Shown {
-    Players(Vec<PlayerId>, PlayerAction),
-    Unpreventable(DamageKindFilter),
+    Players(Vec<PlayerId>, String),
+    Unpreventable(String),
 }
 
 fn shown(g: &Game) -> Vec<Shown> {
@@ -19,21 +18,16 @@ fn shown(g: &Game) -> Vec<Shown> {
         .view
         .effects
         .into_iter()
-        .filter_map(|e| match e {
-            VisibleEffect::PlayerRestriction {
-                players,
-                action,
-                duration,
-                ..
-            } => {
-                assert!(matches!(duration, VisibleDuration::EndOfTurn { .. }));
-                Some(Shown::Players(players, action))
+        .filter_map(|e| {
+            if let Some(rule) = e.player_rule {
+                assert!(matches!(e.duration, VisibleDuration::EndOfTurn { .. }));
+                Some(Shown::Players(e.players, rule.does))
+            } else if e.text.contains("can\u{2019}t be prevented") {
+                assert!(matches!(e.duration, VisibleDuration::EndOfTurn { .. }));
+                Some(Shown::Unpreventable(e.text))
+            } else {
+                None
             }
-            VisibleEffect::DamageCantBePrevented { kind, duration, .. } => {
-                assert!(matches!(duration, VisibleDuration::EndOfTurn { .. }));
-                Some(Shown::Unpreventable(kind))
-            }
-            _ => None,
         })
         .collect()
 }
@@ -81,8 +75,11 @@ fn skullcrack_and_wild_slash_bypass_earlier_prevention_shields() {
                     shown(&g),
                     if crack {
                         vec![
-                            Shown::Players((0..4).map(PlayerId).collect(), PlayerAction::GainLife),
-                            Shown::Unpreventable(DamageKindFilter::All),
+                            Shown::Players(
+                                (0..4).map(PlayerId).collect(),
+                                "can\u{2019}t gain life".into(),
+                            ),
+                            Shown::Unpreventable("Damage can\u{2019}t be prevented".into()),
                         ]
                     } else {
                         vec![]
@@ -112,7 +109,9 @@ fn skullcrack_and_wild_slash_bypass_earlier_prevention_shields() {
         assert_eq!(
             shown(&g),
             if ferocious {
-                vec![Shown::Unpreventable(DamageKindFilter::All)]
+                vec![Shown::Unpreventable(
+                    "Damage can\u{2019}t be prevented".into(),
+                )]
             } else {
                 vec![]
             }

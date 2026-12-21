@@ -1,7 +1,7 @@
 //! The public legality contract. Every index refers to this decision's ordered
 //! candidate table, except for slot and bucket references within joint rules.
-use mtg_contracts::kir::TapKeyword;
-use mtg_contracts::{Color, ManaCost, Quantity, RestrictedMana};
+use crate::{RestrictedSpend, TapPayKind, VisibleRestrictedMana};
+use mtg_contracts::{Color, ManaCost, Quantity};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -242,7 +242,7 @@ pub struct ManaPool {
     pub unrestricted: BTreeMap<Color, Quantity>,
     /// Eligible buckets in canonical rule and color order (CR 106.6).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub restricted: Vec<RestrictedMana>,
+    pub restricted: Vec<VisibleRestrictedMana>,
 }
 
 impl ManaPool {
@@ -258,16 +258,16 @@ impl ManaPool {
     pub fn spend(&self, cost: &ManaCost) -> Option<PayAnswer> {
         let mut remaining = mtg_contracts::mana_spend::spend(cost, &self.available())?;
         let mut restricted = vec![];
-        for bucket in &self.restricted {
+        for (i, bucket) in self.restricted.iter().enumerate() {
             let Some(needed) = remaining.get_mut(&bucket.color) else {
                 continue;
             };
             let amount = bucket.amount.clone().min(needed.clone());
             if amount > Quantity::zero() {
                 needed.subtract(&amount);
-                restricted.push(RestrictedMana {
+                restricted.push(RestrictedSpend {
+                    bucket: i as u32,
                     amount,
-                    ..bucket.clone()
                 });
             }
         }
@@ -290,8 +290,8 @@ impl ManaPool {
                 .collect(),
             restricted: (self.restricted.iter())
                 .filter_map(|bucket| {
-                    let held = before.restricted.iter().find(|b| b.key() == bucket.key());
-                    Some(RestrictedMana {
+                    let held = before.restricted.iter().find(|b| b.key == bucket.key);
+                    Some(VisibleRestrictedMana {
                         amount: less(&bucket.amount, held.map(|b| &b.amount))?,
                         ..bucket.clone()
                     })
@@ -308,10 +308,7 @@ impl ManaPool {
         let mut units = vec![];
         for tier in [&produced, &self.since(&produced)] {
             for bucket in &tier.restricted {
-                let index = self
-                    .restricted
-                    .iter()
-                    .position(|b| b.key() == bucket.key())?;
+                let index = self.restricted.iter().position(|b| b.key == bucket.key)?;
                 units.push((Some(index), bucket.color, bucket.amount.clone()));
             }
             for color in mtg_contracts::mana_spend::PAYMENT_ORDER {
@@ -349,11 +346,11 @@ impl ManaPool {
             }
         }
         unrestricted.retain(|_, amount| *amount > Quantity::zero());
-        let restricted = (self.restricted.iter().zip(restricted))
+        let restricted = (restricted.into_iter().enumerate())
             .filter(|(_, amount)| *amount > Quantity::zero())
-            .map(|(bucket, amount)| RestrictedMana {
+            .map(|(bucket, amount)| RestrictedSpend {
+                bucket: bucket as u32,
                 amount,
-                ..bucket.clone()
             })
             .collect();
         Some(spend_answer(unrestricted, restricted))
@@ -362,7 +359,7 @@ impl ManaPool {
 
 fn spend_answer(
     unrestricted: BTreeMap<Color, Quantity>,
-    restricted: Vec<RestrictedMana>,
+    restricted: Vec<RestrictedSpend>,
 ) -> PayAnswer {
     if restricted.is_empty() {
         PayAnswer::Spend { unrestricted }
@@ -428,7 +425,7 @@ pub struct TapPick {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPay {
-    pub via: TapKeyword,
+    pub via: TapPayKind,
     pub symbol: TapSymbol,
 }
 
@@ -552,7 +549,7 @@ pub enum PayAnswer {
     },
     SpendRestricted {
         unrestricted: BTreeMap<Color, Quantity>,
-        restricted: Vec<RestrictedMana>,
+        restricted: Vec<RestrictedSpend>,
     },
 }
 
@@ -565,7 +562,7 @@ impl PayAnswer {
             output: None,
         }
     }
-    pub fn spending(&self) -> Option<(&BTreeMap<Color, Quantity>, &[RestrictedMana])> {
+    pub fn spending(&self) -> Option<(&BTreeMap<Color, Quantity>, &[RestrictedSpend])> {
         match self {
             Self::Spend { unrestricted } => Some((unrestricted, &[])),
             Self::SpendRestricted {
