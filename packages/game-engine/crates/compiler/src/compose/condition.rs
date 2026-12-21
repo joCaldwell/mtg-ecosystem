@@ -576,6 +576,16 @@ fn lower_clause(
                 },
             }
         }
+        C::StrictAttributeExtremum(strict)
+            if site.at == ReadAt::Resolution
+                && let Some(object) = site.object =>
+        {
+            strict_extremum(
+                site,
+                object(&format!("{path}/what"), &strict.what, false)?,
+                strict,
+            )?
+        }
         // CR 726.3, 702.131c: test membership, even for a single holder.
         C::Designation(held) => {
             let ast::ConditionDesignation { who, designation } = held.as_ref();
@@ -729,6 +739,61 @@ fn controls_greatest(
     let member = site.vars.bind();
     filter.0.push(greatest.compare(member.id(), population)?);
     Ok(Cond::Exists { set })
+}
+
+/// CR 208.3, 608.2h: "if its power is greater than each other creature's
+/// power": the object is a creature, and no other member of the printed set
+/// matches or passes its stat. The first part also answers no when the
+/// object is missing, which the negated part alone would not.
+fn strict_extremum(
+    site: &Site<'_>,
+    object: kir::Ref,
+    strict: &ast::ConditionStrictAttributeExtremum,
+) -> Result<Cond, Failure> {
+    use ast::ConditionStrictAttributeExtremumAttribute as Attribute;
+    let reject = || (site.reject)("strict_attribute_extremum");
+    let ast::ConditionStrictAttributeExtremum {
+        what: _,
+        attribute,
+        extremum: ast::AmountAttributeExtremumExtremum::Maximum,
+        among,
+    } = strict
+    else {
+        return Err(reject());
+    };
+    let mut others = public_set(among, &site.you, None, reject)?;
+    let kir::SetExpr::Matching { filter, .. } = &mut others else {
+        return Err(reject());
+    };
+    if !filter.only_creatures() {
+        return Err(reject());
+    }
+    let cmp = kir::Cmp::AtLeast;
+    let stat = |stat| kir::Amount::StatOf { object, stat };
+    filter.0.extend([
+        Atom::IsNot { object },
+        match attribute {
+            Attribute::Power => Atom::Power {
+                cmp,
+                value: stat(kir::Stat::Power),
+            },
+            Attribute::Toughness => Atom::Toughness {
+                cmp,
+                value: stat(kir::Stat::Toughness),
+            },
+        },
+    ]);
+    Ok(Cond::All {
+        conditions: vec![
+            Cond::Satisfies {
+                object,
+                filter: kir::Pred(vec![Atom::Type {
+                    kind: mtg_contracts::CardKind::Creature,
+                }]),
+            },
+            not(Cond::Exists { set: others }),
+        ],
+    })
 }
 
 /// "if [player] controls N or more [filter]", and CR 102.2-102.3: "if an
