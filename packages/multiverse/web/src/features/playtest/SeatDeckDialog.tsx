@@ -4,13 +4,14 @@ import { Button, Dialog, ErrorLine, Select } from "../../ui/index.ts";
 
 /** Chooses the deck a seat plays: this test's deck (a mirror) or another of
  * the player's own. The server deals it with the same access as opening it. */
-export function SeatDeckDialog({ seatName, current, chosen, busy, onPlay, onClose }: {
+export function SeatDeckDialog({ seatName, current, chosen, busy, error, onPlay, onClose }: {
   seatName: string;
   /** The deck under test. */
   current: { id: number; name: string };
   /** The deck the seat plays now, if any. */
   chosen: number | null;
   busy: boolean;
+  error?: string | null;
   onPlay: (deckId: number) => void;
   onClose: () => void;
 }) {
@@ -25,7 +26,7 @@ export function SeatDeckDialog({ seatName, current, chosen, busy, onPlay, onClos
         <Button variant="primary" disabled={busy || !value} onClick={() => onPlay(Number(value))}>Deal</Button>
       </>}>
       <Select aria-label="Deck" data-autofocus options={options} value={value} onChange={setValue} />
-      {decks.error && <ErrorLine>{decks.error}</ErrorLine>}
+      {(error ?? decks.error) && <ErrorLine>{error ?? decks.error}</ErrorLine>}
     </Dialog>
   );
 }

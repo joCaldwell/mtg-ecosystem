@@ -1,4 +1,4 @@
-import type { GameAdmission, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HumanSeatResult, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
+import type { BoardAdmission, BoardRefusal, BoardStart, GameAdmission, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HumanSeatResult, Opponents, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
 import type {
   CommandMeta,
   Focus as ServerFocus, FocusReport,
@@ -9,7 +9,7 @@ import type {
   AgentToken,
   PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, Row as TableRow, Mode, Phase,
   PowerProfile, PowerTargetInput, PowerAssessmentInput, BracketMapping,
-  DeckState, PublicDeckState, PublicDecision, DeckToken, TokenProducer, TokenPrinting,
+  DeckState, PublicDeckState, PublicDecision, DeckToken, TokenProducer, KnownToken, TokenPrinting,
   PublicProfile, ProfileComment, ArtPrinting, Sharing,
   PublicDeckTile, PublicDeckQuery, PublicDeckSort,
   ActivityEntry, activityPage,
@@ -32,13 +32,14 @@ import type {
   FeedItem, JoinState, myPlaygroups, playgroupPage, playgroupInbox, previewLink, createLink,
   CommentRefusal, commentInbox, deckComments,
 } from "@mtg-ecosystem/deck-builder/contracts";
-export type { TokenPrinting };
+export type { KnownToken, TokenPrinting };
 export type { PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, TableRow, Mode, Phase };
 // Wire types come through the backend's public type-only contract. Product
 // browser code never reaches private backend files or bundles their runtime;
 // a contract change fails typechecking instead of failing at runtime.
 
 
+export type { BoardAdmission, BoardRefusal, BoardStart, Opponents };
 export type { GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice };
 export type { GameServerRecord, PairingDetails };
 export type { Currency, Store, PriceSource, CardRow };
@@ -174,6 +175,12 @@ export const api = {
   /** `server_id` names one of the owner's servers; omitted, the site's own host. */
   gameAdmission: (seats: SeatChoice[], server_id?: string, signal?: AbortSignal) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { seats: seatsBody(seats), ...(server_id ? { server_id } : {}) }, signal),
   launchGame: (seats: SeatChoice[], request_id: string, server_id?: string) => request<GameLaunchResult>("POST", "/api/games", { seats: seatsBody(seats), request_id, ...(server_id ? { server_id } : {}) }),
+  /** What the engine refuses of a hand-built board, or that it takes it. */
+  checkBoard: (board: BoardStart, server_id?: string, signal?: AbortSignal) => request<{ admission: BoardAdmission }>("POST", "/api/games/board/check", { board, ...(server_id ? { server_id } : {}) }, signal),
+  /** `deck_id`: the deck whose playtest the board came from. */
+  launchBoard: (board: BoardStart, opponents: Opponents, deck_id: number, request_id: string, server_id?: string) => request<GameLaunchResult<BoardAdmission>>("POST", "/api/games", { board, opponents, deck_id, request_id, ...(server_id ? { server_id } : {}) }),
+  /** The token facts behind these oracle ids, for the board sent to the engine. */
+  knownTokens: (ids: readonly string[], signal?: AbortSignal) => request<{ tokens: Record<string, KnownToken> }>("GET", `/api/token-printings?ids=${ids.join(",")}`, undefined, signal),
   listPrecons: () => request<{ precons: PreconSummary[] }>("GET", "/api/games/precons"),
   /** The cards live games play now (the offered server release's list); 503 until the site has it. */
   playableCards: () => request<{ sha256: string; oracle_ids: string[] }>("GET", "/api/games/playable"),
