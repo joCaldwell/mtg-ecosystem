@@ -1582,11 +1582,16 @@ def guardrails(crates):
     dispatch = re.search(r'\bfn execute_kernel\s*\(', kernel)
     if dispatch is None:
         raise ValueError(f'routing ladder dispatcher execute_kernel is missing in {kernel_path}')
-    contracts_path = 'contracts/src/lib.rs'
-    contracts = sources.get(contracts_path, '')
-    instruction = re.search(r'\bimpl Instruction\s*\{', contracts)
-    if instruction is None:
-        raise ValueError(f'routing ladder recognizer declaration impl Instruction is missing in {contracts_path}')
+    instruction_sources = [
+        (path, code, match)
+        for path, code in sorted(sources.items())
+        if path.startswith('contracts/src/')
+        for match in [re.search(r'\bimpl Instruction\s*\{', code)]
+        if match is not None
+    ]
+    if not instruction_sources:
+        raise ValueError('routing ladder recognizer declaration impl Instruction is missing in contracts/src/')
+    _, contracts, instruction = instruction_sources[0]
 
     routes = []
     # A pair is one distinct downstream executor reached directly by the
