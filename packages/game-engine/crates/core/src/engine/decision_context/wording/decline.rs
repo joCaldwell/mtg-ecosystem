@@ -1,6 +1,6 @@
 //! Declining a move of an inspected card (CR 400.7, 608.2c, 701.20b).
 use super::*;
-use mtg_contracts::kir::InspectSource;
+use mtg_contracts::kir::{Amount, InspectSource};
 
 /// The next move of exactly the same revealed incarnations still applies
 /// if they never left. Otherwise only an undisturbed single top card has
@@ -35,11 +35,11 @@ pub(super) fn unmoved(txn: &RulesTxn, task: &kir::Task, what: &SetExpr) -> Optio
                 source:
                     InspectSource::LibraryTop {
                         player,
-                        count: 1,
+                        count,
                         until: None,
                     },
                 ..
-            } if shown == var && !player.is_group() => top = true,
+            } if shown == var && !player.is_group() && *count == Amount::fixed(1) => top = true,
             Node::If { .. } => {}
             Node::Seq(steps) if steps.len() == 1 => {}
             _ => return None,

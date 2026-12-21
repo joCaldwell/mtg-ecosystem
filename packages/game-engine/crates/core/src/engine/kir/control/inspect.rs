@@ -148,6 +148,14 @@ fn inspected_cards(
             // CR 701.20a: "until" reveals through the `count`th matching
             // card, or the whole library when fewer match.
             let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
+            // CR 608.2h, 107.1b: counted once, as the inspection begins; a
+            // number that is absent, zero or less shows nothing.
+            let count = match txn.evaluated_amount(task, count)? {
+                Resolved::Present(count) if count.is_positive() => {
+                    count.to_u32().map_or(usize::MAX, |count| count as usize)
+                }
+                _ => 0,
+            };
             let until_filter = until
                 .as_ref()
                 .map(|until| until_filter(txn, &until.filter))
@@ -156,7 +164,7 @@ fn inspected_cards(
             for player in players {
                 let mut enough = 0;
                 for &card in &txn.state.rules.libraries[&player] {
-                    if enough >= *count as usize {
+                    if enough >= count {
                         break;
                     }
                     if txn.state.rules.tokens.contains_key(&card) {
