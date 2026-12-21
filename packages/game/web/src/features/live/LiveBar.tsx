@@ -185,9 +185,9 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   /** Ends Full control this turn: the chip is then its button. */
   readonly onCancelFull?: (() => void) | null | undefined;
   readonly back?: LiveBack | undefined;
-  /** The Log and Effects drawers share the table's side panel. */
   /** Receives the stack button's room, for PlayTable to fill. */
   readonly stackSlot: (element: HTMLElement | null) => void;
+  /** The Log and Effects drawers share the table's side panel. */
   readonly log: { readonly open: boolean; readonly id: string; readonly onToggle: () => void };
   readonly effects: { readonly count: number; readonly open: boolean; readonly id: string; readonly onToggle: () => void };
   readonly manaWarning: boolean;

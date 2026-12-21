@@ -76,8 +76,6 @@ export interface FitResult {
   /** The seats are compact cells (FIT.seatCell floors), no life steps;
    * see seatForm. */
   readonly seatCells: boolean;
-  /** Per seat: it opens a band row after the first. */
-  readonly seatBreaks: readonly boolean[];
   /** How many rows the battlefield shows: `rows` joined to this count with
    * `joinRows`, which `gaps` follows. */
   readonly rows: number;
@@ -321,8 +319,7 @@ export function fitCards(input: FitInput): FitResult {
   const wrapped = seatFrame(seats, seatRoom), cells = seatFrame(seats, seatRoom, true);
   const frame = holds(wrapped) && wrapped.rows.length <= cells.rows.length ? wrapped : cells;
   const band = bandHeight(seats, frame);
-  const seatResult = { seatWidths: frame.widths, seatCells: frame.cells,
-    seatBreaks: seats.map((_, i) => frame.rows.some((row, r) => r > 0 && row[0] === i)) };
+  const seatResult = { seatWidths: frame.widths, seatCells: frame.cells };
   // The opening hand sits under the band.
   let hand = handLayout(input, input.opening ? band : 0);
   // Auto shows two rows when three empty ones would hold cards narrower

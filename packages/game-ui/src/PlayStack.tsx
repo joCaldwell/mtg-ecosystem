@@ -131,8 +131,11 @@ export function PlayStack({ zone, order, action, dots, onPoint, id, shares }: {
     const element = section.current, drawer = element?.parentElement;
     if (!element || !drawer) return;
     const measure = () => {
+      // All but the rows: the section's own edges, then each part and the gap after it.
+      const style = getComputedStyle(element), px = (value: string) => parseFloat(value) || 0;
       const fixed = [...element.children].filter((child) => !(child as HTMLElement).hasAttribute('data-stack-rows'))
-        .reduce((sum, child) => sum + child.getBoundingClientRect().height, 0);
+        .reduce((sum, child) => sum + child.getBoundingClientRect().height + px(style.rowGap),
+          px(style.paddingTop) + px(style.paddingBottom) + px(style.borderTopWidth) + px(style.borderBottomWidth));
       setRoom(drawer.clientHeight * (shares ? SECTION_SHARE : 1) - fixed);
     };
     measure();
@@ -140,7 +143,7 @@ export function PlayStack({ zone, order, action, dots, onPoint, id, shares }: {
     observer?.observe(drawer);
     return () => observer?.disconnect();
   }, [top?.id, Boolean(order), art, shares]);
-  const fits = (height: number) => rows.length * (height + ROW_GAP) <= room;
+  const fits = (height: number) => rows.length * (height + ROW_GAP) - ROW_GAP <= room;
   const all = [...(order?.cards ?? []), ...cards];
   useFlip(section, all.map((card) => card.id).join(' '), (id) => all.find((card) => card.id === id)?.onStack?.source ?? null, top?.id);
   function keyDown(e: KeyboardEvent<HTMLElement>) {
@@ -479,7 +482,8 @@ interface Mark {
   readonly path: string;
   readonly head: string;
   readonly ring?: Box | undefined;
-  /** A divided amount's share, on the ring's corner. */
+  /** A divided amount's share, on the ring's corner: a player's hangs at the
+   * foot, as the bar covers what is above the chips. */
   readonly share?: { readonly x: number; readonly y: number; readonly text: string } | undefined;
   readonly gone?: boolean | undefined;
   /** Present but no longer legal: dashed, its ring dashed too. */
@@ -518,7 +522,7 @@ function arrowMarks(root: HTMLElement, stack: HTMLElement, cards: readonly PlayC
     const tone = card.onStack?.tone ?? 0;
     for (const [i, target] of (card.onStack?.targets ?? []).entries()) {
       const base = { key: `${card.id}>${i}`, tone, gone: target.gone, illegal: target.legal === false };
-      const share = (ring: Box, left = 0) => target.share ? { share: { x: ring.x + ring.width - left, y: ring.y, text: target.share } } : {};
+      const share = (ring: Box, left = 0, below = false) => target.share ? { share: { x: ring.x + ring.width - left, y: below ? ring.y + ring.height : ring.y, text: target.share } } : {};
       const onStack = target.stack ? find(stack, target.stack) : null;
       if (onStack) {
         marks.push({ ...base, ...toStackObject(row, hangs ? { ...local(onStack), x: edge } : local(onStack), hangs ? 11 : undefined) });
@@ -548,7 +552,7 @@ function arrowMarks(root: HTMLElement, stack: HTMLElement, cards: readonly PlayC
       if (!route) continue;
       const ring = grow(chip, RING), n = target.share ? onChip.get(target.seat!) ?? 0 : 0;
       if (target.share) onChip.set(target.seat!, n + 1);
-      marks.push({ ...base, ...under(route), ...share(ring, n * 28) });
+      marks.push({ ...base, ...under(route), ...share(ring, n * 28, true) });
     }
   }
   return marks;

@@ -308,14 +308,15 @@ class Effects {
     ], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' }, () => node.remove());
   }
 
-  /** A short line over a seat chip: "+2 cards · Treasure", "−3 life". */
+  /** A short line that rises from a seat chip's foot, as the bar covers what is
+   * above the chip: "+2 cards · Treasure", "−3 life". */
   private float(root: HTMLElement, player: number, text: string, ms: number, reduced: boolean) {
     const chip = visible(seatChip(root, player));
     if (!chip) return;
     const frame = root.getBoundingClientRect(), node = root.ownerDocument.createElement('span');
     node.className = styles.float!;
     node.textContent = text;
-    Object.assign(node.style, { left: `${chip.left + chip.width / 2 - frame.left}px`, top: `${chip.top - frame.top}px` });
+    Object.assign(node.style, { left: `${chip.left + chip.width / 2 - frame.left}px`, top: `${chip.bottom - frame.top}px` });
     this.layer(root).append(node);
     const life = Math.max(ms * 3, 900);
     this.play(node, reduced ? [{ opacity: 1 }, { opacity: 1, offset: .85 }, { opacity: 0 }]
