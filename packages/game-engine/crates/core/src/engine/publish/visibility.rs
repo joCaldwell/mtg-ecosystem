@@ -1086,36 +1086,6 @@ fn has_self_dynamic_pt_static(txn: &RulesTxn, object: &Object) -> bool {
         })
     })
 }
-/// One row per printed static line that can still apply after the source
-/// has entered the battlefield (CR 604.1, 614.12).
-fn static_rows(definition: &Definition) -> Vec<mtg_view::VisibleStatic> {
-    let Some(labels) = definition.source_labels.as_ref() else {
-        return vec![];
-    };
-    let mut rows: Vec<mtg_view::VisibleStatic> = Vec::new();
-    let mut seen = Vec::new();
-    for (index, ability) in definition.static_abilities.iter().enumerate() {
-        if ability.functioning_zone != FunctioningZone::Battlefield
-            || ability.effect.replaces_only_own_entry()
-        {
-            continue;
-        }
-        let Some(&block) = labels.statics.get(index) else {
-            continue;
-        };
-        if seen.contains(&block) {
-            continue;
-        }
-        seen.push(block);
-        if let Some(text) = labels.blocks.get(block as usize) {
-            rows.push(mtg_view::VisibleStatic {
-                index: index as u32,
-                text: text.clone(),
-            });
-        }
-    }
-    rows
-}
 fn static_source_index(txn: &RulesTxn) -> &[CardId] {
     txn.state.rules.static_source_cache().get_or_init(|| {
         txn.state
@@ -2526,7 +2496,7 @@ fn object_core(
             })
             .collect(),
         statics: if printed_active {
-            static_rows(definition)
+            static_rows::project(txn, object, definition)?
         } else {
             vec![]
         },
