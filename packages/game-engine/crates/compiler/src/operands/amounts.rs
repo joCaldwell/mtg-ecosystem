@@ -444,27 +444,6 @@ pub(crate) fn lower_counter_amount(
 
 /// CR 122.1: the permanent counter kinds whose rules the engine executes.
 pub(crate) fn object_counter_kind(name: &str) -> Result<kir::CounterKind, Failure> {
-    match name {
-        "+1/+1" => Ok(kir::CounterKind::PlusOnePlusOne),
-        "-1/-1" => Ok(kir::CounterKind::MinusOneMinusOne),
-        // CR 122.1b: a keyword counter grants exactly its keyword; the
-        // kernel check admits only keywords whose grant the runtime executes.
-        name @ ("flying" | "first strike" | "double strike" | "deathtouch" | "haste"
-        | "hexproof" | "indestructible" | "lifelink" | "menace" | "reach" | "trample"
-        | "vigilance") => Ok(kir::CounterKind::Keyword {
-            keyword: spelled(name)
-                .ok_or_else(|| unsupported("effects.steps", "verb:put-counters:counter_kind"))?,
-        }),
-        "stun" => Ok(kir::CounterKind::Stun),
-        "lore" => Ok(kir::CounterKind::Lore),
-        "level" => Ok(kir::CounterKind::Level),
-        "time" => Ok(kir::CounterKind::Time),
-        "shield" => Ok(kir::CounterKind::Shield),
-        "finality" => Ok(kir::CounterKind::Finality),
-        name if kir::plain_counter_name(name) => Ok(kir::CounterKind::Named { name: name.into() }),
-        _ => Err(unsupported(
-            "effects.steps",
-            "verb:put-counters:counter_kind",
-        )),
-    }
+    kir::CounterKind::printed(name)
+        .ok_or_else(|| unsupported("effects.steps", "verb:put-counters:counter_kind"))
 }
