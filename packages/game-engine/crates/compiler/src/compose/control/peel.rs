@@ -776,8 +776,8 @@ pub(crate) fn may_decider(step: &ast::Effect) -> Option<Option<&ast::PlayerRef>>
 }
 
 /// CR 608.2d: peel the generic may from the typed actions that reach the
-/// shared resolution-control check. Destroy, draw, life changes, discard
-/// and mill keep their own typed optional rows.
+/// shared resolution-control check. Destroy, draw, life changes and mill
+/// keep their own typed optional rows.
 ///
 /// CR 115.1, 601.2c: a chooser that is a target player is announced with
 /// the spell's other targets, so the peeled step keeps it for
