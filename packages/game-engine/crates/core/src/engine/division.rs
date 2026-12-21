@@ -240,24 +240,22 @@ fn announced_target_count_valid(
         return Ok(entry.targets.iter().collect::<BTreeSet<_>>().len() == count);
     }
     // CR 115.3: one counted occurrence names each object and player once.
-    // Independent slots require distinct objects only where their
-    // announcement says so.
+    // Independent slots require distinct objects or players only where
+    // their announcement says so; a distinct pair shares one route.
+    fn distinct<T: PartialEq>(program: &SpellProgram, picks: &[T]) -> bool {
+        program.targets.iter().zip(picks).all(|(spec, pick)| {
+            spec.announcement
+                .distinct_from
+                .iter()
+                .all(|&prior| picks.get(prior as usize).is_some_and(|prior| prior != pick))
+        })
+    }
     Ok((program.target_group().is_none()
         || entry.targets.iter().collect::<BTreeSet<_>>().len() == entry.targets.len()
             && entry.entity_targets.iter().collect::<BTreeSet<_>>().len()
                 == entry.entity_targets.len())
-        && program
-            .targets
-            .iter()
-            .zip(&entry.targets)
-            .all(|(spec, object)| {
-                spec.announcement.distinct_from.iter().all(|&prior| {
-                    entry
-                        .targets
-                        .get(prior as usize)
-                        .is_some_and(|prior| prior != object)
-                })
-            }))
+        && distinct(program, &entry.targets)
+        && distinct(program, &entry.player_targets))
 }
 
 /// CR 601.2c, 800.4a: keep one distinct seat per pick, even after departure.

@@ -240,3 +240,34 @@ pub(crate) fn triggered_effects(
     }
     Ok(())
 }
+
+/// CR 700.2, 608.2c: a later chosen mode of a modal trigger, appended to the
+/// selection's program above the modes before it, whose targets and
+/// instructions its references never reach.
+pub(crate) fn append_triggered_mode(
+    condition: &TriggerCondition,
+    effects: &[ast::Sentence],
+    block: usize,
+    program: &mut SpellProgram,
+    vars: &VarIds,
+) -> Result<(), Failure> {
+    let floor = Floor {
+        targets: program.targets.len(),
+        instructions: program.instructions.len(),
+    };
+    append_spell_effects(
+        program,
+        effects,
+        block,
+        &mut BTreeMap::new(),
+        Scope {
+            own_zone_source: condition
+                .event()
+                .is_some_and(|event| crate::compose::graveyard_source(event, effects)),
+            floor,
+            ..trigger_scope(condition)
+        },
+        Context::Triggered,
+        vars,
+    )
+}

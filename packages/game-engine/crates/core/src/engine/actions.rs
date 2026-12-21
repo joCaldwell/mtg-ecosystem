@@ -258,7 +258,7 @@ impl RulesTxn {
         source: &Characteristics,
         source_object: Option<ObjectId>,
         entry: Option<&StackInstance>,
-        selected: &mut Vec<ObjectId>,
+        selected: &mut Vec<TargetEntity>,
     ) -> Result<bool, String> {
         has_distinct_targets(self, specs, player, source, source_object, entry, selected)
     }
@@ -527,19 +527,38 @@ fn has_distinct_targets(
     source: &Characteristics,
     source_object: Option<ObjectId>,
     entry: Option<&StackInstance>,
-    selected: &mut Vec<ObjectId>,
+    selected: &mut Vec<TargetEntity>,
 ) -> Result<bool, String> {
     let Some(spec) = specs.get(selected.len()) else {
         return Ok(true);
     };
-    for object in txn.state.rules.objects.values() {
+    // The checker pairs distinct slots of one route: objects ("another
+    // target") or players ("each mode must target a different player").
+    let candidates: Vec<TargetEntity> = if spec.route() == Some(TargetRoute::Player) {
+        txn.eligible_players(&spec.domain, player)?
+            .into_iter()
+            .map(|player| TargetEntity::Player { player })
+            .collect()
+    } else {
+        txn.state
+            .rules
+            .objects
+            .values()
+            .map(|object| TargetEntity::Object { object: object.id })
+            .collect()
+    };
+    for candidate in candidates {
         if spec
             .announcement
             .distinct_from
             .iter()
-            .any(|&prior| selected[prior as usize] == object.id)
-            || !txn.object_target_legal_by(
-                object.id,
+            .any(|&prior| selected[prior as usize] == candidate)
+        {
+            continue;
+        }
+        if let TargetEntity::Object { object } = candidate
+            && !txn.object_target_legal_by(
+                object,
                 player,
                 source,
                 source_object,
@@ -550,7 +569,7 @@ fn has_distinct_targets(
         {
             continue;
         }
-        selected.push(object.id);
+        selected.push(candidate);
         let possible =
             txn.has_distinct_targets(specs, player, source, source_object, entry, selected)?;
         selected.pop();
