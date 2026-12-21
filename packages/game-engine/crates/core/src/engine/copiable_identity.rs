@@ -1074,7 +1074,7 @@ fn copiable_values<'txn: 'c, 'c>(
             (
                 source.card,
                 entry.program_face(),
-                txn.is_face_down(source).then_some(FaceDown::Cast),
+                FaceDown::cast(txn, source.card, txn.is_face_down(source))?,
                 false,
                 None,
                 None,
@@ -1086,7 +1086,7 @@ fn copiable_values<'txn: 'c, 'c>(
         } => (
             original.card,
             original.face,
-            face_down.then_some(FaceDown::Cast),
+            FaceDown::cast(txn, original.card, face_down)?,
             false,
             None,
             None,

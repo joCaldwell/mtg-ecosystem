@@ -397,7 +397,7 @@ fn lower_casting_keyword(
         }
         // CR 702.37a-b: morph and megamorph let this
         // permanent card be cast face down (CR 708.2a).
-        "morph" | "megamorph" => {
+        "morph" | "megamorph" | "disguise" => {
             if spell_kind || definition.face_down.is_some() {
                 return Err(unsupported("keyword", "keyword:morph:source"));
             }

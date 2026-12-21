@@ -340,6 +340,35 @@ impl kir::Node {
 }
 
 impl TriggeredAbility {
+    /// CR 702.21a: ward, whether printed, granted or part of face-down values.
+    pub fn ward(payment: kir::ResolutionCost, block: u32) -> Self {
+        use kir::{Node, PlayerExpr, Pred, Ref, TargetingKind, Verb};
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        program.instructions.push(Instruction::Kernel {
+            source_block: block,
+            node: Node::UnlessPays {
+                payer: PlayerExpr::ControllerOf {
+                    object: Ref::EventStackObject,
+                },
+                payment,
+                node: Box::new(Node::Do(Verb::Counter {
+                    what: Ref::EventStackObject,
+                })),
+            },
+        });
+        Self {
+            chapter: None,
+            modal: None,
+            functioning_zone: FunctioningZone::Battlefield,
+            condition: TriggerCondition::on(kir::EventPattern::BecomesTarget {
+                object: Pred::source(),
+                by: PlayerExpr::opponents(Context::Triggered),
+                kind: TargetingKind::SpellOrAbility,
+            }),
+            program,
+        }
+    }
+
     /// CR 702.74a: "When this permanent enters, if its evoke cost was paid,
     /// its controller sacrifices it." The keyword line `block` prints it.
     pub fn evoke_sacrifice(block: u32) -> Self {

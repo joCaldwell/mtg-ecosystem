@@ -1171,7 +1171,18 @@ fn candidate_label(
             Action::TurnFaceUp { object, route } => {
                 source = describe(object, DecisionSourceKind::Spell, None);
                 match route {
-                    FaceUpRoute::Morph => "Turn up for morph",
+                    FaceUpRoute::Morph => match txn
+                        .resolve_handle(viewer, object)
+                        .ok()
+                        .and_then(|id| txn.physical_definition(id.card).ok())
+                        .and_then(|d| d.face_down.as_ref())
+                        .map(|ability| ability.kind)
+                    {
+                        Some(FaceDownKind::Morph) => "Turn up for morph",
+                        Some(FaceDownKind::Megamorph) => "Turn up for megamorph",
+                        Some(FaceDownKind::Disguise) => "Turn up for disguise",
+                        None => "Turn face up",
+                    },
                     FaceUpRoute::ManaCost => "Turn up for mana",
                 }
                 .into()

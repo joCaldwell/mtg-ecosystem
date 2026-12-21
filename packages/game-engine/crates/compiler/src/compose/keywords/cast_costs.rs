@@ -424,6 +424,10 @@ pub(in crate::compose) fn face_down(
     text: &str,
 ) -> Result<FaceDownCast, Failure> {
     let (kind, name) = match keyword.keyword.as_str() {
+        "disguise" if text.contains("{X}") => {
+            return Err(unsupported("keyword", "keyword:disguise:x"));
+        }
+        "disguise" => (FaceDownKind::Disguise, "Disguise"),
         "morph" => (FaceDownKind::Morph, "Morph"),
         "megamorph" => (FaceDownKind::Megamorph, "Megamorph"),
         other => return Err(unsupported("keyword", format!("keyword:{other}"))),

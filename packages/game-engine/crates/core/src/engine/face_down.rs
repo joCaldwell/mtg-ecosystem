@@ -79,6 +79,18 @@ pub(crate) fn face_down_definition() -> &'static Definition {
     &FACE_DOWN
 }
 
+// CR 701.58a, 702.168b: the ward is copiable (CR 708.2).
+static WARDED: LazyLock<Definition> = LazyLock::new(|| Definition {
+    triggered: vec![mtg_contracts::TriggeredAbility::ward(
+        mtg_contracts::kir::ResolutionCost::mana(ManaCost {
+            generic: 2.into(),
+            colored: vec![],
+        }),
+        0,
+    )],
+    ..FACE_DOWN.clone()
+});
+
 // CR 708.2: intern only listings in checked programs of this game's
 // cards. Scenario and catalog identity pin their order on recovery.
 // A copy may outlive both the producer and the face-down permanent.
@@ -106,6 +118,7 @@ fn listings(txn: &RulesTxn) -> &[Definition] {
                             face_down:
                                 Some(FaceDownEntry {
                                     listing: Some(listing),
+                                    ward: false,
                                 }),
                             ..
                         },
@@ -147,7 +160,11 @@ pub(super) fn entry_origin(
     entry: &mtg_contracts::kir::FaceDownEntry,
 ) -> Result<FaceDown, String> {
     let Some(listing) = &entry.listing else {
-        return Ok(FaceDown::Manifested);
+        return Ok(if entry.ward {
+            FaceDown::Cloaked
+        } else {
+            FaceDown::Manifested
+        });
     };
     let characteristics = listed_characteristics(listing);
     listings(txn)
@@ -159,8 +176,35 @@ pub(super) fn entry_origin(
 }
 
 impl FaceDown {
+    /// CR 708.4: proposals, quotes and the stack all use the printed permission.
+    pub(super) fn cast(txn: &RulesTxn, card: CardId, down: bool) -> Result<Option<Self>, String> {
+        if !down {
+            return Ok(None);
+        }
+        let permission = txn
+            .physical_definition(card)?
+            .face_down
+            .as_ref()
+            .ok_or("missing face-down cast permission")?;
+        Ok(Some(match permission.kind {
+            FaceDownKind::Morph | FaceDownKind::Megamorph => Self::Cast,
+            FaceDownKind::Disguise => Self::Disguised,
+        }))
+    }
+
+    /// CR 701.40b, 701.58b: independent of any printed turn-up permission.
+    pub(super) fn mana_turn_up(self, front: &Characteristics) -> bool {
+        match self {
+            Self::Cloaked | Self::Manifested => {
+                front.has_type(CardKind::Creature) && !front.has_type(CardKind::Land)
+            }
+            Self::Cast | Self::Disguised | Self::Listed(_) => false,
+        }
+    }
+
     pub(super) fn definition(self, txn: &RulesTxn) -> Result<&Definition, String> {
         match self {
+            Self::Cloaked | Self::Disguised => Ok(&WARDED),
             Self::Cast | Self::Manifested => Ok(face_down_definition()),
             Self::Listed(i) => listings(txn)
                 .get(i as usize)
@@ -435,12 +479,10 @@ fn special_action_cost(
                 // each X zero.
                 FaceUpRoute::ManaCost => {
                     let front = &definition.characteristics;
-                    if o.face_down != Some(FaceDown::Manifested)
-                        || !front.has_type(CardKind::Creature)
-                        || front.has_type(CardKind::Land)
-                    {
+                    if !o.face_down.is_some_and(|origin| origin.mana_turn_up(front)) {
                         return Err(
-                            "only a manifested creature card turns up for its mana cost".into()
+                            "only a manifested or cloaked creature card turns up for its mana cost"
+                                .into(),
                         );
                     }
                     Ok(front.mana_cost.clone())
