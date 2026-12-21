@@ -3,8 +3,7 @@
 use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
 use mtg_contracts::kir::{
-    Atom, Destination, MoveCause, MoveSubject, ObjectDesignation, Pred, ReplacementRule, Scope,
-    ZoneExpr,
+    Destination, MoveCause, MoveSubject, ObjectDesignation, Pred, ReplacementRule, Scope, ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -471,10 +470,15 @@ fn printed_moves(
                     member: None,
                     zone: ZoneExpr::Battlefield,
                 } if source.present_on_battlefield() && (token.is_none() || is_token) => {
-                    matches_subject(filter, is_token, &|kind| {
-                        Ok(subject.exiled_face_down.is_none()
-                            && txn.characteristics(subject.id)?.has_type(kind))
-                    })?
+                    matches_subject(
+                        filter,
+                        &MoveSubjectFacts::Live {
+                            txn,
+                            subject,
+                            token: is_token,
+                        },
+                        source.controller,
+                    )?
                 }
                 _ => false,
             };
@@ -640,9 +644,11 @@ pub(in crate::engine) fn paid_move_destination(
             && (*source != before.object || before.zone == Zone::Battlefield) =>
         {
             let token = txn.state.rules.tokens.contains_key(&before.object.card);
-            matches_subject(filter, token, &|kind| {
-                Ok(before.characteristics.has_type(kind))
-            })?
+            matches_subject(
+                filter,
+                &MoveSubjectFacts::Before { before, token },
+                before.controller,
+            )?
         }
         _ => false,
     })
@@ -697,31 +703,74 @@ fn zone_matches(proposed: Zone, zone: &ZoneExpr) -> bool {
     )
 }
 
-fn matches_subject(
-    filter: &Pred,
-    token: bool,
-    has_type: &impl Fn(CardKind) -> Result<bool, String>,
-) -> Result<bool, String> {
-    for atom in &filter.0 {
-        let matched = match atom {
-            Atom::Type { kind } => has_type(*kind)?,
-            Atom::Token => token,
-            Atom::NotToken => !token,
-            Atom::AnyOf { alternatives } => {
-                let mut found = false;
-                for alternative in alternatives {
-                    if matches_subject(alternative, token, has_type)? {
-                        found = true;
-                        break;
-                    }
-                }
-                found
-            }
-            _ => return Err("unaudited move replacement filter".into()),
-        };
-        if !matched {
-            return Ok(false);
+enum MoveSubjectFacts<'a> {
+    Live {
+        txn: &'a RulesTxn,
+        subject: &'a Object,
+        token: bool,
+    },
+    Before {
+        before: &'a ObjectBefore,
+        token: bool,
+    },
+}
+
+impl crate::query::ObjectFacts for MoveSubjectFacts<'_> {
+    fn zone(&self) -> Zone {
+        match self {
+            Self::Live { subject, .. } => subject.zone,
+            Self::Before { before, .. } => before.zone,
         }
     }
-    Ok(true)
+    fn controller(&self) -> PlayerId {
+        match self {
+            Self::Live { subject, .. } => subject.controller,
+            Self::Before { before, .. } => before.controller,
+        }
+    }
+    fn is_token(&self) -> crate::query::Tri {
+        match self {
+            Self::Live { token, .. } | Self::Before { token, .. } => (*token).into(),
+        }
+    }
+}
+
+impl crate::query::TryObjectFacts for MoveSubjectFacts<'_> {
+    type Error = String;
+    type Facts = Self;
+
+    fn base(&self) -> &Self {
+        self
+    }
+    fn try_structural(&self) -> Result<Option<std::borrow::Cow<'_, Characteristics>>, String> {
+        Ok(match self {
+            Self::Live { txn, subject, .. } => {
+                if subject.exiled_face_down.is_some() {
+                    return Ok(None);
+                }
+                Some(std::borrow::Cow::Owned(txn.characteristics(subject.id)?))
+            }
+            Self::Before { before, .. } => {
+                Some(std::borrow::Cow::Borrowed(&before.characteristics))
+            }
+        })
+    }
+}
+
+fn matches_subject(
+    filter: &Pred,
+    subject: &MoveSubjectFacts<'_>,
+    you: PlayerId,
+) -> Result<bool, String> {
+    use crate::query::Tri;
+    match crate::query::try_matches_pred(subject, you.into(), filter)? {
+        Tri::Yes => Ok(true),
+        Tri::No => Ok(false),
+        Tri::Unknown => match subject {
+            MoveSubjectFacts::Live { subject, .. } if subject.exiled_face_down.is_some() => {
+                Ok(false)
+            }
+            _ => Err("unaudited move replacement filter".into()),
+        },
+    }
 }

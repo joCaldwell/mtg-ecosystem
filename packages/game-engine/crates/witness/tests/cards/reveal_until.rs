@@ -176,4 +176,42 @@ fn found_aura_enters_or_goes_to_hand_and_every_revealed_card_goes_to_hand() {
             "hand 0=3; known 1=3/; lib_order 0=6",
         ),
     ]);
+
+    // CR 201.2a, 709.4a: revealing until a card named Warden stops at Warrant // Warden.
+    let mut hunt = mtg_witness::lower(record!(witness_only "05079479-86a6-4041-a395-83d325b6ddb7"));
+    let [
+        Instruction::Kernel {
+            node:
+                mtg_contracts::kir::Node::Inspect {
+                    source:
+                        mtg_contracts::kir::InspectSource::LibraryTop {
+                            until: Some(until), ..
+                        },
+                    ..
+                },
+            ..
+        },
+    ] = hunt.spell.as_mut().unwrap().instructions.as_mut_slice()
+    else {
+        panic!("unexpected Treasure Hunt program");
+    };
+    until.filter = mtg_contracts::kir::Pred(vec![mtg_contracts::kir::Atom::Named {
+        name: "Warden".into(),
+    }]);
+    hunt.source_labels = None;
+    hunt.capabilities = hunt.requirements();
+    hunt.validate().unwrap();
+    let mut g = mtg_witness::board_defs([
+        hunt,
+        mtg_witness::lower(record!("19053c47-97ce-4a25-a92c-1f4061e85bf3")),
+    ])
+    .hand(0, "Treasure Hunt")
+    .battlefield_n(0, "Island", 2)
+    .card("Forest", 0, 0, Zone::Library { owner: PlayerId(0) })
+    .card("Warrant", 0, 0, Zone::Library { owner: PlayerId(0) })
+    .card("Island", 0, 0, Zone::Library { owner: PlayerId(0) })
+    .libraries("Plains", 4)
+    .start();
+    exec(&mut g, "play 0 pay=1,2");
+    check(&g, "hand 0=2; zone 3=H0; zone 4=H0; zone 5=L0; known 1=2/");
 }

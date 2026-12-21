@@ -12,7 +12,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Atom, Cmp, Cond, DamageEvent, DamageKindFilter, DamageModification, DamageRecipients, DamageTo,
+    Cond, DamageEvent, DamageKindFilter, DamageModification, DamageRecipients, DamageTo,
     PlayerExpr, Pred, PreventionAmount, PreventionShield, PreventionSources, Ref,
     ResolvedPrevention, Scope, StaticRule,
 };
@@ -38,14 +38,6 @@ fn kind_matches(filter: DamageKindFilter, kind: DamageKind) -> bool {
 
 fn same_incarnation(left: ObjectId, right: ObjectId) -> bool {
     left.card == right.card && left.incarnation == right.incarnation
-}
-
-fn compare(left: &Quantity, cmp: Cmp, right: &Quantity) -> bool {
-    match cmp {
-        Cmp::Exactly => left == right,
-        Cmp::AtMost => left <= right,
-        Cmp::AtLeast => left >= right,
-    }
 }
 
 /// CR 615.1, 615.10: the damage a static prevention prevents from one event.
@@ -305,110 +297,7 @@ fn damage_fact_matches(
     holder: Option<ObjectId>,
     fact: &ObjectBefore,
 ) -> bool {
-    let c = &fact.characteristics;
-    let stat = |value: &Option<Quantity>, cmp: &Cmp, bound: &mtg_contracts::kir::Amount| {
-        value
-            .as_ref()
-            .zip(bound.as_fixed())
-            .is_some_and(|(value, bound)| compare(value, *cmp, bound))
-    };
-    filter.0.iter().all(|atom| match atom {
-        Atom::Type { kind } => c.has_type(*kind),
-        Atom::NotType { kind } => !c.has_type(*kind),
-        Atom::AnyType { kinds } => kinds.iter().any(|k| c.has_type(*k)),
-        Atom::Subtype { subtype } => c.has_subtype(subtype),
-        Atom::NotSubtype { subtype } => !c.has_subtype(subtype),
-        Atom::Basic => c.basic,
-        Atom::NotBasic => !c.basic,
-        Atom::ManaCostX {} => c.mana_cost_x > 0,
-        Atom::Legendary => c.legendary,
-        Atom::NotLegendary => !c.legendary,
-        Atom::Color { color } => c.colors.contains(color),
-        Atom::NotColor { color } => !c.colors.contains(color),
-        Atom::ControlledBy { player } => txn.static_player(player, you, fact.controller),
-        Atom::OwnedBy { player } => txn.static_player(player, you, fact.owner),
-        Atom::Token => txn.state.rules.tokens.contains_key(&fact.object.card),
-        Atom::NotToken => !txn.state.rules.tokens.contains_key(&fact.object.card),
-        Atom::ClassLevel { cmp, level } => fact.designations.level_matches(*cmp, *level),
-        Atom::Designated { designation } => fact.effective_designations.has(*designation),
-        Atom::Tapped => fact.tapped,
-        Atom::Untapped => !fact.tapped,
-        Atom::Attacking { defender } => {
-            crate::query::attacking_matches(
-                Some(
-                    txn.state
-                        .rules
-                        .combat
-                        .iter()
-                        .find(|attack| same_incarnation(attack.attacker, fact.object))
-                        .map(Attacker::attacked),
-                ),
-                defender.as_ref(),
-                you,
-            ) == crate::query::Tri::Yes
-        }
-        Atom::Unblocked => {
-            txn.unblocked_attacker(|attacker| same_incarnation(attacker, fact.object))
-        }
-        Atom::Blocking => txn
-            .state
-            .rules
-            .blocking_creatures
-            .iter()
-            .any(|blocker| same_incarnation(*blocker, fact.object)),
-        Atom::ManaValue { cmp, value } => value
-            .as_fixed()
-            .is_some_and(|bound| compare(&txn.mana_value_of(fact.object, c), *cmp, bound)),
-        Atom::Power { cmp, value } => stat(&c.power, cmp, value),
-        Atom::Toughness { cmp, value } => stat(&c.toughness, cmp, value),
-        Atom::Keyword { keyword } => fact.keywords.contains(keyword),
-        Atom::NotKeyword { keyword } => !fact.keywords.contains(keyword),
-        Atom::IsNot { object } => {
-            *object == Ref::Source
-                && holder.is_some_and(|holder| !same_incarnation(holder, fact.object))
-        }
-        // CR 301.5, 303.4: the object the rule's holder is attached to.
-        Atom::Is {
-            object: Ref::AttachedTo,
-        } => holder
-            .and_then(|holder| txn.current(holder).ok())
-            .and_then(|holder| holder.attached_to)
-            .and_then(AttachmentHost::object)
-            .is_some_and(|host| same_incarnation(host, fact.object)),
-        // CR 903.3: commander designation belongs to the card.
-        Atom::CommanderOf { player } => txn
-            .state
-            .rules
-            .commanders
-            .history(fact.object.card)
-            .is_some_and(|history| txn.static_player(player, you, history.owner)),
-        // CR 122.1, 608.2h: the counters it had when the damage was dealt.
-        Atom::Counters {
-            counter,
-            cmp,
-            value,
-        } => compare(
-            &fact.restored_object().counters_of(counter.as_ref()),
-            *cmp,
-            value,
-        ),
-        Atom::AnyOf { alternatives } => alternatives
-            .iter()
-            .any(|p| txn.damage_fact_matches(p, you, holder, fact)),
-        // CR 700.9: the damage-time facts keep no attachments.
-        Atom::Is { .. }
-        | Atom::AttachedTo { .. }
-        | Atom::Equipped
-        | Atom::Modified
-        | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {}
-        | Atom::ChosenValue { .. }
-        | Atom::SharesValue { .. }
-        | Atom::History { .. } => false,
-        // The checker admits no name in a damage filter (CR 609.7a: the
-        // damage-time facts carry no names).
-        Atom::Named { .. } | Atom::NotNamed { .. } => false,
-    })
+    crate::query::matches_pred(&txn.before_facts(fact, holder), you, filter).is_yes()
 }
 fn damage_source_in(
     txn: &RulesTxn,

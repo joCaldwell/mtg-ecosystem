@@ -710,6 +710,17 @@ impl RulesTxn {
         object_names(self, object)
     }
 
+    /// CR 201.2, 609.7a, 708.2a, 709.3b: the names of a frozen `ObjectBefore`
+    /// appearance, following the same face-down and split-card rules as
+    /// [`Self::object_names`].
+    #[inline]
+    pub(crate) fn fact_names<'txn>(
+        &'txn self,
+        fact: &ObjectBefore,
+    ) -> Result<Vec<&'txn str>, String> {
+        fact_names(self, fact)
+    }
+
     /// The printed face `key` names.
     #[inline]
     pub(crate) fn face_definition(&self, key: ValuesKey) -> Result<&Definition, String> {
@@ -1118,6 +1129,35 @@ fn object_names<'txn>(txn: &'txn RulesTxn, object: &Object) -> Result<Vec<&'txn 
         Zone::Stack if object.id.face != CardFace::Fused => vec![
             &card
                 .face(object.id.face)
+                .ok_or("card has no selected face")?
+                .name,
+        ],
+        _ if card.layout == FaceLayout::Split => std::iter::once(&card.name)
+            .chain(card.back_face.as_deref().map(|half| &half.name))
+            .map(String::as_str)
+            .collect(),
+        _ => vec![&card.name],
+    };
+    Ok(names.into_iter().filter(|name| !name.is_empty()).collect())
+}
+fn fact_names<'txn>(txn: &'txn RulesTxn, fact: &ObjectBefore) -> Result<Vec<&'txn str>, String> {
+    if fact.face_down.is_some() || fact.exiled_face_down.is_some() {
+        return Ok(vec![]);
+    }
+    if fact.zone == Zone::Battlefield {
+        let values = copiable_values(txn, fact.view())?;
+        if let Some(lock) = values.lock() {
+            return Ok(lock.names(values.definition));
+        }
+    }
+    let card = definition(txn, fact.object.card)?;
+    let names: Vec<&str> = match fact.zone {
+        Zone::Stack | Zone::Battlefield if card.layout != FaceLayout::Split => {
+            vec![&fact_definition(txn, fact)?.name]
+        }
+        Zone::Stack if fact.object.face != CardFace::Fused => vec![
+            &card
+                .face(fact.object.face)
                 .ok_or("card has no selected face")?
                 .name,
         ],
