@@ -1,5 +1,6 @@
 /** Product coordination DTOs, not replacements for native rules/SDK DTOs. */
 import type { BoardRefusal, BoardStart } from "@multiverse/game-server-sdk";
+export type { BoardRefusal, BoardStart };
 export type GameCards = ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
 /** One of the owner's decks at a revision. */
 export interface GameDeck {
