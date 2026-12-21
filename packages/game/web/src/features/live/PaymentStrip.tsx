@@ -63,11 +63,13 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   changes?: readonly string[];
 }) {
   const total = BigInt(shape.cost.generic);
-  const choices = spell?.hybrid_colors ?? [];
   // The life this payment will still take, as core counts it (CR 119.4).
   const life = shape.life && shape.life !== '0' ? shape.life : null;
   const hasChosenCosts = !!spell?.selected_additional_costs?.length;
-  const symbols = printed?.match(/[^{}]+(?=})/g) ?? (base ? [
+  // CR 118.9d: the route replaces all printed symbols, including X and hybrid.
+  const route = spell?.base_cost;
+  const manaText = route ? costText(route) : printed;
+  const symbols = manaText?.match(/[^{}]+(?=})/g) ?? (!route && base ? [
     ...Array.from({ length: base.mana_cost_x ?? 0 }, () => 'X'),
     ...(base.mana_cost.generic === '0' ? [] : [base.mana_cost.generic]),
     ...base.mana_cost.colored, ...(base.hybrid_mana ?? []).map(hybridToken),
@@ -77,10 +79,7 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   // Taps pay the generic due, tax included, the base pip first.
   const all = total + full.generic, taxDue = tax < all ? tax : all, generic = all - taxDue, baseTaps = full.generic < generic ? full.generic : generic;
   const tapText = [...full.colored.filter(c => c.at === null).map(c => `{${c.color}}`), full.generic > 0n && `{${full.generic}}`].filter(Boolean).join(', ');
-  // CR 702.34a: printed flashback pays its own cost, which core does not send,
-  // so the printed pips are not what a cost change changed. A granted
-  // flashback (permission) pays the mana cost, so its pips stay.
-  const showPrinted = symbols.length > 0 && !(spell?.flashback && !spell.permission_oracle_id && changes.length > 0) && (choices.length > 0 || !!base?.mana_cost_x || changes.length > 0 || !!spell?.flashback || hasChosenCosts);
+  const showPrinted = symbols.length > 0 && (!!route || !!spell?.hybrid_colors?.length || !!base?.mana_cost_x || changes.length > 0 || hasChosenCosts);
   const remaining = paid && [due(paid) > 0n && `{${due(paid)}}`, ...paid.remaining.colored.map(c => `{${c}}`), paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
   // Spoken, never the braces: "3 generic, black, −2 generic from Price of Fame, 1 generic, black".
   const description = spokenMana([showPrinted && symbols.map(s => `{${s}}`).join(''), ...changes, costText(shape.cost), tax > 0n && `includes ${tax} tax`, tapText && `${tapText} tapped`,
