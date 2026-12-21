@@ -280,6 +280,8 @@ export function useDecisionRow({
           onSelect: () => respond(finishAnswer(true)) },
         { id: 'activate', label: payment.production.activate, title: staged?.effect || undefined, disabled: !staged || !!payment.chooser,
           onSelect: () => { if (staged) payment.activate(staged.plan); } },
+        // Core's plan for the whole cost, with any land staged by hand.
+        ...(pilot ? [{ id: 'auto', label: 'Auto-pay', disabled: !payment.payable, onSelect: payment.pay }] : []),
       ];
       return { ...words, options: [], commits, busy: !payment.ready, primary: 'activate',
         ...(!payment.production.exit && { keyed: ['finish'], space: staged ? 'activate' : 'finish' }),

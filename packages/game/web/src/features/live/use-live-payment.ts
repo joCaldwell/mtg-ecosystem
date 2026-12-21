@@ -37,7 +37,8 @@ export function useLivePayment({
   const { exchange, hostStops, hostKey, hostSent, topEntry } = autopilot;
   const sources = useMemo(() => asked ? paymentSources(asked) : null, [asked]);
   const production = explanation?.production;
-  const payAnchor = asked && !production ? paymentAnchor(asked, view) : null;
+  // Attack and block costs anchor to their declaration (COR-120), so they auto-pay too.
+  const payAnchor = asked ? paymentAnchor(asked, view) : null;
   const payKey = anchorKey(payAnchor);
   const payStack = payAnchor?.anchor === 'stack' ? payAnchor.stack : null;
   const payResolving = !!payStack && !!view.stack.at(-1)?.cast_complete;
@@ -92,7 +93,8 @@ export function useLivePayment({
   const resetEdit = () => setEdit(null);
   /** Opens a source's outputs on the card, keeping the picks staged now. */
   const openChooser = (id: string) => setEdit((e) => ({ key: identity, picks: e?.key === identity ? e.picks : null, chooser: id }));
-  const equivalent = !!produce?.equivalent && !!payKey && !!pilot && !edited && note?.key !== payKey;
+  // An attack or block tax waits for Auto-pay: the player sees it only once declaring.
+  const equivalent = !!produce?.equivalent && !!payKey && !production && !!pilot && !edited && note?.key !== payKey;
   const [adviceRead, setAdviceRead] = useState<AdviceRead | null>(null);
   const [retries, setRetries] = useState(0);
   // The revision of the latest decision's own context.
