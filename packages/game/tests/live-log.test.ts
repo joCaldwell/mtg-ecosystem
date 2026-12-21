@@ -9,6 +9,7 @@ import { decisionBudget, enqueue, heldSeat, overdue, owedBy, stepBeats, withArri
 import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
 import { observeLog, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
+import { keepLog, takeLog } from '../web/src/session/effects/kept-table.ts';
 import opening from './current-opening.ts';
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 
@@ -63,6 +64,19 @@ function lines(log: LiveLog, v: View = log.view!): string[] {
   return liveLogPanel(log, v, metadata).turns.flatMap((row) => row.turns ?? [row]).flatMap((turn) => turn.runs().flatMap((run) =>
     run.lines.flatMap((line) => [`${run.seat ? run.name : 'You'}: ${line.parts.map(text).join('')}${line.digest ? ` · ${line.digest}` : ''}`, ...(line.details ?? []).map((d) => `  ${d.parts.map(text).join('')}`)])));
 }
+
+test('a reload keeps the lines this tab read, and the log goes on', () => {
+  const kept = new Map<string, string>(), was = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) } });
+  try {
+    const held = view({ objects: [card('h', 'land', hand())] }), played = view({ lands: 1, objects: [card('l', 'land', field)] });
+    const before = read(held, played);
+    keepLog(before);
+    const after = observeLog(takeLog('match'), 'match', steps(played, view({ lands: 1, objects: [card('l', 'land', field)], players: [seat(0, { life: '38' }), seat(1)] })));
+    assert.ok(lines(before).length);
+    assert.deepEqual(lines(after), [...lines(before), 'You: Lost 2 life (38)']);
+  } finally { if (was) Object.defineProperty(globalThis, 'sessionStorage', was); else Reflect.deleteProperty(globalThis, 'sessionStorage'); }
+});
 
 test('public ballots are visible on resume and logged once as a vote progresses', () => {
   const vote = { id: 0, turn: 3, source: { kind: 'spell' as const, oracle_id: 'bolt' }, options: ['death', 'torture'] };
