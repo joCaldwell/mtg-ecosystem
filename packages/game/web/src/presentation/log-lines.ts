@@ -124,9 +124,9 @@ export const both = (a: Did, b: Did): Did => ({ ...a,
   ...(a.n !== undefined && b.n !== undefined ? { n: a.n + b.n } : {}) });
 const COUNT = /^ ×(\d+)$/;
 const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights', 'adds', 'on', 'copies', 'did']);
-/** A line's words with each card as a slot and any count dropped. */
+/** A line's words with each card as a slot (a Room's door by its half) and any count dropped. */
 export const shape = (parts: readonly LogPart[]) => JSON.stringify(parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p.replace(/^ were /, ' was ').replace(/ each to $/, ' to ')])
-  : 'object' in p || 'oracle_id' in p ? [0] : 'more' in p ? [p.count] : [p]));
+  : 'object' in p ? [p.half ?? 0] : 'oracle_id' in p ? [0] : 'more' in p ? [p.count] : [p]));
 /** A line's only card, when it names exactly one and carries no more than handles. */
 function soleCard(entry: LogEntry): { readonly at: number; readonly object: VisibleObject } | null {
   // A prevented hit reads alone, as its details do.
