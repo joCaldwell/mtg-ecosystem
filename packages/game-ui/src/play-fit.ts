@@ -116,7 +116,7 @@ export const FIT = {
   seatSide: 190, // a compact cell this wide keeps total, name and menu side by side (a full chip's name room); narrower, they stack
   seatWords: 128, // a stacked cell this wide says "Hand 7"; narrower, a glyph and the number
   seatCell: 70, // a compact cell's narrowest: total over name over chips
-  seatGap: 6, // between seats, and the band's inset around them: one unit
+  seatGap: 6, // between seats, and the band's inset at its sides: one unit
   seatTop: 4, // the field's top room under the band
   overlapLimit: .3, // the least of each hand card shown before the hand scrolls
   wide: 8, // hand cards shown whole, side by side; more overlap
@@ -181,7 +181,7 @@ function handLayout(input: FitInput, band = 0, most = Infinity): { hand: number;
   const inPlay = Math.min(most, handCard(sized, input.height));
   // The opening seven fill about 60% of the free height under the band in
   // one row across the board; on most screens the board's width binds first.
-  const cap = opening ? (input.height - FIT.pad * 2 - FIT.promptRoom - band) * FIT.openingShare / RATIO : inPlay;
+  const cap = opening ? (input.height - (band ? FIT.pad : FIT.pad * 2) - FIT.promptRoom - band) * FIT.openingShare / RATIO : inPlay;
   const hand = Math.floor(Math.max(FIT.handMin, Math.min(cap, (sizedRoom - gap * (shown - 1)) / shown)));
   const step = Math.min(n <= shown ? hand + gap : hand * (1 - FIT.handOverlap), n > 1 ? (room - hand) / (n - 1) : Infinity);
   return step >= hand * FIT.overlapLimit ? { hand, step, scroll: false } : { hand, step: hand * FIT.overlapLimit, scroll: true };
@@ -289,11 +289,11 @@ export function seatForm(cells: boolean | undefined, width: number | undefined):
   return width < FIT.seatSide ? 'stack' : 'side';
 }
 
-/** The band's height with the field's gap under it: a strip per row, the
- * gaps between them and the band's inset. */
+/** The band's height with the field's gap under it: a strip per row and the
+ * gaps between them, from the table's very top. */
 function bandHeight(seats: readonly FitSeat[], frame: SeatFrame): number {
   if (!seats.length) return 0;
-  return frame.rows.length * (FIT.seatStrip + FIT.seatGap) + FIT.seatGap + FIT.rowGap;
+  return frame.rows.length * (FIT.seatStrip + FIT.seatGap) - FIT.seatGap + FIT.rowGap;
 }
 
 /** A board with a card in each of its rows: what the band's wrapping leaves
@@ -305,7 +305,7 @@ export function fitCards(input: FitInput): FitResult {
   const width = fieldWidth(input.width), seatRoom = bandWidth(input.width), base = baseCard(input.width);
   const top = seats.length ? FIT.seatTop : FIT.fieldTop;
   // The hand lies on the shelf, FIT.shelf under the felt's rim.
-  const room = input.height - FIT.pad - top - FIT.inset - FIT.shelf - FIT.rowGap
+  const room = input.height - (seats.length ? 0 : FIT.pad) - top - FIT.inset - FIT.shelf - FIT.rowGap
     - (input.prompt ? input.prompt + FIT.rowGap : 0);
   // Full seats while every row holds its floors, a board with a card in
   // each row still fits under the band at its smallest, and they need no
