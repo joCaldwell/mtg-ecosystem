@@ -21,7 +21,7 @@ import { useLiveDecisionBand } from './LiveDecisionBand.tsx';
 import { clickable, MOVES, NO_CARDS, NO_RULES, sourceName, tableCards, withHandOrder, type BrowseState, type DraftState, type DraftStep, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
 import { useStackDecision } from './StackDecision.tsx';
 import { useLiveAdapter } from './use-live-adapter.ts';
-import { useLiveAutopilot, useSyncHostStops } from './use-live-autopilot.ts';
+import { useLiveAutopilot } from './use-live-autopilot.ts';
 import { useLiveBar } from './use-live-bar.tsx';
 import { useLiveDrawers } from './use-live-drawers.tsx';
 import { useLiveForm } from './use-live-form.tsx';
@@ -304,7 +304,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     view, asked, draft, request, explanation, current, inFlight, identity, requestKey,
     pick, browse, cardAt, advise, pilot, autopilot, respond, onTake: take,
   });
-  useSyncHostStops(pilot, autopilot, !!payment.running);
 
   const stage = useLiveStage({
     model, view, request, asked, explanation, current, identity, requestKey, library, pick, pairing,

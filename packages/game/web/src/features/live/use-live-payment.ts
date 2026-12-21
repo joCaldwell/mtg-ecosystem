@@ -5,7 +5,7 @@ import { adviceAt, announce, autoPayState, finishAnswer, hybridPick, hybridToken
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import type { View } from '../../presentation/live-play.ts';
-import type { LiveAutopilot } from './use-live-autopilot.ts';
+import { useSyncHostStops, type LiveAutopilot } from './use-live-autopilot.ts';
 import type { BrowseState, Payment } from './live-table-model.ts';
 
 export interface LivePaymentInput {
@@ -57,6 +57,9 @@ export function useLivePayment({
   const [note, setNote] = useState<{ readonly stack: string; readonly resolving: boolean; readonly text: string } | null>(null);
   const runState = run ? autoPayState(run, request, view) : null;
   const running = runState === 'running' ? run : null;
+  // New stops replace the host's auto-pay, so they wait for it to end; this
+  // runs before the auto-pay effects below, as it must.
+  useSyncHostStops(pilot, autopilot, !!running);
   const stopRun = (from: AutoPayRun, text: string) => { setRun((now) => now === from ? null : now); setNote({ stack: from.stack, resolving: from.resolving, text }); };
   useEffect(() => {
     if (run && runState === 'stopped') stopRun(run, 'Payment paused');
