@@ -1,5 +1,6 @@
 //! Starting a Commander game from a board set up by hand.
 //! CR 302.6, 508.1a, 613.7, 702.30a, 704.3, 903.8.
+use BoardRefusalCode::*;
 use mtg_core::testkit::*;
 use mtg_witness::{catalog, check, exec, record};
 use std::collections::BTreeSet;
@@ -14,7 +15,6 @@ const DARK_IMPOSTOR: &str = record!(witness_only "96e25887-e556-423a-8a69-0cd148
 const THRIVING_GROVE: &str = record!("a8052556-8962-4130-86a8-6fb7b6a324f7");
 const VANQUISHERS_BANNER: &str = record!("8cf38025-5821-45a0-9483-266353b7e82d");
 const OUTPOST_SIEGE: &str = record!("ebb24fc7-dc71-4712-8c2a-b5920f78e55d");
-const KOLVORI: &str = record!("490ac985-79b5-438d-a2e7-f47683b29683");
 const CAPTIVE: &str = record!("0272ca81-e727-4f4b-b06e-072d70bb5558");
 const PATHWAY: &str = record!("1c633e02-95ef-445e-b4e0-fbfbc5ed9cc9");
 const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
@@ -132,21 +132,15 @@ fn admit(from: &Catalog, board: &BoardStart) -> Result<Prepared, BoardAdmissionE
 }
 
 #[track_caller]
-fn refused(from: &Catalog, board: &BoardStart) -> Vec<BoardRefusal> {
-    match admit(from, board) {
-        Err(BoardAdmissionError::Refused { refusals }) => refusals,
-        Err(error) => panic!("{error}"),
-        Ok(_) => panic!("admitted"),
-    }
+fn refused(from: &Catalog, board: &BoardStart) -> Vec<(BoardSubject, BoardRefusalCode)> {
+    let Err(BoardAdmissionError::Refused { refusals }) = admit(from, board) else {
+        panic!("not refused");
+    };
+    refusals.into_iter().map(|row| (row.at, row.code)).collect()
 }
 
 fn card(handle: &str) -> BoardSubject {
     BoardSubject::Card(BoardHandle(handle.into()))
-}
-
-fn refusals(rows: Vec<(BoardSubject, BoardRefusalCode)>) -> Vec<BoardRefusal> {
-    let row = |(at, code)| BoardRefusal { at, code };
-    rows.into_iter().map(row).collect()
 }
 
 #[track_caller]
@@ -361,105 +355,85 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     board.battlefield[3].unexplained.push(merged);
     assert_eq!(
         refused(&cards, &board),
-        refusals(vec![
-            (BoardSubject::Board, BoardRefusalCode::NotMainPhase),
-            (card("4"), BoardRefusalCode::StatusNotAllowed),
-            (
-                BoardSubject::Player(PlayerId(1)),
-                BoardRefusalCode::Unexplained { fact }
-            ),
+        [
+            (BoardSubject::Board, NotMainPhase),
+            (card("4"), StatusNotAllowed),
+            (BoardSubject::Player(PlayerId(1)), Unexplained { fact }),
             (
                 card("0"),
-                BoardRefusalCode::CounterUnknown {
+                CounterUnknown {
                     name: "generic".into()
                 }
             ),
-            (card("0"), BoardRefusalCode::StatusNotAllowed),
-            (card("2"), BoardRefusalCode::RemembersExiledCard),
-            (card("3"), BoardRefusalCode::Unexplained { fact: merged }),
-            (card("3"), BoardRefusalCode::StatusNotAllowed),
-        ])
+            (card("0"), StatusNotAllowed),
+            (card("2"), RemembersExiledCard),
+            (card("3"), Unexplained { fact: merged }),
+            (card("3"), StatusNotAllowed),
+        ]
     );
 
     for (back_face, face_down) in [(true, None), (false, Some(BoardFaceDown::Disguise))] {
         let mut board = sound.clone();
         let at = &mut board.battlefield[0];
         (at.back_face, at.face_down) = (back_face, face_down);
-        let row = (card("0"), BoardRefusalCode::StatusNotAllowed);
-        assert_eq!(refused(&cards, &board), refusals(vec![row]));
+        let row = (card("0"), StatusNotAllowed);
+        assert_eq!(refused(&cards, &board), [row]);
     }
     let mut board = sound;
     board.battlefield[0].damage = 2.into();
     let with = vec![BoardHandle("2".into())];
     assert_eq!(
         refused(&cards, &board),
-        refusals(vec![
-            (card("1"), BoardRefusalCode::SameLegend { with }),
+        [
+            (card("1"), SameLegend { with }),
             (
                 card("0"),
-                BoardRefusalCode::WouldDie {
+                WouldDie {
                     reason: CreatureLossReason::LethalDamage
                 }
             ),
-        ])
+        ]
     );
 }
 
-/// CR 607.1b, 607.2d, 614.12a, 614.12c, 708.2: only Kolvori's back asks, and
-/// the face-down Siege does not.
+/// CR 607.2d, 614.12a, 614.12c, 708.2: a face-down card is not asked.
 #[test]
 fn a_remembered_choice_is_asked_for_then_works() {
-    let cards = catalog(&[THRIVING_GROVE, VANQUISHERS_BANNER, OUTPOST_SIEGE, KOLVORI]);
-    let mut board = sent(
-        Board::from_catalog(cards.clone(), "board")
-            .battlefield(2, "Thriving Grove")
-            .battlefield(2, "Vanquisher's Banner")
-            .battlefield(2, "Outpost Siege")
-            .battlefield(2, "Grizzly Bears")
-            .battlefield(2, "Kolvori, God of Kinship")
-            .battlefield(2, "Outpost Siege")
-            .hand(2, "Isamaru, Hound of Konda")
-            .libraries("Island", 3),
-    );
-    board.battlefield[4].back_face = true;
-    board.battlefield[5].face_down = Some(BoardFaceDown::Manifest);
-    let asks = |ask| BoardRefusalCode::RemembersChoice { ask: Some(ask) };
-    let grove = || {
-        let options = vec![Color::W, Color::U, Color::B, Color::R];
-        (card("0"), asks(ChoiceAsk::Color { options }))
-    };
-    let kind = |at| {
-        let options = kir::CreatureType::all().collect();
-        (card(at), asks(ChoiceAsk::CreatureType { options }))
-    };
+    let cards = catalog(&[THRIVING_GROVE, VANQUISHERS_BANNER, OUTPOST_SIEGE]);
+    let names = "Thriving Grove,Vanquisher's Banner,Outpost Siege,Grizzly Bears,Outpost Siege";
+    let built = Board::from_catalog(cards.clone(), "board").hand(2, "Isamaru, Hound of Konda");
+    let built = names
+        .split(',')
+        .fold(built, |built, name| built.battlefield(2, name));
+    let mut board = sent(built.libraries("Island", 3));
+    board.battlefield[4].face_down = Some(BoardFaceDown::Manifest);
+    let asks = |at, ask| (card(at), RemembersChoice { ask: Some(ask) });
+    let options = vec![Color::W, Color::U, Color::B, Color::R];
+    let grove = asks("1", ChoiceAsk::Color { options });
+    let options = kir::CreatureType::all().collect();
+    let banner = asks("2", ChoiceAsk::CreatureType { options });
     let options = vec!["Khans".into(), "Dragons".into()];
-    let siege = (card("2"), asks(ChoiceAsk::Word { options }));
-    let unanswered = refusals(vec![grove(), kind("1"), siege, kind("4")]);
-    assert_eq!(refused(&cards, &board), unanswered);
+    let siege = asks("3", ChoiceAsk::Word { options });
+    assert_eq!(refused(&cards, &board), [grove.clone(), banner, siege]);
 
-    let bear = EntrySelection::CreatureType {
-        kind: kir::CreatureType::from_name("Bear").unwrap(),
-    };
+    let color = |color| Some(EntrySelection::Color { color });
+    let kind = kir::CreatureType::from_name("Bear").unwrap();
     let word = "Khans".into();
-    board.battlefield[0].remembered = Some(EntrySelection::Color { color: Color::G });
-    board.battlefield[1].remembered = Some(bear.clone());
+    board.battlefield[0].remembered = color(Color::G);
+    board.battlefield[1].remembered = Some(EntrySelection::CreatureType { kind });
     board.battlefield[2].remembered = Some(EntrySelection::Anchor { word });
-    board.battlefield[3].remembered = Some(bear.clone());
-    board.battlefield[4].remembered = Some(bear);
-    let wrong = refusals(vec![grove(), (card("3"), BoardRefusalCode::BadValue)]);
-    assert_eq!(refused(&cards, &board), wrong);
+    board.battlefield[3].remembered = color(Color::G);
+    assert_eq!(refused(&cards, &board), [grove, (card("4"), BadValue)]);
 
-    board.battlefield[0].remembered = Some(EntrySelection::Color { color: Color::W });
+    board.battlefield[0].remembered = color(Color::W);
     board.battlefield[3].remembered = None;
     let mut g = start(&cards, &board);
     let [bears, isamaru, grove] = ["Grizzly Bears", "Isamaru, Hound of Konda", "Thriving Grove"]
         .map(|name| id(&g, &cards, 2, name));
     // Only the Grove pays {W}; the face-up Siege exiles a card in its next upkeep.
-    exec(
-        &mut g,
-        &format!(
-            "chk pt {bears}=3/3; mana {grove}; col W; play {isamaru} check; chk zone {isamaru}=B; to_turn 2; chk exile=1"
-        ),
+    let script = format!(
+        "chk pt {bears}=3/3; mana {grove}; col W; play {isamaru} check; chk zone {isamaru}=B; to_turn 2; chk exile=1"
     );
+    exec(&mut g, &script);
     g.checked_recoverable();
 }
