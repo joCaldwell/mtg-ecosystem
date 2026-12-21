@@ -18,13 +18,14 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     rules.turn.number = board.turn;
     rules.turn.lands_played = board.lands_played;
     rules.monarch = board.monarch;
+    load_tokens(txn, loaded)?;
     for permanent in &board.battlefield {
         load_permanent(txn, loaded, permanent)?;
     }
     load_default_controllers(txn, loaded)?;
     for permanent in board.battlefield.iter().filter(|p| p.prepared) {
         let object = battlefield_object(txn, loaded.card(&permanent.handle)?)?.id;
-        tokens::create_prepare_copy(txn, object)?;
+        crate::engine::tokens::create_prepare_copy(txn, object)?;
     }
     let resume = txn.save_frame(Frame::Priority);
     txn.rules_mut().frame = Frame::Stabilize {
@@ -75,6 +76,24 @@ fn load_player(
     }
     for card in &facts.exile {
         load_counters(txn, loaded.card(&card.handle)?, &card.counters)?;
+    }
+    Ok(())
+}
+
+/// CR 111.1: the board's tokens exist already; none is being created.
+fn load_tokens(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
+    for token in &loaded.tokens {
+        let id = token.identity.source;
+        txn.insert_token_definition(id.card, token.owner, token.identity.clone());
+        let object = txn.new_zone_object(
+            id,
+            token.controller,
+            Zone::Battlefield,
+            None,
+            None,
+            &Default::default(),
+        );
+        txn.rules_mut().objects.insert(id.card, object);
     }
     Ok(())
 }

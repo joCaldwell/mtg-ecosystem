@@ -10,7 +10,7 @@ use mtg_contracts::kir::{ObjectDesignation, Verb};
 /// Turn numbers stay exact in every client's number type.
 const TURN_LIMIT: u64 = 1 << 48;
 
-type Lookup<'a> = dyn Fn(&str) -> Result<&'a Definition, CardGapIssue> + 'a;
+pub(super) type Lookup<'a> = dyn Fn(&str) -> Result<&'a Definition, CardGapIssue> + 'a;
 
 #[derive(Default)]
 struct Refusals(Vec<BoardRefusal>);
@@ -85,6 +85,16 @@ pub(super) fn single_facts(board: &BoardStart, lookup: &Lookup<'_>) -> Vec<Board
         Code::BadReference,
     );
     out.unless(board.players().count() > 1, &At::Board, Code::NoOpponent);
+    // CR 723.3c: a prepared permanent's copy takes a token's place too.
+    let slots = board.battlefield.iter().filter(|p| {
+        let token = matches!(p.kind, BoardPermanentKind::Token(_));
+        token || p.prepared
+    });
+    out.unless(
+        slots.count() <= capacities::TOKEN_CAPACITY as usize,
+        &At::Board,
+        Code::TooManyTokens,
+    );
     out.unexplained(&At::Board, &board.unexplained);
 
     let mut handles = BTreeSet::new();
@@ -249,7 +259,15 @@ fn permanent_facts(
     );
     let oracle_id = match &permanent.kind {
         BoardPermanentKind::Card { oracle_id } => oracle_id,
-        BoardPermanentKind::Token(_) => return out.add(at, Code::TokenNotLoaded),
+        BoardPermanentKind::Token(token) => {
+            return match tokens::find(token, lookup) {
+                Ok(found) => {
+                    let definition = found.recipe.definition(String::new());
+                    card_facts(out, at, permanent, &definition)
+                }
+                Err(code) => out.add(at, code),
+            };
+        }
         BoardPermanentKind::Copy { .. } => return out.add(at, Code::CopyNotLoaded),
     };
     if let Some(definition) = out.definition(at, oracle_id, lookup) {
@@ -322,9 +340,7 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
 /// contradict, else whatever the first check of state-based actions would
 /// do (CR 704.3). An invalid state is an error, never a refusal.
 pub(super) fn opening(prepared: &Prepared) -> Result<Vec<BoardRefusal>, String> {
-    let Some(PreparedMatch::Board(loaded)) = &prepared.match_source else {
-        return Err("not a game from a board".into());
-    };
+    let loaded = prepared.loaded_board().ok_or("not a game from a board")?;
     let txn = RulesTxn::build(prepared.clone())?;
     let handles: BTreeMap<_, _> = loaded.cards.iter().map(|(h, card)| (*card, h)).collect();
     let handle = |object: ObjectId| match handles.get(&object.card) {
