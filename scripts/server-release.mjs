@@ -432,7 +432,7 @@ async function buildBinaries(commit, source, { fill = false, logFile } = {}) {
       && bins.every(bin => verified(directory, bin, receipt.hashes?.[bin]));
     if (!hit) {
       const args = bins.flatMap(bin => bin === CAPTURE
-        ? ['-p', 'mtg-witness', '--features', 'scenario-capture', '--bin', bin]
+        ? ['-p', 'mtg-witness', '--all-features', '--bin', bin]
         : ['-p', bin, '--bin', bin]);
       await loggedRun(logFile, 'sh', ['scripts/engine-env.sh', 'cargo', 'build', '--locked', '--release', ...args], { cwd: source, env });
       install(directory, compiler, target, bins);

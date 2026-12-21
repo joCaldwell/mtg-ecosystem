@@ -13,6 +13,13 @@ import { trackedSchema } from './protocol-schema.mjs';
 const sdk = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const read = file => fs.readFileSync(path.join(sdk, file));
+const sourceTree = directory => fs.readdirSync(path.join(sdk, directory), { withFileTypes: true })
+  .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0).flatMap(entry => {
+    const file = `${directory}/${entry.name}`;
+    if (entry.isDirectory()) return sourceTree(file);
+    if (!entry.isFile()) throw new Error(`Unexpected SDK source symlink or special file: ${file}`);
+    return [file];
+  });
 const install = 'sh scripts/engine-env.sh npm --prefix packages/game-server/sdk ci --workspaces=false --ignore-scripts';
 
 const lock = JSON.parse(read('package-lock.json'));
@@ -33,9 +40,11 @@ function current() {
       ...generation.standalone.sources, ...build.sources, ...build.package_sources,
       ...build.files.map(row => ({ ...row, path: `dist/${row.path}` })),
     ];
+    const expectedSources = ['package.json', ...sourceTree('src')];
     return sha(fs.readFileSync(trackedSchema.protocol)) === generation.schema_sha256
       && sha(fs.readFileSync(trackedSchema.bootstrap)) === generation.bootstrap_schema_sha256
       && build.generation_sha256 === sha(generationBytes)
+      && JSON.stringify(build.package_sources.map(row => row.path)) === JSON.stringify(expectedSources)
       && rows.every(row => sha(read(row.path)) === row.sha256);
   } catch {
     return false;
