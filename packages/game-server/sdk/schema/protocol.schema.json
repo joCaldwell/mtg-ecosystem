@@ -5142,6 +5142,54 @@
       ],
       "type": "string"
     },
+    "CastOrigin": {
+      "description": "CR 601.2a: the zone a spell is cast from, \"your\" zones read for the\nstatic's controller.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "additionalProperties": false,
+              "properties": {
+                "zone": {
+                  "$ref": "#/$defs/HistoryZone"
+                }
+              },
+              "required": [
+                "zone"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "from"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "\"From anywhere other than [zone]\".",
+          "properties": {
+            "not_from": {
+              "additionalProperties": false,
+              "properties": {
+                "zone": {
+                  "$ref": "#/$defs/HistoryZone"
+                }
+              },
+              "required": [
+                "zone"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "not_from"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Catalog": {
       "additionalProperties": false,
       "properties": {
@@ -22021,6 +22069,10 @@
             "reduce": {
               "additionalProperties": false,
               "properties": {
+                "colored_only": {
+                  "description": "CR 118.7b-c, 601.2f: \"This effect reduces only the amount of\ncolored mana you pay\": an unmatched colored symbol reduces\nnothing. Colored symbols only; admitted on a spell cost static.",
+                  "type": "boolean"
+                },
                 "floor": {
                   "description": "CR 601.2f: \"This effect can't reduce the mana in that cost to less\nthan one mana.\" Generic only; admitted on an activation static.",
                   "type": "boolean"
@@ -22715,6 +22767,28 @@
           "properties": {
             "affects": {
               "$ref": "#/$defs/Scope"
+            },
+            "cast_from": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CastOrigin"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "CR 601.2a, 601.2f: the change applies only to a spell cast from\n(or not from) this zone, read from where the cast began."
+            },
+            "cast_if": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CondOutbound"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "CR 601.2f: \"the Nth [spell] you cast each turn\": the caster's\nearlier casts this turn the affects filter matches number N-1.\nThe cast being made is recorded only once it is paid for."
             },
             "caster": {
               "$ref": "#/$defs/PlayerExprOutbound"
