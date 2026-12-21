@@ -11,11 +11,18 @@ use std::path::Path;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["--schema"] {
-        println!(
-            "{}",
-            serde_json::to_string(&mtg_contracts::catalog_schema())?
+        #[cfg(feature = "schema")]
+        {
+            println!(
+                "{}",
+                serde_json::to_string(&mtg_contracts::catalog_schema())?
+            );
+            return Ok(());
+        }
+        #[cfg(not(feature = "schema"))]
+        return Err(
+            "inspect built without `schema` feature; rebuild with `--features schema`".into(),
         );
-        return Ok(());
     }
     let catalog = args.first().is_some_and(|a| a == "--catalog");
     if catalog {

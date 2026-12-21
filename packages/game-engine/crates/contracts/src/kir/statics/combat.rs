@@ -2,7 +2,8 @@ use super::*;
 
 /// CR 609.4a, 702.122a: an alternative reading of this permanent's
 /// power only for payment of a labelled total-power tap cost.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CostContribution {
     pub abilities: Vec<crate::ActivationKeyword>,
@@ -10,7 +11,8 @@ pub struct CostContribution {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ContributionValue {
     PowerPlus { amount: Quantity },
@@ -32,7 +34,8 @@ impl CostContribution {
 /// untapping". Read once as the step builds its set, from current control
 /// and characteristics.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "untap", rename_all = "snake_case", deny_unknown_fields)]
 pub enum UntapStepRule {
     /// The affected permanents don't untap during their controller's untap
@@ -53,7 +56,8 @@ pub enum UntapStepRule {
 
 /// CR 508.1b, 509.1a: only an attack names a defending destination.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CostDeclaration {
     Attack { defender: AttackDefenderTest },
@@ -77,7 +81,8 @@ impl CostDeclaration {
 }
 
 /// The declaration a `StaticRule::DeclarationLimit` counts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Declaration {
     Attack,
@@ -86,7 +91,8 @@ pub enum Declaration {
 
 /// CR 509.1b: per-pair and per-attacker block restrictions.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "restriction", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BlockRestriction {
     /// The affected attacker can't be blocked by creatures matching
@@ -103,7 +109,8 @@ pub enum BlockRestriction {
     AtLeast { count: u32 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum CombatRequirement<P = Ref> {
     CantAttack,

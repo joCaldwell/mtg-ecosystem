@@ -4,11 +4,13 @@ use crate::{
     modal_programs, x_part,
 };
 use kir::PlayerExpr;
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// CR 118.3, 122.1, 602.2b: remove this many counters of one kind from the source.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RemoveCounterCost {
     pub kind: kir::CounterKind,
@@ -18,7 +20,8 @@ pub struct RemoveCounterCost {
 /// CR 107.1c, 601.2b, 602.2b: a variable removal count is announced as
 /// part of the activation. The fixed case retains its quantity encoding.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(untagged, deny_unknown_fields)]
 pub enum CounterCostAmount {
     Fixed(Quantity),
@@ -55,7 +58,8 @@ pub const MAX_MANA_BUNDLES: usize = 128;
 
 /// CR 106.1, 106.4: the mana added by one resolving instruction.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "mana", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaProduction {
     /// CR 106.1a, 605.3b, 608.2h: one simultaneous bundle of the colors present.
@@ -122,7 +126,8 @@ pub enum ManaProduction {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "test", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaReplacementCondition {
     /// A count of controlled permanents using the audited board predicate.
@@ -255,7 +260,8 @@ impl<'a> CounterMana<'a> {
 
 /// Whose lands a "could produce" ability inspects, relative to the mana
 /// ability's controller (CR 109.5, 102.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ManaLandController {
     You,
@@ -263,7 +269,8 @@ pub enum ManaLandController {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ManaAbility {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -297,7 +304,8 @@ impl ManaAbility {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ManaActivationRestriction {
     OnceEachTurn,
@@ -306,7 +314,8 @@ pub enum ManaActivationRestriction {
 /// CR 602.5b-d (2026-11-06): restrictions on an individual printed stack
 /// activation. Sorcery timing uses the program's existing timing field.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ActivationRestriction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -324,7 +333,8 @@ pub struct ActivationRestriction {
     pub condition: Option<kir::Cond>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ActivationWindow {
     YourTurn,
@@ -353,7 +363,8 @@ impl ActivationWindow {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ActivatedAbility {
     pub functioning_zone: FunctioningZone,
@@ -392,7 +403,8 @@ pub struct ActivatedAbility {
 
 /// CR 702.6a, 702.29a, 702.29f: a keyword family an effect can name among
 /// activated abilities. Typecycling abilities are cycling abilities.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ActivationKeyword {
     Crew,
@@ -409,7 +421,8 @@ pub enum ActivationKeyword {
 /// mana is never reduced below zero (CR 118.7d).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ActivationCostChange {
     pub change: kir::SpellCostChange,
@@ -474,7 +487,8 @@ impl ActivatedAbility {
 /// "if" it checks when the event occurs and again as it resolves (CR 603.4).
 /// [`kir::check_event`] admits the pattern and [`kir::check_cond`] at the
 /// trigger site the condition.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum TriggerCondition {
     Event {
@@ -510,7 +524,8 @@ pub enum TriggerCondition {
 
 /// CR 102.1, 102.3, 500.1: the turn an event trigger's event must occur in,
 /// by its active player: the ability's controller, or an opponent of them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnWindow {
     Controller,
@@ -620,7 +635,8 @@ impl TriggerCondition {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TriggeredAbility {
     /// CR 715.2d, 715.4: the printed chapter of this ability.

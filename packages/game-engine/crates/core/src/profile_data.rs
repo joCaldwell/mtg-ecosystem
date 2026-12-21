@@ -43,14 +43,16 @@ testkit_fields! {
         pub(crate) bans: Vec<BanRecord>,
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DeckEntry {
     pub oracle_id: String,
     pub count: u32,
 }
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Decklist {
     /// CR 903.3, 702.124: one commander, or two joined by a partner ability.

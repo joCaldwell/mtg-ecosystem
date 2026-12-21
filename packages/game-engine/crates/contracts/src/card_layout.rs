@@ -1,8 +1,10 @@
 use crate::{Definition, ManaCost, Quantity, SpellProgram, kir};
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SourceProvenance {
     pub printing_id: String,
@@ -17,7 +19,8 @@ pub struct SourceProvenance {
 }
 
 /// Exact printed source blocks and compiler index bindings, never executable text.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SourceLabels {
     pub text: String,
@@ -35,7 +38,8 @@ pub struct SourceLabels {
 }
 
 /// The printed text of one ability within its block.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SourceClause {
     pub at: ClauseAt,
@@ -46,9 +50,8 @@ pub struct SourceClause {
 /// trigger, or one grant change of a static ability or of a grant step
 /// (`Definition::grant_steps`).
 #[mtg_de::via_value(crate)]
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClauseAt {
     Followup { block: u32 },
@@ -69,9 +72,8 @@ impl SourceLabels {
 /// CR 712.6a,c-e and 716.4: a two-part card has its front (or normal)
 /// characteristics until its back face (or Adventure) is chosen for the
 /// stack or battlefield, or the permanent transforms.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CardFace {
     #[default]
@@ -101,9 +103,8 @@ impl CardFace {
 
 /// How the two printed parts of one physical card relate (CR 712, 716).
 /// <https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt>
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FaceLayout {
     /// One printed face.
@@ -129,9 +130,8 @@ impl FaceLayout {
 }
 
 /// The printed keyword that lets a card be cast face down (CR 702.37a-b).
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FaceDownKind {
     /// CR 702.37a: "Morph [cost]".
@@ -144,9 +144,8 @@ pub enum FaceDownKind {
 /// CR 702.143c, 716.3d: the designation of a card exiled with a permission
 /// to play it, which effects and players refer to. It names the permission's
 /// origin; what the permission allows comes from the card's definition.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ExileDesignation {
     /// CR 716.3d: on an adventure; its owner may cast the creature or play
@@ -159,7 +158,8 @@ pub enum ExileDesignation {
 
 /// CR 116.2f-h: a special action exiling this card from its owner's hand
 /// for `cost`, taken any time they have priority and `timing` allows.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct HandExileAction {
     pub cost: ManaCost,
@@ -168,7 +168,8 @@ pub struct HandExileAction {
 }
 
 /// When the owner may take a [`HandExileAction`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum HandExileTiming {
     /// CR 702.143a: during their own turn.
@@ -180,7 +181,8 @@ pub enum HandExileTiming {
 
 /// How the card is exiled by a [`HandExileAction`].
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "exiled", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HandExiled {
     /// CR 702.143a, c-d, 406.3: face down and foretold; on a later turn its
@@ -212,7 +214,8 @@ impl HandExileAction {
 /// CR 702.37a-b, e: "[Morph] [cost]": the card may be cast as a 2/2
 /// face-down creature for {3} (CR 708.2a), and its controller may turn the
 /// face-down permanent face up any time they have priority by paying `cost`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FaceDownCast {
     pub kind: FaceDownKind,
@@ -233,7 +236,8 @@ impl FaceDownCast {
 /// opening hand after the mulligans, before the first turn.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OpeningHandAction {
     /// CR 103.6a: the owner puts the card onto the battlefield.
@@ -245,7 +249,8 @@ pub enum OpeningHandAction {
 
 #[mtg_de::via_value(crate)]
 /// CR 709.5: the two synthesized lock states of a Room on the battlefield.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RoomStates {
     /// Neither half unlocked: the shared type line only; no name, mana cost,

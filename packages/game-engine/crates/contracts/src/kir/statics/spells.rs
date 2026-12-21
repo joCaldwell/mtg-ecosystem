@@ -1,7 +1,8 @@
 use super::*;
 
 /// CR 401.5: who can see a library owner's current top card.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LookAudience {
     Holder,
@@ -10,7 +11,8 @@ pub enum LookAudience {
 
 /// CR 101.2: an action a player rule says a player can't take. Each is
 /// enforced where the action would happen.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlayerAction {
     /// CR 119.7: the life gain doesn't happen and isn't an event.
@@ -77,7 +79,8 @@ impl PlayerAction {
 /// CR 101.2: "[players] can't [action]." "Life total can't change" is two
 /// rules, `GainLife` and `LoseLife` (CR 119.7, 119.8). One payload serves
 /// every form of the rule.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PlayerRestriction {
     pub player: PlayerExpr,
@@ -95,7 +98,8 @@ pub struct PlayerRestriction {
 /// its mana value with the announced X (CR 202.3e), so it admits only
 /// [`cast_spell_filter_admitted`] atoms. (D) `nth` counts the turn's
 /// casts by zone alone, so it stands only with an empty `spells`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SpellAbilityGrant {
     pub caster: PlayerExpr,
@@ -211,7 +215,8 @@ pub fn program_grants_ability(program: &crate::SpellProgram) -> bool {
 /// (D) A `next` rule picks its spell by the characteristics it has as it
 /// moves to the stack, before X is announced, so its filter reads no mana
 /// value. (D) A rule for every spell has no filter until a card needs one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SpellRule {
     pub caster: PlayerExpr,
@@ -224,7 +229,8 @@ pub struct SpellRule {
 
 /// What a spell rule gives each spell it applies to.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "gift", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpellRuleGift {
     /// CR 601.2i, 113.7a, 702.85c: a trigger on the spell's own cast; each
@@ -242,9 +248,8 @@ pub enum SpellRuleGift {
 
 /// CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a
 /// spell's total cost.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TapKeyword {
     Convoke,
@@ -278,9 +283,8 @@ fn reads_mana_value(spells: &Pred) -> bool {
 /// CR 602.5, 605.1a: the activated abilities a prohibition or an activation
 /// cost change reaches. The wider set orders greater, so several
 /// prohibitions combine by `max`.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ActivationBan {
     /// "… unless they're mana abilities": every activated ability that is
@@ -302,14 +306,16 @@ impl ActivationBan {
 /// payload serves every form of the rule. Granted abilities are forbidden
 /// alike: CR 101.2a exempts only adding or removing abilities. The rule
 /// names permanents (CR 109.2), so it reaches only battlefield objects.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ActivationProhibition<S> {
     pub affects: S,
     pub abilities: ActivationBan,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum HandSizeChange {
     Unlimited,
@@ -317,14 +323,16 @@ pub enum HandSizeChange {
     Adjust { delta: Quantity },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Allowance {
     Unlimited,
     Additional { count: Quantity },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpellCostChange {
     Increase {
@@ -346,7 +354,8 @@ pub enum SpellCostChange {
 
 /// CR 601.2a: the zone a spell is cast from, "your" zones read for the
 /// static's controller.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum CastOrigin {
     From {

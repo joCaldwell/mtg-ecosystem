@@ -261,6 +261,25 @@ export const PHASE_AREAS: Readonly<Record<string, readonly string[]>> = {
   "parser-typecheck": ["tsconfig.base.json", "packages/oracle-parser", "scripts", "package.json", "package-lock.json"],
   // A wire change can break the client's tsc (packages/game).
   "client-typecheck": ["packages/game-server/sdk/schema", "packages/game-server/sdk/scripts", "packages/game-server/sdk/src"],
+  // Schema-generation checks compile `schemars` only when schema-bearing crates or snapshots change.
+  "schema-check": [
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
+    "packages/game-engine/crates/contracts",
+    "packages/game-engine/crates/view",
+    "packages/game-engine/crates/de",
+    "packages/game-engine/crates/core/Cargo.toml",
+    "packages/game-engine/crates/core/src/engine.rs",
+    "packages/game-engine/crates/core/src/profile_data.rs",
+    "packages/game-engine/crates/core/src/engine/api/decision/tests.rs",
+    "packages/game-engine/crates/core/tests/rules/rules_kernel/contracts_view_tests.rs",
+    "packages/game-engine/crates/core-tests/Cargo.toml",
+    "packages/game-server/Cargo.toml",
+    "packages/game-server/src/protocol.rs",
+    "packages/game-server/src/cli.rs",
+    "packages/game-server/tests/host/sdk_schema_export.rs",
+    "packages/game-server/tests/host/protocol_adversarial.rs",
+    "packages/game-server/sdk/schema",
+  ],
   "archive-parser": ["packages/oracle-parser", "packages/game-engine/tests/fixtures", "package.json", "package-lock.json"],
   "gate-typecheck": ["scripts", "tsconfig.base.json", "package.json", "package-lock.json"],
   "tooling-tests": ["scripts", "package.json", "package-lock.json", "rust-toolchain.toml", ".node-version", "packages/oracle-parser/package.json"],
@@ -715,12 +734,16 @@ export async function runFastGate(
     const clippyPhase: CheckPhase = excludedClippy.length
       ? { ...clippyBase, args: scopedClippyArgs(clippyBase.args, excludedClippy) }
       : clippyBase;
-    const rustLane = [clippyPhase, phase("doc-tests")];
+    const rustLane = [
+      clippyPhase,
+      phase("doc-tests"),
+      ...(selection.run.has("schema-check") ? [phase("schema-check")] : []),
+    ];
     const reviewDiff = phase("review-diff");
     // client-typecheck rebuilds the SDK, which sdk-qualification-guard may be
     // rebuilding in the pool, so it runs after the pool.
     const later = [clientTypecheck].filter(p => selection.run.has(p.label));
-    const nonCargoPhases = gatePhases.filter(p => p.label !== cachePreflight.label && !RUST_PHASES.has(p.label) && selection.run.has(p.label) && !later.includes(p));
+    const nonCargoPhases = gatePhases.filter(p => p.label !== cachePreflight.label && p.label !== "schema-check" && !RUST_PHASES.has(p.label) && selection.run.has(p.label) && !later.includes(p));
     const phaseEnv = (p: CheckPhase) => (p.env ? { ...env, ...p.env } : env);
     const stage0 = { ...options, env, lockFd: undefined, concurrency: "overlapped:stage0" };
     const stage1 = { ...options, env, lockFd: undefined, concurrency: "overlapped:stage1" };
@@ -766,6 +789,7 @@ export async function runFastGate(
       if (nonCargoResult.code !== 0) return finish(nonCargoResult.code, nonCargoResult.failed);
       if (diffRes.code !== 0) return finish(diffRes.code ?? 1, reviewDiff.label);
       completed.push("workspace-tests", "clippy", "doc-tests", reviewDiff.label);
+      if (selection.run.has("schema-check")) completed.push("schema-check");
       return finish(0, null);
     }
     if (preRustKey) options.record({ kind: "rust-gate-cache", hit: false, key: preRustKey });

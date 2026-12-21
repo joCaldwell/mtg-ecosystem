@@ -548,8 +548,20 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
     () => buildBinaries(commit, source, { logFile }));
   cpSync(join(BIN_CACHE, engineKey, 'mtg-server'), join(root, 'bin/mtg-server'));
   chmodSync(join(root, 'bin/mtg-server'), 0o755);
-  // The site speaks the commit's tracked snapshot; the shipped server must emit it.
-  const served = schemaSha256(execFileSync(join(root, 'bin/mtg-server'), ['schema'], { maxBuffer: 64 << 20 }));
+  // The site speaks the commit's tracked snapshot; verify the commit's Rust
+  // DTOs emit it with the `schema` feature while keeping `schemars` out of the
+  // shipped release binary.
+  const schemaEnv = {
+    ...process.env,
+    CARGO_HOME: join(BUILD_ROOT, 'cargo'),
+    CARGO_TARGET_DIR: join(BUILD_ROOT, 'target'),
+    MTG_ENGINE_BUILD_SLOT: 'release',
+  };
+  for (const name of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER']) delete schemaEnv[name];
+  const served = schemaSha256(execFileSync(
+    'sh', ['scripts/engine-env.sh', 'cargo', 'run', '--locked', '--quiet', '-p', 'mtg-server', '--features', 'schema', '--bin', 'mtg-server', '--', 'schema'],
+    { cwd: source, env: schemaEnv, maxBuffer: 64 << 20 },
+  ));
   if (served !== schemaSha256(readFileSync(join(source, SCHEMA)))) {
     throw new Error(`mtg-server speaks protocol ${served}, but ${SCHEMA} at ${commit.slice(0, 12)} differs; refresh the snapshot (packages/game-server/sdk/AGENTS.md)`);
   }

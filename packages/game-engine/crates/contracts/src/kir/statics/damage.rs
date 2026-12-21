@@ -1,7 +1,8 @@
 use super::*;
 
 /// CR 120.2, 510.2: the damage a damage rule or prevention effect watches.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DamageKindFilter {
     All,
@@ -13,7 +14,8 @@ pub enum DamageKindFilter {
 /// read when the damage would be dealt. `by` matches the damage source's
 /// damage-time facts, `to` the recipient and `involving` either ("dealt to
 /// and dealt by"). Absent parts match every source or recipient.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DamageEvent {
     pub kind: DamageKindFilter,
@@ -37,7 +39,8 @@ impl DamageEvent {
 /// CR 120.1: the recipients a damage rule names. A player matches
 /// `players`; a creature or planeswalker matches `permanents`.
 /// At least one is present.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DamageRecipients {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -48,7 +51,8 @@ pub struct DamageRecipients {
 
 /// CR 615.1, 615.10: how much of one damage event a prevention prevents.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "prevent", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PreventionAmount {
     All,
@@ -58,7 +62,8 @@ pub enum PreventionAmount {
 
 /// CR 614.1a: the replaced damage amount.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DamageModification {
     Multiply { factor: Quantity },
@@ -70,7 +75,8 @@ pub enum DamageModification {
 /// `by` names the damage
 /// source; absent parts match every recipient or source. `Next` is the
 /// CR 615.7 shield for exactly one recipient.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ResolvedPrevention {
     pub kind: DamageKindFilter,
@@ -120,7 +126,8 @@ pub fn prevention_follow_up_valid(body: &Node, you: &Ref, on: &[Ref]) -> bool {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "shield", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PreventionShield {
     /// Prevent all matching damage until the effect expires.
@@ -134,7 +141,8 @@ pub enum PreventionShield {
 /// is read from the damage source when the damage would be dealt, since
 /// prevention modifies no characteristics.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "sources", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PreventionSources {
     One { object: Ref },

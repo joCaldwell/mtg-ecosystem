@@ -2,7 +2,8 @@
 use super::*;
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "amount", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Amount {
     /// CR 400.7d, 607.2i: payments of this source's linked repeatable cost.
@@ -176,9 +177,8 @@ pub enum Extremum {
 }
 
 /// The characteristic an [`Amount::Distinct`] counts the values of.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DistinctCharacteristic {
     CardType,

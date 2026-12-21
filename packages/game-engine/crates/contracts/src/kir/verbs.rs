@@ -35,7 +35,8 @@ pub use tokens::{TokenPart, TokenSpec};
 
 /// Who or what damage is dealt to (CR 120.1-120.3).
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DamageTo {
     /// CR 506.4c, 608.2h: the player or planeswalker this object is attacking.
@@ -58,7 +59,8 @@ pub enum DamageTo {
 /// `amount` once; parts are of different kinds (one any-target `Ref`, one
 /// player expression, one object set), so a recipient in two parts is still
 /// dealt the clause's damage once.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DamageHit {
     pub to: Vec<DamageTo>,
@@ -68,7 +70,8 @@ pub struct DamageHit {
 /// One game action. A verb acts on every member of its operands as one
 /// simultaneous event unless its rule says otherwise (CR 608.2c, 101.4).
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "verb", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Verb {
     /// CR 707.10: put copies of the named spell or ability on the stack
@@ -676,9 +679,8 @@ impl Verb {
 }
 
 /// CR 726.1: a designation belongs to a player, independently of any card.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerDesignation {
     CitysBlessing,
@@ -686,7 +688,8 @@ pub enum PlayerDesignation {
 }
 
 /// What [`Verb::GameResult`] does to its player.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerResult {
     /// CR 104.2b: the game ends at once with this winner (CR 104.1).
@@ -696,7 +699,8 @@ pub enum PlayerResult {
 }
 
 /// A phase kind [`Verb::AddPhases`] adds or anchors to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AddedPhase {
     /// CR 505.1a: an added main phase is a postcombat main phase.
@@ -704,7 +708,8 @@ pub enum AddedPhase {
     Combat,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RetargetMode {
     ChooseNew,

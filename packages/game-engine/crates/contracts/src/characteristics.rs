@@ -1,4 +1,5 @@
 use crate::{BasicLandType, ColorHybridSymbol, Quantity, kir};
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -10,9 +11,8 @@ pub(crate) fn is_zero_u8(value: &u8) -> bool {
     *value == 0
 }
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub enum Color {
     W,
     U,
@@ -22,7 +22,8 @@ pub enum Color {
     C,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ManaCost {
     pub generic: Quantity,
@@ -83,9 +84,8 @@ impl ManaCost {
     }
 }
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CardKind {
     Land,
@@ -151,7 +151,8 @@ impl CardKind {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Characteristics {
     /// Canonical execution type: creature first, then land, artifact, enchantment.
@@ -311,7 +312,8 @@ pub fn basic_land_color(subtype: &str) -> Option<Color> {
     BasicLandType::from_subtype(subtype).map(BasicLandType::color)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FunctioningZone {
     Hand,
@@ -329,13 +331,15 @@ pub enum FunctioningZone {
     Any,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Chooser {
     Controller,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EvaluationStage {
     Announcement,
@@ -345,7 +349,8 @@ pub enum EvaluationStage {
 /// among public objects, named by the stage that collects it. `Kept` is
 /// excluded from that effect, which is not always sacrifice. A new public
 /// stage (exile, return, tap, counters) adds its own variant.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PickFate {
     Kept,
@@ -353,7 +358,8 @@ pub enum PickFate {
 }
 
 /// Fixed-turn effects expire in the atomic cleanup action (CR 514.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Duration {
     UntilEndOfTurn,
@@ -362,7 +368,8 @@ pub enum Duration {
 /// CR 614.1a, 614.5: a quantity change a replacement makes to the
 /// number of cards drawn, tokens created, counters put or life gained.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuantityModification {
     /// "that many plus N"
@@ -414,7 +421,8 @@ impl QuantityModification {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CreatureRestriction {
     CantAttack,
@@ -428,7 +436,8 @@ pub enum CreatureRestriction {
 /// combat, end of combat and end steps, and of the precombat and postcombat
 /// main phases. Added main phases are postcombat main phases (CR 505.1a);
 /// `SecondMain` is only the turn's second main phase (CR 505.1b).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum BeginningStep {
     PrecombatMain,
@@ -457,7 +466,8 @@ impl BeginningStep {
 }
 
 /// CR 110.5: only battlefield permanents have tapped/untapped status.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TapStatus {
     Tapped,

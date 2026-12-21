@@ -1346,7 +1346,7 @@ mod protocol {
             outcome: None,
         };
         let validator = jsonschema::draft7::options()
-            .build(&serde_json::to_value(resume_schema()).unwrap())
+            .build(&crate::tracked_root_schema("resume"))
             .unwrap();
         let original = serde_json::to_value(&resume).unwrap();
         validator.validate(&original).unwrap();
@@ -1411,7 +1411,13 @@ mod protocol {
             assert!(serde_json::from_value::<Counter>(json!(invalid)).is_err());
         }
         assert!(Counter::new(u64::MAX).checked_next().is_err());
-        let schema = serde_json::to_value(schema::<Counter>(false)).unwrap();
+        let protocol: Value =
+            serde_json::from_str(include_str!("../../sdk/schema/protocol.schema.json")).unwrap();
+        let schema = json!({
+            "$schema": protocol["$schema"],
+            "$defs": protocol["$defs"],
+            "$ref": "#/$defs/DecimalU64Counter",
+        });
         let validator = jsonschema::draft7::options().build(&schema).unwrap();
         for text in [
             "0",
@@ -2522,7 +2528,7 @@ mod worker {
     }
     #[test]
     fn seat_resume_is_committed_pure_private_and_survives_recovery() {
-        use mtg_server::protocol::{ResumeState, resume_schema};
+        use mtg_server::protocol::ResumeState;
         let (temp, mut worker) = create();
         assert!(matches!(
             worker.resume(0).unwrap().state,
@@ -2534,7 +2540,7 @@ mod worker {
         let host = worker.host.clone();
         let snapshot = worker.game.snapshot().unwrap();
         let validator = jsonschema::draft7::options()
-            .build(&serde_json::to_value(resume_schema()).unwrap())
+            .build(&crate::tracked_root_schema("resume"))
             .unwrap();
         for seat in 0..4 {
             let resume = worker.resume(seat).unwrap();
@@ -3226,15 +3232,12 @@ mod worker {
             CoinFace, DecisionSourceKind, FlippedCoin, RandomOutcome, RandomOutcomeSource,
             RolledDie,
         };
-        use mtg_server::protocol::{ResumeState, StreamEntry, checked_resume, resume_schema};
-        let validator = |schema: schemars::Schema| {
-            jsonschema::draft7::options()
-                .build(&serde_json::to_value(schema).unwrap())
-                .unwrap()
-        };
+        use mtg_server::protocol::{ResumeState, StreamEntry, checked_resume};
+        let validator =
+            |schema: serde_json::Value| jsonschema::draft7::options().build(&schema).unwrap();
         let (stream, resume_validator) = (
-            validator(mtg_server::protocol::stream_schema()),
-            validator(resume_schema()),
+            validator(crate::tracked_root_schema("stream")),
+            validator(crate::tracked_root_schema("resume")),
         );
         let (_temp, mut worker) = create();
         settle(&mut worker);

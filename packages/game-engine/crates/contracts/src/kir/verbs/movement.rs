@@ -1,6 +1,7 @@
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FaceChange {
     /// CR 701.27, 712.15: expose the other printed face on the same object.
@@ -9,7 +10,8 @@ pub enum FaceChange {
     RevealFront,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LibraryPartitionDestination {
     Bottom,
@@ -17,7 +19,8 @@ pub enum LibraryPartitionDestination {
 }
 
 /// CR 708.2a: absent a listing, a face-down entrant is a textless 2/2.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FaceDownEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -25,7 +28,8 @@ pub struct FaceDownEntry {
 }
 
 /// CR 708.2: the entire type line and stats supplied by the effect.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FaceDownListing {
     pub types: Vec<CardKind>,
@@ -35,7 +39,8 @@ pub struct FaceDownListing {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Destination {
     Exile {
@@ -106,7 +111,8 @@ pub enum Destination {
 /// not the attacking player's, outside combat, or a defender gone) enters
 /// but never attacks.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "attack", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AttackEntry {
     /// Its controller chooses a defending player or a planeswalker one
@@ -141,7 +147,8 @@ impl Destination {
 /// stated quality they may find any number up to `maximum` (CR 701.23b). The
 /// found cards move together to `to`; `reveal` shows them first (CR 701.23e).
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SearchSpec {
     pub filter: Pred,
@@ -165,7 +172,8 @@ pub struct SearchSpec {
 
 /// Additional criteria for the cards found in one hidden library search
 /// (CR 608.2c, 701.23a–b, 701.23h).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum SearchGroup {
     /// Each card has a name, and no two found cards share one (CR 201.2b).
@@ -179,7 +187,8 @@ pub enum SearchGroup {
 }
 
 /// The zone of its chooser that a [`SearchSpec`] selects from (CR 400.1).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SelectionZone {
     /// A hidden zone even from its owner (CR 401.2, 701.23).

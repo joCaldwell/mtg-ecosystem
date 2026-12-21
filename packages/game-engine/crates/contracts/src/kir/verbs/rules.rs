@@ -1,7 +1,8 @@
 use super::*;
 
 /// CR 603.7b, 603.7c: a delayed watch of an ordinary event pattern.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DelayedEvent {
     pub pattern: EventPattern,
@@ -53,7 +54,8 @@ impl DelayedEvent {
 
 /// A replacement effect installed by a resolving instruction.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplacementRule {
     /// CR 615.1, 615.7: prevent damage matching the given scope.
@@ -81,7 +83,8 @@ pub enum ReplacementRule {
 }
 
 /// What a static ability does instead of a destruction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DestroyedInstead {
     /// CR 701.19b: "regenerate it".
@@ -162,7 +165,8 @@ impl ReplacementRule {
 }
 
 /// The event that must cause a replaced move.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MoveCause {
     /// CR 701.9a: the card is discarded.
@@ -172,7 +176,8 @@ pub enum MoveCause {
 /// CR 611.2c, 400.7: the class is read at each move. A damage result
 /// limits membership to the incarnations hit by the indicated step.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MoveSubject<T, C = Vec<T>> {
     Target { target: T },
@@ -188,7 +193,8 @@ pub enum MoveSubject<T, C = Vec<T>> {
 /// admits only player sets no game event can grow, since a rules-changing
 /// effect is not locked to its first players (CR 611.2c).
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InstallableRule {
     /// CR 101.2: the players `player` names as the rule is installed can't

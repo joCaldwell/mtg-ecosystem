@@ -3,6 +3,7 @@
 
 use super::{FunctioningZone, ManaCost, Quantity, RemoveCounterCost};
 use crate::kir::{Amount, CounterKind, PlayerCounterKind, Pred, cost_characteristic_predicate};
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -13,7 +14,8 @@ use std::borrow::Cow;
 /// into its owner's hand (CR 400.3). Written tap also requires it untapped.
 /// A revealed card stays in its zone (CR 701.20b) and stays revealed until
 /// the spell or ability leaves the stack (CR 701.20a).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChosenCostAction {
     Discard,
@@ -25,7 +27,8 @@ pub enum ChosenCostAction {
 }
 
 /// CR 602.2b, 701.13a: battlefield exile takes the controlled source only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CostCardZone {
     Battlefield,
@@ -60,7 +63,8 @@ impl ChosenCostAction {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ChosenObjectCost {
     pub action: ChosenCostAction,
@@ -76,7 +80,8 @@ pub struct ChosenObjectCost {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "subject", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ObjectCost {
     /// Only the exact incarnation whose ability is being activated.
@@ -88,7 +93,8 @@ pub enum ObjectCost {
 
 /// CR 118.1, 601.2h: counters go on the bound battlefield incarnation.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "subject", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CounterPlacementSubject {
     Source,
@@ -97,7 +103,8 @@ pub enum CounterPlacementSubject {
 
 /// CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its
 /// caster announced. It locks to a `Quantity` when the total cost locks.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CostQuantity {
     Fixed(Quantity),
@@ -143,7 +150,8 @@ impl SpellCostTerm {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "term", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CostTerm<M = ManaCost, A = Quantity> {
     /// CR 601.2b,f: the printed base, before announcements and cost changes.
@@ -271,7 +279,8 @@ impl<M, A> CostTerm<M, A> {
 /// CR 118.3, 602.2b: an activation's printed terms. A stack ability's life
 /// amount is an [`Amount`] fixed as its total cost locks (CR 601.2f); a
 /// mana ability and every cost being paid hold a [`Quantity`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
 pub struct ActivationCost<A = Quantity>(pub Vec<CostTerm<ManaCost, A>>);
 

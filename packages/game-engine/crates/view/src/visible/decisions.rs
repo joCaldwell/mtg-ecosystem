@@ -1,8 +1,7 @@
 use super::*;
 
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DecisionSourceKind {
     Spell,
@@ -12,9 +11,8 @@ pub enum DecisionSourceKind {
     Effect,
 }
 
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DecisionSource {
     pub kind: DecisionSourceKind,
@@ -26,7 +24,8 @@ pub struct DecisionSource {
     pub text: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DecisionInstruction {
     pub source_block: u32,
@@ -34,26 +33,24 @@ pub struct DecisionInstruction {
 }
 
 /// The exact object publicly bound to a granted trigger.
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TriggerSourceRef {
     pub object: ObjectHandle,
     /// Present exactly when the former handle has no row in this view.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[schemars(schema_with = "true_only_schema")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "true_only_schema"))]
     pub gone: bool,
 }
 
 /// An event operand read by a trigger, as permitted for the chooser.
 #[mtg_de::via_value]
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>"))]
-#[schemars(rename = "TriggerEventRead")]
+#[cfg_attr(feature = "schema", schemars(rename = "TriggerEventRead"))]
 pub enum TriggerEventRead<H = StackHandle, O = ObjectHandle> {
     Object {
         role: String,
@@ -62,7 +59,7 @@ pub enum TriggerEventRead<H = StackHandle, O = ObjectHandle> {
         saw: Option<String>,
         object: O,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        #[schemars(schema_with = "true_only_schema")]
+        #[cfg_attr(feature = "schema", schemars(schema_with = "true_only_schema"))]
         gone: bool,
     },
     Player {
@@ -76,7 +73,7 @@ pub enum TriggerEventRead<H = StackHandle, O = ObjectHandle> {
     Stack {
         stack: H,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        #[schemars(schema_with = "true_only_schema")]
+        #[cfg_attr(feature = "schema", schemars(schema_with = "true_only_schema"))]
         gone: bool,
     },
 }
@@ -118,7 +115,8 @@ impl<H, O> TriggerEventRead<H, O> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ChoiceGroup {
     /// Candidate index of the first copy, never a substitute for a member's answer.
@@ -126,7 +124,8 @@ pub struct ChoiceGroup {
     pub count: u32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CandidateLabel {
     /// Printed card as last known, or its revealed front face if it left the battlefield face down (CR 701.50b, 708.9).
@@ -163,12 +162,13 @@ pub struct CandidateLabel {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub event_reads: Vec<TriggerEventRead>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "TriggerSourceRef")]
+    #[cfg_attr(feature = "schema", schemars(with = "TriggerSourceRef"))]
     pub trigger_source: Option<TriggerSourceRef>,
 }
 
 /// Orientation of the submitted order, including complete cost permutations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum OrderDirection {
     TopFirst,
@@ -177,7 +177,8 @@ pub enum OrderDirection {
     PaidFirst,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OriginalTarget {
     /// Absent for another player. Use that seat's displayed name.
@@ -194,7 +195,8 @@ pub struct OriginalTarget {
     pub stack: Option<StackHandle>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SlotLabel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -207,7 +209,8 @@ pub struct SlotLabel {
     pub requirement: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DeclarationProduction {
     pub activate: String,
@@ -217,7 +220,8 @@ pub struct DeclarationProduction {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DecisionContext {
     /// This seat’s current handle for the object the question concerns.
@@ -253,7 +257,8 @@ pub struct DecisionContext {
 }
 
 /// Objects chosen or passes completed before this decision, out of the fixed total.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DecisionProgress {
     pub chosen: u32,

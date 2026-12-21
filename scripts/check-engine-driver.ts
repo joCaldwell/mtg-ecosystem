@@ -308,6 +308,16 @@ export const clientTypecheck: CheckPhase = { label: "client-typecheck", command:
 export const reviewDiff: CheckPhase = { label: "review-diff", command: "python3", args: ["-B", "scripts/review_diff.py", "--built"] };
 
 export const testThreads = `--test-threads=${Math.min(os.availableParallelism(), 16)}`;
+export const schemaCheck: CheckPhase = {
+  label: "schema-check",
+  command: "cargo",
+  args: [
+    "test", "--locked", "--workspace", "--features", "mtg-core/testkit,mtg-server/schema,mtg-core-tests/schema",
+    "--test", "host", "--test", "rules", "--",
+    "sdk_schema_export", "exported_schemas_are_self_contained_draft7_public_contracts",
+    "schema_tests", "picks_payments_and_viewer_schema", testThreads,
+  ],
+};
 
 export const engineCheckPlans = {
   check: {
@@ -327,6 +337,7 @@ export const engineCheckPlans = {
       // Only mtg-core holds doctests (enforced by engine-structure-check.py);
       // unified workspace features let `-p mtg-core --doc` reuse the workspace build.
       { label: "doc-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-core", "--features", "mtg-core/testkit", "--doc", "--", testThreads] },
+      schemaCheck,
       ...harnessSelfTests],
     coverage: "Live guards, cache admission and Rust formatting always; then, selected by the paths changed since the merge base with origin/main: Clippy with warnings denied, every workspace unit, doc and integration test and guardrail rows at or below the merge base (any Rust input changed), the parser typecheck and archive agreement, the client typecheck against the rebuilt SDK (SDK schema, scripts or sources changed), and each verifier harness self-test whose inputs changed.",
     omitted: "Phases whose inputs equal origin/main's; production host/simulator check (check:engine, slow tier); opt-in host witnesses that need external services; whole-archive coverage; release builds; deck benches (engine:decks).",

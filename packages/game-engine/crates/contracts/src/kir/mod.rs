@@ -35,6 +35,7 @@
 use super::{
     Capability, CardKind, Color, KeywordAbility, Quantity, TargetDomain, TargetSpec, TokenRecipe,
 };
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt};

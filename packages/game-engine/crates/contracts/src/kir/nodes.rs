@@ -8,7 +8,8 @@ use crate::{CardKind, ColorHybridSymbol, CostTerm, HybridPayment, ManaCost, Spel
 
 /// Conditions evaluated against the current invocation and its results.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "cond", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Cond {
     Compare {
@@ -101,9 +102,8 @@ impl Cond {
 /// CR 118.3, 118.12: the decision a resolving optional action or cost
 /// recorded. "Does" is `Accepted`; "doesn't" is anything else (for a
 /// mandatory cost, the player could not start it); "can't" is `Unable`.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StepDecision {
     /// The player chose to take the action or pay the cost and could start
@@ -117,7 +117,8 @@ pub enum StepDecision {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "over", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Domain {
     Players { players: PlayerExpr },
@@ -125,7 +126,8 @@ pub enum Domain {
 }
 
 /// CR 118.12 and 608.2h: the mana the resolving instruction asks for.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ManaRequirement {
     pub generic: Amount,
@@ -184,7 +186,8 @@ impl ResolutionCost {
 
 /// Who settles a resolving [`Node::Choose`].
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChoiceBy {
     /// CR 608.2d: `player` decides.
@@ -233,7 +236,8 @@ impl ChoiceBy {
 
 /// CR 608.2d: what a resolving [`Node::Choose`] chooses from.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "domain", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChoiceDomain {
     /// Between `minimum` and `maximum` members of `set`.
@@ -283,7 +287,8 @@ pub enum ChoiceDomain {
 
 /// The kinds of value a resolution choice names.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ValueDomain {
     /// CR 122.5: existing kinds that the enclosed transfer can move.
@@ -327,9 +332,8 @@ impl ValueDomain {
 }
 
 /// The kind of a chosen value, without its domain.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ValueKind {
     CounterKind,
@@ -346,9 +350,8 @@ pub enum ValueKind {
 /// CR 205.2a: the card types a Commander object can have, including those
 /// no admitted object has (battle cards are rejected at
 /// admission, so naming one matches nothing).
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CardTypeName {
     Artifact,
@@ -509,7 +512,8 @@ pub fn colors_within(colors: &[Color], minimum: u32, maximum: u32) -> bool {
 
 /// CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
 /// the found cards are also bound as `BoundVar { id: found }`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RevealUntil {
     pub filter: Pred,
@@ -518,7 +522,8 @@ pub struct RevealUntil {
 
 /// CR 701.20a, 701.20e: the cards an [`Node::Inspect`] shows.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InspectSource {
     /// A library prefix. With `until`, the prefix runs through the
@@ -537,7 +542,8 @@ pub enum InspectSource {
 }
 
 /// CR 701.20a, 701.20e: who an [`Node::Inspect`] shows its cards to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum InspectVisibility {
     /// Revealed: every player.
@@ -551,7 +557,8 @@ pub enum InspectVisibility {
 
 /// Control over verbs. A node is performed in written order (CR 608.2c).
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Node {
     Do(Verb),
@@ -678,7 +685,8 @@ pub enum Node {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "performed", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReflexiveWhen {
     /// CR 118.12, 603.12: the enclosing `IfPays` payment was made. Its
@@ -1310,13 +1318,15 @@ impl Node {
 /// the stack; [`Ref::DividedShare`] reads each slot's share. The division is
 /// not chosen again on resolution (CR 608.2d), and a copy keeps it (CR
 /// 707.10, 115.7f).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Division {
     pub total: Amount,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum VariableTargetCount {
     Any,

@@ -2,6 +2,7 @@
 //! candidate table, except for slot and bucket references within joint rules.
 use crate::{RestrictedSpend, TapPayKind, VisibleRestrictedMana};
 use mtg_contracts::{Color, ManaCost, Quantity};
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -9,14 +10,18 @@ use std::collections::BTreeMap;
 use crate::{Space, Viewer};
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "shape",
     rename_all = "snake_case",
     deny_unknown_fields,
     bound = ""
 )]
-#[schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema")]
+#[cfg_attr(
+    feature = "schema",
+    schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema")
+)]
 pub enum Shape<S: Space = Viewer> {
     Pick {
         slots: Vec<Slot>,
@@ -60,14 +65,18 @@ pub enum Shape<S: Space = Viewer> {
 /// The one thing a mana payment belongs to, so advice and auto-pay apply
 /// only to the payment they were made for.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "anchor",
     rename_all = "snake_case",
     deny_unknown_fields,
     bound = ""
 )]
-#[schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema")]
+#[cfg_attr(
+    feature = "schema",
+    schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema")
+)]
 pub enum PaymentAnchor<S: Space = Viewer> {
     /// The spell or ability being put on the stack (CR 601.2g-h, 602.2b),
     /// or the entry resolving (CR 608.2d, 118.12).
@@ -126,7 +135,8 @@ impl<S: Space> Shape<S> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Slot {
     pub role: SlotRole,
@@ -138,7 +148,8 @@ pub struct Slot {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "role", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SlotRole {
     Choice,
@@ -148,7 +159,8 @@ pub enum SlotRole {
 }
 
 /// One allowed edge in a one-pick-per-slot assignment (CR 508.1d).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct WeightedPick {
     pub slot: u32,
@@ -158,7 +170,8 @@ pub struct WeightedPick {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum JointRule {
     /// CR 508.1c–d: maximize the sum over a capacity-constrained assignment.
@@ -200,7 +213,8 @@ pub enum JointRule {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Bucket {
     pub candidate: u32,
@@ -208,7 +222,8 @@ pub struct Bucket {
     pub max: Quantity,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Gate {
     /// Bucket ordinal whose positive allocation depends on the requirements.
@@ -217,7 +232,8 @@ pub struct Gate {
 }
 
 /// All buckets of a source are contiguous in the answer, in group order.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CombatDistribution {
     pub source: u32,
@@ -227,7 +243,8 @@ pub struct CombatDistribution {
 
 /// A positive player allocation requires lethal damage on this blocker
 /// from the combined assignments of all attacking creatures.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CombatLethal {
     pub player_bucket: u32,
@@ -236,7 +253,8 @@ pub struct CombatLethal {
     pub remaining: Quantity,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ManaPool {
     pub unrestricted: BTreeMap<Color, Quantity>,
@@ -372,7 +390,8 @@ fn spend_answer(
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PayStep {
     /// `equivalent`: every legal way to pay leaves the same board (design
@@ -401,7 +420,8 @@ pub enum PayStep {
 }
 
 /// A permanent that may tap to pay one of the listed ways (CR 702.51a, 702.126a).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TapPayer {
     /// Index of an object candidate, independent of its mana abilities.
@@ -409,7 +429,8 @@ pub struct TapPayer {
     pub pays: Vec<TapPay>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TapPick {
     pub candidate: u32,
@@ -422,14 +443,16 @@ pub struct TapPick {
 /// creature, for generic or one of its colours; CR 702.126a improvise: an
 /// artifact, for generic) and the symbol it pays. Only a convoke tap
 /// convokes the spell (CR 702.51c).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TapPay {
     pub via: TapPayKind,
     pub symbol: TapSymbol,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TapSymbol {
     Color(Color),
@@ -439,7 +462,8 @@ pub enum TapSymbol {
 /// One offered source: its candidate (`Action::ActivateMana`) and the mana
 /// abilities `PayAnswer::Activate.option` may name. Option order is the
 /// source's ability pick order, deterministic for a source in one state.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ManaSource {
     pub candidate: u32,
@@ -447,7 +471,8 @@ pub struct ManaSource {
 }
 
 /// One mana ability of a source, as it would act now (CR 605.3).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ManaOption {
     /// The mana each choosable production adds, one entry per choice;
@@ -476,7 +501,8 @@ pub struct ManaOption {
 
 /// A side effect of a mana ability beyond adding mana.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaEffect {
     /// Damage to its controller; amount when fixed.
@@ -497,7 +523,8 @@ pub enum ManaEffect {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "answer", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Answer {
     Pick {
@@ -525,7 +552,8 @@ pub enum Answer {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PayAnswer {
     /// `source` is a `ManaSource.candidate`. With `option`, that ability

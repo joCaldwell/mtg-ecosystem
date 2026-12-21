@@ -302,9 +302,9 @@ fn seat_bootstrap_export_is_single_seat_strict_private_and_non_overwriting() {
         fs::metadata(&out).unwrap().permissions().mode() & 0o777,
         0o600
     );
-    let validator = jsonschema::draft7::options()
-        .build(&serde_json::to_value(crate::protocol::bootstrap_schema()).unwrap())
-        .unwrap();
+    let bootstrap: serde_json::Value =
+        serde_json::from_str(include_str!("../sdk/schema/bootstrap.schema.json")).unwrap();
+    let validator = jsonschema::draft7::options().build(&bootstrap).unwrap();
     validator.validate(&value).unwrap();
     assert!(
         r.export_seat("a1", 2, "http://127.0.0.1:8080", &a.out("a1"), &out)

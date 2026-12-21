@@ -3,7 +3,8 @@ use std::collections::BTreeSet;
 
 /// CR 614.1c, 614.12: a public value chosen by the entering controller.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "choose", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EntryChoiceSpec {
     /// CR 105.1: one of the five colors other than those in `excluding`
@@ -25,7 +26,8 @@ pub enum EntryChoiceSpec {
 }
 
 /// CR 614.12c: one anchor word and the triggered abilities it marks.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AnchorOption {
     pub word: String,
@@ -60,7 +62,8 @@ impl EntryChoiceSpec {
 /// CR 707.9e, 707.9f, 122.6: counters an entry copy enters with when the
 /// copy, read without them, has card type `if_type`. They join the
 /// entrant's one placement of each kind.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EntryCopyCounter {
     pub entry: EntryCounter,

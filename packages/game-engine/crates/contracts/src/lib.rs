@@ -57,10 +57,11 @@ pub use card_layout::{
     HandExileTiming, HandExiled, OpeningHandAction, RoomStates, SourceClause, SourceLabels,
     SourceProvenance,
 };
+#[cfg(feature = "schema")]
+pub use catalog::catalog_schema;
 pub use catalog::{
     CURRENT_IR_VERSION, Catalog, RULES_EDITION, RULES_SHA256, SCENARIO_PROFILE, Sha256Sink,
-    canonical, catalog_schema, check_unique_json, digest, sha256, strict_read,
-    strict_read_for_build,
+    canonical, check_unique_json, digest, sha256, strict_read, strict_read_for_build,
 };
 pub(crate) use catalog::{UniqueJson, UniqueJsonVisitor};
 pub use characteristics::{
@@ -101,6 +102,7 @@ pub use targets::{
 pub use typed_land_search::BasicLandType;
 
 pub(crate) use kir::{Context, PlayerExpr, Verb};
+#[cfg(feature = "schema")]
 pub(crate) use schemars::JsonSchema;
 pub(crate) use serde::{Deserialize, Serialize, de};
 pub(crate) use std::collections::BTreeSet;

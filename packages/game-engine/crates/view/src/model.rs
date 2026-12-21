@@ -2,6 +2,7 @@
 //! permitted identity space. Only the latter is exported to the host schema.
 use super::*;
 use mtg_contracts::{Color, ManaCost, Quantity};
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::fmt::Debug;
@@ -25,7 +26,8 @@ pub trait Space: Clone + Debug + Eq {
     type CardTypeName: Identity;
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub enum Viewer {}
 
 impl Space for Viewer {
@@ -44,10 +46,14 @@ impl Space for Viewer {
     type CardTypeName = String;
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, bound = "")]
-#[schemars(
-    bound = "S: JsonSchema, S::Id: JsonSchema, Candidate<S>: JsonSchema, Reason<S>: JsonSchema, Shape<S>: JsonSchema"
+#[cfg_attr(
+    feature = "schema",
+    schemars(
+        bound = "S: JsonSchema, S::Id: JsonSchema, Candidate<S>: JsonSchema, Reason<S>: JsonSchema, Shape<S>: JsonSchema"
+    )
 )]
 pub struct Decision<S: Space> {
     #[serde(rename = "token")]
@@ -70,7 +76,8 @@ pub struct Decision<S: Space> {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaHint {
     /// The priority candidates this player provably can't pay for, by index:
@@ -106,15 +113,19 @@ impl<S: Space> Decision<S> {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "candidate",
     rename_all = "snake_case",
     deny_unknown_fields,
     bound = ""
 )]
-#[schemars(
-    bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema, S::Effect: JsonSchema, S::Damage: JsonSchema, S::Trigger: JsonSchema, S::CreatureType: JsonSchema, S::CounterKind: JsonSchema, S::CardTypeName: JsonSchema"
+#[cfg_attr(
+    feature = "schema",
+    schemars(
+        bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema, S::Effect: JsonSchema, S::Damage: JsonSchema, S::Trigger: JsonSchema, S::CreatureType: JsonSchema, S::CounterKind: JsonSchema, S::CardTypeName: JsonSchema"
+    )
 )]
 pub enum Candidate<S: Space> {
     Object {
@@ -188,15 +199,19 @@ pub enum Candidate<S: Space> {
 
 /// The offered instance, paired with its hit when a shield may cover several hits.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "kind",
     rename_all = "snake_case",
     deny_unknown_fields,
     bound = ""
 )]
-#[schemars(
-    bound = "S: JsonSchema, S::Object: JsonSchema, S::Effect: JsonSchema, S::Damage: JsonSchema"
+#[cfg_attr(
+    feature = "schema",
+    schemars(
+        bound = "S: JsonSchema, S::Object: JsonSchema, S::Effect: JsonSchema, S::Damage: JsonSchema"
+    )
 )]
 pub enum ReplacementOption<S: Space> {
     Source {
@@ -219,7 +234,8 @@ pub enum ReplacementOption<S: Space> {
 
 /// CR 116.2b: which permission turns a face-down permanent face up, named
 /// even when both costs are equal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FaceUpRoute {
     /// CR 702.37e, 702.168d: its face-up morph or megamorph cost.
@@ -228,7 +244,8 @@ pub enum FaceUpRoute {
     ManaCost,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Flag {
     Accept,
@@ -240,14 +257,18 @@ pub enum Flag {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "action",
     rename_all = "snake_case",
     deny_unknown_fields,
     bound = ""
 )]
-#[schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Effect: JsonSchema")]
+#[cfg_attr(
+    feature = "schema",
+    schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Effect: JsonSchema")
+)]
 pub enum Action<S: Space> {
     Pass,
     PlayLand {
@@ -301,13 +322,14 @@ pub enum Action<S: Space> {
 }
 
 /// The action displayed for an object selected to pay a checked cost.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(deserialize = "C: Deserialize<'de>")
 )]
-#[schemars(rename = "CostChoiceAction")]
+#[cfg_attr(feature = "schema", schemars(rename = "CostChoiceAction"))]
 pub enum CostChoiceAction<C = String> {
     Discard,
     Exile {
@@ -387,16 +409,20 @@ impl<C> From<mtg_contracts::ChosenCostAction> for CostChoiceAction<C> {
 /// Describes why a decision was issued. During execution a rule may inspect a
 /// recomputed reason. Only the shape determines whether an answer is legal.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "reason",
     rename_all = "snake_case",
     deny_unknown_fields,
     bound = ""
 )]
-#[schemars(
-    description = "Display facts. Bounds and joint constraints are carried by the shape.",
-    bound = "S: JsonSchema, S::Object: JsonSchema, S::Entity: JsonSchema, S::Commander: JsonSchema, S::PreviousCommanderChoice: JsonSchema, S::TargetSpecs: JsonSchema, S::CounterKind: JsonSchema, S::CardTypeName: JsonSchema"
+#[cfg_attr(
+    feature = "schema",
+    schemars(
+        description = "Display facts. Bounds and joint constraints are carried by the shape.",
+        bound = "S: JsonSchema, S::Object: JsonSchema, S::Entity: JsonSchema, S::Commander: JsonSchema, S::PreviousCommanderChoice: JsonSchema, S::TargetSpecs: JsonSchema, S::CounterKind: JsonSchema, S::CardTypeName: JsonSchema"
+    )
 )]
 pub enum Reason<S: Space> {
     Priority,

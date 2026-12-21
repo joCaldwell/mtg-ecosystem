@@ -9,6 +9,7 @@ use std::sync::Arc;
 #[path = "../../../../contracts/src/catalog_lookup_tests.rs"]
 mod catalog_lookup_tests;
 
+#[cfg(feature = "schema")]
 #[path = "../../../../contracts/src/schema_tests.rs"]
 mod schema_tests;
 

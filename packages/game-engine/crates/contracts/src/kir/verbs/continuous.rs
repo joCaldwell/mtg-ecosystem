@@ -5,7 +5,8 @@ use super::*;
 /// class is every creature its filter takes at each declaration, "you"
 /// being the player who controlled the spell or ability (CR 109.5).
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CombatProhibitionScope<T> {
     Target { target: T },
@@ -27,7 +28,8 @@ impl<T> CombatProhibitionScope<T> {
 }
 
 /// How long a continuous effect lasts (CR 611.2a-b).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Until {
     /// CR 514.2: until the cleanup step of the turn it was created in.

@@ -1,9 +1,8 @@
 use super::*;
 
 /// CR 705.2: a face of a coin.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CoinFace {
     Heads,
@@ -11,7 +10,8 @@ pub enum CoinFace {
 }
 
 /// One coin of a flip instruction (CR 705.1-705.3).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FlippedCoin {
     /// The natural face that landed. An effect that states the result
@@ -27,7 +27,8 @@ pub struct FlippedCoin {
 }
 
 /// One die of a roll instruction (CR 706.1-706.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RolledDie {
     /// CR 706.1a: the die has `sides` equally likely faces, 1 to `sides`.
@@ -39,7 +40,8 @@ pub struct RolledDie {
 
 /// The source of a random outcome as this viewer may know it, captured as
 /// the outcome happened. A face-down source has no `oracle_id`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RandomOutcomeSource {
     pub kind: DecisionSourceKind,
@@ -51,14 +53,15 @@ pub struct RandomOutcomeSource {
     pub ability: Option<u32>,
     /// Present exactly when `object` has no row in this view.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[schemars(schema_with = "true_only_schema")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "true_only_schema"))]
     pub gone: bool,
 }
 
 /// One resolved random instruction, public to every seat. `id` is unique
 /// in the game and never reused; `turn` is the turn it happened in.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RandomOutcome {
     /// CR 705: one flip instruction and the coins it flipped.
@@ -83,7 +86,8 @@ pub enum RandomOutcome {
 /// and never reused; `turn` is the turn it happened in. `options` are the
 /// words voted between, and `ballots` the votes cast so far in voting order;
 /// a voter who left the game before their turn to vote has none (CR 800.4a).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Vote {
     pub id: u64,
@@ -95,7 +99,8 @@ pub struct Vote {
 }
 
 /// One vote cast: `choice` indexes the vote's `options`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Ballot {
     pub voter: PlayerId,

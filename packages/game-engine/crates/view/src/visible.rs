@@ -17,8 +17,10 @@ pub use decisions::*;
 pub use display::*;
 pub use events::*;
 pub(crate) use handles::quantity_is_zero;
+#[cfg(feature = "schema")]
+use handles::true_only_schema;
 pub use handles::{DecisionToken, ObjectHandle, PlayerId, StackHandle, TriggerHandle};
-use handles::{is_zero, is_zero_quantity, true_only_schema};
+use handles::{is_zero, is_zero_quantity};
 pub use objects::*;
 pub use players::{
     CommanderHistory, KnownLibraryPosition, PlayerStatus, RevealedFaceDown, VisibleCommander,

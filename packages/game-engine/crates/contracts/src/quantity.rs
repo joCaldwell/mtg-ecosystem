@@ -1,5 +1,6 @@
 use num_bigint::{BigInt, Sign};
 use num_traits::ToPrimitive;
+#[cfg(feature = "schema")]
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize, de};
 use std::{borrow::Cow, cmp::Ordering, fmt, str::FromStr};
@@ -222,6 +223,7 @@ impl<'de> Deserialize<'de> for Quantity {
     }
 }
 
+#[cfg(feature = "schema")]
 impl JsonSchema for Quantity {
     fn schema_name() -> Cow<'static, str> {
         "ExactQuantity".into()

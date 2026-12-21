@@ -13,7 +13,8 @@ use std::collections::BTreeMap;
 
 /// CR 106.6: permissions form a disjunction over purchases. A spend effect
 /// applies to the paid spell only when this exact unit pays part of its cost.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ManaUnitRule {
     pub permit: Vec<ManaSpendPermit>,
@@ -23,7 +24,8 @@ pub struct ManaUnitRule {
 
 /// CR 601.2h, 602.2b, 608.2d: purchases whose cost a mana unit can pay.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "purchase", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaSpendPermit {
     Spell {
@@ -41,7 +43,8 @@ pub enum ManaSpendPermit {
 
 /// CR 106.6, 101.2: an effect on the spell the unit was spent to cast.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaSpendEffect {
     CannotBeCountered {
@@ -72,9 +75,8 @@ pub enum ManaSpendEffect {
 }
 
 /// CR 603.7e: the object whose mana ability produced a unit.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ManaOrigin {
     pub card: u32,
@@ -362,7 +364,8 @@ fn bind_choice(pred: &mut Pred, kind: Option<CreatureType>) {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RestrictedMana {
     pub restriction: ManaUnitRule,

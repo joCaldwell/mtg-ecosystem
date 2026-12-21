@@ -8,7 +8,8 @@ use std::sync::LazyLock;
 /// CR 111.10: the table key of a predefined token. KIR carries only the
 /// [`TokenRecipe`]; this identity is derived from a whole recipe that equals
 /// a row ([`PredefinedToken::of`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PredefinedToken {
     Treasure,
@@ -27,7 +28,8 @@ pub enum PredefinedToken {
 }
 
 /// CR 111.3, 707.2: the ability lists of a token's text, in printed order.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PrintedAbilities {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -61,7 +63,8 @@ impl PrintedAbilities {
 /// CR 111.3–4, 111.10: the whole set of characteristics a token-creating
 /// effect defines, its "text". A token has nothing the recipe leaves out.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TokenRecipe {
     /// CR 111.4: without a name, the token is named for its subtypes plus

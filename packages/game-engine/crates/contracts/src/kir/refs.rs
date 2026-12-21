@@ -9,9 +9,8 @@ use super::*;
 /// Whose "you" a controller reference means (CR 109.5). The role is fixed by
 /// where the text is printed, so a reference states it instead of leaving the
 /// reader to infer it from the surrounding ability.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ControllerRole {
     /// CR 112.2: the player who cast the resolving spell.
@@ -33,9 +32,8 @@ pub enum ControllerRole {
 }
 
 /// The object an event reference names (CR 603.2, 603.10).
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EventObjectRole {
     Entered,
@@ -77,9 +75,8 @@ impl EventObjectRole {
 }
 
 /// The player an event reference names.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EventPlayerRole {
     /// CR 601.2, 707.10: the player who cast the triggering spell, or who
@@ -128,9 +125,8 @@ pub enum EventAmountRole {
 }
 
 /// What an earlier step of the same node produced.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StepRole {
     /// The objects the step actually affected (CR 608.2c "this way").
@@ -144,9 +140,8 @@ pub enum StepRole {
 /// The closed reference vocabulary. Every operand that is not a literal is
 /// built from these, and the reference binder emits exactly these.
 #[mtg_de::via_value(crate)]
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "ref", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Ref {
     /// CR 201.5, 400.7, 113.7a: the exact incarnation the ability is printed
@@ -237,7 +232,8 @@ pub enum Ref {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "player", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlayerExpr {
     /// The player a reference denotes.

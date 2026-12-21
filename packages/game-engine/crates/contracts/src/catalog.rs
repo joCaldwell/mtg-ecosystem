@@ -1,4 +1,5 @@
 use crate::{AcceptedArchive, Definition};
+#[cfg(feature = "schema")]
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize, de};
 use sha2::{Digest, Sha256};
@@ -7,6 +8,7 @@ use std::{collections::BTreeSet, fmt};
 /// The sole active Card IR schema accepted and emitted by the engine.
 pub const CURRENT_IR_VERSION: u32 = 1;
 
+#[cfg(feature = "schema")]
 fn current_ir_version_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({"type":"integer", "const":CURRENT_IR_VERSION})
 }
@@ -16,10 +18,14 @@ pub const RULES_SHA256: &str = "524f5195a1e5f54bb13c735edf399ac717a4458e2713f398
 pub const SCENARIO_PROFILE: &str = "land-return-departure-scenario-v2";
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
-    #[schemars(schema_with = "current_ir_version_schema")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "current_ir_version_schema")
+    )]
     pub schema_version: u32,
     pub rules_edition: String,
     pub rules_sha256: String,
@@ -132,6 +138,7 @@ pub fn digest<T: Serialize>(value: &T) -> Result<String, String> {
 }
 
 /// Structural schema of the executable wire types. Semantic validation uses the KIR checker.
+#[cfg(feature = "schema")]
 pub fn catalog_schema() -> serde_json::Value {
     serde_json::to_value(schemars::schema_for!(Catalog)).expect("schema is JSON")
 }

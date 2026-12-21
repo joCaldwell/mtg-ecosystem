@@ -7,19 +7,8 @@ pub(crate) fn is_zero_u8(value: &u8) -> bool {
 }
 
 /// CR 709.5: one half of a split card (a Room's door).
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DoorHalf {
     Left,
@@ -45,9 +34,8 @@ impl From<DoorHalf> for mtg_contracts::kir::SplitHalf {
 }
 
 /// CR 602.5, 605.1a: activated abilities forbidden on a permanent.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum VisibleActivationBan {
     All,
@@ -73,7 +61,8 @@ impl From<mtg_contracts::kir::ActivationBan> for VisibleActivationBan {
 }
 
 /// CR 702.143c, 716.3d: public exile play-permission designation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum VisibleExileDesignation {
     Adventure,
@@ -90,7 +79,8 @@ impl From<mtg_contracts::ExileDesignation> for VisibleExileDesignation {
 }
 
 /// CR 101.4c, 400.2: public fate of an announced pick.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum VisiblePickFate {
     Kept,
@@ -107,7 +97,8 @@ impl From<mtg_contracts::PickFate> for VisiblePickFate {
 }
 
 /// CR 602.2b, 701.13a: zone an exile cost takes its card from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CostZone {
     Battlefield,
@@ -126,7 +117,8 @@ impl From<mtg_contracts::CostCardZone> for CostZone {
 }
 
 /// CR 701.22a, 701.25a: destination for cards leaving a library-top partition.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LibraryPartitionEnd {
     Bottom,
@@ -143,7 +135,8 @@ impl From<mtg_contracts::kir::LibraryPartitionDestination> for LibraryPartitionE
 }
 
 /// The kind of value a `Reason::ChooseValue` decision asks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ChooseValueKind {
     CounterKind,
@@ -168,9 +161,8 @@ impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
 }
 
 /// CR 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TapPayKind {
     Convoke,
@@ -205,19 +197,8 @@ impl From<TapPayKind> for mtg_contracts::kir::TapKeyword {
 }
 
 /// CR 712.6, 716.4: selected face of a card on the wire.
-#[derive(
-    Clone,
-    Copy,
-    Default,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ViewCardFace {
     #[default]
@@ -253,19 +234,8 @@ impl From<ViewCardFace> for mtg_contracts::CardFace {
 }
 
 /// How the two printed parts of a physical card relate for display.
-#[derive(
-    Clone,
-    Copy,
-    Default,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ViewFaceLayout {
     #[default]
@@ -304,7 +274,8 @@ impl From<ViewFaceLayout> for mtg_contracts::FaceLayout {
 }
 
 /// CR 111.10: predefined token templates that print a mana ability.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum VisibleManaTemplate {
     Treasure,
@@ -340,7 +311,8 @@ impl VisibleManaTemplate {
 }
 
 /// Flat kind of a granted ability for display and planning.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum GrantedAbilityKind {
     Mana,
@@ -349,7 +321,8 @@ pub enum GrantedAbilityKind {
 }
 
 /// CR 707.9b: display summary of a copy's exceptions over `copied_oracle_id`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCopyExceptions {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -424,7 +397,8 @@ impl VisibleCopyExceptions {
 }
 
 /// Flat display characteristics of a visible object.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCharacteristics {
     pub kind: String,
@@ -565,7 +539,8 @@ impl From<Characteristics> for VisibleCharacteristics {
 }
 
 /// CR 106.6: a restricted mana bucket in a visible pool or payment shape.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleRestrictedMana {
     /// Opaque canonical key for matching buckets across consecutive pools.
@@ -579,7 +554,8 @@ pub struct VisibleRestrictedMana {
 }
 
 /// One bucket allocation submitted in `PayAnswer::SpendRestricted`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RestrictedSpend {
     /// Zero-based index into `Shape::Pay.pool.restricted`.
@@ -589,7 +565,8 @@ pub struct RestrictedSpend {
 
 /// CR 601.2c, 700.2c: display-only target slot metadata on [`Reason::Targets`],
 /// pairing each target slot with the announced mode it belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleTargetSpec {
     pub slot: u32,
@@ -597,7 +574,8 @@ pub struct VisibleTargetSpec {
     pub mode: Option<u8>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EffectMarkIcon {
     Shield,
@@ -616,7 +594,8 @@ pub enum EffectMarkIcon {
     Link,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EffectMarkTone {
     Good,
@@ -625,7 +604,8 @@ pub enum EffectMarkTone {
     Neutral,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EffectMark {
     pub icon: EffectMarkIcon,
@@ -638,7 +618,8 @@ impl EffectMark {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum VisibleEffectKind {
     Continuous,
@@ -650,7 +631,8 @@ pub enum VisibleEffectKind {
     Other,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisiblePlayerRule {
     pub does: String,
@@ -660,9 +642,10 @@ pub struct VisiblePlayerRule {
     pub solo_capital: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, bound(deserialize = "O: Deserialize<'de>"))]
-#[schemars(rename = "VisibleUnmet")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleUnmet"))]
 pub struct VisibleUnmet<O = ObjectHandle> {
     pub object: O,
     pub text: String,
@@ -926,19 +909,8 @@ pub fn player_counter_label(counter: mtg_contracts::kir::PlayerCounterKind) -> S
 }
 
 /// CR 701.15b, 701.37b, 709.5c: public designation event payload owned by the view crate.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleObjectDesignation {
     Prepared,
@@ -962,9 +934,8 @@ impl From<mtg_contracts::kir::ObjectDesignation> for VisibleObjectDesignation {
 }
 
 /// CR 508.1d, 509.1b: combat restriction key owned by the view crate.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum VisibleCreatureRestrictionKind {
     CantAttack,
@@ -997,7 +968,8 @@ impl From<CreatureRestriction> for VisibleCreatureRestrictionKind {
 }
 
 /// One combat restriction on a visible creature: a view-owned enum key plus its display label.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCreatureRestriction {
     pub kind: VisibleCreatureRestrictionKind,

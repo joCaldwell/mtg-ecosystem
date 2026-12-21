@@ -3,7 +3,8 @@ use super::*;
 /// CR 614.16: whether a quantity replacement watches only events a resolving
 /// spell or ability, or another replacement, produces, or any event
 /// including costs and rules actions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReplacementOrigin {
     Effect,
@@ -12,7 +13,8 @@ pub enum ReplacementOrigin {
 
 /// CR 122.1: the permanents whose counters a quantity replacement watches,
 /// always among those the static's controller controls.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CounterRecipients {
     Permanents,
@@ -21,7 +23,8 @@ pub enum CounterRecipients {
 
 /// The event a quantity replacement watches (CR 111.1, 121.2a, 122.6, 614.1a).
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuantityEvent {
     /// The number of cards the controller is instructed to draw. The hand
@@ -52,7 +55,8 @@ pub enum QuantityEvent {
 /// CR 614.1a, 614.6: how a token replacement changes the matching tokens of
 /// one creation.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TokenChange {
     /// "twice/three times that many of those tokens"
@@ -69,7 +73,8 @@ pub enum TokenChange {
 
 /// The number of tokens a [`TokenChange::Augment`] adds.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "count", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TokenAugmentCount {
     Fixed {

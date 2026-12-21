@@ -6,11 +6,13 @@ use crate::{
     SourceProvenance, SpellCostTerm, SpellProgram, StaticAbility, StepAbility, TriggeredAbility,
     grant_step_abilities, is_grant_step, kir, step_grants,
 };
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     /// How `back_face` relates to this front face.

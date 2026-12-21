@@ -4,10 +4,11 @@ use super::*;
 /// printed mana abilities, or a mana ability a battlefield static grants it
 /// now, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).
 #[mtg_de::via_value]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "ability", rename_all = "snake_case", deny_unknown_fields)]
 #[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
-#[schemars(rename = "ManaAbilityIdentity")]
+#[cfg_attr(feature = "schema", schemars(rename = "ManaAbilityIdentity"))]
 pub enum ManaAbilityIdentity<O = ObjectHandle, E = EffectHandle> {
     Intrinsic { color: Color },
     Printed { index: u32 },
@@ -39,12 +40,11 @@ impl<O, E> ManaAbilityIdentity<O, E> {
 /// of the copiable values (layer 1), not a grant (layer 6); only an action
 /// names one, and its stack item names the defining activation or exception.
 #[mtg_de::via_value]
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "ability", rename_all = "snake_case", deny_unknown_fields)]
 #[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
-#[schemars(rename = "ActivatedAbilityIdentity")]
+#[cfg_attr(feature = "schema", schemars(rename = "ActivatedAbilityIdentity"))]
 pub enum ActivatedAbilityIdentity<O = ObjectHandle, E = EffectHandle> {
     Printed {
         index: u32,
@@ -130,12 +130,11 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
 ///   Once the effect ends, its handle no longer resolves; an ability on the
 ///   stack still stands alone (CR 113.7a).
 #[mtg_de::via_value]
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "grant", rename_all = "snake_case", deny_unknown_fields)]
 #[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
-#[schemars(rename = "GrantedAbilityId")]
+#[cfg_attr(feature = "schema", schemars(rename = "GrantedAbilityId"))]
 pub enum GrantedAbilityId<O = ObjectHandle, E = EffectHandle> {
     Static {
         grantor: O,
@@ -240,10 +239,11 @@ impl<O, E> GrantedAbilityId<O, E> {
 /// One ability a battlefield static or a resolved effect grants an object
 /// (CR 113.10a, 613.1f): its grant identity, display kind, line text, and
 /// minimal planner flags.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
-#[schemars(rename = "VisibleGrantedAbility")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleGrantedAbility"))]
 pub struct VisibleGrantedAbility<O = ObjectHandle, E = EffectHandle> {
     pub id: GrantedAbilityId<O, E>,
     pub kind: GrantedAbilityKind,

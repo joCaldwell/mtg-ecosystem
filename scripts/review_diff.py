@@ -343,12 +343,10 @@ def sdk_changes(base, server, head_export=None, persist=True):
 
 
 def build_server():
-    """Build only the `host` test target (which builds `mtg-server` with the exact
-    workspace feature set of `check:engine:gate`) so review-diff shares 100% of
-    the gate cache without compiling the other 14 test binaries."""
+    """Build `mtg-server` with the `schema` feature for live schema export."""
     command = ('lock=$(python3 -B scripts/engine-cache.py lock); mkdir -p "$(dirname -- "$lock")"; '
                'exec 9>>"$lock"; flock 9; MTG_ENGINE_LOCK_FD=9 python3 -B scripts/engine-cache.py check >&2; '
-               'cargo test --locked --workspace --features mtg-core/testkit --test host --no-run --quiet >&2')
+               'cargo build --locked -p mtg-server --features schema --bin mtg-server --quiet >&2')
     if subprocess.run(['sh', '-ec', command], cwd=ROOT).returncode:
         raise Failure('mtg-server build failed')
 
@@ -525,7 +523,7 @@ def main():
         if args.identical:
             built = Path(tempfile.mkdtemp(prefix='review-identical-build-'))
             server = rework_baseline().build(ROOT, built, 'release', server=True)[1]
-        elif args.cached:
+        elif args.cached or args.built:
             head_export = worktree_tracked_export()
         else:
             if args.build:
@@ -533,7 +531,7 @@ def main():
             server = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')) / 'debug/mtg-server'
             if not server.is_file():
                 raise Failure(f'{server} is missing; rerun with --build')
-        sdk = sdk_changes(base, server, head_export=head_export, persist=not args.cached)
+        sdk = sdk_changes(base, server, head_export=head_export, persist=not (args.cached or args.built))
         if isinstance(sdk, str):
             lines.append(f'SDK names: {sdk}')
         else:

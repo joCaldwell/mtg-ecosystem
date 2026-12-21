@@ -1,14 +1,14 @@
 use crate::{
     CardKind, Chooser, Color, EvaluationStage, Quantity, is_false, kir, power_filtered_removal,
 };
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// CR 112.1, 113.1c, 115.1: the sorts of objects that may be targets on the
 /// stack. An activated mana ability never becomes a stack object (CR 605.3b).
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StackTargetClass {
     Spell,
@@ -16,7 +16,8 @@ pub enum StackTargetClass {
     TriggeredAbility,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum TargetDomain {
     PlayerGraveyardCards {
@@ -96,7 +97,8 @@ impl TargetDomain {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TargetSpec {
     pub slot: u32,
@@ -115,7 +117,8 @@ pub struct TargetSpec {
 }
 
 /// Additional constraints on the choice ordered by CR 601.2c (CR 115.3).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TargetAnnouncement {
     /// "Up to one" allows the slot to be left empty (CR 601.2c).
@@ -196,7 +199,8 @@ impl TargetAnnouncement {
 /// Finite CR 115 filters; an empty type set means any permanent. Types are
 /// alternatives; exclusions, controller and tapped restrictions are intersections.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PermanentFilter {
     pub types: Vec<CardKind>,
@@ -213,7 +217,7 @@ pub struct PermanentFilter {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "power_filtered_removal::deserialize_power"
     )]
-    #[schemars(with = "CreaturePowerFilter")]
+    #[cfg_attr(feature = "schema", schemars(with = "CreaturePowerFilter"))]
     pub power: Option<CreaturePowerFilter>,
     /// Additional fixed characteristic tests at announcement and resolution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -239,7 +243,8 @@ impl PermanentFilter {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "comparison", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CreaturePowerFilter {
     AtLeast { value: Quantity },

@@ -28,12 +28,18 @@ fn read_private<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String
 
 // Pretty-printed (sorted keys, one value per line) so two wire changes in
 // different places merge without a conflict in the tracked snapshot.
+#[cfg(feature = "schema")]
 fn schema() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "{}",
         serde_json::to_string_pretty(&crate::protocol::protocol_schema())?
     );
     Ok(())
+}
+
+#[cfg(not(feature = "schema"))]
+fn schema() -> Result<(), Box<dyn std::error::Error>> {
+    Err("mtg-server built without `schema` feature; rebuild with `--features schema`".into())
 }
 
 fn native_info() -> Result<(), Box<dyn std::error::Error>> {
@@ -185,19 +191,35 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some("playable") if args.len() == 1 => crate::admission::playable(),
         Some("client-config-schema") if args.len() == 1 => {
-            println!(
-                "{}",
-                serde_json::to_string(&crate::protocol::client_config_schema())?
-            );
-            Ok(())
+            #[cfg(feature = "schema")]
+            {
+                println!(
+                    "{}",
+                    serde_json::to_string(&crate::protocol::client_config_schema())?
+                );
+                Ok(())
+            }
+            #[cfg(not(feature = "schema"))]
+            Err(
+                "mtg-server built without `schema` feature; rebuild with `--features schema`"
+                    .into(),
+            )
         }
         Some("native-info") if args.len() == 1 => native_info(),
         Some("bootstrap-schema") if args.len() == 1 => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&crate::protocol::bootstrap_schema())?
-            );
-            Ok(())
+            #[cfg(feature = "schema")]
+            {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&crate::protocol::bootstrap_schema())?
+                );
+                Ok(())
+            }
+            #[cfg(not(feature = "schema"))]
+            Err(
+                "mtg-server built without `schema` feature; rebuild with `--features schema`"
+                    .into(),
+            )
         }
         Some("--worker") if (5..=6).contains(&args.len()) => {
             let automation =

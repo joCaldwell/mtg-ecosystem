@@ -75,14 +75,17 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
             .collect();
         assert_eq!(ok(&pay, PayAnswer::Spend { unrestricted: u }), want);
     }
-    let schema = serde_json::to_string(&schemars::schema_for!(Decision<Viewer>)).unwrap();
-    let json: serde_json::Value = serde_json::from_str(&schema).unwrap();
-    assert_eq!(json["properties"]["token"]["type"], "string");
-    assert!(
-        ["ObjectId", "CardId", "EffectKey", "TriggerId"]
-            .into_iter()
-            .all(|k| !schema.contains(k))
-    );
+    #[cfg(feature = "schema")]
+    {
+        let schema = serde_json::to_string(&schemars::schema_for!(Decision<Viewer>)).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&schema).unwrap();
+        assert_eq!(json["properties"]["token"]["type"], "string");
+        assert!(
+            ["ObjectId", "CardId", "EffectKey", "TriggerId"]
+                .into_iter()
+                .all(|k| !schema.contains(k))
+        );
+    }
     assert!(
         serde_json::from_str::<Answer>(r#"{"answer":"pick","picks":[[0]],"object":"v0-o1"}"#)
             .is_err()

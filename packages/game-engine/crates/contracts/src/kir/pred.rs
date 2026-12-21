@@ -1,9 +1,8 @@
 //! Predicates, zones and object sets (CR 608.2h).
 use super::*;
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Cmp {
     AtLeast,
@@ -12,9 +11,8 @@ pub enum Cmp {
 }
 
 /// Overlap of current values (CR 201.2a, 205.3m, 105.2c).
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SharedCharacteristic {
     Name,
@@ -27,7 +25,8 @@ pub enum SharedCharacteristic {
 /// (CR 105, 613.1e); power, toughness and keywords are fully derived
 /// (CR 613.4, 613.1f).
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "atom", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Atom {
     History {
@@ -323,9 +322,8 @@ impl Atom {
 /// A conjunction of atoms. The empty predicate admits every object of the
 /// zone it is evaluated in.
 #[mtg_de::via_value(crate)]
-#[derive(
-    Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
 pub struct Pred(pub Vec<Atom>);
 
@@ -503,7 +501,8 @@ impl Pred {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ZoneExpr {
     /// No zone restriction. Readers must separately audit hidden-zone access (CR 400.2).
@@ -553,9 +552,8 @@ impl ZoneExpr {
 }
 
 /// The public destination whose exact successor a later instruction names.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ResultZone {
     Battlefield,
@@ -569,9 +567,8 @@ pub enum ResultZone {
 }
 
 /// A cost paid by tapping permanents whose payers an ability reads.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TapCost {
     /// CR 702.51c: each creature that convoked the spell.
@@ -579,7 +576,8 @@ pub enum TapCost {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "set", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SetExpr {
     /// The single object a reference denotes.
@@ -637,9 +635,8 @@ pub enum SetExpr {
     Union { parts: Vec<SetExpr> },
 }
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Stat {
     Power,

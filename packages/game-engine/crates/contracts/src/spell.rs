@@ -2,12 +2,14 @@ use crate::{
     ChosenCostAction, ChosenObjectCost, Color, CostQuantity, CostTerm, FunctioningZone,
     Instruction, ManaCost, ObjectCost, Quantity, SpellCostTerm, TargetSpec, kir,
 };
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Supported announcement timing; permissions are checked by the runtime.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SpellTiming {
     Instant,
@@ -15,7 +17,8 @@ pub enum SpellTiming {
 }
 
 /// Permanent resolution is distinct from an empty instruction program.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpellResolution {
     Instructions,
@@ -49,18 +52,20 @@ pub const ESCAPE_COST: &str = "escape";
 
 /// CR 702.138a: "Escape—[mana], Exile [N] other cards from your graveyard":
 /// an alternative cost of a cast from its owner's graveyard.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EscapeCost {
     pub mana: ManaCost,
-    #[schemars(range(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub exile_other: u32,
 }
 
 /// CR 702.33a/e: one source-bound optional cost declaration. The
 /// identity names the exact archived keyword; conditions cannot link by position.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OptionalCostDeclaration {
     pub identity: String,
@@ -96,7 +101,8 @@ impl OptionalCostDeclaration {
 }
 
 /// CR 603.7c, 608.3: effects on the battlefield incarnation produced by the spell.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PermanentCompletion {
     pub grant_haste: bool,
@@ -104,7 +110,8 @@ pub struct PermanentCompletion {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SpellProgram {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -147,7 +154,8 @@ impl SpellProgram {
 /// mode lists. Spells, activated and triggered abilities share the declaration.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ModalSpell {
     pub source_block: u32,
@@ -165,7 +173,8 @@ pub struct ModalSpell {
 
 /// CR 601.2b, 700.2a: the inclusive range to use if the condition holds
 /// while the spell's modes are announced.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConditionalModeCount {
     pub condition: ModalCountCondition,
@@ -174,7 +183,8 @@ pub struct ConditionalModeCount {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(untagged, deny_unknown_fields)]
 pub enum ModalCountCondition {
     Board(kir::Cond),
@@ -184,7 +194,8 @@ pub enum ModalCountCondition {
 /// Cost added to the spell's total for its mode announcement (CR 601.2b,
 /// 601.2f, 702.42, 702.120).
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "for", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ModeCost {
     All { terms: Vec<CostTerm> },

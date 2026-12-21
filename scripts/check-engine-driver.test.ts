@@ -24,6 +24,12 @@ test("plans: one feature shape, cache admission under the lock, harness suites i
     ["clippy", ...checkShape, "--lib", "--bins", "--tests", "--examples", "--", "-D", "warnings"],
     ["test", ...shape, "--tests", "--", testThreads],
     ["test", "--locked", "-p", "mtg-core", "--features", "mtg-core/testkit", "--doc", "--", testThreads],
+    [
+      "test", "--locked", "--workspace", "--features", "mtg-core/testkit,mtg-server/schema,mtg-core-tests/schema",
+      "--test", "host", "--test", "rules", "--",
+      "sdk_schema_export", "exported_schemas_are_self_contained_draft7_public_contracts",
+      "schema_tests", "picks_payments_and_viewer_schema", testThreads,
+    ],
   ]);
   assert.deepEqual(cargo("slow"), [
     production,
@@ -37,7 +43,7 @@ test("plans: one feature shape, cache admission under the lock, harness suites i
     "check-cached-tests", "deck-harness-tests", "rework-sweep-tests", "review-diff-tests", "archive-cut-tests", "stage-deck-tests",
     "blocker-probe-tests", "documentation-tests"];
   assert.deepEqual(labels("check"), ["cache-preflight", ...guards, "format", "rust-check", "production-check"]);
-  assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "archive-parser", "client-typecheck", "format", "clippy", "workspace-tests", "review-diff", "doc-tests", ...suites]);
+  assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "archive-parser", "client-typecheck", "format", "clippy", "workspace-tests", "review-diff", "doc-tests", "schema-check", ...suites]);
   assert.deepEqual(labels("slow"), ["cache-preflight", ...guards, "production-check", ...suites, "slow-sim-tests", "full-recovery-tests"]);
   assert.deepEqual(labels("tooling"), [...suites, ...guards]);
   for (const [mode, plan] of Object.entries(engineCheckPlans)) {

@@ -1,7 +1,8 @@
 use super::*;
 
 /// Public, noncopiable facts of a permanent (CR 701.15, 701.37, 707.2).
-#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ObjectDesignations {
     /// CR 717.2b,d: absent is level one, never a copiable value.
@@ -56,7 +57,8 @@ impl ObjectDesignations {
 }
 
 /// CR 122.1: how many counters of one kind a permanent has.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCounter {
     pub kind: String,
@@ -65,11 +67,10 @@ pub struct VisibleCounter {
 
 /// A CR 614.1c choice attached to one public battlefield incarnation (display form).
 #[mtg_de::via_value]
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "chosen", rename_all = "snake_case", deny_unknown_fields)]
-#[schemars(rename = "EntrySelection")]
+#[cfg_attr(feature = "schema", schemars(rename = "EntrySelection"))]
 pub enum VisibleEntrySelection {
     Color {
         color: Color,
@@ -97,7 +98,8 @@ impl VisibleEntrySelection {
 
 /// The printed parts of a double-faced, adventurer or split card. Available
 /// only when the viewer can identify the card (CR 712.4-5).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleFaces {
     pub layout: ViewFaceLayout,
@@ -111,7 +113,8 @@ pub struct VisibleFaces {
 
 /// CR 702.143a, 716.3d: the designation an exiled card carries and the
 /// player it lets play the card; public to every seat.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleExilePermission {
     pub player: PlayerId,
@@ -121,7 +124,8 @@ pub struct VisibleExilePermission {
     pub after_turn: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleKeywordChanges {
     /// CR 613.1f, 707.2: current keywords absent from copiable values, sorted.
@@ -138,9 +142,10 @@ pub struct VisibleKeywordChanges {
     pub lost_qualities: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "VisibleObject")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleObject"))]
 #[serde(bound(deserialize = "H: Deserialize<'de>, E: Deserialize<'de>"))]
 pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -384,7 +389,8 @@ impl<H, E> VisibleObject<H, E> {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleEmblem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -397,7 +403,8 @@ pub struct VisibleEmblem {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleToken {
     pub name: String,
@@ -425,7 +432,8 @@ pub struct VisibleToken {
 
 /// One printed static line of an object: `index` is the first of the
 /// object's static abilities that line printed (`EffectKey::StaticAbility`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleStatic {
     pub index: u32,
@@ -434,9 +442,8 @@ pub struct VisibleStatic {
 
 /// CR 707.9a: where a copy-gained ability is defined on its face.
 #[mtg_de::via_value]
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GainedAbilityLocation {
     Printed {
@@ -449,9 +456,10 @@ pub enum GainedAbilityLocation {
 }
 
 /// CR 707.9a: a copy-gained ability and the quoted text, when present.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "VisibleGainedAbility")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleGainedAbility"))]
 pub struct VisibleGainedAbility {
     pub oracle_id: String,
     #[serde(default, skip_serializing_if = "ViewCardFace::is_front")]

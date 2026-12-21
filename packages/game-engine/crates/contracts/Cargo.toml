@@ -10,14 +10,19 @@ mtg-de.workspace = true
 serde.workspace = true
 serde_core.workspace = true
 serde_json.workspace = true
-schemars.workspace = true
+schemars = { workspace = true, optional = true }
 memchr.workspace = true
 num-bigint.workspace = true
 num-integer.workspace = true
 num-traits.workspace = true
 sha2.workspace = true
 
+[features]
+schema = ["dep:schemars"]
+
 [build-dependencies]
+proc-macro2.workspace = true
+quote.workspace = true
 syn.workspace = true
 
 [lib]

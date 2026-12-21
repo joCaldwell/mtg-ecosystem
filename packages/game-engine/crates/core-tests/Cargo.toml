@@ -17,9 +17,12 @@ mtg-core = { workspace = true, features = ["testkit"] }
 mtg-view = { workspace = true, features = ["test-intents"] }
 rand_chacha = { version = "=0.10.0", default-features = false }
 rand_core = { version = "=0.10.0", default-features = false }
-schemars.workspace = true
+schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
+
+[features]
+schema = ["dep:schemars", "mtg-contracts/schema", "mtg-core/schema"]
 
 [lints]
 workspace = true

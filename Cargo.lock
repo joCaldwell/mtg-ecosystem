@@ -686,6 +686,8 @@ dependencies = [
  "num-bigint",
  "num-integer",
  "num-traits",
+ "proc-macro2",
+ "quote",
  "schemars",
  "serde",
  "serde_core",

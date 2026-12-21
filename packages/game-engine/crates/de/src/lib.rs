@@ -452,6 +452,20 @@ fn ts_to_string(tokens: &[TokenTree]) -> String {
     ts.to_string()
 }
 
+fn derive_list_has_serde_consumer(stream: TokenStream) -> bool {
+    for part in split_top_level_commas(stream) {
+        let joined: String = part
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("");
+        if joined.ends_with("Serialize") || joined.ends_with("JsonSchema") {
+            return true;
+        }
+    }
+    false
+}
+
 fn has_serde_consumer_derive(outer_attrs: &[Attr]) -> bool {
     for attr in outer_attrs {
         if attr.name != "derive" {
@@ -460,23 +474,73 @@ fn has_serde_consumer_derive(outer_attrs: &[Attr]) -> bool {
         let inner = flatten_invisible(attr.inner.clone());
         if inner.len() == 2
             && let TokenTree::Group(g) = &inner[1]
+            && derive_list_has_serde_consumer(g.stream())
         {
-            for part in split_top_level_commas(g.stream()) {
-                let joined: String = part
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join("");
-                if joined.ends_with("Serialize") || joined.ends_with("JsonSchema") {
-                    return true;
-                }
-            }
+            return true;
         }
     }
     false
 }
 
-fn strip_serde_attrs_deep(tokens: &[TokenTree]) -> TokenStream {
+fn serde_consumer_cfg_cond(outer_attrs: &[Attr]) -> Option<Vec<TokenTree>> {
+    for attr in outer_attrs {
+        if attr.name != "cfg_attr" {
+            continue;
+        }
+        let inner = flatten_invisible(attr.inner.clone());
+        if inner.len() != 2 {
+            continue;
+        }
+        let TokenTree::Group(g) = &inner[1] else {
+            continue;
+        };
+        let parts = split_top_level_commas(g.stream());
+        if parts.len() < 2 {
+            continue;
+        }
+        for item in &parts[1..] {
+            if item.len() == 2
+                && matches!(&item[0], TokenTree::Ident(id) if id.to_string() == "derive")
+                && let TokenTree::Group(dg) = &item[1]
+                && derive_list_has_serde_consumer(dg.stream())
+            {
+                return Some(parts[0].clone());
+            }
+        }
+    }
+    None
+}
+
+fn wrap_cfg_attr(cond: &[TokenTree], inner: Vec<TokenTree>) -> TokenStream {
+    let mut args = TokenStream::new();
+    args.extend(cond.iter().cloned());
+    args.extend(std::iter::once(TokenTree::Punct(Punct::new(
+        ',',
+        Spacing::Alone,
+    ))));
+    args.extend(inner);
+    let mut bracket_inner = TokenStream::new();
+    bracket_inner.extend(std::iter::once(TokenTree::Ident(Ident::new(
+        "cfg_attr",
+        Span::call_site(),
+    ))));
+    bracket_inner.extend(std::iter::once(TokenTree::Group(Group::new(
+        Delimiter::Parenthesis,
+        args,
+    ))));
+    let mut out = TokenStream::new();
+    out.extend(std::iter::once(TokenTree::Punct(Punct::new(
+        '#',
+        Spacing::Alone,
+    ))));
+    out.extend(std::iter::once(TokenTree::Group(Group::new(
+        Delimiter::Bracket,
+        bracket_inner,
+    ))));
+    out
+}
+
+fn transform_serde_attrs_deep(tokens: &[TokenTree], cond: Option<&[TokenTree]>) -> TokenStream {
     let mut out = TokenStream::new();
     let mut i = 0;
     while i < tokens.len() {
@@ -488,6 +552,9 @@ fn strip_serde_attrs_deep(tokens: &[TokenTree]) -> TokenStream {
         {
             let inner = flatten_invisible(g.stream());
             if matches!(inner.first(), Some(TokenTree::Ident(id)) if id.to_string() == "serde") {
+                if let Some(cond) = cond {
+                    out.extend(wrap_cfg_attr(cond, inner));
+                }
                 i += 2;
                 continue;
             }
@@ -495,7 +562,7 @@ fn strip_serde_attrs_deep(tokens: &[TokenTree]) -> TokenStream {
         match &tokens[i] {
             TokenTree::Group(g) => {
                 let sub = flatten_invisible(g.stream());
-                let mut ng = Group::new(g.delimiter(), strip_serde_attrs_deep(&sub));
+                let mut ng = Group::new(g.delimiter(), transform_serde_attrs_deep(&sub, cond));
                 ng.set_span(g.span());
                 out.extend(std::iter::once(TokenTree::Group(ng)));
             }
@@ -512,6 +579,9 @@ fn expand(item: TokenStream, sv_path: &str) -> Result<TokenStream, String> {
     let outer_attrs = parse_attrs(&tokens, &mut pos);
     let serde_meta = parse_serde_meta(&outer_attrs);
     let keep_serde = has_serde_consumer_derive(&outer_attrs);
+    let serde_cfg = (!keep_serde)
+        .then(|| serde_consumer_cfg_cond(&outer_attrs))
+        .flatten();
 
     let mut orig_out = TokenStream::new();
     for attr in &outer_attrs {
@@ -519,12 +589,17 @@ fn expand(item: TokenStream, sv_path: &str) -> Result<TokenStream, String> {
             orig_out.extend(rewritten);
         } else if keep_serde || attr.name != "serde" {
             orig_out.extend(attr.tokens.clone());
+        } else if let Some(cond) = &serde_cfg {
+            orig_out.extend(wrap_cfg_attr(cond, flatten_invisible(attr.inner.clone())));
         }
     }
     if keep_serde {
         orig_out.extend(tokens[pos..].iter().cloned());
     } else {
-        orig_out.extend(strip_serde_attrs_deep(&tokens[pos..]));
+        orig_out.extend(transform_serde_attrs_deep(
+            &tokens[pos..],
+            serde_cfg.as_deref(),
+        ));
     }
 
     skip_visibility(&tokens, &mut pos);

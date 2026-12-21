@@ -233,10 +233,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             frozen_compile(&args[1..])
         }
         Some("catalog") => println!("{}", canonical(&catalog(&args[1..])?)?),
+        #[cfg(feature = "schema")]
         Some("schema") if args.len() == 1 => println!(
             "{}",
             serde_json::to_string_pretty(&mtg_contracts::catalog_schema())?
         ),
+        #[cfg(not(feature = "schema"))]
+        Some("schema") if args.len() == 1 => {
+            return Err(
+                "mtg-sim built without `schema` feature; rebuild with `--features schema`".into(),
+            );
+        }
         Some("deck-inspect") => pod_cli::inspect(build, &args)?,
         Some("pod-match") => pod_cli::match_command(build, &args[1..])?,
         Some("bench-pair") => pod_cli::pair(build, &args[1..])?,

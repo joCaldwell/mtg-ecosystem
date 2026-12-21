@@ -36,7 +36,7 @@ def dependency_errors(root):
         for target, table in tables:
             for kind in ('dependencies', 'build-dependencies', 'dev-dependencies'):
                 permit = allowed | ({'sha2'} if kind == 'build-dependencies' and crate in {'mtg-core', 'mtg-compiler'} else set())
-                permit |= {'syn'} if kind == 'build-dependencies' and crate in {'mtg-oracle-ast', 'mtg-contracts'} else set()
+                permit |= {'syn', 'proc-macro2', 'quote'} if kind == 'build-dependencies' and crate in {'mtg-oracle-ast', 'mtg-contracts'} else set()
                 permit |= DEV_ALLOWED.get(crate, set()) if kind == 'dev-dependencies' else set()
                 for alias, value in table.get(kind, {}).items():
                     spec = value if isinstance(value, dict) else {}
@@ -98,6 +98,30 @@ def testkit_errors(root):
                         errors.append(f'{rel}: {kind} depends on dev-only {package}')
                     if package in TESTKIT_PROVIDERS and 'testkit' in spec.get('features', []):
                         errors.append(f'{rel}: {kind} enables {package}/testkit; only {sorted(TESTKIT_CRATES)} may')
+    return errors
+
+
+def schema_errors(root):
+    """`schemars` stays optional behind the non-default `schema` feature so
+    normal builds, tests, mtg-sim and the server release never compile it."""
+    errors = []
+    members = tomllib.loads((root / 'Cargo.toml').read_text())['workspace']['members']
+    for member in members:
+        path = root / member / 'Cargo.toml'
+        manifest = tomllib.loads(path.read_text())
+        rel = path.relative_to(root)
+        if 'schema' in manifest.get('features', {}).get('default', []):
+            errors.append(f'{rel}: schema must never be a default feature')
+        tables = [manifest, *manifest.get('target', {}).values()]
+        for table in tables:
+            for kind in ('dependencies', 'dev-dependencies', 'build-dependencies'):
+                for alias, value in table.get(kind, {}).items():
+                    spec = value if isinstance(value, dict) else {}
+                    package = spec.get('package', alias)
+                    if package == 'schemars' and not spec.get('optional'):
+                        errors.append(f'{rel}: {kind} depends on schemars without optional = true')
+                    if 'schema' in spec.get('features', []):
+                        errors.append(f'{rel}: {kind} enables {package}/schema unconditionally')
     return errors
 
 
@@ -396,7 +420,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
-    errors = unsafe_errors(args.root) + dependency_errors(args.root) + testkit_errors(args.root) + test_module_errors(args.root) + decision_validator_errors(args.root) + mana_advice_errors(args.root) + rulestxn_wrapper_errors(args.root) + doctest_errors(args.root) + topology_errors(args.root) + artifact_errors(args.root)
+    errors = unsafe_errors(args.root) + dependency_errors(args.root) + testkit_errors(args.root) + schema_errors(args.root) + test_module_errors(args.root) + decision_validator_errors(args.root) + mana_advice_errors(args.root) + rulestxn_wrapper_errors(args.root) + doctest_errors(args.root) + topology_errors(args.root) + artifact_errors(args.root)
     for error in errors:
         print(error, file=sys.stderr)
     if not errors:

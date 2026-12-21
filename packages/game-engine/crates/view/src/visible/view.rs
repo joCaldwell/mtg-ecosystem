@@ -1,8 +1,9 @@
 use super::*;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "VisibleAttacker")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleAttacker"))]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisibleAttacker<O = ObjectHandle> {
     pub attacker: O,
@@ -35,9 +36,10 @@ impl<O> VisibleAttacker<O> {
 /// was made for, and `fate`, what the effect that follows does to them
 /// (CR 101.4c, 400.2), present only with picks. A decision whose existence
 /// is hidden (CR 702.94a) is absent.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "VisibleChoosing")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleChoosing"))]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisibleChoosing<O = ObjectHandle> {
     pub chooser: PlayerId,
@@ -71,9 +73,10 @@ impl<O> VisibleChoosing<O> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "PermittedView")]
+#[cfg_attr(feature = "schema", schemars(rename = "PermittedView"))]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct PermittedView<O = ObjectHandle> {
     /// Identities this seat knows in hands, one row per known copy: those
@@ -125,7 +128,8 @@ pub struct PermittedView<O = ObjectHandle> {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Observation {
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,6 +1,7 @@
 use super::*;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCommanderReturnChoice {
     pub designation: String,
@@ -8,9 +9,10 @@ pub struct VisibleCommanderReturnChoice {
     pub to_command: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "VisiblePlayer")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisiblePlayer"))]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisiblePlayer<O = ObjectHandle> {
     /// CR 701.54d: completed temptations, including those without a choice.
@@ -113,7 +115,8 @@ impl<O> VisiblePlayer<O> {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCommander {
     pub designation: String,
@@ -126,7 +129,8 @@ pub struct VisibleCommander {
 
 /// CR 708.9: a face-down card revealed as its owner left the game, named by
 /// the viewer's handle for that spell or permanent just before it left.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RevealedFaceDown {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -137,7 +141,8 @@ pub struct RevealedFaceDown {
 
 /// A remembered public tuck. Position is one-based; memory gives no object
 /// handle or authority to inspect or target a card in a hidden library.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct KnownLibraryPosition {
     pub library_owner: PlayerId,
@@ -146,7 +151,8 @@ pub struct KnownLibraryPosition {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Zone {
     Battlefield,
@@ -158,7 +164,8 @@ pub enum Zone {
     Stack,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CommanderHistory {
     pub owner: PlayerId,
@@ -207,7 +214,8 @@ where
     deserializer.deserialize_map(PlayerQuantities)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerStatus {
     Live,

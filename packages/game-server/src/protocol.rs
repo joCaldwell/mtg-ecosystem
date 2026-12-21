@@ -1,5 +1,6 @@
 //! Rust DTOs are the wire authority; core projections are embedded directly.
 use mtg_core::{Answer, DecisionToken, Observation};
+#[cfg(feature = "schema")]
 use schemars::{JsonSchema, Schema, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -105,45 +106,67 @@ pub const ROUTES: [RouteSpec; 11] = [
 ];
 
 /// Artifact location/integrity only; the offline producer owns its JSON shape.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PresentationDescriptor {
-    #[schemars(range(min = 1, max = 1))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 1)))]
     pub presentation_version: u32,
-    #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))
+    )]
     pub catalog_sha256: String,
-    #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))
+    )]
     pub presentation_sha256: String,
-    #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))
+    )]
     pub presentation_schema_sha256: String,
-    #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))
+    )]
     pub producer_sha256: String,
-    #[schemars(
-        length(min = 83, max = 83),
-        regex(pattern = "^/presentation/[0-9a-f]{64}\\.json$")
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            length(min = 83, max = 83),
+            regex(pattern = "^/presentation/[0-9a-f]{64}\\.json$")
+        )
     )]
     pub path: String,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ClientConfig {
-    #[schemars(range(min = 1, max = 1))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 1)))]
     pub client_config_version: u32,
-    #[schemars(
-        length(max = 64),
-        regex(pattern = "^http://(127\\.0\\.0\\.1|\\[::1\\]):[1-9][0-9]{0,4}$")
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            length(max = 64),
+            regex(pattern = "^http://(127\\.0\\.0\\.1|\\[::1\\]):[1-9][0-9]{0,4}$")
+        )
     )]
     pub server_origin: String,
 }
+#[cfg(feature = "schema")]
 pub fn client_config_schema() -> Schema {
     schema::<ClientConfig>(true)
 }
 
 /// Only public open-decklist facts. No seed, private profile digest or state ID.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PublicManifest {
-    #[schemars(range(min = 2, max = 2))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 2, max = 2)))]
     pub protocol_version: u32,
     pub match_id: String,
     pub engine_build_id: String,
@@ -189,6 +212,7 @@ impl PublicManifest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Counter(u64);
+#[cfg(feature = "schema")]
 impl JsonSchema for Counter {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         "DecimalU64Counter".into()
@@ -246,16 +270,17 @@ impl From<Counter> for String {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PaymentAdviceRequest {
-    #[schemars(range(min = 2, max = 2))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 2, max = 2)))]
     pub protocol_version: u32,
     pub expected_revision: Counter,
     pub token: DecisionToken,
     /// The seat's staged activations, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(length(max = 32))] // MAX_STAGED
+    #[cfg_attr(feature = "schema", schemars(length(max = 32)))] // MAX_STAGED
     pub staged: Vec<PlannedMana>,
 }
 
@@ -272,7 +297,8 @@ fn current_observation(
 }
 
 #[mtg_de::via_value]
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "answer", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Draft {
     Pick {
@@ -283,20 +309,22 @@ pub enum Draft {
     },
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DraftCheckRequest {
-    #[schemars(range(min = 2, max = 2))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 2, max = 2)))]
     pub protocol_version: u32,
     pub expected_revision: Counter,
     pub token: DecisionToken,
     pub draft: Draft,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DraftCheckResponse {
-    #[schemars(range(min = 2, max = 2))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 2, max = 2)))]
     pub protocol_version: u32,
     pub revision: Counter,
     pub token: DecisionToken,
@@ -333,7 +361,8 @@ impl DraftCheckRequest {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PaymentActivation {
     pub source: mtg_core::ObjectHandle,
@@ -350,13 +379,14 @@ pub struct PaymentActivation {
 
 /// Core's whole-payment advice for the payment its anchor names.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PaymentAdvice {
     None,
     Plan {
         anchor: mtg_core::PaymentAnchor,
-        #[schemars(length(max = 32))]
+        #[cfg_attr(feature = "schema", schemars(length(max = 32)))]
         activations: Vec<PaymentActivation>,
         /// Explicit replacement reservations, at most one per cost symbol.
         /// At least one activation or tap is required for a plan.
@@ -368,10 +398,11 @@ pub enum PaymentAdvice {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PaymentAdviceResponse {
-    #[schemars(range(min = 2, max = 2))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 2, max = 2)))]
     pub protocol_version: u32,
     pub revision: Counter,
     pub token: DecisionToken,
@@ -454,10 +485,11 @@ impl PaymentAdviceResponse {
 /// by the host's verdict now, mana floating or not, or by a yield chosen at
 /// it (a stale token answers nothing). An empty request reads the status.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AutopilotRequest {
-    #[schemars(range(min = 2, max = 2))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 2, max = 2)))]
     pub protocol_version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stops: Option<PassStops>,
@@ -466,7 +498,8 @@ pub struct AutopilotRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<DecisionToken>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AutoPay {
     pub expected_revision: Counter,
@@ -485,7 +518,8 @@ pub use mtg_core::PlannedMana;
 /// passes, and Full control (nothing passes but an empty declaration with
 /// nothing to declare). With its yields, Always pass rules and this game's
 /// muted abilities (an idle stop treats their activations as nothing to play).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PassStops {
     pub own: Vec<mtg_core::TurnStep>,
@@ -503,7 +537,8 @@ pub struct PassStops {
 }
 /// A yield: `at` is the decision it was chosen at, whose forced stop does
 /// not end it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PassYield {
     pub until: YieldUntil,
@@ -513,7 +548,8 @@ pub struct PassYield {
 /// `covers` and `id` are stack items as the seat's view names them: an
 /// entry's handle, else its spell's handle (null for neither).
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum YieldUntil {
     Turn {
@@ -538,7 +574,8 @@ pub enum YieldUntil {
     },
 }
 /// Always pass a trigger with `key` on top of the stack.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PassRule {
     pub key: TriggerKey,
@@ -550,7 +587,8 @@ pub struct PassRule {
 /// static ability and change, an effect's grant by installer card, step and
 /// change, a rule trigger by label.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TriggerKey {
     Intrinsic {
@@ -578,7 +616,8 @@ pub enum TriggerKey {
 /// CR 707.9a), a static's grant by grantor card, static ability and change,
 /// an effect's grant by installer card, step and change.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AbilityKey {
     Printed {
@@ -597,14 +636,16 @@ pub enum AbilityKey {
         change: u32,
     },
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RuleWhose {
     Anyone,
     Opponents,
     Mine,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StackRule {
     Always,
@@ -626,10 +667,11 @@ impl AutopilotRequest {
 /// `status`: the seat's autopilot after the request; absent when the host
 /// holds no stops for it (a restarted worker forgets them: send them again).
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AutopilotResult {
-    #[schemars(range(min = 2, max = 2))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 2, max = 2)))]
     pub protocol_version: u32,
     pub paying: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -637,7 +679,8 @@ pub struct AutopilotResult {
 }
 /// What the host's autopilot holds and decided for the seat, from the
 /// seat's own view only.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PilotStatus {
     /// The yields still in force.
@@ -661,19 +704,22 @@ pub struct PilotStatus {
 }
 /// A stack entry as the stops see it: the entry's handle, else its
 /// spell's, so a client keys only the stack it shows; none: not keyable.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PilotStackEntry {
     pub id: Option<String>,
     pub key: Option<TriggerKey>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PilotAbility {
     pub candidate: u32,
     pub key: AbilityKey,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PilotVerdict {
     pub token: DecisionToken,
@@ -682,7 +728,8 @@ pub struct PilotVerdict {
 /// `pass`: the host answers it (`why`), or held back because the decision
 /// was open when the stops arrived or mana is `floating` in the seat's pool.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "verdict", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Verdict {
     Pass { why: PilotWhy, floating: bool },
@@ -693,7 +740,8 @@ pub enum Verdict {
 /// nothing but mana offered, an empty declaration, or the one cost
 /// outcome core leaves payable (`ManaHint::CostOutcomes.only`).
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PilotWhy {
     Yield { until: YieldUntil },
@@ -710,7 +758,8 @@ pub enum PilotWhy {
 /// `paused`: the yields it holds paused, oldest first, until the targeting
 /// objects leave the stack), the stack rule, or a stop.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StopWhy {
     Full,
@@ -725,7 +774,8 @@ pub enum StopWhy {
 }
 /// An empty declaration: nothing can attack or block, no combat stop on
 /// the seat's turn, or a turn-long yield.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeclareWhy {
     None,
@@ -734,7 +784,8 @@ pub enum DeclareWhy {
 }
 /// One host answer this turn: the stack object on top (its id and card, as
 /// the seat saw them) or the step, and how many times.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PilotPass {
     pub turn: u64,
@@ -755,18 +806,23 @@ pub struct PilotPass {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CommandEnvelope {
-    #[schemars(range(min = 2, max = 2))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 2, max = 2)))]
     pub protocol_version: u32,
-    #[schemars(length(min = 32, max = 32), regex(pattern = "^[0-9a-f]{32}$"))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(length(min = 32, max = 32), regex(pattern = "^[0-9a-f]{32}$"))
+    )]
     pub command_id: String,
     pub expected_revision: Counter,
     pub command: CommandBody,
 }
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CommandBody {
     Decision {
@@ -777,7 +833,8 @@ pub enum CommandBody {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SubmissionResult {
     Accepted {
@@ -788,7 +845,8 @@ pub enum SubmissionResult {
         reason: RejectionReason,
     },
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RejectionReason {
     StaleRevision,
@@ -798,7 +856,8 @@ pub enum RejectionReason {
     Cancelled,
 }
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ExecutionStatus {
     Queued,
@@ -811,7 +870,8 @@ pub enum ExecutionStatus {
     Finished,
 }
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CommandExecutionStatus {
     Pending,
@@ -821,7 +881,8 @@ pub enum CommandExecutionStatus {
     Rejected { reason: RejectionReason },
 }
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CommandExecution {
     pub command_id: String,
@@ -829,7 +890,8 @@ pub struct CommandExecution {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Publication {
     Outcome {
@@ -845,7 +907,10 @@ pub enum Publication {
         /// unknown: a resume, an older cursor, an entry replayed by recovery, or
         /// a view too large for them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(with = "Vec<mtg_core::VisibleTableEvent>")]
+        #[cfg_attr(
+            feature = "schema",
+            schemars(with = "Vec<mtg_core::VisibleTableEvent>")
+        )]
         events: Option<Vec<mtg_core::VisibleTableEvent>>,
     },
     /// What changed since the seat's previous view (`views.rs`), and the
@@ -856,9 +921,15 @@ pub enum Publication {
         /// Best-effort animation facts, as on `ViewReplaced`. Never part of
         /// the base or its digest.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(with = "Vec<mtg_core::VisibleTableEvent>")]
+        #[cfg_attr(
+            feature = "schema",
+            schemars(with = "Vec<mtg_core::VisibleTableEvent>")
+        )]
         events: Option<Vec<mtg_core::VisibleTableEvent>>,
-        #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
+        #[cfg_attr(
+            feature = "schema",
+            schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))
+        )]
         digest: String,
     },
     Lifecycle {
@@ -870,52 +941,63 @@ pub enum Publication {
 /// `view.objects` by handle: drop `removed_objects`, replace or append each
 /// row of `objects`, and reorder to `object_order` when it is given.
 /// `T`'s fields, each optional: the fields a change sets.
+#[cfg(feature = "schema")]
 fn partial<T: JsonSchema>(generator: &mut schemars::SchemaGenerator) -> Schema {
     let mut schema = T::json_schema(generator);
     schema.remove("required");
     schema
 }
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ViewChanges {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    #[schemars(schema_with = "partial::<Observation>")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "partial::<Observation>"))]
     pub set: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remove: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    #[schemars(schema_with = "partial::<mtg_core::PermittedView>")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "partial::<mtg_core::PermittedView>")
+    )]
     pub view_set: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub view_remove: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(with = "Vec<mtg_core::VisibleObject>")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<mtg_core::VisibleObject>"))]
     pub objects: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(with = "Vec<mtg_core::ObjectHandle>")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<mtg_core::ObjectHandle>"))]
     pub removed_objects: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<Vec<mtg_core::ObjectHandle>>")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "Option<Vec<mtg_core::ObjectHandle>>")
+    )]
     pub object_order: Option<Vec<String>>,
 }
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RulesResult {
     Win { player: mtg_core::PlayerId },
     Draw,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StreamEntry {
     pub cursor: Counter,
     pub publication: Publication,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StreamPage {
-    #[schemars(range(min = 2, max = 2))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 2, max = 2)))]
     pub protocol_version: u32,
     pub entries: Vec<StreamEntry>,
     pub next: Counter,
@@ -923,10 +1005,11 @@ pub struct StreamPage {
 }
 
 /// One coherent committed own-stream boundary. No query is run to refresh it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SeatResume {
-    #[schemars(range(min = 2, max = 2))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 2, max = 2)))]
     pub protocol_version: u32,
     pub match_id: String,
     pub viewer: mtg_core::PlayerId,
@@ -942,44 +1025,58 @@ pub struct SeatResume {
     pub outcome: Option<RulesResult>,
 }
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResumeState {
     Pending,
     Available { observation: Box<Observation> },
 }
 /// Operator file; never log or derive Debug for capability-bearing data.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SeatBootstrap {
-    #[schemars(range(min = 1, max = 1))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 1)))]
     pub bootstrap_version: u32,
 
-    #[schemars(range(min = 2, max = 2))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 2, max = 2)))]
     pub protocol_version: u32,
-    #[schemars(
-        length(max = 64),
-        regex(pattern = "^http://(127\\.0\\.0\\.1|\\[::1\\]):[1-9][0-9]{0,4}$")
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            length(max = 64),
+            regex(pattern = "^http://(127\\.0\\.0\\.1|\\[::1\\]):[1-9][0-9]{0,4}$")
+        )
     )]
     pub server_origin: String,
-    #[schemars(length(min = 1, max = 64), regex(pattern = "^[0-9a-f]+$"))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(length(min = 1, max = 64), regex(pattern = "^[0-9a-f]+$"))
+    )]
     pub match_id: String,
-    #[schemars(range(min = 0, max = 3))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0, max = 3)))]
     pub viewer: mtg_core::PlayerId,
-    #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))
+    )]
     pub capability: String,
     pub engine_build_id: String,
     pub server_build_id: String,
     pub catalog_sha256: String,
 }
+#[cfg(feature = "schema")]
 pub fn bootstrap_schema() -> Schema {
     schema::<SeatBootstrap>(false)
 }
+#[cfg(feature = "schema")]
 pub fn resume_schema() -> Schema {
     safe_numeric_schema(schema::<SeatResume>(true))
 }
 
 /// Inbound (deserialized) wire roots, compiled with `for_deserialize()`.
+#[cfg(feature = "schema")]
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct InboundRoots {
@@ -990,6 +1087,7 @@ struct InboundRoots {
 }
 
 /// Outbound (serialized) wire roots, compiled with `for_serialize()`.
+#[cfg(feature = "schema")]
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct OutboundRoots {
@@ -1005,6 +1103,7 @@ struct OutboundRoots {
     submission: SubmissionResult,
 }
 
+#[cfg(feature = "schema")]
 fn draft07_settings(outbound: bool) -> SchemaSettings {
     // Draft7 has tuple items supported by our generated TypeScript consumer.
     // https://docs.rs/schemars/1.2.3/schemars/generate/struct.SchemaSettings.html
@@ -1018,6 +1117,7 @@ fn draft07_settings(outbound: bool) -> SchemaSettings {
     }
 }
 
+#[cfg(feature = "schema")]
 fn rewrite_def_refs(value: &Value, map_ref: &impl Fn(&str) -> String) -> Value {
     match value {
         Value::Object(fields) => Value::Object(
@@ -1044,6 +1144,7 @@ fn rewrite_def_refs(value: &Value, map_ref: &impl Fn(&str) -> String) -> Value {
     }
 }
 
+#[cfg(feature = "schema")]
 fn canonical_json(value: &Value) -> String {
     match value {
         Value::Object(fields) => {
@@ -1080,6 +1181,7 @@ fn canonical_json(value: &Value) -> String {
 /// type once under `$defs` and referencing it from `roots`. Inbound roots keep
 /// deserialize semantics and outbound roots keep serialize semantics; types
 /// whose shapes genuinely differ between the two stay distinct in `$defs`.
+#[cfg(feature = "schema")]
 pub fn protocol_schema() -> Value {
     let inbound = serde_json::to_value(
         draft07_settings(false)
@@ -1189,23 +1291,28 @@ pub fn protocol_schema() -> Value {
     })
 }
 
+#[cfg(feature = "schema")]
 #[doc(hidden)]
 pub fn schema<T: JsonSchema>(outbound: bool) -> Schema {
     draft07_settings(outbound)
         .into_generator()
         .into_root_schema_for::<T>()
 }
+#[cfg(feature = "schema")]
 pub fn command_schema() -> Schema {
     schema::<CommandEnvelope>(false)
 }
+#[cfg(feature = "schema")]
 pub fn stream_schema() -> Schema {
     safe_numeric_schema(schema::<StreamPage>(true))
 }
+#[cfg(feature = "schema")]
 fn safe_numeric_schema(input: Schema) -> Schema {
     let mut value = serde_json::to_value(input).expect("generated schema");
     constrain_safe_integers(&mut value);
     Schema::try_from(value).expect("generated schema object")
 }
+#[cfg(feature = "schema")]
 fn constrain_safe_integers(value: &mut Value) {
     match value {
         Value::Object(fields) => {
@@ -1242,6 +1349,7 @@ fn constrain_safe_integers(value: &mut Value) {
         _ => {}
     }
 }
+#[cfg(feature = "schema")]
 pub fn submission_schema() -> Schema {
     schema::<SubmissionResult>(true)
 }
@@ -1252,7 +1360,14 @@ pub struct CommandDecoder {
 }
 impl CommandDecoder {
     pub fn new() -> Result<Self, String> {
-        let schema = serde_json::to_value(command_schema()).map_err(|e| e.to_string())?;
+        let protocol: Value =
+            serde_json::from_str(include_str!("../sdk/schema/protocol.schema.json"))
+                .map_err(|e| e.to_string())?;
+        let schema = serde_json::json!({
+            "$schema": protocol["$schema"],
+            "$defs": protocol["$defs"],
+            "$ref": protocol["roots"]["command"]["$ref"],
+        });
         let validator = jsonschema::draft7::options()
             .build(&schema)
             .map_err(|e| e.to_string())?;

@@ -7,13 +7,15 @@ use crate::{Action, Candidate, Decision, ManaOption, ManaPool, PayAnswer, PaySte
 use crate::{ManaSource, ObjectHandle, TapPick, TapSymbol};
 use mtg_contracts::mana_spend::{PAYMENT_ORDER, spend};
 use mtg_contracts::{Color, HybridPayment, ManaCost, Quantity, mana_announcements};
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// One planned activation: `option` and `output` index the source's
 /// `ManaSource.options` and that option's `outputs` as last offered.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PlannedMana {
     pub source: ObjectHandle,
@@ -26,7 +28,8 @@ pub struct PlannedMana {
     pub hybrid: Vec<HybridPayment>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ManaAmount {
     pub color: Color,
@@ -34,7 +37,8 @@ pub struct ManaAmount {
 }
 
 /// What a plan pays of the decision's cost.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PaymentProgress {
     /// The pool after the plan pays the whole cost, and no source waits on funding.
@@ -49,7 +53,8 @@ pub struct PaymentProgress {
     pub funding: Option<ManaCost>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StagedPayment {
     /// The staged activations alone.

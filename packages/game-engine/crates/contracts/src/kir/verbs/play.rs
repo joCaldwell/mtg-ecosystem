@@ -1,9 +1,8 @@
 use super::*;
 
 /// CR 305.1, 601.2, 611.2: what a permission to play an exiled card allows.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlayAction {
     /// Play a land or cast a spell (CR 305.1, 601.2).
@@ -14,7 +13,8 @@ pub enum PlayAction {
 
 /// CR 118.9: the mana a permission's alternative cost pays instead of the
 /// card's mana cost.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum PermissionMana {
     /// "equal to that card's mana cost": the cast face's own mana cost.
@@ -27,7 +27,8 @@ pub enum PermissionMana {
 /// permission pays. An `alternative` replaces the mana cost; without one,
 /// `terms` are paid in addition to it. CR 702.34a: `exile_on_leave` exiles
 /// the spell whenever it would leave the stack.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PermissionCost {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,7 +91,8 @@ impl PermissionCost {
 }
 
 /// CR 400.7, 611.2: zone from which a play permission applies.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlayZone {
     #[default]
@@ -100,7 +102,8 @@ pub enum PlayZone {
 }
 
 /// CR 601.2i: an allowance is used when the authorized action completes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TurnUseLimit {
     pub maximum: u32,
@@ -117,7 +120,8 @@ impl PlayZone {
 /// mana cost. Any alternative excludes every other alternative cost
 /// (CR 118.9a); additional costs and increases still apply (CR 118.9d).
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "cost", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlayCost {
     #[default]

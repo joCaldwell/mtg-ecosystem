@@ -3,7 +3,8 @@ use super::*;
 /// CR 122.6: one counter clause, `amount` counters of `counter` on each
 /// object `on` names.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CounterPart {
     pub on: SetExpr,
@@ -12,7 +13,8 @@ pub struct CounterPart {
 }
 
 /// CR 122.6: `amount` counters of `counter` an entering object is given.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EntryCounter {
     pub counter: CounterKind,
@@ -20,9 +22,8 @@ pub struct EntryCounter {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "counter", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CounterKind {
     /// CR 122.1a.
@@ -114,7 +115,8 @@ pub fn plain_counter_name(name: &str) -> bool {
 }
 
 /// CR 122.5: the kind printed on a transfer or chosen at resolution.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum CounterSelection {
     Named(CounterKind),
@@ -122,9 +124,8 @@ pub enum CounterSelection {
 }
 
 /// CR 701.15b, 701.37b: public facts of one incarnation, never abilities.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ObjectDesignation {
     /// CR 723.3a: a marker on a permanent with a prepare spell.
@@ -140,9 +141,8 @@ pub enum ObjectDesignation {
 }
 
 /// CR 709.5: one half of a split card (a Room's door).
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SplitHalf {
     Left,
@@ -172,9 +172,8 @@ impl CounterKind {
 }
 
 /// Player counters for poison and energy (CR 107.14, 122.1f, 704.5c).
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerCounterKind {
     Poison,

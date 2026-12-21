@@ -4,7 +4,8 @@ use super::*;
 /// that carries it, `turn` is the turn the effect was made in; each member
 /// states its own end from it.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "duration", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleDuration {
     /// `turn` is the turn the effect was made in. It ends in the cleanup
@@ -33,17 +34,18 @@ pub enum VisibleDuration {
     Indefinite {},
 }
 
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct EffectHandle(pub String);
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct DamageHandle(pub String);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DamageEffectKind {
     PreventDamage,
@@ -56,7 +58,8 @@ pub enum DamageEffectKind {
     ShieldCounter,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleDamageEffectCandidate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,9 +82,10 @@ pub struct VisibleDamageEffectCandidate {
     pub recipient_after: Option<VisibleTarget>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "VisibleEffectSource")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleEffectSource"))]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisibleEffectSource<O = ObjectHandle> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,12 +108,13 @@ impl<O> VisibleEffectSource<O> {
 }
 
 /// Flat display projection of an ongoing resolved effect or waiting delayed trigger.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     deny_unknown_fields,
     bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>")
 )]
-#[schemars(rename = "VisibleEffect")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleEffect"))]
 pub struct VisibleEffect<H = EffectHandle, O = ObjectHandle> {
     pub handle: H,
     pub kind: VisibleEffectKind,

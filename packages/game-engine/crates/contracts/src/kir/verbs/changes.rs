@@ -1,9 +1,8 @@
 use super::*;
 
 /// CR 613.1: the layer a continuous change applies in.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Layer {
     /// 613.1a copy effects.
@@ -26,7 +25,8 @@ pub enum Layer {
 
 /// A quoted ability granted by a continuous or copy effect (CR 113.10, 613.1f, 707.9a).
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "kind",
     content = "ability",
@@ -44,7 +44,8 @@ pub enum GrantedAbility {
 }
 
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
     /// Layer 7c: a signed modification. A resolving effect reads each
@@ -126,7 +127,8 @@ pub enum Change {
 }
 
 /// CR 114.2: stable text for a named emblem, in checked ability order.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EmblemText {
     pub name: String,
@@ -137,7 +139,8 @@ pub struct EmblemText {
 /// CR 707.9: what a copy effect changes in the values it copies; the
 /// exception is part of the copiable values (CR 707.9a).
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "exception", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CopyException {
     /// CR 707.9a: "except it has this ability": the copy also has the
@@ -224,9 +227,8 @@ impl CopyException {
 }
 
 /// CR 205.4a: a supertype a copy exception removes.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Supertype {
     Legendary,
@@ -236,7 +238,8 @@ pub enum Supertype {
 
 /// CR 105.3, 105.4: the colors a [`Change::Colors`] sets or adds.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ColorsValue {
     /// CR 903.4f, 702.124c: colors outside the controller's combined commander identity.
@@ -337,7 +340,8 @@ impl Change {
 
 /// Whether a change adds to or replaces a recipient's subtypes of one family
 /// or its colors (CR 105.3, 205.1b).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeOp {
     Add,
@@ -345,7 +349,8 @@ pub enum ChangeOp {
 }
 
 /// The card type a subtype correlates with (CR 205.3d, 205.3i).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SubtypeFamily {
     Creature,

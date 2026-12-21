@@ -3,7 +3,8 @@ use super::*;
 /// CR 608.2a–b, 701.6a–b. Removed includes spells returned without being countered.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleStackOutcome {
     Resolved,
@@ -17,7 +18,8 @@ pub enum VisibleStackOutcome {
 }
 
 /// CR 614.1a, 616.1: the replacements that sent a move elsewhere.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleMoveReplacement {
     pub proposed: Zone,
@@ -27,7 +29,8 @@ pub struct VisibleMoveReplacement {
 /// CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other
 /// effect names its source only when this viewer can see it.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "reason", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleMoveReason {
     Finality,
@@ -40,7 +43,8 @@ pub enum VisibleMoveReason {
 }
 
 /// One declared attacker and what it attacks (CR 508.1b).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleAttack {
     pub attacker: ObjectHandle,
@@ -50,7 +54,8 @@ pub struct VisibleAttack {
 }
 
 /// One declared blocker and one attacker it blocks (CR 509.1a).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleBlock {
     pub blocker: ObjectHandle,
@@ -60,7 +65,8 @@ pub struct VisibleBlock {
 /// The keyword action a [`VisibleTableEvent::KeywordAction`] completed
 /// (CR 701.1).
 #[mtg_de::via_value]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "keyword", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TableKeywordAction {
     /// CR 701.17a-b: `count` cards actually left the library, which is fewer
@@ -98,7 +104,8 @@ impl From<mtg_contracts::kir::KeywordAction> for TableKeywordAction {
 /// indestructible (702.12b), or its Aura destroyed instead (702.89a), named
 /// when this seat has a handle for it.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleDestructionBy {
     Regenerated,
@@ -111,7 +118,8 @@ pub enum VisibleDestructionBy {
 }
 
 /// CR 700.3: each seat sees the size, only seats shown the pool see oracle ids.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisiblePile {
     pub count: u32,
@@ -121,7 +129,8 @@ pub struct VisiblePile {
 /// What settled the results after a [`VisibleTableEvent::Batch`]. A cause whose
 /// stack object has no handle for this seat is `other`.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleBatchCause {
     /// CR 608.2: an instruction or the completion of the resolving `stack`
@@ -143,7 +152,8 @@ pub enum VisibleBatchCause {
 }
 
 /// CR 401.4: an end of a library.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LibraryEnd {
     Top,
@@ -152,7 +162,8 @@ pub enum LibraryEnd {
 
 /// Cosmetic events local to one viewer's delta, in rules order.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleTableEvent {
     /// The cause of the results after it, until the next `batch` or the end of

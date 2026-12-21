@@ -14,7 +14,7 @@ mtg-contracts.workspace = true
 mtg-de.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-schemars.workspace = true
+schemars = { workspace = true, optional = true }
 
 rand_chacha = { version = "=0.10.0", default-features = false }
 rand_core = { version = "=0.10.0", default-features = false }
@@ -34,6 +34,7 @@ workspace = true
 # never enabled by production crates; scripts/engine-structure-check.py enforces it.
 [features]
 testkit = ["mtg-view/test-intents"]
+schema = ["dep:schemars", "mtg-contracts/schema", "mtg-view/schema"]
 
 [dev-dependencies]
 mtg-view = { workspace = true, features = ["test-intents"] }

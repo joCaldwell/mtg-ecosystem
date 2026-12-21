@@ -22,6 +22,7 @@ fn main() {
     let mut files = vec![
         root.join("Cargo.toml"),
         root.join("build.rs"),
+        root.join("sdk/schema/protocol.schema.json"),
         root.join("tools/client-artifacts.ts"),
         root.join("tools/pool-symbols.json"),
         root.join("tools/presentation.schema.json"),

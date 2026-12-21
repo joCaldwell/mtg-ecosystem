@@ -3,7 +3,7 @@
 // replaces each file atomically. Rebuild the SDK afterwards (AGENTS.md).
 //
 // Usage, from the repository root:
-//   sh scripts/engine-env.sh cargo build -p mtg-server
+//   sh scripts/engine-env.sh cargo build -p mtg-server --features schema --bin mtg-server
 //   node packages/game-server/sdk/scripts/refresh-schema.mjs   # MTG_SERVER_BIN overrides the binary
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,7 +19,7 @@ function serverBinary() {
   return path.join(target.stdout.trim(), 'debug/mtg-server');
 }
 const executable = serverBinary();
-if (!fs.existsSync(executable)) throw new Error(`${executable} is missing; run: sh scripts/engine-env.sh cargo build -p mtg-server`);
+if (!fs.existsSync(executable)) throw new Error(`${executable} is missing; run: sh scripts/engine-env.sh cargo build -p mtg-server --features schema --bin mtg-server`);
 const exported = operation => {
   const result = spawnSync(executable, [operation], { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 });
   if (result.error || result.status !== 0) throw new Error(`mtg-server ${operation} failed: ${result.error?.message ?? result.stderr}`);

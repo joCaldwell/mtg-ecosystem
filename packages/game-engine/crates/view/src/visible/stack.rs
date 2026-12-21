@@ -1,8 +1,9 @@
 use super::*;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "VisibleAbility")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleAbility"))]
 #[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>, E: Deserialize<'de>"))]
 pub struct VisibleAbility<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
     pub handle: H,
@@ -45,10 +46,11 @@ impl<H, O, E> VisibleAbility<H, O, E> {
 
 /// Public origin uses only already captured public/historical handles.
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
 #[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
-#[schemars(rename = "VisibleTriggerAbility")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleTriggerAbility"))]
 pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
     Gained {
         ability: VisibleGainedAbility,
@@ -114,9 +116,10 @@ impl<O, E> VisibleTriggerAbility<O, E> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "VisibleTriggered")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleTriggered"))]
 #[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>, E: Deserialize<'de>"))]
 pub struct VisibleTriggered<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
     pub handle: H,
@@ -159,7 +162,8 @@ impl<H, O, E> VisibleTriggered<H, O, E> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisiblePendingTrigger {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -177,9 +181,10 @@ pub struct VisiblePendingTrigger {
     pub ability: VisibleTriggerAbility,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "VisibleTarget")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleTarget"))]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisibleTarget<O = ObjectHandle> {
     /// CR 608.2b. Absent for a source or other non-target reference.
@@ -199,9 +204,10 @@ impl<O> VisibleTarget<O> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "VisibleStackTarget")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleStackTarget"))]
 #[serde(bound(deserialize = "H: Deserialize<'de>"))]
 pub struct VisibleStackTarget<H = StackHandle> {
     pub legal: bool,
@@ -220,7 +226,8 @@ impl<H> VisibleStackTarget<H> {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "entity", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlayerTargetEntity {
     Player { player: PlayerId },
@@ -228,9 +235,10 @@ pub enum PlayerTargetEntity {
 }
 
 #[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "entity", rename_all = "snake_case", deny_unknown_fields)]
-#[schemars(rename = "VisibleEntityTarget")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleEntityTarget"))]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub enum VisibleEntityTarget<O = ObjectHandle> {
     Player { player: PlayerId },
@@ -249,7 +257,8 @@ impl<O> VisibleEntityTarget<O> {
 }
 
 /// CR 601.2h, 702.51a, 702.126a: how one object paid a cost.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum PaidAction {
     Convoke,
@@ -278,9 +287,10 @@ impl From<mtg_contracts::ChosenCostAction> for PaidAction {
 
 /// One object a cost used, as it was known when paid. Its successor need
 /// not be visible or even exist (CR 400.7, 111.7).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, bound(deserialize = "O: Deserialize<'de>"))]
-#[schemars(rename = "VisiblePaidObject")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisiblePaidObject"))]
 pub struct VisiblePaidObject<O = ObjectHandle> {
     pub action: PaidAction,
     /// The invocation's own source, which the entry already names.
@@ -296,14 +306,15 @@ pub struct VisiblePaidObject<O = ObjectHandle> {
 }
 
 /// CR 118.3, 614.1: the counters a cost actually put or removed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "on",
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(deserialize = "O: Deserialize<'de>")
 )]
-#[schemars(rename = "VisiblePaidCounters")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisiblePaidCounters"))]
 pub enum VisiblePaidCounters<O = ObjectHandle> {
     Source {
         removed: bool,
@@ -325,9 +336,10 @@ pub enum VisiblePaidCounters<O = ObjectHandle> {
 }
 
 /// What a spell's or ability's cost did, mana excluded.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, bound(deserialize = "O: Deserialize<'de>"))]
-#[schemars(rename = "VisiblePaidCosts")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisiblePaidCosts"))]
 pub struct VisiblePaidCosts<O = ObjectHandle> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub objects: Vec<VisiblePaidObject<O>>,
@@ -392,7 +404,8 @@ impl<O> VisiblePaidCosts<O> {
 }
 
 /// CR 601.2b: one announced choice, with the same label and mana as the offer.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisibleChosenCost {
     pub id: String,
@@ -401,9 +414,10 @@ pub struct VisibleChosenCost {
     pub mana: Option<ManaCost>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "VisibleCostChange")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleCostChange"))]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisibleCostChange<O = ObjectHandle> {
     /// CR 400.2: the maker's handle disclosed to this viewer at lock time, if any.
@@ -414,9 +428,10 @@ pub struct VisibleCostChange<O = ObjectHandle> {
     pub label: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "VisibleBound")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleBound"))]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisibleBound<O = ObjectHandle> {
     pub objects: Vec<VisibleTarget<O>>,
@@ -428,7 +443,8 @@ pub struct VisibleBound<O = ObjectHandle> {
 }
 
 /// The target list of a [`VisibleStackEntry`] a reference points into.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StackTargetList {
     Targets,
@@ -438,16 +454,18 @@ pub enum StackTargetList {
 }
 
 /// One row of a stack entry's target lists.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StackTargetRef {
     pub list: StackTargetList,
     pub index: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "VisibleStackEntry")]
+#[cfg_attr(feature = "schema", schemars(rename = "VisibleStackEntry"))]
 #[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>, E: Deserialize<'de>"))]
 pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
     /// CR 601.2h, 608.2h: what a spell or activation's payment bound.

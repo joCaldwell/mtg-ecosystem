@@ -1,8 +1,7 @@
 //! Independent codec tests; these structural DTOs are not admitted game states.
-use mtg_server::protocol::{
-    CommandDecoder, JS_MAX_SAFE_INTEGER, StreamPage, check_safe_integers, command_schema,
-    protocol_schema, stream_schema, submission_schema,
-};
+use mtg_server::protocol::{CommandDecoder, JS_MAX_SAFE_INTEGER, StreamPage, check_safe_integers};
+#[cfg(feature = "schema")]
+use mtg_server::protocol::{command_schema, protocol_schema, stream_schema, submission_schema};
 use serde_json::{Value, json};
 
 fn envelope(response: Value) -> Value {
@@ -79,7 +78,7 @@ fn page(number: u64, expiry: u64) -> StreamPage {
 
 #[test]
 fn public_numeric_schema_and_publication_guard_agree_at_the_js_safe_edge() {
-    let validate = validator(serde_json::to_value(stream_schema()).unwrap());
+    let validate = validator(crate::tracked_root_schema("stream"));
     let safe = page(JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_INTEGER);
     let value = serde_json::to_value(&safe).unwrap();
     check_safe_integers(&value).unwrap();
@@ -102,6 +101,7 @@ fn public_numeric_schema_and_publication_guard_agree_at_the_js_safe_edge() {
     }
 }
 
+#[cfg(feature = "schema")]
 fn walk(value: &Value, root: &Value) {
     match value {
         Value::Object(fields) => {
@@ -130,6 +130,7 @@ fn walk(value: &Value, root: &Value) {
     }
 }
 
+#[cfg(feature = "schema")]
 #[test]
 fn exported_schemas_are_self_contained_draft7_public_contracts() {
     let unified = protocol_schema();
@@ -287,18 +288,13 @@ fn five_shape_answers_and_permitted_decisions_decode_strictly() {
     ] {
         let encoded = envelope(answer.clone()).to_string();
         decoder.decode(&encoded).unwrap();
-        let unified = protocol_schema();
-        let command_validator = validator(json!({
-            "$schema": unified["$schema"],
-            "$defs": unified["$defs"],
-            "$ref": unified["roots"]["command"]["$ref"],
-        }));
+        let command_validator = validator(crate::tracked_root_schema("command"));
         assert!(command_validator.is_valid(&envelope(answer.clone())));
         let mut extra = answer;
         extra["unknown"] = json!(true);
         assert!(decoder.decode(&envelope(extra).to_string()).is_err());
     }
-    let validate = validator(serde_json::to_value(stream_schema()).unwrap());
+    let validate = validator(crate::tracked_root_schema("stream"));
     let mut decision = json!({"token":"t","player":0,"reason":{"reason":"priority"},"candidates":[{"candidate":"action","action":{"action":"pass"}}],"shape":{"shape":"pick","slots":[{"role":{"role":"choice"},"subject":null,"allowed":[0],"min":1,"max":1,"repeat":false}],"rules":[]}});
     let typed: mtg_core::Decision<mtg_core::Viewer> =
         mtg_server::codec::exact(&decision.to_string()).unwrap();
