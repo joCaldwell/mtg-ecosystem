@@ -9,21 +9,8 @@ const BUFFER: usize = 64 * 1024;
 fn raw(writer: &mut dyn Write, bytes: &[u8]) -> Result<(), String> {
     writer.write_all(bytes).map_err(|error| error.to_string())
 }
-fn generic<T: Serialize>(writer: &mut dyn Write, value: &T) -> Result<(), String> {
-    // The same generic canonical ordering as contracts::canonical. Limit the
-    // temporary Value to one metadata value or one original trace entry.
-    let value = serde_json::to_value(value).map_err(|error| error.to_string())?;
-    serde_json::to_writer(writer, &value).map_err(|error| error.to_string())
-}
-fn array<T: Serialize>(writer: &mut dyn Write, history: &History<T>) -> Result<(), String> {
-    raw(writer, b"[")?;
-    for (index, entry) in history.iter().enumerate() {
-        if index != 0 {
-            raw(writer, b",")?;
-        }
-        generic(writer, entry)?;
-    }
-    raw(writer, b"]")
+fn generic<T: Serialize>(mut writer: &mut dyn Write, value: &T) -> Result<(), String> {
+    mtg_contracts::canonical_write(value, &mut writer)
 }
 fn trace(writer: &mut dyn Write, trace: &TraceEvidence) -> Result<(), String> {
     // Exhaustive pattern: a new TraceEvidence field must be handled explicitly.
@@ -36,7 +23,7 @@ fn trace(writer: &mut dyn Write, trace: &TraceEvidence) -> Result<(), String> {
     raw(writer, b"{\"mode\":")?;
     generic(writer, mode)?;
     raw(writer, b",\"records\":")?;
-    array(writer, records)?;
+    records.write_canonical(writer)?;
     raw(writer, b",\"verification\":")?;
     generic(writer, verification)?;
     raw(writer, b"}")

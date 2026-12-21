@@ -395,7 +395,7 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
 /// do (CR 704.3). An invalid state is an error, never a refusal.
 pub(super) fn opening(prepared: &Prepared) -> Result<Vec<BoardRefusal>, String> {
     let loaded = prepared.loaded_board().ok_or("not a game from a board")?;
-    let txn = RulesTxn::build(prepared.clone())?;
+    let txn = RulesTxn::build(std::sync::Arc::new(prepared.clone()))?;
     let handles: BTreeMap<_, _> = loaded.cards.iter().map(|(h, card)| (*card, h)).collect();
     let handle = |object: ObjectId| match handles.get(&object.card) {
         Some(handle) => Ok((*handle).clone()),
