@@ -178,7 +178,7 @@ impl VerbDesc for Play {
                     SetExpr::Pool { .. } | SetExpr::One { .. } => true,
                     // CR 607.2a, 406.3a-b: a linked ability plays the cards
                     // its pair exiled, face up or face down.
-                    SetExpr::LinkedExile {} => {
+                    SetExpr::LinkedExile { .. } => {
                         matches!(walk.env.context, Context::Triggered | Context::Activated)
                     }
                     SetExpr::Matching { .. }

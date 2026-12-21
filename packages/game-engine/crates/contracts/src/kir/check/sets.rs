@@ -70,16 +70,22 @@ impl Walk<'_, '_> {
             // CR 607.2a: only an ability of the linked object reads its
             // exiled cards; a delayed or reflexive ability it creates later
             // is not one of the pair.
-            SetExpr::LinkedExile {} if self.nested_trigger => {
+            SetExpr::LinkedExile { filter } if !filter.is_empty() => {
+                unaudited("filtered linked exile outside a borrowed-abilities change")
+            }
+            SetExpr::LinkedExile { .. } if self.nested_trigger => {
                 scope("linked exile read inside a delayed or reflexive ability")
             }
-            SetExpr::LinkedExile {}
+            SetExpr::LinkedExile { .. }
                 if self.scan
                     || matches!(self.env.context, Context::Activated | Context::Triggered) =>
             {
+                self.reads_links = true;
                 Ok(())
             }
-            SetExpr::LinkedExile {} => scope("linked exile read outside an ability of its object"),
+            SetExpr::LinkedExile { .. } => {
+                scope("linked exile read outside an ability of its object")
+            }
             // CR 702.51c: read only by its two own operands
             // ([`Walk::tapped_for`], [`Walk::one_at_a_time`]).
             SetExpr::TappedFor { .. } if self.scan => Ok(()),
@@ -160,6 +166,7 @@ impl Walk<'_, '_> {
                 }
                 // CR 607.2d: the linked answer reads as one subtype atom (or
                 // none) before the core reads the hidden card.
+                self.reads_links |= filter.reads_source_type();
                 if self.scan {
                     Ok(())
                 } else if self.env.linked_type {

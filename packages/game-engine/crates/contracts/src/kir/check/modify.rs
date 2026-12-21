@@ -533,7 +533,9 @@ impl Walk<'_, '_> {
             Change::GrantAbility {
                 ability: GrantedAbility::Triggered(a),
             } if super::super::statics::granted_triggered_supported(None, a) => Ok(()),
-            Change::GrantAbility { .. } => kind("resolving ability grant"),
+            Change::GrantAbility { .. } | Change::AbilitiesOf { .. } => {
+                kind("resolving ability grant")
+            }
         }
     }
 
