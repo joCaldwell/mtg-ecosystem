@@ -1,6 +1,6 @@
-//! CR 305.2–3, 400.7, 406.3, 514.2, 608.2c, 611.2a–b: impulse-draw exile play permissions and expiry.
+//! CR 305.2–3, 400.7, 406.3, 514.2, 608.2c, 609.4b, 611.2a–b: impulse-draw exile play permissions and expiry.
 use mtg_core::testkit::*;
-use mtg_witness::{exec, record as r7, setup};
+use mtg_witness::{exec, record as r7, run_cases, setup};
 
 const RECKLESS_IMPULSE: &str = r7!("584cf0fd-112a-4ca6-9c0e-1f3228a7d325");
 const ABBOT: &str = r7!("09be0f69-9c7f-491f-964d-bfbbc2d4251f");
@@ -68,4 +68,63 @@ fn impulse_draw_permissions_land_plays_filters_and_expiry() {
             );
         }
     }
+}
+
+#[test]
+fn exiled_cards_of_any_owner_are_played_with_mana_of_any_kind() {
+    const GAZE: &str = r7!("287aae84-b098-456e-b9cb-8eac51c36360");
+    const BEHEMOTH: &str = r7!("fedcb737-723b-4a38-b86c-dad6ac7bec7b");
+    const PILLAGER: &str = r7!("504cc26d-3fd5-4391-9d30-f0614e5c8bbc");
+    const STRATEGY: &str = r7!("6807167a-e290-4259-940e-3cbbfa75d0a1");
+    const TRADER: &str = r7!("c1aba8c7-d940-4d5d-a176-68cc226906de");
+    const CONCEALMENT: &str = r7!("42bb7ea9-f6e4-4551-8d93-3b1eae84b865");
+    const PIKER: &str = r7!("50608184-90d3-43d2-a221-deb186c78323");
+    const HERON: &str = r7!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+    const HURL: &str = r7!("4254c048-7207-4ca0-bd20-ebb418d9ed1a");
+    const ALARM: &str = r7!("5b2364d7-a811-4595-a1b4-224c70555ffa");
+    run_cases(&[
+        (
+            // CR 111.7: an exiled token ceases to exist, so there is nothing to permit.
+            "Hurl Through Hell recasts an opponent's creature but not a token",
+            &[HURL, ALARM],
+            "0H Hurl Through Hell*2; 0H Raise the Alarm; 1B Grizzly Bears; 0B Mountain*8; 0B Swamp*2; 0B Plains*2; libs Island*6",
+            "play 0 t=3 pay=4,5,6,12; restore; cast 3; pay 7,8; settle; play 2 pay=14,15; play 1 t=T0 pay=9,10,11,13; restore; recover",
+            "zone 3=B; ctrl 3=0; exile=0",
+        ),
+        (
+            // CR 800.4a: one permitted card leaves the game with its owner.
+            "Lidless Gaze plays an opponent's land and pays {C}{C} with colors",
+            &[GAZE, BEHEMOTH],
+            "0H Lidless Gaze; 0B Swamp*2; 0B Mountain*2; 1L Forest; 2L Inversion Behemoth; 3L Grizzly Bears; libs Island*6",
+            "play 0 pay=1..=4; req; chk can_land 5=y; chk can_cast 7=y; land 5; restore; concede 3; req; restore; \
+             to_main 0; cast 6; pay 1..=4; restore; settle; recover",
+            "zone 6=B; ctrl 6=0; ctrl 5=0",
+        ),
+        (
+            "Dream Pillager casts spells, never lands, from among the exiled cards",
+            &[PILLAGER],
+            "0B Dream Pillager; 0B Forest*2; 0L Grizzly Bears; 0L Forest; libs Island*6",
+            "atk 0->1; blk -; to PostcombatMain; chk exile=4; chk can_land 4=n; chk can_cast 3=y; restore; \
+             cast 3; pay 1,2; settle; recover",
+            "zone 3=B",
+        ),
+        (
+            // CR 609.4b, 702.51a: only mana is spent as though of any color.
+            "a white creature convokes for {W}{W}, a red one can't, and red mana pays the rest",
+            &[STRATEGY, TRADER, CONCEALMENT, PIKER],
+            "any; step=Untap; 0B Stolen Strategy; 0B Savvy Trader*2; 0B Leonin Snarecaster; 0B Goblin Piker; 0B Mountain; \
+             1L Clever Concealment; libs Island*6",
+            "to Upkeep; settle; chk zone 6=E; cast 6; t -; chk cost=0+W,W; chk offer_objs=3; reserve 3; restore; pay 5; settle; recover",
+            "zone 6=G1; tap 3=y",
+        ),
+        (
+            // CR 702.140a: "target non-Human creature with the same owner as this spell".
+            "a mutating spell targets its owner's creature, not its controller's",
+            &[STRATEGY, HERON],
+            "any; step=Untap; 0B Stolen Strategy; 0B Grizzly Bears; 1B Grizzly Bears; 0B Mountain*4; \
+             1L Dreamtail Heron; libs Island*6",
+            "to Main; cast 7; add_cost mutate; chk offer_objs=2; t 2; pay 3..=6; choice; inst 0; settle; recover",
+            "pt 2=3/4; ctrl 2=1",
+        ),
+    ]);
 }

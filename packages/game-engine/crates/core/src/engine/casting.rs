@@ -2083,8 +2083,9 @@ fn valid_play_scope(
                             || (object.id == *id
                                 && object.zone == RulesTxn::play_origin(zone, player))
                     }
-                    // CR 800.4a: the card left the game with its owner.
-                    None => exile && !live && owner.is_some_and(|owner| !txn.is_live(owner)),
+                    // CR 731.2, 800.4a: the card merged into a permanent, or
+                    // left the game with its owner.
+                    None => exile && !live && txn.is_rowless(*id),
                 }
             };
             valid_incarnation
