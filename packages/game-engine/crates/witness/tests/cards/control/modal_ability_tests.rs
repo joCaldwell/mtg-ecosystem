@@ -197,7 +197,7 @@ fn modal_trigger_modes_target_different_players() {
     };
     let modes: Vec<_> = specs.iter().map(|spec| spec.mode).collect();
     assert_eq!(modes, [Some(0), Some(1)]);
-    exec(&mut g, "t p1,p2");
+    exec(&mut g, "t p1,p2; req");
     let view = g.observe_seat(0).view;
     let entry = view.stack.last().unwrap();
     let seats: Vec<Vec<_>> = entry
