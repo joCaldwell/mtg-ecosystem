@@ -4064,9 +4064,10 @@ $.state.tokens{}.definition.modal_spell.selections{}.instructions[].node.do.verb
 $.state.tokens{}.definition.modal_spell.selections{}.instructions[].op: string
 $.state.tokens{}.definition.modal_spell.selections{}.instructions[].source_block: number
 $.state.tokens{}.definition.modal_spell.selections{}.resolution: string
-$.state.tokens{}.definition.modal_spell.selections{}.targets[] {chooser,domain,selection_id,slot,stage}
+$.state.tokens{}.definition.modal_spell.selections{}.targets[] {chooser,domain,mode,selection_id,slot,stage}
 $.state.tokens{}.definition.modal_spell.selections{}.targets[].chooser: string
 $.state.tokens{}.definition.modal_spell.selections{}.targets[].domain: string
+$.state.tokens{}.definition.modal_spell.selections{}.targets[].mode: number
 $.state.tokens{}.definition.modal_spell.selections{}.targets[].selection_id: string
 $.state.tokens{}.definition.modal_spell.selections{}.targets[].slot: number
 $.state.tokens{}.definition.modal_spell.selections{}.targets[].stage: string
@@ -4747,8 +4748,8 @@ $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,entity_
 $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,handle,paid_costs,spell,targets}
 $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,handle,spell,targets}
 $.state.visibility[].last_view.stack[] {base_cost,cast_complete,controller,handle,selected_additional_costs,spell,targets}
-$.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,copy,entity_targets,handle,mode_mask,spell,targets}
-$.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,entity_targets,handle,mode_mask,spell,targets}
+$.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,copy,entity_targets,handle,mode_mask,mode_targets,spell,targets}
+$.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,entity_targets,handle,mode_mask,mode_targets,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,entity_targets,handle,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,event_reads,handle,spell,targets,triggered}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,flashback,handle,spell,targets}
@@ -4793,6 +4794,9 @@ $.state.visibility[].last_view.stack[].event_reads[].stack: string
 $.state.visibility[].last_view.stack[].flashback: bool
 $.state.visibility[].last_view.stack[].handle: string
 $.state.visibility[].last_view.stack[].mode_mask: number
+$.state.visibility[].last_view.stack[].mode_targets[][] {index,list}
+$.state.visibility[].last_view.stack[].mode_targets[][].index: number
+$.state.visibility[].last_view.stack[].mode_targets[][].list: string
 $.state.visibility[].last_view.stack[].paid_costs {counters}
 $.state.visibility[].last_view.stack[].paid_costs {loyalty}
 $.state.visibility[].last_view.stack[].paid_costs {objects}

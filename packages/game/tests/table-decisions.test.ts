@@ -4,7 +4,7 @@ import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, hasLeft, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-printings.ts';
@@ -123,6 +123,10 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
     candidates: [{ candidate: 'object', object: 'h-a' }, { candidate: 'object', object: 'h-b' }, { candidate: 'player', player: 2 }],
     shape: { shape: 'pick', slots: [slot(0), slot(1)], rules: [{ rule: 'distinct', slots: [0, 1] }] },
   };
+  // CR 700.2c: a modal slot is named by its own mode, whatever the slot order.
+  const modal = { ...request, reason: { reason: 'targets', specs: [{ slot: 0, mode: 1 }, { slot: 1, mode: 0 }] } as unknown as Decision['reason'] };
+  const named = modeSlotNames({ slots: [{ name: 'a' }, { name: 'b' }] } as unknown as Parameters<typeof modeSlotNames>[0], modal, ['Drain.', 'Discard.']);
+  assert.deepEqual(named!.slots!.map((s) => s.name), ['Discard', 'Drain']);
   const pick = tablePick(request, labels, null)!;
   let draft = emptyTableDraft(request);
   assert.equal(tableDraftComplete(request, draft), false);
@@ -339,6 +343,10 @@ test('a small pick among cards in piles (Seed of Hope\'s milled cards) shows on 
   assert.ok(layout.mode === 'choose');
   assert.deepEqual(layout.ids, ['g2']);
   assert.equal(libraryLayout(seed, () => true, () => false, (h) => h !== 'g1'), null);
+  // Out of another player's revealed hand, the cards it may not take show too.
+  const hand = libraryLayout(seed, () => true, () => false, () => true, null, () => ['g1', 'g2', 'g3'])!;
+  assert.ok(hand.mode === 'choose');
+  assert.deepEqual([hand.ids, [...hand.off!], hand.draft(['g2'])], [['g1', 'g2', 'g3'], ['g1', 'g3'], [[1]]]);
 });
 
 test('stop presets, yields and rules the client keeps, and what the host gets', () => {

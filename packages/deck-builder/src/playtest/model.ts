@@ -108,6 +108,9 @@ export interface TableObject {
   /** What the player says it targets, in the order picked: objects in public
    * zones by id, players by seat. Recorded, never checked; only on the stack. */
   targets?: StackTarget[];
+  /** The modes the player says were chosen (CR 700.2), as printed, one entry
+   * per choice. Recorded, never checked; only on the stack. */
+  modes?: string[];
 }
 export type StackTarget = { id: string } | { seat: number };
 /** The most opponents a table seats. */
@@ -297,7 +300,7 @@ export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "copy", "roll",
-  "block", "damage", "ring-bearer", "target", "prepared", "class-level", "door",
+  "block", "damage", "ring-bearer", "target", "prepared", "class-level", "door", "mode",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -327,7 +330,8 @@ export interface PlaytestLogEntry {
   private?: boolean;
   /** What every player calls private face-down permanents at that moment,
    * such as "Face-down 1" (CR 708.5–6), in `cards` order; on a `target`
-   * entry, what its one card targets, as named then. */
+   * entry, what its one card targets, as named then; on a `mode` entry, its
+   * chosen modes. */
   labels?: string[];
   /** The other seat the entry acted on: a defender, a new controller, the
    * player whose life or counters changed. Absent means seat 0, you. */
@@ -416,6 +420,7 @@ const faceDownAction = z.object({ type: z.literal("face-down"), ids, face_down: 
 const phasingAction = z.object({ type: z.literal("phasing"), ids, phased_out: z.boolean() });
 /** Record-only battlefield marks: prepared (CR 723.3a) and a Class's level (CR 717.2b). */
 const preparedAction = z.object({ type: z.literal("prepared"), ids, prepared: z.boolean() });
+const modeList = z.array(z.string().trim().min(1).max(500)).max(20);
 const classLevelAction = z.object({ type: z.literal("class-level"), id: z.string().min(1), level: z.number().int().min(1).max(3) });
 /** A Room's door locked or unlocked by hand (CR 709.5), recorded only. */
 const DOORS = ["left", "right"] as const;
@@ -598,6 +603,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("copy"), id: z.string().min(1) }),
   z.object({ type: z.literal("effect-clear") }),
   z.object({ type: z.literal("targets"), id: z.string().min(1), targets: z.array(stackTarget).max(100) }),
+  z.object({ type: z.literal("modes"), id: z.string().min(1), modes: modeList }),
   batchAction,
 ]);
 export type PlaytestAction = z.infer<typeof actionSchema>;
@@ -905,12 +911,15 @@ function targetable(f: Frame, id: string): boolean {
   const zone = zoneOf(f, id);
   return PUBLIC_ZONES.has(zone) && (!f.objects[id]!.face_down || zone === "battlefield");
 }
+/** What a copy of a stack object keeps: its targets and modes (CR 707.10). */
+const announced = ({ targets, modes }: TableObject) => structuredClone({ ...(targets ? { targets } : {}), ...(modes ? { modes } : {}) });
 /** Recorded targets live on the stack: an object that leaves it keeps none,
  * and a target that left the table, went out of sight or left the game
  * drops out. */
 function tidyTargets(f: Frame) {
   const stack = new Set(f.zones.stack);
   for (const obj of Object.values(f.objects)) {
+    if (!stack.has(obj.id)) delete obj.modes;
     if (!obj.targets) continue;
     if (stack.has(obj.id)) obj.targets = obj.targets.filter((t) => "id" in t
       ? f.objects[t.id] && targetable(f, t.id)
@@ -1731,7 +1740,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const source = object(f, action.source), from = zoneOf(f, source.id);
       if (from === "library" || (source.face_down && !source.ability)) throw new ServiceError("Choose a face-up card outside the library");
       const obj: TableObject = { ...makeObject(session.cards[source.oracle_id]!), oracle_id: source.oracle_id, face: source.face,
-        owner: source.controller, controller: source.controller, ability: { kind: action.kind, text: action.text, ...(source.ability ? { copy: true as const } : {}) } };
+        owner: source.controller, controller: source.controller, ability: { kind: action.kind, text: action.text, ...(source.ability ? { copy: true as const } : {}) }, ...(source.ability ? announced(source) : {}) };
       f.objects[obj.id] = obj;
       f.zones.stack.push(obj.id);
       log.push({ kind: "ability", cards: [obj.oracle_id], count: 1, name: action.kind, on: true, ...(source.ability ? { from: "stack" as const } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
@@ -1743,8 +1752,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const source = object(f, action.id);
       if (zoneOf(f, source.id) !== "stack" || source.ability) throw new ServiceError("Copy a spell on the stack");
       const obj: TableObject = { ...makeObject(session.cards[source.oracle_id]!), oracle_id: source.oracle_id, face: source.face,
-        owner: source.controller, controller: source.controller, token: true, copy: true,
-        ...(source.targets ? { targets: structuredClone(source.targets) } : {}) };
+        owner: source.controller, controller: source.controller, token: true, copy: true, ...announced(source) };
       f.objects[obj.id] = obj;
       f.zones.stack.push(obj.id);
       log.push({ kind: "copy", cards: [obj.oracle_id], count: 1, ...(obj.controller ? { seat: obj.controller } : {}) });
@@ -1768,6 +1776,18 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const labels = action.targets.map((t) => "seat" in t ? (t.seat ? f.opponents[t.seat - 1]!.name : "you")
         : object(f, t.id).face_down && zoneOf(f, t.id) === "battlefield" ? faceDownLabels(f, [t.id])![0]! : faceOf(session, object(f, t.id)).name.slice(0, 60));
       log.push({ kind: "target", cards: [obj.oracle_id], count: 1, ...(labels.length ? { labels } : { on: false }),
+        ...(obj.ability ? { name: obj.ability.kind } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
+      break;
+    }
+    case "modes": {
+      // The player records which modes were chosen; how many, and which are
+      // legal, is the engine's to judge (CR 601.2b, 700.2).
+      const obj = object(f, action.id);
+      if (zoneOf(f, obj.id) !== "stack") throw new ServiceError("Only an object on the stack has modes");
+      if (JSON.stringify(obj.modes ?? []) === JSON.stringify(action.modes)) break;
+      if (action.modes.length) obj.modes = [...action.modes];
+      else delete obj.modes;
+      log.push({ kind: "mode", cards: [obj.oracle_id], count: 1, ...(action.modes.length ? { labels: [...action.modes] } : { on: false }),
         ...(obj.ability ? { name: obj.ability.kind } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
       break;
     }
@@ -1869,6 +1889,7 @@ const objectSchema = z.object({
   blocking: z.array(z.string()).min(1).max(1000).optional(),
   damage: z.number().int().min(1).max(COUNTER_LIMIT).optional(),
   targets: z.array(stackTarget).min(1).max(100).optional(),
+  modes: modeList.min(1).optional(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
   // value the table cannot store fails the parse, which takes the explicit
@@ -1991,7 +2012,7 @@ const logSchema = z.object({
   on: z.boolean().optional(),
   state: z.enum(DAY_NIGHT).optional(),
   private: z.boolean().optional(),
-  labels: z.array(z.string().max(60)).max(1000).optional(),
+  labels: z.array(z.string().max(500)).max(1000).optional(),
   target: z.number().int().min(1).max(MAX_OPPONENTS).optional(),
   roll: rollSchema.optional(),
 });

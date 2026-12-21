@@ -136,6 +136,11 @@ export function PlayPreview({ card, dock, alternate, effects, offers, onHold, on
   // Only rules text and a stack object's modes, X and costs (card and core text)
   // show mana as symbols; other facts can carry a player's own name.
   const rules = new Set([...current.rules ?? [], ...current.onStack?.lines ?? []]);
+  // A chosen mode's fact ends with its targets, which stay text.
+  const factText = (fact: string) => {
+    const mode = current.onStack?.modes?.find(({ text }) => fact.startsWith(`${text} → `))?.text;
+    return mode ? <><PlayManaText text={mode} />{fact.slice(mode.length)}</> : rules.has(fact) ? <PlayManaText text={fact} /> : fact;
+  };
   // A face-down card is the real face for a viewer allowed to see it
   // (CR 708.5), otherwise its back; either way marked with the type line and
   // stats the host states for it face down (a 2/2, or a listed Forest land).
@@ -202,7 +207,7 @@ export function PlayPreview({ card, dock, alternate, effects, offers, onHold, on
             </li>)}
           </ul>}
           {facts.length > 0 && <ul className={styles.facts}>
-            {facts.map((fact, i) => <li key={i}>{rules.has(fact) ? <PlayManaText text={fact} /> : fact}</li>)}
+            {facts.map((fact, i) => <li key={i}>{factText(fact)}</li>)}
           </ul>}
           {on.length > 0 && <PlayEffectLines effects={on} card={current.id} className={styles.effects} />}
           {current.otherFace && !down && <p className={styles.hint}>{alternate ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}
