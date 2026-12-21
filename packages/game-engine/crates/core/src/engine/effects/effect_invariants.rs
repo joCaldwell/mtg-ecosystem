@@ -320,6 +320,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             what,
                             action,
                             cost,
+                            spend,
                             until,
                         }),
                         ResolvedEffectKind::PlayPermission {
@@ -335,6 +336,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 e.origin.controller,
                                 &e.kind,
                                 cost.as_ref(),
+                                *spend,
                                 false,
                             )
                             && objects.len() <= txn.event_group_limit()

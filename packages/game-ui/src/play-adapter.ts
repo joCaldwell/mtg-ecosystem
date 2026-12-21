@@ -206,8 +206,9 @@ export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
     const seat = card.seat ?? area;
     seats.set(card.id, seat);
     const attachments = card.attachments?.map(see(area));
-    const { hiddenFace: _, ...open } = card;
-    return { ...(may(seat) ? card : open), ...(seat !== undefined ? { seat } : {}), ...(attachments ? { attachments } : {}) };
+    const { hiddenFace: _, covered, ...open } = card;
+    const closed = covered?.map((under) => under.faceDown ? { face: under.face, faceDown: true } : under);
+    return { ...(may(seat) ? card : { ...open, ...(closed ? { covered: closed } : {}) }), ...(seat !== undefined ? { seat } : {}), ...(attachments ? { attachments } : {}) };
   };
   const zone = (z: PlayZone, area?: string): PlayZone => ({ ...z, cards: z.cards.map(see(area)) });
   // A hand card of a player the viewer may not act for is a back: never its

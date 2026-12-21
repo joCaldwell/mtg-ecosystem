@@ -127,6 +127,7 @@ pub(super) fn lower(
             what,
             action: kir::PlayAction::Cast,
             cost: Some(kir::PermissionCost::granted_flashback()),
+            spend: None,
             until: kir::Until::EndOfTurn,
         }));
     }
