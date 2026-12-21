@@ -18,8 +18,12 @@ pub(crate) struct BoardReads {
     /// ([`mana_reads_pt`]); otherwise a P/T change cannot change production.
     pub reads_pt: bool,
     /// Something can put counters on an object during a payment
-    /// ([`damage_moves_counters`]); then `Atom::Counters` is unstable.
+    /// ([`damage_moves_counters`]) or take them off as a cost
+    /// ([`moves_no_counter`]); then `Atom::Counters` is unstable.
     pub counters_move: bool,
+    /// CR 302.6: some counted source is a creature that only haste lets
+    /// tap. For any other source a haste change cannot change production.
+    pub haste_matters: bool,
 }
 
 /// Whether a static can change production during payment. The caller
@@ -92,7 +96,9 @@ pub(crate) fn static_interference(
                     | Change::RemoveKeywords { keywords }
                     | Change::ForbidKeywords { keywords } => {
                         charge(keywords.len())?;
-                        reaches_source && keywords.contains(&KeywordAbility::Haste)
+                        reaches_source
+                            && board.haste_matters
+                            && keywords.contains(&KeywordAbility::Haste)
                     }
                 };
                 if interferes {
@@ -273,9 +279,10 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
 }
 
 /// CR 122.1, 602.2b: the cost of this activation puts or removes no
-/// counter on an object. The funding proof and Auto take only such mana
-/// activations; the mana ceiling takes others with `counters_move` set,
-/// which keeps the `Atom::Counters` arm of [`tap_stable`] sound.
+/// counter on an object. The funding proof and Auto's first pass take only
+/// such mana activations; the mana ceiling and Auto's last pass take others
+/// with `counters_move` set, which keeps the `Atom::Counters` arm of
+/// [`tap_stable`] sound.
 pub(crate) fn moves_no_counter(costs: &ActivationCost) -> bool {
     costs.0.iter().all(|term| match term {
         CostTerm::RemoveSourceCounters { .. }

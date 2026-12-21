@@ -227,6 +227,7 @@ pub(super) fn board_interference(
 
     let mut board = BoardReads {
         counters_move,
+        haste_matters: true,
         ..BoardReads::default()
     };
     // CR 611.2c: resolved characteristic and control changes already

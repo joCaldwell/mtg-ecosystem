@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { signOut } from "../../api/auth.ts";
 import { api, errorWords, type GameServerRecord, type PairingDetails } from "../../api/client.ts";
-import { href, navigate } from "../../app/routes.ts";
+import { href } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 import { useWindowScroll } from "../../app/windowScroll.ts";
 import { Button, ButtonLink, ErrorLine, Field, Icon, Loading, Text, TextField } from "../../ui/index.ts";
@@ -13,7 +13,9 @@ const codeFromHash = () => {
   try { return decodeURIComponent(location.hash.slice(1)).trim().toUpperCase(); } catch { return ""; }
 };
 
-export function ConnectServerPage() {
+export function ConnectServerPage({ deckId, server }: { deckId?: number; server?: string }) {
+  const play = href({ page: "play", deckId, server });
+  const back = <ButtonLink variant="ghost" href={play} icon={<Icon name="back" />}>Back to Play</ButtonLink>;
   useWindowScroll();
   const { session } = useSession();
   const [code, setCode] = useState(codeFromHash), [typed, setTyped] = useState("");
@@ -39,10 +41,10 @@ export function ConnectServerPage() {
     if (!pairing) return;
     setBusy(true); setError(null);
     try {
-      const { server } = await api.connectServer(pairing.code, name);
+      const { server: added } = await api.connectServer(pairing.code, name);
       // The code is spent; keep it out of history and the address bar.
-      history.replaceState(history.state, "", href({ page: "server-connect" }));
-      setConnected(server);
+      history.replaceState(history.state, "", href({ page: "server-connect", deckId, server }));
+      setConnected(added);
     } catch (e) { setError(`Couldn't connect this server. ${errorWords(e)}`); }
     finally { setBusy(false); }
   }
@@ -61,7 +63,7 @@ export function ConnectServerPage() {
           <span className={styles.facts}>{connected.platform}, {connected.version}</span>
         </div>
       </div>
-      <div className={styles.actions}><ButtonLink href={href({ page: "play" })} variant="primary">Play</ButtonLink></div>
+      <div className={styles.actions}><ButtonLink href={play} variant="primary">Play</ButtonLink></div>
     </> : <>
       <h1 className={styles.title}>Connect a server</h1>
       {user && <div className={styles.account}>
@@ -72,13 +74,13 @@ export function ConnectServerPage() {
         </span>
         {session.mode === "hosted" && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void switchAccount()}>Switch</Button>}
       </div>}
-      {!pairing ? (busy ? <Loading /> : <form className={styles.grants} onSubmit={e => { e.preventDefault(); if (typed.trim()) setCode(typed.trim().toUpperCase()); }}>
+      {!pairing ? (busy ? <><Loading /><div className={styles.actions}>{back}</div></> : <form className={styles.grants} onSubmit={e => { e.preventDefault(); if (typed.trim()) setCode(typed.trim().toUpperCase()); }}>
         <Field label="Code">
           <TextField className={styles.code} value={typed} onChange={e => setTyped(e.target.value.toUpperCase())} autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} maxLength={16} placeholder="KXRT-4QPM" autoFocus />
         </Field>
         {error && <ErrorLine>{error}</ErrorLine>}
         <div className={styles.actions}>
-          <Button type="button" variant="ghost" onClick={() => navigate({ page: "home" })}>Cancel</Button>
+          {back}
           <Button type="submit" variant="primary" disabled={!typed.trim()}>Continue</Button>
         </div>
       </form>) : <form className={styles.content} onSubmit={e => { e.preventDefault(); if (!busy) void connect(); }}>
@@ -96,7 +98,7 @@ export function ConnectServerPage() {
         </div>
         {error && <ErrorLine>{error}</ErrorLine>}
         <div className={styles.actions}>
-          <Button type="button" variant="ghost" onClick={() => navigate({ page: "home" })}>Cancel</Button>
+          {!busy && back}
           <Button type="submit" variant="primary" disabled={busy || !name.trim()}>Connect</Button>
         </div>
       </form>}

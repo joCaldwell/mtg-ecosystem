@@ -185,6 +185,8 @@ pub enum PreparedMatch {
         seed: [u8; 32],
         starting_player: PlayerId,
     },
+    /// A game under way: no setup, and randomness from `initial.seed`.
+    Board(Arc<LoadedBoard>),
 }
 
 testkit_fields! {
@@ -258,17 +260,19 @@ impl Prepared {
     pub fn match_config(&self) -> Option<&MatchConfig> {
         match self.match_source.as_ref()? {
             PreparedMatch::Profile(config) => Some(config),
-            PreparedMatch::Dynamic { .. } => None,
+            PreparedMatch::Dynamic { .. } | PreparedMatch::Board(_) => None,
         }
     }
+    /// Where setup begins (CR 103); a game from a board is past it.
     pub(in crate::engine) fn match_start(&self) -> Option<([u8; 32], PlayerId)> {
-        Some(match self.match_source.as_ref()? {
-            PreparedMatch::Profile(config) => (config.seed, config.starting_player),
+        match self.match_source.as_ref()? {
+            PreparedMatch::Profile(config) => Some((config.seed, config.starting_player)),
             PreparedMatch::Dynamic {
                 seed,
                 starting_player,
-            } => (*seed, *starting_player),
-        })
+            } => Some((*seed, *starting_player)),
+            PreparedMatch::Board(_) => None,
+        }
     }
     pub fn admit(catalog: Catalog, config: ScenarioConfig) -> Result<Self, String> {
         catalog.validate()?;

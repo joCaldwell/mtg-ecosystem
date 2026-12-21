@@ -238,14 +238,12 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         } else if object.copy_ends.is_some() {
             return Err("snapshot has an impossible copy end".into());
         }
-        if object.completion_costs.is_some() {
-            history_query::validate_receipt(
-                txn,
-                object.id,
-                object.zone,
-                object.completion_costs.as_deref(),
-            )?;
-        }
+        history_query::validate_receipt(
+            txn,
+            object.id,
+            object.zone,
+            object.completion_costs.as_deref(),
+        )?;
         if object.entry_selection.as_ref().is_some_and(|selection| {
             object.zone != Zone::Battlefield
                 || match selection {

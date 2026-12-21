@@ -462,14 +462,15 @@ pub(in crate::engine::decision_context) fn cast_route(
 ) -> Option<&'static str> {
     use costs::CastRoute::*;
     Some(match route {
-        Resolution | FaceDown | Permission | Ordinary => return None,
+        // CR 702.143a: foretelling is the hand action; the later cast is an
+        // ordinary cast for the foretell cost.
+        Resolution | FaceDown | Permission | Ordinary | Foretell => return None,
         Aftermath => "Aftermath",
         Retrace => "Retrace",
         JumpStart => "Jump-start",
         Escape => "Escape",
         Disturb => "Disturb",
         Flashback => "Flashback",
-        Foretell => "Foretell",
     })
 }
 
@@ -1423,7 +1424,7 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
         }
         let mut extras = Some(extras);
         for effect in option.effects {
-            if effect == ManaEffect::Other {
+            if matches!(effect, ManaEffect::RemoveCounters | ManaEffect::Other) {
                 // Every other cost and rider, said once.
                 parts.extend(extras.take().into_iter().flatten());
                 continue;
@@ -1436,7 +1437,7 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
                 ManaEffect::Sacrifice { source: true } => "Sacrifice this".into(),
                 ManaEffect::Sacrifice { .. } => "Sacrifice another".into(),
                 ManaEffect::TapOther => "Tap another".into(),
-                ManaEffect::Other => unreachable!("said above"),
+                ManaEffect::RemoveCounters | ManaEffect::Other => unreachable!("said above"),
             });
         }
         if option.restricted {

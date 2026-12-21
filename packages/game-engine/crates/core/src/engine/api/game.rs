@@ -124,6 +124,11 @@ impl RulesTxn {
     }
 
     pub(in crate::engine) fn new_shared(prepared: Arc<Prepared>) -> Self {
+        Self::build(prepared).expect("an admitted configuration builds")
+    }
+    /// The one constructor. A board is admitted by building it, so its
+    /// facts can still be wrong here.
+    pub(in crate::engine) fn build(prepared: Arc<Prepared>) -> Result<Self, String> {
         let cards: BTreeMap<_, _> = prepared
             .config
             .cards
@@ -356,12 +361,14 @@ impl RulesTxn {
             rules.priority = starting;
             rules.frame = Frame::Setup;
         }
-        game.initialize_commanders()
-            .expect("admitted commander configuration");
-        game.grant_ascend().expect("admitted initial battlefield");
-        game.refresh_visibility()
-            .expect("admitted initial visibility");
-        game
+        game.initialize_commanders()?;
+        if let Some(PreparedMatch::Board(loaded)) = &game.prepared.match_source {
+            let loaded = loaded.clone();
+            board::load(&mut game, &loaded)?;
+        }
+        game.grant_ascend()?;
+        game.refresh_visibility()?;
+        Ok(game)
     }
     pub fn fork(&self) -> Self {
         Self {
