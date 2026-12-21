@@ -27,6 +27,14 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
   card: (object: VisibleObject) => PlayCard;
 }): PlayZone {
   const named = (handle: string) => faceOf(byHandle.get(handle), printed, images).name;
+  // A stack entry an event names, by what it is: ward's may be an ability (CR 702.21a).
+  const stackRead = (handle: string) => {
+    const entry = view.stack.find((e) => e.handle === handle);
+    if (!entry) return null;
+    if (entry.spell) return `Spell: ${byHandle.has(entry.spell) ? named(entry.spell) : 'a spell'}`;
+    const label = triggerLabel(entry) ?? sourceFace(entry, byHandle, printed, images)?.name;
+    return label ? `Ability: ${label}` : 'An ability';
+  };
   // A stack target as its stack card names it.
   const stackName = (handle: string) => {
     const entry = view.stack.find((e) => e.handle === handle);
@@ -80,8 +88,7 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
   };
   return {
     id: 'stack', label: 'Stack',
-    cards: view.stack.map((entry, index) => stackCard(entry, index, cursor, byHandle, printed, images, card, stackInfo(entry), name,
-      (handle) => byHandle.get(view.stack.find((e) => e.handle === handle)?.spell ?? ''))),
+    cards: view.stack.map((entry, index) => stackCard(entry, index, cursor, byHandle, printed, images, card, stackInfo(entry), name, stackRead)),
   };
 }
 
@@ -168,13 +175,13 @@ function manaText(cost: { readonly generic: string; readonly colored: readonly s
 
 /** CR 603.2, 603.3b: what a trigger's event named, as core permits this seat. */
 function eventLines(entry: View['stack'][number], objectName: (handle: string) => string | null,
-  spell: (stack: string) => string | null, name: (seat: number) => string): string[] {
+  stackRead: (stack: string) => string | null, name: (seat: number) => string): string[] {
   return (entry.event_reads ?? []).map((read) => {
     switch (read.kind) {
       case 'object': return `${read.label}: ${read.gone ? 'a card that left its zone' : objectName(read.object) ?? 'a card'}`;
       case 'player': return `${read.label}: ${name(read.player)}`;
       case 'amount': return `Amount: ${read.amount}`;
-      case 'stack': return `Spell: ${read.gone ? 'a spell that left the stack' : spell(read.stack) ?? 'a spell'}`;
+      case 'stack': return (read.gone ? null : stackRead(read.stack)) ?? 'Spell or ability that left the stack';
       default: return read satisfies never;
     }
   });
@@ -182,7 +189,7 @@ function eventLines(entry: View['stack'][number], objectName: (handle: string) =
 
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
   printed: Printings, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>, name: (seat: number) => string,
-  spellOf: (stack: string) => VisibleObject | undefined): PlayCard {
+  stackRead: (stack: string) => string | null): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
   const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
   // CR 601.2b: announced choices, including alternative costs, in core's
@@ -204,7 +211,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const amount = entry.bound?.amount;
   const paidBound = entry.paid_costs?.objects?.some((row) => !row.source && row.action !== 'convoke' && row.action !== 'improvise');
   const named = (object: VisibleObject | undefined) => object ? faceOf(object, printed, images).name : null;
-  const events = eventLines(entry, (handle) => named(byHandle.get(handle)), (stack) => named(spellOf(stack)), name);
+  const events = eventLines(entry, (handle) => named(byHandle.get(handle)), stackRead, name);
   // Who an ability's Curse enchants, unless its event already names that player.
   const sourceHandle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const enchanted = sourceHandle ? byHandle.get(sourceHandle)?.attached_player : undefined;
