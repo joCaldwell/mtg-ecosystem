@@ -179,7 +179,7 @@ impl RulesTxn {
     /// to the declaration. Mana activations are reversed where they can be
     /// when `undo` asks for it.
     #[inline]
-    fn abandon_declaration_payment(
+    pub(super) fn abandon_declaration_payment(
         &mut self,
         payment: &DeclarationPayment,
         undo: bool,
