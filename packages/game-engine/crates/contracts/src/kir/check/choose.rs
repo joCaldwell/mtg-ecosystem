@@ -182,10 +182,11 @@ impl Walk<'_, '_> {
                 self.bound.pop();
                 result
             }
-            // CR 101.4, 101.4b: one public choice of battlefield objects
-            // for each player, in APNAP order, bound together for a body
-            // performed once. A member's choice reads that member as
-            // `member`; the body never does.
+            // CR 101.4, 101.4b: one public choice of objects for each
+            // player, in APNAP order, bound together for a body performed
+            // once. A member's choice reads that member as `member`; the
+            // body never does. With no `decider`, each member is the one who
+            // puts the counters the body puts on what they chose (CR 122.6).
             Node::Choose {
                 var,
                 chooser:
@@ -236,6 +237,7 @@ impl Walk<'_, '_> {
                         return unaudited("choice for each player domain");
                     }
                 };
+                let mut graveyard = false;
                 let result = match set {
                     SetExpr::Matching {
                         zone: ZoneExpr::Battlefield,
@@ -247,11 +249,25 @@ impl Walk<'_, '_> {
                             if self.scan {
                                 Ok(())
                             } else {
-                                self.resolving_board_filter(filter, false, &self.bound)
+                                self.resolving_board_filter(filter, true, &self.bound)
                             }
                         })
                     }
-                    _ => Err(KirError::Unaudited("a choice for each player is among that player's permanents".into())),
+                    // CR 404.1, 608.2d: or among the cards in that member's
+                    // graveyard, one public set for each.
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Graveyards,
+                        filter,
+                    } if matches!(domain, ChoiceDomain::Objects { .. })
+                        && filter.0.iter().any(|atom| matches!(atom, Atom::OwnedBy { player: PlayerExpr::Is { who: Ref::BoundVar { id } } } if id == member)) =>
+                    {
+                        graveyard = true;
+                        self.set(set).and_then(|()| {
+                            let rest = filter.0.iter().filter(|atom| !matches!(atom, Atom::OwnedBy { .. }));
+                            Self::graveyard_card_filter(&Pred(rest.cloned().collect()))
+                        })
+                    }
+                    _ => Err(KirError::Unaudited("a choice for each player is among that player's own objects".into())),
                 };
                 self.bound.pop();
                 result?;
@@ -261,7 +277,17 @@ impl Walk<'_, '_> {
                         .insert(Capability::ResolutionObjectChoiceV1);
                 }
                 self.bind(*var, RefKind::Pool)?;
+                if graveyard {
+                    self.graveyard_pools.push(*var);
+                } else {
+                    self.permanent_choices.push((*var, set.clone(), false));
+                }
                 let result = self.nested(body, true);
+                if graveyard {
+                    self.graveyard_pools.pop();
+                } else {
+                    self.permanent_choices.pop();
+                }
                 self.bound.pop();
                 result
             }

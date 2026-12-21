@@ -79,7 +79,7 @@
 /* Choosing an opening hand happens on the felt, which then has no shelf. */
 .layout[data-reveal='full'] > .felt { grid-row: 1 / -1; margin-block-end: -1rem; border-radius: 0; box-shadow: none; }
 /* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts
-   breaks them. One unit (FIT.seatGap) insets the band and parts its chips. */
+   breaks them. One unit (FIT.seatGap) insets the band's sides and parts its chips. */
 .seats {
   grid-area: seats;
   display: flex;
@@ -87,11 +87,12 @@
   align-items: flex-start;
   gap: .375rem;
   min-inline-size: 0;
-  /* One black band out to the table's edges (.layout's padding). Its foot
-     unit sits on top, so the last row's chips (and the turn glow) reach the
-     band's bottom, where PlayHorizon carries its black down to the wave. */
+  /* One black band out to the table's edges (.layout's padding). The first
+     row's chips start right under the top bar, and the last row's (and the
+     turn glow) reach the band's bottom, where PlayHorizon carries its black
+     down to the wave. */
   margin: -.75rem -.75rem 0;
-  padding: 1.5rem 1.125rem 0;
+  padding: 0 1.125rem;
   background: linear-gradient(#040505, var(--game-horizon-band) 88%);
 }
 /* A reveal over the board's cards takes room at its top (--game-notice-room, PlayTable). */

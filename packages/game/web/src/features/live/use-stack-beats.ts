@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { decodeHandles, departPeek, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
+import { decodeHandles, departStack, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
 import type { TrailStep } from '../../session/read-state.ts';
 import { beatLength, beatPhases, decisionBudget, enqueue, overdue, owedBy, stackDots, stepBeats, withArrivals, type BeatLanding, type BeatSpeed, type Owed, type StackBeat } from '../../presentation/live-beats.ts';
 import { seatHandle, type View } from '../../presentation/live-printings.ts';
@@ -308,14 +308,15 @@ class Effects {
     ], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' }, () => node.remove());
   }
 
-  /** A short line over a seat chip: "+2 cards · Treasure", "−3 life". */
+  /** A short line that rises from a seat chip's foot, as the bar covers what is
+   * above the chip: "+2 cards · Treasure", "−3 life". */
   private float(root: HTMLElement, player: number, text: string, ms: number, reduced: boolean) {
     const chip = visible(seatChip(root, player));
     if (!chip) return;
     const frame = root.getBoundingClientRect(), node = root.ownerDocument.createElement('span');
     node.className = styles.float!;
     node.textContent = text;
-    Object.assign(node.style, { left: `${chip.left + chip.width / 2 - frame.left}px`, top: `${chip.top - frame.top}px` });
+    Object.assign(node.style, { left: `${chip.left + chip.width / 2 - frame.left}px`, top: `${chip.bottom - frame.top}px` });
     this.layer(root).append(node);
     const life = Math.max(ms * 3, 900);
     this.play(node, reduced ? [{ opacity: 1 }, { opacity: 1, offset: .85 }, { opacity: 0 }]
@@ -335,11 +336,11 @@ class Effects {
   /** The departing object leaves within its own area: in the drawer its row
    * fades in place, and the list holds (the caller shows what is left once
    * the returned fade ends, then cancels it), so no text slides under it;
-   * while the stack only peeks, its name leaves the peek as long. */
+   * while the stack is closed, its art leaves the bar's button as long. */
   depart(root: HTMLElement, beat: StackBeat, ms: number): Animation | null {
     const leaving = beat.departing!;
     const stack = root.querySelector('[data-play-stack]');
-    if (!stack) for (const animation of departPeek(root, leaving.id, ms)) this.track(animation);
+    if (!stack) for (const animation of departStack(root.ownerDocument, leaving.id, ms)) this.track(animation);
     const element = stack?.querySelector<HTMLElement>(`[data-play-slot][data-play-first="${CSS.escape(leaving.id)}"]`) ?? null;
     if (!element || !visible(element) || reducedMotion()) return null;
     return this.track(element.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.96)' }],

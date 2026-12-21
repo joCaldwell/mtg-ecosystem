@@ -198,7 +198,7 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
         let Frame::Kernel { task } = &txn.state.rules.frame else {
             return None;
         };
-        let choice = task.public_choice()?;
+        let choice = task.public_choice(txn.node_at(task).ok()?.0)?;
         let (chooser, member) = (choice.chooser, choice.member);
         (txn.is_live(chooser) && txn.is_live(member)).then_some(())?;
         let picks = choice
@@ -214,7 +214,7 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
         Some(VisibleChoosing {
             chooser,
             member,
-            fate: (!picks.is_empty()).then_some(choice.fate.into()),
+            fate: choice.fate.filter(|_| !picks.is_empty()).map(Into::into),
             answers: choice.answers,
             picks,
             paying,

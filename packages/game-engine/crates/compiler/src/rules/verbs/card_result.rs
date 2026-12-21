@@ -174,15 +174,7 @@ pub(super) fn claim(cx: &mut StepCx<'_>, index: usize) -> bool {
 pub(super) fn account_step_result(
     object: &ast::ObjectRef,
 ) -> Option<crate::resolution::vocabulary::ResolvedRefStepResult> {
-    use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
-
-    let RefEntry::Ref(entry) = crate::references::object(object)?.entry else {
-        return None;
-    };
-    match *entry.r#ref {
-        ResolvedRef::StepResult(result) => Some(*result),
-        _ => None,
-    }
+    crate::references::step_result(object)
 }
 
 /// CR 608.2c: the objects an earlier instruction of the block acted on or

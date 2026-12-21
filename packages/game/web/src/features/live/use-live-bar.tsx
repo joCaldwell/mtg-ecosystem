@@ -198,12 +198,16 @@ export function useLiveBar({
   const turnPasses = (pilotStatus?.passed ?? []).filter((p) => p.turn === view.turn.number);
   // A passed object has usually left: its pass names its printed card then, or its token source.
   const passedSource = (pass: PilotPass | undefined) => pass && (pass.oracle ? printed.get(pass.oracle) : tokenSource?.(pass));
-  const passedName = (object: string) => sourceName(cardAt(object)?.face.name)
+  // A pass records a borrowed ability's own card, so the stack's face names its source (CR 113.7a).
+  const passedCard = (object: string) => cardAt(object)
+    ?? (beats?.trail.some((s) => s.observation.view.stack.some((e) => e.handle === object && e.ability?.source_oracle_id))
+      ? lastStacked(beats, object) : undefined);
+  const passedName = (object: string) => sourceName(passedCard(object)?.face.name)
     ?? passedSource(turnPasses.find((p) => p.object === object))?.name;
   /** An object a pass waited out, never itself passed: as the stack last showed it, else as its yield was taken on this page.
    * After a reload with the object gone, the host's yield names only its id. */
   const waitedName = (object: string) => passedName(object) ?? sourceName(lastStacked(beats, object)?.face.name) ?? yieldName(object);
-  const passedImage = (pass: PilotPass) => decisionImage(pass.object ? cardAt(pass.object) : undefined, passedSource(pass));
+  const passedImage = (pass: PilotPass) => decisionImage(pass.object ? passedCard(pass.object) : undefined, passedSource(pass));
   // A stop the stack emptied back into: the object the host passed last in
   // this step, once its departure is the latest thing that happened and has
   // played, as fresh priority follows its resolution (CR 117.3b).

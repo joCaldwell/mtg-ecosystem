@@ -355,6 +355,19 @@ pub(crate) fn object(node: &ast::ObjectRef) -> Option<Resolved> {
     lookup(Node::Object(node))
 }
 
+/// CR 608.2c: the earlier step whose result the account names by this node.
+pub(crate) fn step_result(
+    node: &ast::ObjectRef,
+) -> Option<crate::resolution::vocabulary::ResolvedRefStepResult> {
+    let RefEntry::Ref(entry) = object(node)?.entry else {
+        return None;
+    };
+    match *entry.r#ref {
+        ResolvedRef::StepResult(result) => Some(*result),
+        _ => None,
+    }
+}
+
 /// CR 201.5, 700.7: the account names this object node the ability's
 /// source, unscoped: "this <noun>" whose noun the account matched to the
 /// face (`compose/block_account.rs`, `source_nouns`), or the card's name.

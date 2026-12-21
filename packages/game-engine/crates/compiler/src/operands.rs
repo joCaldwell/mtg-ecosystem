@@ -49,8 +49,9 @@ pub(crate) use printed::{
 };
 use scope::chosen_type_atom;
 pub(crate) use scope::{
-    Chosen, EventRoles, Floor, Scope, bind_chosen, chosen_value_bound, is_set, kept_rest,
-    picked_rest, read_chosen_color, read_chosen_value, read_die_result, read_vote_count,
+    Chosen, ChosenObjects, EventRoles, Floor, Scope, bind_chosen, chosen_objects,
+    chosen_value_bound, counters_put_set, is_set, kept_rest, names_chosen, picked_rest,
+    read_chosen_color, read_chosen_value, read_die_result, read_vote_count, reads_chosen,
 };
 pub(crate) use subjects::{
     Shape, Subject, attached_host, cast_object, is_other_creature, lower_attack_subject,

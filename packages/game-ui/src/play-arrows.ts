@@ -77,9 +77,16 @@ export function riseAt(chip: Box, below: readonly Box[]): number {
   return gaps.sort((p, q) => Math.abs(p - centre) - Math.abs(q - centre))[0] ?? centre;
 }
 
-/** Another stack object: a bracket out past the drawer's left edge. */
-export function toStackObject(start: Point, target: Box): Route {
-  const y = target.y + target.height / 2, x = Math.min(start.x, target.x) - 18;
+/** A route whose `start` lies under the hanging list it leaves: a short bend
+ * joins it to the list's bottom edge at `foot`. */
+export function fromUnder(route: Route, start: Point, foot: number): Route {
+  const x = start.x + 20;
+  return { ...route, path: route.path.replace(/^M\S+/, `M${x},${Math.min(foot, start.y - 2)} Q${x},${start.y} ${start.x},${start.y}`) };
+}
+
+/** Another stack object: a bracket standing `out` past the list's left edge. */
+export function toStackObject(start: Point, target: Box, out = 18): Route {
+  const y = target.y + target.height / 2, x = Math.min(start.x, target.x) - out;
   const { base, head: mark } = head({ x: target.x - 1, y }, { x: 1, y: 0 });
   return { head: mark, path: `M${start.x},${start.y} H${x} V${y} H${base.x}` };
 }

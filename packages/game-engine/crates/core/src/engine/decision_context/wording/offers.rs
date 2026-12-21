@@ -173,6 +173,13 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             };
             return (prompt, "Choose", "No players");
         }
+        // CR 608.2c: what is chosen stays; the rest are acted on.
+        Some(Node::Choose {
+            chooser: ChoiceBy::Decision { .. },
+            ..
+        }) if node.is_some_and(Node::keeps_chosen) => {
+            return ("Choose what to keep", "Keep", "Keep none");
+        }
         Some(Node::Choose { body, .. } | Node::Perform { body, .. }) => {
             let first = first_step(body);
             if let Node::Choose { body, .. } = first
