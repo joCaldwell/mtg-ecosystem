@@ -18,13 +18,13 @@ const HOVER_REACH_MS = 450;
 /** Whether a card lies behind the panel of chips beside the shown preview: the
  * pointer may only be crossing it to reach them. */
 const behindChips = (table: HTMLElement | null, element: HTMLElement) => {
-  const panel = table?.querySelector('[data-play-preview-lines][data-beside]:not([data-over]):has(> [aria-label="Attached"])')?.getBoundingClientRect();
+  const panel = table?.querySelector('[data-play-preview-lines][data-beside]:not([data-over]):has(> [data-play-chips])')?.getBoundingClientRect();
   const card = element.getBoundingClientRect();
   return Boolean(panel && card.left < panel.right && card.right > panel.left && card.top < panel.bottom && card.bottom > panel.top);
 };
 
-/** `asked`: shown by a click, not by pointing. */
-export interface Hovered { card: PlayCard; element: HTMLElement; reference?: boolean | undefined; asked?: boolean | undefined }
+/** `asked`: shown by a click, not by pointing. `covered`: which of its covered cards is shown large. */
+export interface Hovered { card: PlayCard; element: HTMLElement; reference?: boolean | undefined; asked?: boolean | undefined; covered?: number | undefined }
 export interface MenuState {
   target: PlayMenuTarget; x: number; y: number; element: HTMLElement; beside?: { left: number; right: number } | undefined;
   /** A pile's menu instead of a card's. */
@@ -119,31 +119,31 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
   const [lit, setLit] = useState<string | null>(null);
   const textCards = useRef(settings.textCards);
   textCards.current = settings.textCards;
-  const hover = useCallback((card: PlayCard | null, element: HTMLElement | null, reference?: boolean) => {
+  const hover = useCallback((card: PlayCard | null, element: HTMLElement | null, reference?: boolean, covered?: number) => {
     if (timer.current) clearTimeout(timer.current);
     setLit(card?.attack?.seat ?? card?.enchanting?.seat ?? null);
     target.current = card && element ? { id: card.id, element } : null;
     hoverChange.current?.(card?.id ?? null);
     if (!card || !element) {
-      const reach = shownRef.current && attachmentTree(shownRef.current.card).length > 0;
+      const reach = shownRef.current && (attachmentTree(shownRef.current.card).length > 0 || shownRef.current.card.covered?.length);
       timer.current = setTimeout(() => setShown(null), reach ? HOVER_REACH_MS : HOVER_LINGER_MS);
       return;
     }
     // While the delay runs, so the preview usually opens on cached art.
     if (!textCards.current) preloadFaces(card);
     const crossing = element !== shownRef.current?.element && behindChips(root.current, element);
-    if (showing.current && !crossing) setShown({ card, element, reference });
-    else timer.current = setTimeout(() => setShown({ card, element, reference }), crossing ? HOVER_REACH_MS : HOVER_DELAY_MS);
+    if (showing.current && !crossing) setShown({ card, element, reference, covered });
+    else timer.current = setTimeout(() => setShown({ card, element, reference, covered }), crossing ? HOVER_REACH_MS : HOVER_DELAY_MS);
   }, []);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   // A click on a card that shows no menu of its own: its preview at once.
-  const inspect = useCallback((card: PlayCard, element: HTMLElement) => {
+  const inspect = useCallback((card: PlayCard, element: HTMLElement, covered?: number) => {
     if (timer.current) clearTimeout(timer.current);
     target.current = { id: card.id, element };
     if (!textCards.current) preloadFaces(card);
-    setShown({ card, element, asked: true });
+    setShown({ card, element, asked: true, covered });
   }, []);
-  // The pointer on the preview's attachment chips keeps it open.
+  // The pointer on the preview's covered cards or attachment chips keeps it open.
   const hold = useCallback((held: boolean) => {
     if (timer.current) clearTimeout(timer.current);
     if (!held) timer.current = setTimeout(() => setShown(null), HOVER_LINGER_MS);
