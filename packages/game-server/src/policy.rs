@@ -871,40 +871,56 @@ impl SeatPolicy for Threaded {
     }
 }
 
+/// Who answers for a seat.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SeatMode {
+    #[default]
+    Person,
+    /// The [`Scripted`] policy.
+    Bot,
+    /// Does nothing: only the [`fallback`]'s passes and required choices.
+    Passive,
+}
+impl SeatMode {
+    const ALL: [Self; 3] = [Self::Person, Self::Bot, Self::Passive];
+    fn name(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Bot => "bot",
+            Self::Passive => "passive",
+        }
+    }
+}
+
 /// Which seats the worker plays, and how. Host configuration, not match state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Automation {
-    pub seats: [bool; 4],
+    pub seats: [SeatMode; 4],
     /// Minimum wall time between automated decisions, for readability.
     pub pace: Duration,
 }
 impl Automation {
-    /// `--worker` argument form: `none` or seat digits, then `@` pace in ms.
+    /// The seats the worker answers for.
+    pub fn automated(&self) -> [bool; 4] {
+        self.seats.map(|mode| mode != SeatMode::Person)
+    }
+    /// `--worker` argument form: each seat's mode, then `@` pace in ms.
     pub fn arg(&self) -> String {
-        let seats: String = (0..4u8)
-            .filter(|&s| self.seats[usize::from(s)])
-            .map(|s| char::from(b'0' + s))
-            .collect();
-        format!(
-            "{}@{}",
-            if seats.is_empty() { "none" } else { &seats },
-            self.pace.as_millis()
-        )
+        let seats = self.seats.map(SeatMode::name).join(",");
+        format!("{seats}@{}", self.pace.as_millis())
     }
     pub fn parse(text: &str) -> Result<Self, String> {
         let (seats, pace) = text.split_once('@').ok_or("invalid automation")?;
-        let mut automation = Self {
+        let seats: Option<Vec<_>> = seats
+            .split(',')
+            .map(|name| SeatMode::ALL.into_iter().find(|mode| mode.name() == name))
+            .collect();
+        let automation = Self {
+            seats: seats
+                .and_then(|seats| seats.try_into().ok())
+                .ok_or("invalid seat modes")?,
             pace: Duration::from_millis(pace.parse().map_err(|_| "invalid automation pace")?),
-            ..Self::default()
         };
-        if seats != "none" {
-            for digit in seats.bytes() {
-                let seat = digit.wrapping_sub(b'0');
-                if seat >= 4 || std::mem::replace(&mut automation.seats[usize::from(seat)], true) {
-                    return Err("invalid automated seat".into());
-                }
-            }
-        }
         if automation.arg() != text || automation.pace > Duration::from_secs(10) {
             return Err("invalid automation".into());
         }
@@ -1045,6 +1061,8 @@ impl Scripted {
 }
 
 enum SeatRunner {
+    /// The [`fallback`] alone.
+    Passive,
     Scripted(Scripted),
     Custom(Box<dyn SeatPolicy>, Duration),
 }
@@ -1057,11 +1075,14 @@ pub struct Seats {
 }
 impl Seats {
     pub const BUDGET: Duration = Duration::from_millis(200);
+    /// Each seat's own runner, [`Scripted`] for a bot.
     pub fn scripted(automation: Automation) -> Self {
         Self {
             automation,
-            policies: std::array::from_fn(|seat| {
-                automation.seats[seat].then(|| SeatRunner::Scripted(Scripted::default()))
+            policies: automation.seats.map(|mode| match mode {
+                SeatMode::Person => None,
+                SeatMode::Bot => Some(SeatRunner::Scripted(Scripted::default())),
+                SeatMode::Passive => Some(SeatRunner::Passive),
             }),
         }
     }
@@ -1129,7 +1150,7 @@ impl Seats {
             .and_then(Option::as_mut)
             .ok_or("seat is not automated")?;
         let budget = match slot {
-            SeatRunner::Scripted(_) => Self::BUDGET,
+            SeatRunner::Passive | SeatRunner::Scripted(_) => Self::BUDGET,
             SeatRunner::Custom(_, budget) => *budget,
         };
         let input = PolicyInput {
@@ -1140,6 +1161,7 @@ impl Seats {
         };
         let decision = observation.decision.as_ref().ok_or("no pending decision")?;
         let result = match slot {
+            SeatRunner::Passive => return fallback(&input),
             SeatRunner::Scripted(scripted) => scripted.decide(&input),
             SeatRunner::Custom(policy, _) => policy.decide(&input),
         };
