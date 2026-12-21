@@ -669,7 +669,7 @@ fn beginning_candidates(
                 None
             };
         // CR 709.5e, 116.2m: unlock each locked half of a Room.
-        if priority && controlled && copiable_def.is_some_and(|d| d.room.is_some()) {
+        if priority && controlled && rooms::is_room(txn, id)? {
             for half in [
                 mtg_contracts::kir::SplitHalf::Left,
                 mtg_contracts::kir::SplitHalf::Right,

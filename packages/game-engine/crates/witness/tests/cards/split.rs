@@ -45,11 +45,12 @@ fn aftermath() {
 /// unlock trigger; the other door's text applies only after its unlock.
 #[test]
 fn rooms() {
+    let cards = [
+        record!("4122720b-cad9-4ebb-b458-be71411c21e3"),
+        record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
+    ];
     let mut g = setup(
-        &[
-            record!("4122720b-cad9-4ebb-b458-be71411c21e3"),
-            record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
-        ],
+        &cards,
         "any; 0H Glassworks; 1B Yoked Ox; 0B Mountain*5; life 1=20; life 2=20; life 3=20",
     );
     exec(&mut g, "cast 0; pay 2,3,4; to_choice; t 1; settle");
@@ -65,6 +66,14 @@ fn rooms() {
     exec(&mut g, "chk stack=0; recover; to End; settle");
     check(&g, "life 1=19; life 2=19; life 3=19; zone 0=B");
     g.checked_recoverable();
+
+    mtg_witness::run_cases(&[(
+        "Shattered Yard unlocks on entry; Glassworks can be unlocked from the right door",
+        &cards,
+        "any; 0H Glassworks; 1B Yoked Ox; 0B Mountain*5; life 1=20; life 2=20; life 3=20",
+        "cast_back 0; pay 2..=6; settle; to End; settle; chk life 1=19; to_main 0; unlock_left 0; pay 2,3,4; to_choice; t 1; settle; chk zone 1=G1",
+        "life 1=19; life 2=19; life 3=19; zone 0=B",
+    )]);
 }
 
 /// CR 702.102a-d: fused from hand, one spell pays both costs, keeps its face
