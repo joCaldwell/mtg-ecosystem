@@ -219,6 +219,37 @@ impl Prepared {
             stack_limit: None,
         })
     }
+    /// Admits a pod against an embedded profile's already-validated shared
+    /// catalog without cloning or re-hashing the catalog. Only takes the
+    /// shortcut when `profile` is the canonical embedded singleton resolved by
+    /// `config.profile`; any cloned or mutated profile falls through to full
+    /// catalog validation and hashing.
+    pub fn admit_profile(
+        profile: &MatchProfile,
+        config: MatchConfig,
+    ) -> Result<Self, MatchAdmissionError> {
+        let Some(canonical) = match_profile(&config.profile) else {
+            return Self::admit_pod(profile.catalog().clone(), config);
+        };
+        if !std::ptr::eq(profile, canonical) {
+            return Self::admit_pod(profile.catalog().clone(), config);
+        }
+        let pod = validate_profile_pod(canonical, &config)?;
+        let catalog_digest = canonical.catalog_sha256.clone();
+        let profile_digest = pod
+            .identity_digest(&catalog_digest)
+            .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
+        Ok(Self {
+            listings: Default::default(),
+            catalog: canonical.catalog_arc(),
+            catalog_digest,
+            config: pod.config,
+            profile_digest,
+            match_source: Some(PreparedMatch::Profile(pod.match_config)),
+            #[cfg(feature = "testkit")]
+            stack_limit: None,
+        })
+    }
     /// Configuration for a match admitted through a fixed profile.
     pub fn match_config(&self) -> Option<&MatchConfig> {
         match self.match_source.as_ref()? {

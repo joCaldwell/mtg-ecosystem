@@ -387,7 +387,7 @@ fn in_viewers_hand(view: &PermittedView, object: &VisibleObject) -> bool {
 
 impl Strategy<'_> {
     pub(super) fn reserve_reactive_tap(&self, o: &VisibleObject) -> bool {
-        definition(self.catalog, o.values_oracle_id()).is_ok_and(|d| {
+        self.def(o.values_oracle_id()).is_ok_and(|d| {
             d.activated.iter().any(|a| {
                 a.cost.taps_source()
                     && a.cost.chosen().is_none()
@@ -405,7 +405,7 @@ impl Strategy<'_> {
     ) -> Option<(&'a Definition, &'a SpellProgram)> {
         let visible = |handle: &ObjectHandle| v.objects.iter().find(|o| &o.handle == handle);
         let face = |o: &VisibleObject| {
-            let d = definition(self.catalog, o.values_oracle_id()).ok()?;
+            let d = self.def(o.values_oracle_id()).ok()?;
             match &o.faces {
                 Some(faces) => d.face(faces.active_face?.into()),
                 None => Some(d),
@@ -414,7 +414,7 @@ impl Strategy<'_> {
         let (d, p) = if let Some(t) = &s.triggered {
             match &t.ability {
                 VisibleTriggerAbility::Intrinsic { index } => {
-                    let d = definition(self.catalog, t.oracle_id.as_deref()?).ok()?;
+                    let d = self.def(t.oracle_id.as_deref()?).ok()?;
                     (d, &d.triggered.get(*index as usize)?.program)
                 }
                 VisibleTriggerAbility::Granted { grant, installer } => {
@@ -423,7 +423,7 @@ impl Strategy<'_> {
                     let recipient = t.source.as_ref().and_then(|s| visible(s.current.as_ref()?));
                     let source = recipient
                         .and_then(face)
-                        .or_else(|| definition(self.catalog, t.oracle_id.as_deref()?).ok());
+                        .or_else(|| self.def(t.oracle_id.as_deref()?).ok());
                     // CR 611.2c: the published grant carries the exact program
                     // even if a resolving spell has since left the stack.
                     let live =
@@ -450,7 +450,7 @@ impl Strategy<'_> {
                     {
                         Some(d) => lookup(d)?,
                         None => {
-                            let root = definition(self.catalog, announced_grantor?).ok()?;
+                            let root = self.def(announced_grantor?).ok()?;
                             let mut matches = std::iter::once(root)
                                 .chain(root.back_face.as_deref())
                                 .filter_map(lookup);
@@ -471,7 +471,7 @@ impl Strategy<'_> {
                 | VisibleTriggerAbility::Rule { .. } => return None,
             }
         } else if let Some(a) = &s.ability {
-            let d = definition(self.catalog, &a.oracle_id).ok()?;
+            let d = self.def(&a.oracle_id).ok()?;
             let ActivatedAbilityIdentity::Printed { index } = a.ability else {
                 return None;
             };
@@ -716,7 +716,7 @@ impl Strategy<'_> {
                         && self.object_matches(v, o, t, candidates.is_some())
                         // Conservatively exclude every visible catalog untapper,
                         // including self, so autonomous activations cannot cycle.
-                        && definition(self.catalog, o.values_oracle_id()).is_ok_and(|target|
+                        && self.def(o.values_oracle_id()).is_ok_and(|target|
                             !target.activated.iter().any(|a| contains_untap(&a.program)))
                 }).max_by_key(|o| (self.value(o), o.handle.0.as_str())).map(|o| o.handle.clone());
             }
@@ -1492,7 +1492,7 @@ impl Strategy<'_> {
             .iter()
             .filter(|o| super::in_play(o) && o.controller == v.viewer && !o.tapped)
             .map(|o| {
-                definition(self.catalog, o.values_oracle_id())
+                self.def(o.values_oracle_id())
                     .ok()
                     .map(|d| {
                         d.mana_abilities
@@ -1838,7 +1838,8 @@ impl Strategy<'_> {
             && d.retrace
             && !v.objects.iter().any(|h| {
                 in_viewers_hand(v, h)
-                    && definition(self.catalog, h.values_oracle_id())
+                    && self
+                        .def(h.values_oracle_id())
                         .is_ok_and(|hd| hd.characteristics.kind == CardKind::Land)
             })
         {
@@ -1998,7 +1999,7 @@ impl Strategy<'_> {
         game: &mtg_core::Game,
     ) -> Option<Action<Viewer>> {
         let view = &observation.view;
-        let root = definition(self.catalog, object.values_oracle_id()).ok()?;
+        let root = self.def(object.values_oracle_id()).ok()?;
         for candidate in &observation.decision.as_ref()?.candidates {
             let Candidate::Action {
                 action: action @ Action::CastGranted { card, face, source },
@@ -2074,7 +2075,7 @@ impl Strategy<'_> {
             {
                 continue;
             }
-            let Ok(d) = definition(self.catalog, o.values_oracle_id()) else {
+            let Ok(d) = self.def(o.values_oracle_id()) else {
                 continue;
             };
             let (cost, symbols) = match (route, d.face_down.as_ref()) {
@@ -2155,7 +2156,7 @@ impl Strategy<'_> {
         game: Option<&mtg_core::Game>,
     ) -> Result<Option<Action<Viewer>>, String> {
         for o in v.objects.iter().filter(|o| in_viewers_hand(v, o)) {
-            let d = definition(self.catalog, o.values_oracle_id())?;
+            let d = self.def(o.values_oracle_id())?;
             let Some(p) = &d.spell else { continue };
             if p.timing == SpellTiming::Instant
                 && self.reactive_ready(v, d, p)
@@ -2174,7 +2175,7 @@ impl Strategy<'_> {
     /// counts as untapped for this estimate.
     fn land_enters_tapped(&self, v: &PermittedView, land: &VisibleObject) -> bool {
         use mtg_core::query::{in_view, matches_pred};
-        let Ok(d) = definition(self.catalog, land.values_oracle_id()) else {
+        let Ok(d) = self.def(land.values_oracle_id()) else {
             return true;
         };
         d.static_abilities.iter().any(|a| match &a.effect {
@@ -2578,7 +2579,7 @@ impl Strategy<'_> {
                     .and_then(|faces| faces.active_face)
                     .unwrap_or_default()
                     .into();
-                definition(self.catalog, vehicle.values_oracle_id())
+                self.def(vehicle.values_oracle_id())
                     .ok()
                     .and_then(|d| d.face(active_face))
                     .is_some_and(|d| {
@@ -2598,7 +2599,7 @@ impl Strategy<'_> {
         // Core retains all timing, target and payment authority.
         if v.active != Some(v.viewer) && v.turn.step == TurnStep::End && v.stack.is_empty() {
             for o in v.objects.iter().filter(|o| in_viewers_hand(v, o)) {
-                let d = definition(self.catalog, o.values_oracle_id())?;
+                let d = self.def(o.values_oracle_id())?;
                 if d.keywords.contains(&KeywordAbility::Flash)
                     && let Some(r) = self.cast(v, o, d, game)
                 {
@@ -2619,7 +2620,7 @@ impl Strategy<'_> {
                 .filter(|o| o.zone == Zone::Battlefield && o.controller == v.viewer)
             {
                 // Tokens in the current public contract have no catalog abilities.
-                let Ok(d) = definition(self.catalog, o.values_oracle_id()) else {
+                let Ok(d) = self.def(o.values_oracle_id()) else {
                     continue;
                 };
                 for (ability, a) in d.activated.iter().enumerate() {
@@ -2659,7 +2660,8 @@ impl Strategy<'_> {
                 .iter()
                 .filter(|o| {
                     in_viewers_hand(v, o)
-                        && definition(self.catalog, o.values_oracle_id())
+                        && self
+                            .def(o.values_oracle_id())
                             .is_ok_and(|d| d.characteristics.kind == CardKind::Land)
                 })
                 .min_by_key(|o| self.land_enters_tapped(v, o))
@@ -2689,7 +2691,7 @@ impl Strategy<'_> {
                 if !command && !graveyard && !in_viewers_hand(v, o) {
                     continue;
                 }
-                let d = definition(self.catalog, o.values_oracle_id())?;
+                let d = self.def(o.values_oracle_id())?;
                 let transformed_cast = graveyard && d.transformed_cast_cost().is_some();
                 let Some(p) = &d.spell else { continue };
                 let taxed = command
@@ -2748,7 +2750,7 @@ impl Strategy<'_> {
             (o.zone == Zone::Battlefield && o.controller == v.viewer)
                 || o.zone == (Zone::Hand { owner: v.viewer })
         }) {
-            let Ok(d) = definition(self.catalog, o.values_oracle_id()) else {
+            let Ok(d) = self.def(o.values_oracle_id()) else {
                 continue;
             };
             for ability in 0..d.activated.len() {

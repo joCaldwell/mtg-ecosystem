@@ -585,7 +585,7 @@ pub struct OccurrenceId {
 #[serde(deny_unknown_fields)]
 pub struct OccurrenceResult {
     pub id: OccurrenceId,
-    pub before: PreEventFacts,
+    pub before: Shared<PreEventFacts>,
     pub proposed: ProposedEvent,
     pub actual: EventFacts,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -620,7 +620,7 @@ pub struct CommittedBatch {
     pub cause: BatchCause,
     pub rules: Vec<String>,
     pub group: EventGroup,
-    pub before: PreEventFacts,
+    pub before: Shared<PreEventFacts>,
     pub occurrences: Vec<OccurrenceResult>,
 }
 impl CommittedBatch {
