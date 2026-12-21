@@ -863,6 +863,35 @@ fn quote_announced_targets_cost(
         .ok_or("target count")?;
     Ok(spell_lock_at(txn, entry, targets)?.1)
 }
+/// CR 118.9, 601.2b, 601.2f: publish the announced base when it replaces
+/// printed mana. A face-down cast never consults the hidden face for comparison.
+pub(super) fn stack_base_cost(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<ManaCost>, String> {
+    if !entry.kind.is_spell() || entry.cast_from == Zone::Stack {
+        return Ok(None);
+    }
+    let source = entry.source_id()?;
+    let face_down = txn.is_face_down(source);
+    let definition = txn.proposal_definition(source, face_down)?;
+    let (_, base) = cast_route(
+        txn,
+        source,
+        entry.cast_from,
+        definition,
+        &SpellCostChoices {
+            optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
+            mode_mask: entry.mode_mask,
+            cost: entry.play_cost.clone(),
+            permission: entry.play_permission.clone(),
+        },
+        entry.x.as_ref(),
+        (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
+    )?;
+    Ok((face_down || base != definition.characteristics.mana_cost).then_some(base))
+}
+
 /// CR 601.2f: the lock and total for `entry` with `targets` announced.
 fn spell_lock_at(
     txn: &RulesTxn,

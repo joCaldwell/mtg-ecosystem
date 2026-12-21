@@ -29780,6 +29780,17 @@
             }
           ]
         },
+        "base_cost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManaCost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 118.9, 601.2f: mana before additions and changes, when different\nfrom the proposed spell's mana cost or when cast face down."
+        },
         "bound": {
           "anyOf": [
             {
