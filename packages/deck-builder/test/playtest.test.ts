@@ -405,9 +405,7 @@ test("the service enforces what each intent means, whatever the client sends", (
 test("a token copy enters untapped with no counters, damage or block (CR 707.2)", () => {
   const t = table(["id-squadron-hawk"], 1);
   const [ring, hawk] = field(t, "id-solring", "id-squadron-hawk");
-  t.act({ type: "attack", ids: [hawk], defender: 1 });
-  t.act({ type: "block", ids: [ring], attackers: [hawk] });
-  t.act({ type: "damage", ids: [ring], delta: 2 });
+  t.act({ type: "batch", actions: [{ type: "attack", ids: [hawk], defender: 1 }, { type: "block", ids: [ring], attackers: [hawk] }, { type: "damage", ids: [ring], delta: 2 }] });
   t.act({ type: "tap", ids: [ring], tapped: true });
   t.act({ type: "counter", id: ring, name: "p1p1", delta: 3 });
   t.act({ type: "token", copy_id: ring });
@@ -840,10 +838,9 @@ test("a permanent is held since its controller's last turn began only once that 
   const held = () => heldSinceTurnBegan(reload(t).frame, hawk!), seen = [held()];
   for (const action of [{ type: "next-turn" }, { type: "control", ids: [hawk!], seat: 1 }, { type: "next-turn" }, { type: "out", seat: 1 }, { type: "undo" }, { type: "redo" }, { type: "next-turn" }] as PlaytestAction[]) seen.push((t.act(action), held()));
   assert.deepEqual(seen, [false, true, false, true, false, true, false, true]);
-  // Kept during seat 1's first turn; later, seat 2 is removed during its own.
-  const u = table([], 2), llanowar = { type: "token", oracle_id: "id-llanowar", for: 1 } as const, newest = () => heldSinceTurnBegan(u.view.session.frame, ids(u).battlefield.at(-1)!);
-  const [early, late] = ([[{ type: "seat-deck", seat: 1, deck_id: u.deck }, { type: "seat-deck", seat: 2, deck_id: u.deck }, { type: "new-game" }, { type: "next-turn" }, llanowar, { type: "keep" }], [{ type: "next-turn" }, llanowar, { type: "opponents", count: 1 }, { type: "next-turn" }]] as PlaytestAction[][]).map((actions) => (actions.forEach(u.act), newest()));
-  assert.deepEqual([early, late], [false, true]);
+  const u = table([], 2), llanowar = { type: "token", oracle_id: "id-llanowar", for: 1 } as const, seats = [1, 2].map((n) => ({ type: "seat-deck" as const, seat: n, deck_id: u.deck }));
+  for (const [held, actions] of [[false, [{ type: "new-game" }, ...seats, { type: "next-turn" }, llanowar, { type: "keep" }]], [true, [{ type: "next-turn" }, llanowar, { type: "opponents", count: 1 }, { type: "next-turn" }]]] as [boolean, PlaytestAction[]][])
+    assert.equal(heldSinceTurnBegan((actions.forEach(u.act), u.view.session.frame), ids(u).battlefield.at(-1)!), held); // Kept in seat 1's first turn; then seat 2 removed in its own.
 });
 test("an emblem for any seat saves as a table that loads again", () => {
   const t = table([], 1);
