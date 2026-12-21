@@ -214,8 +214,9 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const lines = [
     // A copy cast from exile (prepare, CR 723.3a) is no `copy` entry, but its object names the copied card.
     entry.copy || object?.copied_oracle_id ? 'Copy' : null,
-    entry.chosen_mode_labels?.length ? `Modes: ${entry.chosen_mode_labels.join('; ')}`
-      : modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
+    // One line per chosen mode, as the log words it.
+    ...entry.chosen_mode_labels?.length ? entry.chosen_mode_labels.map((label) => `Mode: ${label.replace(/\.$/, '')}`)
+      : [modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null],
     entry.x != null ? `X = ${entry.x}` : null,
     ...paidLines(entry.paid_costs, entry.ability ? sourceFace(entry, byHandle, printed, images)?.name ?? null : null),
     // Only a paid object binds here, a copy's being the original's (CR 707.10);
