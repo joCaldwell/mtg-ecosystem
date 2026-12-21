@@ -878,7 +878,8 @@ pub enum SeatMode {
     Person,
     /// The [`Scripted`] policy.
     Bot,
-    /// Does nothing: only the [`fallback`]'s passes and required choices.
+    /// Does nothing: declines every offer it may, else answers with the
+    /// [`fallback`]'s passes and required choices.
     Passive,
 }
 impl SeatMode {
@@ -1061,7 +1062,7 @@ impl Scripted {
 }
 
 enum SeatRunner {
-    /// The [`fallback`] alone.
+    /// The [`fallback`], after declining what it may.
     Passive,
     Scripted(Scripted),
     Custom(Box<dyn SeatPolicy>, Duration),
@@ -1161,7 +1162,12 @@ impl Seats {
         };
         let decision = observation.decision.as_ref().ok_or("no pending decision")?;
         let result = match slot {
-            SeatRunner::Passive => return fallback(&input),
+            SeatRunner::Passive => {
+                let decline = Candidate::Flag {
+                    flag: Flag::Decline,
+                };
+                return fallback(&input).map(|least| decision.pick_one(&decline).unwrap_or(least));
+            }
             SeatRunner::Scripted(scripted) => scripted.decide(&input),
             SeatRunner::Custom(policy, _) => policy.decide(&input),
         };

@@ -1236,6 +1236,14 @@ mod policy {
         let mut seats = super::seats("passive,bot,bot,bot");
         let picks = vec![vec![0]];
         assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
+        // It declines every "you may".
+        let flags = [mtg_core::Flag::Accept, mtg_core::Flag::Decline];
+        let offer = flags
+            .map(|flag| mtg_core::Candidate::Flag { flag })
+            .to_vec();
+        obs.decision.as_mut().unwrap().candidates = offer;
+        let picks = vec![vec![1]];
+        assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
     }
 }
 
@@ -2304,8 +2312,7 @@ mod worker {
             worker.step(Instant::now(), Worker::advance).unwrap();
         }
         assert!(turn(&worker) > 4);
-        // CR 514.1: of the passive seat's eight cards, seven are still in hand
-        // and one was discarded at cleanup, so it played none.
+        // CR 514.1: the passive seat played none of its eight cards.
         let view = observe(&worker.game, 1).unwrap().view;
         let owner = PlayerId(1);
         let grave = |o: &&mtg_core::VisibleObject| o.zone == mtg_core::Zone::Graveyard { owner };
