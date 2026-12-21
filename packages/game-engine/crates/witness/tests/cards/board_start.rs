@@ -408,7 +408,7 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     let alone = (BoardSubject::Board, BoardRefusalCode::NoOpponent);
     let [a, b, c] = ["0", "1", "2"].map(|n| bad(card(n)));
     let rows = vec![bad(BoardSubject::Board), alone, a, b, c];
-    assert_eq!(refused(&board), list(rows));
+    assert_eq!(refused(&cards, &board), rows);
 
     for (back_face, face_down) in [(true, None), (false, Some(BoardFaceDown::Disguise))] {
         let mut board = sound.clone();
