@@ -84,6 +84,8 @@ fn exiled_cards_of_any_owner_are_played_with_mana_of_any_kind() {
     const CONCEALMENT: &str = r7!("42bb7ea9-f6e4-4551-8d93-3b1eae84b865");
     const PIKER: &str = r7!("50608184-90d3-43d2-a221-deb186c78323");
     const HERON: &str = r7!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+    const BORROWER: &str = r7!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
+    const DISENCHANT: &str = r7!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
     const HURL: &str = r7!("4254c048-7207-4ca0-bd20-ebb418d9ed1a");
     const ALARM: &str = r7!("5b2364d7-a811-4595-a1b4-224c70555ffa");
     run_cases(&[
@@ -129,6 +131,16 @@ fn exiled_cards_of_any_owner_are_played_with_mana_of_any_kind() {
              1L Dreamtail Heron; libs Island*6",
             "to Main; cast 7; add_cost mutate; chk offer_objs=2; t 2; pay 3..=6; choice; inst 0; settle; recover",
             "pt 2=3/4; ctrl 2=1",
+        ),
+        (
+            // CR 716.3d: "that player may play it" outlasts every effect.
+            "an opponent's card cast as an Adventure is its caster's to play later",
+            &[STRATEGY, BORROWER, DISENCHANT],
+            "any; step=Untap; 0B Stolen Strategy; 0B Island*6; 0B Plains*2; 0H Disenchant; 1B Grizzly Bears; \
+             1L Brazen Borrower; libs Island*6",
+            "to Upkeep; settle; cast_back 11; t 10; pay 1,2; settle; play 9 t=0 pay=7,8; to_main 1; chk can_cast 11=n; \
+             to_main 0; chk can_cast 11=y; cast 11; pay 1,2,3; restore; settle; recover",
+            "zone 11=B; ctrl 11=0",
         ),
     ]);
 }

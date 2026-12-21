@@ -598,11 +598,13 @@ fn beginning_candidates(
         // CR 712.8b-c, 712.9: evaluate each candidate using its chosen
         // face, including when the front and back have different types.
         let graveyard = obj.zone == (Zone::Graveyard { owner: player });
-        // CR 723.3c, 611.2a: only a prepare copy or a resolved permission
-        // lets a player use an exiled card another player owns.
+        // CR 723.3c, 611.2a, 716.3d: only a prepare copy, a resolved
+        // permission or an Adventure's exile lets a player use an exiled
+        // card another player owns.
         let exile = obj.zone == Zone::Exile
             && (txn.card_owner(id.card) == Some(player)
                 || !txn.state.rules.effects.is_empty()
+                || obj.exile_permission.is_some_and(|p| p.player == player)
                 || (has_tokens
                     && txn
                         .state

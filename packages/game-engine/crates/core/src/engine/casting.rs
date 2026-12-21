@@ -43,6 +43,14 @@ pub(crate) enum PlayPermissionId {
     Resolution(StackId),
 }
 
+impl PlayPermissionId {
+    /// CR 108.3, 611.2a, 716.3d: a resolved effect and an exiled card's own
+    /// permission name exact cards and their player, whoever owns the cards.
+    pub(super) fn names_exiled_cards(&self) -> bool {
+        matches!(self, Self::Resolved(_) | Self::Exile(_))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayPermissionUse {
@@ -727,12 +735,12 @@ fn priority_spell_with_grant(
                     || transformed_cast))
             || (matches!(object.zone, Zone::Exile | Zone::Library { .. })
                 && play_permission.is_some()))
-        // CR 108.3, 601.3: a resolved permission names its exiled cards
-        // whoever owns them; every other cast here is of the player's own.
+        // CR 108.3, 601.3: every other cast here is of the player's own.
         || (txn.state.rules.cards[&card].owner != player
             && play_permission != Some(PlayPermissionId::Prepare)
             && !(object.zone == Zone::Exile
-                && matches!(play_permission, Some(PlayPermissionId::Resolved(_)))))
+                && (play_permission.as_ref())
+                    .is_some_and(PlayPermissionId::names_exiled_cards)))
         || definition.spell.is_none()
         || !permission_mana_payable(txn, play_permission.as_ref(), definition)
     {
@@ -1607,13 +1615,12 @@ fn play_permission_matches(
         return Ok(false);
     };
     let origin = match permission.origin {
-        // CR 108.3: a resolved permission names exact exiled cards, whoever
-        // owns them. Every other permission is for its player's own cards.
+        // CR 108.3: every other permission is for its player's own cards.
         PlayOrigin::Zone(zone) => {
             object.zone == RulesTxn::play_origin(zone, player)
                 && (owner == player
                     || (zone == PlayZone::Exile
-                        && matches!(permission.id, PlayPermissionId::Resolved(_))
+                        && permission.id.names_exiled_cards()
                         && matches!(permission.scope, PlayScope::Exact(_))))
         }
         // CR 608.2g: the resolving instruction named these exact cards,
