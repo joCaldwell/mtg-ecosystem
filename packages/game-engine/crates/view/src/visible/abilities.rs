@@ -1,0 +1,255 @@
+use super::*;
+
+/// The intrinsic ability for a basic land type, an index into this source's
+/// printed mana abilities, or a mana ability a battlefield static grants it
+/// now, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).
+#[mtg_de::via_value]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "ability", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
+#[schemars(rename = "ManaAbilityIdentity")]
+pub enum ManaAbilityIdentity<O = ObjectHandle, E = EffectHandle> {
+    Intrinsic { color: Color },
+    Printed { index: u32 },
+    Granted { grant: GrantedAbilityId<O, E> },
+}
+
+impl<O, E> ManaAbilityIdentity<O, E> {
+    pub fn map_handles<T, F>(
+        self,
+        convert: impl FnOnce(O) -> T,
+        effect: impl FnOnce(E) -> F,
+    ) -> ManaAbilityIdentity<T, F> {
+        match self {
+            Self::Intrinsic { color } => ManaAbilityIdentity::Intrinsic { color },
+            Self::Printed { index } => ManaAbilityIdentity::Printed { index },
+            Self::Granted { grant } => ManaAbilityIdentity::Granted {
+                grant: grant.map_handles(convert, effect),
+            },
+        }
+    }
+}
+
+/// CR 602.1, 602.2: the activated ability an action activates or a stack
+/// item came from: an index into its source's printed activated abilities,
+/// an activated ability a battlefield static or a resolved effect grants
+/// it, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a),
+/// or one its copiable values gained from a copy exception, an index into
+/// `VisibleObject::gained_abilities` (CR 707.9a). A gained ability is part
+/// of the copiable values (layer 1), not a grant (layer 6); only an action
+/// names one, and its stack item names the printed ability it is.
+#[mtg_de::via_value]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(tag = "ability", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
+#[schemars(rename = "ActivatedAbilityIdentity")]
+pub enum ActivatedAbilityIdentity<O = ObjectHandle, E = EffectHandle> {
+    Printed { index: u32 },
+    Granted { grant: GrantedAbilityId<O, E> },
+    Gained { index: u32 },
+}
+
+impl<O, E> ActivatedAbilityIdentity<O, E> {
+    /// The printed index this identity names.
+    pub fn printed_index(&self) -> Option<u32> {
+        match self {
+            Self::Printed { index } => Some(*index),
+            Self::Granted { .. } | Self::Gained { .. } => None,
+        }
+    }
+    /// The grant this identity names.
+    pub fn granted(&self) -> Option<&GrantedAbilityId<O, E>> {
+        match self {
+            Self::Granted { grant } => Some(grant),
+            Self::Printed { .. } | Self::Gained { .. } => None,
+        }
+    }
+    pub fn map_handles<T, F>(
+        self,
+        convert: impl FnOnce(O) -> T,
+        effect: impl FnOnce(E) -> F,
+    ) -> ActivatedAbilityIdentity<T, F> {
+        match self {
+            Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
+            Self::Gained { index } => ActivatedAbilityIdentity::Gained { index },
+            Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
+                grant: grant.map_handles(convert, effect),
+            },
+        }
+    }
+    pub fn try_map_handles<T, F, X>(
+        self,
+        convert: impl FnOnce(O) -> Result<T, X>,
+        effect: impl FnOnce(E) -> Result<F, X>,
+    ) -> Result<ActivatedAbilityIdentity<T, F>, X> {
+        Ok(match self {
+            Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
+            Self::Gained { index } => ActivatedAbilityIdentity::Gained { index },
+            Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
+                grant: grant.try_map_handles(convert, effect)?,
+            },
+        })
+    }
+}
+
+/// CR 113.10a, 613.1f: a granted ability named by its grant, never by a
+/// position in the recipient's current list, so another grant leaving
+/// never renames it.
+/// - `Static`: the granting object, the index of its printed static
+///   ability and that static's change. Once the grantor leaves, its handle
+///   no longer resolves.
+/// - `Effect`: a resolved continuous effect (CR 611.2c), the grant step
+///   of the face whose instruction created it, and that step's change.
+///   Once the effect ends, its handle no longer resolves; an ability on the
+///   stack still stands alone (CR 113.7a).
+#[mtg_de::via_value]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(tag = "grant", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
+#[schemars(rename = "GrantedAbilityId")]
+pub enum GrantedAbilityId<O = ObjectHandle, E = EffectHandle> {
+    Static {
+        grantor: O,
+        static_ability: u32,
+        change: u32,
+    },
+    Effect {
+        effect: E,
+        step: u32,
+        change: u32,
+    },
+}
+
+impl<O, E> GrantedAbilityId<O, E> {
+    /// The granting object of a static's grant.
+    pub fn grantor(&self) -> Option<&O> {
+        match self {
+            Self::Static { grantor, .. } => Some(grantor),
+            Self::Effect { .. } => None,
+        }
+    }
+    pub fn map_handles<T, F>(
+        self,
+        convert: impl FnOnce(O) -> T,
+        effect: impl FnOnce(E) -> F,
+    ) -> GrantedAbilityId<T, F> {
+        match self {
+            Self::Static {
+                grantor,
+                static_ability,
+                change,
+            } => GrantedAbilityId::Static {
+                grantor: convert(grantor),
+                static_ability,
+                change,
+            },
+            Self::Effect {
+                effect: id,
+                step,
+                change,
+            } => GrantedAbilityId::Effect {
+                effect: effect(id),
+                step,
+                change,
+            },
+        }
+    }
+    pub fn map_handles_ref<T, F>(
+        &self,
+        convert: impl FnOnce(&O) -> T,
+        effect: impl FnOnce(&E) -> F,
+    ) -> GrantedAbilityId<T, F> {
+        match self {
+            Self::Static {
+                grantor,
+                static_ability,
+                change,
+            } => GrantedAbilityId::Static {
+                grantor: convert(grantor),
+                static_ability: *static_ability,
+                change: *change,
+            },
+            Self::Effect {
+                effect: id,
+                step,
+                change,
+            } => GrantedAbilityId::Effect {
+                effect: effect(id),
+                step: *step,
+                change: *change,
+            },
+        }
+    }
+    pub fn try_map_handles<T, F, X>(
+        self,
+        convert: impl FnOnce(O) -> Result<T, X>,
+        effect: impl FnOnce(E) -> Result<F, X>,
+    ) -> Result<GrantedAbilityId<T, F>, X> {
+        Ok(match self {
+            Self::Static {
+                grantor,
+                static_ability,
+                change,
+            } => GrantedAbilityId::Static {
+                grantor: convert(grantor)?,
+                static_ability,
+                change,
+            },
+            Self::Effect {
+                effect: id,
+                step,
+                change,
+            } => GrantedAbilityId::Effect {
+                effect: effect(id)?,
+                step,
+                change,
+            },
+        })
+    }
+}
+
+/// One ability a battlefield static or a resolved effect grants an object
+/// (CR 113.10a, 613.1f): its grant and the ability itself. The ability is
+/// published because a grantor need not have a catalog Oracle ID: a token
+/// copy (CR 111.1, 707.2) publishes none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
+#[schemars(rename = "VisibleGrantedAbility")]
+pub struct VisibleGrantedAbility<O = ObjectHandle, E = EffectHandle> {
+    pub id: GrantedAbilityId<O, E>,
+    pub ability: mtg_contracts::kir::GrantedAbility,
+    /// CR 113.10a: the granting line, named by its grantor, as the decision
+    /// labels show it. Absent when the grantor has no printed line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl<O, E> VisibleGrantedAbility<O, E> {
+    pub fn map_handles<T, F>(
+        self,
+        convert: impl FnOnce(O) -> T,
+        effect: impl FnOnce(E) -> F,
+    ) -> VisibleGrantedAbility<T, F> {
+        VisibleGrantedAbility {
+            id: self.id.map_handles(convert, effect),
+            ability: self.ability,
+            text: self.text,
+        }
+    }
+    pub fn map_handles_ref<T, F>(
+        &self,
+        convert: impl FnOnce(&O) -> T,
+        effect: impl FnOnce(&E) -> F,
+    ) -> VisibleGrantedAbility<T, F> {
+        VisibleGrantedAbility {
+            id: self.id.map_handles_ref(convert, effect),
+            ability: self.ability.clone(),
+            text: self.text.clone(),
+        }
+    }
+}
