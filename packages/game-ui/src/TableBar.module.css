@@ -346,8 +346,8 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   border: 1px solid transparent;
   /* The Float surface (FloatPanel.module.css); 12px less the 5px inset gives the rows' 7px. */
   border-radius: 12px;
-  background: linear-gradient(130deg, rgb(36 37 34 / .93), rgb(12 13 11 / .97) 80%);
-  box-shadow: 0 .75rem 1.875rem rgb(0 0 0 / .6), inset 0 0 0 1px rgb(255 255 255 / .07), 0 0 0 1px rgb(0 0 0 / .25);
+  background: rgb(30 31 29 / .95);
+  box-shadow: 0 .75rem 1.875rem rgb(0 0 0 / .6);
   -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
   color: var(--game-text);
@@ -369,7 +369,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 .menuPanel[data-narrow] { min-width: 10rem; }
 .menuNote { max-width: 20rem; margin: 0; padding: 6px 8px 8px; color: var(--game-muted); font-size: var(--game-text-body); line-height: 1.45; overflow-wrap: normal; }
 .menu, .menuGroup { display: grid; }
-.menuRule { height: 1px; margin: 4px 6px; border: 0; background: rgb(255 255 255 / .08); }
+.menuRule { height: 0; margin: 6px 0; border: 0; }
 .menuItem {
   display: flex;
   align-items: center;
@@ -479,7 +479,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 [aria-checked="true"] > .switch::after { left: 14px; background: var(--game-ink); }
 
 /* Settings: grouped rows (a heading only where it says something), each control
-   at its row's end, and dividers between groups. Black like the other menus. */
+   at its row's end, and space between groups. Black like the other menus. */
 .menuPanel[data-variant="settings"] { min-width: 300px; padding: 6px 12px 8px; font-size: var(--game-text-body); }
 .heading {
   margin: 0;
@@ -489,7 +489,6 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 }
 /* Outside settings, a heading lines up with its rows' labels. */
 .menuPanel:not([data-variant="settings"]) .heading { padding-inline: 8px; }
-[data-variant="settings"] .menuRule { margin: 6px 0; }
 [data-variant="settings"] .menuRow { min-height: 34px; padding: 0; color: var(--game-text); }
 [data-variant="settings"] .menuItem {
   height: 32px;
