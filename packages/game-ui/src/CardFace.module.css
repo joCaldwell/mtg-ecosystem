@@ -12,7 +12,7 @@
 }
 .heading { font-size: var(--game-text-body); font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
 .mana { font: var(--game-text-small)/1.4 var(--game-sans); font-variant-numeric: tabular-nums; color: var(--game-soft); }
-.type { padding-block-end: var(--game-space-2); border-bottom: 1px solid var(--game-line); color: var(--game-muted); font-size: var(--game-text-small); }
+.type { padding-block-end: var(--game-space-2); border-bottom: 1px solid transparent; color: var(--game-muted); font-size: var(--game-text-small); }
 .text {
   color: var(--game-soft);
   font-size: var(--game-text-small);
@@ -22,7 +22,7 @@
   align-self: start;
   margin-block-start: auto;
   padding: 0 var(--game-space-2);
-  border: 1px solid var(--game-control-line);
+  border: 1px solid transparent;
   border-radius: var(--game-radius);
   background: var(--game-surface);
   color: var(--game-soft);

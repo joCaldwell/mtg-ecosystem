@@ -102,7 +102,7 @@ pub(super) fn originals(
         let name = match spell_copy::copied_spell(txn, frame, choice) {
             Some(spell_copy::CopiedSpell::Spell {
                 face_down: true, ..
-            }) => Some("Face-down spell".to_owned()),
+            }) => Some(crate::engine::face_down::SPELL_LABEL.to_owned()),
             Some(spell_copy::CopiedSpell::Spell { definition, .. }) => {
                 Some(definition.name.clone())
             }

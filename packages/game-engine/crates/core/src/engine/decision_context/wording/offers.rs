@@ -462,14 +462,15 @@ pub(in crate::engine::decision_context) fn cast_route(
 ) -> Option<&'static str> {
     use costs::CastRoute::*;
     Some(match route {
-        Resolution | FaceDown | Permission | Ordinary => return None,
+        // CR 702.143a: foretelling is the hand action; the later cast is an
+        // ordinary cast for the foretell cost.
+        Resolution | FaceDown | Permission | Ordinary | Foretell => return None,
         Aftermath => "Aftermath",
         Retrace => "Retrace",
         JumpStart => "Jump-start",
         Escape => "Escape",
         Disturb => "Disturb",
         Flashback => "Flashback",
-        Foretell => "Foretell",
     })
 }
 
