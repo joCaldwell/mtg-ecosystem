@@ -402,8 +402,10 @@ pub struct VisibleEmblem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub owner: PlayerId,
-    /// Oracle identity of the face that created the emblem.
-    pub creator: String,
+    /// Oracle identity of the face that created the emblem; none for The
+    /// Ring, which the rules make.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<String>,
     /// Earned ability text, or the quoted grant for an anonymous emblem.
     pub abilities: Vec<String>,
 }

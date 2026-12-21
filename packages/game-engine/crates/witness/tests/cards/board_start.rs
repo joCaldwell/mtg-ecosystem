@@ -17,6 +17,8 @@ const PATHWAY: &str = record!("1c633e02-95ef-445e-b4e0-fbfbc5ed9cc9");
 const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const GARDENER: &str = record!("15dca6a7-8367-4b86-a86c-e44f10fb3c53");
 const BORROWER: &str = record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
+const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+const OX: &str = record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
 const DEMON_BOLT: &str = record!("6e786f0b-e2cb-40ee-96bc-81945a0b35a3");
 
 /// A builder's cards as a host sends them, each handle the card's own index:
@@ -312,6 +314,66 @@ fn a_back_a_face_down_card_and_an_exiled_card_play_on() {
     }
 }
 
+/// CR 701.54: the Ring a board gives works as one a card gave.
+#[test]
+fn the_ring_and_its_bearer_play_on() {
+    let cards = catalog(&[HERON, OX, super::ring::ESCAPE]);
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(3, "Grizzly Bears")
+            .battlefield(0, "Sol Ring")
+            .battlefield(2, "Yoked Ox")
+            .battlefield(2, "Colossal Dreadmaw")
+            .hand(2, "Dreamtail Heron")
+            .hand(2, "Birthday Escape")
+            .libraries("Forest", 4),
+    );
+    for (seat, count) in [(3, 3), (2, 1), (0, 4)] {
+        player(&mut board, seat).ring_temptations = count.into();
+    }
+    board.battlefield[0].ring_bearer = true;
+    // CR 701.54b, 702.26d: a bearer needs no creature type and can be
+    // phased out.
+    board.battlefield[1].ring_bearer = true;
+    board.battlefield[1].phased_out = true;
+    player(&mut board, 2).mana = [(Color::U, 5.into())].into();
+    let mut g = start(&cards, &board);
+    g.checked_recoverable();
+    let bears = id(&g, &cards, 3, "Grizzly Bears");
+    let [ox, dreadmaw, heron, escape] = [
+        "Yoked Ox",
+        "Colossal Dreadmaw",
+        "Dreamtail Heron",
+        "Birthday Escape",
+    ]
+    .map(|name| id(&g, &cards, 2, name));
+    exec(
+        &mut g,
+        &format!("cast {escape}; finish; choice; recover; pickc {dreadmaw}; settle"),
+    );
+    let v = g.observe_seat(1).view;
+    assert_eq!(v.players[2].temptations, 2.into());
+    let rings: Vec<_> = (v.emblems.iter())
+        .map(|e| (e.owner.0, e.creator.as_deref(), e.abilities.len()))
+        .collect();
+    assert_eq!(rings, [(0, None, 4), (2, None, 2), (3, None, 3)]);
+    // The Heron goes under the Ox: one 0/4 blocker of two cards.
+    exec(
+        &mut g,
+        &format!(
+            "cast {heron}; add_cost mutate; t {ox}; finish; choice; inst 1; settle_order; chk pt {ox}=0/4; \
+             to_turn 3; atk {bears}->2; choice; pick 0; settle; chk hand 3=1; chk gy 3=1"
+        ),
+    );
+    assert!(!g.can_block(g.obj(dreadmaw), g.obj(bears)));
+    exec(
+        &mut g,
+        &format!(
+            "blk {ox}->{bears}; settle; recover; chk zone {ox}=B; to Main2; chk zone {ox}=G2; chk zone {heron}=G2; chk zone {bears}=B; recover"
+        ),
+    );
+}
+
 #[test]
 fn every_fault_is_listed_then_what_the_first_check_would_do() {
     let cards = catalog(&[DARK_IMPOSTOR, PAINTERS_SERVANT]);
@@ -341,7 +403,7 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     player(&mut board, 0).exile[0].counters = vec![("loyalty".into(), 1.into())];
     player(&mut board, 1).unexplained.push(fact);
     board.battlefield[0].counters = vec![("generic".into(), 1.into())];
-    board.battlefield[0].ring_bearer = true;
+    board.battlefield[0].prepared = true;
     for (at, name) in [(1, "Painter's Servant"), (2, "Dark Impostor")] {
         board.battlefield[at].kind = BoardPermanentKind::Card {
             oracle_id: oracle_id(&cards, name).into(),
@@ -373,6 +435,15 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
             (card("3"), BoardRefusalCode::StatusNotAllowed),
         ])
     );
+
+    // CR 701.54a: seat 1 has two bearers, seat 0 one it was never tempted for.
+    let mut board = sound.clone();
+    player(&mut board, 1).ring_temptations = 1.into();
+    for at in 0..3 {
+        board.battlefield[at].ring_bearer = true;
+    }
+    let rows = ["0", "2"].map(|at| (card(at), BoardRefusalCode::BadValue));
+    assert_eq!(refused(&board), list(rows.into()));
 
     for (back_face, face_down) in [(true, None), (false, Some(BoardFaceDown::Disguise))] {
         let mut board = sound.clone();

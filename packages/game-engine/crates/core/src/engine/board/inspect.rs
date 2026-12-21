@@ -124,11 +124,6 @@ fn player_facts(
         at,
         Code::BadValue,
     );
-    out.unless(
-        player.ring_temptations <= Quantity::zero(),
-        at,
-        Code::StatusNotAllowed,
-    );
     let owned: BTreeSet<_> = board
         .owned_cards()
         .filter(|(owner, ..)| *owner == seat)
@@ -244,8 +239,19 @@ fn permanent_facts(
         at,
         Code::FaceDownKindUnknown,
     );
-    // Nothing loads a Ring-bearer yet. CR 702.26g: a permanent attached,
-    // through others, to itself has no host to phase in with.
+    // CR 701.54a: a tempted player chooses one bearer.
+    if permanent.ring_bearer {
+        let controller = permanent.controller;
+        let mut bearers = (board.battlefield.iter())
+            .filter(|other| other.ring_bearer && other.controller == controller);
+        let tempted = board
+            .player(controller)
+            .is_none_or(|player| player.ring_temptations != Quantity::zero());
+        let first = bearers.next().is_some_and(|p| p.handle == permanent.handle);
+        out.unless(tempted && first, at, Code::BadValue);
+    }
+    // CR 702.26g: a permanent attached, through others, to itself has no
+    // host to phase in with.
     let host_of = |of: &BoardPermanent| match &of.attached_to {
         Some(BoardHost::Permanent(host)) => board.battlefield.iter().find(|p| p.handle == *host),
         _ => None,
@@ -256,7 +262,7 @@ fn permanent_facts(
             .any(|host| host.handle == permanent.handle)
     };
     out.unless(
-        !permanent.ring_bearer && !(permanent.phased_out && own_host()),
+        !(permanent.phased_out && own_host()),
         at,
         Code::StatusNotAllowed,
     );

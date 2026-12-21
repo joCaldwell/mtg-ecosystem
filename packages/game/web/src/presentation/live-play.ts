@@ -64,7 +64,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const zone = (id: string, label: string, objects: readonly VisibleObject[]): PlayZone => ({ id, label, cards: objects.map(card) });
   const command = (id: string, owner: number): PlayZone => {
     const emblems = (view.emblems ?? []).filter((e) => e.owner === owner).map((e, index) => ({
-      id: `emblem:${owner}:${index}`, name: e.name ?? printed.cards.get(e.creator)?.faces[0]?.name ?? 'Unknown creator', text: e.abilities.join('\n'),
+      id: `emblem:${owner}:${index}`, name: e.name ?? (e.creator ? printed.cards.get(e.creator) : undefined)?.faces[0]?.name ?? 'Unknown creator', text: e.abilities.join('\n'),
     }));
     return { ...zone(id, 'Command', inZone('command', owner)), ...(emblems.length ? { emblems } : {}) };
   };

@@ -4,11 +4,11 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, BeginningStep, BlockRestriction, BlockingSubject, Change, Cmp, Context,
+    Amount, Atom, BlockRestriction, BlockingSubject, Change, Cmp, Context,
     DelayedEvent, EventObjectRole, EventPattern, HistoryQuery, Node, ObjectDesignation, PlayerExpr,
     Pred, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule, Supertype, Verb, ZoneExpr,
 };
-use mtg_contracts::{StaticAbility, TriggerCondition, TriggeredAbility};
+use mtg_contracts::{BeginningStep, StaticAbility, TriggerCondition, TriggeredAbility};
 use std::sync::LazyLock;
 
 pub(super) const NAME: &str = "The Ring";
