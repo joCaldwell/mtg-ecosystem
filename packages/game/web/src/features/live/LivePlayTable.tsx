@@ -28,6 +28,7 @@ import { useLiveBar } from './use-live-bar.tsx';
 import { useLiveDrawers } from './use-live-drawers.tsx';
 import { useLiveForm } from './use-live-form.tsx';
 import { useLivePayment } from './use-live-payment.ts';
+import { usePayingFor } from './use-paying-for.ts';
 import { useLiveStage } from './use-live-stage.tsx';
 import { useLiveTableView } from './use-live-table-view.ts';
 import { useStackBeats } from './use-stack-beats.ts';
@@ -239,6 +240,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const pressed = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
   const passKey = asked ? `${asked.player}:${asked.token}` : '';
+  const payingFor = usePayingFor(asked, passKey);
   const inFlight = command.phase === 'sending' || command.phase === 'unresolved';
   const refused = !inFlight && command.disposition !== null && command.disposition !== 'consumed';
   // A land played, a spell cast or a pass shows its result from the click
@@ -268,7 +270,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   function respond(response: DecisionCompletion['response']): boolean {
     if (!current || !draft || !binding) return false;
     const intent = originalDecisionIntent(draft, { binding: { ...binding }, response });
-    if (intent) sendIntent(intent);
+    if (intent) { payingFor.remember(response, explanation); sendIntent(intent); }
     return !!intent;
   }
   const moveFor = (option: TableOption) => {
@@ -379,7 +381,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     cardAt, chipNames, opponentCards, seatName, printed, departed, reachable, pick, pairing, declaring,
     declaration, state, draftStep, stepBack, take, takes, offered, openingAction, browse, setBrowse,
     send, respond, pilot, autopilot, payment, stage, stackDecision, form, bar, beatHurried: beat.hurried,
-    spaceHeld, setSpaceHeld, unseen, hold,
+    spaceHeld, setSpaceHeld, unseen, hold, payingFor: payingFor.name,
   });
 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({

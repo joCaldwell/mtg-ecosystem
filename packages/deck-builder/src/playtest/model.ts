@@ -86,6 +86,9 @@ export interface TableObject {
   /** A Class's level set by hand (CR 717.2b); absent is level 1. Recorded,
    * never enforced; only on the battlefield. */
   class_level?: 2 | 3;
+  /** A Room's doors locked by hand (CR 709.5): left, right or both. Recorded,
+   * never enforced; absent is none, and only on the battlefield. */
+  locked?: ("left" | "right")[];
   /** When it last entered the battlefield, as your turn count and the active
    * seat: shown as "Entered this turn", never enforced (CR 302.6). Absent
    * off the battlefield. */
@@ -294,7 +297,7 @@ export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "copy", "roll",
-  "block", "damage", "ring-bearer", "target", "prepared", "class-level",
+  "block", "damage", "ring-bearer", "target", "prepared", "class-level", "door",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -414,6 +417,9 @@ const phasingAction = z.object({ type: z.literal("phasing"), ids, phased_out: z.
 /** Record-only battlefield marks: prepared (CR 723.3a) and a Class's level (CR 717.2b). */
 const preparedAction = z.object({ type: z.literal("prepared"), ids, prepared: z.boolean() });
 const classLevelAction = z.object({ type: z.literal("class-level"), id: z.string().min(1), level: z.number().int().min(1).max(3) });
+/** A Room's door locked or unlocked by hand (CR 709.5), recorded only. */
+const DOORS = ["left", "right"] as const;
+const doorAction = z.object({ type: z.literal("door"), id: z.string().min(1), half: z.enum(DOORS), locked: z.boolean() });
 const lookIds = z.array(z.string().min(1)).max(1000);
 /** The result of looking at the top cards of the library: every looked-at
  * card once, in the order it lands. `top` stays on top in that order; `bottom`
@@ -508,6 +514,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   faceDownAction,
   phasingAction,
   preparedAction,
+  doorAction,
   classLevelAction,
   z.object({ type: z.literal("day-night"), value: z.enum(DAY_NIGHT) }),
   z.object({ type: z.literal("shuffle"), seat: seat.optional() }),
@@ -797,6 +804,7 @@ function move(
       delete obj.phased_out;
       delete obj.prepared;
       delete obj.class_level;
+      delete obj.locked;
       obj.attached_to = null;
       delete obj.attached_player;
       // A new object in its owner's zone (CR 400.3, 400.7); its attack mark
@@ -1231,6 +1239,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       for (const id of changed) {
         const obj = object(f, id);
         obj.face_down = action.face_down;
+        // Turned down, a Room forgets which doors were unlocked by hand.
+        if (action.face_down) delete obj.locked;
         // A face-down permanent is a 2/2 creature (CR 708.2a) and sits with
         // the creatures; turned up, it takes its face's lane again.
         obj.row = action.face_down ? "creatures" : defaultRow(faceOf(session, obj));
@@ -1274,6 +1284,19 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (action.level === 1) delete obj.class_level;
       else obj.class_level = action.level as 2 | 3;
       log.push(...byVisibility(f, [action.id], unknown, { kind: "class-level", value: action.level }));
+      break;
+    }
+    case "door": {
+      const obj = object(f, action.id);
+      const card = session.cards[obj.oracle_id];
+      if (zoneOf(f, action.id) !== "battlefield" || obj.face_down || card?.faces.length !== 2 || !/\bRoom\b/.test(card.faces[0]!.type_line ?? ""))
+        throw new ServiceError("Only a face-up Room has doors");
+      const locked = DOORS.filter((half) => half === action.half ? action.locked : obj.locked?.includes(half));
+      if (locked.length === (obj.locked?.length ?? 0)) break;
+      if (locked.length) obj.locked = locked;
+      else delete obj.locked;
+      // The half as its face's index: the client names the door.
+      log.push({ kind: "door", cards: [obj.oracle_id], count: 1, value: DOORS.indexOf(action.half), on: !action.locked });
       break;
     }
     case "day-night":
@@ -1646,6 +1669,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           delete obj.phased_out;
           delete obj.prepared;
           delete obj.class_level;
+          delete obj.locked;
           delete obj.attached_player;
           // A copy of a face-down permanent copies its face-down values: a
           // face-up nameless 2/2 that cannot be turned face up (CR 707.2, 708.2a).
@@ -1838,6 +1862,7 @@ const objectSchema = z.object({
   phased_out: z.literal(true).optional(),
   prepared: z.literal(true).optional(),
   class_level: z.union([z.literal(2), z.literal(3)]).optional(),
+  locked: z.array(z.enum(DOORS)).min(1).max(2).optional(),
   ability: z.object({ kind: z.enum(["activated", "triggered"]), text: z.string().min(1).max(500), copy: z.literal(true).optional() }).optional(),
   copy: z.literal(true).optional(),
   entered: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0).max(MAX_OPPONENTS) }).optional(),

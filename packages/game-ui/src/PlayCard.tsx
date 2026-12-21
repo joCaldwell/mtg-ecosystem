@@ -3,7 +3,7 @@ import { usePlay } from './play-context.ts';
 import { dragQuiet, LONG_PRESS_MS, useDrop } from './play-drag.tsx';
 import type { PlayCandidate } from './play-adapter.ts';
 import { attachmentTree, encodeHandles } from './play-groups.ts';
-import { amountIsZero, type PlayAttack, type PlayAttackCount, type PlayBadge, type PlayCard, type PlayFace } from './play-model.ts';
+import { amountIsZero, type PlayAttack, type PlayAttackCount, type PlayBadge, type PlayCard, type PlayDoor, type PlayFace } from './play-model.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayColorIndicator, PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -179,10 +179,33 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
       : card.attack ? card.attack.label : null,
     ...(card.counters ?? []).map((c) => `${c.value ?? ''} ${c.label}`.trim()),
     ...(card.marks ?? []).map((m) => `${m.label}${m.value !== undefined ? ` ${m.value}` : ''}`),
+    ...lockedDoors(card).map((door) => `${door.name} locked`),
     card.manualStats ? `set to ${card.manualStats}` : null,
     // A preview fact can also be a mark, such as Ring-bearer. Speak it once.
     ...(card.facts ?? []).filter((fact) => !card.marks?.some((m) => m.value === undefined && m.label === fact)),
   ].filter(Boolean).join(', ');
+}
+
+function lockedDoors(card: PlayCard): readonly PlayDoor[] {
+  return card.faceDown ? [] : card.doors?.filter((door) => door.locked) ?? [];
+}
+
+/** A Room's locked doors (PlayCard.doors) over its art: each locked half dims
+ * under a lock. The left door is the lower half, as a Room's print lies on
+ * its side. A half `open` names (PlayAdapter.door) is a button for that. */
+export function PlayDoors({ card, open, onOpen }: { card: PlayCard; open?: (half: 0 | 1) => string | null; onOpen?: (half: 0 | 1) => void }) {
+  if (!lockedDoors(card).length) return null;
+  return <span className={styles.doors}>
+    {card.doors!.map((door, i) => {
+      if (!door.locked) return null;
+      const half = i as 0 | 1, label = open?.(half);
+      const lock = <span className={styles.lock} aria-hidden="true"><PlayIcon name="lock" /></span>;
+      return label && onOpen
+        ? <button key={i} type="button" className={styles.door} data-half={half} tabIndex={-1} aria-label={label} title={label}
+          onClick={(e) => { e.stopPropagation(); onOpen(half); }} onDoubleClick={(e) => e.stopPropagation()}>{lock}</button>
+        : <span key={i} className={styles.door} data-half={half} title={`${door.name}, locked`}>{lock}</span>;
+    })}
+  </span>;
 }
 
 /** Marks a face-down card shown face up to a viewer who may look at it: a
@@ -301,7 +324,9 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     clearTimeout(p.timer);
     press.current = null;
   }
-  const counters = card.counters ?? [], marks = play.settings.cardMarks === false ? [] : card.marks ?? [];
+  // A text face has no halves to dim: each locked door is a mark instead.
+  const doorMarks = showText ? lockedDoors(card).map((door): PlayBadge => ({ key: `door:${door.name}`, short: door.name, icon: 'lock', label: `${door.name}, locked` })) : [];
+  const counters = card.counters ?? [], marks = [...play.settings.cardMarks === false ? [] : card.marks ?? [], ...doorMarks];
   const mark = (badge: PlayBadge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />;
   // Effect marks for every card in the stack, each effect once.
   const effects = play.marks ? [...new Set(ids.flatMap(play.marks.card))] : [];
@@ -476,6 +501,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       onPointerUp={() => cancelPress()} onPointerCancel={() => cancelPress()}
       onPointerMove={(e) => { cancelPress(); if (missed.current) enter(e.currentTarget); }}>
       {body ?? <PlayFaceView face={peek ?? card.face} textOnly={showText || !!peek && !peek.image} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} onFail={onFail} />}
+      {!body && !showText && <PlayDoors card={card} open={(half) => play.actable(card.id) ? play.adapter.door?.(card.id, half) ?? null : null}
+        onOpen={(half) => play.adapter.openDoor?.(card.id, half)} />}
       {card.faceDown && (peek ? <FaceDownMark /> : <span className={styles.back} aria-hidden="true" />)}
       {size === 'hand' && overlays}
     </div>

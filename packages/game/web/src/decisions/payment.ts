@@ -192,7 +192,8 @@ export function startAutoPay(advice: PaymentAdviceResponse | 'failed' | null, de
 }
 
 export type ManaColor = 'W' | 'U' | 'B' | 'R' | 'G' | 'C';
-const MANA_REASONS = new Set(['mana', 'spend_mana', 'mana_ability', 'mana_color']);
+/** Decisions core asks inside a payment: mana sources, their colours and spending. */
+export const MANA_REASONS = new Set(['mana', 'spend_mana', 'mana_ability', 'mana_color']);
 
 /** A run on the latest observation: running while its decision is open.
  * A cast or activation run is done once its entry is on the stack. A
