@@ -484,6 +484,7 @@ fn project_stack_entry<
             Some(publish::StackBound::Trigger(reads)) => reads.project(txn, viewer),
             _ => vec![],
         },
+        base_cost: costs::stack_base_cost(txn, instance)?,
         cost_changes,
         tax,
         paid_costs,

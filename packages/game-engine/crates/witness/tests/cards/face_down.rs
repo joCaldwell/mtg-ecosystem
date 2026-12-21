@@ -169,6 +169,13 @@ fn foretell_hides_the_card_until_a_later_turn_cast() {
     assert!(search.capture(PlayerId(1), Budget::unlimited()).is_err());
     exec(&mut g, "to_turn 0; chk can_cast 0=y");
     let moves = capture_moves(&mut g, |g| exec(g, "cast 0; t 4; req; chk cost=0+R; pay 1"));
+    assert_eq!(
+        g.observe_seat(0).view.stack.last().unwrap().base_cost,
+        Some(ManaCost {
+            generic: Quantity::zero(),
+            colored: vec![Color::R],
+        })
+    );
     assert!(
         moves[..2]
             .iter()
