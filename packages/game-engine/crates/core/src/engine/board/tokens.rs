@@ -102,7 +102,8 @@ pub(super) fn find<'a>(token: &'a BoardToken, lookup: &Lookup<'_>) -> Result<Fou
             })
         })
         .or_else(|| {
-            let kind = PredefinedToken::from_name(&token.name)?;
+            let name = token.name.strip_suffix(" Token");
+            let kind = PredefinedToken::from_name(name.unwrap_or(&token.name))?;
             facts.agreeing(kind.recipe()).map(recipe)
         })
         .or_else(|| facts.plain().map(recipe))
@@ -124,11 +125,11 @@ pub(super) fn find<'a>(token: &'a BoardToken, lookup: &Lookup<'_>) -> Result<Fou
 /// `None`: its keywords aren't told, or its list and its text disagree.
 fn abilities(token: &BoardToken) -> Option<(BTreeSet<KeywordAbility>, bool)> {
     let listed = token.keywords.as_ref().map(|names| {
-        let known = names.iter().filter_map(|name| simple_keyword(name));
-        known.collect::<BTreeSet<_>>()
+        let known = names.iter().map(|name| simple_keyword(name));
+        known.collect::<Vec<_>>()
     });
     let Some(text) = &token.text else {
-        return Some((listed?, true));
+        return Some((listed?.into_iter().flatten().collect(), true));
     };
     let (mut keywords, mut more) = (BTreeSet::new(), false);
     for line in without_reminders(text).lines().map(str::trim) {
@@ -144,9 +145,12 @@ fn abilities(token: &BoardToken) -> Option<(BTreeSet<KeywordAbility>, bool)> {
             }
         }
     }
-    listed
-        .is_none_or(|listed| listed.is_subset(&keywords))
-        .then_some((keywords, more))
+    let in_text = |listed: &Option<_>| match listed {
+        Some(keyword) => keywords.contains(keyword),
+        None => more,
+    };
+    let agree = listed.is_none_or(|listed| listed.iter().all(in_text));
+    agree.then_some((keywords, more))
 }
 
 /// CR 207.2: reminder text, in parentheses, has no rules meaning.
