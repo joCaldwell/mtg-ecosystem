@@ -33,6 +33,7 @@ pub struct BoardStart {
 #[serde(rename_all = "snake_case")]
 pub enum BoardSeat {
     Playing(Box<BoardPlayer>),
+    /// Starts as a player who has left the game (CR 800.4a).
     Unused,
 }
 
@@ -310,7 +311,7 @@ pub enum BoardRefusalCode {
     TokenNotLoaded,
     TokenSizeUnknown,
     TooManyTokens,
-    SeatUnused,
+    /// CR 104.2a: fewer than two seats play.
     NoOpponent,
     /// A seat or handle that names nothing on this board.
     BadReference,
