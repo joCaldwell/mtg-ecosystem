@@ -20,6 +20,7 @@ const DIREGRAF_GHOUL: &str = record!("6048fc70-0dcc-4b54-977d-16e240225f82");
 const CLOUDSHIFT: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
 const EXPANSION_ALGORITHM: &str = record!("afbc348a-7b27-4577-8c24-cd6d5b894dc1");
 const TIDUS: &str = record!("e8fbcafd-3617-4cd7-b55d-457fb7b60162");
+const RECRUIT: &str = record!("00abb43b-550f-42d2-9049-61ac56ff5d8d");
 
 #[test]
 fn keyword_actions_table() {
@@ -141,11 +142,7 @@ fn keyword_actions_table() {
         ),
         (
             "tidus draws and proliferates once a turn",
-            &[
-                TIDUS,
-                TITANIAS_BOON,
-                record!("00abb43b-550f-42d2-9049-61ac56ff5d8d"),
-            ],
+            &[TIDUS, TITANIAS_BOON, RECRUIT],
             "any; 0B Tidus, Yuna's Guardian; 0B Boros Recruit; 0H Titania's Boon; 0B Forest*4; libs Forest*8",
             "cast 2; pay 3..=6; settle; to_choice; t 0,1; to_choice; opt n; settle; atk 0->1,1->1; to_choice; recover; opt y; to_choice; recover; pickc 0; settle; pass 4; req; chk stack=0",
             "ctr 0:+1=2; ctr 1:+1=1; hand 0=1; life 1=33",
