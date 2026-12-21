@@ -237,7 +237,7 @@ impl RulesTxn {
         &self,
         source: ObjectId,
         candidates: &mut Vec<Candidate<Rules>>,
-    ) -> Result<Option<Shape>, String> {
+    ) -> Result<Option<Shape<Rules>>, String> {
         joint_damage_groups(self, source, candidates)
     }
 
@@ -1001,7 +1001,7 @@ fn joint_damage_groups(
     txn: &RulesTxn,
     source: ObjectId,
     candidates: &mut Vec<Candidate<Rules>>,
-) -> Result<Option<Shape>, String> {
+) -> Result<Option<Shape<Rules>>, String> {
     let attacks = &txn.state.rules.combat;
     let mut variable = Vec::new();
     for attack in attacks {

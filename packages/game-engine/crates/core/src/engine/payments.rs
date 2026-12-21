@@ -501,7 +501,8 @@ fn validate_spending(
             restricted: restricted.to_vec(),
         }
     };
-    Shape::Pay {
+    Shape::<Rules>::Pay {
+        anchor: None,
         life: None,
         cost: cost.clone(),
         pool,

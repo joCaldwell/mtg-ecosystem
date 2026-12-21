@@ -49,9 +49,10 @@ impl RulesTxn {
     #[inline]
     pub(super) fn resolution_payment_request(
         &self,
+        resolving: StackId,
         payment: &ResolutionPayment,
     ) -> Result<Decision<Rules>, String> {
-        resolution_payment_request(self, payment)
+        resolution_payment_request(self, resolving, payment)
     }
 
     #[inline]
@@ -173,6 +174,7 @@ fn begin_kernel_payment(
 }
 fn resolution_payment_request(
     txn: &RulesTxn,
+    resolving: StackId,
     payment: &ResolutionPayment,
 ) -> Result<Decision<Rules>, String> {
     match payment.stage {
@@ -211,8 +213,13 @@ fn resolution_payment_request(
                 max: None,
             },
         )),
+        // CR 608.2d, 118.12: the payment belongs to the resolving entry,
+        // unnamed once that entry has left the stack (detached).
         ResolutionPaymentStage::Mana | ResolutionPaymentStage::Spend => txn.payment_decision(
             payment.payer,
+            (txn.state.rules.stack.iter())
+                .any(|entry| entry.id == resolving)
+                .then_some(PaymentAnchor::Stack { stack: resolving }),
             payment.cost.clone(),
             None,
             None,

@@ -526,8 +526,12 @@ fn special_action_request(
         let symbols = printed_hybrid(txn, payment.kind, payment.object)?;
         return txn.hybrid_pick(payment.player, symbols);
     }
+    // CR 116.2b, 709.5e: a special action uses no stack.
     txn.payment_decision(
         payment.player,
+        Some(PaymentAnchor::Object {
+            object: payment.object,
+        }),
         payment.due(),
         Some(payment.life()),
         None,
