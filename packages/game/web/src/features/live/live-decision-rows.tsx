@@ -4,8 +4,9 @@ import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionCont
 import { costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
 import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, lockedSlot, offerNote, offeredPass, openingTableDraft, promptTableOptions, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
-import { voteProgress } from '../../presentation/live-log.ts';
-import type { LiveTableModel, PrintedSource, View } from '../../presentation/live-play.ts';
+import { voteProgress } from '../../presentation/live-log-panel.ts';
+import type { LiveTableModel } from '../../presentation/live-play.ts';
+import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { CommandSnapshot } from '../../session/command.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import type { useDraftCheck } from '../decisions/useDraftCheck.ts';

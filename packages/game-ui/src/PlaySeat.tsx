@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drag.tsx';
-import { amountIsZero, attachedWords, candidateCount, commanderShort, pileCandidates, readOnlyAdapter, type PlayAttached, type PlayBadge, type PlayCandidate, type PlayMenuItem, type PlaySeat } from './play-model.ts';
+import { readOnlyAdapter, type PlayCandidate, type PlayMenuItem } from './play-adapter.ts';
+import { attachedWords, type PlayAttached } from './play-effect-model.ts';
+import { candidateCount, pileCandidates } from './play-groups.ts';
+import { amountIsZero, commanderShort, type PlayBadge, type PlaySeat } from './play-model.ts';
 import { PlayAttachedMark, PlayAttachedRows } from './PlayAttached.tsx';
 import { float } from './FloatPanel.tsx';
 import { PlayBadgeView } from './PlayCard.tsx';

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { observeCoins } from '../web/src/presentation/coin-feed.ts';
-import type { View } from '../web/src/presentation/live-play.ts';
+import type { View } from '../web/src/presentation/live-printings.ts';
 
 function flip(id: number): NonNullable<View['random_outcomes']>[number] {
   return { kind: 'coin', id, turn: 1, player: 0, source: { kind: 'effect' }, coins: [{ heads: true }] };

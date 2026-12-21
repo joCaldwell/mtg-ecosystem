@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { FloatPanel, float } from './FloatPanel.tsx';
 import { useDismiss } from './play-dismiss.ts';
 import { PlayManaText } from './PlayMana.tsx';
-import { spokenMana, type PlayMenuItem } from './play-model.ts';
+import type { PlayMenuItem } from './play-adapter.ts';
+import { spokenMana } from './play-model.ts';
 
 const ITEM = ':scope > li > [role="menuitem"]:not(:disabled), :scope > li > [data-menu-input] input';
 

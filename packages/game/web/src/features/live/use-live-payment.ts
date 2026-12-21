@@ -4,7 +4,7 @@ import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../..
 import { adviceAt, announce, autoPayState, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paymentSources, paymentStack, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type Pilot, type PlannedMana, type Production } from '../../decisions/payment.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
-import type { View } from '../../presentation/live-play.ts';
+import type { View } from '../../presentation/live-printings.ts';
 import { useSyncHostStops, type LiveAutopilot } from './use-live-autopilot.ts';
 import type { BrowseState, Payment } from './live-table-model.ts';
 

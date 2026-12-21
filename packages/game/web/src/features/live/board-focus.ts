@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { seatHandle } from '../../presentation/live-play.ts';
+import { seatHandle } from '../../presentation/live-printings.ts';
 
 /** Where the game stands for the felt: the turn, its player, whether the
  * viewer is out, the next seat still in after the viewer in turn order, and

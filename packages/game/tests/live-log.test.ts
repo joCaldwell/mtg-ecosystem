@@ -1,5 +1,5 @@
 import { foldLines } from '../../game-ui/src/log-fold.ts';
-import { ownOriginImages, seatHandle } from '../web/src/presentation/live-play.ts';
+import { ownOriginImages, seatHandle, type View } from '../web/src/presentation/live-printings.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { handBadge } from '@multiverse/game-ui/badges';
@@ -7,8 +7,8 @@ import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import { decisionBudget, enqueue, heldSeat, overdue, owedBy, stepBeats, withArrivals } from '../web/src/presentation/live-beats.ts';
 import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
-import { liveLogPanel, observeLog, voteProgress, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
-import type { View } from '../web/src/presentation/live-play.ts';
+import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
+import { observeLog, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
 import opening from './current-opening.ts';
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 

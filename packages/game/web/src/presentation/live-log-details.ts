@@ -1,6 +1,6 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { playerRules, type EffectNames } from './live-effects.ts';
-import { seatHandle, type View } from './live-play.ts';
+import { seatHandle, type View } from './live-printings.ts';
 import { latest, type Resolving, type Under } from './log-causes.ts';
 import { alike, both, cardPart, isType, list, lower, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
 

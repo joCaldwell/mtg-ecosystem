@@ -4,7 +4,8 @@ import type { Observation, PresentationArtifact, SeatResume, StreamPage, Resolve
 export { PROTOCOL_SCHEMA_SHA256 } from '@multiverse/game-server-sdk/browser';
 import { ReadSession, type SessionEffects } from '../controller.ts';
 import { immutable, PAGE_ENTRIES, SessionFailure, type FailureKind } from '../read-state.ts';
-import { faceOf, ownOriginImages, printedCards } from '../../presentation/live-play.ts';
+import { faceOf } from '../../presentation/live-faces.ts';
+import { ownOriginImages, printedCards } from '../../presentation/live-printings.ts';
 import { IndexedDBCommandJournal } from './command-journal.ts';
 import { acquireSeat, wait } from './ownership.ts';
 import { retryAfterMilliseconds } from '../retry.ts';
