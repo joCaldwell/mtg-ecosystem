@@ -11,7 +11,9 @@ const ENSOUL_ARTIFACT: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
 const MIND_CONTROL: &str = record!("5912546a-acc2-448c-b042-64bdac5ec129");
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
 const DARK_IMPOSTOR: &str = record!(witness_only "96e25887-e556-423a-8a69-0cd148216f6a");
-const PAINTERS_SERVANT: &str = record!("baf93873-35e6-4bf2-bdcc-78a5206422fb");
+const THRIVING_GROVE: &str = record!("a8052556-8962-4130-86a8-6fb7b6a324f7");
+const VANQUISHERS_BANNER: &str = record!("8cf38025-5821-45a0-9483-266353b7e82d");
+const OUTPOST_SIEGE: &str = record!("ebb24fc7-dc71-4712-8c2a-b5920f78e55d");
 
 /// A builder's cards as a host sends them, each handle the card's own index:
 /// ready permanents, 40 life, turn 6 of seat 2.
@@ -80,6 +82,7 @@ fn sent(built: Board) -> BoardStart {
         face_down: None,
         phased_out: false,
         ring_bearer: false,
+        remembered: None,
         unexplained: vec![],
     });
     BoardStart {
@@ -119,6 +122,24 @@ fn admit(from: &Catalog, board: &BoardStart) -> Result<Prepared, BoardAdmissionE
     let mut cards = from.clone();
     cards.definitions.retain(|d| named.contains(&d.oracle_id));
     Prepared::admit_board(cards, board.clone(), [7; 32])
+}
+
+#[track_caller]
+fn refused(from: &Catalog, board: &BoardStart) -> Vec<BoardRefusal> {
+    match admit(from, board) {
+        Err(BoardAdmissionError::Refused { refusals }) => refusals,
+        Err(error) => panic!("{error}"),
+        Ok(_) => panic!("admitted"),
+    }
+}
+
+fn card(handle: &str) -> BoardSubject {
+    BoardSubject::Card(BoardHandle(handle.into()))
+}
+
+fn refusals(rows: Vec<(BoardSubject, BoardRefusalCode)>) -> Vec<BoardRefusal> {
+    let row = |(at, code)| BoardRefusal { at, code };
+    rows.into_iter().map(row).collect()
 }
 
 #[track_caller]
@@ -266,7 +287,7 @@ fn a_stolen_creature_waits_to_attack_and_goes_home() {
 
 #[test]
 fn every_fault_is_listed_then_what_the_first_check_would_do() {
-    let cards = catalog(&[DARK_IMPOSTOR, PAINTERS_SERVANT]);
+    let cards = catalog(&[DARK_IMPOSTOR]);
     let sound = sent(
         Board::from_catalog(cards.clone(), "board")
             .battlefield(0, "Grizzly Bears")
@@ -275,33 +296,19 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
             .card("Grizzly Bears", 0, 0, Zone::Exile)
             .libraries("Island", 1),
     );
-    let refused = |board: &BoardStart| match admit(&cards, board) {
-        Err(BoardAdmissionError::Refused { refusals }) => refusals,
-        Err(error) => panic!("{error}"),
-        Ok(_) => panic!("admitted"),
-    };
-    let card = |handle: &str| BoardSubject::Card(BoardHandle(handle.into()));
-    let list = |rows: Vec<(BoardSubject, BoardRefusalCode)>| {
-        rows.into_iter()
-            .map(|(at, code)| BoardRefusal { at, code })
-            .collect::<Vec<_>>()
-    };
-
     let mut board = sound.clone();
     board.step = TurnStep::Upkeep;
     let fact = UnexplainedFact::Initiative;
     player(&mut board, 0).exile[0].counters = vec![("loyalty".into(), 1.into())];
     player(&mut board, 1).unexplained.push(fact);
     board.battlefield[0].counters = vec![("generic".into(), 1.into())];
-    for (at, name) in [(1, "Painter's Servant"), (2, "Dark Impostor")] {
-        board.battlefield[at].kind = BoardPermanentKind::Card {
-            oracle_id: oracle_id(&cards, name).into(),
-        };
-    }
+    board.battlefield[2].kind = BoardPermanentKind::Card {
+        oracle_id: oracle_id(&cards, "Dark Impostor").into(),
+    };
     board.battlefield[3].prepared = true;
     assert_eq!(
-        refused(&board),
-        list(vec![
+        refused(&cards, &board),
+        refusals(vec![
             (BoardSubject::Board, BoardRefusalCode::NotMainPhase),
             (card("4"), BoardRefusalCode::StatusNotAllowed),
             (
@@ -314,7 +321,6 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
                     name: "generic".into()
                 }
             ),
-            (card("1"), BoardRefusalCode::RemembersChoice),
             (card("2"), BoardRefusalCode::RemembersExiledCard),
             (card("3"), BoardRefusalCode::StatusNotAllowed),
         ])
@@ -324,8 +330,8 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     board.battlefield[0].damage = 2.into();
     let with = vec![BoardHandle("2".into())];
     assert_eq!(
-        refused(&board),
-        list(vec![
+        refused(&cards, &board),
+        refusals(vec![
             (card("1"), BoardRefusalCode::SameLegend { with }),
             (
                 card("0"),
@@ -335,4 +341,55 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
             ),
         ])
     );
+}
+
+/// CR 607.2d, 614.12a, 614.12c.
+#[test]
+fn a_remembered_choice_is_asked_for_then_works() {
+    let cards = catalog(&[THRIVING_GROVE, VANQUISHERS_BANNER, OUTPOST_SIEGE]);
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(2, "Thriving Grove")
+            .battlefield(2, "Vanquisher's Banner")
+            .battlefield(2, "Outpost Siege")
+            .battlefield(2, "Grizzly Bears")
+            .hand(2, "Isamaru, Hound of Konda")
+            .libraries("Island", 3),
+    );
+    let asks = |ask| BoardRefusalCode::RemembersChoice { ask: Some(ask) };
+    let grove = || {
+        let options = vec![Color::W, Color::U, Color::B, Color::R];
+        (card("0"), asks(ChoiceAsk::Color { options }))
+    };
+    let options = kir::CreatureType::all().collect();
+    let banner = (card("1"), asks(ChoiceAsk::CreatureType { options }));
+    let options = vec!["Khans".into(), "Dragons".into()];
+    let siege = (card("2"), asks(ChoiceAsk::Word { options }));
+    let unanswered = refusals(vec![grove(), banner, siege]);
+    assert_eq!(refused(&cards, &board), unanswered);
+
+    let bear = EntrySelection::CreatureType {
+        kind: kir::CreatureType::from_name("Bear").unwrap(),
+    };
+    let word = "Khans".into();
+    board.battlefield[0].remembered = Some(EntrySelection::Color { color: Color::G });
+    board.battlefield[1].remembered = Some(bear.clone());
+    board.battlefield[2].remembered = Some(EntrySelection::Anchor { word });
+    board.battlefield[3].remembered = Some(bear);
+    let wrong = refusals(vec![grove(), (card("3"), BoardRefusalCode::BadValue)]);
+    assert_eq!(refused(&cards, &board), wrong);
+
+    board.battlefield[0].remembered = Some(EntrySelection::Color { color: Color::W });
+    board.battlefield[3].remembered = None;
+    let mut g = start(&cards, &board);
+    let [bears, isamaru] =
+        ["Grizzly Bears", "Isamaru, Hound of Konda"].map(|name| id(&g, &cards, 2, name));
+    // Only the Grove pays {W}; the Siege exiles a card in its next upkeep.
+    exec(
+        &mut g,
+        &format!(
+            "chk pt {bears}=3/3; play {isamaru} check; chk zone {isamaru}=B; to_turn 2; chk exile=1"
+        ),
+    );
+    g.checked_recoverable();
 }

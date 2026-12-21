@@ -856,31 +856,29 @@ fn replacement_candidates(
             })
             .collect(),
         ReplacementChoice::Entry {
-            spec: spec @ EntryChoiceSpec::Color { .. },
-        } => [Color::W, Color::U, Color::B, Color::R, Color::G]
-            .into_iter()
-            .filter(|&color| spec.admits_color(color))
-            .map(|color| Candidate::Color { color })
-            .collect(),
-        ReplacementChoice::Entry {
-            spec: EntryChoiceSpec::CreatureType,
-        } => mtg_contracts::kir::CreatureType::all()
-            .map(|kind| Candidate::CreatureType { kind })
-            .collect(),
-        // CR 614.12c: one candidate per printed anchor word, in print order.
-        ReplacementChoice::Entry {
-            spec: EntryChoiceSpec::Anchor { options },
-        } => (0..options.len())
-            .map(|index| u8::try_from(index).map(|index| Candidate::Instruction { index }))
-            .collect::<Result<_, _>>()
-            .map_err(|_| "too many anchor words")?,
-        ReplacementChoice::Entry {
             spec: EntryChoiceSpec::Player { opponent },
         } => txn
             .apnap_seats()
             .filter(|&p| txn.is_live(p) && (!opponent || request.chooser != p))
             .map(|player| Candidate::Player { player })
             .collect(),
+        ReplacementChoice::Entry { spec } => match ChoiceAsk::of(spec)
+            .ok_or("an entry choice has no listed answers")?
+        {
+            ChoiceAsk::Color { options } => options
+                .into_iter()
+                .map(|color| Candidate::Color { color })
+                .collect(),
+            ChoiceAsk::CreatureType { options } => options
+                .into_iter()
+                .map(|kind| Candidate::CreatureType { kind })
+                .collect(),
+            // CR 614.12c: one candidate per printed anchor word, in print order.
+            ChoiceAsk::Word { options } => (0..options.len())
+                .map(|index| u8::try_from(index).map(|index| Candidate::Instruction { index }))
+                .collect::<Result<_, _>>()
+                .map_err(|_| "too many anchor words")?,
+        },
         ReplacementChoice::EntryCopy { candidates, .. } => candidates
             .iter()
             .map(|&object| Candidate::Object { object })

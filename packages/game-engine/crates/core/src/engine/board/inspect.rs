@@ -304,11 +304,20 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
         at,
         Code::StatusUnknown,
     );
+    // CR 607.1b: asked of the face it entered with.
+    match card.entry_choice() {
+        Some(spec) => {
+            let ask = ChoiceAsk::of(spec);
+            let given = ask.as_ref().zip(permanent.remembered.as_ref());
+            let answered = given.is_some_and(|(ask, answer)| ask.admits(answer));
+            out.unless(answered, at, Code::RemembersChoice { ask });
+        }
+        None => out.unless(permanent.remembered.is_none(), at, Code::BadValue),
+    }
     for fact in card.remembered_facts() {
         out.add(
             at,
             match fact {
-                RememberedFact::Choice => Code::RemembersChoice,
                 RememberedFact::ExiledCard => Code::RemembersExiledCard,
                 RememberedFact::PaidCost => Code::RemembersPaidCost,
                 RememberedFact::X => Code::RemembersX,

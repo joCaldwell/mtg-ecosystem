@@ -5,7 +5,10 @@ use crate::{
     Definition, FaceLayout, FunctioningZone, TriggeredAbility,
     kir::{Amount, Destination, EventPattern, HistoryWindow, SetExpr, StaticRule, TapCost, Verb},
 };
-use crate::{StaticEffect, kir::Pred};
+use crate::{
+    StaticEffect,
+    kir::{EntryChoiceSpec, Pred},
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -13,8 +16,6 @@ use std::collections::BTreeSet;
 /// One kind of fact a permanent carries from its earlier play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RememberedFact {
-    /// CR 614.12a: what was chosen as it entered.
-    Choice,
     /// CR 607.2a, 610.3: the cards its linked ability exiled.
     ExiledCard,
     /// CR 601.2h, 607.2: how the spell it was had been paid for, read later
@@ -28,9 +29,19 @@ pub enum RememberedFact {
 }
 
 impl Definition {
+    /// CR 614.12a: what this face's controller chooses as it enters.
+    pub fn entry_choice(&self) -> Option<&EntryChoiceSpec> {
+        self.static_abilities
+            .iter()
+            .find_map(|ability| match &ability.effect {
+                StaticEffect::ChooseOnEntry { choice } => Some(choice),
+                _ => None,
+            })
+    }
+
     /// The facts this card's abilities need remembered while it is on the
-    /// battlefield. Its own entry is past, so an enters trigger and the
-    /// counters it enters with need none.
+    /// battlefield, besides [`Self::entry_choice`]. Its own entry is past, so
+    /// an enters trigger and the counters it enters with need none.
     pub fn remembered_facts(&self) -> BTreeSet<RememberedFact> {
         let mut facts = BTreeSet::new();
         self.collect_remembered(&mut facts);
@@ -44,9 +55,6 @@ impl Definition {
 
     fn collect_remembered(&self, facts: &mut BTreeSet<RememberedFact>) {
         for ability in &self.static_abilities {
-            if matches!(ability.effect, StaticEffect::ChooseOnEntry { .. }) {
-                facts.insert(RememberedFact::Choice);
-            }
             if ability.functioning_zone == FunctioningZone::Battlefield {
                 let value = json(ability);
                 collect_linked(&value, facts);
