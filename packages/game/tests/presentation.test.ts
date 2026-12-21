@@ -22,6 +22,14 @@ test('a basic land moves straight from hand into its matching stack before confi
   assert.deepEqual(groupCards([...lands, played]).map(group => group.ids), [['older', land.handle]]);
 });
 
+test('a permanent another seat owns carries its owner and says so; one its controller owns carries none', () => {
+  const changed = structuredClone(resume), objects = changed.state.status === 'available' ? changed.state.observation.view.objects : assert.fail();
+  const land = objects.find(o => o.zone.zone === 'hand' && o.characteristics?.kind === 'land')!;
+  objects.push({ ...land, handle: 'stolen', zone: { zone: 'battlefield' }, owner: 1 }, { ...land, handle: 'mine', zone: { zone: 'battlefield' } });
+  const cards = livePlayModel(changed, metadata)!.battlefield.flat().flatMap(lane => lane.cards), card = (id: string) => cards.find(c => c.id === id)!;
+  assert.deepEqual([card('stolen').owner, card('stolen').facts, card('mine').owner], [{ seat: 'seat:1', tone: 1 }, ['Owned by Seat 2'], undefined]);
+});
+
 test('live table preserves exact totals, private hand image rules, and own-origin image routing', () => {
   const changed = structuredClone(resume);
   if (changed.state.status !== 'available') assert.fail();

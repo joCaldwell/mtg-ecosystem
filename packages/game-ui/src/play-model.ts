@@ -129,6 +129,10 @@ export interface PlayCard {
    * card is in (the viewer's own areas: the viewer). Visibility and
    * permission follow it, never the host a card is attached to. */
   readonly seat?: string;
+  /** The seat that owns this card, only when another seat controls it (such
+   * as a stolen creature): a small dot in the owner's colour. The host also
+   * names it among `facts` ("Owned by Seat 2"); the client never works it out. */
+  readonly owner?: PlayOwner | null;
   /** The seat this card attacks: the card shows `short` (such as "→ 2", or
    * "→ Jace" for its planeswalker) in the seat's colour, and pointing at the card lights the seat. */
   readonly attack?: PlayAttack | null;
@@ -192,6 +196,14 @@ export interface PlayStackTarget {
   readonly gone?: boolean;
   /** Its announced share of a divided amount, such as "2" of 3 damage. */
   readonly share?: string;
+}
+
+/** A card's owner, where it is not its controller. */
+export interface PlayOwner {
+  /** The owning seat's id. */
+  readonly seat: string;
+  /** The seat's colour (0 the viewer, 1–5 as PlaySeat.tone). */
+  readonly tone: number;
 }
 
 export interface PlayAttack {
