@@ -448,16 +448,21 @@ impl Checker<'_> {
                     }
                     .amount(of);
                 }
-                // CR 202.3: the greatest mana value among matching permanents.
+                // CR 202.3, 208.3: the greatest mana value among matching
+                // permanents, or power or toughness among creatures.
                 greatest @ Amount::Greatest { .. }
                     if let Some((
                         SetExpr::Matching {
                             zone: ZoneExpr::Battlefield,
                             filter,
                         },
-                        Stat::ManaValue,
+                        stat,
                     )) = greatest.greatest_stat() =>
                 {
+                    require(
+                        stat == Stat::ManaValue || filter.only_creatures(),
+                        "greatest_stat_of_noncreatures",
+                    )?;
                     self.board(filter)
                 }
                 // CR 205.2a, 404: the card types among a graveyard's cards.
@@ -620,6 +625,14 @@ impl Checker<'_> {
             _ => Subject::Board,
         };
         attachment_hosts(filter, subject)?;
+        // CR 608.2h: a comparison with the greatest stat among permanents
+        // is measured once, before the set is read.
+        if subject == Subject::Board {
+            for bound in filter.computed_bounds() {
+                require(bound.greatest_stat().is_some(), "board_filter")?;
+                self.amount(bound)?;
+            }
+        }
         require(facts_pred(filter, 0, subject), "board_filter")
     }
 
@@ -1053,9 +1066,13 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             {
                 source_bound(value, 0)
             }
+            // Bound by `Checker::board`.
             Atom::Power { value, .. }
             | Atom::Toughness { value, .. }
-            | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
+            | Atom::ManaValue { value, .. } => {
+                value.as_fixed().is_some()
+                    || (subject == Subject::Board && value.greatest_stat().is_some())
+            }
             Atom::AnyOf { alternatives } => {
                 depth < 8
                     && alternatives.len() >= 2
