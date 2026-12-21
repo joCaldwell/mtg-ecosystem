@@ -1,4 +1,4 @@
-use super::projection::BattlefieldHistory;
+use super::projection::{BattlefieldHistory, PublicEmblemSource};
 use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -515,20 +515,27 @@ impl SampleBuildWork {
         // CR 114.3-4: only the public definition is required. Select a key
         // from the hypothetical inventory without consulting zone assignments.
         for grant in &projection.emblems {
-            let (&card, _) = self
-                .game
-                .state
-                .rules
-                .cards
-                .iter()
-                .find(|(_, row)| row.oracle_id == grant.oracle_id)
-                .ok_or_else(|| invariant("unavailable emblem definition"))?;
-            let face = copiable_identity::ValuesKey::printed(card, grant.face);
+            let source = match &grant.source {
+                PublicEmblemSource::Granted {
+                    oracle_id,
+                    face,
+                    step,
+                } => {
+                    let mut cards = self.game.state.rules.cards.iter();
+                    let (&card, _) = cards
+                        .find(|(_, row)| row.oracle_id == *oracle_id)
+                        .ok_or_else(|| invariant("unavailable emblem definition"))?;
+                    emblems::EmblemSource::Granted {
+                        face: copiable_identity::ValuesKey::printed(card, *face),
+                        step: *step,
+                    }
+                }
+                PublicEmblemSource::Ring => emblems::EmblemSource::Ring,
+            };
             self.game.rules_mut().emblems.push(emblems::Emblem {
-                face,
                 owner: grant.owner,
-                step: grant.step,
                 timestamp: grant.timestamp,
+                source,
             });
         }
         let published = self

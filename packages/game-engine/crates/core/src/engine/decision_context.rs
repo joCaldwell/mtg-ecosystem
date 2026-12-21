@@ -519,7 +519,11 @@ fn emblem_description(
 ) -> Option<DecisionSource> {
     Some(DecisionSource {
         kind: DecisionSourceKind::Triggered,
-        oracle_id: txn.face_definition(grant.face).ok()?.oracle_id.clone(),
+        // The Ring has no card.
+        oracle_id: match grant.source.face() {
+            Some(face) => txn.face_definition(face).ok()?.oracle_id.clone(),
+            None => String::new(),
+        },
         object: None,
         ability: Some(index),
         text: txn.emblem_line(&grant, index).ok()?.into(),

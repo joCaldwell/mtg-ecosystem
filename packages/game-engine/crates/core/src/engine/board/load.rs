@@ -69,6 +69,7 @@ fn load_player(
     player.life = facts.life.clone();
     player.poison_counters = facts.poison.clone();
     player.energy_counters = facts.energy.clone();
+    player.temptations = facts.ring_temptations.clone();
     player.upkeeps = PAST_UPKEEPS;
     player.mana = facts.mana.clone();
     player.mana.retain(|_, amount| some(amount));
@@ -86,6 +87,9 @@ fn load_player(
         }
         history.combat_damage = commander.damage.clone();
         history.combat_damage.retain(|_, amount| some(amount));
+    }
+    if some(&facts.ring_temptations) {
+        txn.grant_ring(seat)?;
     }
     // CR 613.7e: a card whose static works in its graveyard has a timestamp.
     for card in &facts.graveyard {
@@ -225,7 +229,7 @@ fn load_permanent(
         class_level: facts.class_level.filter(|level| *level > 1),
         monstrous: facts.monstrous == Some(true),
         prepared: facts.prepared,
-        ring_bearer: false,
+        ring_bearer: facts.ring_bearer,
         goaders,
         unlocked,
     };

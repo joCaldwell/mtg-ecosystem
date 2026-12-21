@@ -272,30 +272,10 @@ impl Walk<'_, '_> {
             // A single token distribution still performs once and may
             // read earlier results when it follows a direct action.
             let tokens = !in_control && node.distributes_tokens();
-            // CR 701.54c-d: the player gets the named emblem just before
-            // the action that tempts them, so a counted completion always
-            // follows its grant and a grant never outlasts an unfinished one.
-            let grant = |node: &Node| {
-                matches!(node, Node::Do(Verb::CreateEmblem { player, printed: Some(_), .. })
-                    if player.is_you())
-            };
-            let tempt = |node: &Node| {
-                matches!(
-                    node,
-                    Node::Perform {
-                        action: KeywordAction::Tempt,
-                        ..
-                    }
-                )
-            };
-            self.tempting = grant(node) && nodes.get(index + 1).is_some_and(tempt)
-                || tempt(node) && index > 0 && grant(&nodes[index - 1]);
-            let checked = self.node(
+            self.node(
                 node,
                 !(final_followup || own_effect || reads_own_effect || repeat || tokens || owners),
-            );
-            self.tempting = false;
-            checked?;
+            )?;
             self.steps.push(StepProducer::of(node, &nodes[..index]));
             self.decisions
                 .push(crate::kir::decided_step(node).map(|(_, path)| !path.is_empty()));
