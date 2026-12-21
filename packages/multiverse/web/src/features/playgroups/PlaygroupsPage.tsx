@@ -1,47 +1,59 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, errorWords, type PlaygroupInvite } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useInbox } from "../../app/Inbox.tsx";
 import { useIsPhone } from "../../app/breakpoints.ts";
-import { href, navigate, parseRoute } from "../../app/routes.ts";
-import { DeckThumbnail } from "../../mtg/index.ts";
-import { Button, Dialog, ErrorLine, Field, TextField, ErrorPanel, Icon, Loading, Page, PageHeader, Text, useToast } from "../../ui/index.ts";
+import { navigate, parseRoute } from "../../app/routes.ts";
+import { useSession } from "../../app/Session.tsx";
+import { Button, Dialog, ErrorLine, Field, TextField, ErrorPanel, Icon, Loading, Menu, Page, PageHeader, Text, useLocalStorage, useToast } from "../../ui/index.ts";
 import { PlaygroupDialog } from "./PlaygroupDialog.tsx";
+import { PlaygroupPanel } from "./PlaygroupPanel.tsx";
 import styles from "./Playgroups.module.css";
 
-/** Your playgroups, and invites waiting for an answer. */
-export function PlaygroupsPage() {
+/** Resolve the landing page to a real group URL so Back restores the previous chat. */
+export function PlaygroupsPage({ id }: { id?: number }) {
+  const { session } = useSession();
+  const [last, remember] = useLocalStorage(`playgroup.last.${session.user?.id ?? "local"}`, Number, String);
   const query = useQuery(() => api.playgroups(), [], { resources: ["playgroups"] });
   const [dialog, setDialog] = useState<"new" | "join" | null>(null);
   const data = query.data;
-  const empty = data && !data.playgroups.length && !data.invites.length;
+  const groups = data?.playgroups ?? [];
+  const landing = id ? undefined : (groups.find(g => g.id === last) ?? groups[0])?.id;
+  const member = groups.some(g => g.id === id);
+  useEffect(() => {
+    if (landing) navigate({ page: "playgroup", id: landing }, { replace: true });
+    else if (id && member) remember(id);
+  }, [id, landing, member, remember]);
+
+  const empty = !id && data && !groups.length && !data.invites.length;
+  const showActions = !!id || (data && !landing && !empty);
   const size = useIsPhone() ? "touch" : "md";
   const actions = <div className={styles.choices}>
     <Button size={size} variant="primary" icon={<Icon name="plus" />} onClick={() => setDialog("new")}>New playgroup</Button>
-    <Button size={size} onClick={() => setDialog("join")}>Join with link</Button>
+    <Button size={size} icon={<Icon name="link" />} onClick={() => setDialog("join")}>Join with link</Button>
   </div>;
-  return <Page header={<PageHeader hideTitle title="Playgroups" actions={data && !empty && actions} />}>
-    {query.error && !data ? <ErrorPanel title="Couldn't load your playgroups" onRetry={query.reload}>{query.error}</ErrorPanel>
-      : !data ? <Loading />
-      : <>
-        {data.invites.length > 0 && <section className={styles.section} aria-labelledby="invites">
-          <h2 id="invites">Invites</h2>
-          <ul className={styles.invites}>{data.invites.map(i => <InviteRow key={i.id} invite={i} />)}</ul>
-        </section>}
-        {empty && <section className={styles.welcome}>
-          <Icon name="people" size={32} />
-          <h2>Bring your playgroup together</h2>
-          <p>Share decks, suggest changes and keep up with friends in a private group.</p>
-          {actions}
-        </section>}
-        {data.playgroups.length > 0 && <ul className={styles.list}>{data.playgroups.map(g => <li key={g.id}>
-            <a className={styles.group} href={href({ page: "playgroup", id: g.id })}>
-              <DeckThumbnail cards={g.banner ? [g.banner] : null} className={styles.groupArt} />
-              <span className={styles.groupName}>{g.name}</span>
-              <span className={styles.groupMeta}>{g.members === 1 ? "1 member" : `${g.members} members`}{g.is_owner && ", yours"}</span>
-            </a>
-          </li>)}</ul>}
-      </>}
+  return <Page header={!id && !landing && <PageHeader hideTitle title="Playgroups" />}>
+    {query.error && !data && <ErrorPanel title="Couldn't load your playgroups" onRetry={query.reload}>{query.error}</ErrorPanel>}
+    {!id && (query.loading || landing) && <Loading />}
+    {showActions && <div className={styles.top}>
+      {groups.length > 0 && <Menu size={size} label={<><Icon name="people" />Playgroups</>} items={groups.map(g => ({
+        id: String(g.id), checked: g.id === id,
+        label: <span className={styles.option}>{g.name}</span>,
+        onSelect: () => navigate({ page: "playgroup", id: g.id }),
+      }))} />}
+      {actions}
+    </div>}
+    {data && data.invites.length > 0 && <section className={styles.section} aria-labelledby="invites">
+      <h2 id="invites">Invites</h2>
+      <ul className={styles.invites}>{data.invites.map(i => <InviteRow key={i.id} invite={i} />)}</ul>
+    </section>}
+    {empty && <section className={styles.welcome}>
+      <Icon name="people" size={32} />
+      <h2>Bring your playgroup together</h2>
+      <p>Share decks, suggest changes and keep up with friends in a private group.</p>
+      {actions}
+    </section>}
+    {id && <PlaygroupPanel id={id} />}
     {dialog === "new" && <PlaygroupDialog onClose={() => setDialog(null)} />}
     {dialog === "join" && <JoinDialog onClose={() => setDialog(null)} />}
   </Page>;
