@@ -488,7 +488,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             if self.permanent_choices.iter().any(|(var, ..)| var == id))
     }
 
-    /// CR 308.2, 608.2d: a pool chosen from among creatures.
+    /// CR 109.2, 608.2d, 701.15a: a pool chosen from among creatures.
     pub(super) fn chosen_creatures(&self, what: &SetExpr) -> bool {
         matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
         if self.permanent_choices.iter().any(|(var, set, _)| {
