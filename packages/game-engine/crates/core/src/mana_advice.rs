@@ -801,6 +801,13 @@ impl<'a> ObjectRows<'a> {
         std::iter::once(first).chain(second)
     }
 
+    fn active(self) -> Option<&'a Definition> {
+        match self {
+            Self::Active(face) => Some(face),
+            _ => None,
+        }
+    }
+
     fn mana(self) -> Option<&'a [ManaAbility]> {
         match self {
             Self::Template(t) => Some(&t.mana_abilities),
@@ -986,10 +993,7 @@ fn possible_ability_loss<'a>(
 
 /// CR 708.2, 709.3, 712.6, 716.4: only the proved face contributes text.
 fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a Definition> {
-    match object_rows(catalog, object)? {
-        ObjectRows::Active(face) => Some(face),
-        _ => None,
-    }
+    object_rows(catalog, object)?.active()
 }
 
 fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<ObjectRows<'a>> {
@@ -1041,10 +1045,11 @@ fn could_produce_table(
         let Some(rows) = object_rows(catalog, o) else {
             continue;
         };
-        let Some(c) = o.characteristics.as_ref().or_else(|| match rows {
-            ObjectRows::Active(d) => Some(&d.characteristics),
-            _ => None,
-        }) else {
+        let Some(c) = o
+            .characteristics
+            .as_ref()
+            .or(rows.active().map(|d| &d.characteristics))
+        else {
             continue;
         };
         if o.zone != Zone::Battlefield || o.phased_out || !c.has_type(CardKind::Land) {
@@ -1357,12 +1362,10 @@ fn plan_quote(
             continue;
         }
         let rows = object_rows(catalog, o);
-        let d = match rows {
-            Some(ObjectRows::Active(face)) => Some(face),
-            Some(_) => None,
-            None if o.token.is_some() && !o.granted_abilities.is_empty() => None,
-            None => continue,
-        };
+        if rows.is_none() && o.granted_abilities.is_empty() {
+            continue;
+        }
+        let d = rows.and_then(ObjectRows::active);
         let Some(c) = o.characteristics.as_ref().or(d.map(|d| &d.characteristics)) else {
             continue;
         };

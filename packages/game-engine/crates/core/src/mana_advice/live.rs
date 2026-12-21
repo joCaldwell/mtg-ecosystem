@@ -617,9 +617,10 @@ fn board_reads(catalog: &Catalog, view: &PermittedView, work: &mut Work) -> Opti
                     board.counters_move |= damage_moves_counters(&ability.effect);
                     if let StaticEffect::Continuous { changes, .. } = &ability.effect {
                         board.reads_pt |= changes.iter().any(|change| {
-                        matches!(change, Change::GrantAbility { ability: GrantedAbility::Mana(mana) }
-                            if mana_reads_pt(mana))
-                    });
+                            matches!(change, Change::GrantAbility {
+                                ability: GrantedAbility::Mana(mana)
+                            } if mana_reads_pt(mana))
+                        });
                     }
                 }
             }
