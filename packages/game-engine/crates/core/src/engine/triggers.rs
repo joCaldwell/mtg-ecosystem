@@ -237,6 +237,7 @@ struct TriggerMember<'a> {
 type CommittedTrigger<'a> = (
     Option<&'a TriggerOccurrenceId>,
     Option<ObjectId>,
+    Option<copiable_identity::ValuesKey>,
     EffectiveTriggerAbility,
     WitnessMember,
     u32,
@@ -260,7 +261,7 @@ impl<'a> TriggerOccurrences<'a> {
     fn insert_committed(
         &mut self,
         event: &'a TriggerOccurrenceId,
-        source: Option<ObjectId>,
+        (source, key): (Option<ObjectId>, Option<copiable_identity::ValuesKey>),
         ability: EffectiveTriggerAbility,
         member: WitnessMember,
         repeat: u32,
@@ -269,7 +270,7 @@ impl<'a> TriggerOccurrences<'a> {
         // their group starts at a different member of the same publication.
         let occurrence = matches!(member, WitnessMember::BlockPair(_)).then_some(event);
         self.committed
-            .insert((occurrence, source, ability, member, repeat))
+            .insert((occurrence, source, key, ability, member, repeat))
     }
 }
 
@@ -746,6 +747,12 @@ impl EventBinding {
                 .filter(|facts| facts.zone == row.facts.zone)
                 .unwrap_or_else(|| row.last_known.as_deref().unwrap_or(&row.facts).clone()),
         ))
+    }
+
+    /// CR 108.3, 731.3c: the owner of an event object, one for all of a
+    /// merged permanent's cards.
+    pub(super) fn owner(&self, role: EventObjectRole) -> Option<PlayerId> {
+        self.objects.get(&role).map(|row| row.facts.owner)
     }
 
     /// CR 603.7c: a delayed permanent action keeps the occurrence's

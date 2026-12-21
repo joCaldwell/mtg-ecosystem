@@ -780,6 +780,15 @@ pub(in crate::engine::kir) fn denoted_players_in_frame(
                     .owner,
             ]
         }
+        PlayerExpr::OwnerOf {
+            object: Ref::EventObject { role },
+        } => {
+            let binding = txn.entry(frame.stack_id)?.kind.event_binding()?;
+            let Some(owner) = binding.owner(*role) else {
+                return Ok(Resolved::Absent(AbsentReason::NoEventMember));
+            };
+            vec![owner]
+        }
         PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object } => {
             let owner = matches!(player, PlayerExpr::OwnerOf { .. });
             if let Ref::Target { slot } = object {

@@ -54,6 +54,14 @@ pub struct ValuesKey<C = CardId> {
     /// key without one and selects by its own designations (CR 709.5b).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lock: Option<rooms::LockState>,
+    /// CR 702.140e: in a merged permanent, how many earlier components have
+    /// these same values, so each one's abilities stay its own.
+    #[serde(default, skip_serializing_if = "is_first")]
+    twin: u8,
+}
+
+fn is_first(twin: &u8) -> bool {
+    *twin == 0
 }
 
 /// CR 707.2, 707.3, 708.2: the copiable values a permanent is a copy of: a
@@ -223,6 +231,7 @@ impl<C> CopiedValues<C> {
                 card: card(&key.card)?,
                 face: key.face,
                 lock: key.lock,
+                twin: key.twin,
             })
         };
         let gained = self
@@ -683,7 +692,10 @@ impl ValuesKey {
         lock: Option<rooms::LockState>,
     ) -> Result<Self, String> {
         let lock = lock.filter(|_| definition(txn, card).is_ok_and(|root| root.room.is_some()));
-        Ok(Self { card, face, lock })
+        Ok(Self {
+            lock,
+            ..Self::printed(card, face)
+        })
     }
 
     /// CR 712.8a: a card outside the battlefield and the stack has only its
@@ -698,6 +710,7 @@ impl ValuesKey {
             card,
             face,
             lock: None,
+            twin: 0,
         }
     }
 }
@@ -1382,6 +1395,7 @@ fn copiable_values<'txn: 'c, 'c>(
         card,
         face,
         lock: None,
+        twin: 0,
     });
     let selected = root.face(face).ok_or("card has no selected face")?;
     if root.room.is_some() && permanent && lock.is_some() {

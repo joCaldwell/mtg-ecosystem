@@ -390,7 +390,14 @@ impl TableEvents {
                         // CR 731.3: each card of a merged permanent moves from it.
                         // They were public, and CR 708.9 reveals a face-down one.
                         Facet::Moved { change: m, .. } if !m.components.is_empty() => {
-                            for part in &m.components {
+                            let mut parts: Vec<_> = m.components.iter().collect();
+                            // CR 731.3a: never the order chosen in a library.
+                            if (parts.iter())
+                                .any(|part| matches!(part.destination, Zone::Library { .. }))
+                            {
+                                parts.sort_by_key(|part| part.previous.card);
+                            }
+                            for part in parts {
                                 let whole = part.destination == m.destination;
                                 push(Beat::Move(
                                     m.from,

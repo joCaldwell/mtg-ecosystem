@@ -50,10 +50,8 @@ impl MergedDefinition {
 
     /// Whether a component whose values `key` names printed an ability here.
     fn has_values(&self, key: ValuesKey) -> bool {
-        [&self.triggered, &self.activated, &self.mana, &self.statics]
-            .into_iter()
-            .flatten()
-            .any(|(values, _)| *values == ComponentValues::Printed(key))
+        self.all_origins()
+            .any(|values| values == ComponentValues::Printed(key))
     }
 
     fn origins(&self, list: AbilityList) -> &[(ComponentValues, u32)] {
@@ -87,8 +85,44 @@ impl MergedDefinition {
         }
     }
 
+    fn all_origins(&self) -> impl Iterator<Item = ComponentValues> + '_ {
+        [&self.triggered, &self.activated, &self.mana, &self.statics]
+            .into_iter()
+            .flatten()
+            .map(|(values, _)| *values)
+    }
+
+    /// How many components here have `component`'s values.
+    fn twins_of(&self, component: &Self) -> u8 {
+        let Some(ComponentValues::Printed(new)) = component.all_origins().next() else {
+            return 0;
+        };
+        let twins = self.all_origins().filter_map(|values| match values {
+            ComponentValues::Printed(key) if (ValuesKey { twin: 0, ..key }) == new => {
+                Some(key.twin + 1)
+            }
+            _ => None,
+        });
+        twins.max().unwrap_or(0)
+    }
+
+    fn set_twin(&mut self, twin: u8) {
+        let lists = [
+            &mut self.triggered,
+            &mut self.activated,
+            &mut self.mana,
+            &mut self.statics,
+        ];
+        for (values, _) in lists.into_iter().flatten() {
+            if let ComponentValues::Printed(key) = values {
+                key.twin = twin;
+            }
+        }
+    }
+
     /// CR 702.140e: `self` with `component` merged over or under it.
-    fn with(mut self, component: Self, over: bool) -> Self {
+    fn with(mut self, mut component: Self, over: bool) -> Self {
+        component.set_twin(self.twins_of(&component));
         let labels = labels(&self.definition, &component.definition);
         let mut added = component.definition;
         let base = &mut self.definition;

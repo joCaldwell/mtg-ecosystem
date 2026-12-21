@@ -1942,7 +1942,7 @@ fn validate_trigger_occurrence<'a>(
                 .iter()
                 .map(|member| WitnessMember::Actual(member.id.clone())),
         )
-        .any(|member| !seen.insert_committed(event, source, ability, member, repeat))
+        .any(|member| !seen.insert_committed(event, (source, key), ability, member, repeat))
     {
         return Err("snapshot duplicate committed trigger member".into());
     }
