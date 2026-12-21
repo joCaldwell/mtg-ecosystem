@@ -66,7 +66,7 @@ export function usePlainSeats(band: RefObject<HTMLElement | null>, layoutKey: st
  * independently of which board shows. While it is not shown, the host's candidates on it are counted on
  * the chip. `self` is the viewer's own chip: counters and designations step
  * and toggle in place. */
-export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, plain = false, lit = false, self = false, attached = [], shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
+export function PlaySeatView({ seat, width, cells, peeking = false, plain = false, lit = false, self = false, attached = [], shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
   /** The viewer's own chip. */
   self?: boolean;
@@ -84,8 +84,6 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
   width?: number | undefined;
   /** The band holds compact cells (FitResult.seatCells): see seatForm. */
   cells?: boolean | undefined;
-  /** It opens a band row after the first (FitResult.seatBreaks). */
-  rowStart?: boolean | undefined;
   /** The band hosts the stack peek: below FIT.seatNamed the seat gives its life steps to its name. */
   peeking?: boolean;
   /** The seat's candidate word reads "Choose" (usePlainSeats); its title and name keep the host's. */
@@ -171,7 +169,7 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
   const tone = { '--game-seat': `var(--game-seat-${self ? seat.tone ?? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
   const keywords = seat.keywords ?? [];
   const keywordList = keywords.map((badge) => badge.label).join(', ');
-  if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-form={form} data-break={rowStart || undefined} data-lit={lit || undefined}>
+  if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-form={form} data-lit={lit || undefined}>
     <button ref={opened} type="button" className={styles.final} title={seat.out.label} aria-label={`${seat.out.label}: final totals`}
       aria-haspopup="dialog" aria-expanded={panel !== null} onClick={(e) => setPanel(panel ? null : e.currentTarget)}>
       <LifeTotal life={seat.life} out><span className={styles.lifeValue}>{seat.life}</span></LifeTotal>
@@ -273,7 +271,7 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
   ];
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
-    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} data-form={form} data-break={rowStart || undefined} aria-current={seat.active || undefined} {...drop.state}
+    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} data-form={form} aria-current={seat.active || undefined} {...drop.state}
     onClick={(e) => {
       // Only the chip's own surface answers: not its controls, nor a panel
       // or menu whose events bubble here through React. A seat the host

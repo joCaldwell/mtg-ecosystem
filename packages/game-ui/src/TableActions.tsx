@@ -347,7 +347,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
 }
 
 /** Quiet text in the row, its bold parts bright, such as `Bottom <b>1 of
- * 2</b>`; `alert` reddens them. `divided` draws a hairline after it,
+ * 2</b>`; `alert` reddens them. `divided` adds space after it,
  * before the buttons. */
 export function TableActionNote({ alert, divided, id, className, children }: {
   alert?: boolean | undefined;
@@ -360,7 +360,7 @@ export function TableActionNote({ alert, divided, id, className, children }: {
 }
 
 /** Several parts of the row kept together, such as a menu and its panel or
- * a pile with its count; `divided` draws a hairline after them. Buttons
+ * a pile with its count; `divided` adds space after them. Buttons
  * inside are styled by their own `TableAction`. */
 export function TableActionGroup({ divided, className, children }: {
   divided?: boolean | undefined;
