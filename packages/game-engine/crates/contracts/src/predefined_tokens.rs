@@ -43,6 +43,20 @@ pub struct PrintedAbilities {
 }
 
 impl PrintedAbilities {
+    /// CR 111.4, 702.147a: a token's text of only these keywords; decayed
+    /// brings its own trigger.
+    pub fn of_keywords(keywords: Vec<KeywordAbility>) -> Self {
+        let decayed = keywords.contains(&KeywordAbility::Decayed);
+        Self {
+            triggered: decayed
+                .then(|| TriggeredAbility::decayed(0))
+                .into_iter()
+                .collect(),
+            keywords,
+            ..Self::default()
+        }
+    }
+
     /// Compare the full checked ability lists, including order, costs and output.
     pub fn matches(&self, definition: &Definition) -> bool {
         self.mana_abilities == definition.mana_abilities
