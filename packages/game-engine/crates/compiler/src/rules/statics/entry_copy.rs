@@ -5,7 +5,10 @@ use super::*;
 /// with its exceptions (CR 707.9, [`copy_change`]) modifying the copied
 /// values; entering tapped, the entry counters and an end-of-turn duration
 /// ride on the entry. Every other exception is refused by name.
-pub(super) fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
+pub(super) fn entry_copy(
+    x: &ast::StaticEffectEntryCopy,
+    site: &StaticSite<'_>,
+) -> Result<StaticEffect, Failure> {
     let ast::StaticEffectEntryCopy {
         what,
         model,
@@ -46,7 +49,39 @@ pub(super) fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect,
         exceptions: changes
             .iter()
             .flatten()
-            .map(|change| copy_change(change, &|code| gap(&format!("entry-copy:{code}"))))
+            .map(|change| {
+                let refuse = |code: &str| gap(&format!("entry-copy:{code}"));
+                let ast::CopyCharacteristicChange::Abilities(change) = change else {
+                    return copy_change(change, &refuse);
+                };
+                // CR 707.9a: only the entering static supplies a quote site.
+                change
+                    .abilities
+                    .iter()
+                    .map(|gain| {
+                        let ast::GainedAbility::Quoted(quote) = gain else {
+                            return Ok(kir::CopyException::Keywords {
+                                keywords: vec![
+                                    crate::rules::gained_keyword(gain)
+                                        .map_err(|_| refuse("ability"))?,
+                                ],
+                            });
+                        };
+                        if matches!(&*quote.ability, ast::Ability::Static(_)) {
+                            return Err(refuse("ability:static"));
+                        }
+                        let ability = match (site.quoted)(&quote.ability)? {
+                            QuotedAbility::Activated(a) => GrantedAbility::Activated(a),
+                            QuotedAbility::Triggered(a) => GrantedAbility::Triggered(a),
+                            QuotedAbility::Mana(_) => return Err(refuse("ability:mana")),
+                            QuotedAbility::Static(_) => return Err(refuse("ability:static")),
+                        };
+                        Ok(kir::CopyException::Ability {
+                            ability: Box::new(ability),
+                        })
+                    })
+                    .collect()
+            })
             .collect::<Result<Vec<_>, _>>()?
             .concat(),
         counters: entry_exceptions

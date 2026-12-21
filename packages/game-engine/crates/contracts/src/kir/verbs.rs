@@ -678,6 +678,8 @@ pub enum CopyException {
     /// CR 707.9a: "except it has this ability": the copy also has the
     /// printed activated ability that made it.
     ThisAbility {},
+    /// CR 707.9a: a quoted ability added as the copy enters.
+    Ability { ability: Box<GrantedAbility> },
     /// CR 707.9b, 707.9d: the copy also has the card types in `add` ("in
     /// addition to its other types", so a type-defining ability is still
     /// copied) and lacks the supertypes in `remove_supertypes`.
@@ -716,7 +718,7 @@ impl CopyException {
     /// executor.
     pub fn valid_change(&self) -> bool {
         match self {
-            Self::ThisAbility {} => false,
+            Self::ThisAbility {} | Self::Ability { .. } => false,
             Self::Types {
                 add,
                 remove_supertypes,
