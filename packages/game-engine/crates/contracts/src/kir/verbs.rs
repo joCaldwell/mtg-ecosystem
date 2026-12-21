@@ -1178,12 +1178,18 @@ impl ContinuousKind {
     pub fn admits_until(self, until: &Until) -> bool {
         use Until as U;
         match self {
-            Self::Control => matches!(until, U::EndOfTurn | U::Indefinite | U::AsLongAs { .. }),
+            Self::Control => matches!(
+                until,
+                U::EndOfTurn | U::EndOfControllerNextTurn | U::Indefinite | U::AsLongAs { .. }
+            ),
             // CR 500.5a, 511.2: "until end of combat" (Murk Dwellers).
             Self::Pump => matches!(until, U::EndOfTurn | U::ControllerNextTurn | U::EndOfCombat),
             Self::Grant => matches!(
                 until,
-                U::EndOfTurn | U::ControllerNextTurn | U::AsLongAs { .. }
+                U::EndOfTurn
+                    | U::ControllerNextTurn
+                    | U::EndOfControllerNextTurn
+                    | U::AsLongAs { .. }
             ),
             // CR 611.2a, 400.7: with no stated duration a setter lasts
             // while its recipient remains the same object. CR 500.5a:
@@ -1609,13 +1615,15 @@ pub enum InstallableRule {
 impl InstallableRule {
     /// CR 611.2a, 514.2, 800.4m: the durations each installed rule is
     /// admitted with. Player rules last until cleanup, the controller's next
-    /// turn or game end. Damage and spell rules last until cleanup; an
+    /// turn or game end. A player restriction can also last through that
+    /// next turn. Damage and spell rules last until cleanup. An
     /// activation ban lasts until its controller's next turn begins (detain,
     /// CR 701.35a); an untap skip has its `next` step or an "as long as"
     /// bound (CR 611.2b). The checker, the stored-effect invariant and restore read
     /// this one predicate.
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
+            Self::Player(_) if *until == Until::EndOfControllerNextTurn => true,
             Self::Player(_) | Self::PlayerKeywords { .. } | Self::MaximumHandSize { .. } => {
                 matches!(
                     until,

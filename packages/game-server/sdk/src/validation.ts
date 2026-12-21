@@ -1,16 +1,9 @@
-import type { CommandEnvelope } from '../generated/command.js';
-import type { StreamPage } from '../generated/stream.js';
-import type { SubmissionResult } from '../generated/submission.js';
-import type { CommandExecution } from '../generated/execution.js';
-import type { PublicManifest } from '../generated/manifest.js';
-import type { SeatResume } from '../generated/resume.js';
-import type { DraftCheckRequest } from '../generated/draft_check_request.js';
-import type { DraftCheckResponse } from '../generated/draft_check.js';
-import type { PaymentAdviceRequest } from '../generated/payment_advice_request.js';
-import type { PaymentAdviceResponse } from '../generated/payment_advice.js';
+import type {
+  AutopilotRequest, AutopilotResult, CommandEnvelope, CommandExecution,
+  DraftCheckRequest, DraftCheckResponse, PaymentAdviceRequest, PaymentAdviceResponse,
+  PublicManifest, SeatResume, StreamPage, SubmissionResult,
+} from '../generated/protocol-types.js';
 import type { SeatBootstrap } from '../generated/bootstrap.js';
-import type { AutopilotRequest } from '../generated/autopilot_request.js';
-import type { AutopilotResult } from '../generated/autopilot.js';
 import { commandValidator, streamValidator, submissionValidator, executionValidator,
   manifestValidator, commandIdValidator, counterValidator, resumeValidator, bootstrapValidator,
   draft_check_requestValidator, draft_checkValidator, payment_advice_requestValidator, payment_adviceValidator, autopilot_requestValidator, autopilotValidator } from '../generated/validators.js';

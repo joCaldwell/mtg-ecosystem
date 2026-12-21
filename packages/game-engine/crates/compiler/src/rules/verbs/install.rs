@@ -152,14 +152,17 @@ fn membership(condition: &kir::Cond) -> bool {
 }
 
 /// CR 615.12: "damage can't be prevented this turn"; CR 101.2: "[players]
-/// can't cast spells this turn" and "[players] can't activate abilities this
-/// turn". A qualified damage event and every other prohibition reject by
-/// name.
+/// can't cast spells" and "[players] can't activate abilities". The installed
+/// rule admits its own cleanup boundary (CR 611.2a, 514.2).
 pub(super) fn prohibit(
     cx: &mut StepCx<'_>,
     e: &ast::EffectProhibit,
 ) -> Result<Instruction, Failure> {
-    let until = until("prohibit", &e.duration)?;
+    let duration = required("prohibit", &e.duration)?;
+    let until = match continuous::until(cx, Some(duration), None) {
+        Some(u @ (Until::EndOfTurn | Until::EndOfControllerNextTurn)) => u,
+        _ => return Err(operand("duration", variant(duration))),
+    };
     let rule = match &*e.prohibition {
         ast::GameProhibition::PreventDamage(x) => {
             if x.when.is_some() || x.by.is_some() || x.to.is_some() {

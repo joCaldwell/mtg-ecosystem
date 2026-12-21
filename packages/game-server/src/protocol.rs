@@ -135,9 +135,6 @@ pub struct ClientConfig {
     )]
     pub server_origin: String,
 }
-pub fn presentation_descriptor_schema() -> Schema {
-    schema::<PresentationDescriptor>(true)
-}
 pub fn client_config_schema() -> Schema {
     schema::<ClientConfig>(true)
 }
@@ -189,9 +186,6 @@ impl PublicManifest {
             catalog,
         })
     }
-}
-pub fn manifest_schema() -> Schema {
-    schema::<PublicManifest>(true)
 }
 
 /// Transport counters serialize as decimal strings, separate from core counters.
@@ -342,14 +336,6 @@ impl DraftCheckRequest {
     }
 }
 
-pub fn draft_check_request_schema() -> Schema {
-    schema::<DraftCheckRequest>(false)
-}
-
-pub fn draft_check_schema() -> Schema {
-    safe_numeric_schema(schema::<DraftCheckResponse>(true))
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PaymentActivation {
@@ -463,14 +449,6 @@ impl PaymentAdviceResponse {
             staged,
         })
     }
-}
-
-pub fn payment_advice_request_schema() -> Schema {
-    schema::<PaymentAdviceRequest>(false)
-}
-
-pub fn payment_advice_schema() -> Schema {
-    safe_numeric_schema(schema::<PaymentAdviceResponse>(true))
 }
 
 /// The answers a seat asks the host to give for it (autopilot.rs): its
@@ -778,12 +756,6 @@ pub struct PilotPass {
     pub why: PilotWhy,
     pub times: u32,
 }
-pub fn autopilot_request_schema() -> Schema {
-    schema::<AutopilotRequest>(false)
-}
-pub fn autopilot_schema() -> Schema {
-    schema::<AutopilotResult>(true)
-}
 
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1010,17 +982,221 @@ pub fn resume_schema() -> Schema {
     safe_numeric_schema(schema::<SeatResume>(true))
 }
 
-#[doc(hidden)]
-pub fn schema<T: JsonSchema>(outbound: bool) -> Schema {
+/// Inbound (deserialized) wire roots, compiled with `for_deserialize()`.
+#[derive(JsonSchema)]
+#[allow(dead_code)]
+struct InboundRoots {
+    autopilot_request: AutopilotRequest,
+    command: CommandEnvelope,
+    draft_check_request: DraftCheckRequest,
+    payment_advice_request: PaymentAdviceRequest,
+}
+
+/// Outbound (serialized) wire roots, compiled with `for_serialize()`.
+#[derive(JsonSchema)]
+#[allow(dead_code)]
+struct OutboundRoots {
+    autopilot: AutopilotResult,
+    client_config: ClientConfig,
+    draft_check: DraftCheckResponse,
+    execution: CommandExecution,
+    manifest: PublicManifest,
+    payment_advice: PaymentAdviceResponse,
+    presentation_descriptor: PresentationDescriptor,
+    resume: SeatResume,
+    stream: StreamPage,
+    submission: SubmissionResult,
+}
+
+fn draft07_settings(outbound: bool) -> SchemaSettings {
     // Draft7 has tuple items supported by our generated TypeScript consumer.
     // https://docs.rs/schemars/1.2.3/schemars/generate/struct.SchemaSettings.html
-    let settings = SchemaSettings::draft07();
-    let settings = if outbound {
+    let settings = SchemaSettings::draft07().with(|s| {
+        s.definitions_path = "#/$defs/".into();
+    });
+    if outbound {
         settings.for_serialize()
     } else {
         settings.for_deserialize()
-    };
-    settings.into_generator().into_root_schema_for::<T>()
+    }
+}
+
+fn rewrite_def_refs(value: &Value, map_ref: &impl Fn(&str) -> String) -> Value {
+    match value {
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(k, v)| {
+                    if k == "$ref"
+                        && let Some(target) = v.as_str().and_then(|s| s.strip_prefix("#/$defs/"))
+                    {
+                        (k.clone(), Value::String(map_ref(target)))
+                    } else {
+                        (k.clone(), rewrite_def_refs(v, map_ref))
+                    }
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| rewrite_def_refs(item, map_ref))
+                .collect(),
+        ),
+        _ => value.clone(),
+    }
+}
+
+fn canonical_json(value: &Value) -> String {
+    match value {
+        Value::Object(fields) => {
+            let sorted: BTreeMap<&str, &Value> =
+                fields.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            let mut out = String::from("{");
+            for (i, (k, v)) in sorted.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::to_string(k).expect("key"));
+                out.push(':');
+                out.push_str(&canonical_json(v));
+            }
+            out.push('}');
+            out
+        }
+        Value::Array(items) => {
+            let mut out = String::from("[");
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&canonical_json(item));
+            }
+            out.push(']');
+            out
+        }
+        _ => serde_json::to_string(value).expect("primitive"),
+    }
+}
+
+/// One self-contained Draft-07 schema document defining every shared protocol
+/// type once under `$defs` and referencing it from `roots`. Inbound roots keep
+/// deserialize semantics and outbound roots keep serialize semantics; types
+/// whose shapes genuinely differ between the two stay distinct in `$defs`.
+pub fn protocol_schema() -> Value {
+    let inbound = serde_json::to_value(
+        draft07_settings(false)
+            .into_generator()
+            .into_root_schema_for::<InboundRoots>(),
+    )
+    .expect("generated inbound protocol schema");
+    let mut outbound = serde_json::to_value(
+        draft07_settings(true)
+            .into_generator()
+            .into_root_schema_for::<OutboundRoots>(),
+    )
+    .expect("generated outbound protocol schema");
+    constrain_safe_integers(&mut outbound["$defs"]);
+
+    let mut entries: Vec<(u8, String, Value)> = Vec::new();
+    for (side, doc) in [(0_u8, &inbound), (1_u8, &outbound)] {
+        let defs = doc["$defs"].as_object().expect("generated $defs");
+        let sorted: BTreeMap<&str, &Value> = defs.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        for (name, body) in sorted {
+            entries.push((side, name.to_owned(), body.clone()));
+        }
+    }
+
+    let mut classes: BTreeMap<(u8, String), usize> = entries
+        .iter()
+        .map(|(side, name, _)| ((*side, name.clone()), 0))
+        .collect();
+    let mut prev_count = 0;
+    loop {
+        let mut sig_to_class: BTreeMap<String, usize> = BTreeMap::new();
+        let mut next_classes: BTreeMap<(u8, String), usize> = BTreeMap::new();
+        for (side, name, body) in &entries {
+            let sig = canonical_json(&rewrite_def_refs(body, &|target| {
+                let cls = classes
+                    .get(&(*side, target.to_owned()))
+                    .unwrap_or_else(|| panic!("unknown $defs target {target}"));
+                format!("cls:{cls}")
+            }));
+            let next_id = sig_to_class.len();
+            let cls = *sig_to_class.entry(sig).or_insert(next_id);
+            next_classes.insert((*side, name.clone()), cls);
+        }
+        classes = next_classes;
+        if sig_to_class.len() == prev_count {
+            break;
+        }
+        prev_count = sig_to_class.len();
+    }
+
+    let mut class_to_name: BTreeMap<usize, String> = BTreeMap::new();
+    let mut used_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for (side, name, _) in &entries {
+        let cls = classes[&(*side, name.clone())];
+        if class_to_name.contains_key(&cls) {
+            continue;
+        }
+        let mut candidate = if !used_names.contains(name) {
+            name.clone()
+        } else if *side == 1 {
+            format!("{name}Outbound")
+        } else {
+            format!("{name}Inbound")
+        };
+        let mut suffix = 2_u32;
+        while used_names.contains(&candidate) {
+            candidate = format!("{name}_{suffix}");
+            suffix += 1;
+        }
+        used_names.insert(candidate.clone());
+        class_to_name.insert(cls, candidate);
+    }
+
+    let mut defs = serde_json::Map::new();
+    let mut built_classes: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+    for (side, name, body) in &entries {
+        let cls = classes[&(*side, name.clone())];
+        if !built_classes.insert(cls) {
+            continue;
+        }
+        let assigned = class_to_name[&cls].clone();
+        let rewritten = rewrite_def_refs(body, &|target| {
+            let target_cls = classes[&(*side, target.to_owned())];
+            format!("#/$defs/{}", class_to_name[&target_cls])
+        });
+        defs.insert(assigned, rewritten);
+    }
+
+    let mut roots = serde_json::Map::new();
+    for (side, doc) in [(0_u8, &inbound), (1_u8, &outbound)] {
+        let props = doc["properties"].as_object().expect("generated roots");
+        for (root_name, root_schema) in props {
+            let rewritten = rewrite_def_refs(root_schema, &|target| {
+                let target_cls = classes[&(side, target.to_owned())];
+                format!("#/$defs/{}", class_to_name[&target_cls])
+            });
+            roots.insert(root_name.clone(), rewritten);
+        }
+    }
+
+    serde_json::json!({
+        "$schema": outbound["$schema"],
+        "$defs": Value::Object(defs),
+        "protocol_version": PROTOCOL_VERSION,
+        "roots": Value::Object(roots),
+        "routes": ROUTES,
+    })
+}
+
+#[doc(hidden)]
+pub fn schema<T: JsonSchema>(outbound: bool) -> Schema {
+    draft07_settings(outbound)
+        .into_generator()
+        .into_root_schema_for::<T>()
 }
 pub fn command_schema() -> Schema {
     schema::<CommandEnvelope>(false)
@@ -1029,51 +1205,48 @@ pub fn stream_schema() -> Schema {
     safe_numeric_schema(schema::<StreamPage>(true))
 }
 fn safe_numeric_schema(input: Schema) -> Schema {
-    let mut schema = serde_json::to_value(input).expect("generated schema");
-    fn constrain(value: &mut Value) {
-        match value {
-            Value::Object(fields) => {
-                let integer = fields.get("type").is_some_and(|t| {
-                    t == "integer"
-                        || t.as_array()
-                            .is_some_and(|a| a.iter().any(|t| t == "integer"))
-                });
-                if integer {
-                    if fields
-                        .get("maximum")
-                        .and_then(Value::as_f64)
-                        .is_none_or(|n| n > JS_MAX_SAFE_INTEGER as f64)
-                    {
-                        fields.insert("maximum".into(), JS_MAX_SAFE_INTEGER.into());
-                    }
-                    if fields
-                        .get("minimum")
-                        .and_then(Value::as_f64)
-                        .is_none_or(|n| n < -(JS_MAX_SAFE_INTEGER as f64))
-                    {
-                        fields.insert("minimum".into(), (-(JS_MAX_SAFE_INTEGER as i64)).into());
-                    }
+    let mut value = serde_json::to_value(input).expect("generated schema");
+    constrain_safe_integers(&mut value);
+    Schema::try_from(value).expect("generated schema object")
+}
+fn constrain_safe_integers(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            let integer = fields.get("type").is_some_and(|t| {
+                t == "integer"
+                    || t.as_array()
+                        .is_some_and(|a| a.iter().any(|t| t == "integer"))
+            });
+            if integer && !fields.contains_key("const") {
+                if fields
+                    .get("maximum")
+                    .and_then(Value::as_f64)
+                    .is_none_or(|n| n > JS_MAX_SAFE_INTEGER as f64)
+                {
+                    fields.insert("maximum".into(), JS_MAX_SAFE_INTEGER.into());
                 }
-                for child in fields.values_mut() {
-                    constrain(child);
-                }
-            }
-            Value::Array(values) => {
-                for child in values {
-                    constrain(child);
+                if fields
+                    .get("minimum")
+                    .and_then(Value::as_f64)
+                    .is_none_or(|n| n < -(JS_MAX_SAFE_INTEGER as f64))
+                {
+                    fields.insert("minimum".into(), (-(JS_MAX_SAFE_INTEGER as i64)).into());
                 }
             }
-            _ => {}
+            for child in fields.values_mut() {
+                constrain_safe_integers(child);
+            }
         }
+        Value::Array(values) => {
+            for child in values {
+                constrain_safe_integers(child);
+            }
+        }
+        _ => {}
     }
-    constrain(&mut schema);
-    Schema::try_from(schema).expect("generated schema object")
 }
 pub fn submission_schema() -> Schema {
     schema::<SubmissionResult>(true)
-}
-pub fn execution_schema() -> Schema {
-    schema::<CommandExecution>(true)
 }
 
 /// Reused validator with no remote-reference features or request-controlled schemas.

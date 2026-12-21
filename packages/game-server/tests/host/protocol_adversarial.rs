@@ -1,7 +1,7 @@
 //! Independent codec tests; these structural DTOs are not admitted game states.
 use mtg_server::protocol::{
     CommandDecoder, JS_MAX_SAFE_INTEGER, StreamPage, check_safe_integers, command_schema,
-    stream_schema, submission_schema,
+    protocol_schema, stream_schema, submission_schema,
 };
 use serde_json::{Value, json};
 
@@ -132,8 +132,34 @@ fn walk(value: &Value, root: &Value) {
 
 #[test]
 fn exported_schemas_are_self_contained_draft7_public_contracts() {
-    for schema in [command_schema(), stream_schema(), submission_schema()] {
-        let schema = serde_json::to_value(schema).unwrap();
+    let unified = protocol_schema();
+    assert_eq!(
+        unified["$schema"],
+        "http://json-schema.org/draft-07/schema#"
+    );
+    let defs = unified["$defs"].as_object().expect("unified $defs object");
+    let roots = unified["roots"].as_object().expect("unified roots object");
+    assert_eq!(roots.len(), 14);
+    for (root_name, target) in roots {
+        let reference = target
+            .get("$ref")
+            .and_then(Value::as_str)
+            .expect("root ref");
+        let name = reference
+            .strip_prefix("#/$defs/")
+            .expect("root ref into $defs");
+        assert!(
+            defs.contains_key(name),
+            "root {root_name} references missing $defs/{name}"
+        );
+    }
+    walk(&unified, &unified);
+    for schema in [
+        unified,
+        serde_json::to_value(command_schema()).unwrap(),
+        serde_json::to_value(stream_schema()).unwrap(),
+        serde_json::to_value(submission_schema()).unwrap(),
+    ] {
         assert_eq!(schema["$schema"], "http://json-schema.org/draft-07/schema#");
         walk(&schema, &schema);
         let text = schema.to_string();
@@ -257,10 +283,17 @@ fn five_shape_answers_and_permitted_decisions_decode_strictly() {
         json!({"answer":"distribute","amounts":["2","0"]}),
         json!({"answer":"number","value":"9007199254740993"}),
         json!({"answer":"pay","pay":{"step":"activate","source":2}}),
+        json!({"answer":"pay","pay":{"step":"spend_restricted","unrestricted":{},"restricted":[{"color":"W","amount":"1","restriction":{"permit":[{"purchase":"spell","filter":[{"atom":"counters","cmp":"at_least","value":"1"}]}]}}]}}),
     ] {
-        decoder
-            .decode(&envelope(answer.clone()).to_string())
-            .unwrap();
+        let encoded = envelope(answer.clone()).to_string();
+        decoder.decode(&encoded).unwrap();
+        let unified = protocol_schema();
+        let command_validator = validator(json!({
+            "$schema": unified["$schema"],
+            "$defs": unified["$defs"],
+            "$ref": unified["roots"]["command"]["$ref"],
+        }));
+        assert!(command_validator.is_valid(&envelope(answer.clone())));
         let mut extra = answer;
         extra["unknown"] = json!(true);
         assert!(decoder.decode(&envelope(extra).to_string()).is_err());

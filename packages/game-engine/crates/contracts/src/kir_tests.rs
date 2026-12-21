@@ -373,21 +373,19 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
     let us = [
         Until::EndOfTurn,
         Until::ControllerNextTurn,
+        Until::EndOfControllerNextTurn,
         Until::EndOfCombat,
         as_src,
         Until::Indefinite,
     ];
     for (kind, row) in [
-        (K::Control, [true, false, false, true, true]),
-        (K::Pump, [true, true, true, false, false]),
-        (K::Grant, [true, true, false, true, false]),
-        (K::Setter, [true; 5]),
-        (K::PoolSubtypes, [false, false, false, false, true]),
+        (K::Control, [true, false, true, false, true, true]),
+        (K::Pump, [true, true, false, true, false, false]),
+        (K::Grant, [true, true, true, false, true, false]),
+        (K::Setter, [true, true, false, true, true, true]),
+        (K::PoolSubtypes, [false, false, false, false, false, true]),
     ] {
-        assert!(
-            us.iter().zip(row).all(|(u, e)| kind.admits_until(u) == e)
-                && !kind.admits_until(&Until::EndOfControllerNextTurn)
-        );
+        assert!(us.iter().zip(row).all(|(u, e)| kind.admits_until(u) == e));
     }
     let anim: Vec<Change> = k(
         r#"[{"change":"add_types","kinds":["creature"]},{"change":"set_power_toughness","power":{"amount":"fixed","value":"2"},"toughness":{"amount":"fixed","value":"2"}}]"#,

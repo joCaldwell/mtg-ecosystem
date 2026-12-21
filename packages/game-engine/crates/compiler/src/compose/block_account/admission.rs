@@ -641,6 +641,7 @@ fn admitted_duration(duration: &ast::Duration) -> bool {
             | D::EndOfCombat(_)
             | D::ThisTurn(_)
             | D::YourNextTurn(_)
+            | D::EndOfYourNextTurn(_)
     )
 }
 
