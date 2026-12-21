@@ -4209,6 +4209,68 @@
       ],
       "type": "string"
     },
+    "BorrowedPosition": {
+      "description": "Which activated ability of a card a `GrantedAbilityId::Borrowed` names: an\nindex into its printed activated or mana abilities, or the intrinsic mana\nability of a basic land type (CR 305.6).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "activated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "mana",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "intrinsic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "color"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Bucket": {
       "additionalProperties": false,
       "properties": {
@@ -5425,6 +5487,24 @@
           "required": [
             "change",
             "ability"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Layer 6 (CR 607.2a, 613.1f): every activated ability, mana abilities\nincluded (CR 605.1a), of the cards in `of`, read as the change\napplies. A static alone gives it, from its own linked exile; each\nability belongs to the object that has it, as a quoted one does.",
+          "properties": {
+            "change": {
+              "const": "abilities_of",
+              "type": "string"
+            },
+            "of": {
+              "$ref": "#/$defs/SetExprOutbound"
+            }
+          },
+          "required": [
+            "change",
+            "of"
           ],
           "type": "object"
         },
@@ -11921,7 +12001,7 @@
       ]
     },
     "GrantedAbilityId": {
-      "description": "CR 113.10a, 613.1f: a granted ability named by its grant, never by a\nposition in the recipient's current list, so another grant leaving\nnever renames it.\n- `Static`: the granting object, the index of its printed static\n  ability and that static's change. Once the grantor leaves, its handle\n  no longer resolves.\n- `Effect`: a resolved continuous effect (CR 611.2c), the grant step\n  of the face whose instruction created it, and that step's change.\n  Once the effect ends, its handle no longer resolves; an ability on the\n  stack still stands alone (CR 113.7a).",
+      "description": "CR 113.10a, 613.1f: a granted ability named by its grant, never by a\nposition in the recipient's current list, so another grant leaving\nnever renames it.\n- `Static`: the granting object, the index of its printed static\n  ability and that static's change. Once the grantor leaves, its handle\n  no longer resolves.\n- `Effect`: a resolved continuous effect (CR 611.2c), the grant step\n  of the face whose instruction created it, and that step's change.\n  Once the effect ends, its handle no longer resolves; an ability on the\n  stack still stands alone (CR 113.7a).\n- `Borrowed`: a static that gives the abilities of other cards\n  (CR 607.2a): its granting change, the incarnation of the card the\n  ability is printed on, and the ability's position on that card.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -11982,6 +12062,45 @@
             "effect",
             "step",
             "change"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "change": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "grant": {
+              "const": "borrowed",
+              "type": "string"
+            },
+            "grantor": {
+              "type": "string"
+            },
+            "member": {
+              "type": "string"
+            },
+            "position": {
+              "$ref": "#/$defs/BorrowedPosition"
+            },
+            "static_ability": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "grant",
+            "grantor",
+            "static_ability",
+            "change",
+            "member",
+            "position"
           ],
           "type": "object"
         }
@@ -21258,8 +21377,11 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 607.2a, 607.3, 400.7: the cards now in exile that the linked\nexile instruction of this object put there, read by the invocation's\nsource incarnation; every such card, and none of an earlier object.",
+          "description": "CR 607.2a, 607.3, 400.7: the cards now in exile that the linked\nexile instruction of this object put there, read by the invocation's\nsource incarnation; every such card, and none of an earlier object.\n`filter` narrows them by their own characteristics and is read only\nby [`Change::AbilitiesOf`]; every other reader refuses one.",
           "properties": {
+            "filter": {
+              "$ref": "#/$defs/Pred"
+            },
             "set": {
               "const": "linked_exile",
               "type": "string"
@@ -21523,8 +21645,11 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 607.2a, 607.3, 400.7: the cards now in exile that the linked\nexile instruction of this object put there, read by the invocation's\nsource incarnation; every such card, and none of an earlier object.",
+          "description": "CR 607.2a, 607.3, 400.7: the cards now in exile that the linked\nexile instruction of this object put there, read by the invocation's\nsource incarnation; every such card, and none of an earlier object.\n`filter` narrows them by their own characteristics and is read only\nby [`Change::AbilitiesOf`]; every other reader refuses one.",
           "properties": {
+            "filter": {
+              "$ref": "#/$defs/PredOutbound"
+            },
             "set": {
               "const": "linked_exile",
               "type": "string"
