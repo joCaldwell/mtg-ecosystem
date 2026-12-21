@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -155,13 +155,15 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   // `late`: the first answer (a command, or a plan the host pays) waits for `release`; the next view is already published.
   let release = () => {}; const released = new Promise<void>(resolve => { release = resolve; });
   // The first answer commits the next view: Main 2's priority, or with
-  // `announce` core asking for X, a decision of another kind; with `handover` another player acts.
+  // `announce` core asking for X, a decision of another kind; with `handover` another player acts;
+  // with `leaves` the viewer has left the game.
   let moved = false;
   const commit = async (command?: string) => {
     if (moved || read.state.status !== 'available') return;
     if (command) consumed.add(command);
     moved = true; read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
-    if (read.state.status === 'available') Object.assign(read.state.observation, { decision: options.handover ? null : { ...options.announce ? announce : request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
+    if (read.state.status === 'available' && options.leaves) { const { view } = read.state.observation; view.players.find(p => p.player === view.viewer)!.status = 'left'; }
+    if (read.state.status === 'available') Object.assign(read.state.observation, { decision: options.handover || options.leaves ? null : { ...options.announce ? announce : request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
     if (options.announce && read.state.status === 'available') read.state.observation.decision_context!.candidates = [];
     await released;
   };
@@ -297,6 +299,13 @@ test('a paid cost gives way to the next decision', async ({ page }) => {
   // The strip's Pay hands the plan to the host; core's X announcement replaces the strip.
   await page.getByRole('button', { name: 'Pay', exact: true }).first().click();
   await expect(page.getByRole('textbox', { name: 'Choose', exact: true })).toHaveValue('1');
+});
+
+test('a seat that leaves mid-payment drops the payment', async ({ page }) => {
+  const proof = await host(page, 'produce', { late: true, leaves: true });
+  proof.release();
+  await page.getByRole('button', { name: 'Pay', exact: true }).first().click();
+  await expect(page.getByRole('button', { name: 'Pay', exact: true })).toHaveCount(0);
 });
 
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
