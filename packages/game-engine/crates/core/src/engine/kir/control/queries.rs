@@ -345,6 +345,29 @@ pub(super) fn node_at_path<'txn>(
     Ok((node, *source_block))
 }
 
+/// Whether this step puts counters on what each player chose for themself.
+pub(in crate::engine) fn places_own_choice(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
+    let Some(SetExpr::Pool {
+        pool: Ref::BoundVar { id },
+    }) = txn
+        .node_at(task)?
+        .0
+        .verb()
+        .and_then(Verb::sole_counter_part)
+        .map(|part| &part.on)
+    else {
+        return Ok(false);
+    };
+    for depth in (0..task.path().len()).rev() {
+        if let Node::Choose { var, chooser, .. } = node_at_path(txn, &task.path()[..depth])?.0
+            && var == id
+        {
+            return Ok(matches!(chooser, ChoiceBy::Each { decider: None, .. }));
+        }
+    }
+    Ok(false)
+}
+
 fn resolving_node<'txn>(
     txn: &'txn RulesTxn,
     frame: &Resolving,
@@ -514,6 +537,17 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
                 Resolved::Absent(_) => vec![],
             }
         }
+        // CR 608.2c: what an earlier step of the same sequence acted on.
+        SetExpr::Pool {
+            pool:
+                Ref::StepResult {
+                    role: mtg_contracts::kir::StepRole::Objects,
+                    ..
+                },
+        } => match txn.evaluated_objects(task, set)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => vec![],
+        },
         SetExpr::One {
             object: Ref::Source,
         } => vec![entry.source_id()?],
