@@ -42,7 +42,8 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   const local: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
     async admit(d) { calls.push("admit"); return { state: "supported", identity, decks: d.map(deck => deck.cards) }; },
-    async ensure(game) { calls.push(`ensure:${game.id}`); },
+    async checkBoard() { return { state: "checked", identity, refusals: [] }; },
+    async ensure(game, _signal, board) { calls.push(`ensure:${game.id}`); if (board) calls.push(`board:${JSON.stringify([board, game.opponents])}`); },
     async status() { return status; },
     async stop(_game, reason) { stops.push(reason); },
     async proxy(_game, request) { return { status: 200, body: JSON.stringify({ echoed: request.path, auth: request.authorization }) }; },
@@ -85,6 +86,23 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   };
 }
 
+test("a board is checked and started on the owner's server over the relay", async () => {
+  const f = await fixture();
+  try {
+    const post = (path: string, body: object) => f.api(path, { method: "POST", body: JSON.stringify({ board: { turn: 3 }, server_id: f.server.id, ...body }) }).then(r => r.json());
+    assert.equal((await post("/api/games/board/check", {})).admission.reason, "server_offline");
+    f.connect(); await f.online(f.server.id);
+    const refusals = [{ at: { seat: 1 }, code: "unknown_card" }], check = f.local.checkBoard;
+    f.local.checkBoard = async () => ({ state: "checked", identity, refusals: refusals as never });
+    assert.deepEqual((await post("/api/games/board/check", {})).admission, { state: "refused", refusals });
+    f.local.checkBoard = check;
+    const launch = (last: string) => post("/api/games", { opponents: ["bot", "passive", last], deck_id: f.deck, request_id: "self_hosted_board_01" });
+    assert.match((await launch("person")).error, /opponents/);
+    const { game } = await launch("bot");
+    assert.deepEqual([game.state, game.bots], ["active", null]);
+    assert.ok(f.calls.includes('board:[{"turn":3},["bot","passive","bot"]]'));
+  } finally { await f.close(); }
+});
 test("an owner's game runs on their server over the relay, pauses while it is away and resumes the same match", async () => {
   const f = await fixture();
   try {

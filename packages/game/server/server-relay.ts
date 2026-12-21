@@ -83,7 +83,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
   function offer(connection: Connection, hello: Hello): SiteMessage {
     const required = !qualified(hello);
     const waiting_for_games = required && !!options.release && (options.updateBlocked(connection.server, connection.user)
-      || [...connection.pending.values()].some(({ op, speculative }) => op === "admit" || op === "claim" || (op === "ensure" && !speculative) || op === "stop"));
+      || [...connection.pending.values()].some(({ op, speculative }) => op === "admit" || op === "check_board" || op === "claim" || (op === "ensure" && !speculative) || op === "stop"));
     return { type: "update", required, waiting_for_games, release: required && !waiting_for_games ? options.release ?? null : null };
   }
   const heartbeat = setInterval(() => void (async () => {
@@ -125,10 +125,11 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       // The server reports whether its native lifecycle is the qualified one.
       lifecycle_qualified: hello.lifecycle_qualified,
       admit: async (decks, signal) => await call("admit", { decks }, signal) as Awaited<ReturnType<NativeGameAdapter["admit"]>>,
-      ensure: async (game, signal) => { await call("ensure", { game }, signal); },
+      checkBoard: async (board, signal) => await call("check_board", { board }, signal) as Awaited<ReturnType<NativeGameAdapter["checkBoard"]>>,
+      ensure: async (game, signal, board) => { await call("ensure", { game, board }, signal); },
       status: async (game, signal) => await call("status", { game }, signal) as Awaited<ReturnType<NativeGameAdapter["status"]>>,
       ensureWithStatus: async (game, opts, signal) => {
-        const result = unpackJson(await call("ensure", { game, with_status: true, opening: opts.opening, ...(opts.speculative ? { speculative: true } : {}) }, signal)) as { status?: NativeGameStatus; opening?: GameOpening };
+        const result = unpackJson(await call("ensure", { game, with_status: true, opening: opts.opening, ...(opts.speculative ? { speculative: true } : {}), board: opts.board }, signal)) as { status?: NativeGameStatus; opening?: GameOpening };
         if (!result || typeof result !== "object" || !result.status) throw failure();
         return { status: result.status, ...(result.opening ? { opening: result.opening } : {}) };
       },

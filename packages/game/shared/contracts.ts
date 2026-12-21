@@ -1,4 +1,5 @@
 /** Product coordination DTOs, not replacements for native rules/SDK DTOs. */
+import type { BoardRefusal, BoardStart } from "@multiverse/game-server-sdk";
 export type GameCards = ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
 /** One of the owner's decks at a revision. */
 export interface GameDeck {
@@ -47,20 +48,30 @@ export type GameAdmission =
   | { state: "unavailable"; reason: "native_unconfigured" | "native_unavailable" | "identity_mismatch" | "session_incomplete" | "server_offline" | "update_required" | "catalog_changed" | "profile_changed" | "engine_changed" | "server_changed" }
   | { state: "unsupported"; code: "deck" | "companion" | "catalog"; seat: 0 | 1 | 2 | 3; unplayable?: UnplayableCard[]; deck_issues?: string[] }
   | { state: "supported"; identity: GameIdentity; launch_ready: boolean };
+/** Whether a board set up by hand can start a game. `refused` lists every reason. */
+export type BoardAdmission = Extract<GameAdmission, { state: "unavailable" | "supported" }> | { state: "refused"; refusals: BoardRefusal[] };
+/** An adapter's answer; `invalid`: what was sent is not a board, or is too large. */
+export type NativeBoardAdmission = Extract<GameAdmission, { state: "unavailable" }> | { state: "invalid" } | { state: "checked"; identity: GameIdentity; refusals: BoardRefusal[] };
 export type GameOutcome = { kind: "win"; winner: 0 | 1 | 2 | 3 } | { kind: "draw" };
 /** `owner_paused`: the owner paused the games on a self-hosted server; like
  * host absence it counts toward neither lifetime nor think time.
  * `owner_ended`: the owner ended the game; it is interrupted with no result. */
 export type GamePause = "consumer_failed" | "rule_fault" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused" | "owner_ended";
+/** Who answers for seats 1-3 (Rust `SeatMode`): `passive` does nothing. An
+ * unused seat's says nothing. */
+export type Opponents = [OpponentMode, OpponentMode, OpponentMode];
+export type OpponentMode = "bot" | "passive";
 export interface GameRecord {
   id: string;
-  /** The human's deck, seat 0. */
+  /** The human's deck, seat 0; for a board, the deck whose playtest it came from. */
   deck: GameDeck;
-  /** Seats 1-3. */
-  bots: [SeatDeck, SeatDeck, SeatDeck];
+  /** Seats 1-3. Null: the game began from a board, which no record carries. */
+  bots: [SeatDeck, SeatDeck, SeatDeck] | null;
+  /** How a board game's seats 1-3 play; a deck game's are bots. */
+  opponents?: Opponents;
   identity: GameIdentity;
   /** The match's own catalog, as its host first reported it; under the
-   * dynamic profile it is the projection of the four decks, not `identity`'s. */
+   * dynamic profile it is the projection of its cards, not `identity`'s. */
   catalog_sha256?: string;
   state: "provisioning" | "active" | "paused" | "completed" | "interrupted";
   pause: GamePause | null;
@@ -102,8 +113,8 @@ export interface HumanSeatResult {
   bootstrap_file: string;
   opening?: GameOpeningReads;
 }
-export interface GameLaunchResult {
-  admission: GameAdmission;
+export interface GameLaunchResult<Admission = GameAdmission> {
+  admission: Admission;
   game?: GameRecord;
   opening?: GameOpening;
 }
@@ -178,17 +189,20 @@ export interface NativeGameAdapter {
   lifecycle_qualified: boolean;
   /** The pod, seat 0 first. */
   admit(decks: readonly AdmissionDeck[], signal: AbortSignal): Promise<NativeAdmission>;
+  /** Every reason this board cannot start a game here. */
+  checkBoard(board: BoardStart, signal: AbortSignal): Promise<NativeBoardAdmission>;
   /** Must durably deduplicate by game.id, including uncertain create outcomes.
    * Bind all four immutable decks, exact identities and human seat 0. Bot
    * credentials, journals and distinct consumer leases stay in private storage.
-   * Retrying ensure must recover the SAME match; never create a replacement. */
-  ensure(game: GameRecord, signal: AbortSignal): Promise<void>;
+   * Retrying ensure must recover the SAME match; never create a replacement.
+   * `board` starts a board game; the host keeps it, so later calls omit it. */
+  ensure(game: GameRecord, signal: AbortSignal, board?: BoardStart): Promise<void>;
   status(game: GameRecord, signal: AbortSignal): Promise<NativeGameStatus>;
   /** Ensure the match is running, read its status, and optionally bundle the
    * human seat's opening reads in one host round trip. `speculative` tracks the
    * match in the host's bounded speculative slot (with a host safety TTL) so it
    * never blocks updates or real games until claimed. */
-  ensureWithStatus?(game: GameRecord, options: { opening: boolean; speculative?: boolean }, signal: AbortSignal): Promise<{ status: NativeGameStatus; opening?: GameOpening }>;
+  ensureWithStatus?(game: GameRecord, options: { opening: boolean; speculative?: boolean; board?: BoardStart }, signal: AbortSignal): Promise<{ status: NativeGameStatus; opening?: GameOpening }>;
   /** Promote a speculative match into normal active ownership on the host and
    * clear its speculative idle TTL. Returns false if the host already evicted it. */
   claim?(id: string, signal: AbortSignal): Promise<boolean>;

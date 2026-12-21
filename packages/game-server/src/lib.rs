@@ -20,6 +20,7 @@ pub mod http;
 
 pub mod codec;
 pub mod registry;
+pub mod start;
 
 #[doc(hidden)]
 pub mod file_lock;
