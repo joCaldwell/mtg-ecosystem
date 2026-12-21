@@ -22,7 +22,7 @@
   flex-shrink: 0;
   height: var(--game-bar-height);
   padding: 0 var(--game-space-4);
-  border-block-end: 1px solid transparent;
+  border-block-end: 1px solid var(--game-line);
   background: var(--game-background);
 }
 .side, .start, .lead, .trail, .end, .center { display: flex; align-items: center; min-width: 0; }
