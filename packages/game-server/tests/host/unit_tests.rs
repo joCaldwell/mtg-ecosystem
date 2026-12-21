@@ -13,11 +13,11 @@ fn fixture_catalog() -> mtg_contracts::Catalog {
         .clone()
 }
 
-/// Seat 0's opening observation in the shared client fixture, as JSON.
-fn opening_observation() -> serde_json::Value {
+/// Seat 0's opening observation in the shared client fixture.
+fn opening_observation() -> mtg_core::Observation {
     let opening = include_str!("../../../game/fixtures/foundations-opening/opening-seat0.json");
     let mut opening: serde_json::Value = serde_json::from_str(opening).unwrap();
-    opening["resume"]["state"]["observation"].take()
+    serde_json::from_value(opening["resume"]["state"]["observation"].take()).unwrap()
 }
 
 /// The standard four-deck match, seat 0 first.
@@ -168,8 +168,7 @@ mod autopilot {
     #[test]
     fn host_verdicts_on_the_pass_moments() {
         let moments: Value = serde_json::from_str(include_str!("../pass-moments.json")).unwrap();
-        let mut observation: Observation =
-            serde_json::from_value(super::opening_observation()).unwrap();
+        let mut observation = super::opening_observation();
         observation.view.turn_owner = PlayerId(1);
         let opened = observation.decision.as_mut().unwrap();
         opened.reason = Reason::Priority;
@@ -278,8 +277,7 @@ mod autopilot {
     #[test]
     fn host_announces_the_only_cost_outcome() {
         let moments: Value = serde_json::from_str(include_str!("../pass-moments.json")).unwrap();
-        let mut observation: Observation =
-            serde_json::from_value(super::opening_observation()).unwrap();
+        let mut observation = super::opening_observation();
         let decision = observation.decision.as_mut().unwrap();
         decision.reason = Reason::ManaCostChoices;
         decision.mana_hint = Some(ManaHint::CostOutcomes {
@@ -1161,7 +1159,7 @@ mod policy {
     #[test]
     fn scripted_cancels_a_payment_that_keeps_rewinding() {
         use serde_json::json;
-        let o = &mut super::opening_observation();
+        let o = &mut serde_json::to_value(super::opening_observation()).unwrap();
         o["decision"]["reason"] = json!({"reason": "mana"});
         o["decision"]["cancel"] = true.into();
         o["decision"]["candidates"] = json!([{"candidate": "action", "action": {"action": "activate_mana", "object": "prism"}}]);
@@ -1205,8 +1203,7 @@ mod policy {
             }
         );
 
-        let mut obs: mtg_core::Observation =
-            serde_json::from_value(super::opening_observation()).unwrap();
+        let mut obs = super::opening_observation();
         let d = obs.decision.as_mut().unwrap();
         d.reason = mtg_core::Reason::ChosenObjectCost {
             action: mtg_core::CostChoiceAction::Tap,
@@ -1234,16 +1231,10 @@ mod policy {
         // CR 508.1d: a passive seat still attacks with a creature that must.
         let d = obs.decision.as_mut().unwrap();
         d.reason = mtg_core::Reason::Attackers;
-        let slots = vec![Slot {
-            allowed: vec![1, 2],
-            ..slot
-        }];
-        d.shape = Shape::Pick {
-            slots,
-            rules: vec![],
-        };
+        let (slots, rules) = (vec![slot], vec![]);
+        d.shape = Shape::Pick { slots, rules };
         let mut seats = super::seats("passive,bot,bot,bot");
-        let picks = vec![vec![1]];
+        let picks = vec![vec![0]];
         assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
     }
 }
@@ -1460,7 +1451,7 @@ mod recovery_hashes {
         thread::{self},
     };
 
-    use mtg_core::{MatchConfig, PlayerId, Prepared};
+    use mtg_core::Prepared;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn game() -> Game {
@@ -2021,7 +2012,7 @@ mod views {
 
 mod worker {
     use mtg_contracts::{Catalog, canonical, digest};
-    use mtg_core::{Answer, Budget, CoreInputIdentity, Game, MatchConfig, PlayerId};
+    use mtg_core::{Answer, Budget, CoreInputIdentity, Game, PlayerId};
     use mtg_server::codec::exact as strict_read;
     use mtg_server::protocol::{
         CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, ExecutionStatus,
@@ -2408,7 +2399,7 @@ mod worker {
     fn autopilot_passes_and_pays_for_the_human_inside_one_step() {
         use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
         use mtg_core::{Reason, TurnStep};
-        use mtg_server::policy::{Scripted, Seats};
+        use mtg_server::policy::Scripted;
         use mtg_server::protocol::AutoPay;
         let (_temp, mut worker) = create();
         worker.set_automation(super::seats("person,bot,bot,bot"));
