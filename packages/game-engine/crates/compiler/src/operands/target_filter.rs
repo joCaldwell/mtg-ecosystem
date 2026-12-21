@@ -537,6 +537,8 @@ fn status_atom(status: &str) -> Result<Atom, Failure> {
     Ok(match status {
         "tapped" => Atom::Tapped,
         "untapped" => Atom::Untapped,
+        "face-up" => Atom::FaceUp,
+        "face-down" => Atom::FaceDown,
         "attacking" => Atom::Attacking { defender: None },
         "blocking" => Atom::Blocking,
         "unblocked" => Atom::Unblocked,

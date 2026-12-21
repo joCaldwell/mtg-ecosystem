@@ -173,7 +173,7 @@ impl Walk<'_, '_> {
                     controller,
                     tapped: false,
                     counters,
-                    face_down: Some(FaceDownEntry { listing: None }),
+                    face_down: Some(FaceDownEntry { listing: None, .. }),
                     attacking: None,
                 },
         }) = step.as_ref()
