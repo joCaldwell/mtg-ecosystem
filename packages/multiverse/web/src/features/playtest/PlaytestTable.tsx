@@ -12,7 +12,7 @@ import { drawOffer, type DrawOfferDeps } from "./drawOffer.ts";
 import { decodeToggles, nextTurn, stepBack, stepForward } from "./phaseTrack.ts";
 import { livePick, playtestActions, type Destination, type PlaytestPick } from "./playAdapter.ts";
 import {
-  PLAYER_SEAT, activeSide, buildModel, cardMaker, openingOf, opponentsOf, ownedIds, playsDeck, seatId, seatName, seatOf, type ModelOptions,
+  PLAYER_SEAT, activeSide, buildModel, cardMaker, openingOf, opponentsOf, ownedIds, playsDeck, publicNames, seatId, seatName, seatOf, type ModelOptions,
 } from "./playModel.ts";
 import { PlaytestBar, RuleMenu, type TableDrawer, type TableSettings } from "./PlaytestBar.tsx";
 import { logCard, PlaytestLog } from "./PlaytestLog.tsx";
@@ -109,7 +109,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     [pickState, setPick] = useState<PlaytestPick | null>(null),
     // The permanent whose mana chooser is open.
     [manaFor, setManaFor] = useState<string | null>(null),
-    // Its combination being split: the count, the cost and each colour's share so far.
+    // A permanent about to merge, and the one it merges with: over or under?
+    [mergeAsk, setMerging] = useState<{ id: string; into: string } | null>(null),
+    // The mana combination being split: the count, the cost and each colour's share so far.
     [combining, setCombining] = useState<{ total: number; cost: string; counts: number[] } | null>(null);
   // A focused seat that plays a deck shows its own side: its hand, piles and
   // panel in place of yours (you play every seat). A focused board-only seat
@@ -235,9 +237,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   }, []);
 
   // The selection is what the shown side can act on: the shared zones and its
-  // own cards, never a hand or pile of a seat no longer shown.
+  // own cards, never a hand or pile of a seat no longer shown, nor a card merged under another.
   const selectedIds = c.ui.selected.filter((id) =>
-    !!f.objects[id] && (f.objects[id]!.owner === side || f.zones.battlefield.includes(id) || f.zones.stack.includes(id)));
+    !!f.objects[id] && !f.zones.battlefield.some((top) => f.objects[top]!.covered?.includes(id)) && (f.objects[id]!.owner === side || f.zones.battlefield.includes(id) || f.zones.stack.includes(id)));
   const selected = useMemo(() => new Set(selectedIds), [selectedIds.join(" ")]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinned = c.ui.pinned && f.objects[c.ui.pinned] ? c.ui.pinned : null;
   const looking = scry !== null;
@@ -318,11 +320,14 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const play = playtestActions(v, act, { browsing: viewer, openGallery, openLibrary, openToken, tokenFor: token, tapAttackers: toggles.tapAttackers, askAttack, chooseDeck,
     tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }), picking, pick: setPick,
     putBack: (ids) => { setBrowse(null); setScry({ verb: "put", looked: [...ids], placement: { top: [...ids] }, hidden: false }); },
-    addMana: (id: string) => { setCombining(null); setManaFor(id); } }, boardShown ? focusSeat : side, side);
+    addMana: (id: string) => { setCombining(null); setManaFor(id); }, askMerge: (id, into) => { closeMana(); setMerging({ id, into }); } }, boardShown ? focusSeat : side, side);
   const mana = manaFor && f.zones.battlefield.includes(manaFor) ? manaFor : null;
   // The chooser closes for good once its permanent leaves: a redo never reopens it.
   const closeMana = () => { setManaFor(null); setCombining(null); };
   useEffect(() => { if (manaFor && !mana) closeMana(); }, [manaFor, mana]);
+  const merging = mergeAsk && [mergeAsk.id, mergeAsk.into].every((id) => f.zones.battlefield.includes(id)) ? mergeAsk : null;
+  useEffect(() => { if (mergeAsk && !merging) setMerging(null); }, [mergeAsk, merging]);
+  const mergeChoice = (label: string, over: boolean) => ({ mana: [], label, choose: () => { setMerging(null); act({ type: "merge", ...merging!, over }); } });
   /** Shows a seat by its number, or yours with 0. */
   const showSeat = (seat: number) => () => {
     if (seat === 0) setFocus(null);
@@ -422,7 +427,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     4: showSeat(4),
     5: showSeat(5),
     // A look or the mana chooser owns the keyboard (its own keys, Esc to view the table or close).
-  }, { enabled: scry === null && !mana });
+  }, { enabled: scry === null && !mana && !merging });
 
   const current = rolls[0];
   // A revealed top card or hand cards show beside the seat's chip for a
@@ -566,10 +571,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onTableMenu={(x, y) => gameMenuAt.current?.(x, y)}
           focus={boardShown ? focus : null}
           onFocusChange={(id) => setFocus(id === PLAYER_SEAT ? null : id)}
-          overlayAnchor={mana ? mana : splitting ? seatId(splitting.seat) : token !== null ? seatId(token) : counting ? "library" : null}
-          overlayPlacement={mana ? "card" : token !== null || counting || splitting ? "popover" : "pile"}
-          onOverlayDismiss={mana ? closeMana : undefined}
-          overlay={mana && combining ? <PlayManaSplit key={mana} title={`Add ${combining.total} mana`} total={combining.total} colors={COMBINED}
+          overlayAnchor={merging ? merging.into : mana ? mana : splitting ? seatId(splitting.seat) : token !== null ? seatId(token) : counting ? "library" : null}
+          overlayPlacement={mana || merging ? "card" : token !== null || counting || splitting ? "popover" : "pile"}
+          onOverlayDismiss={merging ? () => setMerging(null) : mana ? closeMana : undefined}
+          overlay={merging ? <PlayManaChooser key="merge" label={`Merge with ${publicNames(v)(merging.into)}`} choices={[mergeChoice("On top", true), mergeChoice("On the bottom", false)]} />
+          : mana && combining ? <PlayManaSplit key={mana} title={`Add ${combining.total} mana`} total={combining.total} colors={COMBINED}
             counts={combining.counts} onCount={(i, n) => setCombining({ ...combining, counts: combining.counts.map((x, at) => at === i ? n : x) })}
             onConfirm={() => { play.recordMana(mana, Object.fromEntries(COMBINED.flatMap((c, i) => combining.counts[i] ? [[c, combining.counts[i]]] : [])), combining.cost); closeMana(); }} />
           : mana ? <PlayManaChooser key={mana} choices={play.manaChoices(mana, closeMana, (total, cost) => setCombining({ total, cost, counts: COMBINED.map(() => 0) }))} /> : splitting ? (

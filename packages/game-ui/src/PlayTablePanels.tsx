@@ -83,12 +83,13 @@ export function PlayTableDrawer({ root, asideRef, aside, opened, listed, listId,
   </>;
 }
 
-export function PlayTablePopups({ tip, tipEffects, tipRef, tipBox, live, dock, overlayPlacement, onOverlayDismiss, dragging, menu, menuLabel, menuItems, pendingCounters, openCounters, refocus, setMenu, counters, counterCard, setCounters, adapter, model, alternate, hold, setFrameHeight }: {
+export function PlayTablePopups({ tip, tipEffects, tipRef, tipBox, live, covered, dock, overlayPlacement, onOverlayDismiss, dragging, menu, menuLabel, menuItems, pendingCounters, openCounters, refocus, setMenu, counters, counterCard, setCounters, adapter, model, alternate, hold, setFrameHeight }: {
   tip: { at: PlayTipAt; element: HTMLElement } | null;
   tipEffects: readonly PlayEffect[] | null;
   tipRef: RefObject<HTMLDivElement | null>;
   tipBox: CSSProperties | null;
   live: PlayCard | null;
+  covered: number | undefined;
   dock: PreviewDock | null;
   overlayPlacement: 'pile' | 'dock' | 'popover' | 'card';
   onOverlayDismiss: (() => void) | undefined;
@@ -111,7 +112,7 @@ export function PlayTablePopups({ tip, tipEffects, tipRef, tipBox, live, dock, o
 }) {
   return <>
     {tip && tipEffects && <div ref={tipRef} className={styles.tip} style={tipBox ?? { opacity: 0 }}><PlayEffectTip effects={tipEffects} cards={'cards' in tip.at ? tip.at.cards : []} /></div>}
-    {live && dock && (overlayPlacement !== 'card' || !onOverlayDismiss) && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
+    {live && dock && (overlayPlacement !== 'card' || !onOverlayDismiss) && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} covered={covered} dock={dock} alternate={alternate}
       effects={model.effects} offers={adapter.candidate?.(live.id)?.offers} onHold={hold}
       onMeasure={(height) => setFrameHeight((prev) => prev?.id === live.id && prev.height === height ? prev : { id: live.id, height })} />}
     {menu && menuItems.length > 0 && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}

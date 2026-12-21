@@ -518,6 +518,45 @@ test("a permanent attaches to a player by hand, never with a host, and lets go a
   t.act({ type: "move", ids: [ball], zone: "graveyard" });
   assert.deepEqual(on(), [undefined, null]);
 });
+test("merged creatures are one permanent: it keeps the host's state, each card leaves to its owner's zone, and split and undo take it apart (CR 731)", () => {
+  const t = table(["id-squadron-hawk", "id-ball"], 1);
+  const [hawk, ball] = field(t, "id-squadron-hawk", "id-ball");
+  t.act({ type: "token", oracle_id: "id-llanowar", for: 1 });
+  const token = ids(t).battlefield.at(-1)!, frame = () => t.view.session.frame, before = structuredClone(frame().objects);
+  t.act({ type: "attach", id: ball, host: token });
+  t.act({ type: "tap", ids: [token], tapped: true });
+  t.act({ type: "counter", id: token, name: "+1/+1", delta: 2 });
+  // Over the host, the card on top is the permanent.
+  t.act({ type: "merge", id: hawk, into: token, over: true });
+  const pile = frame().objects[hawk]!;
+  assert.deepEqual([ids(t).battlefield.includes(token), pile.covered, pile.tapped, pile.counters, pile.owner, pile.controller, frame().objects[ball]!.attached_to],
+    [false, [token], true, { p1p1: 2 }, 0, 1, hawk]);
+  assert.deepEqual([shown(t).at(-1)!.kind, shown(t).at(-1)!.on], ["merge", true]);
+  // Split, the top card keeps what was on the pile.
+  t.act({ type: "split", id: hawk });
+  assert.deepEqual([frame().objects[hawk]!.covered, frame().objects[hawk]!.tapped, frame().objects[token]!.tapped, frame().objects[token]!.controller],
+    [undefined, true, false, 1]);
+  assert.ok(ids(t).battlefield.includes(token));
+  t.act({ type: "undo" });
+  assert.deepEqual(framed(t).frame.objects[hawk]!.covered, [token]);
+  // It leaves as one: the card to its owner, and the token is gone.
+  t.act({ type: "move", ids: [hawk], zone: "graveyard" });
+  assert.deepEqual([ids(t).graveyard.includes(hawk), frame().objects[token], frame().objects[ball]!.attached_to], [true, undefined, null]);
+  for (let i = 0; i < 5; i++) t.act({ type: "undo" });
+  assert.deepEqual(frame().objects, before);
+});
+test("a commander leaves its pile alone for the command zone, a covered card moves only with its pile, and one target stays one (CR 731.3, 903.9c)", () => {
+  const t = table(["id-squadron-hawk", "id-ball"]), commander = ids(t).command[0]!;
+  const [hawk, ball] = field(t, "id-squadron-hawk", "id-ball");
+  t.act({ type: "move", ids: [commander], zone: "battlefield" });
+  t.act({ type: "move", ids: [ball], zone: "stack" });
+  t.act({ type: "targets", id: ball, targets: [{ id: hawk }, { id: commander }] });
+  t.act({ type: "merge", id: hawk, into: commander, over: true });
+  assert.deepEqual(t.view.session.frame.objects[ball]!.targets, [{ id: hawk }]);
+  assert.throws(() => t.act({ type: "move", ids: [hawk, commander], zone: "graveyard" }));
+  t.act({ type: "move", ids: [hawk], zone: "command" });
+  assert.deepEqual([ids(t).command, ids(t).graveyard], [[commander], [hawk]]);
+});
 test("control and tokens for opponents: owners never change, and tokens leaving the battlefield cease to exist", () => {
   const t = table(["id-squadron-hawk"], 3);
   const [hawk] = field(t, "id-squadron-hawk");

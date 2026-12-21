@@ -20,6 +20,8 @@ export interface FitLane {
   readonly stacked?: number;
   /** Stacks partly tapped: each is a tapped card wide, plus splitShift. */
   readonly split?: number;
+  /** Slivers of merged cards in the lane, each FIT.sliver wide before its slot. */
+  readonly covered?: number;
   /** Slots right after a wholly tapped one: past touching, each shifts RATIO times as far. */
   readonly afterTapped?: number;
 }
@@ -100,6 +102,8 @@ export const FIT = {
   emptyRow: 40, // an empty row's height: always there, so each lane stays a drop target
   slotGap: 8,
   tuck: 22, // an attachment's offset up and to the right of its host
+  sliver: 10, // a covered card's edge left of its permanent (PlayCard.module.css .under)
+  slivers: 3, // the most shown under one permanent; its badge counts them all
   stackEdge: 6, // a stack's offset edges above its top card
   handGap: 6,
   openingGap: 10,
@@ -165,7 +169,7 @@ export function splitShift(card: number): number {
 function laneWidth(lane: FitLane, card: number): number {
   if (!lane.slots) return FIT.laneInline;
   const slots = (lane.slots - lane.tapped) * card + lane.tapped * card * RATIO + (lane.split ?? 0) * splitShift(card);
-  return FIT.laneInline + slots + FIT.slotGap * (lane.slots - 1) + lane.attached * FIT.tuck;
+  return FIT.laneInline + slots + FIT.slotGap * (lane.slots - 1) + lane.attached * FIT.tuck + (lane.covered ?? 0) * FIT.sliver;
 }
 
 function handLayout(input: FitInput, band = 0, most = Infinity): { hand: number; step: number; scroll: boolean } {

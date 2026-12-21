@@ -241,7 +241,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       </div>
       <PlayTableDrawer root={root} asideRef={asideRef} aside={aside} opened={opened} listed={listed} listId={listId} fitHand={fit?.hand ?? null}
         opening={opening} stackOrder={stackOrder} stackDots={stackDots} stackAction={stackAction} pointed={pointed} setPointed={setPointed} closeList={closeList} />
-      <PlayTablePopups tip={tip} tipEffects={tipEffects} tipRef={tipRef} tipBox={tipBox} live={live} dock={dock}
+      <PlayTablePopups tip={tip} tipEffects={tipEffects} tipRef={tipRef} tipBox={tipBox} live={live} covered={shown?.covered} dock={dock}
         overlayPlacement={overlayPlacement} onOverlayDismiss={onOverlayDismiss} dragging={dragging} menu={menu} menuLabel={menuLabel}
         menuItems={menuItems} pendingCounters={pendingCounters} openCounters={openCounters} refocus={refocus} setMenu={setMenu}
         counters={counters} counterCard={counterCard} setCounters={setCounters} adapter={adapter} model={model}
