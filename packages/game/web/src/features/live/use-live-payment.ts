@@ -58,6 +58,8 @@ export function useLivePayment({
   if (payment !== payHeld) setPayHeld(payment);
   const [run, setRun] = useState<AutoPayRun | null>(null);
   const [note, setNote] = useState<{ readonly key: string | null; readonly resolving: boolean; readonly text: string } | null>(null);
+  // A special action's or declaration's note ends with its payment: those anchors repeat, stack handles do not.
+  if (note && note.key !== payKey && !note.key?.startsWith('stack:') && !/^(mana|spend_mana|mana_ability|mana_color)$/.test(asked?.reason.reason ?? '')) setNote(null);
   const runState = run ? autoPayState(run, request, view) : null;
   const running = runState === 'running' ? run : null;
   // New stops replace the host's auto-pay, so they wait for it to end; this
@@ -186,8 +188,9 @@ export function useLivePayment({
       runPlan({ anchor: payAnchor!, resolving: payResolving, token: asked.token, plan: [], taps: [] }, false);
     }
   });
-  // Without a payment anchor the server accepts one activation per decision.
-  const commit = (p: Production) => stage(payKey && pilot ? [...manual, p] : [p]);
+  // Without a payment anchor the server accepts one activation per decision;
+  // a declaration's Activate posts one too.
+  const commit = (p: Production) => stage(payKey && pilot && !production ? [...manual, p] : [p]);
   // CR 107.4e: a production stages once each hybrid symbol has its half;
   // until then the card asks for the next one.
   const commitHalves = (p: Production) => {
