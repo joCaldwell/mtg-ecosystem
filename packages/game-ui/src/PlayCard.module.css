@@ -31,7 +31,9 @@
    step). A pointed-at or focused card takes a white ring (in a fanned hand it
    also stands and rises: PlayTable.module.css); the preview shows it full size. */
 .slot[data-size='hand'] { --game-w: var(--game-hand-w, var(--game-card-w, 8rem)); margin-inline-end: calc(var(--game-hand-step, calc(var(--game-w) + .375rem)) - var(--game-w)); }
-.slot[data-size='hand']:last-of-type { margin-inline-end: 0; }
+/* The last thing the hand shows takes only its own width: its last card, the
+   last one a held card leaves, or the gap standing after them (PlayTable.module.css). */
+.slot[data-size='hand']:not(:has(~ :is([data-play-slot]:not([data-lifted]), [data-play-gap]))) { margin-inline-end: 0; }
 .slot[data-size='hand']:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), .slot[data-size='hand']:focus-within { z-index: 5; }
 .slot[data-tapped][data-size='tucked'] { inline-size: var(--game-h); }
 

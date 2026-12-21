@@ -517,7 +517,7 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
     takes: (ids, stack) => enabled && allowed(whole && stack ? stack : ids),
     point(x, y, ids) {
       if (!ordered || !ref.current) return;
-      slots.current ??= Array.from(ref.current.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'), (slot) => ({ slot, box: slot.getBoundingClientRect() }))
+      slots.current ??= Array.from(ref.current.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'), (slot) => ({ slot, box: resting(slot) }))
         .filter(({ slot }) => !ids.includes(slot.dataset.playFirst ?? ''));
       const next = locate(slots.current, x, y);
       latest.current = next.before;
@@ -555,6 +555,13 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
     /** Spread on the target element. */
     state: { 'data-eligible': eligible || undefined, 'data-target': target || undefined },
   };
+}
+
+/** Where `slot` rests: less any slide it is still making (useSlide). */
+function resting(slot: HTMLElement) {
+  const box = slot.getBoundingClientRect();
+  const slide = slot.getAnimations?.().length ? new DOMMatrixReadOnly(getComputedStyle(slot).transform).m41 : 0;
+  return new DOMRect(box.x - slide, box.y, box.width, box.height);
 }
 
 /** Where in a lane the pointer points. A lane may wrap: the visual line

@@ -33,12 +33,16 @@ export function useSlide(scope: { readonly current: HTMLElement | null }, order:
   const committed = useRef(order);
   const first = useRef<{ lefts: Map<string, number>; cards: ReturnType<typeof cardPlaces> } | null>(null);
   if (order !== committed.current && scope.current && !first.current) first.current = { lefts: slotLefts(scope.current, slots), cards: cardPlaces(scope.current) };
+  const sliding = useRef<(Animation | undefined)[]>([]);
   useLayoutEffect(() => {
     const from = first.current, element = scope.current;
     committed.current = order;
     first.current = null;
     if (!from || !element || typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    // Every new place is read before any slide starts, as a slide moves what it measures.
+    // Every new place is read before any slide starts, as a slide moves what
+    // it measures; a slide still running ends first, the old places having
+    // caught where it had brought each card.
+    for (const slide of sliding.current) slide?.cancel();
     const to = slotLefts(element, slots), cards = cardPlaces(element), shifts = new Map<HTMLElement, number>();
     for (const slot of element.querySelectorAll<HTMLElement>(slots)) {
       const was = from.lefts.get(slot.dataset.playFirst ?? ''), now = to.get(slot.dataset.playFirst ?? '');
@@ -61,7 +65,7 @@ export function useSlide(scope: { readonly current: HTMLElement | null }, order:
       const dx = source.x - card.x - lane, dy = source.y - card.y;
       return source.tapped !== card.tapped || Math.abs(dx) > .5 || Math.abs(dy) > .5 ? [{ slot: card.slot, node: card.node, dx, dy, from: source.tapped, to: card.tapped }] : [];
     });
-    for (const [slot, shift] of shifts) if (shift) slot.animate?.([{ transform: `translateX(${shift}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out', id: SLIDE });
+    sliding.current = [...shifts].map(([slot, shift]) => shift ? slot.animate?.([{ transform: `translateX(${shift}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out', id: SLIDE }) : undefined);
     for (const { slot, node, dx, dy, from: was, to: now } of turns) {
       slot.animate?.([{ translate: `${dx}px ${dy}px` }, { translate: '0px 0px' }], { duration: 160, easing: 'ease-out', id: SLIDE });
       if (was !== now) node.animate?.([{ transform: `rotate(${was ? 90 : 0}deg)` }, { transform: `rotate(${now ? 90 : 0}deg)` }], { duration: 160, easing: 'ease-out', id: SLIDE });
