@@ -106,7 +106,7 @@ try {
     await page.goto(`/play?deck=${deck.id}`);
     const bot = page.getByRole('button', { name: /^Bot 1:/ });
     await bot.click();
-    await page.getByRole('searchbox').fill(second.name);
+    await page.getByRole('searchbox', { name: 'Search decks' }).fill(second.name);
     await page.getByRole('dialog').getByText(second.name, { exact: true }).first().click();
     await page.getByRole('button', { name: 'Use this deck' }).click();
     await page.getByRole('button', { name: 'List', exact: true }).click();
@@ -114,6 +114,21 @@ try {
     await page.getByRole('link', { name: 'Back to Play' }).click();
     assert.ok((await bot.innerText()).includes(second.name));
     assert.equal(new URL(page.url()).searchParams.get('deck'), String(deck.id));
+  });
+
+  await check('An open game keeps Play setup available through server pairing and blocks a second launch', async () => {
+    const game = { id: 'a'.repeat(32), state: 'active', deck: { deck_id: deck.id, revision: deck.revision } };
+    await page.route('**/api/games', route => route.fulfill({ json: { games: [game] } }));
+    await page.goto(`/play?deck=${deck.id}&server=site`);
+    await page.getByRole('button', { name: 'Resume', exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Manage servers' }).click();
+    await page.getByRole('link', { name: 'Add server' }).first().click();
+    await page.getByRole('link', { name: 'Back to Play' }).click();
+    await page.getByRole('button', { name: 'Resume', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Your deck: ' + deck.name, exact: true }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('server'), 'site');
+    assert.equal(await page.getByRole('button', { name: 'Start game' }).count(), 0);
+    await page.unroute('**/api/games');
   });
 
   await check('Empty account and unreadable selected deck never leak another owner', async () => {

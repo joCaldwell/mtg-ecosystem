@@ -78,7 +78,7 @@ function screen(route: Route): ReactNode {
       const Loaded = loadedLiveGameModule()?.LiveGamePage;
       return Loaded ? <Loaded gameId={route.gameId} key={route.gameId} /> : <LazyLiveGamePage gameId={route.gameId} key={route.gameId} />;
     }
-    case "server-connect": return <ConnectServerPage />;
+    case "server-connect": return <ConnectServerPage deckId={route.deckId} server={route.server} />;
     case "servers": return <ServersPage deckId={route.deckId} server={route.server} />;
     case "playtest":
       return <PlaytestPage deckId={route.deckId} key={route.deckId} />;
@@ -126,8 +126,8 @@ export function SignedIn({ route }: { route: Route }) {
   useEffect(() => () => { clearSessionGameState(); clearDeckImageCache(); }, [session.user?.id]);
   useEffect(() => { if (route.page !== "play" || phone) cancelStartingLaunch(); }, [route.page, phone]);
   if (route.page === "login" || route.page === "signup") route = { page: "home" };
-  // Connecting a server is a standalone step, like sign-in, on any screen.
-  if (route.page === "server-connect") return screen(route);
+  // Pairing is standalone on every screen, but keeps the same Play setup.
+  if (route.page === "server-connect") return <PlaySetup>{screen(route)}</PlaySetup>;
   const showStarting = !phone && route.page === "play" && starting !== null;
   const LoadedStarting = showStarting ? loadedLiveGameModule()?.LiveGameStarting : undefined;
   const content = showStarting
