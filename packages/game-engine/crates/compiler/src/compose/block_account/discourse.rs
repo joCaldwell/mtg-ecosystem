@@ -13,7 +13,10 @@
 //!    chooser's own selection (CR 701.21a), an object a move hid
 //!    (CR 400.2), an instruction's objects before it acts, what the half an
 //!    "instead" replaces would have acted on (CR 614.15), cards a later
-//!    choice chose among in place (CR 608.2d).
+//!    choice chose among in place (CR 608.2d). After one card is picked from
+//!    several, "that card" does not see the several, and the "them" of a
+//!    later pick sees only the cards of the library both picks draw from
+//!    (CR 608.2c-d).
 //! 2. **Agreement.** Sort, number and noun (CR 608.2c): "that card" is not
 //!    a permanent (CR 109.2), "it" is one object, "that creature" agrees
 //!    with a described type.
