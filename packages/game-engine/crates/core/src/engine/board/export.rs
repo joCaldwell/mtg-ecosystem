@@ -527,7 +527,10 @@ impl Export<'_> {
         }
         let owner = txn.state.rules.cards.get(&top.card);
         let owner = owner.ok_or("permanent has no owner")?.owner;
-        if *default_controller != owner && self.returns_elsewhere(object, owner)? {
+        // Phased out, it keeps a controller nothing explains until it phases in
+        // (CR 702.26d); loaded, for good.
+        let kept = phased_out.is_some() && *controller != owner;
+        if (*default_controller != owner || kept) && self.returns_elsewhere(object, owner)? {
             self.drop_fact(at, own_id, DropKind::LastingEffect);
         }
         // CR 800.4m: it lasts until that player's turn would have begun.

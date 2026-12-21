@@ -760,7 +760,7 @@ fn a_loaded_board_exports_as_it_was_sent() {
     let borrower = id(&g, &cards, 3, "Brazen Borrower");
     exec(
         &mut g,
-        &format!("to_turn 3; to Main; chk can_cast {borrower}=n"),
+        &format!("chk can_cast {borrower}=y; to_turn 3; to Main; chk can_cast {borrower}=n"),
     );
 }
 
@@ -905,9 +905,9 @@ fn what_outlasts_its_host_or_its_player_exports() {
 
 /// CR 702.26a, 702.26g, 702.26n: Boots that phased out before their host come
 /// back without it, and a stolen creature when its departed thief's turn would
-/// have begun.
+/// have begun. CR 702.26d: one whose theft ended goes home as it phases in.
 #[test]
-fn a_permanent_that_phases_in_at_another_time_is_named() {
+fn a_permanent_that_phases_in_otherwise_is_named() {
     let cards = catalog(&[SWIFTFOOT_BOOTS, REALITY_RIPPLE, BLIND_WITH_ANGER]);
     let mut board = sent(
         Board::from_catalog(cards.clone(), "board")
@@ -931,30 +931,33 @@ fn a_permanent_that_phases_in_at_another_time_is_named() {
     let cast = |spell, target| format!("cast {spell}; t {target}; finish; settle_stack");
     let apart = format!("{}; pass; {}", cast(ripple, boots), cast(other, bears));
     let stolen = format!(
-        "pass 2; {}; {}; concede 0; req",
+        "pass 2; {}; {}",
         cast(blind, dreadmaw),
         cast(ripple, dreadmaw)
     );
-    for (script, handle, permanent, turn, here, loaded) in [
-        (apart, "0", boots, 3, "y", "n"),
-        (stolen, "1", dreadmaw, 1, "n", "y"),
+    let left = format!("{stolen}; concede 0; req");
+    let ended = format!("{stolen}; to_turn 3; to Main");
+    let phased = |permanent, here, loaded| {
+        [here, loaded].map(|phased| format!("phased {permanent}={phased}"))
+    };
+    let owned = ["2", "0"].map(|seat| format!("phased {dreadmaw}=n; ctrl {dreadmaw}={seat}"));
+    for (script, handle, kind, turn, seen) in [
+        (apart, "0", DropKind::PhaseIn, 3, phased(boots, "y", "n")),
+        (left, "1", DropKind::PhaseIn, 1, phased(dreadmaw, "n", "y")),
+        (ended, "1", DropKind::LastingEffect, 0, owned),
     ] {
         let mut g = start();
         exec(&mut g, &script);
         let out = exported(&g);
-        let mut rows = out
-            .dropped
-            .iter()
-            .filter(|row| row.kind == DropKind::PhaseIn);
+        let mut rows = out.dropped.iter().filter(|row| row.kind == kind);
         assert_eq!(
             (rows.next().map(|row| &row.at), rows.next()),
             (Some(&card(handle)), None)
         );
-        for (mut game, phased) in [(g, here), (self::start(&cards, &out.board), loaded)] {
-            exec(
-                &mut game,
-                &format!("to_turn {turn}; chk phased {permanent}={phased}"),
-            );
+        let games = [g, self::start(&cards, &out.board)];
+        for (mut game, seen) in games.into_iter().zip(seen) {
+            exec(&mut game, &format!("to_turn {turn}"));
+            check(&game, &seen);
         }
     }
 }
