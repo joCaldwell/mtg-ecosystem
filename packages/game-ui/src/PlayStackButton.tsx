@@ -13,7 +13,7 @@ import styles from './PlayStackButton.module.css';
 const PEEK_MS = 150, LINGER_MS = 220;
 /** The preview hangs this far under the bar. */
 const UNDER_BAR = 3;
-/** Past this many rows each one's line stays on one line; up to it, two. */
+/** Past this many rows each one's line stays on one line; up to it, three. */
 const LONG_AT = 6;
 
 /** Whose a stack object is, in the preview: "Your trigger", "Opponent 1". */

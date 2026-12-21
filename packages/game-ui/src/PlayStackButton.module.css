@@ -32,7 +32,7 @@
 .thumb.round { inline-size: 2.125rem; margin-inline: .375rem; border-radius: 999px; }
 .text { display: grid; min-inline-size: 0; }
 .name { font-size: var(--game-text-md); font-weight: 600; overflow-wrap: anywhere; }
-.sub { --game-mana-size: 1em; color: var(--game-muted); font-size: var(--game-text-body); overflow-wrap: anywhere; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.sub { --game-mana-size: 1em; color: var(--game-muted); font-size: var(--game-text-body); overflow-wrap: anywhere; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
 .rows[data-long] .sub { -webkit-line-clamp: 1; line-clamp: 1; }
 .action { display: flex; flex: none; justify-content: flex-end; padding: .5rem .25rem .125rem; }
 @media (forced-colors: active) { .tile, .slot[data-open]::after, .slot[data-wants]::after, .slot[data-target]::after { outline: 2px solid Highlight; } }
