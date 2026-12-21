@@ -537,6 +537,17 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
                 Resolved::Absent(_) => vec![],
             }
         }
+        // CR 608.2c: what an earlier step of the same sequence acted on.
+        SetExpr::Pool {
+            pool:
+                Ref::StepResult {
+                    role: mtg_contracts::kir::StepRole::Objects,
+                    ..
+                },
+        } => match txn.evaluated_objects(task, set)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => vec![],
+        },
         SetExpr::One {
             object: Ref::Source,
         } => vec![entry.source_id()?],

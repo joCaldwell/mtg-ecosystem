@@ -150,6 +150,10 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(hidden.face, { name: 'Face-down', typeLine: null, stats: null });
   assert.equal(hidden.hiddenFace?.name, printed.get(obj.oracle_id)?.name, 'its controller sees a face-down card (CR 708.5)');
   assert.equal(decisionImage(hidden, printed.get(obj.oracle_id)), null);
+  // CR 613.2b, 702.140e: a pile showing its face-down card has no ability of the cards beneath, and names only what this seat may see.
+  obj.merged = [{ oracle_id: '', face_down: true }, { oracle_id: 'under', name: 'Under', text: 'Flying' }, { oracle_id: '', face_down: true }];
+  assert.deepEqual(findCard(livePlayModel(fd, metadata, route)!).facts?.filter(f => /Merged|Flying/.test(f)), ['Merged with Under, a face-down card']);
+  obj.merged = [];
   assert.ok(decisionImage(undefined, printed.get(obj.oracle_id))?.startsWith('/api/card-images/private/grid/'));
   // CR 406.3, 702.143a: a foretold card is a card back to every seat, its face only to its owner, marked for all.
   const ex = structuredClone(fd);

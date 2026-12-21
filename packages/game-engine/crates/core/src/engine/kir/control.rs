@@ -81,7 +81,8 @@ pub(in crate::engine) struct PublicChoice<'a> {
     pub chooser: PlayerId,
     pub member: PlayerId,
     pub picks: &'a [Pick],
-    pub fate: mtg_contracts::PickFate,
+    /// None when the instruction acts on what was picked.
+    pub fate: Option<mtg_contracts::PickFate>,
     pub answers: Vec<(PlayerId, bool)>,
 }
 
@@ -869,14 +870,14 @@ impl Task {
                 if *shown_to == Shown::All || *shown_to == Shown::Only(viewer))
         })
     }
-    pub(in crate::engine) fn public_choice(&self) -> Option<PublicChoice<'_>> {
+    pub(in crate::engine) fn public_choice(&self, node: &Node) -> Option<PublicChoice<'_>> {
         let (decider, remaining, picks, fate, answers) = match &self.stage {
             Stage::Step(StepProgress::Collect {
                 remaining,
                 chosen,
                 shown: Some(fate),
                 ..
-            }) => (None, remaining, chosen.as_slice(), *fate, vec![]),
+            }) => (None, remaining, chosen.as_slice(), Some(*fate), vec![]),
             Stage::Ask(AskKind::Each {
                 decider,
                 remaining,
@@ -887,14 +888,14 @@ impl Task {
                 *decider,
                 remaining,
                 picks.as_slice(),
-                mtg_contracts::PickFate::Kept,
+                node.keeps_chosen().then_some(mtg_contracts::PickFate::Kept),
                 answers.clone(),
             ),
             Stage::Ask(AskKind::OptionalDraws { remaining, choices }) => (
                 None,
                 remaining,
                 &[][..],
-                mtg_contracts::PickFate::Kept,
+                None,
                 choices
                     .iter()
                     .map(|(p, n)| (*p, draw_accepted(n)))
@@ -1139,4 +1140,24 @@ fn operand_words(value: &serde_json::Value) -> String {
             .join(" "),
         other => other.to_string(),
     }
+}
+
+/// CR 701.54a: the players whose tempting action, begun by the resolving
+/// stack object, is not done.
+pub(in crate::engine) fn unfinished_temptations(
+    txn: &RulesTxn,
+) -> Result<BTreeSet<PlayerId>, String> {
+    use mtg_contracts::kir::KeywordAction;
+    let rules = &txn.state.rules;
+    let mut players = BTreeSet::new();
+    for frame in rules.frames.iter().chain([&rules.frame]) {
+        if let Frame::Kernel { task } = frame
+            && let Stage::FinishPlayerAction { player, .. } = task.stage
+            && let (Node::Perform { action, .. }, _) = txn.node_at(task)?
+            && *action == KeywordAction::Tempt
+        {
+            players.insert(player);
+        }
+    }
+    Ok(players)
 }

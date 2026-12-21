@@ -10,7 +10,7 @@ use mtg_contracts::kir::{ObjectDesignation, Verb};
 /// Turn numbers stay exact in every client's number type.
 const TURN_LIMIT: u64 = 1 << 48;
 
-type Lookup<'a> = dyn Fn(&str) -> Result<&'a Definition, CardGapIssue> + 'a;
+pub(super) type Lookup<'a> = dyn Fn(&str) -> Result<&'a Definition, CardGapIssue> + 'a;
 
 #[derive(Default)]
 struct Refusals(Vec<BoardRefusal>);
@@ -85,6 +85,16 @@ pub(super) fn single_facts(board: &BoardStart, lookup: &Lookup<'_>) -> Vec<Board
         Code::BadReference,
     );
     out.unless(board.players().count() > 1, &At::Board, Code::NoOpponent);
+    // CR 723.3c: a prepared permanent's copy takes a token's place too.
+    let slots = board.battlefield.iter().filter(|p| {
+        let token = matches!(p.kind, BoardPermanentKind::Token(_));
+        token || p.prepared
+    });
+    out.unless(
+        slots.count() <= capacities::TOKEN_CAPACITY as usize,
+        &At::Board,
+        Code::TooManyTokens,
+    );
     out.unexplained(&At::Board, &board.unexplained);
 
     let mut handles = BTreeSet::new();
@@ -120,11 +130,6 @@ fn player_facts(
             && !(amounts.into_iter().chain(player.mana.values())).any(Quantity::is_negative),
         at,
         Code::BadValue,
-    );
-    out.unless(
-        player.ring_temptations <= Quantity::zero(),
-        at,
-        Code::StatusNotAllowed,
     );
     let owned: BTreeSet<_> = board
         .owned_cards()
@@ -241,8 +246,19 @@ fn permanent_facts(
         at,
         Code::FaceDownKindUnknown,
     );
-    // Nothing loads a Ring-bearer yet. CR 702.26g: a permanent attached,
-    // through others, to itself has no host to phase in with.
+    // CR 701.54a: a tempted player chooses one bearer.
+    if permanent.ring_bearer {
+        let controller = permanent.controller;
+        let mut bearers = (board.battlefield.iter())
+            .filter(|other| other.ring_bearer && other.controller == controller);
+        let tempted = board
+            .player(controller)
+            .is_none_or(|player| player.ring_temptations != Quantity::zero());
+        let first = bearers.next().is_some_and(|p| p.handle == permanent.handle);
+        out.unless(tempted && first, at, Code::BadValue);
+    }
+    // CR 702.26g: a permanent attached, through others, to itself has no
+    // host to phase in with.
     let host_of = |of: &BoardPermanent| match &of.attached_to {
         Some(BoardHost::Permanent(host)) => board.battlefield.iter().find(|p| p.handle == *host),
         _ => None,
@@ -253,13 +269,21 @@ fn permanent_facts(
             .any(|host| host.handle == permanent.handle)
     };
     out.unless(
-        !permanent.ring_bearer && !(permanent.phased_out && own_host()),
+        !(permanent.phased_out && own_host()),
         at,
         Code::StatusNotAllowed,
     );
     let oracle_id = match &permanent.kind {
         BoardPermanentKind::Card { oracle_id } => oracle_id,
-        BoardPermanentKind::Token(_) => return out.add(at, Code::TokenNotLoaded),
+        BoardPermanentKind::Token(token) => {
+            return match tokens::find(token, lookup) {
+                Ok(found) => {
+                    let definition = found.recipe.definition(String::new());
+                    card_facts(out, at, permanent, &definition)
+                }
+                Err(code) => out.add(at, code),
+            };
+        }
         BoardPermanentKind::Copy { .. } => return out.add(at, Code::CopyNotLoaded),
     };
     if let Some(definition) = out.definition(at, oracle_id, lookup) {
@@ -283,8 +307,9 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
     let printed_down = card.face_down.as_ref().map(|down| down.kind);
     let down_allowed = match permanent.face_down {
         None | Some(BoardFaceDown::Unknown) => true,
-        // CR 701.40a, 701.58a: any card can be manifested or cloaked.
-        Some(BoardFaceDown::Manifest | BoardFaceDown::Cloak) => true,
+        // CR 701.40a, 701.58a: any card can be manifested or cloaked, and
+        // CR 111.6: a token isn't one.
+        Some(BoardFaceDown::Manifest | BoardFaceDown::Cloak) => permanent.kind.card().is_some(),
         Some(BoardFaceDown::Morph) => matches!(
             printed_down,
             Some(FaceDownKind::Morph | FaceDownKind::Megamorph)
@@ -385,9 +410,7 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
 /// contradict, else whatever the first check of state-based actions would
 /// do (CR 704.3). An invalid state is an error, never a refusal.
 pub(super) fn opening(prepared: &Prepared) -> Result<Vec<BoardRefusal>, String> {
-    let Some(PreparedMatch::Board(loaded)) = &prepared.match_source else {
-        return Err("not a game from a board".into());
-    };
+    let loaded = prepared.loaded_board().ok_or("not a game from a board")?;
     let txn = RulesTxn::build(std::sync::Arc::new(prepared.clone()))?;
     let handles: BTreeMap<_, _> = loaded.cards.iter().map(|(h, card)| (*card, h)).collect();
     let handle = |object: ObjectId| match handles.get(&object.card) {

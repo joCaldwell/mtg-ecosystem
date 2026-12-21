@@ -56,6 +56,21 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
   const nothingToShow = state.cards.length === 0 && !layout.groups.some(group => group.proposedAdds?.length);
   const nothingMatches = !!filter && matchCount(filter) === 0;
 
+  const commanderOnly = !filter && layout.groups.length === 0 && layout.maybe.length === 0 && layout.companions.length === 0;
+  const start = emptyAction && (nothingToShow || commanderOnly) && (
+    <section className={styles.start}>
+      <h2>{nothingToShow ? "Start your deck" : `Fill the other ${Math.max(0, 100 - layout.commanders.length)}`}</h2>
+      <div className={styles.actions}>{emptyAction}</div>
+    </section>
+  );
+  const markerKey = !viewer && legend.length > 0 && <p className={styles.legend}>
+    {legend.map((kind) => (
+      <Text key={kind} tone="faint" size="xs" className={styles.legendItem}>
+        <Mark kind={kind} decorative /> {MARK_LABEL[kind]}
+      </Text>
+    ))}
+  </p>;
+
   return <>
     <div
       ref={scroll}
@@ -65,9 +80,9 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
       tabIndex={readOnly ? undefined : -1}
       className={readOnly ? styles.flow : styles.scroll}
     >
-      <div data-deck-list-content className={styles.content}>
+      <div data-deck-list-content data-starting={start ? "" : undefined} className={styles.content}>
         {nothingToShow ? (
-          <EmptyState icon="decks" title="No cards yet" action={emptyAction} />
+          start || <EmptyState icon="decks" title="No cards yet" />
         ) : nothingMatches ? (
           <p className={styles.noMatches}>{noMatchesLine(ui.searchTerm, ui.tagIds.length > 0 || (!!view.live && view.live.value !== "all"))}</p>
         ) : (
@@ -125,22 +140,13 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
                 </div>
               ))}
             </div>
-            {/* Only the commander so far: the rest of the deck is the next step. */}
-            {emptyAction && !filter && layout.groups.length === 0 && layout.maybe.length === 0 && layout.companions.length === 0 &&
-              <EmptyState title={`Fill the other ${Math.max(0, 100 - layout.commanders.length)}`} action={emptyAction} />}
-            {starter && !filter && <div className={styles.starter}>{starter}</div>}
+            {start && markerKey}
+            {start || (starter && !filter && <div className={styles.starter}>{starter}</div>)}
             <MaybeList cards={layout.maybe} filter={filter} />
             <TokenList filter={filter} />
+            {!start && markerKey}
           </>
         )}
-        {/* The markers are the owner's workflow; a viewer's list has none. */}
-        {!viewer && !nothingToShow && !nothingMatches && legend.length > 0 && <p className={styles.legend}>
-          {legend.map((kind) => (
-            <Text key={kind} tone="faint" size="xs" className={styles.legendItem}>
-              <Mark kind={kind} decorative /> {MARK_LABEL[kind]}
-            </Text>
-          ))}
-        </p>}
       </div>
     </div>
     {EditorEffects && <EditorEffects scroll={scroll} filterActive={matches.active} />}

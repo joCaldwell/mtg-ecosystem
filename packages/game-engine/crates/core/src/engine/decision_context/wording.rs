@@ -1,8 +1,7 @@
 //! Immediate tasks for the deciding seat. Only the projected shape can authorize an answer.
 use super::*;
 use mtg_contracts::kir::{
-    Atom, ChoiceBy, ChoiceDomain, CounterKind, Destination, Node, Pred, Ref, SetExpr, Verb,
-    ZoneExpr,
+    Atom, ChoiceBy, ChoiceDomain, CounterKind, Destination, Node, Pred, SetExpr, Verb, ZoneExpr,
 };
 use mtg_view::{ChooseValueKind, LibraryPartitionEnd};
 mod decline;
@@ -129,20 +128,6 @@ fn kind_name(kind: &CardKind) -> &'static str {
         CardKind::Planeswalker => "planeswalker",
         CardKind::Kindred => "kindred",
     }
-}
-
-/// Whether a choice's instruction acts on what was not chosen ("the rest").
-pub(super) fn keeps_chosen(node: Option<&Node>) -> bool {
-    let Some(Node::Choose { var, body, .. }) = node else {
-        return false;
-    };
-    let unchosen = Atom::IsNot {
-        object: Ref::BoundVar { id: *var },
-    };
-    body.any_verb(&mut |verb| {
-        matches!(verb, Verb::Destroy { what, .. } | Verb::Sacrifice { what, .. } | Verb::Move { what, .. }
-            if matches!(what, SetExpr::Matching { filter, .. } if filter.0.contains(&unchosen)))
-    })
 }
 
 /// CR 101.4: a counted choice names its domain's one card type, if it has one.
@@ -363,6 +348,7 @@ fn slot_labels(
             name,
             empty,
             original: None,
+            mode: None,
             requirement,
         });
     }
@@ -970,7 +956,7 @@ pub(super) fn describe(
         }
         // CR 101.4: chosen permanents stay when the rest are acted on.
         ChooseForEach { slot, member } => {
-            let (verb, none) = if keeps_chosen(node) {
+            let (verb, none) = if node.is_some_and(Node::keeps_chosen) {
                 ("Keep", "Keep none")
             } else {
                 ("Choose", "Choose none")

@@ -221,6 +221,7 @@ mod designations;
 mod emblems;
 mod linked_returns;
 mod merge;
+mod ring;
 pub(crate) mod rooms;
 pub use designations::RuleTriggeredAbility;
 pub mod replacement;

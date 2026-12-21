@@ -6946,6 +6946,13 @@
             "null"
           ]
         },
+        "mode": {
+          "description": "CR 700.2, 707.10: the printed line of the chosen mode `original` is a\ntarget of; absent when nothing modal is being retargeted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "name": {
           "type": "string"
         },
@@ -8289,6 +8296,13 @@
             "null"
           ]
         },
+        "source_oracle_id": {
+          "description": "CR 113.7a, 113.10, 608.2h: the card the source was last known as,\nonly when the ability is printed on another card, `oracle_id`. Absent\nfor a face-down source (CR 708.2) and a token that copies no card.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "text": {
           "description": "CR 113.7a: the line the ability was activated from, as it was then.",
           "type": [
@@ -9384,8 +9398,11 @@
           "type": "array"
         },
         "creator": {
-          "description": "Oracle identity of the face that created the emblem.",
-          "type": "string"
+          "description": "Oracle identity of the face that created the emblem; none for The\nRing, which the rules make.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "name": {
           "type": [
@@ -9402,7 +9419,6 @@
       },
       "required": [
         "owner",
-        "creator",
         "abilities"
       ],
       "type": "object"

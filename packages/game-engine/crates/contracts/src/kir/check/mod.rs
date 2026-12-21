@@ -257,9 +257,6 @@ struct Walk<'a, 'e> {
     action: Option<(u32, Ref)>,
     /// CR 701.44d, 701.50c: the member whose own action the next node is.
     acting_member: Option<u32>,
-    /// CR 701.54c: the node is one half of an adjacent named command-zone
-    /// grant and the tempting action that follows it ([`Walk::sequence`]).
-    tempting: bool,
     /// When scanning, every reference read ([`member_amount`]).
     reads: BTreeSet<Ref>,
     /// When scanning a part amount, the reads that can be absent
@@ -517,7 +514,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             bound_reads: BTreeSet::new(),
             action: None,
             acting_member: None,
-            tempting: false,
             reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
