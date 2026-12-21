@@ -199,6 +199,8 @@ pub enum UnexplainedFact {
     DayNight,
     Experience,
     Rad,
+    /// CR 731.2: cards under the one listed.
+    MergedCards,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

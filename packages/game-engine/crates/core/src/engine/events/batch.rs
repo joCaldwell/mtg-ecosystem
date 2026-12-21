@@ -515,15 +515,8 @@ fn facts(
                         match d.recipient {
                             DamageRecipient::Player { player } => {
                                 players.insert(player);
-                                if txn
-                                    .state
-                                    .rules
-                                    .commanders
-                                    .history(d.source.object.card)
-                                    .is_some()
-                                {
-                                    commander_damage.insert((d.source.object.card, player));
-                                }
+                                let cards = txn.commander_cards(d.source.components());
+                                commander_damage.extend(cards.into_iter().map(|c| (c, player)));
                             }
                             DamageRecipient::Permanent { object } => {
                                 if txn.current(object).is_ok() {
@@ -636,6 +629,9 @@ fn facts(
             | ProposedEvent::Tap { object }
             | ProposedEvent::Move { object, .. } => {
                 objects.insert(*object);
+            }
+            ProposedEvent::Mutate { object, spell, .. } => {
+                objects.extend([*object, *spell]);
             }
             // CR 702.26g: the attachments the closure adds change too.
             ProposedEvent::PhaseOut { objects: selected } => {

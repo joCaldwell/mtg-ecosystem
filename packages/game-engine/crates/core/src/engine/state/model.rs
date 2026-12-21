@@ -234,6 +234,12 @@ pub struct Object {
     /// (CR 613.7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_ends: Option<CopyEnd>,
+    /// CR 731.2: the components of this merged permanent, topmost first and
+    /// this object's own card among them; empty while nothing merged with
+    /// it. Only this row holds the others, each as the incarnation it was
+    /// when it merged. `copy` holds the values they give it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<ObjectId>,
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,

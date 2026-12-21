@@ -237,6 +237,7 @@ struct TriggerMember<'a> {
 type CommittedTrigger<'a> = (
     Option<&'a TriggerOccurrenceId>,
     Option<ObjectId>,
+    Option<copiable_identity::ValuesKey>,
     EffectiveTriggerAbility,
     WitnessMember,
     u32,
@@ -260,7 +261,7 @@ impl<'a> TriggerOccurrences<'a> {
     fn insert_committed(
         &mut self,
         event: &'a TriggerOccurrenceId,
-        source: Option<ObjectId>,
+        (source, key): (Option<ObjectId>, Option<copiable_identity::ValuesKey>),
         ability: EffectiveTriggerAbility,
         member: WitnessMember,
         repeat: u32,
@@ -269,7 +270,7 @@ impl<'a> TriggerOccurrences<'a> {
         // their group starts at a different member of the same publication.
         let occurrence = matches!(member, WitnessMember::BlockPair(_)).then_some(event);
         self.committed
-            .insert((occurrence, source, ability, member, repeat))
+            .insert((occurrence, source, key, ability, member, repeat))
     }
 }
 
@@ -548,6 +549,10 @@ struct EventObjectBinding {
     last_known: Option<Box<ObjectBefore>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     handles: Vec<publish::StoredObjectHandle>,
+    /// CR 731.3c: the other new objects, in the same zone, that a merged
+    /// permanent became.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    others: Vec<ObjectId>,
 }
 
 struct EventObjectEvidence<'a> {
@@ -562,6 +567,24 @@ impl<'a> From<&'a ObjectBefore> for EventObjectEvidence<'a> {
             id: facts.object,
             zone: facts.zone,
             facts: Some(facts),
+        }
+    }
+}
+
+impl EventObjectBinding {
+    fn objects(&self) -> impl Iterator<Item = ObjectId> + '_ {
+        [self.facts.object]
+            .into_iter()
+            .chain(self.others.iter().copied())
+    }
+
+    /// CR 731.3c: what acts on one card must act on each, so a reader of one
+    /// refuses instead of taking the first.
+    fn single(&self) -> Result<(), String> {
+        if self.others.is_empty() {
+            Ok(())
+        } else {
+            Err("one card read from a merged permanent's several".into())
         }
     }
 }
@@ -608,6 +631,7 @@ impl EventBinding {
                     facts: Box::new(facts),
                     last_known: None,
                     handles: Vec::new(),
+                    others: witness.other_successors(role),
                 },
             );
         }
@@ -712,36 +736,79 @@ impl EventBinding {
         &self,
         txn: &RulesTxn,
         role: EventObjectRole,
-    ) -> Option<ObjectBefore> {
-        let row = self.objects.get(&role)?;
-        Some(
+    ) -> Result<Option<ObjectBefore>, String> {
+        let Some(row) = self.objects.get(&role) else {
+            return Ok(None);
+        };
+        row.single()?;
+        Ok(Some(
             txn.current_source_facts(row.facts.object)
                 .ok()
                 .filter(|facts| facts.zone == row.facts.zone)
                 .unwrap_or_else(|| row.last_known.as_deref().unwrap_or(&row.facts).clone()),
-        )
+        ))
+    }
+
+    /// CR 108.3, 731.3c: the owner of an event object, one for all of a
+    /// merged permanent's cards.
+    pub(super) fn owner(&self, role: EventObjectRole) -> Option<PlayerId> {
+        self.objects.get(&role).map(|row| row.facts.owner)
     }
 
     /// CR 603.7c: a delayed permanent action keeps the occurrence's
     /// incarnation even when it has already left the battlefield. A
     /// death's successor card is captured only in the graveyard the
     /// trigger saw it go to (CR 400.7e).
-    pub(super) fn captured_object_at_match(&self, role: EventObjectRole) -> Option<ObjectId> {
-        let facts = &self.objects.get(&role)?.facts;
-        (facts.zone == Zone::Battlefield
+    pub(super) fn captured_object_at_match(
+        &self,
+        role: EventObjectRole,
+    ) -> Result<Option<ObjectId>, String> {
+        if let Some(row) = self.objects.get(&role) {
+            row.single()?;
+        }
+        Ok(self.captured_objects_at_match(role).first().copied())
+    }
+
+    /// CR 731.3c: every such object, a merged permanent's cards included.
+    pub(super) fn captured_objects_at_match(&self, role: EventObjectRole) -> Vec<ObjectId> {
+        let Some(row) = self.objects.get(&role) else {
+            return vec![];
+        };
+        let facts = &row.facts;
+        if facts.zone == Zone::Battlefield
             || role == EventObjectRole::ZoneChangeSuccessor
-                && matches!(facts.zone, Zone::Graveyard { .. }))
-        .then_some(facts.object)
+                && matches!(facts.zone, Zone::Graveyard { .. })
+        {
+            row.objects().collect()
+        } else {
+            vec![]
+        }
     }
 
     /// CR 400.7: acting on an event object requires the same incarnation
     /// in its expected zone, even when the card has since returned.
-    pub(super) fn live_object(&self, txn: &RulesTxn, role: EventObjectRole) -> Option<ObjectId> {
-        let facts = &self.objects.get(&role)?.facts;
-        txn.current(facts.object)
-            .ok()
-            .filter(|current| current.zone == facts.zone && current.phased_out.is_none())
-            .map(|current| current.id)
+    pub(super) fn live_object(
+        &self,
+        txn: &RulesTxn,
+        role: EventObjectRole,
+    ) -> Result<Option<ObjectId>, String> {
+        let live = self.live_objects(txn, role);
+        if !live.is_empty() {
+            self.objects[&role].single()?;
+        }
+        Ok(live.first().copied())
+    }
+
+    /// CR 731.3c: every such object, a merged permanent's cards included.
+    pub(super) fn live_objects(&self, txn: &RulesTxn, role: EventObjectRole) -> Vec<ObjectId> {
+        let row = self.objects.get(&role);
+        row.into_iter()
+            .flat_map(|row| row.objects().map(|object| (object, row.facts.zone)))
+            .filter_map(|(object, zone)| {
+                let current = txn.current(object).ok()?;
+                (current.zone == zone && current.phased_out.is_none()).then_some(current.id)
+            })
+            .collect()
     }
 
     pub(super) fn handles(&self, object: ObjectId) -> Option<&[publish::StoredObjectHandle]> {
@@ -821,6 +888,7 @@ impl EventBinding {
             game.validate_fact_identity(facts)?;
             if facts.object != evidence.id
                 || facts.zone != evidence.zone
+                || row.others != witness.other_successors(role)
                 || evidence
                     .facts
                     .is_some_and(|expected| expected != facts.as_ref())
@@ -1162,6 +1230,10 @@ pub enum TriggerEventWitness {
         /// read its characteristics, retained only when it did.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         card: Option<Box<ObjectBefore>>,
+        /// CR 731.3: the one object of a merged permanent this names as it is
+        /// put into its zone; none for the permanent, which left once.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<ObjectId>,
     },
     TokenEntered {
         object: ObjectId,
@@ -1261,6 +1333,7 @@ pub struct DeclaredAttacker {
 enum WitnessMember {
     Actual(EventId),
     CounterUnit { member: EventId, ordinal: u32 },
+    Part { member: EventId, object: ObjectId },
     BlockPair(BlockPair),
 }
 
@@ -1330,6 +1403,14 @@ impl TriggerEventWitness {
             Self::CounterChanged { member, change, .. } => Some(WitnessMember::Actual(
                 change.with_entry.as_ref().unwrap_or(member).clone(),
             )),
+            Self::ZoneChange {
+                member,
+                part: Some(object),
+                ..
+            } => Some(WitnessMember::Part {
+                member: member.clone(),
+                object: *object,
+            }),
             Self::ZoneChange { member, .. }
             | Self::ManaProduced { member, .. }
             | Self::Discarded { member, .. }
@@ -1387,6 +1468,9 @@ impl TriggerEventWitness {
             Self::ManaProduced { production, .. } => Some(production.source),
             Self::Entered { entrant, .. } => Some(entrant.object),
             Self::BecameTarget { target, .. } => Some(target.object),
+            Self::ZoneChange {
+                part: Some(object), ..
+            } => Some(*object),
             Self::ZoneChange { change: m, .. } => Some(if m.destination == Zone::Battlefield {
                 m.successor
             } else {
@@ -1464,6 +1548,17 @@ impl TriggerEventWitness {
         Ok(Some(source))
     }
 
+    /// CR 731.3c: what else a merged permanent became in the zone that names
+    /// its `ZoneChangeSuccessor`.
+    fn other_successors(&self, role: EventObjectRole) -> Vec<ObjectId> {
+        match self {
+            Self::ZoneChange { change, .. } if role == EventObjectRole::ZoneChangeSuccessor => {
+                change.landed().skip(1).collect()
+            }
+            _ => vec![],
+        }
+    }
+
     fn object_evidence(&self, role: EventObjectRole) -> Option<EventObjectEvidence<'_>> {
         use EventObjectRole as Role;
         let appearance = |id, zone| EventObjectEvidence {
@@ -1495,7 +1590,10 @@ impl TriggerEventWitness {
                     // the binding never resolves to a face-down card.
                     || self.leaves() && change.destination == Zone::Exile =>
             {
-                return Some(appearance(change.successor, change.destination));
+                return change
+                    .landed()
+                    .next()
+                    .map(|card| appearance(card, change.destination));
             }
             (
                 Self::Entered {
@@ -1754,6 +1852,20 @@ impl TriggerEventWitness {
             _ => None,
         }
     }
+    /// CR 731.3: a merged permanent's departure, once for each new object.
+    pub(super) fn parts(&self) -> Vec<Self> {
+        let Self::ZoneChange { change, .. } = self else {
+            return vec![];
+        };
+        let parts = change.components.iter().map(|moved| {
+            let mut witness = self.clone();
+            if let Self::ZoneChange { part, .. } = &mut witness {
+                *part = Some(moved.successor);
+            }
+            witness
+        });
+        parts.collect()
+    }
     /// CR 603.10a: leaves-the-battlefield events look back in time.
     fn looks_back(&self) -> bool {
         self.leaves() || matches!(self, Self::Sacrificed { .. })
@@ -1761,7 +1873,7 @@ impl TriggerEventWitness {
     /// CR 603.6c: a zone change or a phased-in permanent leaving the game.
     fn leaves(&self) -> bool {
         matches!(self, Self::PermanentLeftGame { .. })
-            || matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && m.destination != Zone::Battlefield)
+            || matches!(self, Self::ZoneChange { change: m, part: None, .. } if m.from == Zone::Battlefield && m.destination != Zone::Battlefield)
     }
     /// CR 603.6c: a leave whose card was put into `to` (none: any zone).
     /// A permanent leaving the game names no zone.
@@ -1779,11 +1891,26 @@ impl TriggerEventWitness {
     /// CR 603.6c, 603.10a: a move into or out of a graveyard.
     pub(super) fn involves_graveyard(&self) -> bool {
         self.leaves_graveyard()
-            || matches!(self, Self::ZoneChange { change: m, .. }
-                if matches!(m.destination, Zone::Graveyard { .. }))
+            || self
+                .arrival()
+                .is_some_and(|arrival| matches!(arrival.destination, Zone::Graveyard { .. }))
+    }
+    /// CR 400.7, 731.3: the one object this move put into a zone; none for a
+    /// merged permanent, each of whose objects has its own witness.
+    pub(super) fn arrival(&self) -> Option<ComponentMove> {
+        let Self::ZoneChange { change, part, .. } = self else {
+            return None;
+        };
+        match part {
+            Some(part) => change.arrivals().find(|moved| moved.successor == *part),
+            None => change
+                .arrivals()
+                .next()
+                .filter(|_| change.components.is_empty()),
+        }
     }
     pub(super) fn dies(&self) -> bool {
-        matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && matches!(m.destination, Zone::Graveyard { .. }))
+        matches!(self, Self::ZoneChange { change: m, part: None, .. } if m.from == Zone::Battlefield && matches!(m.destination, Zone::Graveyard { .. }))
     }
     fn enters(&self) -> bool {
         matches!(self, Self::TokenEntered { .. } | Self::Entered { .. })

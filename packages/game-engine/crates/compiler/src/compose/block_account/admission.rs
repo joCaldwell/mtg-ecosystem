@@ -479,9 +479,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
         // CR 603.8: a state trigger reads only its condition.
         T::State(_) => trigger.first_unread_field(&["condition"]).is_none(),
         T::PutIntoZone(put) => super::super::events::leave_destination(put).is_some(),
-        T::Variant33(change) => {
-            matches!(change.trigger, ast::TriggerVariant33Trigger::TurnedFaceUp)
-        }
+        T::Variant33(_) => true,
         _ => matches!(
             trigger,
             T::AnyOf(_)
@@ -617,6 +615,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::ManaSpent(_)
             | A::ManaSymbols(_)
             | A::Minus(_)
+            | A::MutationCount(_)
             | A::OpponentCount(_)
             | A::PerPlayerExtremum(_)
             | A::PlayerActionCount(_)

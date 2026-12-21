@@ -202,7 +202,7 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
             | PlayerExpr::Union { .. }
             | PlayerExpr::Where { .. } => return false,
         },
-        Amount::CostPayments { .. } | Amount::Fixed { .. } => {}
+        Amount::CostPayments { .. } | Amount::Mutations {} | Amount::Fixed { .. } => {}
     }
     true
 }

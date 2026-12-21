@@ -271,11 +271,37 @@ pub(in crate::compose) fn overload(
     block: u32,
     text: &str,
 ) -> Result<OptionalCostDeclaration, Failure> {
+    alternate_program(
+        keyword,
+        mtg_contracts::OVERLOAD_COST,
+        "Overload",
+        block,
+        text,
+    )
+}
+
+/// CR 702.140a: mutate is an alternative mana cost.
+pub(in crate::compose) fn mutate(
+    keyword: &ast::KeywordInstance,
+    block: u32,
+    text: &str,
+) -> Result<OptionalCostDeclaration, Failure> {
+    alternate_program(keyword, mtg_contracts::MUTATE_COST, "Mutate", block, text)
+}
+
+/// An alternative mana cost that also changes the spell's program.
+fn alternate_program(
+    keyword: &ast::KeywordInstance,
+    identity: &str,
+    name: &str,
+    block: u32,
+    text: &str,
+) -> Result<OptionalCostDeclaration, Failure> {
     Ok(OptionalCostDeclaration {
-        identity: mtg_contracts::OVERLOAD_COST.into(),
+        identity: identity.into(),
         source_block: block,
         terms: vec![CostTerm::Mana {
-            cost: keyword_mana(keyword, "Overload", text)?,
+            cost: keyword_mana(keyword, name, text)?,
         }],
         repeatable: false,
         permanent_completion: None,

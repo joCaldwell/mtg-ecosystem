@@ -444,6 +444,7 @@ impl SampleBuildWork {
                     face_down: None,
                     copy: super::projection::install_copy(history.copy.as_ref(), &self.mapping)?,
                     copy_ends: None,
+                    merged: Vec::new(),
                     deathtouch_damage: false,
                     exile_on_leave: false,
                     entry_haste: false,

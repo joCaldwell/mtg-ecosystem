@@ -133,7 +133,7 @@ impl ObjectFacts for DerivedObject<'_> {
         Some(card.owner)
     }
     fn commander_owner(&self) -> Option<Option<PlayerId>> {
-        Some(self.game.state.rules.commanders.owner(self.object.id.card))
+        Some(self.game.commander_of(self.object.components()))
     }
     fn controller(&self) -> PlayerId {
         self.object.controller
@@ -164,12 +164,7 @@ impl ObjectFacts for DerivedObject<'_> {
         self.object.tapped.into()
     }
     fn is_token(&self) -> Tri {
-        self.game
-            .state
-            .rules
-            .tokens
-            .contains_key(&self.object.id.card)
-            .into()
+        self.game.is_token_card(self.object.components()).into()
     }
     // CR 201.2: a proposed face is the spell's face on the stack.
     fn names(&self) -> Option<Vec<&str>> {
@@ -268,13 +263,7 @@ impl ObjectFacts for BeforeFacts<'_> {
         Some(self.fact.owner)
     }
     fn commander_owner(&self) -> Option<Option<PlayerId>> {
-        Some(
-            self.game
-                .state
-                .rules
-                .commanders
-                .owner(self.fact.object.card),
-        )
+        Some(self.game.commander_of(self.fact.components()))
     }
     fn controller(&self) -> PlayerId {
         self.fact.controller
@@ -295,12 +284,7 @@ impl ObjectFacts for BeforeFacts<'_> {
         self.fact.tapped.into()
     }
     fn is_token(&self) -> Tri {
-        self.game
-            .state
-            .rules
-            .tokens
-            .contains_key(&self.fact.object.card)
-            .into()
+        self.game.is_token_card(self.fact.components()).into()
     }
     fn names(&self) -> Option<Vec<&str>> {
         self.game.fact_names(self.fact).ok()
