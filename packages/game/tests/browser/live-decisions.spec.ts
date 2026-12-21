@@ -648,10 +648,10 @@ test('a seat that watches another choice sees its announced pick and fate, and t
 test('a target only on the stack is chosen on the stage, never opening the stack list', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   const proof = await host(page, 'aim');
-  const peek = page.getByRole('button', { name: /^Stack, 2 objects/ });
+  const stack = page.getByRole('button', { name: /^Stack, 2 objects/ });
   await page.locator('[data-stage-card]').first().getByRole('button', { name: /^Choose / }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
-  await expect(peek).toHaveAttribute('aria-expanded', 'false');
+  await expect(stack).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('which replacement applies first is chosen on the stage, its words whole, which Esc sets aside at once', async ({ page }) => {

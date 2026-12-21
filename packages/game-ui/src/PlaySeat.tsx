@@ -66,7 +66,7 @@ export function usePlainSeats(band: RefObject<HTMLElement | null>, layoutKey: st
  * independently of which board shows. While it is not shown, the host's candidates on it are counted on
  * the chip. `self` is the viewer's own chip: counters and designations step
  * and toggle in place. */
-export function PlaySeatView({ seat, width, cells, peeking = false, plain = false, lit = false, self = false, attached = [], shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
+export function PlaySeatView({ seat, width, cells, plain = false, lit = false, self = false, attached = [], shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
   /** The viewer's own chip. */
   self?: boolean;
@@ -84,8 +84,6 @@ export function PlaySeatView({ seat, width, cells, peeking = false, plain = fals
   width?: number | undefined;
   /** The band holds compact cells (FitResult.seatCells): see seatForm. */
   cells?: boolean | undefined;
-  /** The band hosts the stack peek: below FIT.seatNamed the seat gives its life steps to its name. */
-  peeking?: boolean;
   /** The seat's candidate word reads "Choose" (usePlainSeats); its title and name keep the host's. */
   plain?: boolean;
   /** A card attacking this seat is pointed at or focused. */
@@ -188,13 +186,12 @@ export function PlaySeatView({ seat, width, cells, peeking = false, plain = fals
   const candidate = host.candidate?.(seat.id) ?? null;
   // Candidates on a board, or in piles, the field does not show: the chip shows it.
   const choices = onShow && !showing ? candidateCount(seat.cards, host) + pileCandidates(seat.piles, host) : 0;
-  // A narrow seat gives its life steps' room to its name (beside the peek)
-  // and choices. The total still edits on click.
-  // A name beside the peek may still be cut short: its title holds it whole.
+  // A narrow seat gives its life steps' room to its name and choices. The
+  // total still edits on click. The name may still be cut short: its title
+  // holds it whole.
   const narrow = width !== undefined && width < FIT.seatNamed;
-  const cut = peeking && narrow;
-  const whole = seat.commander ? `${seat.name} (${seat.commander})` : cut ? seat.name : undefined;
-  const tight = width !== undefined && (cut || (width < FIT.seatSteps && (candidate !== null || choices > 0)));
+  const whole = seat.commander ? `${seat.name} (${seat.commander})` : narrow ? seat.name : undefined;
+  const tight = width !== undefined && (narrow || (width < FIT.seatSteps && (candidate !== null || choices > 0)));
   // Beside the seat's own choice a narrow seat counts its board's below the name, so neither is cut.
   // Its row there always stands, so the name and choice hold still as the count comes and goes.
   const below = candidate !== null && narrow;

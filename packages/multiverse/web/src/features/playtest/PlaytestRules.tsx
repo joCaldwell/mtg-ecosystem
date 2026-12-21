@@ -6,7 +6,7 @@ import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
 import { href } from "../../app/routes.ts";
 import { Button, ErrorLine, Icon, IconButton, Select } from "../../ui/index.ts";
 import { admissionMessage, OpenGame, openGame } from "../play/index.ts";
-import { crowdedRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
+import { tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
 import { boardStart, liveSeats, NO_CHOICES, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
 import { playerState, seatName } from "./playModel.ts";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
@@ -77,12 +77,12 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
   const server = servers.data?.site_host ? undefined : online?.id ?? null;
   const noServer: Unavailable["reason"] | null = !servers.data || server !== null ? null
     : servers.data.servers.some((x) => x.status === "update_required") ? "update_required" : servers.data.servers.length ? "server_offline" : "native_unconfigured";
-  const crowded = useMemo(() => crowdedRow(view), [view]);
+  const unsettled = useMemo(() => tableRow(view), [view]);
   const facts = useBoardTokens(view, printings);
-  const board = useMemo(() => facts.tokens && !crowded ? boardStart(s, facts.tokens, choices) : null, [f, s.cards, facts.tokens, choices, crowded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const board = useMemo(() => facts.tokens && !unsettled ? boardStart(s, facts.tokens, choices) : null, [f, s.cards, facts.tokens, choices, unsettled]); // eslint-disable-line react-hooks/exhaustive-deps
   const check = useBoardCheck(board, servers.data ? server : null, view, choices);
-  const rows = crowded ? [crowded] : check.rows;
-  const checking = !crowded && (check.checking || !board && !facts.failed || !servers.data && !servers.error);
+  const rows = unsettled ? [unsettled] : check.rows;
+  const checking = !unsettled && (check.checking || !board && !facts.failed || !servers.data && !servers.error);
 
   // Cards to fix are numbered in the list's order, those the table shows.
   const marks = useMemo(() => {

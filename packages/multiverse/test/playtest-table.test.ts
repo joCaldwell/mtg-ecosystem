@@ -743,7 +743,7 @@ test("a mid-game table reaches the rules engine whole: what it recorded, what th
   const treasure = { ...cards.treasure, oracle_text: "Sac it.", colors: [], power: null, toughness: null, keywords: [], makers: Array.from({ length: 20 }, (_, n) => `maker${n}`) };
   const choices = { ...NO_CHOICES, removed: new Set(["spare"]) }, before = structuredClone(view), board = boardStart(view.session, { treasure } as never, choices);
   const [you, bot, gone, idle] = board.seats as [any, any, any, any], on = Object.fromEntries(board.battlefield.map((x) => [x.handle, x]));
-  assert.partialDeepStrictEqual(board, { active: 0, turn: 6, step: "postcombat_main", lands_played: 1 });
+  assert.partialDeepStrictEqual(board, { active: 0, turn: 21, step: "postcombat_main", lands_played: 1 });
   assert.deepEqual(Object.keys(on), ["big", "aura", "odd", "gold", "copy", "hidden", "bot", "boss"], "in timestamp order");
   assert.partialDeepStrictEqual(on, {
     big: { damage: "2", counters: [["+1/+1", "1"]], ring_bearer: true, unexplained: ["power_toughness_set"], ready: true }, aura: { attached_to: { permanent: "big" } },

@@ -257,9 +257,11 @@ export function fixRow(view: PlaytestView, choices: BoardChoices, { at, code }: 
     ...(ANSWERS[name as keyof typeof ANSWERS] as (s: Subject, detail: unknown) => Answer)(s, detail),
   };
 }
-/** A game has four players: with more, one leaves before the board can be checked. */
-export function crowdedRow(view: PlaytestView): FixRow | null {
-  const others = liveSeats(view.session.frame).slice(1);
+/** What no board can say, settled before it is checked: more than four players, or the turn of one who left. */
+export function tableRow(view: PlaytestView): FixRow | null {
+  const { active } = view.session.frame, others = liveSeats(view.session.frame).slice(1);
+  if (active && !others.includes(active)) return { key: "left", title: seatName(view, active), reason: "They left the game during their turn.", seat: active,
+    fixes: [{ label: "Next turn", act: { type: "next-turn" } }] };
   return others.length <= 3 ? null : { key: "crowded", title: "This table", reason: "A game has at most three opponents.", ask: "Remove one",
     fixes: others.map((seat) => ({ label: seatName(view, seat), act: { type: "out", seat } })) };
 }

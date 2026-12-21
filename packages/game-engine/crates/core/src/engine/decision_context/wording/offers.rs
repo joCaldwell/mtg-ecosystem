@@ -424,7 +424,13 @@ fn request(frame: &Frame) -> Option<&ReplacementChoice> {
 
 /// CR 614.12c: an anchor-word option is labelled with its printed word.
 pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8) -> Option<String> {
-    if merging(frame) {
+    if matches!(
+        frame,
+        Frame::ResolutionChoice {
+            choice: ResolutionChoice::MergePlace,
+            ..
+        }
+    ) {
         return merge::PLACES
             .get(usize::from(index))
             .map(|place| (*place).into());
@@ -462,15 +468,60 @@ pub(in crate::engine::decision_context) fn arranged_card(
     Some(txn.physical_definition(id.card).ok()?.name.clone())
 }
 
-/// CR 702.140c: `frame` asks where the resolving spell merges.
-pub(super) fn merging(frame: &Frame) -> bool {
-    matches!(
-        frame,
-        Frame::ResolutionChoice {
-            choice: ResolutionChoice::MergePlace,
-            ..
+/// CR 731.3a-b: what a merged permanent's order is headed by: the spell or
+/// ability moving it as `viewer` sees it, else where its cards go.
+pub(super) fn arranging(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<String> {
+    let Frame::ReplacementOrder { order } = frame else {
+        return None;
+    };
+    let ReplacementChoice::Arrange { zone: to, .. } = &order.request.as_ref()?.choice else {
+        return None;
+    };
+    let mover = || {
+        let mut frame = txn.saved_frame(order.resume).ok()?;
+        loop {
+            let stack_id = match frame {
+                Frame::ManaAbility { activation } => {
+                    let source = txn.handle_for(viewer, activation.source).ok()?;
+                    return Some(object_candidate_text(txn, viewer, &source, false));
+                }
+                Frame::Resolve { frame }
+                | Frame::ResolutionPayment { frame, .. }
+                | Frame::ResolutionChoice { frame, .. } => Some(frame.stack_id),
+                _ => frame.announcement().map(|cast| cast.stack_id),
+            };
+            if let Some(id) = stack_id {
+                let entry = txn.entry(id).ok()?;
+                return source_name(txn, viewer, &entry_context(txn, viewer, entry));
+            }
+            frame = txn.saved_frame(frame.parent()?).ok()?;
         }
-    )
+    };
+    Some(mover().unwrap_or_else(|| zone(*to).into()))
+}
+
+/// CR 702.140c: the question where the resolving spell merges, naming the
+/// creature as `viewer` sees it.
+pub(super) fn merging(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<String> {
+    let Frame::ResolutionChoice {
+        frame,
+        choice: ResolutionChoice::MergePlace,
+    } = frame
+    else {
+        return None;
+    };
+    let host = merge::merging(txn, frame).ok().flatten();
+    let name = host
+        .and_then(|(_, host)| txn.handle_for(viewer, host).ok())
+        .map(|host| object_candidate_text(txn, viewer, &host, false));
+    let asked = name.and_then(|name| {
+        let short = name.split(',').next().unwrap_or_default();
+        [name.as_str(), short]
+            .map(|name| format!("Merge with {name}?"))
+            .into_iter()
+            .find(|prompt| prompt.chars().count() <= PROMPT_LIMIT)
+    });
+    Some(asked.unwrap_or_else(|| "Merge with this creature?".into()))
 }
 
 pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
@@ -487,7 +538,7 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
             },
             "Choose",
         ),
-        Some(Arrange { .. }) => ("Order the cards. The first goes on top.", "Set order"),
+        Some(Arrange { .. }) => ("Order them, top card first", "Set order"),
         Some(EntryCopy { .. }) => ("Choose what to copy", "Copy"),
         // CR 616.1: regeneration or a shield counter replaces the destroy.
         Some(Destroy { .. }) => ("Which effect replaces the destroy?", "Apply"),
@@ -1767,13 +1818,18 @@ fn mana_ability_extras(ability: &mtg_contracts::ManaAbility) -> Vec<String> {
     words
 }
 
-/// Keep short printed activations intact. For longer lines shorten only the effect.
+/// A named ability reads as its `holder`'s. Keep other short printed
+/// activations intact. For longer lines shorten only the effect.
 pub(in crate::engine::decision_context) fn activation(
     ability: &mtg_contracts::ActivatedAbility,
+    holder: impl FnOnce() -> Option<String>,
     source: Option<&DecisionSource>,
 ) -> String {
     const ACTIVATION_LABEL_LIMIT: usize = 56;
 
+    if let Some(name) = &ability.name {
+        return holder().map_or_else(|| name.clone(), |holder| format!("{holder}: {name}"));
+    }
     if let Some(text) = source.map(|s| s.text.trim_end_matches('.'))
         && !text.is_empty()
         && text.chars().count() <= ACTIVATION_LABEL_LIMIT

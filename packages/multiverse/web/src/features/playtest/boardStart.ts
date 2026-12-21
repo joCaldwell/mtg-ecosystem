@@ -65,6 +65,11 @@ export function engineSeats(f: Frame): (number | null)[] {
   const live = liveSeats(f);
   return [0, 1, 2, 3].map((at) => f.opponents.length <= 3 ? (live.includes(at) ? at : null) : live[at] ?? null);
 }
+/** The engine's turn number for a playtest turn ("your" count) at an engine
+ * seat. The engine counts every seat's turn, and the live game shows a round
+ * per four, unused seats and players who left included, so a game opens on the
+ * round the playtest called its turn. */
+export const engineTurn = (turn: number, seat: number) => (Math.max(1, turn) - 1) * 4 + seat + 1;
 export const seatMode = (f: Frame, seat: number, choices: BoardChoices): Opponents[number] =>
   choices.modes[seat] ?? (f.opponents[seat - 1]?.deck ? "bot" : "passive");
 /** How seats 1-3 play; an unused seat's mode says nothing. */
@@ -204,7 +209,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
   const monarch = seats.findIndex((seat) => seat !== null && stateOf(seat).monarch);
   return {
     seats: seats.map((seat) => seat === null ? "unused" : { playing: player(seat) }) as BoardStart["seats"],
-    active: at(f.active), turn: Math.max(1, f.turn), step: STEPS[f.phase], lands_played: choices.lands ?? f.lands_played ?? 0,
+    active: at(f.active), turn: engineTurn(f.turn, at(f.active)), step: STEPS[f.phase], lands_played: choices.lands ?? f.lands_played ?? 0,
     monarch: monarch < 0 ? null : monarch,
     // Timestamp order (CR 613.7); a permanent without one is older than any with.
     battlefield: held("battlefield").sort((a, b) => (f.objects[a]!.timestamp ?? 0) - (f.objects[b]!.timestamp ?? 0)).map(permanent),

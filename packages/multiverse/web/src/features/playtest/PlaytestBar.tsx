@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import {
-  TableAction, TableBar, TableBarBack, TableBarButton, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarRule, TableMenu, TableSteps,
+  TableAction, TableBar, TableBarBack, TableBarButton, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarRule, TableBarStack, TableMenu, TableSteps,
   useTableMenu, type TableMenuItem,
 } from "@multiverse/game-ui";
 import type { DeckCard, Mode, PlaytestAction, PlaytestView } from "../../api/client.ts";
@@ -46,6 +46,8 @@ export function BarShell({ identity, lead, center, trail, end, seat }: {
 
 export interface TableBarProps {
   view: PlaytestView;
+  /** Receives the stack button's room, for PlayTable to fill. */
+  stackSlot: (element: HTMLElement | null) => void;
   /** Set to open the Game menu at a point, as a right-click on the table does. */
   gameMenuAt?: RefObject<((x: number, y: number) => void) | null>;
   /** How many effects the Effects panel lists. */
@@ -112,6 +114,7 @@ export function PlaytestBar(p: TableBarProps) {
         ref={(el) => { p.rollButton.current = el; }} onClick={() => p.onDialog(p.trayOpen ? null : "roll")} />
       <TableBarButton icon="notes" label="Notes" aria-pressed={p.drawer === "notes"}
         onClick={() => p.onDrawer(p.drawer === "notes" ? null : "notes")} />
+      <TableBarStack slot={p.stackSlot} />
       <TableBarButton icon="log" label="Log" aria-pressed={p.drawer === "log"}
         onClick={() => p.onDrawer(p.drawer === "log" ? null : "log")} />
       <TableBarButton icon="sparkle" label={`Effects: ${p.effects}`} title="Effects" badge={p.effects || undefined}
