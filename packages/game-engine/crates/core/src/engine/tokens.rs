@@ -10,7 +10,7 @@ use mtg_contracts::{
 // Generic live-object cap. Physical token identities are never reused,
 // including after a token ceases; history is retained independently.
 pub const TOKEN_CAPACITY: u32 = capacities::TOKEN_CAPACITY;
-const TOKEN_ID_START: u32 = 1 << 31;
+pub(super) const TOKEN_ID_START: u32 = 1 << 31;
 pub(super) fn quantity_is_zero(n: &Quantity) -> bool {
     *n == Quantity::zero()
 }
@@ -1335,6 +1335,10 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
     {
         return Err("snapshot token capacity invariant".into());
     }
+    let board = txn.prepared.loaded_board();
+    if board.is_some_and(|board| txn.state.rules.tokens.len() < board.token_count()) {
+        return Err("snapshot board token invariant".into());
+    }
     for (i, (id, t)) in txn.state.rules.tokens.iter().enumerate() {
         if Some(id.0)
             != u32::try_from(i)
@@ -1357,6 +1361,18 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
             })
         {
             return Err("snapshot token physical identity invariant".into());
+        }
+        // No instruction made a board's own token: the board gives it whole.
+        if let Some(loaded) = board.and_then(|board| board.token(*id)) {
+            let card = txn.state.rules.cards.get(id);
+            if *t != loaded.identity
+                || card.is_none_or(|card| {
+                    card.owner != loaded.owner || card.oracle_id != format!("token:{}", id.0)
+                })
+            {
+                return Err("snapshot board token invariant".into());
+            }
+            continue;
         }
         if let TokenTemplate::PrepareCopy { prepare_oracle_id } = &t.spec {
             // CR 723.3c: after casting, the source may be unprepared or gone.
