@@ -163,12 +163,7 @@ impl Walk<'_, '_> {
                 || !matches!(self.env.context, Context::Triggered | Context::Activated)
                 || self.env.event.is_some_and(|event| {
                     event.alternatives().any(|e| {
-                        e.looks_back()
-                            && e.object().is_some_and(|p| {
-                                p.0.contains(&Atom::Is {
-                                    object: Ref::Source,
-                                })
-                            })
+                        e.looks_back() && e.object().is_some_and(|p| p.is_ref(Ref::Source))
                     })
                 })
             {

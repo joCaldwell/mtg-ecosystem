@@ -2013,7 +2013,7 @@ fn finish_kernel_payment(
     }
 }
 
-/// CR 118.11–12: "If you do" reads the legal start of payment (CR 118.12),
+/// CR 118.11, 118.12: "If you do" reads the legal start of payment,
 /// even if replacement changes or prevents the event in the committed batch.
 fn pay_object(
     txn: &mut RulesTxn,

@@ -507,8 +507,14 @@ fn paid_sentence<'e>(
         }
         // The bare imperative has an implicit payer. The reference account
         // must prove its object is the source when wrapping the payment.
-        ast::Effect::Exile(_)
-            if outcome == Outcome::Performed && step.first_unread_field(&["what"]).is_none() =>
+        ast::Effect::Exile(exile)
+            if outcome == Outcome::Performed
+                && who.is_none()
+                && matches!(
+                    exile.what.as_ref(),
+                    ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) | ast::ObjectRef::It(_)
+                )
+                && step.first_unread_field(&["what"]).is_none() =>
         {
             PaymentStep::Exile
         }

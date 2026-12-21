@@ -29,10 +29,7 @@ pub(super) fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         };
         // CR 118.12: imperative exile prints no payer. Only "If you do"
         // can read it, and lowering must prove the exact source reference.
-        if who.is_none()
-            && outcome == ast::PlayerFilterPrecedingAction::Performed
-            && super::super::control::exile_payment(prior, sentence)
-        {
+        if super::super::control::exile_payment(prior, sentence) {
             return true;
         }
         // CR 608.2d: a separately printed decider is read only by a
