@@ -148,7 +148,8 @@ fn mana_option(
             amount: Some(life.clone()),
         });
     }
-    if costs.has_source_object_cost(ChosenCostAction::Sacrifice) {
+    let sacrificed = costs.has_source_object_cost(ChosenCostAction::Sacrifice);
+    if sacrificed {
         effects.push(ManaEffect::Sacrifice { source: true });
     }
     let chosen = costs.chosen().map(|cost| cost.action);
@@ -185,7 +186,8 @@ fn mana_option(
         // CR 734.1: what `keeps_payment` keeps whole.
         reversible: costs.life().is_none()
             && ability.riders.is_empty()
-            && chosen != Some(ChosenCostAction::Sacrifice),
+            && chosen != Some(ChosenCostAction::Sacrifice)
+            && !(sacrificed && !txn.current(source)?.merged.is_empty()),
         effects,
     })
 }

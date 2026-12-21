@@ -1,6 +1,5 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { rollLine } from '@multiverse/game-ui/badges';
-import { counterName } from './counter-name.ts';
 import { COLOR_WORDS } from './live-faces.ts';
 import { apnap, causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
 import { seatHandle, type View } from './live-printings.ts';
@@ -55,9 +54,9 @@ export function counted(lines: Lines, was: ReadonlyMap<string, VisibleObject>, n
     if (e.kind !== 'counters_changed' || e.holder.entity !== 'object') continue;
     const object = now.get(e.holder.object) ?? was.get(e.holder.object), delta = amount(e.current) - amount(e.previous);
     if (!object || !delta) continue;
-    const words = ` ${delta > 0 ? 'got' : 'lost'} ${plural(Math.abs(delta), `${counterName(e.counter)} counter`)}`;
+    const words = ` ${delta > 0 ? 'got' : 'lost'} ${plural(Math.abs(delta), `${e.counter} counter`)}`;
     const key = JSON.stringify([object.controller, words, lines.part(i)]);
-    const on = (objects: readonly VisibleObject[]) => ({ on: objects.map((o) => o.handle), did: { what: 'counters' as const, cards: objects, words: [words], counter: counterName(e.counter), n: delta * objects.length } });
+    const on = (objects: readonly VisibleObject[]) => ({ on: objects.map((o) => o.handle), did: { what: 'counters' as const, cards: objects, words: [words], counter: e.counter, n: delta * objects.length } });
     const like = said.find((s) => s.key === key && sameCard(s.objects[0]!, object) && !s.objects.some((o) => o.handle === object.handle));
     if (like) { like.objects.push(object); like.draft.parts = [...list(like.objects), `${like.words} each`]; like.draft.extra = on(like.objects); continue; }
     lines.at = i;
@@ -310,7 +309,7 @@ export function players(lines: Lines, before: View, view: View, events: readonly
     const counts = new Map<string, { at?: number; delta: number; name: string }>();
     for (const [i, e] of events.entries()) {
       if (e.kind !== 'counters_changed' || e.holder.entity !== 'player' || e.holder.player !== id) continue;
-      const delta = amount(e.current) - amount(e.previous), name = counterName(e.counter), key = `${name} ${delta > 0} ${lines.part(i)}`, prior = counts.get(key);
+      const delta = amount(e.current) - amount(e.previous), name = e.counter, key = `${name} ${delta > 0} ${lines.part(i)}`, prior = counts.get(key);
       counts.set(key, { at: prior?.at ?? i, name, delta: (prior?.delta ?? 0) + delta });
     }
     if (!counts.size) for (const name of ['poison', 'energy'] as const) counts.set(name, { name, delta: amount(player[`${name}_counters`]) - amount(prior[`${name}_counters`]) });

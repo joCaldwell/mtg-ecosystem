@@ -324,11 +324,13 @@ pub(super) fn tap_payment(txn: &RulesTxn) -> &'static str {
     }
 }
 
-pub(super) fn chosen(
+pub(super) fn chosen<C: PartialEq>(
     txn: &RulesTxn,
-    action: &CostChoiceAction,
+    action: &CostChoiceAction<C>,
+    format_counter: impl Fn(&C) -> String,
 ) -> (String, &'static str, Option<&'static str>) {
     use CostChoiceAction::*;
+    use mtg_view::CostZone;
     let frame = &txn.state.rules.frame;
     let spending = matches!(frame, Frame::SpendMana { .. });
     let cost = match frame {
@@ -345,7 +347,7 @@ pub(super) fn chosen(
         },
         _ => None,
     };
-    if let Some(cost) = cost.filter(|c| CostChoiceAction::from(c.action) == *action) {
+    if let Some(cost) = cost.filter(|c| CostChoiceAction::<C>::from(c.action) == *action) {
         if cost.minimum_power.is_some() {
             let program = txn.top().ok().and_then(|e| txn.entry_activated(e).ok());
             if program.is_some_and(|p| p.keyword == Some(ActivationKeyword::Crew)) {
@@ -363,10 +365,10 @@ pub(super) fn chosen(
         prompt.push_str(match action {
             ReturnToHand => " to hand",
             Exile {
-                from: CostCardZone::Hand,
+                from: CostZone::Hand,
             } => " from hand",
             Exile {
-                from: CostCardZone::Graveyard,
+                from: CostZone::Graveyard,
             } => " from graveyard",
             _ => "",
         });
@@ -377,20 +379,20 @@ pub(super) fn chosen(
         Discard => ("Discard a card", "Discard"),
         Exile { .. } if spending => ("Exile cards for delve", "Delve"),
         Exile {
-            from: CostCardZone::Hand,
+            from: CostZone::Hand,
         } => ("Exile from hand", "Exile"),
         Exile {
-            from: CostCardZone::Graveyard,
+            from: CostZone::Graveyard,
         } => ("Exile from graveyard", "Exile"),
         Exile {
-            from: CostCardZone::Battlefield,
+            from: CostZone::Battlefield,
         } => ("Exile a permanent", "Exile"),
         Reveal => ("Reveal a card", "Reveal"),
         ReturnToHand => ("Return a permanent to hand", "Return"),
         Sacrifice => ("Sacrifice a permanent", "Sacrifice"),
         PlaceCounters { counter, amount } => {
             return (
-                format!("Place {amount} {} counters", counter_name(counter)),
+                format!("Place {amount} {} counters", format_counter(counter)),
                 "Place counters",
                 Some("Place none"),
             );
@@ -398,7 +400,7 @@ pub(super) fn chosen(
         RemoveCounters { counter, amount } => {
             let kind = counter
                 .as_ref()
-                .map_or(String::new(), |c| format!("{} ", counter_name(c)));
+                .map_or(String::new(), |c| format!("{} ", format_counter(c)));
             return (
                 if *amount == Quantity::from(1) {
                     format!("Remove {} {kind}counter", article(&kind))

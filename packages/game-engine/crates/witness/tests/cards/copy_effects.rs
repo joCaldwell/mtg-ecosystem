@@ -72,7 +72,7 @@ fn mirage_mirror_and_thespians_stage_copy_effects_and_exceptions() {
     let [stage_id, mtn_id, isl_id] = ["Thespian's Stage", "Mountain", "Island"].map(oid);
     let gained = vec![VisibleGainedAbility {
         oracle_id: stage_id.clone(),
-        face: CardFace::Front,
+        face: ViewCardFace::Front,
         location: GainedAbilityLocation::Printed { index: 0 },
         text: None,
     }];
@@ -120,15 +120,16 @@ fn resolved_copy_exceptions_change_the_copy() {
     // CR 707.2, 113.7a: every seat sees what it became, and its effect names the printed card.
     for (seat, events) in seats.iter().enumerate() {
         let view = g.observe_seat(seat as u8).view;
-        let [VisibleEffect::Copy { origin, target, .. }] = &view.effects[..] else {
+        let [effect] = &view.effects[..] else {
             panic!("{:?}", view.effects);
         };
+        assert_eq!(effect.kind, VisibleEffectKind::Other);
         assert_eq!(
-            origin.oracle_id,
+            effect.origin.oracle_id,
             mtg_witness::lower(SHORE_LEAVE_PLANET).oracle_id
         );
         let became = VisibleTableEvent::BecameCopy {
-            object: target.current.clone().unwrap(),
+            object: effect.cards[0].clone(),
             copied_oracle_id: Some(BEARS.into()),
         };
         assert_eq!(events.iter().filter(|e| **e == became).count(), 1);

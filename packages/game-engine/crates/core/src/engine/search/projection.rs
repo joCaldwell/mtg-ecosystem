@@ -390,6 +390,8 @@ pub(super) struct GraveyardGrant {
 pub(super) struct BattlefieldHistory {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) copy: Option<CopiedValues<ObjectHandle>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) entry_selection: Option<EntrySelection>,
     pub(super) attached_to: Option<ObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) attached_player: Option<PlayerId>,
@@ -653,6 +655,7 @@ fn project_sampled_world(
             row.handle.0.clone(),
             BattlefieldHistory {
                 copy: object.copy.as_ref().map(project_copy).transpose()?,
+                entry_selection: object.entry_selection.clone(),
                 attached_to: row.attached_to.clone(),
                 attached_player: row.attached_player,
                 attachment_timestamp: object.attachment_timestamp,
@@ -696,7 +699,9 @@ fn project_sampled_world(
             kept_mana: rules.players[usize::from(row.player.0)].kept_mana.clone(),
             // CR 106.4a-b and 106.6: the permitted pool includes the
             // same bound restriction that future payments must apply.
-            restricted_mana: row.restricted_mana.clone(),
+            restricted_mana: rules.players[usize::from(row.player.0)]
+                .restricted_mana
+                .clone(),
             upkeeps: rules.players[usize::from(row.player.0)].upkeeps,
         })
         .collect::<Vec<_>>()

@@ -460,10 +460,13 @@ impl Game {
                 for (color, n) in &pool.unrestricted {
                     spend_toward(&mut need, *color, n);
                 }
-                let restricted = (pool.restricted.into_iter())
-                    .filter_map(|mut unit| {
-                        unit.amount = spend_toward(&mut need, unit.color, &unit.amount);
-                        (unit.amount > Quantity::zero()).then_some(unit)
+                let restricted = (pool.restricted.into_iter().enumerate())
+                    .filter_map(|(i, unit)| {
+                        let amount = spend_toward(&mut need, unit.color, &unit.amount);
+                        (amount > Quantity::zero()).then_some(mtg_view::RestrictedSpend {
+                            bucket: i as u32,
+                            amount,
+                        })
                     })
                     .collect();
                 let pay = PayAnswer::SpendRestricted {

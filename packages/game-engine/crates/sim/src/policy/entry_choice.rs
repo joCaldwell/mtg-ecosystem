@@ -1,6 +1,5 @@
 //! Rank linked entry and resolution choices from the chooser's deck and permitted board.
 use super::definition;
-use mtg_contracts::kir::ValueKind;
 use mtg_contracts::{
     CardKind, Catalog, Characteristics, Color, Definition,
     kir::{Atom, Change, Scope, StaticEffect},
@@ -68,7 +67,7 @@ pub(super) fn pick<'a>(
         } => Some(object),
         Reason::Replacement { .. }
         | Reason::ChooseValue {
-            kind: ValueKind::CreatureType | ValueKind::Colors,
+            kind: mtg_core::ChooseValueKind::CreatureType | mtg_core::ChooseValueKind::Colors,
         } => None,
         _ => return None,
     };
@@ -76,7 +75,7 @@ pub(super) fn pick<'a>(
         let object = view.objects.iter().find(|o| &o.handle == subject)?;
         let printed = definition(catalog, object.values_oracle_id()).ok()?;
         let printed = match object.faces.as_ref().and_then(|f| f.active_face) {
-            Some(face) => printed.face(face)?,
+            Some(face) => printed.face(face.into())?,
             None => printed,
         };
         harmful_filter(printed, choice)
@@ -110,7 +109,7 @@ pub(super) fn pick<'a>(
             matches!(
                 decision.reason,
                 Reason::ChooseValue {
-                    kind: ValueKind::CreatureType
+                    kind: mtg_core::ChooseValueKind::CreatureType
                 }
             ) && object.zone == Zone::Battlefield
                 && object.controller == view.viewer
@@ -137,12 +136,18 @@ pub(super) fn pick<'a>(
                 let Candidate::CreatureType { kind } = candidate else {
                     return None;
                 };
-                let name = kind.name();
+                let name = kind.as_str();
                 let matches =
                     |c: &Characteristics| c.has_type(CardKind::Creature) && c.has_subtype(name);
-                let hits = opponents.iter().filter(|c| matches(c)).count();
+                let matches_vis = |c: &mtg_core::VisibleCharacteristics| {
+                    c.has_type(CardKind::Creature) && c.has_subtype(name)
+                };
+                let hits = opponents.iter().filter(|c| matches_vis(c)).count();
                 let own = deck.iter().filter(|c| matches(c)).count();
-                let controlled = controlled_creatures.iter().filter(|c| matches(c)).count();
+                let controlled = controlled_creatures
+                    .iter()
+                    .filter(|c| matches_vis(c))
+                    .count();
                 Some((rank(hits, own), controlled, Reverse(name), index))
             })
             .max()

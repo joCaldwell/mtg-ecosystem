@@ -13,12 +13,7 @@ const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
 const SIGARDA: &str = record!("79b56cf8-d573-40cf-b797-6b4eef2bed23");
 
 fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
-    g.observe_seat(0)
-        .view
-        .players
-        .iter()
-        .map(|p| p.restrictions.clone())
-        .collect()
+    (0..4).map(|s| g.player_restrictions(PlayerId(s))).collect()
 }
 
 /// CR 101.2, 104.2-3, 119.7-8, 702.15b, 704.5a, 800.4a: Platinum Emperion, Erebos, Platinum Angel,

@@ -234,7 +234,12 @@ pub(super) fn step_result(
     {
         return Ok(None);
     }
-    if produced.single == plural {
+    let single = produced.single
+        || (matches!(produced.read, Read::Live(kir::ResultZone::Exile))
+            && instructions[index]
+                .verb()
+                .is_some_and(|verb| moves_one_pick(instructions, verb)));
+    if single == plural {
         return Err(operand("result", "movement_cardinality"));
     }
     if cx.result_from.is_some_and(|prior| prior != index) {
@@ -255,6 +260,24 @@ pub(super) fn step_result(
         },
     };
     Ok(Some((set, produced.slot)))
+}
+
+/// CR 608.2d: whether `verb` moves the cards of a choice of at most one.
+fn moves_one_pick(instructions: &[Instruction], verb: &Verb) -> bool {
+    let Verb::Move {
+        what: SetExpr::Revealed { var, .. },
+        ..
+    } = verb
+    else {
+        return false;
+    };
+    instructions.iter().any(|Instruction::Kernel { node, .. }| {
+        matches!(node, kir::Node::Choose {
+            var: chosen,
+            domain: kir::ChoiceDomain::Objects { maximum, .. },
+            ..
+        } if chosen == var && maximum.as_fixed() == Some(&Quantity::from(1)))
+    })
 }
 
 /// The one earlier instruction of this block that exiled cards.

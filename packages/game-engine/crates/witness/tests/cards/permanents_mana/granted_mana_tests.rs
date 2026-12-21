@@ -102,9 +102,12 @@ fn static_granted_mana_abilities_timestamps_and_departed_grantor() {
             .collect();
         assert_eq!(grantors, hs.iter().collect::<Vec<_>>());
         for a in &o.granted_abilities {
+            assert_eq!(a.kind, GrantedAbilityKind::Mana);
             assert_eq!(
-                a.ability,
-                GrantedAbility::Mana(g.granted_mana_abilities(mine)[0].1.clone())
+                mtg_core::mana_advice::granted_ability(&g.prepared.catalog, a),
+                Some(&GrantedAbility::Mana(
+                    g.granted_mana_abilities(mine)[0].1.clone()
+                ))
             );
         }
     }

@@ -143,8 +143,102 @@ impl Walker<'_> {
                 })?;
                 self.refer(path.to_owned(), step_result(&mill, StepResultRole::Objects));
             }
+            // CR 608.2c, 701.20a: "the revealed cards" are those the one
+            // earlier library reveal showed.
+            _ if reveal_result(&related.relation)
+                && related.number == ast::ObjectRefCopyResultNumber::Plural
+                && !described(&related.filter) =>
+            {
+                let reveal = self.library_reveal(path)?;
+                self.refer(
+                    path.to_owned(),
+                    step_result(reveal, StepResultRole::Objects),
+                );
+            }
             _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
         }
         Ok(())
     }
+
+    /// Record that a later selection was drawn from `step`'s objects.
+    pub(super) fn refine(&mut self, step: String) {
+        if !self.refined.contains(&step) {
+            self.refined.push(step);
+        }
+    }
+
+    /// The instructions of `path`'s mode, printed before it, that reveal
+    /// cards, however deep they lie.
+    fn reveals(&self, path: &str) -> Vec<(&str, &ast::Effect)> {
+        let (mode, _) = mode_split(path);
+        self.paths
+            .nodes()
+            .filter_map(|(at, node)| match node {
+                ast::AbilityNode::Effect(effect) if mode_split(at).0 == mode && after(at, path) => {
+                    let reveals = match effect {
+                        ast::Effect::Reveal(_) => true,
+                        ast::Effect::ScanLibrary(scan) => {
+                            scan.operation == ast::EffectScanLibraryOperation::Reveal
+                        }
+                        _ => false,
+                    };
+                    reveals.then_some((at, effect))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether an instruction before `path` reveals a printed count of
+    /// library cards.
+    pub(super) fn reveals_library(&self, path: &str) -> bool {
+        self.reveals(path)
+            .iter()
+            .any(|(_, effect)| reveals_library(effect))
+    }
+
+    /// CR 608.2c: the reveal "revealed this way" names: the one reveal
+    /// before `path`, of a printed count of library cards. With two, the
+    /// text does not say which.
+    pub(super) fn library_reveal(&self, path: &str) -> Proof<String> {
+        match self.reveals(path).as_slice() {
+            [(at, effect)] if reveals_library(effect) => Ok((*at).to_owned()),
+            _ => Err(no("ref:related")),
+        }
+    }
+}
+
+fn reveals_library(effect: &ast::Effect) -> bool {
+    matches!(effect, ast::Effect::Reveal(reveal)
+        if matches!(reveal.what.as_ref(), ast::ObjectRef::LibraryCards(_)))
+}
+
+/// "Revealed this way" or "the revealed", by any player, with no period.
+fn reveal_result(relation: &ast::ObjectRelation) -> bool {
+    matches!(relation, ast::ObjectRelation::EventResult(result)
+        if result.event == ast::ObjectRelationEventResultEvent::Reveal
+            && result.period.is_none()
+            && result.who.is_none())
+}
+
+/// "Cards revealed this way", of any description but "other".
+pub(super) fn revealed_this_way(filter: &ast::ObjectFilter) -> bool {
+    filter.other.is_none() && filter.relation.as_deref().is_some_and(reveal_result)
+}
+
+/// "The revealed cards", all of them.
+pub(super) fn revealed_cards(object: &ast::ObjectRef) -> bool {
+    matches!(object, ast::ObjectRef::Related(related)
+        if reveal_result(&related.relation) && !described(&related.filter))
+}
+
+/// Whether `filter` says more of its objects than that they are cards of
+/// one relation.
+pub(super) fn described(filter: &ast::ObjectFilter) -> bool {
+    filter
+        .cls
+        .is_some_and(|cls| cls != ast::ObjectFilterCls::Card)
+        || crate::operands::present_fields(filter)
+            .iter()
+            .any(|field| !matches!(*field, "cls" | "relation"))
 }

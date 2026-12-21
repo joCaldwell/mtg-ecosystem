@@ -2,7 +2,6 @@
 //! which objects a merged permanent's one row stands for.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::ValueKind;
 
 impl Object {
     /// CR 731.2: every object this row stands for, topmost first.
@@ -147,7 +146,7 @@ fn merge_place_request(
         txn.pick(
             controller,
             Reason::ChooseValue {
-                kind: ValueKind::Instruction,
+                kind: ChooseValueKind::Instruction,
             },
             (0..PLACES.len() as u8)
                 .map(|index| Candidate::Instruction { index })

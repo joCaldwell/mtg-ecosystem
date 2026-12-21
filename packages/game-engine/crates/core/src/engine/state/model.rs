@@ -117,6 +117,54 @@ pub struct Card {
     pub owner: PlayerId,
     pub oracle_id: String,
 }
+/// A CR 614.1c choice attached to one public battlefield incarnation (internal rules type).
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "chosen", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EntrySelection {
+    Color {
+        color: Color,
+    },
+    CreatureType {
+        kind: mtg_contracts::kir::CreatureType,
+    },
+    Player {
+        player: PlayerId,
+    },
+    Anchor {
+        word: String,
+    },
+}
+
+impl EntrySelection {
+    pub fn color(&self) -> Option<Color> {
+        match *self {
+            Self::Color { color } => Some(color),
+            _ => None,
+        }
+    }
+
+    pub fn chosen_type(&self) -> Option<mtg_contracts::kir::ChosenValue> {
+        match *self {
+            Self::CreatureType { kind } => {
+                Some(mtg_contracts::kir::ChosenValue::CreatureType { kind })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn to_visible(&self) -> mtg_view::VisibleEntrySelection {
+        match self {
+            Self::Color { color } => mtg_view::VisibleEntrySelection::Color { color: *color },
+            Self::CreatureType { kind } => mtg_view::VisibleEntrySelection::CreatureType {
+                kind: kind.name().to_owned(),
+            },
+            Self::Player { player } => mtg_view::VisibleEntrySelection::Player { player: *player },
+            Self::Anchor { word } => mtg_view::VisibleEntrySelection::Anchor { word: word.clone() },
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Object {

@@ -184,7 +184,7 @@ impl AbilityKey {
     pub(super) fn visible(self, txn: &RulesTxn) -> Result<VisibleGainedAbility, String> {
         Ok(VisibleGainedAbility {
             oracle_id: txn.key_oracle_id(self.key)?.unwrap_or_default(),
-            face: self.key.face(),
+            face: self.key.face().into(),
             location: self.location,
             text: self.text(txn).map(str::to_owned),
         })

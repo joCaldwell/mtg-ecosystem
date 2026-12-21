@@ -1,7 +1,6 @@
 //! Read-only payment advice preview: plan execution and ability/resolution payments.
 //! CR 601.2g-h, 602.2b, 605.3, 608.2d.
 use PayAnswer::{Finish, Spend};
-use mtg_contracts::kir::SplitHalf;
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
@@ -223,7 +222,7 @@ fn payment_advice_after_populate_or_unlock() {
             PaymentAnchor::Stack { stack } => (view.view.stack.iter())
                 .any(|row| row.handle.as_ref() == Some(&stack) && row.cast_complete),
             PaymentAnchor::Object { object } => (view.view.objects.iter())
-                .any(|o| o.handle == object && o.designations.unlocked.contains(&SplitHalf::Right)),
+                .any(|o| o.handle == object && o.designations.unlocked.contains(&DoorHalf::Right)),
             PaymentAnchor::Declaration => false,
         };
         assert!(done, "{board}");
@@ -298,7 +297,7 @@ fn mana_hints_match_the_payment_that_follows() {
             matches!(c, Candidate::Action {
                 action: Action::Cast { card: o }
                     | Action::TurnFaceUp { object: o, .. }
-                    | Action::UnlockDoor { permanent: o, half: SplitHalf::Right }
+                    | Action::UnlockDoor { permanent: o, half: DoorHalf::Right }
             } if *o == card)
         });
         let marked = matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })

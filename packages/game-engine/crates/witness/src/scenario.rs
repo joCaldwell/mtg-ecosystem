@@ -35,10 +35,7 @@
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `reason <life|->=Pay`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `choosing V=C,M,N[,k|s][,2y,3n][,p]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
-use mtg_contracts::{
-    CardFace, Color, HybridPayment, KeywordAbility, PickFate, Quantity,
-    kir::{CounterKind, SplitHalf},
-};
+use mtg_contracts::{CardFace, Color, HybridPayment, KeywordAbility, Quantity, kir::CounterKind};
 use mtg_core::testkit::*;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -631,7 +628,7 @@ fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
         };
         return Action::CastGranted {
             card: resolve_obj(g, card),
-            face,
+            face: face.into(),
             source,
         };
     }
@@ -661,7 +658,7 @@ fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
         // CR 709.5e: `unlock_left`/`unlock_right` open that door.
         "unlock_left" | "unlock_right" => Action::UnlockDoor {
             permanent: object,
-            half: [SplitHalf::Left, SplitHalf::Right][usize::from(cmd == "unlock_right")],
+            half: [DoorHalf::Left, DoorHalf::Right][usize::from(cmd == "unlock_right")],
         },
         _ => panic!("unknown priority action {cmd}"),
     }
@@ -1073,6 +1070,7 @@ fn check_one(g: &Game, raw: &str) {
     let top = || g.state.rules.stack.last().expect("empty stack");
     let permission = |name: &str| (name != "-").then(|| oracle_id(&g.prepared.catalog, name));
     let keywords = |s: &str| values(s).map(parse_keyword).collect::<Vec<_>>();
+    let kw_wire = |s| values(s).map(|k| keyword_wire(parse_keyword(k)));
     let colors = || values(rhs).map(parse_color).collect::<Vec<_>>();
     match key {
         "life" | "poison" | "energy" => {
@@ -1132,7 +1130,7 @@ fn check_one(g: &Game, raw: &str) {
             let got = g.observe_seat(parse_u8(arg)).view.choosing.map(|c| {
                 let mut text = format!("{},{},{}", c.chooser.0, c.member.0, c.picks.len());
                 if let Some(f) = c.fate {
-                    text.push_str([",k", ",s"][(f == PickFate::Sacrificed) as usize]);
+                    text.push_str([",k", ",s"][(f == VisiblePickFate::Sacrificed) as usize]);
                 }
                 for (p, yes) in c.answers {
                     text.push_str(&format!(",{}{}", p.0, if yes { 'y' } else { 'n' }));
@@ -1258,8 +1256,8 @@ fn check_one(g: &Game, raw: &str) {
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
         "player_kw" => {
-            let seat = parse_u8(arg) as usize;
-            assert_eq!(g.observe_seat(0).view.players[seat].keywords, keywords(rhs));
+            let got = &g.observe_seat(0).view.players[parse_u8(arg) as usize].keywords;
+            assert!(got.iter().cloned().eq(kw_wire(rhs)));
         }
         "kw" => {
             let mut got = g.current_keywords(resolve_obj(g, arg));
@@ -1290,13 +1288,13 @@ fn check_one(g: &Game, raw: &str) {
                 let lost = changes.map_or(&[][..], |c| &c.lost_qualities);
                 let rows = [&row.protection_qualities[..], lost];
                 for (got, want) in rows.iter().zip(rhs.split('/')) {
-                    let names = got.iter().map(|q| q.protection_name().unwrap());
+                    let names = got.iter().map(String::as_str);
                     assert!(names.eq(values(want)), "{raw}");
                 }
             } else if let Some(changes) = &row.keyword_changes {
                 let (gained, lost) = rhs.split_once('/').expect("gained/lost");
-                assert_eq!(changes.gained, keywords(gained), "{raw}");
-                assert_eq!(changes.lost, keywords(lost), "{raw}");
+                assert!(changes.gained.iter().cloned().eq(kw_wire(gained)), "{raw}");
+                assert!(changes.lost.iter().cloned().eq(kw_wire(lost)), "{raw}");
             } else {
                 assert_eq!(rhs, "-", "{raw}");
             }
@@ -1437,7 +1435,7 @@ fn check_one(g: &Game, raw: &str) {
                 "OrderCosts" => matches!(d.reason, Reason::OrderCosts),
                 "Discard" => matches!(d.reason, Reason::Discard),
                 "LibraryPartitionBottom" | "LibraryPartitionGraveyard" => {
-                    use mtg_contracts::kir::LibraryPartitionDestination as D;
+                    use mtg_core::LibraryPartitionEnd as D;
                     let want = if kind == "LibraryPartitionBottom" {
                         D::Bottom
                     } else {

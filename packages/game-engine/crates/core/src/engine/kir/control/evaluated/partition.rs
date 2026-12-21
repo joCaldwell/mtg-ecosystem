@@ -229,7 +229,9 @@ fn partition_request(
             let (_, _, destination) = txn.partition_operands(task)?;
             txn.pick(
                 chooser,
-                Reason::LibraryPartition { destination },
+                Reason::LibraryPartition {
+                    destination: destination.into(),
+                },
                 candidates(&captured.pool),
                 0,
                 captured.pool.len() as u32,

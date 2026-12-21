@@ -146,7 +146,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                     txn.announce_priority_spell(input.player, card.card, CardFace::Fused)?;
                 }
                 Action::CastGranted { card, face, source } => {
-                    txn.announce_granted_spell(input.player, card.card, face, source)?
+                    txn.announce_granted_spell(input.player, card.card, face.into(), source)?
                 }
                 Action::CastFaceDown { card } => {
                     txn.announce_face_down_spell(input.player, card.card)?;
@@ -167,7 +167,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 }
                 Action::UnlockDoor { permanent, half } => {
                     txn.begin_special_action(
-                        face_down::SpecialActionKind::Unlock { half },
+                        face_down::SpecialActionKind::Unlock { half: half.into() },
                         input.player,
                         permanent,
                     )?;
