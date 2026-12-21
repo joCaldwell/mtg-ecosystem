@@ -93,8 +93,8 @@ pub use engine::{
 pub use engine::{
     BoardAdmissionError, BoardCard, BoardCommander, BoardCopyOf, BoardExile, BoardFaceDown,
     BoardHandle, BoardHost, BoardPermanent, BoardPermanentKind, BoardPlayer, BoardRefusal,
-    BoardRefusalCode, BoardSeat, BoardStart, BoardSubject, BoardToken, UnexplainedFact,
-    board_catalog, inspect_board,
+    BoardRefusalCode, BoardSeat, BoardStart, BoardSubject, BoardToken, ChoiceAsk, EntrySelection,
+    UnexplainedFact, board_catalog, inspect_board,
 };
 pub use engine::{
     ChooseValueKind, CostZone, DoorHalf, EffectMark, EffectMarkIcon, EffectMarkTone,
