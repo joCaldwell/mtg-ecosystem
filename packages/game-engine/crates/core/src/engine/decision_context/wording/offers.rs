@@ -1154,7 +1154,7 @@ fn steps(node: &Node) -> Vec<&Node> {
 /// CR 608.2c-d: the words of an optional effect. Two steps that both have
 /// words are named together; more than two only say that declining skips them
 /// all. A step another player performs is never named as the chooser's.
-/// CR 701.23: the shuffle that ends a search is part of it.
+/// The shuffle that ends a search is part of it and is not named.
 fn step_words(node: &Node) -> Option<StepWords> {
     let (prompt, yes, no) = optional_step(node).and_then(action_words)?;
     let alone = |no, several| {
