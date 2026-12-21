@@ -1464,7 +1464,7 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
         }
         let mut extras = Some(extras);
         for effect in option.effects {
-            if effect == ManaEffect::Other {
+            if matches!(effect, ManaEffect::RemoveCounters | ManaEffect::Other) {
                 // Every other cost and rider, said once.
                 parts.extend(extras.take().into_iter().flatten());
                 continue;
@@ -1477,7 +1477,7 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
                 ManaEffect::Sacrifice { source: true } => "Sacrifice this".into(),
                 ManaEffect::Sacrifice { .. } => "Sacrifice another".into(),
                 ManaEffect::TapOther => "Tap another".into(),
-                ManaEffect::Other => unreachable!("said above"),
+                ManaEffect::RemoveCounters | ManaEffect::Other => unreachable!("said above"),
             });
         }
         if option.restricted {

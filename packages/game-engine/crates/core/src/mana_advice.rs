@@ -91,6 +91,11 @@ struct Source<'a> {
     /// Object candidate for a tap payment, sharing the mana source's used bit.
     payer: Option<(u32, mtg_contracts::kir::TapKeyword)>,
     stable_after_departure: bool,
+    /// A live option that removes counters from its source: used after every
+    /// other source. `plan_quote` doesn't mark its own.
+    removes_counters: bool,
+    /// It makes the same mana after a counter leaves another permanent.
+    stable_after_counters: bool,
     tap_other: Option<mtg_contracts::ChosenObjectCost>,
     amount: Quantity,
     production: ManaProduction,
@@ -123,6 +128,8 @@ struct Planner<'a> {
     used: Vec<bool>,
     tapped: Vec<bool>,
     departed: BTreeSet<usize>,
+    /// Whether the plan removed counters from a source.
+    counters_removed: bool,
     pool: BTreeMap<Color, Quantity>,
     scoped_mana: BTreeMap<Color, Quantity>,
     /// Pooled mana set aside for the coloured symbols of a cost whose
@@ -165,6 +172,7 @@ struct Saved {
     used: Vec<bool>,
     tapped: Vec<bool>,
     departed: BTreeSet<usize>,
+    counters_removed: bool,
     pool: BTreeMap<Color, Quantity>,
     scoped_mana: BTreeMap<Color, Quantity>,
     held: BTreeMap<Color, Quantity>,
@@ -189,7 +197,8 @@ fn output_symbols<'s>(source: &'s Source<'_>, color: &'s Option<Color>) -> &'s [
 
 impl Planner<'_> {
     fn can_use(&self, source: &Source<'_>) -> bool {
-        self.departed.is_empty() || source.stable_after_departure
+        (self.departed.is_empty() || source.stable_after_departure)
+            && (!self.counters_removed || source.stable_after_counters)
     }
 
     fn tap_helper(&self, source: &Source<'_>) -> Option<usize> {
@@ -358,6 +367,7 @@ impl Planner<'_> {
             used: self.used.clone(),
             tapped: self.tapped.clone(),
             departed: self.departed.clone(),
+            counters_removed: self.counters_removed,
             pool: self.pool.clone(),
             scoped_mana: self.scoped_mana.clone(),
             held: self.held.clone(),
@@ -372,6 +382,7 @@ impl Planner<'_> {
         self.used = saved.used;
         self.tapped = saved.tapped;
         self.departed = saved.departed;
+        self.counters_removed = saved.counters_removed;
         self.pool = saved.pool;
         self.scoped_mana = saved.scoped_mana;
         self.held = saved.held;
@@ -506,6 +517,17 @@ impl Planner<'_> {
                     }
                 }
             }
+            // Objects that can make a needed colour and keep their counters.
+            let mut spared = BTreeSet::new();
+            if self.sources.iter().any(|source| source.removes_counters) {
+                work.charge(self.sources.len())?;
+                spared.extend(
+                    (self.sources.iter())
+                        .filter(|s| !s.removes_counters)
+                        .filter(|s| s.colors.iter().any(|color| needed.contains_key(color)))
+                        .map(|s| s.object_index),
+                );
+            }
             let free = self.free_mana();
             let ready = |source: &Source<'_>| {
                 (source.cost.as_ref()).is_none_or(|cost| spend(cost, &free).is_some())
@@ -551,6 +573,8 @@ impl Planner<'_> {
                         }
                     }
                     (
+                        source.removes_counters,
+                        source.removes_counters && spared.contains(&source.object_index),
                         source.sacrifices,
                         source.payer.is_some(),
                         source.cost.is_some(),
@@ -587,6 +611,7 @@ impl Planner<'_> {
             if source.sacrifices {
                 self.departed.insert(source.object_index);
             }
+            self.counters_removed |= source.removes_counters;
             let colors = if matches!(source.production, ManaProduction::LandsCouldProduce { .. })
                 && (source.taps || self.tapped.iter().any(|tapped| *tapped))
             {
@@ -647,6 +672,7 @@ impl Planner<'_> {
                 made: if source.scoped { BTreeMap::new() } else { made },
                 movable: matches!(source.production, ManaProduction::Fixed { .. })
                     && !source.sacrifices
+                    && !source.removes_counters
                     && tap_other.is_none(),
             });
             self.plan.push(PlannedMana {
@@ -1543,13 +1569,14 @@ fn plain_source_sacrifice(ability: &ManaAbility) -> bool {
 }
 
 /// Whether an ability yields the same mana after another object departs:
-/// no condition, and no count or event read when it resolves.
-fn departure_stable(ability: &ManaAbility) -> bool {
+/// no condition, and no count or event read when it resolves. With
+/// `counters`, also after a counter leaves another permanent.
+fn departure_stable(ability: &ManaAbility, counters: bool) -> bool {
     ability.condition.is_none()
         && match &ability.production {
-            ManaProduction::Repeated { count, .. } => stable_count(count),
+            ManaProduction::Repeated { count, .. } => stable_count(count, counters),
             ManaProduction::Combination { count, .. } => {
-                count.as_fixed().is_some() || stable_count(count)
+                count.as_fixed().is_some() || stable_count(count, counters)
             }
             ManaProduction::LandsCouldProduce { .. }
             | ManaProduction::EachColorAmong { .. }
@@ -1562,25 +1589,28 @@ fn departure_stable(ability: &ManaAbility) -> bool {
             | ManaProduction::CommanderColor
             | ManaProduction::ChooseDevotion {} => true,
             ManaProduction::Choose { amount, .. } => {
-                amount.as_fixed().is_some() || stable_count(amount)
+                amount.as_fixed().is_some() || stable_count(amount, counters)
             }
         }
 }
 
-fn stable_count(count: &Amount) -> bool {
+/// The planner recounts a battlefield set without the departed objects, but
+/// can't see a counter leave: CR 122.1a, such a set must not read counters
+/// or power.
+fn stable_count(count: &Amount, counters: bool) -> bool {
     match count {
         Amount::Count {
             set:
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
-                    ..
+                    filter,
                 },
-        }
-        | Amount::CountersOn {
+        } => !counters || query::production::tap_stable(filter, true),
+        Amount::CountersOn {
             object: Ref::Source,
             ..
         } => true,
-        Amount::Times { of, .. } => stable_count(of),
+        Amount::Times { of, .. } => stable_count(of, counters),
         _ => false,
     }
 }
@@ -1695,7 +1725,7 @@ fn plan_quote(
             // Preserve only conditions and production we can read without
             // guessing its destination or recalculating active abilities.
             let stable_after_departure = matches!(identity, ManaAbilityIdentity::Printed { .. })
-                && departure_stable(ability);
+                && departure_stable(ability, false);
             let productions = match active_production(
                 view,
                 o.controller,
@@ -1754,6 +1784,8 @@ fn plan_quote(
                         taps: ability.taps_source(),
                         sacrifices,
                         stable_after_departure,
+                        removes_counters: false,
+                        stable_after_counters: false,
                         tap_other: ability.costs.chosen().cloned(),
                         production: production.clone(),
                         choose_bundle,
@@ -1784,6 +1816,8 @@ fn plan_quote(
                     taps: true,
                     sacrifices: false,
                     stable_after_departure: true,
+                    removes_counters: false,
+                    stable_after_counters: true,
                     tap_other: None,
                     production: ManaProduction::Fixed {
                         symbols: vec![color],
@@ -1811,6 +1845,7 @@ fn plan_quote(
         used: vec![false; view.objects.len()],
         tapped: vec![false; view.objects.len()],
         departed: BTreeSet::new(),
+        counters_removed: false,
         pool,
         scoped_mana,
         held: BTreeMap::new(),

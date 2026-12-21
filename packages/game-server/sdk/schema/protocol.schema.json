@@ -3333,6 +3333,20 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 118.3, 122.1: removes a fixed number of counters from the source\nitself.",
+          "properties": {
+            "effect": {
+              "const": "remove_counters",
+              "type": "string"
+            }
+          },
+          "required": [
+            "effect"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "effect": {
               "const": "other",
