@@ -1,0 +1,457 @@
+//! Entry replacement statics: tapped, choices and entry counters (CR 614.1c, 614.12).
+use super::*;
+
+pub(crate) fn kicked_entry_counters(
+    effect: &ast::StaticEffect,
+) -> Option<&ast::StaticEffectEntersWithCounters> {
+    let ast::StaticEffect::Conditional(clause) = effect else {
+        return None;
+    };
+    let ast::Condition::Kicked(kicked) = &*clause.condition else {
+        return None;
+    };
+    let ast::StaticEffect::EntersWithCounters(counters) = &*clause.effect else {
+        return None;
+    };
+    (clause.otherwise.is_none()
+        && crate::references::names_source(&kicked.what)
+        && kicked.kicker_cost.is_none()
+        && kicked.comparison.op == ast::ComparisonOp::Ge
+        && matches!(&*kicked.comparison.value, ast::Amount::Fixed(n) if n.value == 1)
+        && matches!(&*counters.what, ast::ObjectRef::It(_))
+        && counters.multiplier.is_none()
+        && counters.additional.is_none()
+        && counters.condition.is_none()
+        && counters.condition_kind.is_none()
+        && counters.bindings.is_none())
+    .then_some(counters)
+}
+
+/// CR 614.1c: "enters tapped [unless condition]".
+pub(super) fn enters_tapped(x: &ast::StaticEffectEntersTapped) -> Result<StaticAbility, Failure> {
+    let affects = entry_scope(&x.what, "enters-tapped:source")?;
+    let condition = match (x.condition.as_deref(), x.condition_kind) {
+        (None, None) => None,
+        (Some(condition), Some(ast::SentenceConditionKind::Unless)) if affects == Scope::Source => {
+            Some(entry_condition(condition)?)
+        }
+        _ => return Err(gap("enters-tapped:conditional")),
+    };
+    Ok(ability(
+        FunctioningZone::Battlefield,
+        StaticEffect::EntersTapped { affects, condition },
+    ))
+}
+
+/// CR 614.1c: "as [this permanent] enters, choose ...".
+pub(super) fn as_enters(x: &ast::StaticEffectAsEnters) -> Result<StaticAbility, Failure> {
+    let ast::StaticEffectAsEnters {
+        what,
+        effects,
+        enters_with: None,
+    } = x
+    else {
+        return Err(gap("entry-choice:with-counters"));
+    };
+    if !crate::references::names_source(what) {
+        return Err(gap("entry-choice:source"));
+    }
+    let choice = entry_choice(effects).ok_or_else(|| gap("entry-choice:as-enters"))?;
+    Ok(ability(
+        FunctioningZone::Battlefield,
+        StaticEffect::ChooseOnEntry { choice },
+    ))
+}
+
+/// CR 614.1c: "as [this permanent] enters, you may [pay life / reveal] ...".
+pub(super) fn entry_payment_choice(
+    x: &ast::StaticEffectEntryChoice,
+) -> Result<StaticAbility, Failure> {
+    if !crate::references::names_source(&x.what) {
+        return Err(gap("entry-choice:source"));
+    }
+    if !matches!(&*x.who, ast::PlayerRef::You(_)) {
+        return Err(gap("entry-choice:payer"));
+    }
+    let cost = match x.costs.as_slice() {
+        [ast::Cost::PayLife(cost)] => cost,
+        [ast::Cost::Reveal(cost)] => {
+            return Ok(ability(
+                FunctioningZone::Battlefield,
+                StaticEffect::RevealOrEnterTapped {
+                    filter: entry_reveal_filter(cost)?,
+                },
+            ));
+        }
+        _ => return Err(gap("entry-choice:cost")),
+    };
+    if cost.multiplier.is_some() {
+        return Err(gap("entry-choice:payer"));
+    }
+    let amount = fixed_nonnegative(&cost.amount)?;
+    if amount == Quantity::zero() {
+        return Err(gap("entry-choice:zero"));
+    }
+    Ok(ability(
+        FunctioningZone::Battlefield,
+        StaticEffect::PayLifeOrEnterTapped { amount },
+    ))
+}
+
+/// CR 614.1c, 122.6: "[this permanent / permanents] enters with [N / X] counters".
+pub(super) fn enters_with_counters(
+    x: &ast::StaticEffectEntersWithCounters,
+) -> Result<StaticAbility, Failure> {
+    let affects = entry_scope(&x.what, "enters-with-counters:scope")?;
+    let own = affects == Scope::Source;
+    if own == x.additional.is_some() {
+        return Err(gap("enters-with-counters:additional"));
+    }
+    if !own
+        && (x.bindings.is_some()
+            || x.multiplier.is_some()
+            || x.condition.is_some()
+            || x.condition_kind.is_some()
+            || !matches!(*x.count, ast::Amount::Fixed(_)))
+    {
+        return Err(gap("enters-with-counters:additional-modifier"));
+    }
+    let condition = match (x.condition.as_deref(), x.condition_kind) {
+        (None, None) => None,
+        (Some(clause), Some(ast::SentenceConditionKind::If))
+            if x.multiplier.is_none() && matches!(&*x.count, ast::Amount::Fixed(_)) =>
+        {
+            // CR 702.33d, 702.138c: "escapes with" / "if it was kicked, it enters with".
+            if let Some((what, query)) = crate::compose::turn_facts::paid_cost_read(clause)
+                && what.is_none_or(crate::references::names_source)
+            {
+                Some(query.compare(kir::Cmp::AtLeast, 1.into()))
+            } else {
+                let (test, negate) = match clause {
+                    ast::Condition::Not(not) => (not.of.as_ref(), true),
+                    _ => (clause, false),
+                };
+                if !matches!(test, ast::Condition::WasCast(cast) if crate::compose::condition::own_hand_cast(cast))
+                {
+                    return Err(gap("enters-with-counters:condition"));
+                }
+                let cast = kir::HistoryQuery::own_cast_from(HistoryZone::OwnHand)
+                    .compare(kir::Cmp::AtLeast, 1.into());
+                Some(if negate {
+                    Cond::Not {
+                        condition: Box::new(cast),
+                    }
+                } else {
+                    cast
+                })
+            }
+        }
+        _ => return Err(gap("enters-with-counters:condition")),
+    };
+    let kind = match x.counter.r#type.as_str() {
+        "loyalty" => kir::CounterKind::Loyalty,
+        name => object_counter_kind(name).map_err(|_| gap("enters-with-counters:kind"))?,
+    };
+    if !kir::entry_counter_kind(&kind, &affects) {
+        return Err(gap("enters-with-counters:kind"));
+    }
+    // CR 107.3: local definitions take precedence over an announced X.
+    let amount = if let Some(bindings) = &x.bindings {
+        let [binding] = bindings.as_slice() else {
+            return Err(gap("enters-with-counters:bindings"));
+        };
+        if !matches!(*x.count, ast::Amount::X(_)) || condition.is_some() || x.multiplier.is_some() {
+            return Err(gap("enters-with-counters:bindings"));
+        }
+        match binding.value.as_ref() {
+            ast::Amount::Count(count) => entry_count(&count.of)?,
+            stat @ (ast::Amount::AttributeExtremum(_) | ast::Amount::AttributeSum(_)) => {
+                cost_amount(stat).map_err(|_| gap("enters-with-counters:stat"))?
+            }
+            _ => return Err(gap("enters-with-counters:bound-amount")),
+        }
+    } else if matches!(*x.count, ast::Amount::X(_)) && x.multiplier.is_none() {
+        return Ok(ability(
+            FunctioningZone::Battlefield,
+            StaticEffect::EntersWithAnnouncedXCounters { kind },
+        ));
+    } else {
+        let count = fixed_nonnegative(&x.count)?;
+        if count == Quantity::zero() {
+            return Err(gap("enters-with-counters:zero"));
+        }
+        match x.multiplier.as_deref() {
+            None => Amount::Fixed { value: count },
+            Some(multiplier) => {
+                let counted = match multiplier {
+                    ast::Amount::Count(amount) => entry_count(&amount.of)?,
+                    ast::Amount::KickerCount(amount)
+                        if crate::references::names_source(&amount.of) =>
+                    {
+                        Amount::CostPayments {
+                            identity: mtg_contracts::KICKER_COST.into(),
+                        }
+                    }
+                    history @ (ast::Amount::ManaSpent(_) | ast::Amount::CastCount(_)) => {
+                        entry_history(history)?
+                    }
+                    _ => return Err(gap("enters-with-counters:multiplier")),
+                };
+                if count == Quantity::from(1) {
+                    counted
+                } else {
+                    Amount::Times {
+                        factor: count,
+                        of: Box::new(counted),
+                    }
+                }
+            }
+        }
+    };
+    Ok(ability(
+        FunctioningZone::Battlefield,
+        StaticEffect::EntersWithCounters {
+            affects,
+            kind,
+            amount,
+            condition,
+        },
+    ))
+}
+
+fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
+    use kir::EntryChoiceSpec as Choice;
+    let [
+        ast::Sentence {
+            condition: None,
+            condition_kind: None,
+            condition_position: None,
+            steps,
+            otherwise: None,
+            bindings: None,
+            after_conditional: None,
+        },
+    ] = effects
+    else {
+        return None;
+    };
+    let [effect] = steps.as_slice() else {
+        return None;
+    };
+    let (who, choice) = match effect {
+        ast::Effect::CreatureType(value) => {
+            let ast::EffectCreatureType {
+                effect: ast::LitChooseValue::ChooseValue,
+                who,
+                optional: None,
+                decided_by: None,
+                starting_with: None,
+                for_each: None,
+                for_each_beyond: None,
+                for_each_vote: None,
+                duration: None,
+                excluding: None,
+            } = value.as_ref()
+            else {
+                return None;
+            };
+            (who, Choice::CreatureType)
+        }
+        ast::Effect::Color(value) => {
+            let ast::EffectColor {
+                effect: ast::LitChooseValue::ChooseValue,
+                who,
+                optional: None,
+                decided_by: None,
+                starting_with: None,
+                for_each: None,
+                for_each_beyond: None,
+                for_each_vote: None,
+                duration: None,
+                count: None,
+                excluding,
+                options: None,
+                among: None,
+            } = value.as_ref()
+            else {
+                return None;
+            };
+            // CR 105.1: "a color other than green" excludes named colors.
+            let excluding: Vec<_> = excluding
+                .iter()
+                .flatten()
+                .map(crate::operands::color)
+                .collect();
+            (who, Choice::Color { excluding })
+        }
+        ast::Effect::ChooseObject(value) => {
+            let ast::EffectChooseObject {
+                who,
+                what,
+                optional: None,
+                decided_by: None,
+                starting_with: None,
+                for_each: None,
+                for_each_beyond: None,
+                for_each_vote: None,
+                duration: None,
+                per_permanent_type: None,
+                secret: None,
+                r#for: None,
+            } = value.as_ref()
+            else {
+                return None;
+            };
+            let ast::AmountCounterCountOn::PlayerRef(player) = what.as_ref() else {
+                return None;
+            };
+            let opponent = match player.as_ref() {
+                ast::PlayerRef::APlayer(_) => false,
+                ast::PlayerRef::AnOpponent(_) => true,
+                _ => return None,
+            };
+            (who, Choice::Player { opponent })
+        }
+        _ => return None,
+    };
+    matches!(who.as_ref(), ast::PlayerRef::You(_)).then_some(choice)
+}
+
+/// CR 614.12: the entrant's own rule or an existing permanent's filter.
+fn entry_scope(what: &ast::ObjectRef, reason: &str) -> Result<Scope, Failure> {
+    if crate::references::names_source(what) {
+        return Ok(Scope::Source);
+    }
+    if matches!(what, ast::ObjectRef::Each(_) | ast::ObjectRef::All(_))
+        && let Ok(Scope::Matching {
+            filter,
+            member: None,
+            zone: ZoneExpr::Battlefield,
+        }) = scope(what, false)
+        && kir::entry_tap_filter(&filter)
+    {
+        return Ok(Scope::matching(filter));
+    }
+    Err(gap(reason))
+}
+
+/// CR 614.1c, 105.1, 601.2h, 903.8: a cast-history multiplier read as the
+/// permanent enters: the colours of mana spent to cast it ("it" names the
+/// entrant), or your commander casts from the command zone this game.
+fn entry_history(amount: &ast::Amount) -> Result<Amount, Failure> {
+    let refused = || gap("enters-with-counters:history");
+    let query = match amount {
+        ast::Amount::ManaSpent(spent) if matches!(*spent.what, ast::ObjectRef::It(_)) => {
+            if !crate::references::names_source(&spent.what) {
+                return Err(refused());
+            }
+            let this = ast::ObjectRef::This(Box::new(ast::ObjectRefThis {
+                noun: "permanent".into(),
+            }));
+            crate::compose::history_amount(&ast::Amount::ManaSpent(Box::new(
+                ast::AmountManaSpent {
+                    what: Box::new(this),
+                    ..(**spent).clone()
+                },
+            )))
+        }
+        _ => crate::compose::history_amount(amount),
+    };
+    match query {
+        Ok(Some(query))
+            if query == kir::HistoryQuery::colors_spent() || query.command_zone_casts() =>
+        {
+            Ok(query.amount())
+        }
+        _ => Err(refused()),
+    }
+}
+
+/// CR 400.7, 614.12: both a per-object multiplier and a defined X
+/// count the same objects as the permanent enters.
+fn entry_count(filter: &ast::ObjectFilter) -> Result<Amount, Failure> {
+    // The account answers for the printed node, not a copy.
+    if let Some(exclusion) = filter.other_than.as_deref()
+        && !matches!(exclusion, ast::ObjectFilterOtherThan::ObjectRef(source)
+            if crate::references::names_source(source))
+    {
+        return Err(gap("enters-with-counters:count-exclusion"));
+    }
+    let mut terms = filter.clone();
+    if terms.other_than.take().is_some() {
+        terms.other = Some(true);
+    }
+    let set = counted_set(&terms, None)?;
+    // CR 400.7: a card entering from the counted graveyard is
+    // not the entrant, so "other" there cannot exclude it.
+    if terms.other == Some(true)
+        && matches!(
+            set,
+            kir::SetExpr::Matching {
+                zone: kir::ZoneExpr::Graveyards | kir::ZoneExpr::Graveyard { .. },
+                ..
+            }
+        )
+    {
+        return Err(gap("enters-with-counters:graveyard-other"));
+    }
+    Ok(Amount::Count { set })
+}
+
+/// CR 614.12, 701.20a: "you may reveal a [filter] card from your hand":
+/// exactly one card, from the entering controller's own hand, by printed
+/// characteristics (the library-card filter vocabulary).
+fn entry_reveal_filter(cost: &ast::CostReveal) -> Result<Pred, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    let ast::ObjectRef::Filter(what) = &*cost.what else {
+        return Err(gap("entry-choice:reveal:object"));
+    };
+    let one = matches!(&*what.count, ast::Amount::Fixed(n) if n.value == 1);
+    if cost.from.is_some()
+        || !one
+        || what.up_to.is_some()
+        || what.group_constraints.is_some()
+        || what.random.is_some()
+    {
+        return Err(gap("entry-choice:reveal:count"));
+    }
+    let mut filter = (*what.filter).clone();
+    match filter.zone.take().as_deref() {
+        Some(ast::ZoneRef {
+            zone: ast::Zone::Hand,
+            owner,
+            depth: None,
+            position: None,
+        }) if owner.as_deref() == Some(&Owner::Your) => {}
+        _ => return Err(gap("entry-choice:reveal:zone")),
+    }
+    if filter.cls != Some(ast::ObjectFilterCls::Card) {
+        return Err(gap("entry-choice:reveal:class"));
+    }
+    let pred = lower_card_filter(&filter)?;
+    if pred.0.is_empty() {
+        return Err(gap("entry-choice:reveal:unfiltered"));
+    }
+    Ok(pred)
+}
+
+/// CR 614.1d: "enters tapped unless [condition]": the condition read as the
+/// permanent would enter ([`crate::compose::condition::lower`]); the entry
+/// site admits it.
+fn entry_condition(value: &ast::Condition) -> Result<Cond, Failure> {
+    let site = crate::compose::condition::Site {
+        you: PlayerExpr::static_controller(),
+        resolved: None,
+        event_pattern: None,
+        set: &counted_set,
+        amount: &|_, value| amount(value),
+        reject: &|what| gap(&format!("enters-tapped:{what}")),
+        object: None,
+        at: crate::compose::condition::ReadAt::Source,
+        leaf: None,
+        vars: &crate::compose::vars::VarIds::default(),
+    };
+    Ok(Cond::Not {
+        condition: Box::new(crate::compose::condition::lower(&site, "", value)?),
+    })
+}
