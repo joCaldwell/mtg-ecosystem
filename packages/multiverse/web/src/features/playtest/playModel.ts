@@ -1,5 +1,5 @@
 import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, PREPARED, printedStats, RING_BEARER, classLevelMark, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
-import type { PlayBadge, PlayCard, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayStackTarget, PlayTableModel, PlayZone } from "@multiverse/game-ui";
+import type { PlayBadge, PlayCard, PlayDoor, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayStackTarget, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
 
@@ -227,6 +227,10 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     if (tax) marks.push(tax);
     const down = onField && obj.face_down;
     const faces = down ? null : facePair(playFaces(tc), obj.face);
+    // A Room's doors locked by hand (CR 709.5), the same mark as live.
+    const doors = onField && !down && obj.locked && tc?.faces.length === 2
+      ? tc.faces.map((face, i): PlayDoor => ({ name: face.name, locked: obj.locked!.includes(i ? "right" : "left"), ...(face.mana_cost ? { cost: face.mana_cost } : {}) })) as [PlayDoor, PlayDoor]
+      : null;
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;
     const tucked = onField ? attachments.get(id) ?? [] : [];
     const enchants = onField ? obj.attached_player : undefined;
@@ -276,6 +280,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       facts,
       faceDown: down,
       ...(onField && obj.phased_out ? { phasedOut: true } : {}),
+      ...(doors ? { doors } : {}),
       // Identical permanents group, tapped or not (the tapped ones lie turned
       // over the rest, game-ui tappedParts), attackers apart from the rest whichever
       // seat each attacks (the stack's badge counts each) but apart by targeted permanent; anything attached, a commander, a card
@@ -284,7 +289,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // so no free-text name can collide with another field.
       stackKey: onField && !bearer && !host && enchants === undefined && !tucked.length && obj.role === "card" && !manual && !down
         ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
-          obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, !!obj.prepared, obj.class_level ?? 1, Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
+          obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, !!obj.prepared, obj.class_level ?? 1, obj.locked ?? [], Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
       // On the stack it wears its controller's colour; you are seat 0.

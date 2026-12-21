@@ -408,6 +408,12 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         if (manual) items.push({ id: "pt-clear", label: "Clear power/toughness", onSelect: () => act({ type: "edit", id: single.id, power: null, toughness: null }) });
       }
     }
+    // CR 709.5: a Room's doors, locked and unlocked by hand, never enforced.
+    if (onField && single && card?.faces.length === 2 && !single.face_down && /\bRoom\b/.test(faceOf(card, 0).type_line ?? ""))
+      card.faces.forEach((face, i) => {
+        const half = i ? "right" as const : "left" as const, locked = !!single.locked?.includes(half);
+        items.push({ id: `door-${half}`, label: `${locked ? "Unlock" : "Lock"} ${face.name}`, onSelect: () => act({ type: "door", id: single.id, half, locked: !locked }) });
+      });
     // CR 723.3a: recorded by hand, never enforced.
     if (onField) {
       const prepared = objs.every((o) => o.prepared);
@@ -562,6 +568,12 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   const same = (a: Target, b: Target) => "id" in a ? "id" in b && a.id === b.id : "seat" in b && a.seat === b.seat;
 
   const adapter: PlayAdapter = {
+    // A locked door's half unlocks it, as its menu item does.
+    door(id, half) {
+      const obj = f.objects[id], name = obj && s.cards[obj.oracle_id]?.faces[half]?.name;
+      return name && onBattlefield(id) && !pick && !picking && obj.locked?.includes(half ? "right" : "left") ? `Unlock ${name}` : null;
+    },
+    openDoor(id, half) { act({ type: "door", id, half: half ? "right" : "left", locked: false }); },
     candidate(handle) {
       if (pick && pick.kind !== "targets") return placeOf(handle) ? { label: pick.kind === "attach" ? "Attach" : "Give control", picked: false } : null;
       const t = picking ? targetOf(handle) : null;

@@ -67,6 +67,13 @@ export function useLiveAdapter({
   const handDrop = (ids: readonly string[], place: PlayPlace) =>
     playing && ids.length === 1 && handIds.includes(ids[0]!) && place.zone === 'battlefield' && !place.seat && !place.card && offered(ids[0]!).length > 0;
   const handKey = handIds.join(' ');
+  // Core's offer to unlock this door of a Room (CR 709.5e): its locked half
+  // takes the click, the bar keeps the same option for the keyboard.
+  const doorOption = (id: string, half: 0 | 1) => playing && !payment.sources && !payment.running && !form.splitOn
+    ? pick!.options.find((option) => {
+      const c = asked!.candidates[option.index];
+      return c?.candidate === 'action' && c.action.action === 'unlock_door' && c.action.permanent === id && c.action.half === (half ? 'right' : 'left');
+    }) : undefined;
 
   return useMemo((): PlayAdapter => ({
     canAct: (seat) => seat === own,
@@ -188,6 +195,8 @@ export function useLiveAdapter({
       return { label: places.length ? `${verb} ${places.join(', ')}` : verb, picked, ...(action ? { short: action } : {}),
         ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet ? { quiet } : {}), ...(offers.length ? { offers: offers.map(({ label, mana }) => ({ label, quiet: mana })) } : {}) };
     },
+    door: (id, half) => doorOption(id, half)?.label ?? null,
+    openDoor: (id, half) => { const option = doorOption(id, half); if (option) take([option]); },
     choose: (id) => {
       if (payment.running) return;
       // A click adds one, as + does.

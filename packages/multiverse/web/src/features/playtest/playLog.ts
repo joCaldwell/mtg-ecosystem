@@ -196,6 +196,11 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       : [...line(`Chose targets for ${entry.name ? `${ability(entry.name)} of ` : ""}`), `: ${entry.labels?.join(", ") ?? ""}`];
     case "prepared": return entry.on ? line("Marked ", " prepared") : line("Cleared the prepared mark from ");
     case "class-level": return line("Set ", ` to level ${entry.value ?? 1}`);
+    // The door by its half's printed name; the entry names the Room.
+    case "door": {
+      const oracle = entry.cards?.[0] ?? "", door = session.cards[oracle]?.faces[entry.value ?? 0]?.name;
+      return door ? [entry.on ? "Unlocked " : "Locked ", { oracle, name: door }] : line(entry.on ? "Unlocked a door of " : "Locked a door of ");
+    }
     case "ring-bearer": return entry.on ? line("Chose ", " as Ring-bearer") : line("Cleared the Ring-bearer mark from ");
     case "proliferate":
       if (!entry.cards?.length && !entry.count) return [entry.on ? "Proliferated you" : "Proliferated nothing"];

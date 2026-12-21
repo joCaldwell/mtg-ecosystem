@@ -131,6 +131,11 @@ export interface PlayAdapter {
    * decision, such as damage assigned to a blocker: a stepper on it. */
   amount?(id: string): PlayAmountStep | null;
   stepAmount?(id: string, delta: 1 | -1): void;
+  /** What clicking a Room's locked door does now, in the host's words
+   * ("Unlock Shattered Yard"), or null when it does nothing: the half is
+   * then a button that calls `openDoor`. */
+  door?(id: string, half: 0 | 1): string | null;
+  openDoor?(id: string, half: 0 | 1): void;
 }
 
 /** One amount of a split, as its host bounds it now: the table only steps

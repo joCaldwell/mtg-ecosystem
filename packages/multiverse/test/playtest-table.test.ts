@@ -19,6 +19,7 @@ const cards: Record<string, TableCard> = {
   dual: { oracle_id: "dual", name: "Test Dual", type_line: "Land", oracle_text: "({T}: Add {U} or {B}.)", faces: [] },
   rock: { oracle_id: "rock", name: "Test Rock", type_line: "Artifact", oracle_text: "{T}: Add {C}{C}.", faces: [] },
   sage: { oracle_id: "sage", name: "Test Sage", type_line: "Artifact", oracle_text: "{1}, {T}: Add two mana in any combination of colors.", faces: [] },
+  room: { oracle_id: "room", name: "Hall // Yard", faces: [{ name: "Hall", type_line: "Enchantment — Room", mana_cost: "{1}{R}" }, { name: "Yard", type_line: "Enchantment — Room", mana_cost: "{4}{R}" }] },
 };
 
 function object(id: string, oracle_id: string, extra: Partial<TableObject> = {}): TableObject {
@@ -387,6 +388,17 @@ test("the bearer stands apart from identical creatures and the seat shows times 
   const model = buildModel(view, options), [a, b] = model.battlefield[0][0].cards;
   assert.notEqual(a.stackKey, b.stackKey);
   assert.deepEqual([b.marks?.[0]?.key, model.player.counters.find((c) => c.key === "temptations")?.value], ["ring-bearer", 3]);
+});
+test("a Room's door locks by hand: the locked half is marked and unlocks on a click, the log names the door, and Rooms locked apart never group", () => {
+  const view = table([object("r1", "room", { locked: ["right"] }), object("r2", "room")], { battlefield: ["r1", "r2"] });
+  const [locked, open] = buildModel(view, options).battlefield[0][0].cards;
+  assert.deepEqual([locked.doors, open.doors], [[{ name: "Hall", locked: false, cost: "{1}{R}" }, { name: "Yard", locked: true, cost: "{4}{R}" }], undefined]);
+  assert.notEqual(locked.stackKey, open.stackKey);
+  const { play, sent } = recorder(view);
+  assert.deepEqual([play.adapter.door!("r1", 0), play.adapter.door!("r1", 1)], [null, "Unlock Yard"]);
+  play.adapter.openDoor!("r1", 1);
+  assert.deepEqual(sent, [{ type: "door", id: "r1", half: "right", locked: false }]);
+  assert.equal(lineText(describe(view.session, { step: 1, turn: 1, seat: 0, kind: "door", cards: ["room"], count: 1, value: 1, on: true } as LogEntry)), "Unlocked Yard");
 });
 test("a permanent another seat owns carries its owner and says so; your own carries none", () => {
   const make = cardMaker(table([object("stolen", "creature", { owner: 2 }), object("bear", "creature")], { battlefield: ["stolen", "bear"] }, [opponent(1), opponent(2)]), options);
