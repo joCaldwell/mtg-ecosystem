@@ -21,7 +21,7 @@
 //!             `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`,
+//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`, `statics <c>=<index,...|->`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `reads <s>=<role:c,…|->`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
@@ -1270,11 +1270,14 @@ fn check_one(g: &Game, raw: &str) {
             let can = g.can_block(obj().id, attacker);
             assert_eq!(can, !rhs.starts_with('!'), "{raw}");
         }
-        "kw_changes" | "qualities" | "level" | "prepared" => {
+        "kw_changes" | "qualities" | "level" | "prepared" | "statics" => {
             let view = g.observe_seat(0).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
-            if key == "prepared" {
+            if key == "statics" {
+                let indices: Vec<_> = row.statics.iter().map(|s| s.index).collect();
+                assert_eq!(indices, parse_u32_list(rhs), "{raw}");
+            } else if key == "prepared" {
                 assert_eq!(row.designations.prepared, parse_bool(rhs), "{raw}");
             } else if key == "level" {
                 let expected = (rhs != "-").then(|| parse_u8(rhs));
