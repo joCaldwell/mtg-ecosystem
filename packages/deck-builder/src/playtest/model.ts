@@ -1239,6 +1239,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       for (const id of changed) {
         const obj = object(f, id);
         obj.face_down = action.face_down;
+        // Turned down, a Room forgets which doors were unlocked by hand.
+        if (action.face_down) delete obj.locked;
         // A face-down permanent is a 2/2 creature (CR 708.2a) and sits with
         // the creatures; turned up, it takes its face's lane again.
         obj.row = action.face_down ? "creatures" : defaultRow(faceOf(session, obj));
@@ -1286,7 +1288,9 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     }
     case "door": {
       const obj = object(f, action.id);
-      if (zoneOf(f, action.id) !== "battlefield" || obj.face_down) throw new ServiceError("Only a face-up permanent has doors");
+      const card = session.cards[obj.oracle_id];
+      if (zoneOf(f, action.id) !== "battlefield" || obj.face_down || card?.faces.length !== 2 || !/\bRoom\b/.test(card.faces[0]!.type_line ?? ""))
+        throw new ServiceError("Only a face-up Room has doors");
       const locked = DOORS.filter((half) => half === action.half ? action.locked : obj.locked?.includes(half));
       if (locked.length === (obj.locked?.length ?? 0)) break;
       if (locked.length) obj.locked = locked;

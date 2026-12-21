@@ -1,18 +1,22 @@
 import { useRef } from 'react';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
+import { MANA_REASONS } from '../../decisions/payment.ts';
 
 /** What the viewer's payment pays for, in core's words for the action they
  * chose at priority ("Cast Lightning Bolt", "Unlock Shattered Yard"): core
  * names every payment "Payment" (core decision_context wording.rs). Kept
- * through that action's decisions; priority returning, or any other decision
- * once a payment has shown, forgets it. `key` names the asked decision. */
+ * through that action's decisions, mana sub-decisions included; priority
+ * returning, or any other decision once a payment has shown, forgets it.
+ * `key` names the asked decision. */
 export function usePayingFor(asked: DecisionRequest | null, key: string) {
   const chosen = useRef<{ text: string; paid: boolean } | null>(null);
   const seen = useRef(key);
   const paying = asked?.shape.shape === 'pay';
+  const reason = asked?.reason.reason ?? '';
+  const manaStep = MANA_REASONS.has(reason) || reason === 'mana_cost_choices';
   if (seen.current !== key) {
     seen.current = key;
-    if (asked?.reason.reason === 'priority' || (asked && !paying && chosen.current?.paid)) chosen.current = null;
+    if (asked?.reason.reason === 'priority' || (asked && !paying && !manaStep && chosen.current?.paid)) chosen.current = null;
     else if (paying && chosen.current) chosen.current = { ...chosen.current, paid: true };
   }
   return {

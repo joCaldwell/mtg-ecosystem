@@ -85,7 +85,7 @@ const isRoom = (object: VisibleObject) => object.zone.zone === 'battlefield' && 
  * is every half not in `designations.unlocked` (CR 709.5c); the names and
  * unlock costs are the printed halves'. */
 export function roomDoors(object: VisibleObject, printed: Printings): readonly [PlayDoor, PlayDoor] | undefined {
-  const halves = printed.cards.get(object.oracle_id)?.faces;
+  const halves = printed.cards.get(object.copied_oracle_id ?? object.oracle_id)?.faces;
   const unlocked = object.designations?.unlocked ?? [];
   if (!isRoom(object) || halves?.length !== 2 || unlocked.length === 2) return undefined;
   const door = (half: 0 | 1): PlayDoor => ({ name: halves[half]!.name, locked: !unlocked.includes(half ? 'right' : 'left'),
@@ -177,8 +177,14 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   // CR 702.102b: a fused split spell is both halves, on the stack too.
   const whole = faces.layout === 'split' && (faces.active_face === 'fused' || faces.active_face === null && object.zone.zone !== 'stack');
   if (!whole) return pair;
-  // A Room permanent is named only by its unlocked doors (CR 709.5b), as core lists them.
-  const name = (isRoom(object) ? object.names?.join(' // ') || 'Locked Room' : null) ?? card.faces.map((f) => f.name).join(' // ');
+  if (isRoom(object)) {
+    // A Room permanent has only its unlocked doors' names, costs and text (CR 709.5b), as core lists them.
+    const doors = card.faces.filter((f) => object.names?.includes(f.name));
+    const text = doors.flatMap((f) => f.oracle_text ? [exceptedText(f.oracle_text, object.copy_exceptions)] : []).join('\n') || null;
+    const manaCost = pair.face.manaCost === null ? null : doors.flatMap((f) => f.mana_cost ? [f.mana_cost] : []).join(' // ') || null;
+    return { ...pair, face: { ...pair.face, name: doors.map((f) => f.name).join(' // ') || 'Locked Room', manaCost, text } };
+  }
+  const name = card.faces.map((f) => f.name).join(' // ');
   if (faces.active_face !== 'fused') return { ...pair, face: { ...pair.face, name } };
   // Fused, it does both halves' text: each half's own lines, then the lines they share (the Fuse reminder) once.
   const rows = card.faces.map((f) => (f.oracle_text ?? '').split('\n').filter(Boolean));

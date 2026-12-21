@@ -345,10 +345,10 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     designations: { goaders: [], monstrous: false, prepared: false, ...unlocked.length ? { unlocked } : {} }, characteristics: { ...inHand.characteristics!, subtypes: ['Room'] } }) as typeof inHand;
   const rooms = structuredClone(sp);
   if (rooms.state.status !== 'available') assert.fail();
-  rooms.state.observation.view.objects.push(door(['left'], 'room-1'), door([], 'room-2'), door(['left', 'right'], 'room-3'));
+  rooms.state.observation.view.objects.push(door(['right'], 'room-1'), door([], 'room-2'), door(['left', 'right'], 'room-3'));
   const roomCards = livePlayModel(rooms, { ...metadata, cards: [...metadata.cards, worded] }, route)!.battlefield.flat().flatMap((l) => l.cards).filter((c) => c.id.startsWith('room-'));
-  assert.deepEqual(roomCards.map((c) => [c.face.name, c.doors?.map((d) => `${d.name} ${d.locked ? `locked ${d.cost}` : 'open'}`)]),
-    [['Left', ['Left open', 'Right locked {W}']], ['Locked Room', ['Left locked {1}{R}', 'Right locked {W}']], ['Left // Right', undefined]]);
+  assert.deepEqual(roomCards.map((c) => [c.face.name, c.face.manaCost, c.doors?.map((d) => `${d.name} ${d.locked ? `locked ${d.cost}` : 'open'}`)]),
+    [['Right', '{W}', ['Left locked {1}{R}', 'Right open']], ['Locked Room', null, ['Left locked {1}{R}', 'Right locked {W}']], ['Left // Right', '{1}{R} // {W}', undefined]]);
   assert.equal(new Set(roomCards.map((c) => c.stackKey)).size, 3);
   // Urza, Prince of Kroog copying a transformed card: named by the face that is up, its added type stated beside art that lacks it.
   Object.assign(inHand, { oracle_id: '', copied_oracle_id: halves.oracle_id, zone: { zone: 'battlefield' }, token: { name: 'Left', keywords: [] }, copy_exceptions: [{ exception: 'subtypes', add: ['Soldier'] }],
