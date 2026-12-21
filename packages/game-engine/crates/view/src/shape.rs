@@ -43,8 +43,9 @@ pub enum Shape<S: Space = Viewer> {
         max: Option<Quantity>,
     },
     Pay {
-        /// What this payment is for, derived from the pending payment and never
-        /// saved. None only for a resolving entry that already left the stack.
+        /// What this payment is for, derived from the pending payment. Saved
+        /// only inside a retained issued decision, which restore re-derives and
+        /// compares. None only for a resolving entry that already left the stack.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         anchor: Option<PaymentAnchor<S>>,
         cost: ManaCost,

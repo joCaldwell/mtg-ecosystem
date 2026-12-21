@@ -21851,7 +21851,7 @@
                   "type": "null"
                 }
               ],
-              "description": "What this payment is for, derived from the pending payment and never\nsaved. None only for a resolving entry that already left the stack."
+              "description": "What this payment is for, derived from the pending payment. Saved\nonly inside a retained issued decision, which restore re-derives and\ncompares. None only for a resolving entry that already left the stack."
             },
             "cost": {
               "$ref": "#/$defs/ManaCost"
