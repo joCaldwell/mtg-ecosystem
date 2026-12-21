@@ -1,0 +1,309 @@
+//! Combat-triggered keyword lowerers: bushido, exalted, dethrone, training,
+//! rampage, battle cry, myriad, melee, afflict, annihilator, mentor, flanking,
+//! decayed (CR 702).
+use super::*;
+
+/// CR 702.116a-b, 802.2a: one independent choice of opponents per trigger.
+fn myriad(block: u32) -> TriggeredAbility {
+    use kir::{Node, Pred, Ref, SetExpr, Verb};
+    let players = PlayerExpr::Where {
+        players: Box::new(PlayerExpr::opponents(Context::Triggered)),
+        var: 0,
+        condition: Box::new(kir::Cond::Not {
+            condition: Box::new(kir::Cond::Among {
+                player: PlayerExpr::Is {
+                    who: Ref::BoundVar { id: 0 },
+                },
+                players: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+            }),
+        }),
+    };
+    let choose = Node::Choose {
+        var: 1,
+        chooser: kir::ChoiceBy::decision(PlayerExpr::you(Context::Triggered)),
+        domain: kir::ChoiceDomain::Players {
+            minimum: Amount::fixed(0),
+            maximum: Amount::CountPlayers {
+                players: players.clone(),
+            },
+            players,
+        },
+        body: Box::new(Node::ForEach {
+            var: 2,
+            over: kir::Domain::Players {
+                players: PlayerExpr::Is {
+                    who: Ref::BoundVar { id: 1 },
+                },
+            },
+            body: Box::new(source_copy(
+                Context::Triggered,
+                Amount::fixed(1),
+                true,
+                Some(kir::AttackEntry::Chosen {
+                    player: Some(Ref::BoundVar { id: 2 }),
+                }),
+                vec![],
+            )),
+        }),
+    };
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program.instructions = vec![
+        kernel(choose, block),
+        delayed_created(
+            block,
+            BeginningStep::EndOfCombat,
+            Verb::Move {
+                what: SetExpr::Captured {},
+                to: Destination::Exile { counters: vec![] },
+            },
+        ),
+    ];
+    trigger_on(
+        EventPattern::Attacks {
+            attacker: Pred::source(),
+            defender: None,
+        },
+        program,
+    )
+}
+
+/// CR 702.134a: "Whenever this creature attacks, put a +1/+1 counter
+/// on target attacking creature with power less than this creature's
+/// power." The bound is read at announcement and again at resolution,
+/// from last known information once the source has left (CR 608.2b).
+fn mentor(block: u32) -> TriggeredAbility {
+    use kir::{Atom, Node, Pred, SetExpr, Verb};
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program.targets.push(
+        TargetSpec::new(0, "mentor-creature", TargetDomain::BattlefieldPermanent).with_filter(
+            PermanentFilter {
+                predicate: Some(Pred(vec![
+                    Atom::Attacking { defender: None },
+                    Atom::Power {
+                        cmp: kir::Cmp::AtMost,
+                        value: kir::Amount::Difference {
+                            minuend: Box::new(kir::Amount::StatOf {
+                                object: kir::Ref::Source,
+                                stat: kir::Stat::Power,
+                            }),
+                            subtrahend: Box::new(kir::Amount::fixed(1)),
+                        },
+                    },
+                ])),
+                ..PermanentFilter::any()
+            }
+            .with_types([CardKind::Creature]),
+        ),
+    );
+    program.instructions.push(kernel(
+        Node::Do(Verb::put_counters(
+            SetExpr::target(0),
+            kir::CounterKind::PlusOnePlusOne,
+            kir::Amount::fixed(1),
+        )),
+        block,
+    ));
+    trigger_on(
+        EventPattern::Attacks {
+            attacker: Pred::source(),
+            defender: None,
+        },
+        program,
+    )
+}
+
+pub(super) fn lower_combat_trigger(
+    holder: Holder,
+    keyword: &ast::KeywordInstance,
+    n: u32,
+    block: u32,
+) -> Option<TriggeredAbility> {
+    use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
+    let Holder {
+        creature,
+        permanent,
+    } = holder;
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    let this = SetExpr::One {
+        object: Ref::Source,
+    };
+    let pattern = match keyword.keyword.as_str() {
+        // CR 702.45a: "Whenever this creature blocks or becomes blocked, it
+        // gets +N/+N until end of turn"; "it" is this creature.
+        "bushido" if creature => {
+            program.instructions.push(kernel(pump(this, n, n), block));
+            EventPattern::AnyOf {
+                first: Box::new(EventPattern::Blocks {
+                    blocker: Pred::source(),
+                }),
+                second: Box::new(EventPattern::BecomesBlocked {
+                    attacker: Pred::source(),
+                }),
+            }
+        }
+        // CR 702.83a: "Whenever a creature you control attacks alone, that
+        // creature gets +1/+1 until end of turn." CR 506.5: it attacks alone
+        // when it is the only creature declared as an attacker.
+        "exalted" if permanent => {
+            program.instructions.push(kernel(
+                pump(
+                    SetExpr::One {
+                        object: Ref::EventObject {
+                            role: kir::EventObjectRole::Attacked,
+                        },
+                    },
+                    1,
+                    1,
+                ),
+                block,
+            ));
+            EventPattern::AttacksAlone {
+                attacker: Pred(vec![
+                    Atom::Type {
+                        kind: CardKind::Creature,
+                    },
+                    Atom::ControlledBy {
+                        player: PlayerExpr::you(Context::Triggered),
+                    },
+                ]),
+            }
+        }
+        // CR 702.105a: "Whenever this creature attacks the player with the
+        // most life or tied for most life, put a +1/+1 counter on this
+        // creature." CR 702.149a: "Whenever this creature and at least one
+        // other creature with power greater than this creature's power
+        // attack, put a +1/+1 counter on this creature."
+        "dethrone" | "training" if creature => {
+            program.instructions.push(kernel(
+                Node::Do(Verb::put_counters(
+                    this,
+                    kir::CounterKind::PlusOnePlusOne,
+                    kir::Amount::fixed(1),
+                )),
+                block,
+            ));
+            let attacker = Pred::source();
+            if keyword.keyword == "dethrone" {
+                EventPattern::Attacks {
+                    attacker,
+                    defender: Some(kir::AttackDefenderTest {
+                        player: Some(kir::AttackPlayerTest::MostLife),
+                        planeswalker_controller: None,
+                    }),
+                }
+            } else {
+                EventPattern::AttacksWithGreaterPower { attacker }
+            }
+        }
+        // CR 702.23a-b: "Whenever this creature becomes blocked, it gets
+        // +N/+N until end of turn for each creature blocking it beyond the
+        // first", counted once as the ability resolves.
+        "rampage" if creature => {
+            let beyond = kir::Amount::BlockersOf {
+                object: Ref::Source,
+                beyond: 1,
+            };
+            program
+                .instructions
+                .push(kernel(counted_pump(this, times(n, beyond)), block));
+            EventPattern::BecomesBlocked {
+                attacker: Pred::source(),
+            }
+        }
+        // CR 702.91a: "Whenever this creature attacks, each other attacking
+        // creature gets +1/+0 until end of turn"; the set is read as the
+        // ability resolves (CR 608.2h, 611.2c).
+        "battle cry" if creature => {
+            program.instructions.push(kernel(
+                Node::Do(Verb::Continuous {
+                    what: SetExpr::battlefield(Pred(vec![
+                        Atom::Type {
+                            kind: CardKind::Creature,
+                        },
+                        Atom::Attacking { defender: None },
+                        Atom::IsNot {
+                            object: Ref::Source,
+                        },
+                    ])),
+                    changes: vec![kir::Change::PowerToughness {
+                        power: kir::Amount::fixed(1),
+                        toughness: kir::Amount::fixed(0),
+                    }],
+                    until: kir::Until::EndOfTurn,
+                }),
+                block,
+            ));
+            EventPattern::Attacks {
+                attacker: Pred::source(),
+                defender: None,
+            }
+        }
+        "myriad" if creature => return Some(myriad(block)),
+        // CR 702.121a: "Whenever this creature attacks, it gets +1/+1 until
+        // end of turn for each opponent you attacked with a creature this
+        // combat", counted as the ability resolves.
+        "melee" if creature => {
+            program.instructions.push(kernel(
+                counted_pump(
+                    this,
+                    kir::HistoryQuery {
+                        window: kir::HistoryWindow::Combat,
+                        player: kir::HistoryPlayer::Controller,
+                        event: kir::HistoryEvent::CombatDeclaration {
+                            role: kir::HistoryCombatRole::Attacker,
+                            participant: Pred::default(),
+                            defender: Some(kir::HistoryPlayer::Opponents),
+                            counterpart: None,
+                            candidate: false,
+                        },
+                        aggregate: kir::HistoryAggregate::DistinctDefenders {},
+                    }
+                    .amount(),
+                ),
+                block,
+            ));
+            EventPattern::Attacks {
+                attacker: Pred::source(),
+                defender: None,
+            }
+        }
+        // CR 702.130a: "Whenever this creature becomes blocked, defending
+        // player loses N life."
+        "afflict" if creature => {
+            program.instructions.push(kernel(
+                Node::Do(Verb::LoseLife {
+                    player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+                    amount: kir::Amount::fixed(i64::from(n)),
+                }),
+                block,
+            ));
+            EventPattern::BecomesBlocked {
+                attacker: Pred::source(),
+            }
+        }
+        // CR 702.86a: "Whenever this creature attacks, defending player
+        // sacrifices N permanents"; they choose, and sacrifice every
+        // permanent they control if they control fewer (CR 609.3). The
+        // defending player is the one it attacks (CR 508.5).
+        "annihilator" if creature => {
+            program.instructions.push(kernel(
+                Node::Do(Verb::Sacrifice {
+                    player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+                    count: Some(kir::Amount::fixed(i64::from(n))),
+                    what: SetExpr::battlefield(Pred::default()),
+                }),
+                block,
+            ));
+            EventPattern::Attacks {
+                attacker: Pred::source(),
+                defender: None,
+            }
+        }
+        "mentor" if creature => return Some(mentor(block)),
+        // CR 702.25a, 702.147a: compose_face adds the marker alongside the trigger.
+        "flanking" if creature => return Some(TriggeredAbility::flanking(block)),
+        "decayed" if creature => return Some(TriggeredAbility::decayed(block)),
+        _ => return None,
+    };
+    Some(trigger_on(pattern, program))
+}

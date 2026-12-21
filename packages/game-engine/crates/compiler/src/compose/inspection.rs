@@ -196,15 +196,17 @@ fn fold_members(members: &mut Vec<Node>) -> Result<(), Failure> {
             let end = at + 2 + last;
             // A moved member's step reads resolve against the new body
             // sequence, so any of them would be renumbered; a member left
-            // outside shifts only if it reads a step after the inspection.
+            // outside shifts only if it reads a step after the inspection. A
+            // member sequence numbers its own steps and reads no others.
             let readdressed = |member: &Node, moved: bool| {
-                kir::step_reads(member).is_none_or(|reads| {
-                    if moved {
-                        !reads.is_empty()
-                    } else {
-                        reads.range(at as u32 + 1..).next().is_some()
-                    }
-                })
+                !matches!(member, Node::Seq(_))
+                    && kir::step_reads(member).is_none_or(|reads| {
+                        if moved {
+                            !reads.is_empty()
+                        } else {
+                            reads.range(at as u32 + 1..).next().is_some()
+                        }
+                    })
             };
             if members[at + 1..end]
                 .iter()

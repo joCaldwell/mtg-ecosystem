@@ -112,7 +112,7 @@ impl VerbDesc for Tokens {
             Evaluated::CopyCard { what, count } => {
                 let exiled = match what {
                     SetExpr::LiveResult { zone, .. } => *zone == ResultZone::Exile,
-                    SetExpr::LinkedExile {} => true,
+                    SetExpr::LinkedExile { .. } => true,
                     _ => false,
                 };
                 if !exiled || count.as_fixed().is_none() {
@@ -343,9 +343,10 @@ impl Walk<'_, '_> {
             Ref::EventObject { role }
                 if self.env.context == Context::Triggered
                     && self.env.source_zone == FunctioningZone::Battlefield
-                    && self.env.event.is_some_and(|event| {
-                        event.pattern().supplies_battlefield_object(*role)
-                    }) =>
+                    && self
+                        .env
+                        .event
+                        .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
             {
                 copy_original(OriginalDomain::Reference)
             }

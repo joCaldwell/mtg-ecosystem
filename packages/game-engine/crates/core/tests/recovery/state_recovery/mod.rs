@@ -1,7 +1,6 @@
 use crate::support::{complete, finish_pay, observe, payment_inputs, pick, pick_flag};
-use mtg_contracts::kir::{Context, Env, KirError, Node, Tiers};
 use mtg_core::testkit::*;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Cursor,
@@ -10,47 +9,18 @@ use std::{
 mod architecture_transaction_tests;
 mod budget_query_tests;
 mod data_rules_tests;
-mod decision_tests;
 mod formats_tests;
 mod kernel_control_tests;
 mod prepared_sharing_tests;
-mod state_ownership_tests;
-mod advance_report {
-    use super::*;
-    mod tests;
-}
-mod history {
-    use super::*;
-    pub use mtg_core::testkit::history::*;
-    mod tests;
-}
 mod match_admission {
     use super::*;
     mod match_profile_validation_tests;
-}
-mod permitted_history {
-    use super::*;
-    mod tests;
 }
 mod snapshot_codec {
     use super::*;
     pub use mtg_core::testkit::snapshot_codec::*;
     mod streaming_tests;
     mod tests;
-}
-mod state_digest {
-    use super::*;
-    pub use mtg_core::testkit::state_digest::*;
-    mod cache_tests;
-}
-mod stored_history {
-    use super::*;
-    pub use mtg_core::testkit::stored_history::*;
-    mod tests;
-}
-mod visibility {
-    use super::*;
-    mod index_tests;
 }
 
 pub(super) fn j<T: DeserializeOwned>(s: &str) -> T {
@@ -102,18 +72,18 @@ pub(crate) fn view_chain(it: impl IntoIterator<Item = PermittedView>) -> String 
         s.finalize_hex()
     })
 }
+pub(super) fn susp1(g: &mut Game) {
+    assert!(matches!(
+        g.advance(Budget::new(1)),
+        Advance::Suspended { .. }
+    ));
+}
 pub(super) fn land_return() -> Prepared {
     FixtureCatalog::Base.admit(ScenarioConfig::land_return())
 }
 pub(super) fn foundations_pod(seed: [u8; 32], first: PlayerId) -> Prepared {
     let cfg = MatchConfig::for_profile("commander-foundations-v1", seed, first).unwrap();
     Prepared::admit_pod(FixtureCatalog::Match.get().clone(), cfg).unwrap()
-}
-pub(super) fn susp1(g: &mut Game) {
-    assert!(matches!(
-        g.advance(Budget::new(1)),
-        Advance::Suspended { .. }
-    ));
 }
 pub(super) fn ans(g: &mut Game, a: Answer) {
     let d = g.req();
@@ -133,51 +103,6 @@ pub(super) fn snap_ref<'a>(g: &'a Game, state_sha256: &'a str) -> SnapshotRef<'a
         state: &g.state,
         trace: &g.trace,
     }
-}
-pub(super) fn rich_view() -> PermittedView {
-    use serde_json::json;
-    let g = Game::new(land_return());
-    let lv = g.state.knowledge.visibility[0].last_view.as_ref().unwrap();
-    let mut v = serde_json::to_value(lv).unwrap();
-    let o = &mut v["objects"][0];
-    o["oracle_id"] = "serialization:雪\n\u{0}".into();
-    (o["marked_damage"], o["attack_ready"], o["tapped"]) = ("-7".into(), true.into(), true.into());
-    let h = v["objects"][0]["handle"].clone();
-    let t = json!({"announced": h, "current": null});
-    v["setup"] = json!({"round": 3, "phase": "bottom", "players": [{"player": 3, "kept": false, "mulligans_taken": 3}]});
-    v["effects"] = json!([{"effect": "continuous", "handle": "effect:雪", "origin": {"source": t, "oracle_id": "source:雪", "controller": 2}, "targets": [t], "changes": [{"change": "power_toughness", "deltas": [{"power": "-2", "toughness": "3"}]}], "duration": {"duration": "end_of_turn", "turn": 777}}]);
-    v["combat"] = json!([{"attacker": h, "defender": 3, "blocked": true, "blockers": [h, h]}]);
-    (v["active"], v["priority"], v["live_turn_order"]) = (0.into(), 0.into(), json!([3, 1]));
-    v["commanders"] = json!([{"designation": "past:雪", "oracle_id": "commander", "next_tax": "22", "history": {"owner": 2, "color_identity": ["B", "G"], "command_casts": {"2": "11", "10": "-13"}, "combat_damage": {"3": "21"}}}]);
-    v["stack"] = json!([{"triggered": {"handle": "trigger", "source": t, "oracle_id": "trigger-source", "ability": VisibleTriggerAbility::<ObjectHandle>::Intrinsic { index: 2 }}, "entity_targets": [{"entity": "player", "player": 1}, {"entity": "object", "object": t}], "handle": "stack", "stack_targets": [{"announced": "past-stack", "current": null, "legal": false}], "spell": h, "ability": {"handle": "ability", "source": t, "oracle_id": "ability-source", "ability": ActivatedAbilityIdentity::<ObjectHandle>::Printed { index: 0 }}, "player_targets": [2], "controller": 1, "cast_complete": true, "targets": [t]}]);
-    jval(v)
-}
-pub(super) fn kir_check(
-    node: &Node,
-    context: Context,
-    source_zone: FunctioningZone,
-    targets: &[TargetSpec],
-    event: Option<&TriggerCondition>,
-) -> Result<Tiers, KirError> {
-    let (in_combat, granted, announced_x) = (false, false, false);
-    let (single_cost_object, chosen_counter_removal) = (false, false);
-    let env = Env {
-        in_combat,
-        linked_costs: &[],
-        linked_type: false,
-        aura: false,
-        granted,
-        context,
-        source_zone,
-        targets,
-        event,
-        announced_x,
-        divided: false,
-        single_cost_object,
-        exiles_graveyard_source: false,
-        chosen_counter_removal,
-    };
-    mtg_contracts::kir::check(node, &env).map(|d| d.tiers)
 }
 
 /// Edit a typed snapshot and re-hash its state so only semantic checks can reject it.

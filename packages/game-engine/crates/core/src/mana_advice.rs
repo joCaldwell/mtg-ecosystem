@@ -2,19 +2,18 @@
 //! hidden hands, library order, receipts or query recovery data are consulted.
 use crate::query;
 use mtg_contracts::kir::{
-    Amount, Atom, Change, ChangeOp, Layer, PlayerAction, Pred, Ref, Scope, SetExpr, SubtypeFamily,
-    ZoneExpr,
+    Amount, Atom, Change, ChangeOp, Layer, Pred, Ref, Scope, SetExpr, SubtypeFamily, ZoneExpr,
 };
 use mtg_contracts::mana_spend::spend;
 use mtg_contracts::predefined_tokens::PrintedAbilities;
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, Color, CostTerm, Definition, FaceLayout, FunctioningZone,
-    KeywordAbility, ManaAbility, ManaCost, ManaLandController, ManaProduction,
-    ManaReplacementCondition, ObjectCost, Quantity, StaticEffect, basic_land_color,
+    ManaAbility, ManaCost, ManaLandController, ManaProduction, ManaReplacementCondition,
+    ObjectCost, Quantity, StaticEffect, basic_land_color,
 };
 use mtg_view::{
-    GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId, ResolvedChange,
-    TapPick, TapSymbol, VisibleEffect, VisibleObject, Zone,
+    GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId, TapPick,
+    TapSymbol, VisibleEffectKind, VisibleObject, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,15 +36,32 @@ impl Work {
     }
 }
 
+/// CR 113.10a, 613.1f: look up a visible granted ability's KIR payload from
+/// the public catalog using its grantor oracle ID and face.
+pub fn granted_ability<'a>(
+    catalog: &'a Catalog,
+    granted: &'a mtg_view::VisibleGrantedAbility,
+) -> Option<query::GrantedRef<'a>> {
+    let oracle_id = granted.grantor_oracle_id.as_deref()?;
+    let root = catalog.definition_by_oracle_id(oracle_id)?;
+    let face = root.face(granted.grantor_face.into())?;
+    query::granted_ability(face, &granted.id).ok()
+}
+
 /// CR 113.10a, 613.1f: each mana ability statics grant `o`, with its grant.
-pub fn granted_mana(o: &VisibleObject) -> impl Iterator<Item = (&GrantedAbilityId, &ManaAbility)> {
-    o.granted_abilities
-        .iter()
-        .filter_map(|granted| match &granted.ability {
-            mtg_contracts::kir::GrantedAbility::Mana(ability) => Some((&granted.id, ability)),
-            mtg_contracts::kir::GrantedAbility::Activated(_)
-            | mtg_contracts::kir::GrantedAbility::Triggered(_) => None,
-        })
+pub fn granted_mana<'a>(
+    catalog: &'a Catalog,
+    o: &'a VisibleObject,
+) -> impl Iterator<Item = (&'a GrantedAbilityId, &'a ManaAbility)> {
+    o.granted_abilities.iter().filter_map(|granted| {
+        if granted.kind != mtg_view::GrantedAbilityKind::Mana {
+            return None;
+        }
+        match granted_ability(catalog, granted)? {
+            query::GrantedRef::Mana(ability) => Some((&granted.id, ability)),
+            _ => None,
+        }
+    })
 }
 
 #[derive(Clone)]
@@ -75,6 +91,11 @@ struct Source<'a> {
     /// Object candidate for a tap payment, sharing the mana source's used bit.
     payer: Option<(u32, mtg_contracts::kir::TapKeyword)>,
     stable_after_departure: bool,
+    /// A live option that removes counters from its source: used after every
+    /// other source. `plan_quote` doesn't mark its own.
+    removes_counters: bool,
+    /// It makes the same mana after a counter leaves another permanent.
+    stable_after_counters: bool,
     tap_other: Option<mtg_contracts::ChosenObjectCost>,
     amount: Quantity,
     production: ManaProduction,
@@ -89,6 +110,14 @@ struct Source<'a> {
     /// Pays life or performs a rider (damage, life gain): used last.
     harm: bool,
 }
+/// What one planned activation does to the unrestricted pool.
+struct Flow {
+    /// The activation's own mana cost and the mana planned for it.
+    paid: Option<(ManaCost, BTreeMap<Color, Quantity>)>,
+    made: BTreeMap<Color, Quantity>,
+    /// It makes the same mana wherever the plan puts it.
+    movable: bool,
+}
 struct Planner<'a> {
     energy: Quantity,
     catalog: &'a Catalog,
@@ -99,9 +128,20 @@ struct Planner<'a> {
     used: Vec<bool>,
     tapped: Vec<bool>,
     departed: BTreeSet<usize>,
+    /// Whether the plan removed counters from a source.
+    counters_removed: bool,
     pool: BTreeMap<Color, Quantity>,
     scoped_mana: BTreeMap<Color, Quantity>,
+    /// Pooled mana set aside for the coloured symbols of a cost whose
+    /// sources are being paid for; empty while only the outer cost is open.
+    held: BTreeMap<Color, Quantity>,
+    /// Whether a source's own cost may set mana aside.
+    holds: bool,
+    /// Whether the plan paid for a source around mana set aside.
+    held_back: bool,
     plan: Vec<PlannedMana>,
+    /// One row for each of `plan`.
+    flows: Vec<Flow>,
     taps: Vec<TapPick>,
 }
 pub fn repeated_amount(
@@ -126,9 +166,39 @@ pub fn repeated_amount(
     }
 }
 
+/// The part of a [`Planner`] that a failed attempt puts back.
+struct Saved {
+    energy: Quantity,
+    used: Vec<bool>,
+    tapped: Vec<bool>,
+    departed: BTreeSet<usize>,
+    counters_removed: bool,
+    pool: BTreeMap<Color, Quantity>,
+    scoped_mana: BTreeMap<Color, Quantity>,
+    held: BTreeMap<Color, Quantity>,
+    held_back: bool,
+    plan: usize,
+    taps: usize,
+}
+
+fn add_mana(pool: &mut BTreeMap<Color, Quantity>, made: &BTreeMap<Color, Quantity>) {
+    for (color, amount) in made {
+        pool.entry(*color).or_default().add(amount);
+    }
+}
+
+/// The mana one activation makes per unit of its amount.
+fn output_symbols<'s>(source: &'s Source<'_>, color: &'s Option<Color>) -> &'s [Color] {
+    match &source.production {
+        ManaProduction::Fixed { symbols } | ManaProduction::Repeated { symbols, .. } => symbols,
+        _ => color.as_slice(),
+    }
+}
+
 impl Planner<'_> {
     fn can_use(&self, source: &Source<'_>) -> bool {
-        self.departed.is_empty() || source.stable_after_departure
+        (self.departed.is_empty() || source.stable_after_departure)
+            && (!self.counters_removed || source.stable_after_counters)
     }
 
     fn tap_helper(&self, source: &Source<'_>) -> Option<usize> {
@@ -245,20 +315,166 @@ impl Planner<'_> {
 
     fn balance(&self, color: &Color, nested: bool) -> Quantity {
         let mut amount = self.pool.get(color).cloned().unwrap_or_default();
+        if let Some(held) = self.held.get(color) {
+            amount.subtract(held);
+        }
         if !nested && let Some(spell) = self.scoped_mana.get(color) {
             amount.add(spell);
         }
         amount
     }
 
-    fn can_fund(&self, cost: &ManaCost, nested: bool) -> bool {
+    /// The unrestricted pool without the mana set aside.
+    fn free_mana(&self) -> BTreeMap<Color, Quantity> {
         let mut pool = self.pool.clone();
+        for (color, held) in &self.held {
+            if let Some(amount) = pool.get_mut(color) {
+                amount.subtract(held);
+            }
+        }
+        pool
+    }
+
+    fn can_fund(&self, cost: &ManaCost, nested: bool) -> bool {
+        let mut pool = self.free_mana();
         if !nested {
             for (color, amount) in &self.scoped_mana {
                 pool.entry(*color).or_default().add(amount);
             }
         }
         spend(cost, &pool).is_some()
+    }
+
+    /// Plans the whole of `cost`. A first try sets coloured mana aside
+    /// while it pays for sources; when that finds no plan the seat's
+    /// automatic payments can follow, a second try sets nothing aside.
+    fn plan_cost(&mut self, cost: &ManaCost, work: &mut Work) -> Option<bool> {
+        work.charge(self.used.len() + self.tapped.len())?;
+        let start = self.save();
+        self.holds = true;
+        let funded = self.fund(cost, false, work)?;
+        if !self.held_back || funded && self.settle_order(&start.pool, cost, work)? {
+            return Some(funded);
+        }
+        self.restore(start);
+        self.holds = false;
+        self.fund(cost, false, work)
+    }
+
+    fn save(&self) -> Saved {
+        Saved {
+            energy: self.energy.clone(),
+            used: self.used.clone(),
+            tapped: self.tapped.clone(),
+            departed: self.departed.clone(),
+            counters_removed: self.counters_removed,
+            pool: self.pool.clone(),
+            scoped_mana: self.scoped_mana.clone(),
+            held: self.held.clone(),
+            held_back: self.held_back,
+            plan: self.plan.len(),
+            taps: self.taps.len(),
+        }
+    }
+
+    fn restore(&mut self, saved: Saved) {
+        self.energy = saved.energy;
+        self.used = saved.used;
+        self.tapped = saved.tapped;
+        self.departed = saved.departed;
+        self.counters_removed = saved.counters_removed;
+        self.pool = saved.pool;
+        self.scoped_mana = saved.scoped_mana;
+        self.held = saved.held;
+        self.held_back = saved.held_back;
+        self.plan.truncate(saved.plan);
+        self.flows.truncate(saved.plan);
+        self.taps.truncate(saved.taps);
+    }
+
+    /// CR 605.3a: whoever follows a plan pays each source by the fixed rule
+    /// of [`spend`] from all the mana then floating, so mana is set aside
+    /// only by making it later. Orders the plan that way; false when no
+    /// order tried still pays `cost`.
+    fn settle_order(
+        &mut self,
+        start: &BTreeMap<Color, Quantity>,
+        cost: &ManaCost,
+        work: &mut Work,
+    ) -> Option<bool> {
+        let count = self.flows.len();
+        work.charge(count)?;
+        if self.follows((0..count).collect(), start, cost) {
+            return Some(true);
+        }
+        if !self.flows.iter().all(|flow| flow.movable) {
+            return Some(false);
+        }
+        work.charge(count * count)?;
+        // Each paid source comes as early as it can: after just the free
+        // sources whose mana was planned for it.
+        let mut order = Vec::with_capacity(count);
+        let mut pool = start.clone();
+        for (index, flow) in self.flows.iter().enumerate() {
+            let Some((_, planned)) = &flow.paid else {
+                continue;
+            };
+            for (color, amount) in planned {
+                for prior in (0..index).rev() {
+                    if pool.get(color).is_some_and(|mana| mana >= amount) {
+                        break;
+                    }
+                    let made = &self.flows[prior].made;
+                    if made.contains_key(color) && !order.contains(&prior) {
+                        add_mana(&mut pool, made);
+                        order.push(prior);
+                    }
+                }
+                if let Some(mana) = pool.get_mut(color) {
+                    mana.subtract(amount);
+                }
+            }
+            add_mana(&mut pool, &flow.made);
+            order.push(index);
+        }
+        let rest: Vec<_> = (0..count).filter(|i| !order.contains(i)).collect();
+        order.extend(rest);
+        work.charge(count)?;
+        Some(self.follows(order, start, cost))
+    }
+
+    /// Whether activating the plan in `order` pays every source's cost and
+    /// then `cost`; if so, the plan takes that order.
+    fn follows(
+        &mut self,
+        order: Vec<usize>,
+        start: &BTreeMap<Color, Quantity>,
+        cost: &ManaCost,
+    ) -> bool {
+        let mut pool = start.clone();
+        for &index in &order {
+            let flow = &self.flows[index];
+            if let Some((cost, _)) = &flow.paid {
+                let Some(spent) = spend(cost, &pool) else {
+                    return false;
+                };
+                for (color, amount) in &spent {
+                    if let Some(mana) = pool.get_mut(color) {
+                        mana.subtract(amount);
+                    }
+                }
+            }
+            add_mana(&mut pool, &flow.made);
+        }
+        add_mana(&mut pool, &self.scoped_mana);
+        if spend(cost, &pool).is_none() {
+            return false;
+        }
+        self.plan = order
+            .iter()
+            .map(|&index| self.plan[index].clone())
+            .collect();
+        true
     }
 
     fn fund(&mut self, cost: &ManaCost, nested: bool, work: &mut Work) -> Option<bool> {
@@ -301,6 +517,29 @@ impl Planner<'_> {
                     }
                 }
             }
+            // Objects that can make a needed colour and keep their counters.
+            let mut spared = BTreeSet::new();
+            if self.sources.iter().any(|source| source.removes_counters) {
+                work.charge(self.sources.len())?;
+                spared.extend(
+                    (self.sources.iter())
+                        .filter(|s| !s.removes_counters)
+                        .filter(|s| s.colors.iter().any(|color| needed.contains_key(color)))
+                        .map(|s| s.object_index),
+                );
+            }
+            let free = self.free_mana();
+            let ready = |source: &Source<'_>| {
+                (source.cost.as_ref()).is_none_or(|cost| spend(cost, &free).is_some())
+            };
+            // A source's cost gains nothing from sources that each need one
+            // more source paid first.
+            if nested
+                && !(self.sources.iter())
+                    .any(|s| !self.used[s.object_index] && !s.scoped && ready(s))
+            {
+                return Some(false);
+            }
             let chosen = self
                 .sources
                 .iter()
@@ -324,11 +563,7 @@ impl Planner<'_> {
                     let mut needed = needed.clone();
                     let mut useful = Quantity::zero();
                     let color = deficit.or_else(|| self.choose_color(source, &source.colors, None));
-                    let symbols = match &source.production {
-                        ManaProduction::Fixed { symbols }
-                        | ManaProduction::Repeated { symbols, .. } => symbols.as_slice(),
-                        _ => color.as_slice(),
-                    };
+                    let symbols = output_symbols(source, &color);
                     let output = self.amount(source, color);
                     for symbol in symbols {
                         if let Some(missing) = needed.get_mut(symbol) {
@@ -338,13 +573,12 @@ impl Planner<'_> {
                         }
                     }
                     (
+                        source.removes_counters,
+                        source.removes_counters && spared.contains(&source.object_index),
                         source.sacrifices,
                         source.payer.is_some(),
                         source.cost.is_some(),
-                        source
-                            .cost
-                            .as_ref()
-                            .is_some_and(|cost| spend(cost, &self.pool).is_none()),
+                        !ready(source),
                         source.harm,
                         std::cmp::Reverse(useful),
                         source.tap_other.is_some(),
@@ -356,32 +590,20 @@ impl Planner<'_> {
                 .map(|(index, _)| index);
             let Some(i) = chosen else { return Some(false) };
             work.charge(self.used.len() + self.tapped.len() + self.departed.len())?;
-            let saved = (
-                self.used.clone(),
-                self.tapped.clone(),
-                self.departed.clone(),
-                self.pool.clone(),
-                self.plan.len(),
-                self.energy.clone(),
-                self.scoped_mana.clone(),
-            );
+            let saved = self.save();
             // CR 118.3, 605.3a. Reserve before recursively paying for this source.
             self.energy.subtract(&self.sources[i].energy);
             self.used[self.sources[i].object_index] = true;
-            let paid = self.fund_source_cost(i, work)?;
+            let paid = self.fund_source_cost(i, &required, deficit, nested, work)?;
             let source = &self.sources[i];
             let tap_other = self.tap_helper(source);
-            if !paid
+            if paid.is_none()
                 || !self.can_use(source)
-                || (self.departed != saved.2
+                || (self.departed != saved.departed
                     && (!self.has_output(source, deficit)
                         || (source.tap_other.is_some() && tap_other.is_none())))
             {
-                (self.used, self.tapped, self.departed, self.pool) =
-                    (saved.0, saved.1, saved.2, saved.3);
-                self.energy = saved.5;
-                self.plan.truncate(saved.4);
-                self.scoped_mana = saved.6;
+                self.restore(saved);
                 skipped[i] = true;
                 continue;
             }
@@ -389,6 +611,7 @@ impl Planner<'_> {
             if source.sacrifices {
                 self.departed.insert(source.object_index);
             }
+            self.counters_removed |= source.removes_counters;
             let colors = if matches!(source.production, ManaProduction::LandsCouldProduce { .. })
                 && (source.taps || self.tapped.iter().any(|tapped| *tapped))
             {
@@ -411,12 +634,7 @@ impl Planner<'_> {
                 ManaProduction::Fixed { .. } | ManaProduction::Repeated { .. } => None,
                 _ => self.choose_color(source, &colors, deficit),
             };
-            let symbols = match &source.production {
-                ManaProduction::Fixed { symbols } | ManaProduction::Repeated { symbols, .. } => {
-                    symbols.as_slice()
-                }
-                _ => color.as_slice(),
-            };
+            let symbols = output_symbols(source, &color);
             let amount = self.amount(source, color);
             work.charge(symbols.len())?;
             self.tapped[source.object_index] = source.taps;
@@ -424,14 +642,16 @@ impl Planner<'_> {
                 self.tapped[helper] = true;
                 self.used[helper] = true;
             }
+            let mut made = BTreeMap::<Color, Quantity>::new();
+            for &c in symbols {
+                made.entry(c).or_default().add(&amount);
+            }
             let pool = if source.scoped {
                 &mut self.scoped_mana
             } else {
                 &mut self.pool
             };
-            for &c in symbols {
-                pool.entry(c).or_default().add(&amount);
-            }
+            add_mana(pool, &made);
             if let Some((candidate, via)) = source.payer {
                 let symbol = match symbols {
                     [Color::C] => TapSymbol::Generic,
@@ -440,10 +660,21 @@ impl Planner<'_> {
                 };
                 self.taps.push(TapPick {
                     candidate,
-                    pay: Some(mtg_view::TapPay { via, symbol }),
+                    pay: Some(mtg_view::TapPay {
+                        via: via.into(),
+                        symbol,
+                    }),
                 });
                 continue;
             }
+            self.flows.push(Flow {
+                paid: source.cost.clone().zip(paid),
+                made: if source.scoped { BTreeMap::new() } else { made },
+                movable: matches!(source.production, ManaProduction::Fixed { .. })
+                    && !source.sacrifices
+                    && !source.removes_counters
+                    && tap_other.is_none(),
+            });
             self.plan.push(PlannedMana {
                 source: source.handle.clone(),
                 ability: source.ability.clone(),
@@ -456,24 +687,88 @@ impl Planner<'_> {
         }
     }
 
-    fn fund_source_cost(&mut self, index: usize, work: &mut Work) -> Option<bool> {
+    /// Pays the mana cost of source `index`, itself wanted for a cost with
+    /// `required` coloured symbols, `deficit` the first one short. The mana
+    /// planned for it, or `None` inside when nothing pays it.
+    fn fund_source_cost(
+        &mut self,
+        index: usize,
+        required: &BTreeMap<Color, Quantity>,
+        deficit: Option<Color>,
+        nested: bool,
+        work: &mut Work,
+    ) -> Option<Option<BTreeMap<Color, Quantity>>> {
         work.charge(1)?;
         let Some(cost) = self.sources[index].cost.clone() else {
-            return Some(true);
+            return Some(Some(BTreeMap::new()));
         };
-        if spend(&cost, &self.pool).is_none() && !self.fund(&cost, true, work)? {
-            return Some(false);
+        if self.holds {
+            work.charge(required.len() + self.used.len() + self.tapped.len())?;
+            let saved = self.save();
+            if self.hold(index, required, deficit, nested) {
+                let paid = self.pay_nested(&cost, work)?;
+                if paid.is_some() {
+                    self.held = saved.held;
+                    self.held_back = true;
+                    return Some(paid);
+                }
+                self.restore(saved);
+            }
         }
-        let Some(allocation) = spend(&cost, &self.pool) else {
-            return Some(false);
+        self.pay_nested(&cost, work)
+    }
+
+    /// Sets aside the free mana that `required` still needs once source
+    /// `index` has made its own. False when that is none.
+    fn hold(
+        &mut self,
+        index: usize,
+        required: &BTreeMap<Color, Quantity>,
+        deficit: Option<Color>,
+        nested: bool,
+    ) -> bool {
+        let source = &self.sources[index];
+        let color = deficit.or_else(|| self.choose_color(source, &source.colors, None));
+        let output = self.amount(source, color);
+        let mut keep = required.clone();
+        for symbol in output_symbols(source, &color) {
+            if let Some(amount) = keep.get_mut(symbol) {
+                amount.subtract(&output);
+            }
+        }
+        let free = self.free_mana();
+        let mut any = false;
+        for (color, mut amount) in keep {
+            if !nested && let Some(scoped) = self.scoped_mana.get(&color) {
+                amount.subtract(scoped);
+            }
+            let amount = amount.min(free.get(&color).cloned().unwrap_or_default());
+            if amount > Quantity::zero() {
+                self.held.entry(color).or_default().add(&amount);
+                any = true;
+            }
+        }
+        any
+    }
+
+    fn pay_nested(
+        &mut self,
+        cost: &ManaCost,
+        work: &mut Work,
+    ) -> Option<Option<BTreeMap<Color, Quantity>>> {
+        if spend(cost, &self.free_mana()).is_none() && !self.fund(cost, true, work)? {
+            return Some(None);
+        }
+        let Some(allocation) = spend(cost, &self.free_mana()) else {
+            return Some(None);
         };
-        for (color, quantity) in allocation {
-            let Some(bucket) = self.pool.get_mut(&color) else {
-                return Some(false);
+        for (color, quantity) in &allocation {
+            let Some(bucket) = self.pool.get_mut(color) else {
+                return Some(None);
             };
-            bucket.subtract(&quantity);
+            bucket.subtract(quantity);
         }
-        Some(true)
+        Some(Some(allocation))
     }
 }
 
@@ -488,7 +783,7 @@ pub fn available_tap(object: &VisibleObject) -> bool {
             .as_ref()
             .is_some_and(|c| c.has_type(CardKind::Creature))
             || object.attack_ready
-            || object.keywords.contains(&KeywordAbility::Haste))
+            || object.keywords.iter().any(|k| k == "haste"))
 }
 
 fn usable_printed(ability: &ManaAbility, object: &VisibleObject, life: &Quantity) -> bool {
@@ -585,7 +880,7 @@ fn view_condition(
                 .find(|p| p.player == you)
                 .map(|p| i64::from(p.hand_count)),
             // CR 607.2a: the face-up exiled rows the view links to the source.
-            SetExpr::LinkedExile {} => {
+            SetExpr::LinkedExile { .. } => {
                 let source = &source?.handle;
                 i64::try_from(
                     view.objects
@@ -764,32 +1059,69 @@ struct PossibleAbilityLoss<'a> {
     printed: BTreeSet<&'a str>,
 }
 
-fn token_abilities(object: &VisibleObject) -> Option<&'static PrintedAbilities> {
-    Some(object.token.as_ref()?.mana_template?.printed_abilities())
+/// CR 111.3, 707.2, 709.4–5: interference scans need an upper bound
+/// on printed text. A source needs a single proved set of mana abilities.
+#[derive(Clone, Copy)]
+enum ObjectRows<'a> {
+    Template(&'static PrintedAbilities),
+    Active(&'a Definition),
+    Both(&'a Definition, &'a Definition),
 }
 
-fn non_token_definition<'a>(
-    catalog: &'a Catalog,
-    object: &VisibleObject,
-) -> Option<&'a Definition> {
-    if object.token.is_some() {
-        return None;
+struct AbilityRows<'a> {
+    mana: &'a [ManaAbility],
+    statics: &'a [mtg_contracts::StaticAbility],
+    triggered: &'a [mtg_contracts::TriggeredAbility],
+}
+
+impl<'a> ObjectRows<'a> {
+    fn possible(self) -> impl Iterator<Item = AbilityRows<'a>> {
+        let face = |d: &'a Definition| AbilityRows {
+            mana: &d.mana_abilities,
+            statics: &d.static_abilities,
+            triggered: &d.triggered,
+        };
+        let (first, second) = match self {
+            Self::Template(t) => (
+                AbilityRows {
+                    mana: &t.mana_abilities,
+                    statics: &t.static_abilities,
+                    triggered: &t.triggered,
+                },
+                None,
+            ),
+            Self::Active(d) => (face(d), None),
+            Self::Both(front, back) => (face(front), Some(face(back))),
+        };
+        std::iter::once(first).chain(second)
     }
-    catalog.definition_by_oracle_id(object.values_oracle_id())
+
+    fn active(self) -> Option<&'a Definition> {
+        match self {
+            Self::Active(face) => Some(face),
+            _ => None,
+        }
+    }
+
+    fn mana(self) -> Option<&'a [ManaAbility]> {
+        match self {
+            Self::Template(t) => Some(&t.mana_abilities),
+            Self::Active(d) => Some(&d.mana_abilities),
+            Self::Both(..) => None,
+        }
+    }
 }
 
 fn printed_mana<'a>(
     object: &VisibleObject,
-    definition: Option<&'a Definition>,
+    rows: Option<ObjectRows<'a>>,
     loss: &PossibleAbilityLoss<'_>,
 ) -> &'a [ManaAbility] {
-    if let Some(abilities) = token_abilities(object) {
-        &abilities.mana_abilities
-    } else if loss.printed_is_proved(object) {
-        definition.map_or(&[], |definition| definition.mana_abilities.as_slice())
-    } else {
-        &[]
-    }
+    // The template already proves active printed text. Copies of cards
+    // need the same CR 613.1f proof as the cards themselves.
+    rows.filter(|r| matches!(r, ObjectRows::Template(_)) || loss.printed_is_proved(object))
+        .and_then(ObjectRows::mana)
+        .unwrap_or_default()
 }
 
 impl PossibleAbilityLoss<'_> {
@@ -818,91 +1150,73 @@ fn possible_ability_loss<'a>(
             .filter(|object| object.zone == Zone::Battlefield && !object.phased_out)
     };
     for effect in &view.effects {
-        if let VisibleEffect::Continuous {
-            targets, changes, ..
-        } = effect
-            && changes
-                .iter()
-                .any(|change| matches!(change, ResolvedChange::RemoveAllAbilities { .. }))
-        {
-            loss.all.extend(
-                targets
-                    .iter()
-                    .filter_map(|target| target.current.as_ref().map(|handle| handle.0.as_str())),
-            );
+        if effect.removes_all_abilities {
+            loss.all
+                .extend(effect.cards.iter().map(|handle| handle.0.as_str()));
         }
     }
     let mut unknown_scanned_controllers = [false; 4];
     for holder in board().filter(|object| !object.face_down) {
-        let template = token_abilities(holder);
-        let (active, roots) = if template.is_some() {
-            (None, &[][..])
+        let rows = object_rows(catalog, holder);
+        // Without a face proof, keep every checked possibility.
+        let roots = if rows.is_some() {
+            &[][..]
+        } else if let Some(root) = catalog
+            .definition_by_oracle_id(holder.values_oracle_id())
+            .filter(|_| holder.merged.is_empty())
+        {
+            std::slice::from_ref(root)
         } else {
-            let oracle = holder.values_oracle_id();
-            let root = if oracle.is_empty() {
-                None
-            } else {
-                catalog.definition_by_oracle_id(oracle)
-            };
-            let active = root.and_then(|root| active_face_for_root(root, holder));
-            let roots = if active.is_some() {
-                &[][..]
-            } else if let Some(root) = root {
-                std::slice::from_ref(root)
-            } else {
-                let seat = usize::from(holder.controller.0);
-                if holder.attached_to.is_none()
-                    && seat < 4
-                    && std::mem::replace(&mut unknown_scanned_controllers[seat], true)
-                {
-                    // Same controller + no attachment: only Scope::Source could differ.
-                    // Check if any catalog static has Scope::Source removal for this holder.
-                    for definition in definition_faces(catalog.definitions.as_slice()) {
-                        for ability in &definition.static_abilities {
-                            if ability.functioning_zone != FunctioningZone::Battlefield {
-                                continue;
-                            }
-                            let StaticEffect::Continuous {
-                                affects: Scope::Source,
-                                changes,
-                                ..
-                            } = &ability.effect
-                            else {
-                                continue;
-                            };
-                            if changes
-                                .iter()
-                                .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
-                            {
-                                loss.all.insert(holder.handle.0.as_str());
-                            } else if changes.iter().any(|c| {
-                                matches!(
-                                    c,
-                                    Change::Subtypes {
-                                        op: ChangeOp::Set,
-                                        family: SubtypeFamily::Land,
-                                        ..
-                                    }
-                                )
-                            }) {
-                                loss.printed.insert(holder.handle.0.as_str());
-                            }
+            let seat = usize::from(holder.controller.0);
+            if holder.attached_to.is_none()
+                && seat < 4
+                && std::mem::replace(&mut unknown_scanned_controllers[seat], true)
+            {
+                // Same controller + no attachment: only Scope::Source could differ.
+                // Check if any catalog static has Scope::Source removal for this holder.
+                for definition in definition_faces(catalog.definitions.as_slice()) {
+                    for ability in &definition.static_abilities {
+                        if ability.functioning_zone != FunctioningZone::Battlefield {
+                            continue;
+                        }
+                        let StaticEffect::Continuous {
+                            affects: Scope::Source,
+                            changes,
+                            ..
+                        } = &ability.effect
+                        else {
+                            continue;
+                        };
+                        if changes
+                            .iter()
+                            .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
+                        {
+                            loss.all.insert(holder.handle.0.as_str());
+                        } else if changes.iter().any(|c| {
+                            matches!(
+                                c,
+                                Change::Subtypes {
+                                    op: ChangeOp::Set,
+                                    family: SubtypeFamily::Land,
+                                    ..
+                                }
+                            )
+                        }) {
+                            loss.printed.insert(holder.handle.0.as_str());
                         }
                     }
-                    continue;
                 }
-                catalog.definitions.as_slice()
-            };
-            (active, roots)
+                continue;
+            }
+            catalog.definitions.as_slice()
         };
-        // Without an active-face proof, keep every checked possibility.
-        let checked_faces = active
+        let checked = rows
             .into_iter()
-            .chain(definition_faces(roots))
-            .filter(|_| template.is_none())
-            .map(|definition| definition.static_abilities.as_slice());
-        let template_text = template.map(|abilities| abilities.static_abilities.as_slice());
-        for abilities in template_text.into_iter().chain(checked_faces) {
+            .flat_map(ObjectRows::possible)
+            .map(|r| r.statics);
+        for abilities in
+            checked.chain(definition_faces(roots).map(|d| d.static_abilities.as_slice()))
+        {
             for ability in abilities {
                 if ability.functioning_zone != FunctioningZone::Battlefield {
                     continue;
@@ -968,29 +1282,34 @@ fn possible_ability_loss<'a>(
 
 /// CR 708.2, 709.3, 712.6, 716.4: only the proved face contributes text.
 fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a Definition> {
-    if object.face_down {
-        return None;
-    }
-    let oracle = object.values_oracle_id();
-    if oracle.is_empty() {
-        return None;
-    }
-    let root = catalog.definition_by_oracle_id(oracle)?;
-    active_face_for_root(root, object)
+    object_rows(catalog, object)?.active()
 }
 
-fn active_face_for_root<'a>(
-    root: &'a Definition,
-    object: &VisibleObject,
-) -> Option<&'a Definition> {
+fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<ObjectRows<'a>> {
+    // CR 702.140e: no one card prints a merged permanent's abilities.
+    if object.face_down || !object.merged.is_empty() {
+        return None;
+    }
+    if let Some(token) = &object.token {
+        if let Some(template) = token.mana_template {
+            return Some(ObjectRows::Template(
+                template.to_predefined().printed_abilities(),
+            ));
+        }
+        object.copied_oracle_id.as_ref()?;
+    }
+    let root = catalog.definition_by_oracle_id(object.values_oracle_id())?;
     match (&object.faces, &root.back_face) {
-        (None, None) if root.layout == FaceLayout::Single => Some(root),
+        (None, None) if root.layout == FaceLayout::Single => Some(ObjectRows::Active(root)),
         (Some(faces), Some(back))
-            if root.layout == faces.layout
+            if root.layout == FaceLayout::from(faces.layout)
                 && root.name == faces.front_name
                 && back.name == faces.back_name =>
         {
-            root.face(faces.active_face?)
+            match faces.active_face {
+                Some(face) => root.face(face.into()).map(ObjectRows::Active),
+                None => Some(ObjectRows::Both(root, back)),
+            }
         }
         _ => None,
     }
@@ -1015,29 +1334,29 @@ fn could_produce_table(
     let mut reads = vec![];
     let loss = possible_ability_loss(catalog, view);
     for (index, o) in view.objects.iter().enumerate() {
-        let definition = non_token_definition(catalog, o);
-        if definition.is_none() && token_abilities(o).is_none() {
-            continue;
-        }
-        let Some(c) = o
-            .characteristics
-            .as_ref()
-            .or(definition.map(|d| &d.characteristics))
-        else {
+        let Some(rows) = object_rows(catalog, o) else {
             continue;
         };
-        if o.zone != Zone::Battlefield || o.phased_out || !c.has_type(CardKind::Land) {
+        let (land, subtypes) = match (&o.characteristics, rows.active()) {
+            (Some(c), _) => (c.has_type(CardKind::Land), c.subtypes.as_slice()),
+            (None, Some(d)) => (
+                d.characteristics.has_type(CardKind::Land),
+                d.characteristics.subtypes.as_slice(),
+            ),
+            (None, None) => continue,
+        };
+        if o.zone != Zone::Battlefield || o.phased_out || !land {
             continue;
         }
-        let intrinsic = loss.intrinsic_is_proved(o).then_some(&c.subtypes);
+        let intrinsic = loss.intrinsic_is_proved(o).then_some(subtypes);
         let mut types: BTreeSet<Color> = intrinsic
             .iter()
             .flat_map(|subtypes| subtypes.iter())
             .filter_map(|s| basic_land_color(s))
             .collect();
         // CR 106.7, 113.10a: granted abilities are abilities the land has.
-        let granted = granted_mana(o).map(|(_, a)| a);
-        for ability in printed_mana(o, definition, &loss).iter().chain(granted) {
+        let granted = granted_mana(catalog, o).map(|(_, a)| a);
+        for ability in printed_mana(o, Some(rows), &loss).iter().chain(granted) {
             if let Some(colors) = ability.production.counter_removal_colors() {
                 // CR 106.7: the hypothetical type ignores the chosen cost.
                 types.extend(colors.colors());
@@ -1141,7 +1460,7 @@ pub fn plan_for_payment(
     view: &PermittedView,
     cost: &ManaCost,
     exclude: Option<&ObjectHandle>,
-    eligible: &[mtg_contracts::RestrictedMana],
+    eligible: &[mtg_view::VisibleRestrictedMana],
 ) -> Option<std::collections::VecDeque<PlannedMana>> {
     plan_with_reservations(catalog, view, cost, exclude, eligible, &[])
 }
@@ -1151,7 +1470,7 @@ pub fn plan_with_reservations(
     view: &PermittedView,
     cost: &ManaCost,
     exclude: Option<&ObjectHandle>,
-    eligible: &[mtg_contracts::RestrictedMana],
+    eligible: &[mtg_view::VisibleRestrictedMana],
     reserved: &[&ObjectHandle],
 ) -> Option<std::collections::VecDeque<PlannedMana>> {
     plan_quotes(
@@ -1180,7 +1499,7 @@ pub fn plan_quotes(
     catalog: &Catalog,
     view: &PermittedView,
     exclude: Option<&ObjectHandle>,
-    eligible: &[mtg_contracts::RestrictedMana],
+    eligible: &[mtg_view::VisibleRestrictedMana],
     quotes: &[FundingQuote<'_>],
     allow_sacrifice: bool,
 ) -> Option<std::collections::VecDeque<PlannedMana>> {
@@ -1204,7 +1523,7 @@ fn stable_departures(catalog: &Catalog, view: &PermittedView) -> bool {
     !view
         .effects
         .iter()
-        .any(|effect| matches!(effect, VisibleEffect::Continuous { .. }))
+        .any(|effect| effect.kind == VisibleEffectKind::Continuous)
         && view
             .objects
             .iter()
@@ -1218,15 +1537,8 @@ fn stable_departures(catalog: &Catalog, view: &PermittedView) -> bool {
                         StaticEffect::Continuous { .. } | StaticEffect::DefinePowerToughness { .. }
                     )
                 };
-                if let Some(abilities) = token_abilities(object) {
-                    abilities.static_abilities.iter().all(keeps_stable)
-                } else {
-                    non_token_definition(catalog, object).is_some_and(|definition| {
-                        definition_faces(std::slice::from_ref(definition))
-                            .flat_map(|face| &face.static_abilities)
-                            .all(keeps_stable)
-                    })
-                }
+                object_rows(catalog, object)
+                    .is_some_and(|rows| rows.possible().flat_map(|r| r.statics).all(keeps_stable))
             })
 }
 
@@ -1257,13 +1569,14 @@ fn plain_source_sacrifice(ability: &ManaAbility) -> bool {
 }
 
 /// Whether an ability yields the same mana after another object departs:
-/// no condition, and no count or event read when it resolves.
-fn departure_stable(ability: &ManaAbility) -> bool {
+/// no condition, and no count or event read when it resolves. With
+/// `counters`, also after a counter leaves another permanent.
+fn departure_stable(ability: &ManaAbility, counters: bool) -> bool {
     ability.condition.is_none()
         && match &ability.production {
-            ManaProduction::Repeated { count, .. } => stable_count(count),
+            ManaProduction::Repeated { count, .. } => stable_count(count, counters),
             ManaProduction::Combination { count, .. } => {
-                count.as_fixed().is_some() || stable_count(count)
+                count.as_fixed().is_some() || stable_count(count, counters)
             }
             ManaProduction::LandsCouldProduce { .. }
             | ManaProduction::EachColorAmong { .. }
@@ -1276,25 +1589,28 @@ fn departure_stable(ability: &ManaAbility) -> bool {
             | ManaProduction::CommanderColor
             | ManaProduction::ChooseDevotion {} => true,
             ManaProduction::Choose { amount, .. } => {
-                amount.as_fixed().is_some() || stable_count(amount)
+                amount.as_fixed().is_some() || stable_count(amount, counters)
             }
         }
 }
 
-fn stable_count(count: &Amount) -> bool {
+/// The planner recounts a battlefield set without the departed objects, but
+/// can't see a counter leave: CR 122.1a, such a set must not read counters
+/// or power.
+fn stable_count(count: &Amount, counters: bool) -> bool {
     match count {
         Amount::Count {
             set:
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
-                    ..
+                    filter,
                 },
-        }
-        | Amount::CountersOn {
+        } => !counters || query::production::tap_stable(filter, true),
+        Amount::CountersOn {
             object: Ref::Source,
             ..
         } => true,
-        Amount::Times { of, .. } => stable_count(of),
+        Amount::Times { of, .. } => stable_count(of, counters),
         _ => false,
     }
 }
@@ -1303,7 +1619,7 @@ fn plan_quote(
     catalog: &Catalog,
     view: &PermittedView,
     exclude: Option<&ObjectHandle>,
-    eligible: &[mtg_contracts::RestrictedMana],
+    eligible: &[mtg_view::VisibleRestrictedMana],
     quote: &FundingQuote<'_>,
     allow_sacrifice: bool,
 ) -> Option<std::collections::VecDeque<PlannedMana>> {
@@ -1342,29 +1658,29 @@ fn plan_quote(
         {
             continue;
         }
-        let d = match (non_token_definition(catalog, o), &o.token) {
-            (Some(definition), _) => Some(definition),
-            (None, Some(token))
-                if token.mana_template.is_some() || !o.granted_abilities.is_empty() =>
-            {
-                None
-            }
-            _ => continue,
-        };
-        let Some(c) = o.characteristics.as_ref().or(d.map(|d| &d.characteristics)) else {
+        let rows = object_rows(catalog, o);
+        if rows.is_none() && o.granted_abilities.is_empty() {
             continue;
+        }
+        let d = rows.and_then(ObjectRows::active);
+        let (land, subtypes) = match (&o.characteristics, d) {
+            (Some(c), _) => (c.has_type(CardKind::Land), c.subtypes.as_slice()),
+            (None, Some(d)) => (
+                d.characteristics.has_type(CardKind::Land),
+                d.characteristics.subtypes.as_slice(),
+            ),
+            (None, None) => continue,
         };
-        let land = c.has_type(CardKind::Land);
         // CR 119.4, 119.8: the life the viewer can pay. One who can't lose
         // life pays only 0, and the view proves that rule's absence.
         let life = view
             .players
             .iter()
             .find(|p| p.player == view.viewer)
-            .filter(|p| !p.restrictions.contains(&PlayerAction::LoseLife))
+            .filter(|p| !p.cant_lose_life)
             .map(|p| p.life.clone())
             .unwrap_or_default();
-        let printed = printed_mana(o, d, &loss)
+        let printed = printed_mana(o, rows, &loss)
             .iter()
             .enumerate()
             .map(|(index, a)| {
@@ -1375,8 +1691,8 @@ fn plan_quote(
                     a,
                 )
             });
-        let granted =
-            granted_mana(o).map(|(id, a)| (ManaAbilityIdentity::Granted { grant: id.clone() }, a));
+        let granted = granted_mana(catalog, o)
+            .map(|(id, a)| (ManaAbilityIdentity::Granted { grant: id.clone() }, a));
         for (identity, ability) in printed.chain(granted) {
             let sacrifices = ability
                 .costs
@@ -1386,7 +1702,7 @@ fn plan_quote(
                     && matches!(identity, ManaAbilityIdentity::Printed { .. })
                     && !o.face_down
                     && o.faces.as_ref().is_none_or(|faces| {
-                        faces.active_face == Some(mtg_contracts::CardFace::Front)
+                        faces.active_face == Some(mtg_view::ViewCardFace::Front)
                     })
                     && plain_source_sacrifice(ability))
             {
@@ -1397,6 +1713,10 @@ fn plan_quote(
                 .as_ref()
                 .is_some_and(|rule| !rule.permits_resolution_payment())
                 || !usable_printed(ability, o, &life)
+                // CR 602.5b: the view says only whether the source's own
+                // ability was used, not a borrowed one.
+                || (ability.restriction.is_some()
+                    && matches!(identity, ManaAbilityIdentity::Granted { .. }))
                 || !condition_holds(view, o, ability.condition.as_ref())
             {
                 continue;
@@ -1405,7 +1725,7 @@ fn plan_quote(
             // Preserve only conditions and production we can read without
             // guessing its destination or recalculating active abilities.
             let stable_after_departure = matches!(identity, ManaAbilityIdentity::Printed { .. })
-                && departure_stable(ability);
+                && departure_stable(ability, false);
             let productions = match active_production(
                 view,
                 o.controller,
@@ -1464,6 +1784,8 @@ fn plan_quote(
                         taps: ability.taps_source(),
                         sacrifices,
                         stable_after_departure,
+                        removes_counters: false,
+                        stable_after_counters: false,
                         tap_other: ability.costs.chosen().cloned(),
                         production: production.clone(),
                         choose_bundle,
@@ -1477,8 +1799,7 @@ fn plan_quote(
             }
         }
         if land && d.is_some() && available_tap(o) && loss.intrinsic_is_proved(o) {
-            for color in c
-                .subtypes
+            for color in subtypes
                 .iter()
                 .filter_map(|subtype| basic_land_color(subtype))
             {
@@ -1495,6 +1816,8 @@ fn plan_quote(
                     taps: true,
                     sacrifices: false,
                     stable_after_departure: true,
+                    removes_counters: false,
+                    stable_after_counters: true,
                     tap_other: None,
                     production: ManaProduction::Fixed {
                         symbols: vec![color],
@@ -1522,13 +1845,18 @@ fn plan_quote(
         used: vec![false; view.objects.len()],
         tapped: vec![false; view.objects.len()],
         departed: BTreeSet::new(),
+        counters_removed: false,
         pool,
         scoped_mana,
+        held: BTreeMap::new(),
+        holds: false,
+        held_back: false,
         plan: vec![],
+        flows: vec![],
         taps: vec![],
     };
     planner
-        .fund(cost, false, &mut Work::default())?
+        .plan_cost(cost, &mut Work::default())?
         .then(|| planner.plan.into())
 }
 
@@ -1593,9 +1921,8 @@ pub fn first_announcement<T>(
             .filter(|c| **c == HybridPayment::PayTwoLife)
             .count();
         // CR 119.8: no life payment other than 0 while the payer can't lose life.
-        let payable = life == 0
-            || (payer.life >= Quantity::from(2 * life as i64)
-                && !payer.restrictions.contains(&PlayerAction::LoseLife));
+        let payable =
+            life == 0 || (payer.life >= Quantity::from(2 * life as i64) && !payer.cant_lose_life);
         if payable && let Some(found) = fund(&choices) {
             return Some((choices, found));
         }

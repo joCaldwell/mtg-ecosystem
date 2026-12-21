@@ -494,6 +494,8 @@ pub fn generate(
         .objects
         .iter()
         .filter(|o| o.controller == view.viewer && o.zone == Zone::Battlefield)
+        // CR 702.140e: no one card prints a merged permanent's abilities.
+        .filter(|o| o.merged.is_empty())
     {
         let d = definition(catalog, object.values_oracle_id())?;
         for (ability, activated) in d.activated.iter().enumerate() {
@@ -557,8 +559,8 @@ mod tests {
             o
         };
         obs.view.objects = vec![
-            obj("artifact", Some(CardKind::Artifact)),
-            obj("creature", Some(CardKind::Creature)),
+            obj("artifact", Some("artifact".into())),
+            obj("creature", Some("creature".into())),
             obj("unknown", None),
         ];
         let mut p = SpellProgram::instructions(mtg_contracts::SpellTiming::Instant);

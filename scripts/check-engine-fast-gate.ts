@@ -65,6 +65,89 @@ export const RUST_AREA = [
 const RUST_PHASES = new Set(["workspace-tests", "clippy", "doc-tests", "review-diff"]);
 const GATE_CACHE_KEEP = 200;
 
+// Workspace crate dependency graph (including dev-deps) for scoping Clippy in
+// Stage 1: origin/main already passed Clippy, so crates that are unchanged and
+// do not depend on any changed crate can reuse Stage 0's compiled artifacts
+// without running clippy-driver again. Any change outside known crate trees
+// (root manifests, lockfile, toolchain, scripts) runs Clippy on the full workspace.
+const CRATE_DEPS: Readonly<Record<string, readonly string[]>> = {
+  "mtg-de": [],
+  "mtg-build-id": [],
+  "mtg-oracle-ast": [],
+  "mtg-contracts": ["mtg-de"],
+  "mtg-view": ["mtg-contracts", "mtg-de"],
+  "mtg-observe": ["mtg-view", "mtg-contracts"],
+  "mtg-core": ["mtg-view", "mtg-contracts", "mtg-de"],
+  "mtg-compiler": ["mtg-contracts", "mtg-oracle-ast"],
+  "mtg-core-tests": ["mtg-core", "mtg-contracts", "mtg-view"],
+  "mtg-sim": ["mtg-contracts", "mtg-build-id", "mtg-compiler", "mtg-core"],
+  "mtg-witness": ["mtg-compiler", "mtg-contracts", "mtg-core", "mtg-observe", "mtg-sim"],
+  "mtg-env": ["mtg-core", "mtg-sim", "mtg-observe", "mtg-contracts"],
+  "mtg-server": ["mtg-core", "mtg-contracts", "mtg-de", "mtg-build-id"],
+};
+const CRATE_PATH_PREFIXES: readonly [string, readonly string[]][] = [
+  ["packages/game-engine/crates/core/tests/", ["mtg-core-tests"]],
+  ["packages/game-engine/crates/core-tests/", ["mtg-core-tests"]],
+  ["packages/game-engine/crates/de/", ["mtg-de"]],
+  ["packages/game-engine/crates/build-id/", ["mtg-build-id"]],
+  ["packages/game-engine/crates/oracle-ast/", ["mtg-oracle-ast"]],
+  ["packages/game-engine/crates/contracts/", ["mtg-contracts"]],
+  ["packages/game-engine/crates/view/", ["mtg-view"]],
+  ["packages/game-engine/crates/observe/", ["mtg-observe"]],
+  ["packages/game-engine/crates/core/", ["mtg-core"]],
+  ["packages/game-engine/crates/compiler/", ["mtg-compiler"]],
+  ["packages/game-engine/crates/sim/", ["mtg-sim"]],
+  ["packages/game-engine/crates/witness/", ["mtg-witness"]],
+  ["packages/game-engine/crates/env/", ["mtg-env"]],
+  ["packages/game-engine/tests/fixtures/", ["mtg-core", "mtg-compiler"]],
+  ["packages/game-server/sdk/", ["mtg-server"]],
+  ["packages/game-server/", ["mtg-server"]],
+];
+
+/** Workspace crates unaffected by `changed` that Clippy can exclude safely. */
+export function clippyExclusions(changed: readonly string[] | null): string[] {
+  if (changed === null) return [];
+  const touched = new Set<string>();
+  for (const file of changed) {
+    if (!within(file, RUST_AREA)) continue;
+    const match = CRATE_PATH_PREFIXES.find(([prefix]) => file.startsWith(prefix));
+    if (!match) return [];
+    for (const crate of match[1]) touched.add(crate);
+  }
+  if (touched.size === 0) return [];
+  // Any engine crate change refreshes mtg-build-id (tiny leaf crate).
+  if ([...touched].some(c => c !== "mtg-server")) touched.add("mtg-build-id");
+  const affected = new Set(touched);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [crate, deps] of Object.entries(CRATE_DEPS)) {
+      if (!affected.has(crate) && deps.some(dep => affected.has(dep))) {
+        affected.add(crate);
+        grew = true;
+      }
+    }
+  }
+  return Object.keys(CRATE_DEPS).filter(crate => !affected.has(crate)).sort();
+}
+
+function scopedClippyArgs(baseArgs: readonly string[], excluded: readonly string[]): string[] {
+  if (excluded.length === 0) return [...baseArgs];
+  const args = [...baseArgs];
+  // mtg-witness/scenario-capture cannot be named when mtg-witness is excluded.
+  if (excluded.includes("mtg-witness")) {
+    const fi = args.indexOf("--features");
+    if (fi >= 0 && fi + 1 < args.length) {
+      args[fi + 1] = args[fi + 1].split(",").filter(f => f !== "mtg-witness/scenario-capture").join(",");
+    }
+  }
+  const sep = args.indexOf("--");
+  const extra = excluded.flatMap(crate => ["--exclude", crate]);
+  if (sep < 0) args.push(...extra);
+  else args.splice(sep, 0, ...extra);
+  return args;
+}
+
 function gateCacheDir(env: NodeJS.ProcessEnv): string {
   if (env.MTG_ENGINE_GATE_CACHE_DIR) return path.resolve(env.MTG_ENGINE_GATE_CACHE_DIR);
   const base = env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
@@ -230,6 +313,7 @@ const HARNESS_PRIORITY: Record<string, number> = {
   recovery: 80,
   rules: 70,
   host: 60,
+  mtg_env: 55,
   mtg_compiler: 40,
 };
 
@@ -627,7 +711,12 @@ export async function runFastGate(
     completed.push(cachePreflight.label);
 
     const phase = (label: string) => gatePhases.find(p => p.label === label)!;
-    const rustLane = ["clippy", "doc-tests"].map(phase);
+    const excludedClippy = clippyExclusions(changed);
+    const clippyBase = phase("clippy");
+    const clippyPhase: CheckPhase = excludedClippy.length
+      ? { ...clippyBase, args: scopedClippyArgs(clippyBase.args, excludedClippy) }
+      : clippyBase;
+    const rustLane = [clippyPhase, phase("doc-tests")];
     const reviewDiff = phase("review-diff");
     // client-typecheck rebuilds the SDK, which sdk-qualification-guard may be
     // rebuilding in the pool, so it runs after the pool.
@@ -724,6 +813,69 @@ export async function runFastGate(
     }
     if (diffCode !== 0) return finish(diffCode, reviewDiff.label);
     completed.push(reviewDiff.label);
+    return finish(0, null);
+  } finally {
+    detachCancel();
+  }
+}
+
+/**
+ * Overlapped `check:engine` mode: after cache-preflight under the held lock,
+ * runs the non-Cargo guards in parallel alongside the sequential Cargo checks
+ * (`rust-check`, then `production-check`). Coverage equals `engineCheckPlans.check`.
+ */
+export async function runFastCheck(
+  options: MeasurementOptions,
+): Promise<{ code: number; completed: string[]; failed: string | null }> {
+  const completed: string[] = [];
+  const env = options.env ?? process.env;
+  let cancelledSignal: NodeJS.Signals | null = null;
+  const detachCancel = onCancelSignal(signal => { cancelledSignal = signal; });
+  const isCancelled = () => cancelledSignal !== null;
+  const cancelledCode = () => 128 + os.constants.signals[cancelledSignal!];
+  const finish = (code: number, failed: string | null) => ({ code, completed, failed });
+
+  try {
+    const preflight = await measuredCommand(cachePreflight.label, cachePreflight.command, [...cachePreflight.args], {
+      ...options,
+      lockFd: options.lockFd,
+      env: options.lockFd !== undefined ? { ...env, MTG_ENGINE_LOCK_FD: "3" } : env,
+    });
+    if (preflight.code !== 0) return finish(preflight.code ?? 1, cachePreflight.label);
+    completed.push(cachePreflight.label);
+
+    const phases = engineCheckPlans.check.phases.filter(p => p.label !== cachePreflight.label);
+    const cargoPhases = phases.filter(p => p.command === "cargo");
+    const nonCargoPhases = phases.filter(p => p.command !== "cargo");
+    const phaseEnv = (p: CheckPhase) => (p.env ? { ...env, ...p.env } : env);
+    const overlapped = { ...options, env, lockFd: undefined, concurrency: "overlapped:check" };
+
+    const runCargoLane = async (): Promise<{ code: number; failed: string | null }> => {
+      for (const p of cargoPhases) {
+        if (isCancelled()) return { code: cancelledCode(), failed: "cancelled" };
+        const res = await measuredCommand(p.label, p.command, [...p.args], { ...overlapped, env: phaseEnv(p) });
+        if (res.code !== 0) return { code: res.code ?? 1, failed: p.label };
+        completed.push(p.label);
+      }
+      return { code: 0, failed: null };
+    };
+    const runGuardLane = async (): Promise<{ code: number; failed: string | null }> => {
+      let anyFailed = false;
+      const results = await runPool(nonCargoPhases, 6, async p => {
+        const res = await measuredCommand(p.label, p.command, [...p.args], { ...overlapped, env: phaseEnv(p) });
+        const code = res.code ?? 1;
+        if (code === 0) completed.push(p.label);
+        else anyFailed = true;
+        return { label: p.label, code };
+      }, () => anyFailed || isCancelled());
+      const failed = results.find(r => r.code !== 0);
+      return failed ? { code: failed.code, failed: failed.label } : { code: 0, failed: null };
+    };
+
+    const [cargoResult, guardResult] = await Promise.all([runCargoLane(), runGuardLane()]);
+    if (isCancelled()) return finish(cancelledCode(), "cancelled");
+    if (guardResult.code !== 0) return finish(guardResult.code, guardResult.failed);
+    if (cargoResult.code !== 0) return finish(cargoResult.code, cargoResult.failed);
     return finish(0, null);
   } finally {
     detachCancel();

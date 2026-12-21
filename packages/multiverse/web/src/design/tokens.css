@@ -279,6 +279,7 @@
   --deck-reader-column-min: 250px;
   --deck-column-min: var(--deck-reader-column-min);
   --deck-editor-column-min: 300px;
+  --deck-start-pair: 26rem;
   /* Room for "$999.99" right-aligned, and a gap so pips never touch a price. */
   --price-column-min: 7ch;
   --price-gap: var(--s-3);
@@ -309,7 +310,6 @@
   --deck-mana-donut: 112px;
   --deck-curve-bar-height: 112px;
   --deck-curve-height: 152px;
-  --settings-column-w: 720px;
   /* Memories' filter row: the scope select's stable width, and the search's
      width before the row wraps. */
   --memories-scope-w: 280px;

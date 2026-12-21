@@ -12,6 +12,9 @@ pub(in crate::engine) struct TargetTriggerDraft {
     last_known: Option<Box<ObjectBefore>>,
     controller: PlayerId,
     ability: EffectiveTriggerAbility,
+    /// CR 113.7a: the values the ability is read from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<copiable_identity::ValuesKey>,
     /// CR 113.7a, 113.10a: a granted trigger's grantor as it triggered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     grantor: Option<Box<ObjectBefore>>,
@@ -136,9 +139,9 @@ fn collect_target_drafts(
             continue;
         }
         let facts = Frozen {
-            name: None,
+            names: None,
             facts: &target,
-            token: txn.state.rules.tokens.contains_key(&subject.card),
+            token: txn.is_token_card(target.components()),
             commander: None,
             live: target_controller_live,
         };
@@ -149,10 +152,9 @@ fn collect_target_drafts(
             .values()
             .filter(|o| o.present_on_battlefield() && txn.is_live(o.controller))
         {
-            for (effective, ability) in txn.object_triggered_abilities(object.id)? {
-                if ability.condition.your_turn()
-                    && txn.state.rules.active != Some(object.controller)
-                {
+            for held in txn.object_triggered_abilities(object.id)? {
+                let (effective, ability) = (held.ability, held.definition);
+                if !super::in_turn_window(txn, ability.condition.turn(), object.controller) {
                     continue;
                 }
                 let identity = |r: &Ref| match r {
@@ -160,7 +162,7 @@ fn collect_target_drafts(
                     Ref::AttachedTo => object.attached_to.and_then(AttachmentHost::object),
                     _ => None,
                 };
-                let matched = ability.condition.pattern().alternatives().any(|event| {
+                let matched = ability.condition.event_alternatives().any(|event| {
                     matches!(event, EventPattern::BecomesTarget { object: pred, by, kind }
                             if kind.matches(is_spell)
                                 && player_in(by, Some(actor), object.controller.into())
@@ -177,6 +179,7 @@ fn collect_target_drafts(
                         last_known: None,
                         controller: object.controller,
                         ability: effective,
+                        key: held.key,
                         grantor: effective
                             .granted()
                             .and_then(|grant| grant.grantor().copied())
@@ -246,7 +249,7 @@ fn publish_target_drafts(
         if txn.is_live(draft.controller) {
             let binding = txn.followup_event_binding(&draft.witness)?;
             txn.enqueue_trigger(
-                draft.ability,
+                (draft.ability, draft.key),
                 draft.controller.into(),
                 Some(*draft.source),
                 draft.grantor.map(|grantor| *grantor),
@@ -342,7 +345,7 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             || *is_spell != entry.kind.is_spell()
             || draft.controller != draft.source.controller
             || !targets.contains(&target.object)
-            || !seen.insert((draft.source.object, draft.ability, target.object))
+            || !seen.insert((draft.source.object, draft.key, draft.ability, target.object))
             || !txn.state.rules.original_seating.contains(&draft.controller)
             || draft.source.zone != Zone::Battlefield
             || txn
@@ -355,6 +358,13 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             return Err("snapshot target announcement witness invariant".into());
         }
         txn.validate_fact_identity(&draft.source)?;
+        if !match draft.ability {
+            EffectiveTriggerAbility::FaceDown { .. } => draft.key.is_none(),
+            EffectiveTriggerAbility::Gained { gained } => draft.key == Some(gained.key),
+            _ => txn.fact_has_values(&draft.source, draft.key)?,
+        } {
+            return Err("snapshot target announcement values invariant".into());
+        }
         // CR 113.7a, 113.10a: exactly a granted draft records its grantor,
         // as it was on the battlefield when the trigger was staged.
         if draft
@@ -389,7 +399,7 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
         }
         txn.validate_trigger_witness(
             draft.source.object,
-            txn.fact_key(&draft.source)?,
+            draft.key,
             draft.ability,
             draft.controller.into(),
             None,

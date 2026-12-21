@@ -3,7 +3,7 @@ import { browserCommandSession, browserReadSession, PROTOCOL_SCHEMA_SHA256, type
 import type { ReadSnapshot } from '../session/controller.ts';
 import { keepFinal, type FinalGame } from '../session/effects/final-game.ts';
 import { LiveSessionTable } from './LiveSessionTable.tsx';
-import { ownOriginImages } from '../presentation/live-play.ts';
+import { ownOriginImages } from '../presentation/live-printings.ts';
 import { TableBar } from '@multiverse/game-ui';
 import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
 
@@ -18,6 +18,8 @@ export interface GameSessionProps {
   /** The host's word for a paused or finished game; disables input without
    * settling saved commands. */
   readonly stopped?: string | undefined;
+  /** The game will not run again: the session stops reading it once it no longer answers. */
+  readonly over?: boolean;
   /** Host transport for the app-selected same-origin game proxy. */
   readonly requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   /** The product image route. Standalone tables use text faces. */
@@ -29,15 +31,16 @@ export interface GameSessionProps {
   /** The way out of the game, at the start of the table's bar and in its ⋯ menu. */
   readonly back?: LiveBack | undefined;
 }
-function OwnedGameSession({ retryAction, gameId, bootstrapFile, opening, headingLevel = 2, stopped, requestFetch, cardImages, tokenPrintings, account, back }: GameSessionProps) {
+function OwnedGameSession({ retryAction, gameId, bootstrapFile, opening, headingLevel = 2, stopped, over = false, requestFetch, cardImages, tokenPrintings, account, back }: GameSessionProps) {
   const [session] = useState(() => browserCommandSession(PROTOCOL_SCHEMA_SHA256, {
     endpoint: `/api/games/${gameId}/native`, ...(requestFetch ? { requestFetch } : {}), ...(opening ? { opening } : {}), ...(cardImages ? { cardImages } : {}),
   }));
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
   useEffect(() => { void session.join(bootstrapFile); return () => session.stop(); }, [session, bootstrapFile]);
+  useEffect(() => { if (over) session.gameOver(); }, [session, over]);
   useEffect(() => { if (snapshot.read?.outcome) keepFinal(gameId, snapshot); }, [gameId, snapshot.read, snapshot.metadata]);
-  return <LiveSessionTable emptyActions={retryAction} session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
+  return <LiveSessionTable emptyActions={retryAction} session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} closed={over} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
 }
 /** Router-free real session, separate from the harness fixtures. An imported
  * bootstrap never selects a proxy target; the host explicitly selects gameId. */

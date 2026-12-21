@@ -108,7 +108,7 @@ impl RulesTxn {
         &mut self,
         cause: BatchCause,
         group: EventGroup,
-        before: PreEventFacts,
+        before: Shared<PreEventFacts>,
         batch_id: u64,
         next_batch: u64,
         authority: BatchAuthority<'_>,
@@ -123,7 +123,7 @@ impl RulesTxn {
         arg1: (u64, &BatchCause),
         path: &mut Vec<u32>,
         out: &mut Vec<OccurrenceResult>,
-        prepared: Option<&PreEventFacts>,
+        prepared: Option<&Shared<PreEventFacts>>,
         authority: BatchAuthority<'_>,
     ) -> Result<(), String> {
         apply_group(self, group, arg1, path, out, prepared, authority)
@@ -134,7 +134,7 @@ impl RulesTxn {
         &mut self,
         proposed: &ProposedEvent,
         arg1: (u64, &[u32], &BatchCause),
-        before: PreEventFacts,
+        before: Shared<PreEventFacts>,
         out: &mut Vec<OccurrenceResult>,
         authority: BatchAuthority<'_>,
         arg5: (&Self, Option<&Self>, Option<replacement::TokenRow>),
@@ -249,6 +249,7 @@ fn exile_without_controller(
     let before_event = txn.pre_event();
     let mut before = txn.facts(&[&proposed], BatchAuthority::Ordinary)?;
     before.control = authority;
+    let before = Shared::new(before);
     let batch_id = txn.state.rules.next_batch_id;
     txn.rules_mut().next_batch_id = batch_id.checked_add(1).ok_or("batch ID resource limit")?;
     let cause = BatchCause::ControlReconciliation;
@@ -323,7 +324,7 @@ fn facts(
             .iter()
             .any(|e| matches!(e, ProposedEvent::Setup { .. })))
     .then(|| TurnBefore {
-        turn: txn.state.rules.turn.clone(),
+        turn: (*txn.state.rules.turn).clone(),
         owner: txn.state.rules.turn_owner,
         active: txn.state.rules.active,
         priority: matches!(txn.state.rules.frame, Frame::Priority)
@@ -514,15 +515,8 @@ fn facts(
                         match d.recipient {
                             DamageRecipient::Player { player } => {
                                 players.insert(player);
-                                if txn
-                                    .state
-                                    .rules
-                                    .commanders
-                                    .history(d.source.object.card)
-                                    .is_some()
-                                {
-                                    commander_damage.insert((d.source.object.card, player));
-                                }
+                                let cards = txn.commander_cards(d.source.components());
+                                commander_damage.extend(cards.into_iter().map(|c| (c, player)));
                             }
                             DamageRecipient::Permanent { object } => {
                                 if txn.current(object).is_ok() {
@@ -540,7 +534,7 @@ fn facts(
                         .filter(|o| {
                             o.zone == Zone::Battlefield
                                 || (matches!(event, ProposedEvent::CleanupEffects)
-                                    && (o.marked_damage > Quantity::zero() || o.deathtouch_damage))
+                                    && (o.marked_damage.is_positive() || o.deathtouch_damage))
                         })
                         .map(|o| o.id),
                 );
@@ -636,6 +630,9 @@ fn facts(
             | ProposedEvent::Move { object, .. } => {
                 objects.insert(*object);
             }
+            ProposedEvent::Mutate { object, spell, .. } => {
+                objects.extend([*object, *spell]);
+            }
             // CR 702.26g: the attachments the closure adds change too.
             ProposedEvent::PhaseOut { objects: selected } => {
                 objects.extend(
@@ -674,14 +671,15 @@ fn facts(
                     objects.extend(
                         txn.state
                             .rules
-                            .objects
-                            .values()
-                            .filter(|o| o.zone == Zone::Battlefield && o.controller == *owner)
+                            .battlefield_cards()
+                            .iter()
+                            .filter_map(|c| txn.state.rules.objects.get(c))
+                            .filter(|o| o.controller == *owner)
                             .map(|o| o.id),
                     );
                 }
                 turn = Some(TurnBefore {
-                    turn: txn.state.rules.turn.clone(),
+                    turn: (*txn.state.rules.turn).clone(),
                     owner: txn.state.rules.turn_owner,
                     active: txn.state.rules.active,
                     priority: matches!(txn.state.rules.frame, Frame::Priority)
@@ -1109,6 +1107,8 @@ fn commit_batch_inner(
                 resolving_spell,
                 entry_effects,
             }
+        } else if rooms::unlock_batch(&cause, &events) {
+            BatchAuthority::Unlock
         } else if events.iter().any(|e|matches!(e,ProposedEvent::DesignateObject{..} | ProposedEvent::SetClassLevel{..})){
             if !txn.designation_batch()?.is_some_and(|(bound,expected)|bound==cause && expected==group){
                 return Err("unbound designation batch".into());
@@ -1227,7 +1227,7 @@ fn commit_batch_inner(
         } else {
             BatchAuthority::Ordinary
         };
-    let before = txn.facts(&events, authority)?;
+    let before = Shared::new(txn.facts(&events, authority)?);
     let batch_id = txn.state.rules.next_batch_id;
     let next_batch = batch_id.checked_add(1).ok_or("batch ID resource limit")?;
     if txn.in_rule_step {
@@ -1254,12 +1254,12 @@ fn apply_batch(
     txn: &mut RulesTxn,
     cause: BatchCause,
     group: EventGroup,
-    before: PreEventFacts,
+    before: Shared<PreEventFacts>,
     batch_id: u64,
     next_batch: u64,
     authority: BatchAuthority<'_>,
 ) -> Result<CommittedBatch, String> {
-    txn.rules_mut().next_batch_id = next_batch;
+    txn.rules_mut_preserving_layers().next_batch_id = next_batch;
     if let Some(events) = &mut txn.table_events {
         events.open_batch();
     }
@@ -1289,9 +1289,7 @@ fn apply_batch(
         before,
         occurrences,
     };
-    txn.record_evidence(EvidenceRecord::Batch {
-        batch: Box::new(result.clone()),
-    })?;
+    txn.record_batch(&result)?;
     txn.state_token = crate::engine::next_identity_token();
     Ok(result)
 }
@@ -1302,7 +1300,7 @@ fn apply_group(
     (batch, cause): (u64, &BatchCause),
     path: &mut Vec<u32>,
     out: &mut Vec<OccurrenceResult>,
-    prepared: Option<&PreEventFacts>,
+    prepared: Option<&Shared<PreEventFacts>>,
     authority: BatchAuthority<'_>,
 ) -> Result<(), String> {
     match group {
@@ -1311,7 +1309,7 @@ fn apply_group(
             let offset = out.len();
             let before = match prepared {
                 Some(before) => before.clone(),
-                None => txn.facts(&[proposed], authority)?,
+                None => Shared::new(txn.facts(&[proposed], authority)?),
             };
             txn.apply_leaf(
                 proposed,
@@ -1447,7 +1445,7 @@ fn apply_group(
                 txn.apply_leaf(
                     event,
                     (batch, path, cause),
-                    before,
+                    Shared::new(before),
                     out,
                     authority,
                     (&common, Some(&common), creations.next()),
@@ -1456,7 +1454,7 @@ fn apply_group(
             }
             for (i, row) in (occurrences.len()..).zip(added) {
                 let event = row.event.clone();
-                let before = common.facts(&[&event], authority)?;
+                let before = Shared::new(common.facts(&[&event], authority)?);
                 path.push(u32::try_from(i).map_err(|_| "event path resource limit")?);
                 txn.apply_leaf(
                     &event,
@@ -1496,7 +1494,7 @@ fn apply_leaf(
     txn: &mut RulesTxn,
     proposed: &ProposedEvent,
     (batch, path, cause): (u64, &[u32], &BatchCause),
-    before: PreEventFacts,
+    before: Shared<PreEventFacts>,
     out: &mut Vec<OccurrenceResult>,
     authority: BatchAuthority<'_>,
     (prior, common, creation): (&RulesTxn, Option<&RulesTxn>, Option<replacement::TokenRow>),
@@ -1665,9 +1663,9 @@ fn apply_leaf(
             // Grants and copy exceptions reach only battlefield
             // permanents, so such an ability never discards its source
             // from hand.
-            ActivatedAbilityIdentity::Granted { .. } | ActivatedAbilityIdentity::Gained { .. } => {
-                false
-            }
+            ActivatedAbilityIdentity::Granted { .. }
+            | ActivatedAbilityIdentity::Exception { .. }
+            | ActivatedAbilityIdentity::Gained { .. } => false,
         };
     }
     let quantities = std::mem::take(&mut txn.quantity_log);

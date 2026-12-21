@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drag.tsx';
-import { decodeHandles, type PlayCard, type PlayStackTarget, type PlayZone } from './play-model.ts';
+import { decodeHandles } from './play-groups.ts';
+import type { PlayCard, PlayStackInfo, PlayStackTarget, PlayZone } from './play-model.ts';
 import { ART_RETRY_MS, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
 import { PlayImg } from './PlayPanel.tsx';
@@ -60,13 +61,23 @@ function targetText(targets: readonly PlayStackTarget[] | undefined): string | n
   return targets?.length ? `→ ${targets.map((t) => t.share ? `${t.label} (${t.share})` : t.label).join(', ')}` : null;
 }
 
-/** A stack object's targets, then its modes, X and costs (their mana as
- * symbols; a target may be a player's own name, so stays text); null when
- * it has none. */
+/** An entry's targets by the chosen mode they belong to, or as one group with no mode. */
+function targetGroups(info: PlayStackInfo | undefined): { mode?: string; targets: readonly PlayStackTarget[] }[] {
+  const targets = info?.targets ?? [];
+  return info?.modes?.map((mode) => ({ mode: mode.text, targets: mode.targets.map((i) => targets[i]!) })) ?? [{ targets }];
+}
+
+/** A stack object's one line: "Copy" ahead of all else, so a cut line still
+ * says it, then its targets, each after its mode, then its other modes, X and
+ * costs (their mana as symbols; a target may be a player's own name, so stays
+ * text); null when it has none. */
 export function stackLine(card: PlayCard): ReactNode {
-  const info = card.onStack, targets = targetText(info?.targets), lines = info?.lines ?? [];
-  if (!targets && !lines.length) return null;
-  return <>{targets}{targets && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></>;
+  const info = card.onStack, all = info?.lines ?? [];
+  const groups = info?.targets?.length ? targetGroups(info) : [];
+  const copy = groups.length > 0 && all[0] === 'Copy', lines = copy ? all.slice(1) : all;
+  if (!groups.length && !lines.length) return null;
+  return <>{copy && (info?.modes ? 'Copy · ' : 'Copy ')}{groups.map(({ mode, targets }, i) => <Fragment key={i}>{i > 0 && ' · '}{mode && <><PlayManaText text={mode} />{' '}</>}{targetText(targets)}</Fragment>)}
+    {groups.length && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></>;
 }
 
 /** A row's second line: its stack line, an ability's led by its kind, as it
@@ -74,7 +85,8 @@ export function stackLine(card: PlayCard): ReactNode {
 function subline(card: PlayCard): ReactNode {
   const line = stackLine(card), kind = card.onStack?.kind;
   if (!line) return card.face.typeLine ?? '';
-  return kind === 'trigger' || kind === 'ability' ? <>{kind === 'trigger' ? 'Trigger' : 'Ability'}{card.onStack?.targets?.length ? ' ' : ' · '}{line}</> : line;
+  const info = card.onStack, arrow = info?.targets?.length && !info.modes && info.lines?.[0] !== 'Copy';
+  return kind === 'trigger' || kind === 'ability' ? <>{kind === 'trigger' ? 'Trigger' : 'Ability'}{arrow ? ' ' : ' · '}{line}</> : line;
 }
 
 /** The stack, top first, pinned at the top of the side drawer: the top
@@ -169,18 +181,21 @@ export function PlayStack({ zone, order, action, dots, onPoint, id }: {
 const stackName = (card: PlayCard) => card.onStack?.name ?? card.face.name;
 
 /** The top object's facts: its text under a banner (a card face shows its
- * own), targets (a gone one struck through, an illegal one marked ⊘), then
- * modes, X and costs. The banner or face names it, the seat edge is its
+ * own), targets (a gone one struck through, an illegal one marked ⊘) under
+ * the mode each belongs to, then other modes, X and costs. The banner or face names it, the seat edge is its
  * controller and the preview has the full card. */
 function TopFacts({ card, banner }: { card: PlayCard; banner: boolean }) {
   const info = card.onStack;
   return <div className={styles.facts}>
     {banner && card.face.text && <span className={styles.text}><PlayManaText text={card.face.text} /></span>}
-    {info?.targets?.map((target, i) => <span key={i} className={styles.target} data-gone={target.gone || undefined} data-illegal={target.legal === false || undefined}>
-      {target.gone || target.legal === false ? <span aria-hidden="true">⊘ </span> : '→ '}<span className={styles.targetName}>{target.label}</span>
-      {target.share && <b className={styles.share} title={`${target.share} to ${target.label}`}>{target.share}</b>}
-      {target.gone && <span className={styles.hidden}> (gone)</span>}
-    </span>)}
+    {targetGroups(info).map(({ mode, targets }, group) => <Fragment key={group}>
+      {mode && <span className={styles.line}><PlayManaText text={mode} /></span>}
+      {targets.map((target, i) => <span key={i} className={styles.target} data-gone={target.gone || undefined} data-illegal={target.legal === false || undefined}>
+        {target.gone || target.legal === false ? <span aria-hidden="true">⊘ </span> : '→ '}<span className={styles.targetName}>{target.label}</span>
+        {target.share && <b className={styles.share} title={`${target.share} to ${target.label}`}>{target.share}</b>}
+        {target.gone && <span className={styles.hidden}> (gone)</span>}
+      </span>)}
+    </Fragment>)}
     {info?.lines?.map((line, i) => <span key={i} className={styles.line}><PlayManaText text={line} /></span>)}
     {info?.casting && <span className={styles.line}>{info.casting}</span>}
   </div>;

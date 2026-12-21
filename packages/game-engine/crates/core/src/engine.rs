@@ -1,4 +1,5 @@
 pub mod advance_report;
+mod board;
 pub mod capacities;
 pub mod costs;
 mod counter;
@@ -21,6 +22,7 @@ pub mod match_admission;
 pub mod snapshot_codec;
 pub mod state_digest;
 pub use advance_report::*;
+pub use board::*;
 pub use match_admission::*;
 pub mod commander_policy;
 mod modal;
@@ -127,7 +129,7 @@ use condition::{CondCtx, TriggerRead, TriggerStage};
 pub use condition::{ConditionEvidence, Observed};
 pub mod graveyard_targets;
 pub use choices::*;
-pub(in crate::engine) mod ability_layers;
+pub(crate) mod ability_layers;
 pub use ability_layers::granted_triggered;
 mod damage_rules;
 pub mod effects;
@@ -166,6 +168,7 @@ pub use triggers::{PendingTrigger, TriggerPlacement};
 pub mod history;
 pub mod history_query;
 mod last_known;
+mod payment_receipt;
 pub use history::History;
 pub mod recovery;
 pub use recovery::SnapshotVerifier;
@@ -217,6 +220,8 @@ pub(crate) mod battlefield_entry;
 mod designations;
 mod emblems;
 mod linked_returns;
+mod merge;
+pub(crate) mod rooms;
 pub use designations::RuleTriggeredAbility;
 pub mod replacement;
 #[cfg(feature = "testkit")]
@@ -228,7 +233,7 @@ pub use multiplayer::*;
 #[cfg(feature = "testkit")]
 pub use publish::permitted_history;
 pub use publish::permitted_history::PermittedHistory;
-pub use publish::stored_history::{CommittedObservation, json_integers_js_safe};
+pub use publish::stored_history::{CommittedObservation, PublicViewCache, json_integers_js_safe};
 pub use publish::{stored_history, visibility};
 pub mod decision_context;
 

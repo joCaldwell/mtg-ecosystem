@@ -1,6 +1,6 @@
 import type { PlayBadge } from '@multiverse/game-ui';
 import { seatHandle } from '../../decisions/table-choice.ts';
-import type { View } from '../../presentation/live-play.ts';
+import type { View } from '../../presentation/live-printings.ts';
 
 /* A choice under way as core shows it to every seat (`view.choosing`): who
  * the table waits on, the picks announced so far and the earlier answers to a
@@ -10,7 +10,8 @@ type Names = ReadonlyMap<string, string>;
 const nameIn = (names: Names, player: number) => names.get(seatHandle(player)) ?? `Seat ${player + 1}`;
 
 /** The public decision another seat owes (CR 101.4, 608.2d), and what it is
- * doing: "declaring attackers" (CR 508.1), "choosing for Seat 3". */
+ * doing: "declaring attackers" (CR 508.1), "paying" (core's public mark,
+ * CR 601.2g-h), "choosing for Seat 3". */
 export function othersChoice(view: View, names: Names): { readonly chooser: number; readonly doing: string } | null {
   const choosing = view.choosing;
   if (view.priority !== null || !choosing || choosing.chooser === view.viewer) return null;
@@ -18,6 +19,7 @@ export function othersChoice(view: View, names: Names): { readonly chooser: numb
   // CR 508.1: the step opens with the declaration; any later choice in it
   // (an attack trigger's) comes once combat lists the attackers.
   if (view.turn.step === 'declare_attackers' && view.combat.length === 0) return { chooser, doing: 'declaring attackers' };
+  if (choosing.paying) return { chooser, doing: 'paying' };
   const forWhom = member === chooser ? '' : member === view.viewer ? ' for you' : names.has(seatHandle(member)) ? ` for ${nameIn(names, member)}` : '';
   return { chooser, doing: `choosing${forWhom}` };
 }
@@ -26,7 +28,7 @@ export function othersChoice(view: View, names: Names): { readonly chooser: numb
 export function waitingTitle(view: View, names: Names): string {
   if (view.setup) return 'Waiting for opening hands';
   const chooser = view.choosing && view.choosing.chooser !== view.viewer && names.get(seatHandle(view.choosing.chooser));
-  if (view.priority === null) return chooser ? `${chooser} is choosing` : 'Waiting for the game';
+  if (view.priority === null) return chooser ? `${chooser} is ${view.choosing!.paying ? 'paying' : 'choosing'}` : 'Waiting for the game';
   return view.priority === view.viewer ? 'Waiting for the table' : `Seat ${view.priority + 1} has priority`;
 }
 

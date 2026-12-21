@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { seatHandle } from '../../presentation/live-play.ts';
+import { seatHandle } from '../../presentation/live-printings.ts';
 
 /** Where the game stands for the felt: the turn, its player, whether the
  * viewer is out, the next seat still in after the viewer in turn order, and
@@ -37,8 +37,32 @@ export function useBoardFocus(at: FeltAt) {
   now.current = feltKey(at);
   const [pick, setPick] = useState<FeltPick | null>(null);
   const setFocus = useCallback((seat: string | null) => setPick({ key: now.current, seat }), []);
-  const release = useCallback((seat: string) => setPick((was) => was?.seat === seat ? null : was), []);
-  return { focus: shownBoard(pick, at), setFocus, release };
+  const focus = shownBoard(pick, at);
+  const shown = useRef(focus);
+  shown.current = focus;
+  // The board a borrow will put back; a release of that board cancels it.
+  const lent = useRef<{ back: string } | null>(null);
+  const release = useCallback((seat: string) => {
+    if (lent.current?.back === seat) lent.current = null;
+    setPick((was) => was?.seat === seat ? null : was);
+  }, []);
+  // Shows the viewer's board; the call it returns puts back the board it
+  // replaced, unless another was picked since, the turn moved on or that
+  // board was released.
+  const borrow = useCallback(() => {
+    const back = shown.current;
+    if (back === null) return () => {};
+    const mine = { key: now.current, seat: null };
+    const loan = { back };
+    lent.current = loan;
+    setPick(mine);
+    return () => {
+      if (lent.current !== loan) return;
+      lent.current = null;
+      setPick((was) => was === mine ? { key: mine.key, seat: back } : was);
+    };
+  }, []);
+  return { focus, setFocus, release, borrow };
 }
 
 type BoardFocus = ReturnType<typeof useBoardFocus>;
@@ -47,8 +71,18 @@ type BoardFocus = ReturnType<typeof useBoardFocus>;
  * decision: `split` for card amounts (undefined when mixed or none, null for
  * the viewer's own), `pick` for candidates on one other seat's board. A pick's
  * board goes back once the decision moves on (`settled`: another seat
- * decides), unless the viewer looked elsewhere. */
-export function useDecisionBoard(identity: string, split: string | null | undefined, pick: string | null | undefined, settled: boolean, { setFocus, release }: BoardFocus) {
+ * decides), unless the viewer looked elsewhere. While `own` (a payment, or a
+ * pick among the viewer's permanents) the viewer's board shows, and the board
+ * viewed before comes back once nothing is `held` (an answer in flight). */
+export function useDecisionBoard(identity: string, split: string | null | undefined, pick: string | null | undefined, own: boolean, held: boolean, settled: boolean, { setFocus, release, borrow }: BoardFocus) {
+  const ownBack = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (own) ownBack.current ??= borrow();
+    else if (ownBack.current && !held) {
+      ownBack.current();
+      ownBack.current = null;
+    }
+  }, [own, held, borrow]);
   const splitShown = useRef('');
   useEffect(() => {
     if (split === undefined || splitShown.current === identity) return;

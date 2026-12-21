@@ -60,23 +60,56 @@ fn write_snapshot<W: std::io::Write>(
     })
 }
 
+/// CR 601.2c, 700.2c: the announced program fixes each target occurrence and
+/// the mode it belongs to. A save's copy is compared with it, never trusted.
+fn saved_targets_match_program(txn: &RulesTxn) -> Result<(), String> {
+    let rules = &txn.state.rules;
+    let Some(saved) = rules.pending.as_ref().map(|input| &input.decision.reason) else {
+        return Ok(());
+    };
+    if !matches!(saved, Reason::Targets { .. }) || matches!(rules.frame, Frame::Fault { .. }) {
+        return Ok(());
+    }
+    if let Frame::Stabilize { resume, .. } = &rules.frame {
+        let mut resumed = txn.fork();
+        resumed.rules_mut().frame = txn.saved_frame(*resume)?.clone();
+        return saved_targets_match_program(&resumed);
+    }
+    if txn.frame_decision()?.is_none_or(|d| d.reason != *saved) {
+        return Err("target occurrences differ from their program".into());
+    }
+    Ok(())
+}
+
 impl Game {
     pub(crate) fn read_snapshot(prepared: Prepared, json: &str) -> Result<(Self, String), String> {
-        Self::admit_decoded_snapshot(prepared, strict_read_for_build(json, build_id())?)
+        Self::read_snapshot_shared(Arc::new(prepared), json)
+    }
+    pub(crate) fn read_snapshot_shared(
+        prepared: Arc<Prepared>,
+        json: &str,
+    ) -> Result<(Self, String), String> {
+        Self::admit_decoded_snapshot_shared(prepared, strict_read_for_build(json, build_id())?)
     }
     pub(crate) fn read_snapshot_from_reader<R: std::io::Read + std::io::Seek>(
         prepared: Prepared,
         source: &mut R,
     ) -> Result<(Self, String), String> {
-        Self::admit_decoded_snapshot(
+        Self::read_snapshot_from_reader_shared(Arc::new(prepared), source)
+    }
+    pub(crate) fn read_snapshot_from_reader_shared<R: std::io::Read + std::io::Seek>(
+        prepared: Arc<Prepared>,
+        source: &mut R,
+    ) -> Result<(Self, String), String> {
+        Self::admit_decoded_snapshot_shared(
             prepared,
             strict_read_seekable_for_build(source, build_id())?,
         )
     }
     // Exactly one typed verification body for string and seekable input. No
     // RulesTxn is returned before unchanged identity/hash/invariant checks pass.
-    pub(in crate::engine) fn admit_decoded_snapshot(
-        prepared: Prepared,
+    pub(in crate::engine) fn admit_decoded_snapshot_shared(
+        prepared: Arc<Prepared>,
         s: Snapshot,
     ) -> Result<(Self, String), String> {
         if s.snapshot_version != crate::formats::SNAPSHOT_VERSION
@@ -91,21 +124,21 @@ impl Game {
             sampled_history_origin: None,
             opening_library_sizes: prepared.config.initial_library_sizes(),
             card_index: RulesTxn::card_index(&prepared.catalog, &s.state.rules.cards),
-            prepared: Arc::new(prepared),
+            prepared,
             state: s.state,
             trace: s.trace,
             cast_reversals: 0,
             stream_buffer: Vec::new(),
             executor: crate::engine::next_identity_token(),
             state_token: crate::engine::next_identity_token(),
-            priority_cache: Default::default(),
+            priority_cache: std::sync::OnceLock::new(),
             in_rule_step: false,
             published: None,
             table_events: None,
             actual_journal: None,
             prospective_entry: None,
             step_first_batch: None,
-            replacement_answers: Arc::new([]),
+            replacement_answers: None,
             replacement_request: None,
             quantity_log: vec![],
             #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
@@ -113,6 +146,7 @@ impl Game {
         };
         game.validate_stack_links()?;
         game.validate_state()?;
+        saved_targets_match_program(&game)?;
         Ok((Self::from_initial(game), s.state_sha256))
     }
     pub(in crate::engine) fn prove_decoded_snapshot(

@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -24,12 +24,12 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend',forced:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}}}}
     // A spell's mana payment on its produce step: two offered sources on hand objects.
     : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:[...hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})), {candidate:'object',object:hand[2]!.handle}],
-      shape:{shape:'pay',cost:{generic:'2',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[{candidate:2,pays:[{via:'convoke',symbol:'generic'}]}],tapped:[],sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
+      shape:{shape:'pay',anchor:options.declared ? {anchor:'declaration'} : {anchor:'stack',stack:'synthetic-stack'},cost:{generic:'2',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[{candidate:2,pays:[{via:'convoke',symbol:'generic'}]}],tapped:[],sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
     // Paying from a board: Plains ×5 (one tapped before), a dual and a Talisman stand-in.
     : mode === 'board' ? {...base,cancel:true,reason:{reason:'mana',source:null},candidates:hand.slice(1).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
-      shape:{shape:'pay',cost:{generic:'2',colored:['B']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[],tapped:[],sources:[0,1,2,3,4,5].map(candidate=>({candidate,
+      shape:{shape:'pay',anchor:{anchor:'stack',stack:'synthetic-stack'},cost:{generic:'2',colored:['B']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[],tapped:[],sources:[0,1,2,3,4,5].map(candidate=>({candidate,
         options: candidate === 5 ? [{outputs:[['C']],reversible:true}, {outputs:[['W'],['B']],effects:[{effect:'damage',amount:'1'}],reversible:false}]
-          : [{outputs:candidate === 4 ? [['W'],['B']] : [['W']],reversible:true}]})),equivalent:false}}}
+          : [{outputs:candidate === 4 ? [['W'],['B']] : [['W']],reversible:true,...candidate === 4 && {cost:{generic:'0',colored:[]},hybrid:[{colors:['W','B'] as ['W','B']}]}}]})),equivalent:false}}}
     : mode === 'land' ? {...base,reason:{reason:'priority'},shape:pick,candidates:[{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
     : mode === 'priority' || mode === 'trigger' ? {...base,reason:{reason:'priority'},shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]},candidates:[{candidate:'action',action:{action:'pass'}},{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
     // Priority over three hand objects: one only taps for mana, one has a mana
@@ -93,7 +93,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   const prompt = mode === 'type' ? 'Choose a creature type' : mode === 'search' ? 'Find up to 2 cards' : 'Choose';
   // The opening hand keeps core's own words, as core writes them after one mulligan.
   read.state.observation.decision_context = mode === 'opening' ? { ...read.state.observation.decision_context!, candidates: [{ text: 'Keep 7' }, { text: 'Mulligan −1' }] } : { name, prompt, submit,
-    ...(request.cancel ? { cancel: 'Cancel cast' } : {}), ...(mode === 'triggers' ? { direction: 'resolves_last_first' as const } : {}),
+    ...(request.cancel ? { cancel: 'Cancel cast' } : {}), ...(options.declared ? { production: { activate: 'Activate', finish: 'Redeclare', exit: true } } : {}), ...(mode === 'triggers' ? { direction: 'resolves_last_first' as const } : {}),
     ...(mode === 'discard' ? { empty: 'Discard none' } : mode === 'search' ? { empty: 'Find nothing' } : mode === 'attack' ? { empty: 'No attacks' } : mode === 'block' ? { empty: 'No blocks' } : {}),
     ...(mode === 'attack' ? { slots: [{ name: 'Card 1', requirement: 'Card 1 must attack' }, { name: 'Card 2' }] } : {}),
     candidates: request.candidates.map((c, i) => ({
@@ -123,7 +123,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   }
   if (mode === 'produce' || mode === 'board') read.state.observation.view.stack = [{handle:'synthetic-stack',spell:catalog.definitions[0].oracle_id,controller:0,cast_complete:false,targets:[]}];
   const taps = mode === 'produce' ? [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }] : [];
-  const plan = { kind: 'plan', stack: 'synthetic-stack', taps, activations: [
+  const plan = { kind: 'plan', anchor: options.declared ? { anchor: 'declaration' } : { anchor: 'stack', stack: 'synthetic-stack' }, taps, activations: [
     { source: hand[1]!.handle, option: 0, output: 0 },
     { source: hand[0]!.handle, option: 0, output: 0, color: 'C' }] };
   const advice: Record<string, object> = mode === 'produce' ? { [token]: plan } : mode === 'board' ? {
@@ -155,20 +155,22 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   // `late`: the first answer (a command, or a plan the host pays) waits for `release`; the next view is already published.
   let release = () => {}; const released = new Promise<void>(resolve => { release = resolve; });
   // The first answer commits the next view: Main 2's priority, or with
-  // `announce` core asking for X, a decision of another kind; with `handover` another player acts.
+  // `announce` core asking for X, a decision of another kind; with `handover` another player acts;
+  // with `leaves` the viewer has left the game.
   let moved = false;
   const commit = async (command?: string) => {
     if (moved || read.state.status !== 'available') return;
     if (command) consumed.add(command);
     moved = true; read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
-    if (read.state.status === 'available') Object.assign(read.state.observation, { decision: options.handover ? null : { ...options.announce ? announce : request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
+    if (read.state.status === 'available' && options.leaves) { const { view } = read.state.observation; view.players.find(p => p.player === view.viewer)!.status = 'left'; }
+    if (read.state.status === 'available') Object.assign(read.state.observation, { decision: options.handover || options.leaves ? null : { ...options.announce ? announce : request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
     if (options.announce && read.state.status === 'available') read.state.observation.decision_context!.candidates = [];
     await released;
   };
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route('**/v1/**', async route => {
     const incoming = route.request(), path = new URL(incoming.url()).pathname;
-    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog } }); return; }
+    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0 } }); return; }
     if (path.endsWith('/presentation')) { await route.fulfill({ status: 404, json: {} }); return; }
     if (path.endsWith('/resume')) { await route.fulfill({ json: read }); return; }
     // A view committed past the reader's cursor comes as one full view.
@@ -218,6 +220,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
         finally { db.close(); }
       });
       if (read.state.status !== 'available') throw Error('fixture');
+      // A concession: the view moves (with `leaves` the seat is out) while the host still reports it pending.
+      if (command.command.kind === 'concede') { commands.push(command.command); await commit(); await route.fulfill({ json: { status: 'accepted', command_id: command.command_id } }); return; }
       await expect.poll(saved).toContain(body); expect(command.expected_revision).toBe(read.next); expect(command.command.token).toBe(read.state.observation.decision?.token);
       commands.push(command.command.answer);
       if (options.refuse) { await route.fulfill({ json: { status: 'rejected', reason: 'invalid_response', command_id: command.command_id } }); return; }
@@ -299,6 +303,24 @@ test('a paid cost gives way to the next decision', async ({ page }) => {
   await expect(page.getByRole('textbox', { name: 'Choose', exact: true })).toHaveValue('1');
 });
 
+test('a seat that leaves mid-payment drops the payment', async ({ page }) => {
+  const proof = await host(page, 'produce', { late: true, leaves: true });
+  proof.release();
+  await page.getByRole('button', { name: 'Pay', exact: true }).first().click();
+  await expect(page.getByRole('button', { name: 'Pay', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Library, / }).first()).toBeVisible();
+});
+
+test('the concede dialog closes once the seat is out, though the host has not yet reported the concession', async ({ page }) => {
+  const proof = await host(page, 'priority', { leaves: true });
+  proof.release();
+  await page.getByRole('button', { name: 'Game', exact: true }).click();
+  await menuItem(page, 'Concede…').click();
+  await page.getByRole('dialog', { name: 'Concede this game?' }).getByRole('button', { name: 'Concede', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Concede this game?' })).toHaveCount(0);
+  expect(proof.commands).toEqual([{ kind: 'concede' }]);
+});
+
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
   const proof = await host(page, 'discard');
   // A 0..1 pick offers the empty answer and sends a card click without a separate confirm.
@@ -332,6 +354,11 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   await page.keyboard.press('Space');
   await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', taps: [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }], plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
   expect(proof.commands).toEqual([]);
+});
+test('an attack cost waits for Auto-pay, though equivalent, which pays core\'s plan for the declaration', async ({ page }) => {
+  const proof = await host(page, 'produce', { declared: true, equivalent: true });
+  await page.getByRole('button', { name: /^Auto-pay/ }).click();
+  await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
 });
 test('equivalent payments start once without asking for a plan', async ({ page }) => {
   const proof = await host(page, 'produce', { equivalent: true });
@@ -369,6 +396,13 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   expect(proof.commands).toEqual([]);
   await page.getByRole('button', { name: 'Cancel cast', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'cancel' }]);
+});
+test('a filter land staged by hand asks its hybrid half after its output and stages both', async ({ page }) => {
+  const proof = await host(page, 'board');
+  await page.locator('[data-play-id="' + proof.names[5] + '"]').click();
+  await page.keyboard.press('b');
+  await page.getByRole('button', { name: 'white pays white or black' }).click();
+  await expect.poll(() => proof.advised.at(-1)).toMatchObject({ staged: [{ source: proof.names[5], option: 0, output: 1, hybrid: ['W'] }] });
 });
 test('passing cannot discard floating mana unasked, and dismissing returns priority', async ({ page }) => {
   const proof = await host(page, 'priority', { floating: true });

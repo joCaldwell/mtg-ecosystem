@@ -132,7 +132,7 @@ impl OperandClass {
             SetExpr::Result { .. }
             | SetExpr::LiveResult { .. }
             | SetExpr::Captured {}
-            | SetExpr::LinkedExile {}
+            | SetExpr::LinkedExile { .. }
             | SetExpr::TappedFor { .. } => Some(Self::StepResult),
             SetExpr::Revealed { .. } => Some(Self::Bound),
             // Each part is classified on its own (`sets`).
@@ -809,6 +809,7 @@ pub enum Evaluated<'a> {
     GrantPlay {
         what: &'a SetExpr,
         action: PlayAction,
+        cost: Option<&'a PermissionCost>,
         until: &'a Until,
     },
     Play {
@@ -1120,12 +1121,14 @@ impl Verb {
             Self::GrantPlay {
                 what,
                 action,
+                cost,
                 until,
             } => Some((
                 &GRANT_PLAY,
                 Evaluated::GrantPlay {
                     what,
                     action: *action,
+                    cost: cost.as_ref(),
                     until,
                 },
             )),
@@ -1340,7 +1343,7 @@ pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
             what: SetExpr::One { object },
             to:
                 Destination::Battlefield {
-                    face_down: false,
+                    face_down: None,
                     controller: PlayerExpr::OwnerOf { object: owner },
                     counters,
                     ..
@@ -1665,11 +1668,19 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
 /// * Object verbs read their live operands: a target still legal
 ///   (CR 608.2b), an incarnation that still exists (CR 400.7), a permanent
 ///   that can change state (CR 701.26a-b, 122.1), a damage source and a
-///   recipient (CR 120.1). An optional sacrifice is a resolution payment
-///   ([`Node::IfPays`]), whose payer chooses among the candidates.
+///   recipient (CR 120.1).
+/// * A sacrifice (CR 701.21a): one player's, of one permanent the text
+///   names; as the whole action, offered only while that player controls
+///   it. A choice of what to sacrifice is a resolution payment
+///   ([`Node::IfPays`]).
 /// * The source transforms only if it can (CR 701.27d-g).
-/// * Tokens: only the controller's own fixed recipe ([`super::check`]
-///   admits no other optional creation).
+/// * A continuous effect on one object (the source, a target or the event's
+///   object), a copy included, needs that object and a copy's original
+///   (CR 608.2b, 611.2c). A set of recipients is not offered.
+/// * Tokens: one player's creation, of any amount the token audit admits;
+///   not offered when it would create none.
+/// * Proliferate: always possible, since choosing none is legal (CR
+///   701.34a).
 /// * A hidden-zone search is its own selection, not a separate yes/no
 ///   question that would reveal whether a hidden card matched (CR 402.3).
 /// * A later step that moves an earlier step's result is decided once that
@@ -1726,16 +1737,30 @@ pub fn optional_feasible(node: &Node) -> bool {
             otherwise: None,
             ..
         } => optional_feasible(then),
-        // CR 603.5, 608.2b/d: a temporary grant to one announced
-        // permanent. The normal grant audit checks the target and keywords.
+        // CR 608.2b/d, 611.2c: an effect on one object (the source, an
+        // announced target or the event's object), a copy included. The
+        // setter audit checks its changes, recipient and duration; core
+        // offers it only while a recipient (and a copy's original) remains.
+        // A creature-type addition alone is not offered: core gives it only
+        // to a recipient that lacks one (CR 701.47a, amass).
         Node::Do(Verb::Continuous {
-            what: SetExpr::One {
-                object: Ref::Target { .. },
-            },
+            what:
+                SetExpr::One {
+                    object: Ref::Source | Ref::Target { .. } | Ref::EventObject { .. },
+                },
             changes,
-            until: Until::EndOfTurn,
+            ..
         }) => {
-            matches!(changes.as_slice(), [change] if matches!(change, Change::QualityProtection { .. }) || change.grants_keywords() && !change.possible_keywords().is_empty())
+            !matches!(
+                changes.as_slice(),
+                [Change::Subtypes {
+                    op: ChangeOp::Add,
+                    family: SubtypeFamily::Creature,
+                    ..
+                }]
+            ) && changes
+                .iter()
+                .all(|change| !change.grants_keywords() || !change.possible_keywords().is_empty())
         }
         // CR 608.2d, 701.3: core tests both resolved objects together.
         node if node.attachment_operands().is_some() => true,
@@ -1746,6 +1771,8 @@ pub fn optional_feasible(node: &Node) -> bool {
                 && bound_reads(body).is_some_and(|reads| reads.contains(var))
                 && optional_feasible(body)
         }
+        // CR 701.34a: proliferate chooses any number, zero included.
+        node if node.proliferate_choice() => true,
         // CR 707.10: the copier is live and the copied object is present.
         Node::Do(Verb::CopyStackObject { .. }) => true,
         // CR 608.2d: removal requires the chosen object to have the counters;
@@ -1782,12 +1809,16 @@ pub fn optional_feasible(node: &Node) -> bool {
                 (V::Search, Evaluated::Search { search, .. }) => {
                     search.from == SelectionZone::Library
                 }
+                // CR 111.2: one player creates them.
+                (V::CreateTokens, Evaluated::Tokens { controller, .. }) => !controller.is_group(),
                 (
-                    V::CreateTokens,
-                    Evaluated::Tokens {
-                        controller, parts, ..
+                    V::Sacrifice,
+                    Evaluated::Sacrifice {
+                        player,
+                        count: Some(count),
+                        what: SetExpr::One { .. },
                     },
-                ) => controller.is_you() && parts.iter().all(|p| p.count.as_fixed().is_some()),
+                ) => !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)),
                 (V::ChangeFace, Evaluated::ChangeFace { what, change }) => {
                     *what == Ref::Source && change == FaceChange::OtherPrintedFace
                 }

@@ -48,6 +48,13 @@ fn bare_keyword<'a>(
     else {
         return Err(step("gain-abilities", "qualified_keyword"));
     };
+    unqualified_keyword(keyword, read_from)
+}
+
+fn unqualified_keyword<'a>(
+    keyword: &'a ast::KeywordInstance,
+    read_from: Option<&[ast::ProtectionScope]>,
+) -> Result<&'a str, Failure> {
     let ast::KeywordInstance {
         keyword,
         cost: None,
@@ -65,7 +72,7 @@ fn bare_keyword<'a>(
         prototype: None,
         additional_costs: None,
         gift: None,
-    } = &**keyword
+    } = keyword
     else {
         return Err(step("gain-abilities", "parameterized_keyword"));
     };
@@ -82,6 +89,47 @@ pub(super) fn lower(
     abilities: &[ast::GainedAbility],
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
+    // CR 702.34a, 611.2c: the recipients gain the ability, not a live
+    // permission over a changing set of cards.
+    if let [ast::GainedAbility::Keyword(grant)] = abilities
+        && grant.protection_attachment_exception.is_none()
+        && let Some(ast::GrantedKeywordCost {
+            mana_cost_of: ast::LitEachRecipient::EachRecipient,
+            reduced_by: None,
+            additional: None,
+        }) = grant.cost_definition.as_deref()
+        && unqualified_keyword(&grant.keyword, None)? == "flashback"
+        && matches!(duration, Some(ast::Duration::EndOfTurn(_)))
+        && let ast::EffectGainAbilitiesWhat::ObjectRef(object) = what
+    {
+        let what = match object.as_ref() {
+            ast::ObjectRef::Target(_) => SetExpr::target(graveyard_target(cx, object, true)?),
+            ast::ObjectRef::Each(each)
+                if each.filter.cls == Some(ast::ObjectFilterCls::Card)
+                    && each
+                        .filter
+                        .zone
+                        .as_deref()
+                        .is_some_and(crate::compose::costs::your_graveyard) =>
+            {
+                let mut filter = each.filter.clone();
+                filter.zone = None;
+                SetExpr::Matching {
+                    zone: kir::ZoneExpr::Graveyard {
+                        of: PlayerExpr::you(cx.context),
+                    },
+                    filter: crate::operands::lower_card_filter(&filter)?,
+                }
+            }
+            _ => return Err(operand("flashback_subject", variant(object))),
+        };
+        return Ok(cx.act(Verb::GrantPlay {
+            what,
+            action: kir::PlayAction::Cast,
+            cost: Some(kir::PermissionCost::granted_flashback()),
+            until: kir::Until::EndOfTurn,
+        }));
+    }
     // CR 400.7j, 611.2a, 702.62a: only the card this ability just
     // exiled gains the keyword and both exile triggers.
     let Some(duration) = duration else {

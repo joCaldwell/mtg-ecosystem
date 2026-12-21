@@ -11,6 +11,14 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn viewer_decision_without_hints(
+        &self,
+        viewer: PlayerId,
+    ) -> Result<Option<Decision<Viewer>>, String> {
+        viewer_decision_without_hints(self, viewer)
+    }
+
+    #[inline]
     fn viewer_reason(
         &self,
         viewer: PlayerId,
@@ -30,6 +38,19 @@ impl RulesTxn {
 }
 
 fn viewer_decision(txn: &RulesTxn, viewer: PlayerId) -> Result<Option<Decision<Viewer>>, String> {
+    viewer_decision_inner(txn, viewer, true)
+}
+fn viewer_decision_without_hints(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+) -> Result<Option<Decision<Viewer>>, String> {
+    viewer_decision_inner(txn, viewer, false)
+}
+fn viewer_decision_inner(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    include_hints: bool,
+) -> Result<Option<Decision<Viewer>>, String> {
     let knowledge = txn
         .state
         .knowledge
@@ -42,7 +63,11 @@ fn viewer_decision(txn: &RulesTxn, viewer: PlayerId) -> Result<Option<Decision<V
     let Some(decision) = txn.decision_for(viewer)? else {
         return Ok(None);
     };
-    let mana_hint = super::hints::mana_hint(txn, &decision);
+    let mana_hint = if include_hints {
+        super::hints::mana_hint(txn, &decision)
+    } else {
+        None
+    };
     let reason = txn.viewer_reason(viewer, decision.reason)?;
     let candidates = decision
         .candidates
@@ -54,7 +79,17 @@ fn viewer_decision(txn: &RulesTxn, viewer: PlayerId) -> Result<Option<Decision<V
         player: viewer,
         reason,
         candidates,
-        shape: decision.shape,
+        shape: decision.shape.map_anchor(|anchor| {
+            Ok::<_, String>(match anchor {
+                PaymentAnchor::Stack { stack } => PaymentAnchor::Stack {
+                    stack: txn.stack_handle_for(viewer, stack)?,
+                },
+                PaymentAnchor::Object { object } => PaymentAnchor::Object {
+                    object: txn.handle_for(viewer, object)?,
+                },
+                PaymentAnchor::Declaration => PaymentAnchor::Declaration,
+            })
+        })?,
         cancel: decision.cancel,
         back: decision.back,
         mana_hint,
@@ -74,7 +109,15 @@ fn viewer_reason(
     Ok(match reason {
         Reason::Priority => Reason::Priority,
         Reason::Divide => Reason::Divide,
-        Reason::Targets { specs } => Reason::Targets { specs },
+        Reason::Targets { specs } => Reason::Targets {
+            specs: specs
+                .into_iter()
+                .map(|s| mtg_view::VisibleTargetSpec {
+                    slot: s.slot,
+                    mode: s.mode,
+                })
+                .collect(),
+        },
         Reason::Mana { source } => Reason::Mana {
             source: current(source)?,
         },
@@ -115,13 +158,18 @@ fn viewer_reason(
         Reason::OpeningHandAction => Reason::OpeningHandAction,
         Reason::Sacrifice => Reason::Sacrifice,
         Reason::SacrificeCost => Reason::SacrificeCost,
-        Reason::ChosenObjectCost { action } => Reason::ChosenObjectCost { action },
+        Reason::ChosenObjectCost { action } => Reason::ChosenObjectCost {
+            action: action.map_counter(|c| mtg_view::counter_kind_label(&c)),
+        },
         Reason::ForcedSacrifice => Reason::ForcedSacrifice,
-        Reason::ChooseForEach { member, slot } => Reason::ChooseForEach { member, slot },
+        Reason::ChooseForEach { member, slot } => Reason::ChooseForEach {
+            member,
+            slot: slot.map(mtg_view::card_type_name_label),
+        },
         Reason::AnnounceX => Reason::AnnounceX,
         Reason::CounterRemovalCost { source, counter } => Reason::CounterRemovalCost {
             source: object(source)?,
-            counter,
+            counter: mtg_view::counter_kind_label(&counter),
         },
         Reason::LegendRule { previous } => Reason::LegendRule {
             previous: previous.into_iter().map(object).collect::<Result<_, _>>()?,
@@ -204,9 +252,15 @@ fn viewer_candidate(
                 },
             },
         },
-        Candidate::CreatureType { kind } => Candidate::CreatureType { kind },
-        Candidate::CounterKind { counter } => Candidate::CounterKind { counter },
-        Candidate::CardType { kind } => Candidate::CardType { kind },
+        Candidate::CreatureType { kind } => Candidate::CreatureType {
+            kind: kind.name().to_owned(),
+        },
+        Candidate::CounterKind { counter } => Candidate::CounterKind {
+            counter: mtg_view::counter_kind_label(&counter),
+        },
+        Candidate::CardType { kind } => Candidate::CardType {
+            kind: mtg_view::card_type_name_label(kind),
+        },
         Candidate::Instruction { index } => Candidate::Instruction { index },
         Candidate::Color { color } => Candidate::Color { color },
         Candidate::CostTerm { order } => Candidate::CostTerm { order },
@@ -238,6 +292,9 @@ fn viewer_candidate(
                 Action::CastBackFace { card } => Action::CastBackFace {
                     card: handle(card)?,
                 },
+                Action::CastFused { card } => Action::CastFused {
+                    card: handle(card)?,
+                },
                 Action::CastGranted { card, face, source } => Action::CastGranted {
                     card: handle(card)?,
                     face,
@@ -252,6 +309,10 @@ fn viewer_candidate(
                 },
                 Action::ExileFromHand { card } => Action::ExileFromHand {
                     card: handle(card)?,
+                },
+                Action::UnlockDoor { permanent, half } => Action::UnlockDoor {
+                    permanent: handle(permanent)?,
+                    half,
                 },
                 Action::PlayLandBackFace { object } => Action::PlayLandBackFace {
                     object: handle(object)?,

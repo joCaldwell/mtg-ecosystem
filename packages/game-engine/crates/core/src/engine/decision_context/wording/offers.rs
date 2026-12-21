@@ -324,11 +324,13 @@ pub(super) fn tap_payment(txn: &RulesTxn) -> &'static str {
     }
 }
 
-pub(super) fn chosen(
+pub(super) fn chosen<C: PartialEq>(
     txn: &RulesTxn,
-    action: &CostChoiceAction,
+    action: &CostChoiceAction<C>,
+    format_counter: impl Fn(&C) -> String,
 ) -> (String, &'static str, Option<&'static str>) {
     use CostChoiceAction::*;
+    use mtg_view::CostZone;
     let frame = &txn.state.rules.frame;
     let spending = matches!(frame, Frame::SpendMana { .. });
     let cost = match frame {
@@ -345,7 +347,7 @@ pub(super) fn chosen(
         },
         _ => None,
     };
-    if let Some(cost) = cost.filter(|c| CostChoiceAction::from(c.action) == *action) {
+    if let Some(cost) = cost.filter(|c| CostChoiceAction::<C>::from(c.action) == *action) {
         if cost.minimum_power.is_some() {
             let program = txn.top().ok().and_then(|e| txn.entry_activated(e).ok());
             if program.is_some_and(|p| p.keyword == Some(ActivationKeyword::Crew)) {
@@ -363,10 +365,10 @@ pub(super) fn chosen(
         prompt.push_str(match action {
             ReturnToHand => " to hand",
             Exile {
-                from: CostCardZone::Hand,
+                from: CostZone::Hand,
             } => " from hand",
             Exile {
-                from: CostCardZone::Graveyard,
+                from: CostZone::Graveyard,
             } => " from graveyard",
             _ => "",
         });
@@ -377,20 +379,20 @@ pub(super) fn chosen(
         Discard => ("Discard a card", "Discard"),
         Exile { .. } if spending => ("Exile cards for delve", "Delve"),
         Exile {
-            from: CostCardZone::Hand,
+            from: CostZone::Hand,
         } => ("Exile from hand", "Exile"),
         Exile {
-            from: CostCardZone::Graveyard,
+            from: CostZone::Graveyard,
         } => ("Exile from graveyard", "Exile"),
         Exile {
-            from: CostCardZone::Battlefield,
+            from: CostZone::Battlefield,
         } => ("Exile a permanent", "Exile"),
         Reveal => ("Reveal a card", "Reveal"),
         ReturnToHand => ("Return a permanent to hand", "Return"),
         Sacrifice => ("Sacrifice a permanent", "Sacrifice"),
         PlaceCounters { counter, amount } => {
             return (
-                format!("Place {amount} {} counters", counter_name(counter)),
+                format!("Place {amount} {} counters", format_counter(counter)),
                 "Place counters",
                 Some("Place none"),
             );
@@ -398,7 +400,7 @@ pub(super) fn chosen(
         RemoveCounters { counter, amount } => {
             let kind = counter
                 .as_ref()
-                .map_or(String::new(), |c| format!("{} ", counter_name(c)));
+                .map_or(String::new(), |c| format!("{} ", format_counter(c)));
             return (
                 if *amount == Quantity::from(1) {
                     format!("Remove {} {kind}counter", article(&kind))
@@ -422,6 +424,11 @@ fn request(frame: &Frame) -> Option<&ReplacementChoice> {
 
 /// CR 614.12c: an anchor-word option is labelled with its printed word.
 pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8) -> Option<String> {
+    if merging(frame) {
+        return merge::PLACES
+            .get(usize::from(index))
+            .map(|place| (*place).into());
+    }
     let Some(ReplacementChoice::Entry {
         spec: EntryChoiceSpec::Anchor { options },
     }) = request(frame)
@@ -431,6 +438,39 @@ pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8)
     options
         .get(usize::from(index))
         .map(|option| option.word.clone())
+}
+
+/// CR 731.3b: the card a merged permanent's order lists at `index`. A
+/// face-down one is unnamed but to the player who may look at it (CR 708.5).
+pub(in crate::engine::decision_context) fn arranged_card(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    index: u8,
+) -> Option<String> {
+    let Frame::ReplacementOrder { order } = &txn.state.rules.frame else {
+        return None;
+    };
+    let request = order.request.as_ref()?;
+    let ReplacementChoice::Arrange { cards, .. } = &request.choice else {
+        return None;
+    };
+    let id = *cards.get(usize::from(index))?;
+    let permanent = txn.current(request.object()?).ok()?;
+    if permanent.face_down_component() == Some(id) && !txn.component_visible(viewer, permanent) {
+        return Some("The face-down card".into());
+    }
+    Some(txn.physical_definition(id.card).ok()?.name.clone())
+}
+
+/// CR 702.140c: `frame` asks where the resolving spell merges.
+pub(super) fn merging(frame: &Frame) -> bool {
+    matches!(
+        frame,
+        Frame::ResolutionChoice {
+            choice: ResolutionChoice::MergePlace,
+            ..
+        }
+    )
 }
 
 pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
@@ -447,6 +487,7 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
             },
             "Choose",
         ),
+        Some(Arrange { .. }) => ("Order the cards. The first goes on top.", "Set order"),
         Some(EntryCopy { .. }) => ("Choose what to copy", "Copy"),
         // CR 616.1: regeneration or a shield counter replaces the destroy.
         Some(Destroy { .. }) => ("Which effect replaces the destroy?", "Apply"),
@@ -460,14 +501,15 @@ pub(in crate::engine::decision_context) fn cast_route(
 ) -> Option<&'static str> {
     use costs::CastRoute::*;
     Some(match route {
-        Resolution | FaceDown | Permission | Ordinary => return None,
+        // CR 702.143a: foretelling is the hand action; the later cast is an
+        // ordinary cast for the foretell cost.
+        Resolution | FaceDown | Permission | Ordinary | Foretell => return None,
         Aftermath => "Aftermath",
         Retrace => "Retrace",
         JumpStart => "Jump-start",
         Escape => "Escape",
         Disturb => "Disturb",
         Flashback => "Flashback",
-        Foretell => "Foretell",
     })
 }
 
@@ -483,6 +525,7 @@ pub(in crate::engine::decision_context) fn cost_name(
         EVOKE_COST => "Evoke",
         DASH_COST => "Dash",
         OVERLOAD_COST => "Overload",
+        MUTATE_COST => "Mutate",
         SPECTACLE_COST => "Spectacle",
         DISTURB_COST => "Disturb",
         _ if cost.terms.is_empty() => "Cast for free",
@@ -900,9 +943,12 @@ fn play_offer(
         })
         .collect();
     let cast = !actions.is_empty()
-        && actions
-            .iter()
-            .all(|(action, _)| matches!(action, Action::Cast { .. } | Action::CastBackFace { .. }));
+        && actions.iter().all(|(action, _)| {
+            matches!(
+                action,
+                Action::Cast { .. } | Action::CastBackFace { .. } | Action::CastFused { .. }
+            )
+        });
     let (verb, decline) = match (cast, any_number) {
         (false, true) => ("Play", "Stop playing"),
         (false, false) => ("Play", "Don't play"),
@@ -930,6 +976,7 @@ fn play_offer(
                 (
                     Action::Cast { card }
                     | Action::CastBackFace { card }
+                    | Action::CastFused { card }
                     | Action::PlayLand { object: card }
                     | Action::PlayLandBackFace { object: card },
                     text,
@@ -969,7 +1016,6 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
         return matches!(first_step(node).verb(), Some(Verb::Draw { .. })).then(draw);
     }
     let words = match step.verb()? {
-        Verb::Counter { .. } => return Some(("Pay to avoid the counter?", "Allow counter".into())),
         Verb::Draw { .. } => return Some(draw()),
         Verb::Discard {
             player,
@@ -1185,47 +1231,47 @@ fn question_subject(
 }
 
 fn payment_offer(task: &kir::Task, node: &Node) -> Option<Offer> {
-    Some(match node {
-        Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => {
-            let alternative = match node {
-                Node::UnlessPays { payer, node, .. } => unless_decline(payer, node),
-                Node::IfPays { x: Some(_), .. } => {
-                    return Some(offer("Pay X?", "Choose X", "Don't pay"));
-                }
-                _ => None,
-            };
-            let decline = alternative.as_ref().map(|(_, words)| words.as_str());
-            if let Some(cost) = payment.chosen_object() {
-                let (verb, skip) = object_action(cost.action);
-                return Some(offer(
-                    &format!("{}?", object_cost_name(cost)),
-                    verb,
-                    decline.unwrap_or(skip),
-                ));
-            }
-            if let Some(n) = task.scalar_payment() {
-                let action = match payment {
-                    CostTerm::RemovePlayerCounters { counter, .. } => {
-                        format!("Pay {n} {}", format!("{counter:?}").to_lowercase())
-                    }
-                    _ => format!("Pay {n} life"),
-                };
-                return Some(offer(
-                    &format!("{action}?"),
-                    &action,
-                    decline.unwrap_or("Pay nothing"),
-                ));
-            }
-            offer(
-                alternative
-                    .as_ref()
-                    .map_or("Pay this cost?", |(prompt, _)| prompt),
-                "Pay",
-                decline.unwrap_or("Don't pay"),
-            )
-        }
+    let payment = match node {
+        Node::IfPays { x: Some(_), .. } => return Some(offer("Pay X?", "Choose X", "Don't pay")),
+        Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => payment,
         _ => return None,
-    })
+    };
+    let object = payment.chosen_object();
+    let (action, verb, skip) = if let Some(cost) = object {
+        let (verb, skip) = object_action(cost.action);
+        (Some(object_cost_name(cost)), verb, skip)
+    } else if let Some(n) = task.scalar_payment() {
+        let action = match payment {
+            CostTerm::RemovePlayerCounters { counter, .. } => {
+                format!("Pay {n} {}", format!("{counter:?}").to_lowercase())
+            }
+            _ => format!("Pay {n} life"),
+        };
+        (Some(action), "Pay", "Pay nothing")
+    } else {
+        (None, "Pay", "Don't pay")
+    };
+    let alternative = if let Node::UnlessPays { payer, node, .. } = node {
+        // CR 702.21a, 118.12a: keep the consequence even when the full
+        // payment only fits in the instruction detail.
+        if matches!(first_step(node).verb(), Some(Verb::Counter { .. })) {
+            let prompt = action
+                .map(|cost| format!("{cost} to avoid the counter?"))
+                .filter(|s| s.chars().count() <= 36)
+                .unwrap_or_else(|| format!("{verb} to avoid the counter?"));
+            return Some(offer(&prompt, verb, "Allow counter"));
+        }
+        unless_decline(payer, node)
+    } else {
+        None
+    };
+    let (prompt, decline) = alternative.unwrap_or_else(|| ("Pay this cost?", skip.into()));
+    let Some(cost) = action else {
+        return Some((prompt.into(), verb.into(), decline));
+    };
+    let prompt = format!("{cost}?");
+    let commit = if object.is_some() { verb.into() } else { cost };
+    Some((prompt, commit, decline))
 }
 
 pub(super) fn optional(
@@ -1418,7 +1464,7 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
         }
         let mut extras = Some(extras);
         for effect in option.effects {
-            if effect == ManaEffect::Other {
+            if matches!(effect, ManaEffect::RemoveCounters | ManaEffect::Other) {
                 // Every other cost and rider, said once.
                 parts.extend(extras.take().into_iter().flatten());
                 continue;
@@ -1431,7 +1477,7 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
                 ManaEffect::Sacrifice { source: true } => "Sacrifice this".into(),
                 ManaEffect::Sacrifice { .. } => "Sacrifice another".into(),
                 ManaEffect::TapOther => "Tap another".into(),
-                ManaEffect::Other => unreachable!("said above"),
+                ManaEffect::RemoveCounters | ManaEffect::Other => unreachable!("said above"),
             });
         }
         if option.restricted {
@@ -1612,7 +1658,7 @@ fn mana_ability_extras(ability: &mtg_contracts::ManaAbility) -> Vec<String> {
         words.push(
             first_step(rider)
                 .verb()
-                .and_then(|verb| super::menu::verb_words(verb, &[]))
+                .and_then(|verb| super::menu::verb_words(verb, &[], 36))
                 .unwrap_or_else(|| "Use effect".into()),
         );
     }
@@ -1624,25 +1670,32 @@ pub(in crate::engine::decision_context) fn activation(
     ability: &mtg_contracts::ActivatedAbility,
     source: Option<&DecisionSource>,
 ) -> String {
+    const ACTIVATION_LABEL_LIMIT: usize = 56;
+
     if let Some(text) = source.map(|s| s.text.trim_end_matches('.'))
         && !text.is_empty()
-        && text.chars().count() <= 36
+        && text.chars().count() <= ACTIVATION_LABEL_LIMIT
     {
         return text.into();
     }
+    let cost = activation_cost(ability);
+    let limit = if cost.is_empty() {
+        ACTIVATION_LABEL_LIMIT
+    } else {
+        ACTIVATION_LABEL_LIMIT.saturating_sub(cost.chars().count() + 2)
+    };
     let effect = if ability.modal.is_some() {
         "Choose modes".into()
     } else if let Some(Instruction::Kernel { node, .. }) = ability.program.instructions.first() {
         let step = first_step(node);
         match step.verb() {
-            Some(verb) => super::menu::verb_words(verb, &ability.program.targets),
+            Some(verb) => super::menu::verb_words(verb, &ability.program.targets, limit),
             None => action_words(step).map(|words| words.1.into()),
         }
         .unwrap_or_else(|| "Use effect".into())
     } else {
         "Activate ability".into()
     };
-    let cost = activation_cost(ability);
     if cost.is_empty() {
         effect
     } else {

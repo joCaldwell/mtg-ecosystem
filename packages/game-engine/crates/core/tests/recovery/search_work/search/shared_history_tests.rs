@@ -129,9 +129,7 @@ fn face_down_root_rejects_without_exporting_the_card_identity() {
         b.face_down = Some(serde_json::from_str(fd).unwrap())
     });
     let b = Board::new(cat, "past-face-down").step(TurnStep::PrecombatMain);
-    let b = b
-        .permanent_or_hand("Grizzly Bears", 0, 0, true)
-        .battlefield_n(0, "Forest", 4);
+    let b = b.hand(0, "Grizzly Bears").battlefield_n(0, "Forest", 4);
     let mut m = Game::new(b.libraries("Forest", 93).prepare());
     let card = Driver::object(&m, 0);
     Driver::action(&mut m, Action::CastFaceDown { card });
@@ -217,9 +215,7 @@ pub(crate) fn format_completion_capture() -> String {
             .push(serde_json::from_str(kick).unwrap())
     });
     let b = Board::new(cat, "fmt-comp").step(TurnStep::PrecombatMain);
-    let b = b
-        .permanent_or_hand("Grizzly Bears", 0, 0, true)
-        .battlefield_n(0, "Forest", 3);
+    let b = b.hand(0, "Grizzly Bears").battlefield_n(0, "Forest", 3);
     let mut g = Game::new(b.libraries("Forest", 92).prepare());
     Driver::cast(&mut g, CardId(0));
     let d = Driver::request(&mut g, 1);
@@ -251,7 +247,7 @@ pub(crate) fn block_history_shape() -> Game {
         (1, "Glorious Anthem"),
     ];
     for (s, n) in bf {
-        b = b.permanent_or_hand(n, s, s, false);
+        b = b.battlefield(s, n);
     }
     let mut g = Game::new(
         b.libraries("Forest", 92)

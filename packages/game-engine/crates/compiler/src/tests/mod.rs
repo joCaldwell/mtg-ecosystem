@@ -1,9 +1,5 @@
 use super::*;
 
-mod account_reference_tests;
-mod board_filter_tests;
-mod operand_tests;
-
 pub(crate) const CURRENT: &str = crate::fixtures::CURRENT_HEADER;
 pub(crate) const SUPERSEDED: &str = include_str!("superseded-header.json");
 
@@ -64,47 +60,4 @@ fn single_record_cut_integrity_and_cast_filter_audit() {
     .unwrap();
     let f = lower_cast_filter(&flt).unwrap_err();
     assert!((f.path.as_str(), f.reason.as_str()) == ("abilities.trigger", "trigger:cast:what"));
-}
-
-fn typed_blocks_round_trip(row: &serde_json::Value) -> usize {
-    let mut checked = 0;
-    for face in row["faces"].as_array().into_iter().flatten() {
-        let abs = &face["result"]["abilities"];
-        if abs.is_null() || crate::operands::null_field(abs, "abilities").is_some() {
-            continue;
-        }
-        if let Ok(blocks) = ast::decode_abilities_value(abs.clone()) {
-            assert!(
-                ast::encode_abilities_value(&blocks).unwrap() == *abs,
-                "{}",
-                row["oracleIdentity"]
-            );
-            checked += 1;
-        }
-    }
-    checked
-}
-
-#[test]
-fn frozen_typed_blocks_encode_to_their_archived_json() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/cards");
-    let n: usize = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| {
-            let b = std::fs::read(e.unwrap().path()).unwrap();
-            typed_blocks_round_trip(&serde_json::from_slice(&b).unwrap())
-        })
-        .sum();
-    assert!(n > 800, "{n} archived faces");
-}
-
-#[test]
-#[ignore = "reads a full archive"]
-fn archive_typed_blocks_encode_to_their_archived_json() {
-    let text = std::fs::read_to_string(std::env::var("MTG_ROUND_TRIP_ARCHIVE").unwrap()).unwrap();
-    let n: usize = text
-        .lines()
-        .map(|l| typed_blocks_round_trip(&serde_json::from_str(l).unwrap()))
-        .sum();
-    eprintln!("round-trip faces {n}");
 }

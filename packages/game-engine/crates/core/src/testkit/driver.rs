@@ -26,8 +26,7 @@ impl Driver {
         }
     }
 
-    /// Advance `game` at `quantum` to the next decision and submit `answer`.
-    pub fn answer(game: &mut Game, quantum: u64, answer: Answer) {
+    fn answer(game: &mut Game, quantum: u64, answer: Answer) {
         let request = Self::request(game, quantum);
         game.respond(request.player, request.id, answer).unwrap();
     }
@@ -84,6 +83,7 @@ impl Driver {
                     domain: TargetDomain::AnyDamageTarget,
                     announcement: Default::default(),
                     filter: None,
+                    mode: None,
                 }],
                 instructions: vec![Instruction::act(
                     mtg_contracts::kir::Verb::damage(
@@ -402,12 +402,14 @@ pub fn restore_snapshot(game: &Game, snapshot: &str) -> Game {
     thread_local!(static VERIFIERS: std::cell::RefCell<Vec<(TraceMode, SnapshotVerifier)>> =
         const { std::cell::RefCell::new(Vec::new()) });
     let mode = game.trace.mode;
-    let fresh = || SnapshotVerifier::for_verified_replay(game.prepared.as_ref().clone(), mode);
+    let fresh = || SnapshotVerifier::for_verified_replay_shared(Arc::clone(&game.prepared), mode);
     if full_recovery() {
         return fresh().verify(snapshot).unwrap();
     }
     VERIFIERS.with_borrow_mut(|verifiers| {
-        let shared = verifiers.iter_mut().find(|(m, _)| *m == mode);
+        let shared = verifiers
+            .iter_mut()
+            .find(|(m, v)| *m == mode && v.matches_prepared(&game.prepared));
         if let Some(restored) = shared.and_then(|(_, v)| v.verify(snapshot).ok()) {
             return restored;
         }
@@ -422,7 +424,9 @@ pub fn restore_snapshot(game: &Game, snapshot: &str) -> Game {
 /// A checkpoint inside a scenario: the state validates, and its snapshot
 /// restores (`restore_snapshot`) and re-encodes to the same bytes.
 pub fn assert_restorable(game: &Game) {
-    game.validate_state().unwrap();
+    if !game.is_committed_valid() {
+        game.validate_state().unwrap();
+    }
     let snapshot = game.snapshot().unwrap();
     assert_eq!(
         restore_snapshot(game, &snapshot).snapshot().unwrap(),

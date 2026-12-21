@@ -85,12 +85,12 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::AttachedTo,
             } => Ok(Tiers::EXECUTES),
-            // CR 120.1, 400.7, 701.8: the dealt-damage event named a
-            // permanent. Destroy its original incarnation if still present.
+            // CR 120.1, 400.7, 603.6a, 701.8: destroy the entering or
+            // damaged permanent only if that incarnation is still present.
             SetExpr::One {
                 object:
                     Ref::EventObject {
-                        role: EventObjectRole::Damaged,
+                        role: EventObjectRole::Entered | EventObjectRole::Damaged,
                     },
             } if self.env.context == Context::Triggered && !regeneration_forbidden => {
                 Ok(Tiers::EXECUTES)
@@ -262,7 +262,7 @@ fn capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         | SetExpr::Result { .. }
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
-        | SetExpr::LinkedExile {}
+        | SetExpr::LinkedExile { .. }
         | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. } => {}

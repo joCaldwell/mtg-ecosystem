@@ -96,6 +96,7 @@ impl TargetSpec {
     pub fn new(slot: u32, selection_id: impl Into<String>, domain: TargetDomain) -> Self {
         Self {
             slot,
+            mode: None,
             selection_id: selection_id.into(),
             chooser: Chooser::Controller,
             stage: EvaluationStage::Announcement,
@@ -269,6 +270,39 @@ impl SpellProgram {
     pub fn permanent(timing: SpellTiming) -> Self {
         Self::instructions(timing).with_resolution(SpellResolution::Permanent)
     }
+    /// CR 702.140a: this creature spell cast for its mutate cost, targeting a
+    /// non-Human creature with the same owner as the spell.
+    pub fn mutating(&self) -> Self {
+        self.clone()
+            .with_resolution(SpellResolution::Merge)
+            .with_targets([TargetSpec {
+                slot: 0,
+                mode: None,
+                selection_id: MUTATE_COST.into(),
+                chooser: Chooser::Controller,
+                stage: EvaluationStage::Announcement,
+                domain: TargetDomain::BattlefieldPermanent,
+                announcement: TargetAnnouncement::default(),
+                filter: Some(PermanentFilter {
+                    types: vec![CardKind::Creature],
+                    non_types: vec![],
+                    non_colors: vec![],
+                    opponent: false,
+                    tapped: false,
+                    power: None,
+                    predicate: Some(kir::Pred(vec![
+                        kir::Atom::NotSubtype {
+                            subtype: "Human".into(),
+                        },
+                        kir::Atom::OwnedBy {
+                            player: kir::PlayerExpr::OwnerOf {
+                                object: kir::Ref::Source,
+                            },
+                        },
+                    ])),
+                }),
+            }])
+    }
     pub fn with_resolution(mut self, resolution: SpellResolution) -> Self {
         self.resolution = resolution;
         self
@@ -340,6 +374,35 @@ impl kir::Node {
 }
 
 impl TriggeredAbility {
+    /// CR 702.21a: ward, whether printed, granted or part of face-down values.
+    pub fn ward(payment: kir::ResolutionCost, block: u32) -> Self {
+        use kir::{Node, PlayerExpr, Pred, Ref, TargetingKind, Verb};
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        program.instructions.push(Instruction::Kernel {
+            source_block: block,
+            node: Node::UnlessPays {
+                payer: PlayerExpr::ControllerOf {
+                    object: Ref::EventStackObject,
+                },
+                payment,
+                node: Box::new(Node::Do(Verb::Counter {
+                    what: Ref::EventStackObject,
+                })),
+            },
+        });
+        Self {
+            chapter: None,
+            modal: None,
+            functioning_zone: FunctioningZone::Battlefield,
+            condition: TriggerCondition::on(kir::EventPattern::BecomesTarget {
+                object: Pred::source(),
+                by: PlayerExpr::opponents(Context::Triggered),
+                kind: TargetingKind::SpellOrAbility,
+            }),
+            program,
+        }
+    }
+
     /// CR 702.74a: "When this permanent enters, if its evoke cost was paid,
     /// its controller sacrifices it." The keyword line `block` prints it.
     pub fn evoke_sacrifice(block: u32) -> Self {
@@ -366,7 +429,7 @@ impl TriggeredAbility {
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
-                your_turn: false,
+                turn: None,
             },
             program,
         }
@@ -410,7 +473,7 @@ impl TriggeredAbility {
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
-                your_turn: false,
+                turn: None,
             },
             program,
         }
@@ -570,7 +633,7 @@ impl TriggeredAbility {
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
-                your_turn: false,
+                turn: None,
             },
             program,
         }
@@ -734,7 +797,10 @@ impl TriggeredAbility {
             intervening_if,
             match_if,
             ..
-        } = &self.condition;
+        } = &self.condition
+        else {
+            return false;
+        };
         self.functioning_zone == FunctioningZone::Graveyard
             && pattern.functioning_zone() == Some(FunctioningZone::Battlefield)
             && !pattern.looks_back()

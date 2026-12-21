@@ -9,7 +9,7 @@ mod chosen_sacrifice;
 mod options;
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
-pub(in crate::engine) use options::rider_effect;
+pub(in crate::engine) use options::{bound_spend_rule, rider_effect};
 mod query;
 mod resolve;
 use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
@@ -149,9 +149,14 @@ impl ManaActivation {
         self.paid.as_deref().map(|paid| &paid.source)
     }
 
-    /// The printed ability's index; none for a granted one.
+    /// The printed ability's index on [`Self::borrowed_from`] or the source;
+    /// none for a quoted or intrinsic one.
     pub(crate) fn printed_index(&self) -> Option<u32> {
         self.slot.printed()
+    }
+    /// CR 607.2a: the exiled card this ability is borrowed from.
+    pub(crate) fn borrowed_from(&self) -> Option<ObjectId> {
+        self.slot.borrowed_from()
     }
     fn slot(&self) -> ManaSlot {
         self.slot
@@ -189,11 +194,30 @@ impl ManaSlot {
     fn is_first_printed(&self) -> bool {
         *self == Self::Printed(0)
     }
+    /// The index of a printed ability, the source's own or borrowed.
     pub(crate) fn printed(self) -> Option<u32> {
+        printed_mana_index(&self.identity())
+    }
+    fn borrowed_from(self) -> Option<ObjectId> {
         match self {
-            Self::Printed(index) => Some(index),
-            Self::Granted(_) => None,
+            Self::Granted(ability_layers::GrantKey::Borrowed { member, .. }) => Some(member),
+            Self::Printed(_) | Self::Granted(_) => None,
         }
+    }
+}
+/// CR 113.7a, 607.2a: the index of a printed mana ability on its own face:
+/// the source's, or that of the exiled card it is borrowed from.
+fn printed_mana_index(ability: &ManaAbilityIdentity<ObjectId, crate::EffectKey>) -> Option<u32> {
+    match *ability {
+        ManaAbilityIdentity::Printed { index }
+        | ManaAbilityIdentity::Granted {
+            grant:
+                ability_layers::GrantKey::Borrowed {
+                    position: mtg_view::BorrowedPosition::Mana { index },
+                    ..
+                },
+        } => Some(index),
+        ManaAbilityIdentity::Intrinsic { .. } | ManaAbilityIdentity::Granted { .. } => None,
     }
 }
 /// CR 602.5b: restriction belongs to the ability on this incarnation, across
@@ -374,6 +398,8 @@ impl ManaActivationReceipt {
     fn keeps_payment(&self, ability: &ManaAbility) -> bool {
         ability.costs.life().is_some()
             || !ability.riders.is_empty()
+            // CR 731.3a: its cards were put in an order.
+            || self.sacrificed && !self.source.merged.is_empty()
             || self
                 .chosen_sacrifice
                 .as_ref()
@@ -381,10 +407,7 @@ impl ManaActivationReceipt {
     }
 
     fn printed_index(&self) -> Option<u32> {
-        match self.ability {
-            ManaAbilityIdentity::Printed { index } => Some(index),
-            _ => None,
-        }
+        printed_mana_index(&self.ability)
     }
 
     pub(super) fn retain_pending(&mut self, pending: &[PendingTrigger]) {
@@ -468,13 +491,25 @@ impl RulesTxn {
     }
 }
 
+/// CR 113.7a: the face a receipt's printed ability is on: its source's as
+/// it was activated, or that of the exiled card it is borrowed from.
+fn mana_receipt_face<'txn>(
+    txn: &'txn RulesTxn,
+    receipt: &ManaActivationReceipt,
+) -> Result<&'txn Definition, String> {
+    match receipt.ability {
+        ManaAbilityIdentity::Granted {
+            grant: ability_layers::GrantKey::Borrowed { member, .. },
+        } => txn.face_definition(copiable_identity::ValuesKey::of_card(member)),
+        _ => txn.fact_definition(&receipt.source),
+    }
+}
 fn mana_receipt_printed_ability(
     txn: &RulesTxn,
     receipt: &ManaActivationReceipt,
 ) -> Option<ManaAbility> {
-    let before = &receipt.source;
     let index = receipt.printed_index()?;
-    txn.fact_definition(before)
+    mana_receipt_face(txn, receipt)
         .ok()?
         .mana_abilities
         .get(index as usize)
@@ -515,31 +550,15 @@ fn validate_mana_receipt_ability(
                 && receipt.written_taps.is_empty()
                 && receipt.chosen_sacrifice.is_none()
         }
-        // CR 113.7a, 602.2: the grant read from its grantor, never from the
-        // holder, which a sacrifice cost may have moved. A grantor that left
-        // since keeps no definition to compare the holder's sacrifice with.
-        ManaAbilityIdentity::Granted { grant } => {
-            let granted = ability_layers::grant_face_key(txn, grant)
-                .and_then(|key| txn.face_definition(key))
-                .and_then(|definition| ability_layers::granted_ability(definition, grant));
-            let sacrifice = match granted {
-                Ok(mtg_contracts::kir::GrantedAbility::Mana(ability)) => Some(
-                    ability
-                        .costs
-                        .has_source_object_cost(ChosenCostAction::Sacrifice),
-                ),
-                _ => None,
-            };
-            let grantor_left = grant.grantor().is_some_and(|g| txn.current(*g).is_err());
-            sacrifice.map_or(grantor_left, |sacrifice| sacrifice == receipt.sacrificed)
-                && receipt.own_tap.is_some()
-                && receipt.counter_removal.is_none()
-                && receipt.written_taps.is_empty()
-                && receipt.chosen_sacrifice.is_none()
-        }
-        ManaAbilityIdentity::Printed { index } => {
-            let before = &receipt.source;
-            match txn.fact_definition(before) {
+        ManaAbilityIdentity::Printed { index }
+        | ManaAbilityIdentity::Granted {
+            grant:
+                ability_layers::GrantKey::Borrowed {
+                    position: mtg_view::BorrowedPosition::Mana { index },
+                    ..
+                },
+        } => {
+            match mana_receipt_face(txn, receipt) {
                 Ok(definition) => {
                     definition
                         .mana_abilities
@@ -563,13 +582,35 @@ fn validate_mana_receipt_ability(
                         })
                 }
                 // A ceased token keeps no definition to compare with.
-                Err(_) => txn.current(before.object).is_err(),
+                Err(_) => txn.current(receipt.source.object).is_err(),
             }
+        }
+        // CR 113.7a, 602.2: the grant read from its grantor, never from the
+        // holder, which a sacrifice cost may have moved. A grantor that left
+        // since keeps no definition to compare the holder's sacrifice with.
+        ManaAbilityIdentity::Granted { grant } => {
+            let granted = ability_layers::grant_origin(txn, grant).and_then(|(key, grant)| {
+                crate::query::granted_ability(txn.face_definition(key)?, &grant)
+            });
+            let sacrifice = match granted {
+                Ok(ability_layers::GrantedRef::Mana(ability)) => Some(
+                    ability
+                        .costs
+                        .has_source_object_cost(ChosenCostAction::Sacrifice),
+                ),
+                _ => None,
+            };
+            let grantor_left = grant.grantor().is_some_and(|g| txn.current(*g).is_err());
+            sacrifice.map_or(grantor_left, |sacrifice| sacrifice == receipt.sacrificed)
+                && receipt.own_tap.is_some()
+                && receipt.counter_removal.is_none()
+                && receipt.written_taps.is_empty()
+                && receipt.chosen_sacrifice.is_none()
         }
     };
     // A use row and condition evidence name a printed ability only: no
-    // admitted grant has an activation restriction or condition, so a
-    // granted activation records neither.
+    // admitted quote has an activation restriction or condition, so a
+    // quoted ability records neither.
     if !named
         || receipt
             .condition

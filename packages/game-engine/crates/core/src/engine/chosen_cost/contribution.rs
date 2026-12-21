@@ -59,7 +59,6 @@ fn evaluate(
         || suppression.text_removed
         || !suppression.resolved.is_empty()
         || !suppression.statics.is_empty()
-        || txn.fact_key(before)?.is_none()
     {
         return Ok((value, indices));
     }
@@ -162,7 +161,9 @@ pub(in crate::engine) fn record(
         grantor: entry.kind.grantor_key(),
         label: program.keyword,
         minimum,
-        members: txn.copied_payment(entry)?,
+        members: (txn.copied_payment(entry)?.into_iter())
+            .map(PaidObject::without_display)
+            .collect(),
     };
     if !payment.valid(txn, entry.id, entry.controller)? {
         return Err("invalid total power payment".into());
@@ -183,9 +184,9 @@ impl TotalPowerPayment {
         id: StackId,
         payer: PlayerId,
     ) -> Result<bool, String> {
-        // CR 113.7a: `key` is the program's values: the source's own for a
-        // printed ability, the grantor's for a granted one (CR 113.10a),
-        // whose face-down holder has none (CR 708.2a).
+        // CR 113.7a: `key` is the program's values: for a printed ability,
+        // the source's own or the card's it was gained or borrowed from
+        // (CR 607.2a, 707.9a); the grantor's for a granted one (CR 113.10a).
         let program = match (self.ability, self.grantor) {
             (ActivatedAbilityIdentity::Printed { index }, None) => txn
                 .face_definition(self.key)?
@@ -200,7 +201,6 @@ impl TotalPowerPayment {
         txn.validate_fact_identity(&self.source)?;
         if self.source.zone != Zone::Battlefield
             || self.source.controller != payer
-            || (self.grantor.is_none() && txn.fact_key(&self.source)? != Some(self.key))
             || program.keyword != self.label
             || program.cost.0.len() != 1
             || program.cost.chosen().and_then(|c| c.minimum_power) != Some(self.minimum)

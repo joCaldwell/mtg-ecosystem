@@ -80,7 +80,7 @@ fn spec_matches(txn: &RulesTxn, spec: &TokenCreationSpec, tokens: &[Atom]) -> Re
         } => {
             let mut view = txn.token_copy_view(*original)?;
             copiable_identity::change_definition(&mut view.definition, exceptions);
-            let face = if view.face_down {
+            let face = if view.face_down.is_some() {
                 CardFace::Front
             } else {
                 view.face
@@ -92,11 +92,10 @@ fn spec_matches(txn: &RulesTxn, spec: &TokenCreationSpec, tokens: &[Atom]) -> Re
                 .clone()
         }
     };
-    Ok(tokens.iter().all(|atom| match atom {
-        Atom::Type { kind } => characteristics.has_type(*kind),
-        Atom::Subtype { subtype } => characteristics.has_subtype(subtype),
-        _ => false,
-    }))
+    let facts = crate::query::CharacteristicsFacts(&characteristics);
+    Ok(tokens
+        .iter()
+        .all(|atom| crate::query::matches_atom(&facts, PlayerId(0).into(), atom).is_yes()))
 }
 
 /// CR 616.1: whether applying `a` then `b` gives what `b` then `a` gives.
@@ -278,7 +277,7 @@ fn settle_creator(
                 }
             }
             TokenChange::Substitute { recipe } => {
-                let replaced_by = Some(txn.values_key(chosen.key.source)?);
+                let replaced_by = Some(txn.static_origin(chosen.key.source, chosen.key.ability)?.0);
                 for &index in &matching {
                     rows[index].spec = TokenCreationSpec::Recipe {
                         token: recipe.clone(),
@@ -312,7 +311,7 @@ fn settle_creator(
                     count,
                     tapped: false,
                     attacking: None,
-                    replaced_by: Some(txn.values_key(chosen.key.source)?),
+                    replaced_by: Some(txn.static_origin(chosen.key.source, chosen.key.ability)?.0),
                 });
             }
         }

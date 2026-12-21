@@ -8,7 +8,7 @@ use mtg_contracts::kir::{
 };
 use mtg_contracts::{
     ActivationCost, CostTerm, CounterPlacementSubject, KeywordAbility, ManaAbility, ManaProduction,
-    ManaReplacementCondition, ObjectCost, StaticEffect,
+    ManaReplacementCondition, ObjectCost, StaticEffect, TriggeredAbility,
 };
 
 /// What the whole battlefield lets a payment change, read once per query.
@@ -18,8 +18,12 @@ pub(crate) struct BoardReads {
     /// ([`mana_reads_pt`]); otherwise a P/T change cannot change production.
     pub reads_pt: bool,
     /// Something can put counters on an object during a payment
-    /// ([`damage_moves_counters`]); then `Atom::Counters` is unstable.
+    /// ([`damage_moves_counters`]) or take them off as a cost
+    /// ([`moves_no_counter`]); then `Atom::Counters` is unstable.
     pub counters_move: bool,
+    /// CR 302.6: some counted source is a creature that only haste lets
+    /// tap. For any other source a haste change cannot change production.
+    pub haste_matters: bool,
 }
 
 /// Whether a static can change production during payment. The caller
@@ -56,7 +60,7 @@ pub(crate) fn static_interference(
                     Change::GrantAbility { ability } => match ability {
                         // CR 613.1f: a tap can change which recipients qualify.
                         GrantedAbility::Triggered(ability) => {
-                            mana_tap(ability.condition.pattern(), &mut charge)?
+                            triggers_on_mana_tap(ability, &mut charge)?
                         }
                         GrantedAbility::Mana(mana) => {
                             reaches_source
@@ -67,6 +71,12 @@ pub(crate) fn static_interference(
                         }
                         GrantedAbility::Activated(_) => false,
                     },
+                    // CR 607.2a: no payment changes the linked cards, so only
+                    // a changing recipient does; each caller reads the
+                    // abilities themselves on their holders.
+                    Change::AbilitiesOf { .. } => {
+                        reaches_source && matches!(affects, Scope::Matching { .. })
+                    }
                     Change::RemoveAllAbilities { .. }
                     | Change::Subtypes { .. }
                     | Change::Colors { .. }
@@ -86,7 +96,9 @@ pub(crate) fn static_interference(
                     | Change::RemoveKeywords { keywords }
                     | Change::ForbidKeywords { keywords } => {
                         charge(keywords.len())?;
-                        reaches_source && keywords.contains(&KeywordAbility::Haste)
+                        reaches_source
+                            && board.haste_matters
+                            && keywords.contains(&KeywordAbility::Haste)
                     }
                 };
                 if interferes {
@@ -177,6 +189,7 @@ pub(crate) fn static_interference(
         StaticEffect::ChooseOnEntry { .. }
         | StaticEffect::EnterAsCopy { .. }
         | StaticEffect::EntersTapped { .. }
+        | StaticEffect::EntersDesignated { .. }
         | StaticEffect::PayLifeOrEnterTapped { .. }
         | StaticEffect::RevealOrEnterTapped { .. }
         | StaticEffect::EntersWithCounters { .. }
@@ -211,6 +224,8 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         | Atom::NotBasic
         | Atom::Legendary
         | Atom::NotLegendary
+        | Atom::FaceUp
+        | Atom::FaceDown
         | Atom::ManaCostX {}
         | Atom::Named { .. }
         | Atom::NotNamed { .. }
@@ -264,9 +279,10 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
 }
 
 /// CR 122.1, 602.2b: the cost of this activation puts or removes no
-/// counter on an object. The funding proof and Auto take only such mana
-/// activations; the mana ceiling takes others with `counters_move` set,
-/// which keeps the `Atom::Counters` arm of [`tap_stable`] sound.
+/// counter on an object. The funding proof and Auto's first pass take only
+/// such mana activations; the mana ceiling and Auto's last pass take others
+/// with `counters_move` set, which keeps the `Atom::Counters` arm of
+/// [`tap_stable`] sound.
 pub(crate) fn moves_no_counter(costs: &ActivationCost) -> bool {
     costs.0.iter().all(|term| match term {
         CostTerm::RemoveSourceCounters { .. }
@@ -370,10 +386,19 @@ pub(crate) fn pred_reads_pt(filter: &Pred) -> bool {
     })
 }
 
-pub(crate) fn mana_tap(
-    event: &EventPattern,
-    charge: &mut impl FnMut(usize) -> Option<()>,
+/// CR 603.3, 605.1b, 605.4a: a mana tap can trigger immediate production.
+/// Ordinary tap and dies triggers wait for priority after payment.
+pub(crate) fn triggers_on_mana_tap(
+    ability: &TriggeredAbility,
+    mut charge: impl FnMut(usize) -> Option<()>,
 ) -> Option<bool> {
+    match ability.condition.event() {
+        Some(event) => mana_tap(event, &mut charge),
+        None => Some(false),
+    }
+}
+
+fn mana_tap(event: &EventPattern, charge: &mut impl FnMut(usize) -> Option<()>) -> Option<bool> {
     charge(1)?;
     Some(match event {
         EventPattern::BecomesTapped { activator, .. } => activator.is_some(),

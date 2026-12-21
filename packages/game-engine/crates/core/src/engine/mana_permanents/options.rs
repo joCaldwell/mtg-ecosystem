@@ -148,7 +148,8 @@ fn mana_option(
             amount: Some(life.clone()),
         });
     }
-    if costs.has_source_object_cost(ChosenCostAction::Sacrifice) {
+    let sacrificed = costs.has_source_object_cost(ChosenCostAction::Sacrifice);
+    if sacrificed {
         effects.push(ManaEffect::Sacrifice { source: true });
     }
     let chosen = costs.chosen().map(|cost| cost.action);
@@ -158,18 +159,30 @@ fn mana_option(
         Some(_) => effects.push(ManaEffect::Other),
         None => {}
     }
-    // A cost beyond tapping, mana, hybrid mana, life and sacrifice is a
-    // further choice or resource. `moves_no_counter` keeps `tap_stable`'s
-    // counter arm sound for Auto.
-    if !crate::query::production::moves_no_counter(costs)
-        || costs.0.iter().any(|term| match term {
-            CostTerm::RemovePlayerCounters { .. } => true,
-            CostTerm::Object {
-                cost: ObjectCost::Source { action },
-            } => *action != ChosenCostAction::Sacrifice,
-            _ => false,
-        })
-    {
+    // A cost beyond tapping, mana, hybrid mana, life, sacrifice and a fixed
+    // number of the source's counters is a further choice or resource. Each
+    // term `moves_no_counter` refuses is named or `Other`, which keeps
+    // `tap_stable`'s counter arm sound for Auto.
+    let removes_fixed = |term: &CostTerm| matches!(term, CostTerm::RemoveSourceCounters { cost } if cost.amount.fixed().is_some());
+    if costs.0.iter().any(removes_fixed) {
+        effects.push(ManaEffect::RemoveCounters);
+    }
+    if costs.0.iter().any(|term| match term {
+        CostTerm::RemoveSourceCounters { .. } => !removes_fixed(term),
+        CostTerm::RemovePlayerCounters { .. }
+        | CostTerm::PlaceCounters { .. }
+        | CostTerm::RemoveChosenCounters { .. }
+        | CostTerm::Loyalty { .. } => true,
+        CostTerm::Object {
+            cost: ObjectCost::Source { action },
+        } => *action != ChosenCostAction::Sacrifice,
+        CostTerm::Mana { .. }
+        | CostTerm::TapSource
+        | CostTerm::PayLife { .. }
+        | CostTerm::Object {
+            cost: ObjectCost::Chosen(_),
+        } => false,
+    }) {
         effects.push(ManaEffect::Other);
     }
     for rider in &ability.riders {
@@ -185,7 +198,8 @@ fn mana_option(
         // CR 734.1: what `keeps_payment` keeps whole.
         reversible: costs.life().is_none()
             && ability.riders.is_empty()
-            && chosen != Some(ChosenCostAction::Sacrifice),
+            && chosen != Some(ChosenCostAction::Sacrifice)
+            && !(sacrificed && !txn.current(source)?.merged.is_empty()),
         effects,
     })
 }
@@ -287,9 +301,18 @@ fn spend_eligible(
     let (Some(rule), Some(use_on)) = (&ability.spend_restriction, use_on) else {
         return Ok(false);
     };
+    Ok(use_on.permits(&bound_spend_rule(txn, source, rule)?))
+}
+
+/// CR 607.2d: bind a prospective unit just as production will bind it.
+pub(in crate::engine) fn bound_spend_rule(
+    txn: &RulesTxn,
+    source: ObjectId,
+    rule: &ManaUnitRule,
+) -> Result<ManaUnitRule, String> {
     let kind = match txn.current(source)?.entry_selection {
         Some(EntrySelection::CreatureType { kind }) => Some(kind),
         _ => None,
     };
-    Ok(use_on.permits(&rule.clone().bind_creature_type(kind)))
+    Ok(rule.clone().bind_creature_type(kind))
 }

@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drag.tsx';
-import { amountIsZero, attachedWords, candidateCount, commanderShort, pileCandidates, readOnlyAdapter, type PlayAttached, type PlayBadge, type PlayCandidate, type PlayMenuItem, type PlaySeat } from './play-model.ts';
+import { readOnlyAdapter, type PlayCandidate, type PlayMenuItem } from './play-adapter.ts';
+import { attachedWords, type PlayAttached } from './play-effect-model.ts';
+import { candidateCount, pileCandidates } from './play-groups.ts';
+import { amountIsZero, commanderShort, type PlayBadge, type PlaySeat } from './play-model.ts';
 import { PlayAttachedMark, PlayAttachedRows } from './PlayAttached.tsx';
 import { float } from './FloatPanel.tsx';
 import { PlayBadgeView } from './PlayCard.tsx';
@@ -12,6 +15,7 @@ import { PlayIcon } from './PlayIcon.tsx';
 import { PlayManaChips, poolHeld, poolWords } from './PlayMana.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { PlaySeatTags, type PlaySeatTag } from './PlaySeatTags.tsx';
+import { focusBoardChoice } from './PlayTableZones.tsx';
 import styles from './PlaySeat.module.css';
 
 /** At or below `low` a life total reads as low, whatever the seat. */
@@ -62,7 +66,7 @@ export function usePlainSeats(band: RefObject<HTMLElement | null>, layoutKey: st
  * independently of which board shows. While it is not shown, the host's candidates on it are counted on
  * the chip. `self` is the viewer's own chip: counters and designations step
  * and toggle in place. */
-export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, plain = false, lit = false, self = false, attached = [], shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
+export function PlaySeatView({ seat, width, cells, peeking = false, plain = false, lit = false, self = false, attached = [], shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
   /** The viewer's own chip. */
   self?: boolean;
@@ -80,8 +84,6 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
   width?: number | undefined;
   /** The band holds compact cells (FitResult.seatCells): see seatForm. */
   cells?: boolean | undefined;
-  /** It opens a band row after the first (FitResult.seatBreaks). */
-  rowStart?: boolean | undefined;
   /** The band hosts the stack peek: below FIT.seatNamed the seat gives its life steps to its name. */
   peeking?: boolean;
   /** The seat's candidate word reads "Choose" (usePlainSeats); its title and name keep the host's. */
@@ -167,7 +169,7 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
   const tone = { '--game-seat': `var(--game-seat-${self ? seat.tone ?? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
   const keywords = seat.keywords ?? [];
   const keywordList = keywords.map((badge) => badge.label).join(', ');
-  if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-form={form} data-break={rowStart || undefined} data-lit={lit || undefined}>
+  if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-form={form} data-lit={lit || undefined}>
     <button ref={opened} type="button" className={styles.final} title={seat.out.label} aria-label={`${seat.out.label}: final totals`}
       aria-haspopup="dialog" aria-expanded={panel !== null} onClick={(e) => setPanel(panel ? null : e.currentTarget)}>
       <LifeTotal life={seat.life} out><span className={styles.lifeValue}>{seat.life}</span></LifeTotal>
@@ -212,14 +214,11 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
     { id: 'seat-counters', label: 'Counters and designations…', separated: seatItems.length + showItem.length > 0,
       onSelect: () => { if (opened.current) setPanel(opened.current); } },
   ];
-  // The count leaves once its board shows: focus that board's first
-  // candidate, else a pile holding one, or the table, rather than dropping
-  // focus to the page.
+  // The count leaves once its board shows.
   function showChoices() {
     const table = drop.ref.current?.closest<HTMLElement>('[data-play-table]');
     onShow?.();
-    requestAnimationFrame(() => (table?.querySelector<HTMLElement>('[data-play-field] [data-play-card][data-candidate]')
-      ?? table?.querySelector<HTMLElement>('[data-play-rail] [data-play-pile][data-candidates] > button') ?? table)?.focus());
+    requestAnimationFrame(() => focusBoardChoice(table));
   }
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
   const step = (delta: 1 | -1) => setLife && <button type="button" className={styles.step} aria-label={`${seat.name}: ${delta < 0 ? 'lose' : 'gain'} one life`}
@@ -272,7 +271,7 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
   ];
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
-    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} data-form={form} data-break={rowStart || undefined} aria-current={seat.active || undefined} {...drop.state}
+    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} data-form={form} aria-current={seat.active || undefined} {...drop.state}
     onClick={(e) => {
       // Only the chip's own surface answers: not its controls, nor a panel
       // or menu whose events bubble here through React. A seat the host

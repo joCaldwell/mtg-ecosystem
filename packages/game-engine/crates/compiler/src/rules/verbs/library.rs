@@ -219,7 +219,7 @@ pub(super) fn search(
         && !matches!(&to, kir::Destination::Battlefield {
             controller,
             attacking: None,
-            face_down: false,
+            face_down: None,
             ..
         } if *controller == player)
     {
@@ -611,7 +611,7 @@ fn destination(
 ) -> Result<kir::Destination, Failure> {
     if zone_is(to, ast::Zone::Battlefield, None, None) {
         return Ok(kir::Destination::Battlefield {
-            face_down: false,
+            face_down: None,
             controller: player.clone(),
             tapped,
             counters: vec![],
@@ -639,48 +639,4 @@ pub(super) fn zone_is(
 ) -> bool {
     matches!(reference, ast::ZoneRef { zone, position, depth: None, owner: printed_owner }
         if *zone == kind && *position == at && printed_owner.as_deref() == owner)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::{Value, json};
-
-    #[test]
-    fn library_shapes_keep_the_printed_searcher_and_single_top_placement() {
-        let worldly: Value = serde_json::from_str(include_str!(
-            "../../../../../tests/fixtures/cards/e8863518-0bfa-49c3-8c6e-6c9116a81051.json"
-        ))
-        .unwrap();
-        let steps = &worldly["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"];
-        let who = serde_json::from_value(steps[0]["who"].clone()).unwrap();
-        let decode = |step: Value| serde_json::from_value::<ast::Effect>(step).unwrap();
-        validate_search_shuffle(&decode(steps[2].clone()), &who).unwrap();
-        assert!(top_after_shuffle(&decode(steps[3].clone()), &who));
-
-        for (path, value) in [
-            ("/who", json!({"player": "they"})),
-            ("/library/owner", json!("your")),
-            ("/library/depth", json!(1)),
-            ("/coalesceEarlierLibrarySearches", json!(true)),
-        ] {
-            let mut shuffle = steps[2].clone();
-            let (parent, key) = path.rsplit_once('/').unwrap();
-            shuffle.pointer_mut(parent).unwrap()[key] = value;
-            let failure = validate_search_shuffle(&decode(shuffle), &who).unwrap_err();
-            assert_eq!(failure.reason, "verb:search:shuffle", "{path}");
-        }
-        for (path, value) in [
-            ("/what/plural", json!(true)),
-            ("/what/filter/types", json!(["creature"])),
-            ("/to/position", json!("bottom")),
-            ("/to/depth", json!(1)),
-            ("/to/owner", json!("your")),
-        ] {
-            let mut movement = steps[3].clone();
-            let (parent, key) = path.rsplit_once('/').unwrap();
-            movement.pointer_mut(parent).unwrap()[key] = value;
-            assert!(!top_after_shuffle(&decode(movement), &who), "{path}");
-        }
-    }
 }

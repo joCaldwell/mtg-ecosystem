@@ -1,5 +1,6 @@
 //! Structural validation is shared by the two identity spaces.
 use super::shape::*;
+use crate::Space;
 use mtg_contracts::Quantity;
 use mtg_contracts::{Color, ManaCost};
 use std::collections::BTreeMap;
@@ -24,7 +25,7 @@ impl TapSymbol {
     }
 }
 
-impl Shape {
+impl<S: Space> Shape<S> {
     pub fn check(&self, answer: &Answer) -> Result<(), String> {
         match (self, answer) {
             (Self::Pick { slots, rules }, Answer::Pick { picks }) => {
@@ -119,10 +120,10 @@ impl Shape {
                 let (unrestricted, restricted) =
                     pay.spending().ok_or("expected spend allocation")?;
                 subtract_selected_mana(pool.unrestricted.clone(), unrestricted)?;
-                subtract_restricted_mana(pool.restricted.clone(), restricted)?;
+                let restricted_totals = subtract_restricted_spend(&pool.restricted, restricted)?;
                 let mut total = unrestricted.clone();
-                for unit in restricted {
-                    total.entry(unit.color).or_default().add(&unit.amount);
+                for (color, amount) in restricted_totals {
+                    total.entry(color).or_default().add(&amount);
                 }
                 validate_selected_mana_cost(cost, &total)
             }
@@ -204,7 +205,7 @@ impl CombatLethal {
     }
 }
 
-impl Shape {
+impl<S: Space> Shape<S> {
     /// Thresholds in decision order, even when the draft assigns no excess.
     pub fn gates_met(&self, answer: &Answer) -> Vec<bool> {
         let Answer::Distribute { amounts } = answer else {
@@ -468,6 +469,29 @@ impl Shape {
             default_amounts: amounts,
         }
     }
+}
+
+pub fn subtract_restricted_spend(
+    pool: &[crate::VisibleRestrictedMana],
+    selected: &[crate::RestrictedSpend],
+) -> Result<BTreeMap<Color, Quantity>, String> {
+    if selected
+        .windows(2)
+        .any(|pair| pair[0].bucket >= pair[1].bucket)
+    {
+        return Err("restricted allocation must use distinct ordered buckets".into());
+    }
+    let mut totals = BTreeMap::<Color, Quantity>::new();
+    for unit in selected {
+        let bucket = pool
+            .get(unit.bucket as usize)
+            .ok_or("restricted mana bucket unavailable")?;
+        if unit.amount <= Quantity::zero() || unit.amount > bucket.amount {
+            return Err("invalid restricted mana amount".into());
+        }
+        totals.entry(bucket.color).or_default().add(&unit.amount);
+    }
+    Ok(totals)
 }
 
 pub fn subtract_restricted_mana(

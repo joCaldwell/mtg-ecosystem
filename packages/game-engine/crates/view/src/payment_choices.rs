@@ -1,4 +1,4 @@
-use crate::{PayStep, Shape, Slot, SlotRole, TapPay, TapPayer, TapPick, TapSymbol};
+use crate::{PayStep, Shape, Slot, SlotRole, Space, TapPay, TapPayer, TapPick, TapSymbol};
 use mtg_contracts::{Color, ManaCost, Quantity};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -157,7 +157,7 @@ impl TapPayer {
     }
 }
 
-impl Shape {
+impl<S: Space> Shape<S> {
     /// Complete the remaining cost from the pool and the fewest additional
     /// payers. Preserve staged taps and leave new symbols to assign_taps.
     pub fn funding_taps(&self) -> Option<Vec<TapPick>> {

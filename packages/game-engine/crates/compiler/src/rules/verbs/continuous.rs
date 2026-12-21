@@ -27,6 +27,7 @@ pub(super) fn until(
         Some(ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_)) => Some(Until::EndOfTurn),
         Some(ast::Duration::EndOfCombat(_)) => Some(Until::EndOfCombat),
         Some(ast::Duration::YourNextTurn(_)) => Some(Until::ControllerNextTurn),
+        Some(ast::Duration::EndOfYourNextTurn(_)) => Some(Until::EndOfControllerNextTurn),
         Some(ast::Duration::AsLongAs(d)) => {
             as_long_as(cx, &d.condition, recipient).map(|cond| Until::AsLongAs { cond })
         }
@@ -317,9 +318,11 @@ pub(super) fn lower_become(
                 {
                     exceptions.push(CopyException::ThisAbility {});
                 }
-                change => exceptions.extend(crate::rules::statics::copy_change(change, &|code| {
-                    step("become", &format!("copy_exception:{code}"))
-                })?),
+                change => {
+                    exceptions.extend(crate::rules::statics::copy_change(change, None, &|code| {
+                        step("become", &format!("copy_exception:{code}"))
+                    })?)
+                }
             }
         }
         let of = super::tokens::copied_permanent(cx, original, "become", false)?;
@@ -384,6 +387,15 @@ pub(super) fn lower_become(
             vec![Change::AddTypes {
                 kinds: vec![CardKind::Artifact],
             }]
+        }
+        // CR 205.1b, 205.3d: "becomes a [creature type] in addition to its
+        // other types" keeps every card type and subtype it has.
+        (None, Some(ast::BecomeSpecInAddition::Types))
+            if subtypes.as_deref().is_some_and(|s| {
+                !s.is_empty() && s.iter().all(|t| kir::is_creature_subtype(t))
+            }) =>
+        {
+            vec![creature_subtypes(ChangeOp::Add)]
         }
         _ => return Err(step("become", "type_operation")),
     };
@@ -628,7 +640,7 @@ pub(super) fn on_entry(
             .targets
             .get(*slot as usize)
             .is_some_and(TargetSpec::graveyard_creature)
-        || !matches!(to, kir::Destination::Battlefield { controller, tapped: false, counters, attacking: None, face_down: false }
+        || !matches!(to, kir::Destination::Battlefield { controller, tapped: false, counters, attacking: None, face_down: None }
             if *controller == PlayerExpr::you(context) && counters.is_empty())
     {
         return Err(gap());

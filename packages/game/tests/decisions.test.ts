@@ -62,6 +62,10 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   assert.ok(repSurface.status === 'supported' && repSurface.control.kind === 'choice');
   assert.deepEqual(repSurface.control.options.map(({ id, label, detail, object }) => [id, label, detail, object ?? null]),
     [['1', 'Prevent damage to player 1', '', null], ['0', 'Synthetic replacement text', 'Synthetic replacement text', 'copy-a']]);
+  // Phantasmal Image's copy choice: core names the object by text alone, so no handle reaches the stage's line.
+  const copy = decisionSurface({ ...replacement, candidates: [{ candidate: 'object', object: 'copy-a' }], shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] } }, labels, { ...words, candidates: [{ text: 'Same label', verb: 'Copy', ordinal: 1 }] });
+  assert.ok(copy.status === 'supported' && copy.control.kind === 'choice');
+  assert.deepEqual(copy.control.options.map(({ detail, object }) => [detail, object]), [['', 'copy-a']]);
   assert.deepEqual(completeDecision(replacement, labels, { ...emptyDraft, selected: ['1'] }, repCtx), { answer: 'pick', picks: [[1]] });
 
   // Number source + stack candidate labeling
@@ -129,6 +133,13 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   ] });
   assert.ok(offers.status === 'supported' && offers.control.kind === 'choice');
   assert.deepEqual(offers.control.options.map((o) => o.label), ['Cast Aura {1}{B} · Pay 3 life, Discard a card', 'Flashback (Wizard) {1}{U}']);
+  // CR 607.2a: a borrowed ability names the card it is printed on.
+  const lent = decisionSurface({ ...backFace, candidates: [{ candidate: 'action', action: { action: 'activate_ability', object: 'i', ability: { ability: 'granted',
+    grant: { grant: 'borrowed', grantor: 'i', member: 'x', change: 0, static_ability: 0, position: { kind: 'activated', index: 0 } } } } }],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] } },
+  [{ handle: 'x', name: 'Hounds' }], { ...words, candidates: [{ text: 'Give +2/+2' }] });
+  assert.ok(lent.status === 'supported' && lent.control.kind === 'choice');
+  assert.deepEqual(lent.control.options.map((o) => o.label), ['Give +2/+2 (Hounds)']);
   const bfLabels = [{ handle: 'h1', name: 'Front Spell' }, { handle: 'h2', name: 'Front Land' }];
   const bfCtx = { ...words, candidates: [{ text: 'Cast Back Spell' }, { text: 'Play Back Land' }] };
   const bfSurface = decisionSurface(backFace, bfLabels, bfCtx);
@@ -159,9 +170,9 @@ test('distribute and payment preserve exact quantities, bounds and finish polici
   assert.deepEqual(completeValues(spend, [['U', '1'], ['C', '9007199254740993']]), { answer: 'pay', pay: { step: 'spend', unrestricted: { U: '1', C: '9007199254740993' } } });
   assert.equal(completeValues(spend, [['U', '0'], ['C', '9007199254740994']]), null);
   // CR 106.6: a restricted bucket pays alongside unrestricted mana.
-  const unit = { restriction: { permit: [{ purchase: 'resolution' as const }] }, color: 'U' as const, amount: '1' };
+  const unit = { key: 'u0', color: 'U' as const, amount: '1', label: 'Spend only to pay costs while an effect resolves', short_label: 'for costs while resolving' };
   const restricted: Decision = { ...pay, shape: { shape: 'pay', cost: { generic: '1', colored: ['U'] }, pool: { unrestricted: { C: '1' }, restricted: [unit] }, step: { step: 'spend' } } };
-  assert.deepEqual(completeValues(restricted, [['C', '1'], ['restricted:0', '1']]), { answer: 'pay', pay: { step: 'spend_restricted', unrestricted: { C: '1' }, restricted: [unit] } });
+  assert.deepEqual(completeValues(restricted, [['C', '1'], ['restricted:0', '1']]), { answer: 'pay', pay: { step: 'spend_restricted', unrestricted: { C: '1' }, restricted: [{ bucket: 0, amount: '1' }] } });
 });
 
 test('colours and seats read by name', () => {

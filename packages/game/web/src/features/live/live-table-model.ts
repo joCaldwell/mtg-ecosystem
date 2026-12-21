@@ -1,0 +1,352 @@
+import { commanderShort } from '@multiverse/game-ui/badges';
+import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
+import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
+import type { AbilityMute, PassRule } from '../../decisions/priority-stops.ts';
+import { admitsTablePick, seatHandle, targetSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
+import { draftedPairs, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
+import type { BeatSpeed } from '../../presentation/live-beats.ts';
+import type { LiveTableModel } from '../../presentation/live-play.ts';
+import type { View } from '../../presentation/live-printings.ts';
+import { isType } from '../../presentation/log-lines.ts';
+import type { TrailStep } from '../../session/read-state.ts';
+import { pickMarks } from './choosing.ts';
+
+/** The live stack's resolution beats: the session's committed views with
+ * their events, each view's stack zone, and the speed setting. */
+export interface LiveBeats {
+  readonly trail: readonly TrailStep[];
+  readonly stackAt: (step: TrailStep) => readonly PlayCard[] | null;
+  readonly speed: BeatSpeed;
+  readonly onSpeedChange: (speed: BeatSpeed) => void;
+}
+
+/** Trigger rules as the host keeps them, every game's and this game's, and
+ * this game's ability mutes. */
+export interface TableRules {
+  readonly every: readonly PassRule[];
+  readonly game: readonly PassRule[];
+  readonly mutes: readonly AbilityMute[];
+}
+
+export const NO_RULES: TableRules = { every: [], game: [], mutes: [] };
+export const NO_CARDS: readonly PlayCard[] = [];
+
+/** A cost being paid for stack entry `stack`: its mana cost, and the
+ * permanents already tapped when payment began. */
+export interface Payment {
+  readonly stack: string;
+  readonly resolving: boolean;
+  readonly cost: Extract<DecisionRequest['shape'], { shape: 'pay' }>['cost'];
+  readonly tapped: ReadonlySet<string>;
+  /** CR 400.7: keep the disclosed name even if the maker is sacrificed for mana. */
+  readonly makers: ReadonlyMap<string, string>;
+}
+
+/** A move shown before core confirms it: where the card goes, or a pass. */
+export type Move = { readonly token: string; readonly to: 'lands' | 'stack' | 'pass'; readonly id: string };
+export const MOVES: Partial<Record<string, Move['to']>> = { play_land: 'lands', cast: 'stack', cast_granted: 'stack', pass: 'pass' };
+
+/** The pile browsed in the Gallery, whether it shows or the table does, and
+ * the decision answered from it: once that moves on, the browse closes. */
+export interface BrowseState {
+  readonly pile: string;
+  readonly open: boolean;
+  readonly served?: string | undefined;
+}
+
+export type LocalState = { readonly picks: TableDraft; readonly armed: number | null };
+/** The draft at one step: the picks, a card whose several choices are open, a subject armed to pair. */
+export type DraftStep = { readonly picks: TableDraft; readonly focus: string | null; readonly armed: number | null };
+export type DraftState = DraftStep & { readonly identity: string; readonly past: readonly DraftStep[] };
+
+export const PAIR_WORDS = {
+  attack: { subject: 'Attack', partner: 'Attack', one: 'attacker', many: 'attackers' },
+  block: { subject: 'Block', partner: 'Block', one: 'block', many: 'blocks' },
+  pair: { subject: 'Choose', partner: 'Pair', one: 'pair', many: 'pairs' },
+} as const;
+
+/** What a card or seat offers while pairing: with a creature armed, what it
+ * may pair with; otherwise the creatures. */
+export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, state: LocalState, id: string) {
+  const words = PAIR_WORDS[pairing.role];
+  const armed = state.armed !== null ? pairing.slots[state.armed] : undefined;
+  if (armed) {
+    const ends = armed.allowed.filter((end) => end.handle === id);
+    const picked = ends.some((end) => state.picks[armed.slot]?.includes(end.index));
+    if (ends.length && (picked || ends.some((end) => admitsTablePick(asked, state.picks, { slot: armed.slot, index: end.index }))))
+      return { label: `${words.partner} with ${armed.subject.label}`, short: words.partner, picked };
+  }
+  const slots = subjectSlots(pairing, id);
+  if (!slots.length) return null;
+  return { label: armed && slots.some((slot) => slot.slot === armed.slot) ? 'Done' : words.subject,
+    picked: slots.some((slot) => slot.slot === state.armed || (state.picks[slot.slot]?.length ?? 0) > 0) };
+}
+
+/** A click while pairing: on an armed creature's partner, pairs or unpairs
+ * them; on a creature, arms it, or pairs it at once when it has exactly one
+ * choice; on the armed creature, disarms it. */
+export function pairChoose(pairing: TablePairing, asked: DecisionRequest, state: LocalState, id: string): LocalState | null {
+  const armed = state.armed !== null ? pairing.slots[state.armed] : undefined;
+  if (armed) {
+    const end = armed.allowed.find((e) => e.handle === id && state.picks[armed.slot]?.includes(e.index))
+      ?? armed.allowed.find((e) => e.handle === id && admitsTablePick(asked, state.picks, { slot: armed.slot, index: e.index }));
+    if (end) {
+      const picks = pairTablePick(asked, state.picks, armed.slot, end.index);
+      if (!picks) return null;
+      // A creature that may take more pairs, such as a blocker of several attackers, stays armed.
+      return { picks, armed: (picks[armed.slot]?.length ?? 0) >= armed.max ? null : armed.slot };
+    }
+  }
+  const slot: PairSlot | undefined = subjectSlots(pairing, id)[0];
+  if (!slot) return null;
+  if (state.armed === slot.slot) return { picks: state.picks, armed: null };
+  if (slot.allowed.length === 1) {
+    const picks = pairTablePick(asked, state.picks, slot.slot, slot.allowed[0]!.index);
+    return picks ? { picks, armed: null } : null;
+  }
+  return { picks: state.picks, armed: slot.slot };
+}
+
+/** The table with the drafted pairs on it: an attacker points at the seat
+ * it will attack, in that seat's colour; blockers and what they block carry
+ * a badge naming each other. A creature with an attack requirement carries
+ * core's words for it from the start. Display only; the answer is the draft. */
+export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: DecisionRequest, picks: TableDraft): PlayTableModel {
+  const pairs = draftedPairs(pairing, picks);
+  const required = pairing.slots.filter((slot) => slot.requirement && slot.subject.handle);
+  if (!pairs.length && !required.length) return model;
+  const tones = new Map(model.opponents?.map((seat) => [seat.id, seat.tone ?? 0]));
+  const seatOf = new Map<string, string>();
+  model.opponents?.forEach((seat) => seat.cards.forEach((card) => seatOf.set(card.id, seat.id)));
+  const extra = new Map<string, { attack?: PlayCard['attack']; marks: PlayBadge[] }>();
+  const at = (id: string) => { let e = extra.get(id); if (!e) extra.set(id, e = { marks: [] }); return e; };
+  for (const slot of required) at(slot.subject.handle!).marks.push({ key: 'requirement', short: '', icon: 'attack', label: slot.requirement!, tone: 'accent' });
+  const into = new Map<string, string[]>();
+  for (const { slot, partner } of pairs) {
+    const subject = slot.subject.handle;
+    if (!subject) continue;
+    const c = asked.candidates[partner.index];
+    if (pairing.role === 'attack') {
+      const seat = c?.candidate === 'player' ? seatHandle(c.player) : partner.handle ? seatOf.get(partner.handle) : undefined;
+      const short = `→ ${c?.candidate === 'player' ? c.player + 1 : commanderShort(partner.label)}`;
+      at(subject).attack = { seat: seat ?? '', short, label: `Will attack ${partner.label}`, tone: seat ? tones.get(seat) ?? 0 : 0 };
+    } else {
+      // A copy's number ("Saproling · 2") stays where the name does not fit.
+      const [name = '', copy] = partner.label.split(' · ');
+      at(subject).marks.push({ key: `pair:${partner.index}`, short: pairing.role === 'block' ? 'Blocks' : '→', named: commanderShort(name), ...(copy ? { value: `· ${copy}` } : {}),
+        label: `${pairing.role === 'block' ? 'Will block' : 'Paired with'} ${partner.label}`, tone: 'accent' });
+    }
+    if (partner.handle && !partner.handle.startsWith('seat:')) into.set(partner.handle, [...(into.get(partner.handle) ?? []), slot.subject.label]);
+  }
+  for (const [id, names] of into) {
+    const verb = pairing.role === 'attack' ? 'Attacked' : pairing.role === 'block' ? 'Blocked' : 'Paired';
+    at(id).marks.push({ key: 'paired', short: `${verb} ×${names.length}`, label: `${pairing.role === 'pair' ? verb : `Will be ${verb.toLowerCase()}`} by ${names.join(', ')}`, tone: 'bad' });
+  }
+  const card = (c: PlayCard): PlayCard => {
+    const e = extra.get(c.id);
+    const attachments = c.attachments?.map(card);
+    return { ...c, ...(e?.attack ? { attack: e.attack } : {}), ...(e?.marks.length ? { marks: [...(c.marks ?? []), ...e.marks.map((m) => ({ ...m, choice: true }))] } : {}), ...(attachments ? { attachments } : {}) };
+  };
+  const rows = (lanes: PlayTableModel['battlefield']) => lanes.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(card) })));
+  return { ...model, battlefield: rows(model.battlefield),
+    ...(model.opponents ? { opponents: model.opponents.map((seat) => ({ ...seat, cards: seat.cards.map(card), ...(seat.battlefield ? { battlefield: rows(seat.battlefield) } : {}) })) } : {}) };
+}
+
+/** Keep the announced target visible when the draft changes. A hit marks
+ * its damaging object, never the source of the replacement effect. */
+export function withSlotMarks(table: PlayTableModel, { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases }: {
+  readonly view: View;
+  readonly chipNames: ReadonlyMap<string, string>;
+  readonly tones: ReadonlyMap<number, number>;
+  readonly request: DecisionRequest | null;
+  readonly current: boolean;
+  readonly pick: TablePick | null;
+  readonly asked: DecisionRequest | null;
+  readonly explanation: DecisionContext | null;
+  readonly picks: TableDraft;
+  readonly aliases: ReadonlyMap<string, string>;
+}): PlayTableModel {
+  const marks = new Map<string, PlayBadge[]>();
+  const mark = (id: string, badge: PlayBadge) => {
+    const handle = aliases.get(id) ?? id;
+    const list = marks.get(handle) ?? [];
+    if (!list.some((item) => item.key === badge.key)) list.push(badge);
+    marks.set(handle, list);
+  };
+  for (const [handle, badge] of pickMarks(view, chipNames, tones, request?.player === view.viewer)) mark(handle, badge);
+  if (current && pick && asked && explanation) {
+    for (const { hit, text } of explanation.candidates ?? []) {
+      const id = hit?.damage_source.current;
+      if (id && hit?.source_ordinal) mark(id, { key: 'hit', short: String(hit.source_ordinal), label: text, tone: 'accent' });
+    }
+    explanation.slots?.forEach(({ original, name }, i) => {
+      if (!original) return;
+      const offered = pick.options.find((option) => option.slot === i && option.index === original.candidate);
+      const id = offered?.handle ?? original.object ?? original.stack;
+      if (id) mark(id, { key: `original-${i}`, short: `↩${i + 1}`, label: name, tone: 'neutral' });
+    });
+    targetSlots(asked, explanation)?.forEach(({ slot, name }, i) => {
+      for (const index of picks[slot] ?? []) {
+        const handle = pick.options.find((option) => option.index === index && option.slot === slot)?.handle;
+        if (handle) mark(handle, { key: `slot-${slot}`, short: String(i + 1), label: name, tone: 'accent' });
+      }
+    });
+  }
+  if (!marks.size) return table;
+  const marked = (card: PlayCard) => {
+    const rows = marks.get(card.id);
+    if (!rows) return card;
+    // Identical sources need separate badges even when normally piled.
+    const split = rows.some((row) => row.key.startsWith('original-') || row.key === 'hit' || row.key === 'kept' || row.key === 'chosen');
+    // Picks for different targets keep their own numbers; alike picks for one share a pile.
+    const stackKey = split || !card.stackKey ? null : JSON.stringify([card.stackKey, ...rows.map((row) => row.key)]);
+    return { ...card, stackKey, marks: [...rows.map((row) => ({ ...row, choice: true })), ...(card.marks ?? [])] };
+  };
+  const next = mapCards(table, marked);
+  return table.stack ? { ...next, stack: { ...table.stack, cards: table.stack.cards.map(marked) } } : next;
+}
+
+/** The creatures attacking the viewer as a front row on their board, as
+ * the playtester shows them, so a blocker drops on the attacker it blocks.
+ * They keep their controller's seat: only core's offers act on them. */
+export function withAttackers(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>): PlayTableModel {
+  const attackers = view.combat.filter((attack) => attack.defender === view.viewer).flatMap((attack) => {
+    const card = cards.get(attack.attacker);
+    return card ? [card] : [];
+  });
+  if (!attackers.length) return model;
+  return { ...model, battlefield: [[{ id: 'attackers', label: 'Attacking you', cards: attackers }], ...model.battlefield] };
+}
+
+/** The table as a move from the hand leaves it: a land in its matching
+ * stack or a new slot, a spell on top of the stack. Display only. */
+export function withMove(model: PlayTableModel, move: Move | null): PlayTableModel {
+  const card = move && move.to !== 'pass' ? model.hand.cards.find((c) => c.id === move.id) : undefined;
+  if (!move || !card) return model;
+  const hand = { ...model.hand, cards: model.hand.cards.filter((c) => c !== card) };
+  if (move.to === 'stack') return { ...model, hand, stack: { id: 'stack', label: 'Stack', ...model.stack, cards: [...model.stack?.cards ?? [], card] } };
+  const land = { ...card, tapped: false };
+  return { ...model, hand, battlefield: model.battlefield.map((row) => row.map((lane) => lane.id === 'lands' ? { ...lane, cards: [...lane.cards, land] } : lane)) };
+}
+
+/** The table with card `id`, in hand or on the battlefield, shown as what
+ * the viewer is answering, out of its pile. Display only. */
+export function withCurrent(model: PlayTableModel, id: string): PlayTableModel {
+  return mapCards(model, (card) => card.id === id ? { ...card, current: true, stackKey: null } : card);
+}
+
+/** The table with each copy a choice can turn on out of its alike copies'
+ * pile, the reason among its facts: a creature that can't attack or tap yet
+ * (CR 302.6), what the stack or an effect points at, and those `answered`
+ * for one by one. Copies with the same reasons share a pile. */
+export function withReasons(model: PlayTableModel, view: View | null, answered: readonly string[]): PlayTableModel {
+  const reasons = new Map<string, Set<string>>();
+  const add = (id: string, why: string) => { reasons.set(id, (reasons.get(id) ?? new Set()).add(why)); };
+  for (const o of view?.objects ?? []) {
+    if (o.zone.zone === 'battlefield' && isType(o, 'creature') && !o.attack_ready && !o.keywords?.includes('haste')) add(o.handle, 'Summoning sick');
+  }
+  if (view) {
+    for (const card of model.stack?.cards ?? []) for (const target of card.onStack?.targets ?? []) if (target.card) add(target.card, `Targeted by ${card.face.name}`);
+    for (const effect of model.effects ?? []) for (const id of effect.cards ?? []) add(id, `Affected by ${effect.source.name}`);
+  }
+  for (const id of answered) add(id, 'Already answered for');
+  return reasons.size ? mapCards(model, (card) => {
+    const why = [...reasons.get(card.id) ?? []].sort();
+    return why.length && card.stackKey ? { ...card, stackKey: JSON.stringify([card.stackKey, why]), facts: [...card.facts ?? [], ...why] } : card;
+  }) : model;
+}
+
+/** Every card in play and in hand, opponents' included, through `card`. */
+export function mapCards(model: PlayTableModel, card: (c: PlayCard) => PlayCard): PlayTableModel {
+  const each = (c: PlayCard): PlayCard => { const next = card(c); return next.attachments ? { ...next, attachments: next.attachments.map(each) } : next; };
+  const rows = (rows: readonly (readonly PlayLane[])[]) => rows.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(each) })));
+  return { ...model, hand: { ...model.hand, cards: model.hand.cards.map(each) }, battlefield: rows(model.battlefield),
+    ...(model.opponents ? { opponents: model.opponents.map((seat) => ({ ...seat, cards: seat.cards.map(each), ...(seat.battlefield ? { battlefield: rows(seat.battlefield) } : {}) })) } : {}) };
+}
+
+/** The table with these permanents shown tapped. While a cost is paid
+ * (`held`: what was tapped when it began), one tapped since is committed
+ * instead, in its untapped place. Display only. */
+export function withTapped(model: PlayTableModel, ids: ReadonlySet<string>, held: ReadonlySet<string> | null): PlayTableModel {
+  if (!ids.size && !held) return model;
+  const card = (c: PlayCard): PlayCard => {
+    if (ids.has(c.id)) return { ...c, committed: true };
+    const attachments = c.attachments?.map(card);
+    return { ...c, ...(attachments && { attachments }), ...(held && c.tapped && !held.has(c.id) && { tapped: false, committed: true }) };
+  };
+  return { ...model, battlefield: model.battlefield.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(card) }))) };
+}
+
+/** Handles a click on the visible table reaches: cards that take a choice
+ * and every seat. Pile tops only show; their choices are prompt buttons. */
+export function clickable(model: PlayTableModel): Set<string> {
+  const all = new Set<string>();
+  const add = (card: PlayCard) => { all.add(card.id); card.attachments?.forEach(add); };
+  model.battlefield.flat().forEach((lane) => lane.cards.forEach(add));
+  model.opponents?.forEach((seat) => { all.add(seat.id); seat.cards.forEach(add); });
+  if (model.player.id) all.add(model.player.id);
+  model.hand.cards.forEach(add);
+  model.stack?.cards.forEach(add);
+  model.player.zones.forEach((zone) => zone.cards.forEach(add));
+  return all;
+}
+
+/** Every card on the table by handle, for names and images, then every
+ * other visible object (graveyard and exile cards below the top, library
+ * cards a search shows). */
+export function tableCards(model: LiveTableModel): Map<string, PlayCard> {
+  const all = new Map<string, PlayCard>();
+  const add = (card: PlayCard) => { all.set(card.id, card); card.attachments?.forEach(add); };
+  model.battlefield.flat().forEach((lane) => lane.cards.forEach(add));
+  model.opponents?.forEach((seat) => seat.cards.forEach(add));
+  model.hand.cards.forEach(add);
+  model.stack?.cards.forEach(add);
+  model.player.zones.forEach((zone) => zone.cards.forEach(add));
+  model.piles.forEach((pile) => { if (pile.top) add(pile.top); });
+  for (const [id, card] of model.objects) if (!all.has(id)) all.set(id, card);
+  return all;
+}
+
+/** A stack card's name without its kind: "Impact Tremors: trigger" is Impact Tremors. */
+export function sourceName(name: string | undefined): string | undefined {
+  return name?.replace(/: (trigger|ability)$/, '');
+}
+
+/** A stack object's card in the latest view that held it. */
+export function lastStacked(beats: LiveBeats | undefined, id: string): PlayCard | undefined {
+  const step = beats?.trail.findLast((s) => s.observation.view.stack.some((e) => (e.handle ?? e.spell) === id));
+  return step && beats!.stackAt(step)?.find((card) => card.id === id);
+}
+
+/** JSON with object keys sorted: one yield as both the client and the host write it. */
+export function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) => v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).filter(([, x]) => x != null).sort(([a], [b]) => a < b ? -1 : 1)) : v);
+}
+
+/** The hand in the player's order: cards they placed keep their places and
+ * any others follow in core's order. */
+export function withHandOrder(model: PlayTableModel, order: readonly string[]): PlayTableModel {
+  if (!order.length) return model;
+  const rank = new Map(order.map((id, i) => [id, i]));
+  const cards = [...model.hand.cards].sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length));
+  return cards.every((card, i) => card === model.hand.cards[i]) ? model : { ...model, hand: { ...model.hand, cards } };
+}
+
+/** A pick whose every slot offers nothing and needs nothing: its only answer is none. */
+export function nothingToChoose(request: DecisionRequest): boolean {
+  return request.shape.shape === 'pick' && request.shape.slots.every((slot) => slot.allowed.length === 0 && slot.min === 0);
+}
+
+export function listNames(names: readonly string[]): string {
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+/** The ids with the moving ones lifted out and put back before `before`
+ * (at the end for null); unchanged when `before` is itself moving. */
+export function moveBefore(ids: readonly string[], moving: readonly string[], before: string | null): readonly string[] {
+  if (before && moving.includes(before)) return ids;
+  const rest = ids.filter((id) => !moving.includes(id));
+  const at = before ? rest.indexOf(before) : rest.length;
+  return [...rest.slice(0, at < 0 ? rest.length : at), ...moving, ...rest.slice(at < 0 ? rest.length : at)];
+}

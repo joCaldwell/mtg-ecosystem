@@ -39,6 +39,7 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
+import blocker_labels
 from inputs import current_archive
 from rework_sweep_guardrails import SINGLE_PRODUCER_ENUMS, binder_guardrails, guardrails
 
@@ -226,9 +227,22 @@ def sdk_names(export, presentation):
     """`Type`, `Type.field[.field]` and `Type.field=tag`; a root's own body is `root:<name>`.
     Definitions are Rust type names, shared across roots, so they carry no root."""
     names = set()
-    roots = {name: value for name, value in export['schema'].items() if isinstance(value, dict)}
-    roots.update(bootstrap=export['bootstrap'], presentation=presentation)
-    for root, schema in sorted(roots.items()):
+    protocol = export['schema']
+    if isinstance(protocol.get('$defs'), dict) and isinstance(protocol.get('roots'), dict):
+        defs = protocol['$defs']
+        for root, ref in sorted(protocol['roots'].items()):
+            names.add(f'root:{root}')
+            target = ref.get('$ref', '') if isinstance(ref, dict) else ''
+            if target.startswith('#/$defs/'):
+                schema_names(defs.get(target[len('#/$defs/'):]), f'root:{root}', names)
+        for name, definition in defs.items():
+            names.add(name)
+            schema_names(definition, name, names)
+        standalone_roots = {'bootstrap': export['bootstrap'], 'presentation': presentation}
+    else:
+        standalone_roots = {name: value for name, value in protocol.items() if isinstance(value, dict)}
+        standalone_roots.update(bootstrap=export['bootstrap'], presentation=presentation)
+    for root, schema in sorted(standalone_roots.items()):
         names.add(f'root:{root}')
         schema_names({key: value for key, value in schema.items() if key != 'definitions'}, f'root:{root}', names)
         for name, definition in (schema.get('definitions') or {}).items():
@@ -372,6 +386,7 @@ def compile_outputs(sim, tier_scan, archive, out):
                 pool.submit(run_to, [sim, 'catalog', 'build-ir', archive, '--out', out / 'bulk'], out / 'bulk-build.json')]
         for job in jobs:
             job.result()
+    blocker_labels.label_coverage(out / 'coverage')
     run_to([tier_scan, out / 'bulk/catalog.json'], out / 'tiers.json')
 
 

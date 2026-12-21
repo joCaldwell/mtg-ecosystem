@@ -172,6 +172,8 @@ impl VerbDesc for Counters {
             }
             (Verb::DesignateObjects { on, designation }, None) => {
                 match (designation, on) {
+                    // CR 723.3a checks for a prepare spell at resolution.
+                    (ObjectDesignation::Prepared, _) => {}
                     (
                         ObjectDesignation::RingBearer,
                         SetExpr::Pool {
@@ -272,7 +274,7 @@ impl VerbDesc for Counters {
                         && walk
                             .env
                             .event
-                            .is_some_and(|event| event.pattern().supplies_battlefield_object(*role))
+                            .is_some_and(|event| event.supplies_battlefield_object(*role))
                 }
                 _ => false,
             } && match from {
@@ -408,15 +410,18 @@ impl Walk<'_, '_> {
     /// CR 400.7d, 702.51c: only the spell itself, or its permanent's own
     /// entry, reads what was tapped to pay for that spell.
     fn tapped_for(&self) -> Result<(), KirError> {
+        if self.scan {
+            return Ok(());
+        }
         let own = match self.env.context {
             Context::Spell => true,
             Context::Triggered => self
                 .env
                 .event
-                .is_some_and(|event| *event.pattern() == EventPattern::self_enters()),
+                .is_some_and(|event| *event == EventPattern::self_enters()),
             Context::Activated => false,
         };
-        if self.scan || own && !self.nested_trigger {
+        if own && !self.nested_trigger {
             Ok(())
         } else {
             scope("permanents tapped for another object's cost")
@@ -532,6 +537,9 @@ pub(crate) fn counter_capabilities(counter: &CounterKind, out: &mut BTreeSet<Cap
         }
         CounterKind::Lore => {
             out.insert(Capability::SagaV1);
+        }
+        CounterKind::Level => {
+            out.insert(Capability::LevelCountersV1);
         }
         CounterKind::Time => {
             out.insert(Capability::TimeCountersV1);

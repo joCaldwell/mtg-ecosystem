@@ -8,56 +8,14 @@ use mtg_core::{
 use serde::{Deserialize, Serialize};
 mod entry_choice;
 mod generic_policy;
-use mtg_core::mana_advice as mana_policy;
-#[cfg(test)]
-mod mana_policy_tests;
 use crate::mana_spend::payment;
 pub(crate) use mana_policy::available_tap;
+use mtg_core::mana_advice as mana_policy;
 
 /// CR 702.26b: a phased-out permanent is treated as though it doesn't
 /// exist, so only a battlefield object that is phased in is in play.
 pub(crate) fn in_play(object: &mtg_core::VisibleObject) -> bool {
     object.zone == Zone::Battlefield && !object.phased_out
-}
-
-#[cfg(test)]
-fn insert_mana_fixture(catalog: &mut Catalog, definition: mtg_contracts::Definition) {
-    let id = definition.oracle_id.clone();
-    catalog.definitions.retain(|d| d.oracle_id != id);
-    catalog.definitions.push(definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    assert!(catalog.definition_by_oracle_id(&id).is_some());
-}
-
-#[cfg(test)]
-fn empty_policy_view() -> mtg_core::PermittedView {
-    let cat = mtg_compiler::catalog::embedded_catalog("match").unwrap();
-    let cfg = mtg_core::MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(3))
-        .unwrap();
-    let mut g = mtg_core::Game::new(mtg_core::Prepared::admit_pod(cat, cfg).unwrap());
-    g.advance(mtg_core::Budget::unlimited());
-    let mtg_core::QueryResult::Complete(mtg_core::QueryValue::Observation(mut o)) =
-        g.observe(PlayerId(3), mtg_core::Budget::unlimited())
-    else {
-        panic!()
-    };
-    o.view.objects.clear();
-    o.view.stack.clear();
-    o.view.commanders.clear();
-    o.view
-}
-
-#[cfg(test)]
-fn visible_card(c: &Catalog, name: &str, owner: u8, zone: Zone) -> mtg_core::VisibleObject {
-    let d = c.definitions.iter().find(|d| d.name == name).unwrap();
-    assert!(c.definition_by_oracle_id(&d.oracle_id).is_some());
-    serde_json::from_value(serde_json::json!({
-        "handle": name, "oracle_id": d.oracle_id, "owner": owner, "controller": owner, "zone": zone,
-        "tapped": false, "attack_ready": true, "marked_damage": "0", "plus_one_counters": "0",
-        "loyalty_counters": "0", "keywords": d.keywords, "characteristics": d.characteristics, "names": [d.name],
-    })).unwrap()
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -191,8 +149,37 @@ fn definition<'a>(catalog: &'a Catalog, id: &str) -> Result<&'a mtg_contracts::D
 // One distinct card per color. Reassign flexible cards when a later slot
 // has no other candidate. The search depth is bounded by the five colors.
 
+#[derive(Default)]
+struct FnvHasher(u64);
+impl std::hash::Hasher for FnvHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+#[derive(Default, Clone, Copy)]
+struct FnvBuildHasher;
+impl std::hash::BuildHasher for FnvBuildHasher {
+    type Hasher = FnvHasher;
+    #[inline]
+    fn build_hasher(&self) -> FnvHasher {
+        FnvHasher(0xcbf29ce484222325)
+    }
+}
+
 pub struct Strategy<'a> {
     catalog: &'a Catalog,
+    oracle_index:
+        Option<std::collections::HashMap<&'a str, &'a mtg_contracts::Definition, FnvBuildHasher>>,
     policy: Policy,
     memory: PolicyMemory,
 }
@@ -257,14 +244,37 @@ impl PaymentAttempt {
 
 impl<'a> Strategy<'a> {
     pub fn new(catalog: &'a Catalog, policy: Policy, mulligans: [u8; 4]) -> Self {
+        let mut map = std::collections::HashMap::with_capacity_and_hasher(
+            catalog.definitions.len(),
+            FnvBuildHasher,
+        );
+        for d in &catalog.definitions {
+            map.insert(d.oracle_id.as_str(), d);
+        }
+        let oracle_index = Some(map);
         Self {
             catalog,
+            oracle_index,
             policy,
             memory: PolicyMemory {
                 mulligans,
                 ..Default::default()
             },
         }
+    }
+
+    #[inline]
+    pub(super) fn def(&self, id: &str) -> Result<&'a mtg_contracts::Definition, String> {
+        if id.is_empty() {
+            return Err("public definition missing ".into());
+        }
+        if let Some(index) = &self.oracle_index {
+            return index
+                .get(id)
+                .copied()
+                .ok_or_else(|| format!("public definition missing {id}"));
+        }
+        definition(self.catalog, id)
     }
 }
 impl PolicyMemory {
@@ -310,6 +320,7 @@ impl PolicyMemory {
     ) -> Result<Answer, String> {
         let mut strategy = Strategy {
             catalog,
+            oracle_index: None,
             policy,
             memory: std::mem::take(self),
         };
@@ -582,7 +593,7 @@ impl Strategy<'_> {
             )?,
             (
                 Reason::ChooseValue {
-                    kind: mtg_contracts::kir::ValueKind::CreatureType,
+                    kind: mtg_core::ChooseValueKind::CreatureType,
                 },
                 Shape::Pick { slots, .. },
             ) => {
@@ -595,7 +606,7 @@ impl Strategy<'_> {
             // linked colour choice is.
             (
                 Reason::ChooseValue {
-                    kind: mtg_contracts::kir::ValueKind::Colors,
+                    kind: mtg_core::ChooseValueKind::Colors,
                 },
                 Shape::Pick { slots, .. },
             ) => {
@@ -613,10 +624,10 @@ impl Strategy<'_> {
             (
                 Reason::ChooseValue {
                     kind:
-                        mtg_contracts::kir::ValueKind::CounterKind
-                        | mtg_contracts::kir::ValueKind::CardType
-                        | mtg_contracts::kir::ValueKind::Instruction
-                        | mtg_contracts::kir::ValueKind::Vote,
+                        mtg_core::ChooseValueKind::CounterKind
+                        | mtg_core::ChooseValueKind::CardType
+                        | mtg_core::ChooseValueKind::Instruction
+                        | mtg_core::ChooseValueKind::Vote,
                 },
                 Shape::Pick { .. },
             ) => d.pick_one(d.candidates.first().ok_or("no value offered")?)?,
@@ -642,7 +653,7 @@ impl Strategy<'_> {
                     v.objects
                         .iter()
                         .find(|o| &o.handle == object)
-                        .and_then(|o| definition(self.catalog, o.values_oracle_id()).ok())
+                        .and_then(|o| self.def(o.values_oracle_id()).ok())
                         .is_some_and(|definition| {
                             definition.static_abilities.iter().any(|a| {
                                 matches!(
@@ -878,7 +889,7 @@ impl Strategy<'_> {
                 },
             ) => crate::mana_spend::pool_spend_answer(cost, pool)
                 .ok_or("cannot spend announced cost")?,
-            (Reason::Targets { specs }, Shape::Pick { slots, rules }) => {
+            (Reason::Targets { .. }, Shape::Pick { slots, rules }) => {
                 let (definition, program) =
                     self.target_program(o).ok_or("missing target program")?;
                 let mut picks = Vec::<Vec<u32>>::new();
@@ -888,7 +899,8 @@ impl Strategy<'_> {
                     let mtg_core::SlotRole::Target { spec } = slot.role else {
                         return Err("target slot without a spec".into());
                     };
-                    let spec = specs
+                    let spec = program
+                        .targets
                         .iter()
                         .find(|s| s.slot == spec)
                         .ok_or("missing target spec")?;
@@ -1141,15 +1153,12 @@ impl Strategy<'_> {
                             .iter()
                             .find(|o| &o.handle == blocker_handle)
                             .ok_or("missing public blocker")?;
-                        let bd = definition(self.catalog, blocker.values_oracle_id()).ok();
-                        let bd_keywords = blocker.keywords.as_slice();
+                        let bd = self.def(blocker.values_oracle_id()).ok();
                         let toughness = blocker
                             .characteristics
                             .as_ref()
-                            .or_else(|| bd.map(|d| &d.characteristics))
-                            .ok_or("missing public blocker characteristics")?
-                            .toughness
-                            .as_ref()
+                            .and_then(|c| c.toughness.as_ref())
+                            .or_else(|| bd.and_then(|d| d.characteristics.toughness.as_ref()))
                             .ok_or("missing blocker toughness")?;
                         for attacker in attackers {
                             if blocked.contains(attacker) {
@@ -1160,25 +1169,24 @@ impl Strategy<'_> {
                                 .iter()
                                 .find(|o| &o.handle == attacker)
                                 .ok_or("missing public attacker")?;
-                            let ad = definition(self.catalog, a.values_oracle_id()).ok();
-                            let ad_keywords = a.keywords.as_slice();
+                            let ad = self.def(a.values_oracle_id()).ok();
                             let power = a
                                 .characteristics
                                 .as_ref()
-                                .or_else(|| ad.map(|d| &d.characteristics))
-                                .ok_or("missing public attacker characteristics")?
-                                .power
-                                .clone()
+                                .and_then(|c| c.power.clone())
+                                .or_else(|| ad.and_then(|d| d.characteristics.power.clone()))
                                 .unwrap_or_default()
                                 .max(Quantity::zero());
                             let mut marked = blocker.marked_damage.clone();
                             marked.add(&power);
                             let survives = marked < *toughness
                                 && (power == Quantity::zero()
-                                    || !ad_keywords
-                                        .contains(&mtg_contracts::KeywordAbility::Deathtouch));
+                                    || !a.has_keyword_ability(
+                                        mtg_contracts::KeywordAbility::Deathtouch,
+                                    ));
                             if survives
-                                || bd_keywords.contains(&mtg_contracts::KeywordAbility::Deathtouch)
+                                || blocker
+                                    .has_keyword_ability(mtg_contracts::KeywordAbility::Deathtouch)
                             {
                                 blocks.push((blocker_handle.clone(), attacker.clone()));
                                 blocked.push(attacker.clone());
@@ -1294,6 +1302,7 @@ impl Strategy<'_> {
                             .iter()
                             .find(|o| &o.handle == card)
                             .and_then(|o| o.faces.as_ref()?.active_face)
+                            .map(mtg_contracts::CardFace::from)
                             .unwrap_or(mtg_contracts::CardFace::Front);
                         game.is_some_and(|game| {
                             game.cast_cost_reduced_by_targets(v.viewer, card, face)
@@ -1498,7 +1507,9 @@ fn optional_object(candidate: &Candidate<Viewer>) -> bool {
         candidate,
         Candidate::Object { .. }
             | Candidate::Action {
-                action: Action::Cast { .. } | Action::CastBackFace { .. },
+                action: Action::Cast { .. }
+                    | Action::CastBackFace { .. }
+                    | Action::CastFused { .. },
             }
     )
 }

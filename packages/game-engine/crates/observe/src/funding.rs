@@ -41,7 +41,7 @@ pub fn intrinsic_supply(
             || !ch.has_type(CardKind::Land)
             || ch.has_type(CardKind::Creature)
                 && !object.attack_ready
-                && !object.keywords.contains(&KeywordAbility::Haste)
+                && !object.has_keyword_ability(KeywordAbility::Haste)
         {
             continue;
         }
@@ -81,11 +81,14 @@ pub(super) fn funding(
                 // CR 113.10a: a granted ability's grantor is priced by the
                 // exact rules decision.
                 Action::ActivateAbility { .. } => return 2,
-                // The exact rules decision prices a face-down cast and the
-                // special actions (CR 116.2b, 702.37a, e, 702.143a).
+                // The exact rules decision prices a face-down or fused cast
+                // and the special actions (CR 116.2b, 702.37a, e, 702.102c,
+                // 702.143a).
                 Action::CastFaceDown { .. }
+                | Action::CastFused { .. }
                 | Action::TurnFaceUp { .. }
-                | Action::ExileFromHand { .. } => return 2,
+                | Action::ExileFromHand { .. }
+                | Action::UnlockDoor { .. } => return 2,
                 _ => return 1,
             };
             let Some(obj) = v.objects.iter().find(|obj| &obj.handle == h) else {
@@ -95,6 +98,9 @@ pub(super) fn funding(
             // the values that define it: a copy's copied card, or the card a
             // gained ability is printed on, as that printed ability.
             let (oracle_id, printed) = match action {
+                // CR 702.140e: the exact decision prices a merged
+                // permanent's ability, which its index alone doesn't place.
+                Action::ActivateAbility { .. } if !obj.merged.is_empty() => return 2,
                 Action::ActivateAbility {
                     ability: ActivatedAbilityIdentity::Printed { index },
                     ..
@@ -107,7 +113,13 @@ pub(super) fn funding(
                     ..
                 } => match obj.gained_abilities.get(*index as usize) {
                     Some(gained) if gained.face.is_front() => {
-                        (gained.oracle_id.as_str(), gained.index)
+                        match gained.location {
+                            mtg_view::GainedAbilityLocation::Printed { index } => {
+                                (gained.oracle_id.as_str(), index)
+                            }
+                            // The exact decision prices a quoted activation.
+                            mtg_view::GainedAbilityLocation::Exception { .. } => return 2,
+                        }
                     }
                     _ => return 2,
                 },

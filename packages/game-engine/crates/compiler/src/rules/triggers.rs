@@ -156,7 +156,8 @@ fn event_caster(who: &ast::PlayerRef, context: Context) -> Result<PlayerExpr, Fa
 /// CR 201.5, 700.7, 603.2: the trigger's event roles, and whether its event
 /// object is the source itself ("when this creature enters").
 pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
-    let event = EventRoles::of(condition.pattern());
+    // CR 603.8: a state trigger has no event, so it supplies no roles.
+    let event = condition.event().map(EventRoles::of).unwrap_or_default();
     Scope {
         event,
         event_is_source: event.has_source_object(),
@@ -176,7 +177,7 @@ pub(crate) fn triggered_effects(
     vars: &VarIds,
 ) -> Result<(), Failure> {
     let block_id = source_block(block)?;
-    let taps_for_mana = condition.pattern().taps_for_mana();
+    let taps_for_mana = condition.event().is_some_and(EventPattern::taps_for_mana);
     if taps_for_mana
         && effects
             .iter()
@@ -188,7 +189,7 @@ pub(crate) fn triggered_effects(
     {
         return Err(trigger_field("mana-production", "immediate-body"));
     }
-    if *condition.pattern() == EventPattern::self_enters()
+    if condition.event() == Some(&EventPattern::self_enters())
         && intervening == Some(&kir::HistoryQuery::own_cast().compare(kir::Cmp::AtLeast, 1.into()))
         && let [
             ast::Sentence {
@@ -225,7 +226,9 @@ pub(crate) fn triggered_effects(
             block,
             &mut BTreeMap::new(),
             Scope {
-                own_zone_source: crate::compose::graveyard_source(condition.pattern(), effects),
+                own_zone_source: condition
+                    .event()
+                    .is_some_and(|event| crate::compose::graveyard_source(event, effects)),
                 ..trigger_scope(condition)
             },
             Context::Triggered,
@@ -236,4 +239,35 @@ pub(crate) fn triggered_effects(
         return Err(trigger_field("mana-production", "targets"));
     }
     Ok(())
+}
+
+/// CR 700.2, 608.2c: a later chosen mode of a modal trigger, appended to the
+/// selection's program above the modes before it, whose targets and
+/// instructions its references never reach.
+pub(crate) fn append_triggered_mode(
+    condition: &TriggerCondition,
+    effects: &[ast::Sentence],
+    block: usize,
+    program: &mut SpellProgram,
+    vars: &VarIds,
+) -> Result<(), Failure> {
+    let floor = Floor {
+        targets: program.targets.len(),
+        instructions: program.instructions.len(),
+    };
+    append_spell_effects(
+        program,
+        effects,
+        block,
+        &mut BTreeMap::new(),
+        Scope {
+            own_zone_source: condition
+                .event()
+                .is_some_and(|event| crate::compose::graveyard_source(event, effects)),
+            floor,
+            ..trigger_scope(condition)
+        },
+        Context::Triggered,
+        vars,
+    )
 }

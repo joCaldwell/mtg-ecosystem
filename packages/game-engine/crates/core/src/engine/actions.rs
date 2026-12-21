@@ -217,8 +217,15 @@ pub struct GrantorRecord {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolutionChoice {
-    CopyTargets { progress: spell_copy::CopyProgress },
-    Retarget { affected: StackId },
+    CopyTargets {
+        progress: spell_copy::CopyProgress,
+    },
+    Retarget {
+        affected: StackId,
+    },
+    /// CR 702.140c: whether the resolving spell merges over or under its
+    /// target.
+    MergePlace,
 }
 impl RulesTxn {
     #[inline]
@@ -258,7 +265,7 @@ impl RulesTxn {
         source: &Characteristics,
         source_object: Option<ObjectId>,
         entry: Option<&StackInstance>,
-        selected: &mut Vec<ObjectId>,
+        selected: &mut Vec<TargetEntity>,
     ) -> Result<bool, String> {
         has_distinct_targets(self, specs, player, source, source_object, entry, selected)
     }
@@ -527,19 +534,38 @@ fn has_distinct_targets(
     source: &Characteristics,
     source_object: Option<ObjectId>,
     entry: Option<&StackInstance>,
-    selected: &mut Vec<ObjectId>,
+    selected: &mut Vec<TargetEntity>,
 ) -> Result<bool, String> {
     let Some(spec) = specs.get(selected.len()) else {
         return Ok(true);
     };
-    for object in txn.state.rules.objects.values() {
+    // The checker pairs distinct slots of one route: objects ("another
+    // target") or players ("each mode must target a different player").
+    let candidates: Vec<TargetEntity> = if spec.route() == Some(TargetRoute::Player) {
+        txn.eligible_players(&spec.domain, player)?
+            .into_iter()
+            .map(|player| TargetEntity::Player { player })
+            .collect()
+    } else {
+        txn.state
+            .rules
+            .objects
+            .values()
+            .map(|object| TargetEntity::Object { object: object.id })
+            .collect()
+    };
+    for candidate in candidates {
         if spec
             .announcement
             .distinct_from
             .iter()
-            .any(|&prior| selected[prior as usize] == object.id)
-            || !txn.object_target_legal_by(
-                object.id,
+            .any(|&prior| selected[prior as usize] == candidate)
+        {
+            continue;
+        }
+        if let TargetEntity::Object { object } = candidate
+            && !txn.object_target_legal_by(
+                object,
                 player,
                 source,
                 source_object,
@@ -550,7 +576,7 @@ fn has_distinct_targets(
         {
             continue;
         }
-        selected.push(object.id);
+        selected.push(candidate);
         let possible =
             txn.has_distinct_targets(specs, player, source, source_object, entry, selected)?;
         selected.pop();
@@ -725,6 +751,10 @@ fn actions_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             frame,
             choice: ResolutionChoice::Retarget { affected },
         } => txn.retarget_request(frame, *affected),
+        Frame::ResolutionChoice {
+            frame,
+            choice: ResolutionChoice::MergePlace,
+        } => txn.merge_place_request(frame),
         _ => Ok(None),
     }
 }
@@ -761,6 +791,10 @@ fn actions_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
             frame,
             choice: ResolutionChoice::Retarget { affected },
         } => return txn.retarget_step(frame, affected),
+        Frame::ResolutionChoice {
+            frame,
+            choice: ResolutionChoice::MergePlace,
+        } => return txn.merge_place_step(frame),
         _ => return Err("action frame invariant".into()),
     }
     Ok(())
@@ -1013,6 +1047,13 @@ fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
     } = &txn.state.rules.frame
     {
         txn.retarget_request(frame, *affected)?;
+    }
+    if let Frame::ResolutionChoice {
+        frame,
+        choice: ResolutionChoice::MergePlace,
+    } = &txn.state.rules.frame
+    {
+        txn.merge_place_request(frame)?;
     }
     Ok(())
 }

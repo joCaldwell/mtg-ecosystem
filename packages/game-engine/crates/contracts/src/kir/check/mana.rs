@@ -93,19 +93,11 @@ pub fn mana_rider(node: &Node) -> Result<(), KirError> {
     }
 }
 
-/// CR 605.1b, 605.4a: these occurrences happen independently of
-/// activating or resolving a mana ability or adding mana.
-fn stack_mana_trigger(pattern: &EventPattern) -> bool {
-    pattern.alternatives().all(|event| {
-        matches!(
-            event,
-            EventPattern::StepBegins { .. }
-                | EventPattern::Attacks { .. }
-                | EventPattern::AttackDeclaration { .. }
-                | EventPattern::AttacksAlone { .. }
-                | EventPattern::AttacksWithGreaterPower { .. }
-                | EventPattern::AttacksUnblocked { .. }
-        )
+/// CR 605.1b: some alternative observes a mana ability's own tap.
+fn mana_ability_event(pattern: &EventPattern) -> bool {
+    pattern.alternatives().any(|event| match event {
+        EventPattern::Grouped { pattern, .. } => mana_ability_event(pattern),
+        event => event.taps_for_mana(),
     })
 }
 
@@ -153,6 +145,23 @@ impl Walk<'_, '_> {
                 }
                 _ => return unaudited("counted mana zone"),
             },
+            // CR 208.3, 608.2h: the greatest stat among permanents, the
+            // source's own "other" aside; only a creature has power.
+            greatest @ Amount::Greatest { .. }
+                if immediate.is_some()
+                    && let Some((
+                        SetExpr::Matching {
+                            zone: zone @ ZoneExpr::Battlefield,
+                            filter,
+                        },
+                        stat,
+                    )) = greatest.greatest_stat() =>
+            {
+                if stat != Stat::ManaValue && !filter.only_creatures() {
+                    return unaudited("greatest stat of noncreatures");
+                }
+                return Self::audited_filter(zone, &self.without_source_exclusion(filter)?);
+            }
             // Core reads an immediate count only over a matching set.
             Amount::Count { .. } if immediate.is_none() => {}
             Amount::CountersOn {
@@ -184,11 +193,7 @@ impl Walk<'_, '_> {
         rule: Option<&crate::ManaUnitRule>,
         kept: bool,
     ) -> Result<(), KirError> {
-        if self
-            .env
-            .event
-            .is_some_and(|event| event.pattern().taps_for_mana())
-        {
+        if self.env.event.is_some_and(|event| event.taps_for_mana()) {
             return if rule.is_none() && !kept && immediate_trigger_mana_output(player, production) {
                 Ok(())
             } else {
@@ -198,12 +203,10 @@ impl Walk<'_, '_> {
         if *player != PlayerExpr::you(self.env.context) {
             return unaudited("unbound mana recipient");
         }
-        if self.env.context == Context::Triggered
-            && !self
-                .env
-                .event
-                .is_some_and(|event| stack_mana_trigger(event.pattern()))
-        {
+        // CR 605.1b, 605.5a: only a trigger on a mana ability's activation or
+        // resolution is a mana ability (`taps_for_mana`, above); one on any
+        // other event uses the stack, even when a mana ability caused it.
+        if self.env.context == Context::Triggered && self.env.event.is_none_or(mana_ability_event) {
             return unaudited("trigger mana origin");
         }
         // CR 106.4, 106.6: kept mana is unrestricted mana; a restricted
@@ -668,8 +671,8 @@ fn controlled(condition: &Cond) -> bool {
         Cond::Not { condition } => controlled(condition),
         Cond::All { conditions } => conditions.iter().all(controlled),
         Cond::Exists {
-            set: SetExpr::LinkedExile {},
-        } => true,
+            set: SetExpr::LinkedExile { filter },
+        } => filter.is_empty(),
         Cond::Exists {
             set:
                 SetExpr::Matching {

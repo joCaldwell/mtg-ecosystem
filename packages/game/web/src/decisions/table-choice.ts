@@ -8,7 +8,8 @@ export { seatHandle };
 export interface TableOption {
   readonly index: number;
   readonly slot: number;
-  /** What choosing it does, short: "Cast", "Target". */
+  /** What choosing it does, short: "Cast", "Target". Never core's copy
+   * number: alike copies must offer the same to share a pile. */
   readonly verb: string;
   /** Core's own action word ("Target") when `verb` names a target slot instead, for a seat's chip. */
   readonly action?: string;
@@ -99,7 +100,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     // The tray names the prior target. Seat chips use the shorter action.
     const role = slot.role.role === 'target' && shape.slots.length > 1 && !slotLabel?.original ? slotLabel?.name : null;
     const verb = role ?? label?.verb;
-    return { index, slot: i, verb: verb && label?.ordinal ? `${verb} · ${label.ordinal}` : verb ?? option.label, label: option.label,
+    return { index, slot: i, verb: verb ?? option.label, label: option.label,
       ...(role && label?.verb ? { action: label.verb } : {}),
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
       object: option.object ?? null, oracle: option.oracle ?? null, ...(label?.ordinal ? { ordinal: label.ordinal } : {}),
@@ -128,11 +129,11 @@ export function askedPrompt(request: Decision, { prompt, detail }: Pick<Decision
 }
 
 /** What a choice does, to read beside its question: for an offer (an accept,
- * or plays beside a decline) core's `detail`, unless that only repeats the
+ * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
  * question; for a choice of player, what its line says after asking for one (Sylvan Offering asks twice). */
 export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
-  const offer = flag('accept') || (flag('decline') && request.candidates.some((c) => c.candidate === 'action'));
+  const offer = flag('accept') || (flag('decline') && request.candidates.some((c) => c.candidate === 'action' || c.candidate === 'object'));
   if (offer) return detailNote(context);
   const line = context.instruction?.text ?? '', asked = `${context.prompt}. `;
   return request.candidates.some((c) => c.candidate === 'player') && line.startsWith(asked) ? line.slice(asked.length) : null;
@@ -196,7 +197,7 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
  * a hand card dragged to the battlefield takes the only one, or opens the
  * card's menu when core offers several (or none). */
 export function playOffers(request: Decision, options: readonly TableOption[]): TableOption[] {
-  const plays = new Set(['play_land', 'play_land_back_face', 'cast', 'cast_back_face', 'cast_granted', 'cast_face_down']);
+  const plays = new Set(['play_land', 'play_land_back_face', 'cast', 'cast_back_face', 'cast_fused', 'cast_granted', 'cast_face_down']);
   return [...new Map(options.flatMap((option) => {
     const c = request.candidates[option.index];
     return c?.candidate === 'action' && plays.has(c.action.action) ? [[option.index, option] as const] : [];
@@ -388,6 +389,19 @@ export function stepProgress(request: Decision, progress: DecisionContext['progr
   const { reason } = request.reason, step = `${progress.chosen + 1} of ${progress.total}`;
   if (reason === 'sacrifice_cost' || reason === 'chosen_object_cost') return step;
   return [`Round ${step}`, ...picked ? [/^\d+ of \d+$/.test(picked) ? `${picked} chosen` : picked] : []].join(' · ');
+}
+
+/** The context with each modal target slot named by the mode it belongs to
+ * (CR 601.2c, 700.2c), `modes` being the announced modes' printed lines; a
+ * mode with several slots keeps core's name after its own. */
+export function modeSlotNames(context: DecisionContext | null, request: Decision | null, modes: readonly string[] | undefined): DecisionContext | null {
+  if (!context?.slots || !modes?.length || request?.reason.reason !== 'targets' || request.shape.shape !== 'pick') return context;
+  const { specs } = request.reason;
+  const at = request.shape.slots.map(({ role }) => role.role === 'target' ? specs.find((spec) => spec.slot === role.spec)?.mode ?? null : null);
+  return { ...context, slots: context.slots.map((slot, i) => {
+    const mode = at[i], line = mode == null || slot.original ? null : modes[mode]?.replace(/\.$/, '');
+    return line ? { ...slot, name: at.filter((other) => other === mode).length > 1 ? `${line} · ${slot.name}` : line } : slot;
+  }) };
 }
 
 /** Each target slot of a pick with several (CR 601.2c), named by core, for the bar's slot buttons; null for fewer than two. */

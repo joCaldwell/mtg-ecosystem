@@ -13,7 +13,7 @@ const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
 const LIQUIMETAL_COATING: &str = record!("f4bdc551-c2eb-4a34-a3e3-b4a017c925af");
 const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
 
-fn published(g: &Game, viewer: u8, name: &str, ctrl: u8) -> Vec<Option<ActivationBan>> {
+fn published(g: &Game, viewer: u8, name: &str, ctrl: u8) -> Vec<Option<VisibleActivationBan>> {
     let mut out: Vec<_> = g
         .observe_seat(viewer)
         .view
@@ -33,12 +33,7 @@ fn published(g: &Game, viewer: u8, name: &str, ctrl: u8) -> Vec<Option<Activatio
 }
 
 fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
-    g.observe_seat(0)
-        .view
-        .players
-        .iter()
-        .map(|p| p.restrictions.clone())
-        .collect()
+    (0..4).map(|s| g.player_restrictions(PlayerId(s))).collect()
 }
 
 fn planned(g: &Game, seat: u8, generic: u64) -> Option<Vec<String>> {
@@ -136,7 +131,10 @@ fn grand_abolisher_and_abeyance_activation_bans() {
         "can_mana 7=n; can_mana 8=n; can_mana 11=n; can_act 9=n; can_act 10=n; can_mana 12=y; can_mana 13=y; can_act 14=y",
     );
     for v in [0, 1] {
-        assert_eq!(published(&g, v, "Sol Ring", 1), [Some(ActivationBan::All)]);
+        assert_eq!(
+            published(&g, v, "Sol Ring", 1),
+            [Some(VisibleActivationBan::All)]
+        );
         assert_eq!(
             (
                 published(&g, v, "Sol Ring", 0),
@@ -146,7 +144,7 @@ fn grand_abolisher_and_abeyance_activation_bans() {
         );
         assert_eq!(
             published(&g, v, "Forest", 1),
-            [None, Some(ActivationBan::All)]
+            [None, Some(VisibleActivationBan::All)]
         );
     }
     assert_eq!(
@@ -217,7 +215,7 @@ fn grand_abolisher_and_abeyance_activation_bans() {
         for name in ["Kamahl, Pit Fighter", "Sol Ring", "Forest"] {
             assert_eq!(
                 published(&g, 2, name, 1),
-                [abey.then_some(ActivationBan::NonMana)]
+                [abey.then_some(VisibleActivationBan::NonMana)]
             );
         }
         assert_eq!(published(&g, 2, "Kamahl, Pit Fighter", 2), [None]);

@@ -11,8 +11,8 @@
   border: 0;
   /* The table's Float surface (game-ui FloatPanel.module.css). */
   border-radius: .9375rem;
-  background: linear-gradient(130deg, rgb(36 37 34 / .93), rgb(12 13 11 / .97) 80%);
-  box-shadow: 0 .75rem 1.875rem rgb(0 0 0 / .6), inset 0 0 0 1px rgb(255 255 255 / .07), 0 0 0 1px rgb(0 0 0 / .25);
+  background: rgb(30 31 29 / .95);
+  box-shadow: 0 .75rem 1.875rem rgb(0 0 0 / .6);
   -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
 }

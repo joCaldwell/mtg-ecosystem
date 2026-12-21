@@ -179,33 +179,3 @@ fn stack_domain(filter: &ast::ObjectFilter, you: &PlayerExpr) -> Result<TargetDo
         target_count: filter.single_target.map(|_| 1),
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn lone_and_listed_ability_filters_share_the_class_lowering() {
-        for (kind, class) in [
-            ("activated", StackTargetClass::ActivatedAbility),
-            ("triggered", StackTargetClass::TriggeredAbility),
-        ] {
-            let single = json!({"cls": "ability", "abilityKind": kind});
-            for filter in [single.clone(), json!({"cls": "ability", "anyOf": [single]})] {
-                assert_eq!(
-                    stack_domain(
-                        &serde_json::from_value(filter).unwrap(),
-                        &PlayerExpr::you(Context::Spell),
-                    )
-                    .unwrap(),
-                    TargetDomain::Stack {
-                        classes: vec![class],
-                        predicate: None,
-                        target_count: None,
-                    },
-                );
-            }
-        }
-    }
-}

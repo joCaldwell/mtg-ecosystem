@@ -88,6 +88,10 @@ impl EffectiveTriggerAbility {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum CreatorProgram {
+    Exception {
+        static_index: u32,
+        exception_index: u32,
+    },
     Spell {
         mode: Option<u8>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -134,8 +138,9 @@ enum Capture {
     Exiled { exiled: Vec<ObjectId> },
     /// CR 603.7c: a legal announced target's incarnation at registration.
     Watched { watched: ObjectId },
-    /// CR 603.7c: the original battlefield incarnation in the creator's event.
-    EventObject { event_object: ObjectId },
+    /// CR 603.7c, 731.3c: the original incarnations in the creator's event,
+    /// several only for what a merged permanent became.
+    EventObject { event_objects: Vec<ObjectId> },
     /// CR 603.7c, 608.2h: a legal stack target's facts as its creator's frame
     /// recorded them at registration; the body reads only its controller.
     Departed { facts: Box<removal::TargetFacts> },
@@ -148,7 +153,7 @@ impl Capture {
             Self::Created { created } => created.as_slice(),
             Self::Exiled { exiled } => exiled.as_slice(),
             Self::Watched { watched } => std::slice::from_ref(watched),
-            Self::EventObject { event_object } => std::slice::from_ref(event_object),
+            Self::EventObject { event_objects } => event_objects.as_slice(),
             Self::Departed { .. } => &[],
         }
     }
@@ -255,6 +260,13 @@ impl CreatorProgram {
                         .grantor_key()
                         .ok_or("granted ability without its grantor")?,
                 },
+                ActivatedAbilityIdentity::Exception {
+                    static_index,
+                    exception_index,
+                } => Self::Exception {
+                    static_index,
+                    exception_index,
+                },
                 ActivatedAbilityIdentity::Gained { .. } => {
                     return Err("a stack item holds a gained ability".into());
                 }
@@ -276,6 +288,21 @@ impl CreatorProgram {
                 ability: EffectiveTriggerAbility::Granted { grant, key },
                 ..
             } => Ok(Self::Granted { grant, key }),
+            StackKind::Triggered {
+                ability: EffectiveTriggerAbility::Gained { gained },
+                ..
+            } => match gained.location {
+                GainedAbilityLocation::Exception {
+                    static_index,
+                    exception_index,
+                } => Ok(Self::Exception {
+                    static_index,
+                    exception_index,
+                }),
+                GainedAbilityLocation::Printed { .. } => {
+                    Err("printed activation as trigger".into())
+                }
+            },
             StackKind::Triggered { .. } => Err("a resolution trigger cannot create another".into()),
         }
     }
@@ -298,6 +325,20 @@ impl CreatorProgram {
                 mode: Some(_),
                 alternate: true,
             } => None,
+            Self::Exception {
+                static_index,
+                exception_index,
+            } => match copiable_identity::exception_ability(
+                definition,
+                static_index,
+                exception_index,
+            )
+            .ok()?
+            {
+                kir::GrantedAbility::Activated(a) => Some(&a.program),
+                kir::GrantedAbility::Triggered(a) => Some(&a.program),
+                kir::GrantedAbility::Mana(_) => None,
+            },
             Self::Activated { index } => {
                 definition.activated.get(index as usize).map(|a| &a.program)
             }
@@ -1121,13 +1162,15 @@ fn execute_delayed_trigger(
             txn.register_resolution_trigger(&frame, Some(Capture::Departed { facts }))?;
         }
     } else if let Some(role) = capture_event_object {
-        let event_object = txn
+        let event_objects = txn
             .entry(frame.stack_id)?
             .kind
             .event_binding()?
-            .captured_object_at_match(role)
-            .ok_or("missing delayed capture event object")?;
-        txn.register_resolution_trigger(&frame, Some(Capture::EventObject { event_object }))?;
+            .captured_objects_at_match(role);
+        if event_objects.is_empty() {
+            return Err("missing delayed capture event object".into());
+        }
+        txn.register_resolution_trigger(&frame, Some(Capture::EventObject { event_objects }))?;
     } else if let Some(producer) = capture_from {
         let outcome = frame
             .outcomes
@@ -1223,7 +1266,7 @@ fn execute_delayed_trigger(
 fn exiled_members(outcome: &InstructionOutcome, out: &mut Vec<ObjectId>) {
     let mut push = |movement: &MoveOutcome| {
         if movement.from == Zone::Battlefield && movement.destination == Zone::Exile {
-            out.push(movement.successor);
+            out.extend(movement.landed());
         }
     };
     match outcome {
@@ -1271,7 +1314,7 @@ fn recorded_exile(
         {
             return Err("invalid committed exile origin".into());
         }
-        found.push(receipt.successor);
+        found.extend_from_slice(&receipt.successors);
     }
     Ok(found)
 }
@@ -1472,11 +1515,19 @@ fn fire_resolution_trigger(
         return Err("resolution trigger already fired".into());
     }
     let (controller, source_facts) = (row.controller, row.facts().cloned());
+    let source_key = match &source_facts {
+        Some(facts) if txn.fact_has_values(facts, Some(row.source_key))? => Some(row.source_key),
+        Some(facts) => txn.fact_key(facts)?,
+        None => None,
+    };
     let id = txn.enqueue_trigger(
-        EffectiveTriggerAbility::Followup {
-            creator: key.creator,
-            cursor: key.cursor,
-        },
+        (
+            EffectiveTriggerAbility::Followup {
+                creator: key.creator,
+                cursor: key.cursor,
+            },
+            source_key,
+        ),
         controller.into(),
         source_facts,
         None,
@@ -1742,21 +1793,25 @@ fn validate_event_capture(
     row: &ResolutionTrigger,
     role: EventObjectRole,
 ) -> Result<(), String> {
-    let Some(Capture::EventObject { event_object }) = row.capture else {
+    let Some(Capture::EventObject { event_objects }) = &row.capture else {
         return Err("delayed trigger is missing its event object capture".into());
     };
     // The creator's binding is available on the stack or while detached.
     // After its release, accepted-input replay proves the registration.
-    if matches!(&row.origin,Origin::Emblem(invocation) if invocation.event_binding()?.captured_object_at_match(role) != Some(event_object))
-        || !txn.state.rules.cards.contains_key(&event_object.card)
-        || !valid_capture_incarnation(txn, event_object)
+    if matches!(&row.origin,Origin::Emblem(invocation) if invocation.event_binding()?.captured_objects_at_match(role) != *event_objects)
+        || event_objects.is_empty()
+        || event_objects.iter().any(|object| {
+            !txn.state.rules.cards.contains_key(&object.card)
+                || !valid_capture_incarnation(txn, *object)
+        })
         || txn.entry(creator).is_ok_and(|entry| {
             entry
                 .kind
                 .event_binding()
                 .ok()
-                .and_then(|binding| binding.captured_object_at_match(role))
-                != Some(event_object)
+                .map(|binding| binding.captured_objects_at_match(role))
+                .as_ref()
+                != Some(event_objects)
         })
     {
         return Err("delayed event object capture invariant".into());
@@ -2279,8 +2334,8 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                             .triggered
                             .get(index as usize)
                             .ok_or("missing reflexive event source")?;
-                        match origin.condition.pattern() {
-                            EventPattern::Dies { object }
+                        match origin.condition.event() {
+                            Some(EventPattern::Dies { object })
                                 if object.0.contains(&Atom::Is {
                                     object: Ref::Source,
                                 }) =>
@@ -2290,7 +2345,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                         == Some(movement.previous.incarnation)
                                     && matches!(movement.from, Zone::Graveyard { .. })
                             }
-                            EventPattern::Enters { object, .. }
+                            Some(EventPattern::Enters { object, .. })
                                 if object.0.contains(&Atom::Is {
                                     object: Ref::Source,
                                 }) =>
@@ -2298,7 +2353,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                 movement.previous == row.card_source()?
                                     && movement.from == Zone::Battlefield
                             }
-                            _ => true,
+                            // CR 603.8: a state trigger supplies no successor.
+                            None => false,
+                            Some(_) => true,
                         }
                     }
                     _ => true,

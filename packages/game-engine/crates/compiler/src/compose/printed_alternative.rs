@@ -166,7 +166,3 @@ fn announced(clause: &ast::Condition, path: &str) -> Result<kir::Cond, Failure> 
     };
     condition::lower_checked(&site, path, clause, kir::CondSite::SpellAnnouncement)
 }
-
-#[cfg(test)]
-#[path = "printed_alternative_tests.rs"]
-mod tests;

@@ -11,7 +11,8 @@ pub(crate) struct ParsedTypes {
 }
 /// `adventure`: the line belongs to an adventurer's inset part, whose only
 /// admitted subtype is Adventure on an instant or sorcery (CR 716.2).
-pub(super) fn parse(line: &str, adventure: bool) -> Result<ParsedTypes, Failure> {
+/// `room` admits the Room subtype on a Room's halves (CR 709.5).
+pub(super) fn parse(line: &str, adventure: bool, room: bool) -> Result<ParsedTypes, Failure> {
     let (head, tail) = line.split_once(" — ").unwrap_or((line, ""));
     let mut types = BTreeSet::new();
     let mut supertypes = BTreeSet::new();
@@ -80,7 +81,10 @@ pub(super) fn parse(line: &str, adventure: bool) -> Result<ParsedTypes, Failure>
         ));
     }
     for subtype in tail.split_whitespace() {
-        if unsupported_rules_subtype(subtype) && !adventure && !matches!(subtype, "Saga" | "Class")
+        if unsupported_rules_subtype(subtype)
+            && !adventure
+            && !matches!(subtype, "Saga" | "Class")
+            && !(room && subtype == "Room")
         {
             return Err(unsupported(
                 "source.type_line.subtypes",

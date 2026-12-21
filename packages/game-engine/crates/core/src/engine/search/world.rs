@@ -173,7 +173,7 @@ impl SampleBuildWork {
             TimestampAllocator::after_projection(projection.timestamp_count);
         game.rules_mut().active = view.active;
         game.rules_mut().turn_owner = view.turn_owner;
-        game.rules_mut().turn = view.turn.clone();
+        game.rules_mut().turn = Shared::new(view.turn.clone());
         game.rules_mut().priority = view.viewer;
         game.rules_mut().frame = Frame::Priority;
         game.rules_mut().match_state = Some(MatchState {
@@ -213,14 +213,8 @@ impl SampleBuildWork {
             p.status = row.status;
             // A fresh search root has no in-flight invocation or triggers
             // that could retain a reference to an already departed player.
-            p.last_known = (row.status == PlayerStatus::Left).then(|| PlayerLastKnown {
-                life: row.life.clone(),
-                mana: history.mana.clone(),
-                restricted_mana: history.restricted_mana.clone(),
-                hand_count: 0,
-                graveyard: vec![],
-                devotion: vec![],
-            });
+            p.last_known =
+                (row.status == PlayerStatus::Left).then(|| PlayerLastKnown::without_cards(p));
         }
         for row in &view.commanders {
             let owner = row.history.owner;
@@ -429,7 +423,7 @@ impl SampleBuildWork {
             self.game.rules_mut().objects.insert(
                 object.card,
                 Object {
-                    entry_selection: row.visible.as_ref().and_then(|v| v.entry_selection.clone()),
+                    entry_selection: history.entry_selection,
                     exiled_face_down: None,
                     phased_out: None,
                     attached_to,
@@ -450,6 +444,7 @@ impl SampleBuildWork {
                     face_down: None,
                     copy: super::projection::install_copy(history.copy.as_ref(), &self.mapping)?,
                     copy_ends: None,
+                    merged: Vec::new(),
                     deathtouch_damage: false,
                     exile_on_leave: false,
                     entry_haste: false,
@@ -629,22 +624,13 @@ impl RootHandleMap {
             let mut grants = std::mem::take(&mut object.granted_abilities)
                 .into_iter()
                 .map(|mut offered| {
-                    // A captured root has no resolved effect (`capture`).
-                    let mtg_view::GrantedAbilityId::Static {
-                        grantor: handle,
-                        static_ability,
-                        change,
-                    } = &mut offered.id
-                    else {
-                        return Err(invariant("sample root effect grant"));
-                    };
-                    let grantor = game.resolve_handle(viewer, handle).map_err(invariant)?;
-                    *handle = rename(handle)?;
-                    let grant = ability_layers::GrantKey::Static {
-                        grantor,
-                        static_ability: *static_ability,
-                        change: *change,
-                    };
+                    let grant = (offered.id.clone()).try_map_handles(
+                        |handle| game.resolve_handle(viewer, &handle).map_err(invariant),
+                        // A captured root has no resolved effect (`capture`).
+                        |_| Err(invariant("sample root effect grant")),
+                    )?;
+                    offered.id =
+                        (offered.id.clone()).try_map_handles(|handle| rename(&handle), Ok)?;
                     Ok((grant, offered))
                 })
                 .collect::<Result<Vec<_>, SearchRejection>>()?;
@@ -695,6 +681,9 @@ impl RootHandleMap {
                 Action::CastBackFace { card } => Action::CastBackFace {
                     card: object(card)?,
                 },
+                Action::CastFused { card } => Action::CastFused {
+                    card: object(card)?,
+                },
                 Action::CastGranted { card, face, source } => Action::CastGranted {
                     card: object(card)?,
                     face: *face,
@@ -709,6 +698,10 @@ impl RootHandleMap {
                 },
                 Action::ExileFromHand { card } => Action::ExileFromHand {
                     card: object(card)?,
+                },
+                Action::UnlockDoor { permanent, half } => Action::UnlockDoor {
+                    permanent: object(permanent)?,
+                    half: *half,
                 },
                 Action::PlayLandBackFace { object: id } => Action::PlayLandBackFace {
                     object: object(id)?,

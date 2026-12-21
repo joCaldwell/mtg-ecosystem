@@ -10,6 +10,10 @@ const SPELLBREAKER_BEHEMOTH: &str = record!("cba07472-7212-4411-a9f9-38a48870ad6
 const EVERBARK_SHAMAN: &str = record!("cf319bc8-2aed-4c2c-8ae0-b669d2cf613e");
 const DUNGROVE_ELDER: &str = record!("32083c9f-04c6-4b6f-9e24-cc8f3cae3e3e");
 const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
+const SHADOW_IN_THE_WARP: &str = record!("4d81db0d-2f56-42ac-92ce-249a34d262d4");
+const SAGE_OF_THE_BEYOND: &str = record!("fc74f6a6-9064-4e1b-8dc1-446192bbc448");
+const MOROPHON: &str = record!("bf418a2f-e639-4e52-9cad-5a0713a1829b");
+const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 
 fn quote(g: &Game, card: u32) -> ManaCost {
     let oid = &g.state.rules.cards[&CardId(card)].oracle_id;
@@ -88,6 +92,35 @@ fn a_spell_rule_reads_the_spell_as_it_is_cast() {
             board,
             "play 2 pay=3,4 prio; pass; cast 9; t s0; pay 10,11; recover; settle",
             "zone 2=G0",
+        ),
+    ]);
+}
+
+/// CR 601.2a, 601.2f, 118.7b-c: reductions qualified by the turn's cast count, the zone the cast
+/// began in, and colored-only reductions that never touch generic mana.
+#[test]
+fn a_cost_reduction_reads_its_cast_qualifiers() {
+    run_cases(&[
+        (
+            "Shadow in the Warp reduces only the first creature spell each turn",
+            &[SHADOW_IN_THE_WARP],
+            "any; seed=70; 0B Shadow in the Warp; 0H Grizzly Bears; 0H Grizzly Bears; 0B Forest*4; libs Island*8",
+            "cast 1; req; chk cost=0+G; pay 3; settle; cast 2; req; chk cost=1+G; recover; pay 4,5; settle",
+            "zone 1=B; zone 2=B",
+        ),
+        (
+            "Sage of the Beyond reduces flashback from the graveyard, not a cast from hand",
+            &[SAGE_OF_THE_BEYOND, THINK_TWICE],
+            "any; seed=70; 0B Sage of the Beyond; 0G Think Twice; 0H Think Twice; 0B Island*3; libs Island*8",
+            "cast 1; req; chk cost=0+U; recover; pay 3; settle; cast 2; req; chk cost=1+U; pay 4,5; settle",
+            "zone 1=E; zone 2=G0",
+        ),
+        (
+            "Morophon removes Bear colored mana but never generic",
+            &[MOROPHON],
+            "any; seed=70; 0H Morophon, the Boundless; 0H Grizzly Bears; 0B Forest*8; libs Island*8",
+            "play 0 pay=2..=8 prio; choice; ctype Bear; settle; cast 1; req; chk cost=1; recover; pay 9; settle",
+            "zone 1=B",
         ),
     ]);
 }

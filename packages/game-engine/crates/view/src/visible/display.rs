@@ -1,0 +1,1162 @@
+//! View-owned display types and IR-to-display formatters.
+//! Keeps wire schemas independent of Card IR enums and ASTs.
+use super::*;
+
+pub(crate) fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
+}
+
+/// CR 731.2: one card or token of a merged permanent, as one viewer sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleComponent {
+    /// The printed card; empty for a token and for a face-down card this
+    /// viewer may not look at (CR 708.5).
+    pub oracle_id: String,
+    /// Its printed or token name; absent where the viewer may not look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// CR 702.140e: the rules text its abilities have here, as its own or
+    /// copied values print it; absent for a component that gives none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// CR 731.2e: it is face down, on top or covered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub face_down: bool,
+}
+
+/// CR 709.5: one half of a split card (a Room's door).
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DoorHalf {
+    Left,
+    Right,
+}
+
+impl From<mtg_contracts::kir::SplitHalf> for DoorHalf {
+    fn from(half: mtg_contracts::kir::SplitHalf) -> Self {
+        match half {
+            mtg_contracts::kir::SplitHalf::Left => Self::Left,
+            mtg_contracts::kir::SplitHalf::Right => Self::Right,
+        }
+    }
+}
+
+impl From<DoorHalf> for mtg_contracts::kir::SplitHalf {
+    fn from(half: DoorHalf) -> Self {
+        match half {
+            DoorHalf::Left => Self::Left,
+            DoorHalf::Right => Self::Right,
+        }
+    }
+}
+
+/// Public text from a current ability, independent of any printed card or action key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(transparent)]
+pub struct VisibleAbilityLine(pub String);
+
+/// CR 602.5, 605.1a: activated abilities forbidden on a permanent.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibleActivationBan {
+    All,
+    NonMana,
+}
+
+impl VisibleActivationBan {
+    pub fn covers(self, is_mana_ability: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::NonMana => !is_mana_ability,
+        }
+    }
+}
+
+impl From<mtg_contracts::kir::ActivationBan> for VisibleActivationBan {
+    fn from(ban: mtg_contracts::kir::ActivationBan) -> Self {
+        match ban {
+            mtg_contracts::kir::ActivationBan::All => Self::All,
+            mtg_contracts::kir::ActivationBan::NonMana => Self::NonMana,
+        }
+    }
+}
+
+/// CR 702.143c, 716.3d: public exile play-permission designation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibleExileDesignation {
+    Adventure,
+    Foretold,
+}
+
+impl From<mtg_contracts::ExileDesignation> for VisibleExileDesignation {
+    fn from(d: mtg_contracts::ExileDesignation) -> Self {
+        match d {
+            mtg_contracts::ExileDesignation::Adventure => Self::Adventure,
+            mtg_contracts::ExileDesignation::Foretold => Self::Foretold,
+        }
+    }
+}
+
+/// CR 101.4c, 400.2: public fate of an announced pick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VisiblePickFate {
+    Kept,
+    Sacrificed,
+}
+
+impl From<mtg_contracts::PickFate> for VisiblePickFate {
+    fn from(fate: mtg_contracts::PickFate) -> Self {
+        match fate {
+            mtg_contracts::PickFate::Kept => Self::Kept,
+            mtg_contracts::PickFate::Sacrificed => Self::Sacrificed,
+        }
+    }
+}
+
+/// CR 602.2b, 701.13a: zone an exile cost takes its card from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CostZone {
+    Battlefield,
+    Graveyard,
+    Hand,
+}
+
+impl From<mtg_contracts::CostCardZone> for CostZone {
+    fn from(zone: mtg_contracts::CostCardZone) -> Self {
+        match zone {
+            mtg_contracts::CostCardZone::Battlefield => Self::Battlefield,
+            mtg_contracts::CostCardZone::Graveyard => Self::Graveyard,
+            mtg_contracts::CostCardZone::Hand => Self::Hand,
+        }
+    }
+}
+
+/// CR 701.22a, 701.25a: destination for cards leaving a library-top partition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryPartitionEnd {
+    Bottom,
+    Graveyard,
+}
+
+impl From<mtg_contracts::kir::LibraryPartitionDestination> for LibraryPartitionEnd {
+    fn from(dest: mtg_contracts::kir::LibraryPartitionDestination) -> Self {
+        match dest {
+            mtg_contracts::kir::LibraryPartitionDestination::Bottom => Self::Bottom,
+            mtg_contracts::kir::LibraryPartitionDestination::Graveyard => Self::Graveyard,
+        }
+    }
+}
+
+/// The kind of value a `Reason::ChooseValue` decision asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChooseValueKind {
+    CounterKind,
+    CreatureType,
+    CardType,
+    Colors,
+    Instruction,
+    Vote,
+}
+
+impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
+    fn from(kind: mtg_contracts::kir::ValueKind) -> Self {
+        match kind {
+            mtg_contracts::kir::ValueKind::CounterKind => Self::CounterKind,
+            mtg_contracts::kir::ValueKind::CreatureType => Self::CreatureType,
+            mtg_contracts::kir::ValueKind::CardType => Self::CardType,
+            mtg_contracts::kir::ValueKind::Colors => Self::Colors,
+            mtg_contracts::kir::ValueKind::Instruction => Self::Instruction,
+            mtg_contracts::kir::ValueKind::Vote => Self::Vote,
+        }
+    }
+}
+
+/// CR 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TapPayKind {
+    Convoke,
+    Improvise,
+}
+
+impl TapPayKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Convoke => "convoke",
+            Self::Improvise => "improvise",
+        }
+    }
+}
+
+impl From<mtg_contracts::kir::TapKeyword> for TapPayKind {
+    fn from(k: mtg_contracts::kir::TapKeyword) -> Self {
+        match k {
+            mtg_contracts::kir::TapKeyword::Convoke => Self::Convoke,
+            mtg_contracts::kir::TapKeyword::Improvise => Self::Improvise,
+        }
+    }
+}
+
+impl From<TapPayKind> for mtg_contracts::kir::TapKeyword {
+    fn from(k: TapPayKind) -> Self {
+        match k {
+            TapPayKind::Convoke => Self::Convoke,
+            TapPayKind::Improvise => Self::Improvise,
+        }
+    }
+}
+
+/// CR 712.6, 716.4: selected face of a card on the wire.
+#[derive(
+    Clone,
+    Copy,
+    Default,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewCardFace {
+    #[default]
+    Front,
+    Back,
+    Fused,
+}
+
+impl ViewCardFace {
+    pub fn is_front(&self) -> bool {
+        *self == Self::Front
+    }
+}
+
+impl From<mtg_contracts::CardFace> for ViewCardFace {
+    fn from(face: mtg_contracts::CardFace) -> Self {
+        match face {
+            mtg_contracts::CardFace::Front => Self::Front,
+            mtg_contracts::CardFace::Back => Self::Back,
+            mtg_contracts::CardFace::Fused => Self::Fused,
+        }
+    }
+}
+
+impl From<ViewCardFace> for mtg_contracts::CardFace {
+    fn from(face: ViewCardFace) -> Self {
+        match face {
+            ViewCardFace::Front => Self::Front,
+            ViewCardFace::Back => Self::Back,
+            ViewCardFace::Fused => Self::Fused,
+        }
+    }
+}
+
+/// How the two printed parts of a physical card relate for display.
+#[derive(
+    Clone,
+    Copy,
+    Default,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewFaceLayout {
+    #[default]
+    Single,
+    ModalDoubleFaced,
+    Transforming,
+    Adventurer,
+    Preparation,
+    Split,
+}
+
+impl From<mtg_contracts::FaceLayout> for ViewFaceLayout {
+    fn from(layout: mtg_contracts::FaceLayout) -> Self {
+        match layout {
+            mtg_contracts::FaceLayout::Single => Self::Single,
+            mtg_contracts::FaceLayout::ModalDoubleFaced => Self::ModalDoubleFaced,
+            mtg_contracts::FaceLayout::Transforming => Self::Transforming,
+            mtg_contracts::FaceLayout::Adventurer => Self::Adventurer,
+            mtg_contracts::FaceLayout::Preparation => Self::Preparation,
+            mtg_contracts::FaceLayout::Split => Self::Split,
+        }
+    }
+}
+
+impl From<ViewFaceLayout> for mtg_contracts::FaceLayout {
+    fn from(layout: ViewFaceLayout) -> Self {
+        match layout {
+            ViewFaceLayout::Single => Self::Single,
+            ViewFaceLayout::ModalDoubleFaced => Self::ModalDoubleFaced,
+            ViewFaceLayout::Transforming => Self::Transforming,
+            ViewFaceLayout::Adventurer => Self::Adventurer,
+            ViewFaceLayout::Preparation => Self::Preparation,
+            ViewFaceLayout::Split => Self::Split,
+        }
+    }
+}
+
+/// CR 111.10: predefined token templates that print a mana ability.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibleManaTemplate {
+    Treasure,
+    Gold,
+    Powerstone,
+    Vibranium,
+    Heartwood,
+}
+
+impl VisibleManaTemplate {
+    pub fn from_predefined(token: mtg_contracts::PredefinedToken) -> Option<Self> {
+        use mtg_contracts::PredefinedToken as P;
+        match token {
+            P::Treasure => Some(Self::Treasure),
+            P::Gold => Some(Self::Gold),
+            P::Powerstone => Some(Self::Powerstone),
+            P::Vibranium => Some(Self::Vibranium),
+            P::Heartwood => Some(Self::Heartwood),
+            _ => None,
+        }
+    }
+
+    pub fn to_predefined(self) -> mtg_contracts::PredefinedToken {
+        use mtg_contracts::PredefinedToken as P;
+        match self {
+            Self::Treasure => P::Treasure,
+            Self::Gold => P::Gold,
+            Self::Powerstone => P::Powerstone,
+            Self::Vibranium => P::Vibranium,
+            Self::Heartwood => P::Heartwood,
+        }
+    }
+}
+
+/// Flat kind of a granted ability for display and planning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GrantedAbilityKind {
+    Mana,
+    Activated,
+    Triggered,
+}
+
+/// CR 707.9b: display summary of a copy's exceptions over `copied_oracle_id`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleCopyExceptions {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_mana_cost: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recolored: Vec<Color>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_supertypes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_subtypes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_keywords: Vec<String>,
+}
+
+impl VisibleCopyExceptions {
+    pub fn is_empty(&self) -> bool {
+        !self.no_mana_cost
+            && self.recolored.is_empty()
+            && self.added_types.is_empty()
+            && self.removed_supertypes.is_empty()
+            && self.added_subtypes.is_empty()
+            && self.added_keywords.is_empty()
+    }
+
+    pub fn from_kir(exceptions: &[mtg_contracts::kir::CopyException]) -> Option<Self> {
+        use mtg_contracts::kir::CopyException as E;
+        let mut out = Self::default();
+        let mut any = false;
+        for e in exceptions {
+            match e {
+                E::NoManaCost {} => {
+                    out.no_mana_cost = true;
+                    any = true;
+                }
+                E::Colors { colors } => {
+                    if out.recolored.is_empty() {
+                        out.recolored = colors.clone();
+                    }
+                    any = true;
+                }
+                E::Types {
+                    add,
+                    remove_supertypes,
+                } => {
+                    for kind in add {
+                        out.added_types.push(card_kind_str(*kind).to_owned());
+                    }
+                    for sup in remove_supertypes {
+                        out.removed_supertypes.push(supertype_str(*sup).to_owned());
+                    }
+                    any = true;
+                }
+                E::Subtypes { add } => {
+                    out.added_subtypes.extend(add.iter().cloned());
+                    any = true;
+                }
+                E::Keywords { keywords } => {
+                    for kw in keywords {
+                        out.added_keywords.push(keyword_wire(*kw));
+                    }
+                    any = true;
+                }
+                _ => {
+                    any = true;
+                }
+            }
+        }
+        any.then_some(out)
+    }
+}
+
+/// Flat display characteristics of a visible object.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleCharacteristics {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_types: Vec<String>,
+    pub subtypes: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_creature_types: bool,
+    pub basic: bool,
+    pub legendary: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snow: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hybrid_mana: Vec<ColorHybridSymbol>,
+    pub mana_cost: ManaCost,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub mana_cost_x: u8,
+    pub colors: Vec<Color>,
+    pub power: Option<Quantity>,
+    pub toughness: Option<Quantity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loyalty: Option<Quantity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front_face_mana_value: Option<Quantity>,
+}
+
+impl VisibleCharacteristics {
+    pub fn has_type(&self, kind: CardKind) -> bool {
+        let s = card_kind_str(kind);
+        self.kind == s || self.additional_types.iter().any(|t| t == s)
+    }
+
+    pub fn has_subtype(&self, subtype: &str) -> bool {
+        (self.all_creature_types && mtg_contracts::kir::is_creature_subtype(subtype))
+            || self.subtypes.iter().any(|s| s == subtype)
+    }
+
+    pub fn card_kind(&self) -> Option<CardKind> {
+        parse_card_kind(&self.kind)
+    }
+
+    pub fn card_types(&self) -> Vec<CardKind> {
+        let mut types = Vec::with_capacity(1 + self.additional_types.len());
+        if let Some(k) = parse_card_kind(&self.kind) {
+            types.push(k);
+        }
+        for s in &self.additional_types {
+            if let Some(k) = parse_card_kind(s) {
+                types.push(k);
+            }
+        }
+        types
+    }
+
+    pub fn devotion_symbols(&self, colors: &[Color]) -> usize {
+        let mask = Characteristics::devotion_color_mask(colors.iter().copied());
+        self.mana_cost
+            .colored
+            .iter()
+            .map(|color| 1 << *color as u8)
+            .chain(self.hybrid_mana.iter().map(|symbol| {
+                Characteristics::devotion_color_mask(
+                    symbol.colors.iter().filter_map(|payment| payment.color()),
+                )
+            }))
+            .filter(|pips| pips & mask != 0)
+            .count()
+    }
+
+    pub fn printed_mana_value(&self) -> Quantity {
+        if let Some(value) = &self.front_face_mana_value {
+            return value.clone();
+        }
+        let mut value = self.mana_cost.generic.clone();
+        value.add(&Quantity::from(self.mana_cost.colored.len() as i64));
+        for symbol in &self.hybrid_mana {
+            value.add(&symbol.mana_value());
+        }
+        value
+    }
+
+    pub fn to_characteristics(&self) -> Characteristics {
+        Characteristics {
+            kind: parse_card_kind(&self.kind).unwrap_or(CardKind::Creature),
+            additional_types: self
+                .additional_types
+                .iter()
+                .filter_map(|s| parse_card_kind(s))
+                .collect(),
+            subtypes: self.subtypes.clone(),
+            all_creature_types: self.all_creature_types,
+            basic: self.basic,
+            legendary: self.legendary,
+            snow: self.snow,
+            hybrid_mana: self.hybrid_mana.clone(),
+            mana_cost: self.mana_cost.clone(),
+            mana_cost_x: self.mana_cost_x,
+            colors: self.colors.clone(),
+            color_identity: vec![],
+            power: self.power.clone(),
+            toughness: self.toughness.clone(),
+            loyalty: self.loyalty.clone(),
+            front_face_mana_value: self.front_face_mana_value.clone(),
+        }
+    }
+}
+
+impl From<&Characteristics> for VisibleCharacteristics {
+    fn from(c: &Characteristics) -> Self {
+        Self {
+            kind: card_kind_str(c.kind).to_owned(),
+            additional_types: c
+                .additional_types
+                .iter()
+                .map(|k| card_kind_str(*k).to_owned())
+                .collect(),
+            subtypes: c.subtypes.clone(),
+            all_creature_types: c.all_creature_types,
+            basic: c.basic,
+            legendary: c.legendary,
+            snow: c.snow,
+            hybrid_mana: c.hybrid_mana.clone(),
+            mana_cost: c.mana_cost.clone(),
+            mana_cost_x: c.mana_cost_x,
+            colors: c.colors.clone(),
+            power: c.power.clone(),
+            toughness: c.toughness.clone(),
+            loyalty: c.loyalty.clone(),
+            front_face_mana_value: c.front_face_mana_value.clone(),
+        }
+    }
+}
+
+impl From<Characteristics> for VisibleCharacteristics {
+    fn from(c: Characteristics) -> Self {
+        Self::from(&c)
+    }
+}
+
+/// CR 106.6: a restricted mana bucket in a visible pool or payment shape.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleRestrictedMana {
+    /// Opaque canonical key for matching buckets across consecutive pools.
+    pub key: String,
+    pub color: Color,
+    pub amount: Quantity,
+    /// Full display text for the mana pool chip.
+    pub label: String,
+    /// Short display text for spend controls ("for spells or abilities").
+    pub short_label: String,
+}
+
+/// One bucket allocation submitted in `PayAnswer::SpendRestricted`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RestrictedSpend {
+    /// Zero-based index into `Shape::Pay.pool.restricted`.
+    pub bucket: u32,
+    pub amount: Quantity,
+}
+
+/// CR 601.2c, 700.2c: display-only target slot metadata on [`Reason::Targets`],
+/// pairing each target slot with the announced mode it belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleTargetSpec {
+    pub slot: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectMarkIcon {
+    Shield,
+    Lock,
+    Shift,
+    Plus,
+    Bolt,
+    Play,
+    More,
+    Ban,
+    Nolife,
+    Close,
+    Attack,
+    Up,
+    Down,
+    Link,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectMarkTone {
+    Good,
+    Bad,
+    Accent,
+    Neutral,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EffectMark {
+    pub icon: EffectMarkIcon,
+    pub tone: EffectMarkTone,
+}
+
+impl EffectMark {
+    pub const fn new(icon: EffectMarkIcon, tone: EffectMarkTone) -> Self {
+        Self { icon, tone }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibleEffectKind {
+    Continuous,
+    PlayerRule,
+    UntapSkipNext,
+    DelayedTrigger,
+    PreventDamage,
+    AdditionalLandPlays,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisiblePlayerRule {
+    pub does: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub every: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub solo_capital: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, bound(deserialize = "O: Deserialize<'de>"))]
+#[schemars(rename = "VisibleUnmet")]
+pub struct VisibleUnmet<O = ObjectHandle> {
+    pub object: O,
+    pub text: String,
+}
+
+pub fn card_kind_str(kind: CardKind) -> &'static str {
+    match kind {
+        CardKind::Land => "land",
+        CardKind::Creature => "creature",
+        CardKind::Instant => "instant",
+        CardKind::Sorcery => "sorcery",
+        CardKind::Enchantment => "enchantment",
+        CardKind::Artifact => "artifact",
+        CardKind::Planeswalker => "planeswalker",
+        CardKind::Kindred => "kindred",
+    }
+}
+
+pub fn parse_card_kind(s: &str) -> Option<CardKind> {
+    match s {
+        "land" => Some(CardKind::Land),
+        "creature" => Some(CardKind::Creature),
+        "instant" => Some(CardKind::Instant),
+        "sorcery" => Some(CardKind::Sorcery),
+        "enchantment" => Some(CardKind::Enchantment),
+        "artifact" => Some(CardKind::Artifact),
+        "planeswalker" => Some(CardKind::Planeswalker),
+        "kindred" => Some(CardKind::Kindred),
+        _ => None,
+    }
+}
+
+fn supertype_str(s: mtg_contracts::kir::Supertype) -> &'static str {
+    match s {
+        mtg_contracts::kir::Supertype::Legendary => "legendary",
+        mtg_contracts::kir::Supertype::Basic => "basic",
+        mtg_contracts::kir::Supertype::Snow => "snow",
+    }
+}
+
+/// Extract the serde string or internally-tagged discriminant of a KIR enum
+/// without pulling `serde_json` or enumerating every future KIR variant.
+fn serde_tag_string<T: Serialize>(value: &T) -> String {
+    #[derive(Debug)]
+    struct TagErr(String);
+    impl std::fmt::Display for TagErr {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+    impl std::error::Error for TagErr {}
+    impl serde::ser::Error for TagErr {
+        fn custom<D: std::fmt::Display>(msg: D) -> Self {
+            Self(msg.to_string())
+        }
+    }
+    struct MapSer(Option<String>);
+    impl serde::ser::SerializeMap for MapSer {
+        type Ok = String;
+        type Error = TagErr;
+        fn serialize_key<K: ?Sized + Serialize>(&mut self, _: &K) -> Result<(), TagErr> {
+            Ok(())
+        }
+        fn serialize_value<V: ?Sized + Serialize>(&mut self, value: &V) -> Result<(), TagErr> {
+            if self.0.is_none() {
+                self.0 = value.serialize(TagSer).ok();
+            }
+            Ok(())
+        }
+        fn end(self) -> Result<String, TagErr> {
+            self.0.ok_or_else(|| TagErr("missing tag".into()))
+        }
+    }
+    impl serde::ser::SerializeStruct for MapSer {
+        type Ok = String;
+        type Error = TagErr;
+        fn serialize_field<V: ?Sized + Serialize>(
+            &mut self,
+            _: &'static str,
+            value: &V,
+        ) -> Result<(), TagErr> {
+            if self.0.is_none() {
+                self.0 = value.serialize(TagSer).ok();
+            }
+            Ok(())
+        }
+        fn end(self) -> Result<String, TagErr> {
+            self.0.ok_or_else(|| TagErr("missing tag".into()))
+        }
+    }
+    impl serde::ser::SerializeStructVariant for MapSer {
+        type Ok = String;
+        type Error = TagErr;
+        fn serialize_field<V: ?Sized + Serialize>(
+            &mut self,
+            _: &'static str,
+            value: &V,
+        ) -> Result<(), TagErr> {
+            if self.0.is_none() {
+                self.0 = value.serialize(TagSer).ok();
+            }
+            Ok(())
+        }
+        fn end(self) -> Result<String, TagErr> {
+            self.0.ok_or_else(|| TagErr("missing tag".into()))
+        }
+    }
+    struct TagSer;
+    impl serde::Serializer for TagSer {
+        type Ok = String;
+        type Error = TagErr;
+        type SerializeSeq = serde::ser::Impossible<String, TagErr>;
+        type SerializeTuple = serde::ser::Impossible<String, TagErr>;
+        type SerializeTupleStruct = serde::ser::Impossible<String, TagErr>;
+        type SerializeTupleVariant = serde::ser::Impossible<String, TagErr>;
+        type SerializeMap = MapSer;
+        type SerializeStruct = MapSer;
+        type SerializeStructVariant = MapSer;
+        fn serialize_str(self, v: &str) -> Result<String, TagErr> {
+            Ok(v.to_owned())
+        }
+        fn serialize_unit_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            variant: &'static str,
+        ) -> Result<String, TagErr> {
+            Ok(variant.to_owned())
+        }
+        fn serialize_map(self, _: Option<usize>) -> Result<MapSer, TagErr> {
+            Ok(MapSer(None))
+        }
+        fn serialize_struct(self, _: &'static str, _: usize) -> Result<MapSer, TagErr> {
+            Ok(MapSer(None))
+        }
+        fn serialize_struct_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            variant: &'static str,
+            _: usize,
+        ) -> Result<MapSer, TagErr> {
+            Ok(MapSer(Some(variant.to_owned())))
+        }
+        fn serialize_bool(self, _: bool) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_i8(self, _: i8) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_i16(self, _: i16) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_i32(self, _: i32) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_i64(self, _: i64) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_u8(self, _: u8) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_u16(self, _: u16) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_u32(self, _: u32) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_u64(self, _: u64) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_f32(self, _: f32) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_f64(self, _: f64) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_char(self, _: char) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_bytes(self, _: &[u8]) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_none(self) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_some<V: ?Sized + Serialize>(self, v: &V) -> Result<String, TagErr> {
+            v.serialize(self)
+        }
+        fn serialize_unit(self) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_unit_struct(self, _: &'static str) -> Result<String, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_newtype_struct<V: ?Sized + Serialize>(
+            self,
+            _: &'static str,
+            v: &V,
+        ) -> Result<String, TagErr> {
+            v.serialize(self)
+        }
+        fn serialize_newtype_variant<V: ?Sized + Serialize>(
+            self,
+            _: &'static str,
+            _: u32,
+            variant: &'static str,
+            _: &V,
+        ) -> Result<String, TagErr> {
+            Ok(variant.to_owned())
+        }
+        fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_tuple_struct(
+            self,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeTupleStruct, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+        fn serialize_tuple_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeTupleVariant, TagErr> {
+            Err(TagErr("not str".into()))
+        }
+    }
+    value.serialize(TagSer).unwrap_or_default()
+}
+
+/// Wire string for a `KeywordAbility` (matches its former serde snake_case tag).
+pub fn keyword_wire(kw: KeywordAbility) -> String {
+    serde_tag_string(&kw)
+}
+
+/// Display name for a `CounterKind` (matches `counter-name.ts` exactly).
+pub fn counter_kind_label(counter: &mtg_contracts::kir::CounterKind) -> String {
+    use mtg_contracts::kir::CounterKind as C;
+    match counter {
+        C::PlusOnePlusOne => "+1/+1".into(),
+        C::MinusOneMinusOne => "-1/-1".into(),
+        C::Keyword { keyword } => keyword_wire(*keyword).replace('_', " "),
+        C::Named { name } => name.clone(),
+        other => serde_tag_string(other),
+    }
+}
+
+/// Display name for a `PlayerCounterKind`.
+pub fn player_counter_label(counter: mtg_contracts::kir::PlayerCounterKind) -> String {
+    match counter {
+        mtg_contracts::kir::PlayerCounterKind::Poison => "poison".into(),
+        mtg_contracts::kir::PlayerCounterKind::Energy => "energy".into(),
+    }
+}
+
+/// CR 701.15b, 701.37b, 709.5c: public designation event payload owned by the view crate.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum VisibleObjectDesignation {
+    Prepared,
+    Monstrous,
+    Goaded,
+    RingBearer,
+    Unlocked { half: DoorHalf },
+}
+
+impl From<mtg_contracts::kir::ObjectDesignation> for VisibleObjectDesignation {
+    fn from(d: mtg_contracts::kir::ObjectDesignation) -> Self {
+        use mtg_contracts::kir::ObjectDesignation as D;
+        match d {
+            D::Prepared => Self::Prepared,
+            D::Monstrous => Self::Monstrous,
+            D::Goaded => Self::Goaded,
+            D::RingBearer => Self::RingBearer,
+            D::Unlocked { half } => Self::Unlocked { half: half.into() },
+        }
+    }
+}
+
+/// CR 508.1d, 509.1b: combat restriction key owned by the view crate.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibleCreatureRestrictionKind {
+    CantAttack,
+    CantBlock,
+    CantBeBlocked,
+    CantAttackOrBlock,
+}
+
+impl VisibleCreatureRestrictionKind {
+    /// Stable bit index matching `CreatureRestriction as u32` for observation encoding.
+    pub const fn bit(self) -> u32 {
+        match self {
+            Self::CantAttack => 0,
+            Self::CantBlock => 1,
+            Self::CantBeBlocked => 2,
+            Self::CantAttackOrBlock => 3,
+        }
+    }
+}
+
+impl From<CreatureRestriction> for VisibleCreatureRestrictionKind {
+    fn from(r: CreatureRestriction) -> Self {
+        match r {
+            CreatureRestriction::CantAttack => Self::CantAttack,
+            CreatureRestriction::CantBlock => Self::CantBlock,
+            CreatureRestriction::CantBeBlocked => Self::CantBeBlocked,
+            CreatureRestriction::CantAttackOrBlock => Self::CantAttackOrBlock,
+        }
+    }
+}
+
+/// One combat restriction on a visible creature: a view-owned enum key plus its display label.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleCreatureRestriction {
+    pub kind: VisibleCreatureRestrictionKind,
+    pub label: String,
+}
+
+impl VisibleCreatureRestriction {
+    pub fn from_kir(r: CreatureRestriction) -> Self {
+        Self {
+            kind: r.into(),
+            label: creature_restriction_label(r),
+        }
+    }
+}
+
+/// Display string for a `CreatureRestriction` (matches `live-faces.ts` `RESTRICTION_WORDS`).
+pub fn creature_restriction_label(r: CreatureRestriction) -> String {
+    match r {
+        CreatureRestriction::CantAttack => "Can't attack".into(),
+        CreatureRestriction::CantBlock => "Can't block".into(),
+        CreatureRestriction::CantBeBlocked => "Can't be blocked".into(),
+        CreatureRestriction::CantAttackOrBlock => "Can't attack or block".into(),
+    }
+}
+
+/// Display name for a `CardTypeName` (CR 205.2a: `"Artifact"`, `"Creature"`, ...).
+pub fn card_type_name_label(kind: mtg_contracts::kir::CardTypeName) -> String {
+    kind.name().to_owned()
+}
+
+/// Display text for a `ManaCost` (`"{1}{G}"`, matches `decisions/payment.ts` `costText`).
+pub fn mana_cost_text(cost: &ManaCost) -> String {
+    let mut out = String::new();
+    if cost.generic != Quantity::zero() || cost.colored.is_empty() {
+        out.push('{');
+        out.push_str(&cost.generic.to_string());
+        out.push('}');
+    }
+    for color in &cost.colored {
+        out.push('{');
+        out.push_str(color_code(*color));
+        out.push('}');
+    }
+    out
+}
+
+pub fn color_code(color: Color) -> &'static str {
+    match color {
+        Color::W => "W",
+        Color::U => "U",
+        Color::B => "B",
+        Color::R => "R",
+        Color::G => "G",
+        Color::C => "C",
+    }
+}
+
+/// Display text for a `SpellCostChange` (`"−{2}"` or `"+{1}"`, matches `PaymentStrip.tsx`).
+pub fn spell_cost_change_label(change: &mtg_contracts::kir::SpellCostChange) -> String {
+    match change {
+        mtg_contracts::kir::SpellCostChange::Reduce { mana, .. } => {
+            format!("\u{2212}{}", mana_cost_text(mana))
+        }
+        mtg_contracts::kir::SpellCostChange::Increase { mana } => {
+            format!("+{}", mana_cost_text(mana))
+        }
+    }
+}
+
+/// Display label for `BeginningStep` (matches `live-effects.ts` `stepName`).
+pub fn beginning_step_label(step: mtg_contracts::BeginningStep) -> String {
+    use mtg_contracts::BeginningStep as S;
+    match step {
+        S::Upkeep => "upkeep",
+        S::Draw => "draw step",
+        S::End => "end step",
+        S::BeginningOfCombat => "beginning of combat",
+        S::EndOfCombat => "end of combat",
+        S::PrecombatMain => "precombat main phase",
+        S::PostcombatMain => "postcombat main phase",
+        S::SecondMain => "second main phase",
+    }
+    .into()
+}
+
+/// Stable role key, stack display label, and trigger-order template for `EventObjectRole`.
+pub fn event_object_role_display(
+    role: mtg_contracts::kir::EventObjectRole,
+) -> (String, String, Option<String>) {
+    use mtg_contracts::kir::EventObjectRole as R;
+    let key = serde_tag_string(&role);
+    let label = match role {
+        R::Entered => "Entered",
+        R::Died => "Died",
+        R::DealtDamage => "Dealt damage",
+        R::Damaged => "Damaged",
+        R::CastSpell => "Cast",
+        R::Attacked => "Attacked",
+        R::Sacrificed => "Sacrificed",
+        R::LeftBattlefield => "Left the battlefield",
+        R::ManaProducer => "Tapped for mana",
+        R::AbilitySource => "Ability source",
+        R::CombatCounterpart => "Fought or blocked",
+        R::Chosen => "Chosen",
+        R::ZoneChangeSuccessor => "Became",
+    };
+    let saw = match role {
+        R::Entered => Some("saw {} enter"),
+        R::Died => Some("saw {} die"),
+        R::DealtDamage => Some("saw {} deal damage"),
+        R::Damaged => Some("saw damage to {}"),
+        R::CastSpell => Some("saw {} cast"),
+        R::Attacked => Some("saw {} attack"),
+        R::Sacrificed => Some("saw {} sacrificed"),
+        R::LeftBattlefield => Some("saw {} leave the battlefield"),
+        R::ManaProducer => Some("saw {} tapped for mana"),
+        R::AbilitySource | R::CombatCounterpart | R::Chosen | R::ZoneChangeSuccessor => None,
+    };
+    (key, label.into(), saw.map(str::to_owned))
+}
+
+/// Stable role key and display label for `EventPlayerRole` (matches `live-stack.ts` `eventRole`).
+pub fn event_player_role_display(role: mtg_contracts::kir::EventPlayerRole) -> (String, String) {
+    use mtg_contracts::kir::EventPlayerRole as R;
+    let key = serde_tag_string(&role);
+    let label = match role {
+        R::Caster => "Caster",
+        R::ActivatingPlayer => "Activating player",
+        R::DamagedPlayer => "Damaged player",
+        R::DrawingPlayer => "Drawing player",
+        R::DefendingPlayer => "Defending player",
+        R::AttackingPlayer | R::AttackingOpponent => "Attacking player",
+        R::ActivePlayer => "Active player",
+        R::TargetingPlayer => "Targeting player",
+        R::ControllerOfEventObject => "Its controller",
+    };
+    (key, label.into())
+}

@@ -13,12 +13,7 @@ const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
 const SIGARDA: &str = record!("79b56cf8-d573-40cf-b797-6b4eef2bed23");
 
 fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
-    g.observe_seat(0)
-        .view
-        .players
-        .iter()
-        .map(|p| p.restrictions.clone())
-        .collect()
+    (0..4).map(|s| g.player_restrictions(PlayerId(s))).collect()
 }
 
 /// CR 101.2, 104.2-3, 119.7-8, 702.15b, 704.5a, 800.4a: Platinum Emperion, Erebos, Platinum Angel,
@@ -44,15 +39,26 @@ fn player_life_win_and_loss_restrictions() {
             .battlefield(0, "Grizzly Bears")
             .battlefield(0, "Vampire Nighthawk");
         if emp {
-            b = b.battlefield(0, "Platinum Emperion");
+            b = b
+                .battlefield(0, "Platinum Emperion")
+                .battlefield(0, "Plains")
+                .hand(0, "Swords to Plowshares");
         }
         let mut g = b.libraries("Island", 4).start();
+        let mut view_cache = PublicViewCache::default();
         let blk = if emp {
             vec![PlayerAction::GainLife, PlayerAction::LoseLife]
         } else {
             vec![]
         };
         assert_eq!(restrictions(&g), [blk, vec![], vec![], vec![]]);
+        if emp {
+            let obs = g
+                .observe_for_policy(PlayerId(0), Budget::new(100_000), &mut view_cache)
+                .unwrap()
+                .unwrap();
+            assert!(obs.view.players[0].cant_lose_life);
+        }
         exec(
             &mut g,
             "play 4 t=p0 pay=0 check; play 5 t=7 pay=1 check; play 6 t=p0 pay=2,3 check; use 8 t=p1 check",
@@ -60,11 +66,19 @@ fn player_life_win_and_loss_restrictions() {
         check(
             &g,
             if emp {
-                "life 0=40; life 1=39; hand 0=2"
+                "life 0=40; life 1=39; hand 0=3"
             } else {
                 "life 0=38; life 1=39; hand 0=2"
             },
         );
+        if emp {
+            exec(&mut g, "play 11 t=9 pay=10 check");
+            let obs = g
+                .observe_for_policy(PlayerId(0), Budget::new(100_000), &mut view_cache)
+                .unwrap()
+                .unwrap();
+            assert!(!obs.view.players[0].cant_lose_life);
+        }
     }
 
     for erebos in [false, true] {

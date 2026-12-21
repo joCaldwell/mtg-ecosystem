@@ -26,7 +26,8 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       // A player it is attached to is a live seat, never with a host.
       (o.attached_player !== undefined && (!onField || o.attached_to !== null || o.attached_player > seats ||
         (o.attached_player > 0 && f.opponents[o.attached_player - 1]!.defeated_turn !== null))) ||
-      // Seats exist; a board-only seat owns only tokens; the controller is
+      // Seats exist; a board-only seat owns only tokens; another seat's token
+      // is on the battlefield, a spell's copy on the stack or an emblem; the controller is
       // the last seat given control, or else the owner, as off the
       // battlefield; a face-down permanent sits with the creatures (CR
       // 708.2a).
@@ -39,9 +40,11 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       // face down in exile is foretold (CR 702.143a).
       (o.face_down && !onField && !f.zones.exile.includes(id)) ||
       (o.foretold !== undefined && (!o.face_down || !f.zones.exile.includes(id))) ||
+      // Only a card face up in exile is on an adventure (CR 716.3d).
+      (o.on_adventure && (o.face_down || !f.zones.exile.includes(id))) ||
       // Only a permanent phases out (CR 702.26b).
       (o.phased_out && !onField) ||
-      (o.entered !== undefined && !onField) ||
+      ((o.entered !== undefined || o.control_changed !== undefined || o.timestamp !== undefined) && !onField) ||
       (o.damage !== undefined && !onField) ||
       // A blocker is on the battlefield, not attacking, and blocks attackers there.
       (o.blocking !== undefined && (!onField || o.attacking !== null ||
@@ -51,9 +54,13 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
         ? t.id === id || !f.objects[t.id] || f.zones.library.includes(t.id) || f.zones.hand.includes(t.id) ||
           (f.objects[t.id]!.face_down && !f.zones.battlefield.includes(t.id))
         : t.seat > seats || (t.seat > 0 && f.opponents[t.seat - 1]!.defeated_turn !== null)))) ||
+      ((o.modes !== undefined || o.x !== undefined || o.costs !== undefined || o.fused) && !f.zones.stack.includes(id)) ||
+      // Goads are by players in the game, on a permanent (CR 701.15b); so is the monstrous mark (CR 701.37b).
+      ((o.goaded !== undefined || o.monstrous) && !onField) ||
+      o.goaded?.some((seat) => seat > seats || (seat > 0 && f.opponents[seat - 1]!.defeated_turn !== null)) ||
       // An ability is on the stack, its controller's; any seat may have one.
       (o.ability && (!f.zones.stack.includes(id) || o.token || o.controller !== o.owner || o.control.length > 0)) ||
-      (o.owner !== 0 && !o.ability && (o.token ? !onField : !f.opponents[o.owner - 1]!.deck)) ||
+      (o.owner !== 0 && !o.ability && (o.token ? !onField && !(o.copy && f.zones.stack.includes(id)) && !(s.cards[o.oracle_id]!.emblem && f.zones.command.includes(id)) : !f.opponents[o.owner - 1]!.deck)) ||
       (!onField && o.controller !== o.owner) ||
       (o.attacking_permanent !== undefined && (o.attacking === null ||
         (o.attacking_permanent.id !== undefined && !f.zones.battlefield.includes(o.attacking_permanent.id)))) ||

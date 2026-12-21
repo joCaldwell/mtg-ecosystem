@@ -119,7 +119,7 @@ impl Walk<'_, '_> {
                     || self
                         .env
                         .event
-                        .is_some_and(|event| event.pattern().supplies_battlefield_object(*role))
+                        .is_some_and(|event| event.supplies_battlefield_object(*role))
             }
             _ => false,
         };
@@ -156,7 +156,7 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         let kind = match participant {
             Ref::Controller { .. } => RefKind::Player,
-            Ref::Target { slot: 0 } if self.env.targets.len() == 1 => RefKind::Object,
+            Ref::Target { slot: 0 } if self.scan || self.env.targets.len() == 1 => RefKind::Object,
             _ => return unaudited("manifest dread participant"),
         };
         if self.action.is_some() {
@@ -217,7 +217,7 @@ impl Walk<'_, '_> {
                         } if *set == revealed(*chosen)
                             && matches!(step.as_ref(), Node::Do(Verb::Move {
                                 what: SetExpr::One { object: Ref::BoundVar { id } },
-                                to: Destination::Battlefield { controller, tapped: false, counters, face_down: true, attacking: None },
+                                to: Destination::Battlefield { controller, tapped: false, counters, face_down: Some(FaceDownEntry { listing: None, ward: false }), attacking: None },
                             }) if id == member && *controller == player && counters.is_empty()) =>
                         {
                             Some(*member)

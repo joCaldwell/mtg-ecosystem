@@ -1,0 +1,445 @@
+use super::*;
+use crate::step_shape::is_evaluated;
+
+/// CR 608.2h: a bound X is read as each reading step is performed. When
+/// several steps read it, every step from the first reader up to the last
+/// one must be a draw, life change or damage, which move no permanent or
+/// graveyard card and change no power, so each read sees the same number.
+/// A count of your hand changes as you draw and is read by one step only.
+/// "Damage changes no power" holds only while wither, infect and loyalty
+/// damage stay unmodelled; admitting them must narrow this list.
+pub(super) fn stable_rereads(
+    steps: &[ast::Effect],
+    reads_x: &[bool],
+    x: &kir::Amount,
+) -> Result<(), Failure> {
+    let readers: Vec<_> = reads_x
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &reads)| reads.then_some(index))
+        .collect();
+    let (Some(&first), Some(&last)) = (readers.first(), readers.last()) else {
+        return Err(unsupported("bindings", "unused X"));
+    };
+    if first == last {
+        return Ok(());
+    }
+    if x.counts_hand()
+        || !steps[first..last].iter().all(|step| {
+            matches!(
+                step,
+                ast::Effect::Draw(_) | ast::Effect::Variant99(_) | ast::Effect::Damage(_)
+            )
+        })
+    {
+        return Err(operand("bindings", "reread_after_change"));
+    }
+    Ok(())
+}
+
+/// CR 608.2h: a set naming another object or a controller needs the
+/// step's references. Keep the ordinary "for each" rules for plain filters.
+pub(super) fn board_for_each(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+    factor: &ast::Amount,
+) -> Result<Amount, Failure> {
+    if filter.characteristic_relations.is_some() {
+        pilot_each_filter(cx, filter, factor, None)
+    } else if names_controller(filter) {
+        per_count(factor, named_board_count(cx, filter)?)
+    } else {
+        lower_for_each(filter, factor, cx.context)
+    }
+}
+
+pub(super) fn named_board_count(
+    cx: &mut StepCx<'_>,
+    of: &ast::ObjectFilter,
+) -> Result<Amount, Failure> {
+    lower_count_with(of, cx.context, None, |filter| {
+        named_board_filter(cx, filter)
+    })
+}
+
+pub(super) fn pilot_each_filter(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+    factor: &ast::Amount,
+    subject: Option<&PlayerExpr>,
+) -> Result<Amount, Failure> {
+    per_count(factor, pilot_count(cx, filter, subject)?)
+}
+
+pub(super) fn per_count(factor: &ast::Amount, count: Amount) -> Result<Amount, Failure> {
+    let factor = fixed_positive_amount(factor)?;
+    Ok(if factor == Quantity::from(1) {
+        count
+    } else {
+        Amount::Times {
+            factor,
+            of: Box::new(count),
+        }
+    })
+}
+
+pub(super) fn pilot_count(
+    cx: &mut StepCx<'_>,
+    of: &ast::ObjectFilter,
+    subject: Option<&PlayerExpr>,
+) -> Result<Amount, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    if let Some(chosen) = &of.chosen_type
+        && crate::operands::chosen_value_bound()
+    {
+        if of.zone.is_some() {
+            return Err(operand("result", "qualified_chosen_type"));
+        }
+        let mut filter = of.clone();
+        filter.chosen_type = None;
+        let filter = crate::references::copied(of, filter);
+        let mut pred = pilot_filter_relative(cx, &filter, subject)?;
+        pred.0.push(crate::operands::read_chosen_value(chosen)?);
+        return Ok(Amount::Count {
+            set: SetExpr::battlefield(pred),
+        });
+    }
+    // CR 608.2c, 608.2h: "they controlled" in a group member's count names
+    // that member, read against each result's last-known controller.
+    if let (Some(ast::PlayerRef::They(_)), Some(member)) = (of.controlled_by.as_deref(), subject)
+        && matches!(
+            of.relation.as_deref(),
+            Some(ast::ObjectRelation::EventResult(_))
+        )
+    {
+        let mut unowned = of.clone();
+        unowned.controlled_by = None;
+        if let Some(Amount::Count {
+            set:
+                SetExpr::Result {
+                    step,
+                    mut filter,
+                    destination,
+                },
+        }) = card_result::linked_count(cx, &unowned)?
+        {
+            filter.0.push(Atom::ControlledBy {
+                player: member.clone(),
+            });
+            return Ok(Amount::Count {
+                set: SetExpr::Result {
+                    step,
+                    filter,
+                    destination,
+                },
+            });
+        }
+    }
+    if let Some(amount) = card_result::linked_count(cx, of)? {
+        return Ok(amount);
+    }
+    // CR 402.3, 404.1, 608.2h: count the named owner's zone. The account
+    // resolves a possessive independently of this instruction's subject.
+    let owner = match of.zone.as_deref() {
+        Some(ast::ZoneRef {
+            zone: ast::Zone::Graveyard | ast::Zone::Hand,
+            owner: Some(owner),
+            depth: None,
+            position: None,
+        }) => match &**owner {
+            Owner::PlayerRef(who) => Some(pilot_player(cx, who)?),
+            Owner::Their | Owner::ThatPlayer => referent::zone_owner(cx, of)?,
+            _ => None,
+        },
+        _ => None,
+    };
+    lower_count_with(of, cx.context, owner, |filter| {
+        pilot_measure_filter(cx, filter, subject)
+    })
+}
+
+pub(super) fn pilot_amount(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amount, Failure> {
+    pilot_amount_relative(cx, amount, None)
+}
+
+pub(super) fn pilot_amount_relative(
+    cx: &mut StepCx<'_>,
+    amount: &ast::Amount,
+    subject: Option<&PlayerExpr>,
+) -> Result<Amount, Failure> {
+    match amount {
+        ast::Amount::Fixed(number) if number.value >= 0 => Ok(Amount::fixed(number.value)),
+        ast::Amount::X(_) => Ok(cx.bound_x().unwrap_or_else(Amount::announced_x)),
+        ast::Amount::KickerCount(count) => {
+            let object = pilot_object(cx, &count.of)?;
+            if object != Ref::Source
+                && !(cx.event_is_source
+                    && matches!(
+                        object,
+                        Ref::EventObject {
+                            role: kir::EventObjectRole::Entered
+                        }
+                    ))
+            {
+                return Err(operand("amount", "unlinked-kicker-count"));
+            }
+            Ok(Amount::CostPayments {
+                identity: mtg_contracts::KICKER_COST.into(),
+            })
+        }
+        // CR 702.140d: the ability's own permanent, merged once per mutation.
+        ast::Amount::MutationCount(count) => match pilot_object(cx, &count.of)? {
+            Ref::Source => Ok(Amount::Mutations {}),
+            _ => Err(operand("amount", "mutation-count-subject")),
+        },
+        ast::Amount::DiceResult(result) => crate::operands::read_die_result(result),
+        ast::Amount::VoteCount(count) => crate::operands::read_vote_count(&count.choice),
+        ast::Amount::Variant(event) if let ast::AmountVariant::CoinFlip(wins) = event.as_ref() => {
+            coin::wins(cx, wins)
+        }
+        ast::Amount::ThatMuch(_) => card_result::counted(cx, amount),
+        ast::Amount::PerPlayerExtremum(extremum) => card_result::greatest_discarded(cx, extremum),
+        ast::Amount::Plus(sum) => Ok(Amount::Sum {
+            terms: vec![
+                pilot_amount_relative(cx, &sum.a, subject)?,
+                pilot_amount_relative(cx, &sum.b, subject)?,
+            ],
+        }),
+        ast::Amount::Minus(difference) => Ok(Amount::Difference {
+            minuend: Box::new(pilot_amount_relative(cx, &difference.a, subject)?),
+            subtrahend: Box::new(pilot_amount_relative(cx, &difference.b, subject)?),
+        }),
+        ast::Amount::Twice(twice) => Ok(Amount::Times {
+            factor: 2.into(),
+            of: Box::new(pilot_amount_relative(cx, &twice.of, subject)?),
+        }),
+        ast::Amount::Product(product) => {
+            let factors: Vec<_> = product
+                .factors
+                .iter()
+                .map(|factor| pilot_amount_relative(cx, factor, subject))
+                .collect::<Result<_, _>>()?;
+            crate::operands::fixed_product(factors)
+        }
+        ast::Amount::Devotion(devotion) => lower_devotion(devotion, cx.context),
+        ast::Amount::CastCount(_)
+        | ast::Amount::LifeChange(_)
+        | ast::Amount::ManaSpent(_)
+        | ast::Amount::PlayerActionCount(_) => {
+            crate::operands::lower_history_amount(amount, "amount")
+        }
+        ast::Amount::CastManaValueSum(sum) => lower_other_casts_mana_value(sum, cx.context),
+        ast::Amount::CounterCount(count) => {
+            crate::operands::lower_counter_amount(count, |on| pilot_object(cx, on))
+        }
+        ast::Amount::DistinctCount(distinct) => pilot_distinct(cx, distinct, subject),
+        ast::Amount::Count(count) => pilot_count(cx, &count.of, subject),
+        ast::Amount::AttributeExtremum(extremum) => {
+            let member = cx.vars.bind();
+            crate::operands::lower_greatest(extremum, cx.context, member.id(), "amount", |filter| {
+                pilot_measure_filter(cx, filter, subject)
+            })
+        }
+        ast::Amount::Attribute(attribute) => {
+            use ast::PropertyConstraintProperty as Property;
+            let stat = match attribute.attribute {
+                Property::Power => kir::Stat::Power,
+                Property::Toughness => kir::Stat::Toughness,
+                Property::ManaValue => kir::Stat::ManaValue,
+                _ => return Err(operand("amount", "unsupported object measure")),
+            };
+            let object = measured_object(cx, &attribute.of)?;
+            Ok(Amount::StatOf { object, stat })
+        }
+        // CR 102.2-102.3: "the number of opponents you have" counts the
+        // live opponents as the step reads it.
+        ast::Amount::OpponentCount(count) => match pilot_player(cx, &count.who)? {
+            player if player.is_you() => Ok(Amount::CountPlayers {
+                players: PlayerExpr::opponents_of(player),
+            }),
+            _ => Err(operand("amount", "opponent_count:not_you")),
+        },
+        // CR 608.2c: the counted group reads the same account row as
+        // a direct instruction addressed to those players.
+        ast::Amount::PlayerCount(count) => match count.of.as_ref() {
+            ast::PlayerRef::Filtered(filtered)
+                if card_result::player_result_read(filtered).is_some() =>
+            {
+                Ok(Amount::CountPlayers {
+                    players: pilot_player(cx, &count.of)?,
+                })
+            }
+            _ => crate::operands::lower_player_count(count, cx.context, cx.vars),
+        },
+        ast::Amount::LifeTotal(total) => Ok(Amount::LifeOf {
+            player: pilot_player(cx, &total.of)?,
+        }),
+        // CR 107.1a: half of a number, rounded as printed.
+        ast::Amount::Half(half) => {
+            let round_up = match half.round {
+                ast::AmountHalfRound::Up => true,
+                ast::AmountHalfRound::Down => false,
+                ast::AmountHalfRound::Exact => return Err(operand("amount", "half:exact")),
+            };
+            Ok(Amount::Half {
+                of: Box::new(pilot_amount_relative(cx, &half.of, subject)?),
+                round_up,
+            })
+        }
+        _ => Err(operand("amount", variant(amount))),
+    }
+}
+
+/// CR 105.2, 202.2, 608.2h: the number of colours one object has, or the
+/// objects of a set have among them, read as the effect is applied ("for
+/// each of that spell's colors", "for each color among permanents you
+/// control"). One object is a set of one; a set is the one the same filter
+/// would count. Other characteristics stay rejected here.
+fn pilot_distinct(
+    cx: &mut StepCx<'_>,
+    distinct: &ast::AmountDistinctCount,
+    subject: Option<&PlayerExpr>,
+) -> Result<Amount, Failure> {
+    use ast::AmountDistinctCountCharacteristic as C;
+    let ast::AmountDistinctCount {
+        characteristic,
+        among,
+    } = distinct;
+    let characteristic = match characteristic {
+        C::Color => kir::DistinctCharacteristic::Color,
+        _ => return Err(operand("amount", "distinct_count:characteristic")),
+    };
+    let set = match among.as_ref() {
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => SetExpr::One {
+            object: pilot_object(cx, among)?,
+        },
+        ast::ObjectRef::Each(each) => match pilot_count(cx, &each.filter, subject)? {
+            Amount::Count { set } => set,
+            _ => return Err(operand("amount", "distinct_count:among")),
+        },
+        _ => return Err(operand("amount", "distinct_count:among")),
+    };
+    Ok(Amount::Distinct {
+        set,
+        characteristic,
+    })
+}
+
+/// Whether a bound X's value itself reads the announced X.
+pub(super) fn contains_x(amount: &Amount) -> bool {
+    match amount {
+        Amount::Var {
+            of: Ref::AnnouncedX,
+        } => true,
+        Amount::Times { of, .. } => contains_x(of),
+        Amount::Sum { terms } => terms.iter().any(contains_x),
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => contains_x(minuend) || contains_x(subtrahend),
+        _ => false,
+    }
+}
+
+/// CR 903.8: how many times the spell of the trigger's event has been cast
+/// from the command zone this game.
+fn event_spell_command_casts(
+    cx: &mut StepCx<'_>,
+    cast: &ast::AmountTimesCast,
+) -> Result<Amount, Failure> {
+    let object = super::super::activations::command_zone_cast_object(cast)
+        .ok_or_else(|| operand("amount", "times_cast:scope"))?;
+    match pilot_object(cx, object)? {
+        Ref::EventObject {
+            role: kir::EventObjectRole::CastSpell,
+        } => Ok(kir::HistoryQuery::event_command_casts().amount()),
+        _ => Err(operand("amount", "times_cast:object")),
+    }
+}
+
+pub(super) fn pilot_x_binding(
+    cx: &mut StepCx<'_>,
+    sentence: &ast::Sentence,
+) -> Result<Option<Amount>, Failure> {
+    let bindings = sentence.bindings.as_deref().unwrap_or_default();
+    let original = match lower_x_binding(bindings, cx.context, cx.vars) {
+        Ok(amount) => return Ok(amount),
+        Err(failure) => failure,
+    };
+    // CR 608.2h, 903.8: the total of one object's casts does not change
+    // while the effect applies, whichever instruction reads it.
+    if let [binding] = bindings
+        && let ast::Amount::TimesCast(cast) = &*binding.value
+        && binding.as_of.is_none()
+    {
+        if cx.result_from.is_some() {
+            return Err(operand("bindings", "linked_result_lifetime"));
+        }
+        return event_spell_command_casts(cx, cast).map(Some);
+    }
+    if !sentence.steps.iter().all(|step| {
+        is_evaluated(step)
+            || matches!(
+                step,
+                ast::Effect::Pump(_) | ast::Effect::Amass(_) | ast::Effect::GainAbilities(_)
+            )
+    }) {
+        return Err(original);
+    }
+    let [binding] = bindings else {
+        return Err(original);
+    };
+    if binding.as_of.is_some() {
+        return Err(original);
+    }
+    if let ast::Amount::Count(count) = &*binding.value
+        && let Some(zone) = &count.of.zone
+        && matches!(zone.zone, ast::Zone::Graveyard | ast::Zone::Hand)
+    {
+        // Allocate a target on the first step before lowering the count,
+        // preserving announcement order. The account identifies its slot.
+        let who = match sentence.steps.first() {
+            Some(ast::Effect::Draw(draw)) => Some(&draw.who),
+            Some(ast::Effect::Mill(mill)) => Some(&mill.who),
+            Some(ast::Effect::Variant99(life)) => Some(&life.who),
+            _ => None,
+        };
+        if let Some(who) = who
+            && matches!(
+                who.as_ref(),
+                ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_)
+            )
+            && referent::zone_owner_names(&count.of, who)
+        {
+            pilot_player(cx, who)?;
+        }
+        let value = pilot_count(cx, &count.of, None)?;
+        if cx.result_from.is_some() {
+            return Err(operand("bindings", "linked_result_lifetime"));
+        }
+        return Ok(Some(value));
+    }
+    let target_count = cx.program.targets.len();
+    // CR 404.2, 608.2h: a pump can bind X to the CDA's public set,
+    // read once as the effect begins.
+    let amount = if matches!(sentence.steps.as_slice(), [ast::Effect::Pump(_)])
+        && matches!(&*binding.value, ast::Amount::DistinctCount(x)
+            if x.characteristic == ast::AmountDistinctCountCharacteristic::CardType)
+    {
+        super::super::statics::cda_value(&binding.value)
+            .ok()
+            .filter(Amount::counts_graveyard_types)
+    } else {
+        pilot_amount(cx, &binding.value).ok()
+    };
+    let Some(amount) = amount else {
+        return Err(original);
+    };
+    if cx.result_from.is_some() {
+        return Err(operand("bindings", "linked_result_lifetime"));
+    }
+    if contains_x(&amount) || cx.program.targets.len() != target_count {
+        return Err(original);
+    }
+    Ok(Some(amount))
+}

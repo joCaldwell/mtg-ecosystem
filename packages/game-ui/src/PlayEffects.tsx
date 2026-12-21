@@ -1,5 +1,5 @@
 import { useMemo, useState, type CSSProperties } from 'react';
-import { groupEffects, markGroups, type PlayEffect } from './play-model.ts';
+import { groupEffects, markGroups, type PlayEffect } from './play-effect-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
@@ -100,8 +100,8 @@ export function PlayEffectLines({ effects, card, className }: { effects: readonl
           <PlayManaText text={effect.text} />{count > 1 && ` ×${count}`}{effect.pending && <span className={styles.pending}>Pending</span>}
         </span>)}
         {alike(group).map(({ effect }) => <Unmet key={effect.id} effect={effect} cards={[card]} />)}
-        <span className={styles.sub}>{group[0].source.name}, {group[0].duration}</span>
       </span>
+      <span className={styles.sub}>{group[0].source.name}, {group[0].duration}</span>
     </li>)}
   </ul>;
 }

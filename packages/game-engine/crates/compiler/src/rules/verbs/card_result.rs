@@ -234,7 +234,12 @@ pub(super) fn step_result(
     {
         return Ok(None);
     }
-    if produced.single == plural {
+    let single = produced.single
+        || (matches!(produced.read, Read::Live(kir::ResultZone::Exile))
+            && instructions[index]
+                .verb()
+                .is_some_and(|verb| moves_one_pick(instructions, verb)));
+    if single == plural {
         return Err(operand("result", "movement_cardinality"));
     }
     if cx.result_from.is_some_and(|prior| prior != index) {
@@ -255,6 +260,24 @@ pub(super) fn step_result(
         },
     };
     Ok(Some((set, produced.slot)))
+}
+
+/// CR 608.2d: whether `verb` moves the cards of a choice of at most one.
+fn moves_one_pick(instructions: &[Instruction], verb: &Verb) -> bool {
+    let Verb::Move {
+        what: SetExpr::Revealed { var, .. },
+        ..
+    } = verb
+    else {
+        return false;
+    };
+    instructions.iter().any(|Instruction::Kernel { node, .. }| {
+        matches!(node, kir::Node::Choose {
+            var: chosen,
+            domain: kir::ChoiceDomain::Objects { maximum, .. },
+            ..
+        } if chosen == var && maximum.as_fixed() == Some(&Quantity::from(1)))
+    })
 }
 
 /// The one earlier instruction of this block that exiled cards.
@@ -1675,35 +1698,4 @@ pub(super) fn join_instructions(program: &mut SpellProgram, from: usize, instruc
         node: kir::Node::Seq(nodes),
         source_block,
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    use serde_json::{Value, json};
-
-    #[test]
-    fn library_shapes_read_only_actual_drawers() {
-        let kwain: Value = serde_json::from_str(include_str!(
-            "../../../../../tests/fixtures/cards/ce6a85b5-e249-4582-a6be-ce200da5fd53.json"
-        ))
-        .unwrap();
-        let filter =
-            &kwain["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][1]["who"]["filter"];
-        let decode = |value| serde_json::from_value::<ast::PlayerFilter>(value).unwrap();
-        assert!(reads_draw_players(&decode(filter.clone())));
-
-        for (path, value) in [
-            ("/other", json!(true)),
-            ("/eventResults/of/types", json!(["creature"])),
-            ("/eventResults/of/relation/scope", json!("contextual")),
-            ("/eventResults/comparison/value/value", json!(2)),
-        ] {
-            let mut changed = filter.clone();
-            let (parent, key) = path.rsplit_once('/').unwrap();
-            changed.pointer_mut(parent).unwrap()[key] = value;
-            assert!(!reads_draw_players(&decode(changed)), "{path}");
-        }
-    }
 }

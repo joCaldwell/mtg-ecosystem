@@ -16,10 +16,10 @@ use crate::protocol::{
 use mtg_contracts::{Color, HybridOutcome, HybridPayment};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::{
-    Action, ActivatedAbilityIdentity, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId,
-    ManaHint, ManaPool, ObjectHandle, Observation, PayAnswer, PayStep, PermittedView, PlayerId,
-    Reason, Shape, StackHandle, TapPick, TurnStep, Viewer, VisibleEffect, VisibleEntityTarget,
-    VisibleStackEntry, VisibleTriggerAbility,
+    Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, Decision, DecisionToken,
+    GrantedAbilityId, ManaHint, ManaPool, ObjectHandle, Observation, PayAnswer, PayStep,
+    PaymentAnchor, PermittedView, PlayerId, Reason, Shape, TapPick, TurnStep, Viewer,
+    VisibleEffectKind, VisibleEntityTarget, VisibleStackEntry, VisibleTriggerAbility,
 };
 use std::collections::VecDeque;
 
@@ -47,14 +47,15 @@ pub struct Paused {
     yields: Vec<PassYield>,
 }
 
-/// An auto-pay in progress: the stack entry it pays for and the
-/// activations still to run, in order.
+/// An auto-pay in progress: the payment it pays for and the activations
+/// still to run, in order.
 pub struct Paying {
-    pub stack: StackHandle,
+    pub anchor: PaymentAnchor,
     /// Reserve before activating, then verify the next offer reflects those picks.
     pub taps: Vec<TapPick>,
     sent_taps: Option<Vec<ObjectHandle>>,
-    /// Whether the entry was still being put on the stack when the run began.
+    /// Whether a stack anchor's entry was still being put on the stack when
+    /// the run began.
     casting: Option<bool>,
     /// Set once the run spends: the payment is then done.
     spent: bool,
@@ -70,7 +71,7 @@ pub struct Paying {
 }
 impl Paying {
     fn new(
-        stack: StackHandle,
+        anchor: PaymentAnchor,
         plan: Vec<PlannedMana>,
         taps: Vec<TapPick>,
         observation: &Observation,
@@ -90,7 +91,7 @@ impl Paying {
             },
         };
         Self {
-            stack,
+            anchor,
             taps,
             sent_taps: None,
             casting: None,
@@ -313,19 +314,22 @@ fn logged(observation: &Observation, why: PilotWhy) -> PilotPass {
 /// cost or once the plan is done), finish and spend it, the run's mana
 /// first; otherwise activate the next planned source with its chosen
 /// option and output. A cast or activation ends once its entry is on the stack; any
-/// payment ends once it has spent, or when the plan no longer matches.
+/// payment ends once it has spent, when its anchor's payment is no longer
+/// the one asked, or when the plan no longer matches.
 fn pay(
     paying: &mut Paying,
     observation: &Observation,
     decision: &Decision<Viewer>,
 ) -> Option<Answer> {
-    let entry = observation
-        .view
-        .stack
-        .iter()
-        .find(|row| row.handle.as_ref() == Some(&paying.stack))?;
-    let casting = *paying.casting.get_or_insert(!entry.cast_complete);
-    if paying.spent || (casting && entry.cast_complete) {
+    if let PaymentAnchor::Stack { stack } = &paying.anchor {
+        let entry =
+            (observation.view.stack.iter()).find(|row| row.handle.as_ref() == Some(stack))?;
+        let casting = *paying.casting.get_or_insert(!entry.cast_complete);
+        if casting && entry.cast_complete {
+            return None;
+        }
+    }
+    if paying.spent {
         return None;
     }
     // CR 107.4e, 602.2b: the planned activation announces its hybrid
@@ -339,11 +343,19 @@ fn pay(
         return None;
     };
     let Shape::Pay {
-        cost, pool, step, ..
+        anchor,
+        cost,
+        pool,
+        step,
+        ..
     } = &decision.shape
     else {
         return None;
     };
+    // The run's own payment, or a mana ability's cost met on the way.
+    if source.is_none() && anchor.as_ref() != Some(&paying.anchor) {
+        return None;
+    }
     if !paying.taps.is_empty() {
         let (None, PayStep::Produce { tapped, .. }) = (source, step) else {
             return None;
@@ -400,7 +412,17 @@ fn pay(
                 PayAnswer::SpendRestricted {
                     unrestricted,
                     restricted,
-                } => (unrestricted.clone(), restricted.clone()),
+                } => (
+                    unrestricted.clone(),
+                    restricted
+                        .iter()
+                        .filter_map(|s| {
+                            let mut u = pool.restricted.get(s.bucket as usize)?.clone();
+                            u.amount = s.amount.clone();
+                            Some(u)
+                        })
+                        .collect(),
+                ),
                 _ => Default::default(),
             };
             let spent = ManaPool {
@@ -468,17 +490,23 @@ pub fn plan(
                     ..
                 }
             );
-        let stack = observation.view.stack.last()?.handle.clone()?;
-        return open.then(|| Paying::new(stack, plan, taps, observation));
+        let Shape::Pay {
+            anchor: Some(anchor),
+            ..
+        } = &decision.shape
+        else {
+            return None;
+        };
+        return open.then(|| Paying::new(anchor.clone(), plan, taps, observation));
     }
-    let (stack, plan, taps) = match payment_advice(catalog, observation)? {
-        PaymentAdvice::Answer { stack, .. } => (stack, vec![], vec![]),
+    let (anchor, plan, taps) = match payment_advice(catalog, observation)? {
+        PaymentAdvice::Answer { anchor, .. } => (anchor, vec![], vec![]),
         PaymentAdvice::Plan {
-            stack,
+            anchor,
             activations,
             taps,
         } => (
-            stack,
+            anchor,
             activations
                 .into_iter()
                 .map(|step| PlannedMana {
@@ -491,7 +519,7 @@ pub fn plan(
             taps,
         ),
     };
-    Some(Paying::new(stack, plan, taps, observation))
+    Some(Paying::new(anchor, plan, taps, observation))
 }
 
 /// Mana the seat would lose as this step ends, as the view states it: the
@@ -684,9 +712,9 @@ fn unpaused<'a>(stops: &'a PassStops, paused: &Paused) -> Option<&'a PassYield> 
     (stops.yields.iter()).find(|y| !paused.yields.contains(y))
 }
 
-/// Only passing, mana abilities, casts and activations marked short by
-/// core (`ManaHint::ShortCasts`, read as sent), or activations of abilities
-/// the seat muted are offered.
+/// Only passing, mana abilities, actions marked short by core
+/// (`ManaHint::ShortCasts`, read as sent), or activations of abilities the
+/// seat muted are offered.
 fn only_pass_offered(
     decision: &Decision<Viewer>,
     view: &PermittedView,
@@ -742,17 +770,42 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
         find(handle).map(|o| (o.copied_oracle_id.clone()).unwrap_or_else(|| o.oracle_id.clone()))
     };
     let key = match ability {
+        ActivatedAbilityIdentity::Exception { .. } => return None,
         ActivatedAbilityIdentity::Printed { index } => AbilityKey::Printed {
             oracle: card(object)?,
             index: *index,
         },
         ActivatedAbilityIdentity::Gained { index } => {
             let gained = find(object)?.gained_abilities.get(*index as usize)?;
-            AbilityKey::Printed {
-                oracle: gained.oracle_id.clone(),
-                index: gained.index,
+            let oracle = gained.oracle_id.clone();
+            match gained.location {
+                mtg_core::GainedAbilityLocation::Printed { index } => {
+                    AbilityKey::Printed { oracle, index }
+                }
+                // A static position uniquely identifies either a grant or a copy exception.
+                mtg_core::GainedAbilityLocation::Exception {
+                    static_index,
+                    exception_index,
+                } => AbilityKey::Granted {
+                    oracle,
+                    static_ability: static_index,
+                    change: exception_index,
+                },
             }
         }
+        // CR 113.10, 607.2a: a borrowed ability keys as its own card's, as a
+        // copy's does; its mana abilities never use the stack.
+        ActivatedAbilityIdentity::Granted {
+            grant: GrantedAbilityId::Borrowed {
+                member, position, ..
+            },
+        } => match position {
+            BorrowedPosition::Activated { index } => AbilityKey::Printed {
+                oracle: card(member)?,
+                index: *index,
+            },
+            BorrowedPosition::Mana { .. } | BorrowedPosition::Intrinsic { .. } => return None,
+        },
         ActivatedAbilityIdentity::Granted {
             grant:
                 GrantedAbilityId::Static {
@@ -773,11 +826,9 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
                     change,
                 },
         } => AbilityKey::Effect {
-            oracle: view.effects.iter().find_map(|e| match e {
-                VisibleEffect::Continuous { handle, origin, .. } if handle == effect => {
-                    Some(origin.oracle_id.clone())
-                }
-                _ => None,
+            oracle: view.effects.iter().find_map(|e| {
+                (e.kind == VisibleEffectKind::Continuous && &e.handle == effect)
+                    .then(|| e.origin.oracle_id.clone())
             })?,
             step: *step,
             change: *change,
@@ -861,6 +912,17 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
             .map(|o| o.oracle_id.clone())
     };
     match &t.ability {
+        VisibleTriggerAbility::Gained { ability } => match ability.location {
+            mtg_core::GainedAbilityLocation::Printed { .. } => None,
+            mtg_core::GainedAbilityLocation::Exception {
+                static_index,
+                exception_index,
+            } => Some(TriggerKey::Granted {
+                oracle: ability.oracle_id.clone(),
+                static_ability: static_index,
+                change: exception_index,
+            }),
+        },
         VisibleTriggerAbility::Intrinsic { index } => Some(TriggerKey::Intrinsic {
             oracle: t.oracle_id.clone()?,
             index: *index,
@@ -889,6 +951,11 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
             static_ability: *static_ability,
             change: *change,
         }),
+        // Only activated abilities are borrowed.
+        VisibleTriggerAbility::Granted {
+            grant: GrantedAbilityId::Borrowed { .. },
+            ..
+        } => None,
         // The public label identifies the creating line, not a unique
         // trigger on it: no pass key.
         VisibleTriggerAbility::Followup {} | VisibleTriggerAbility::Emblem { .. } => None,

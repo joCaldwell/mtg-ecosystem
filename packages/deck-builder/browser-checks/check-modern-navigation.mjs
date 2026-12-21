@@ -28,7 +28,7 @@ for (const [name, engine] of browsers) {
       await page.getByRole('heading', { name: 'Home', exact: true }).waitFor();
       await page.getByRole('navigation', { name: 'Sections', exact: true }).getByRole('link', { name: 'Settings', exact: true }).click();
       await page.waitForFunction(() => document.title === 'Settings · Multiverse' && document.activeElement?.tagName === 'H1');
-      const input = page.locator('main input').first();
+      const input = page.getByRole('textbox', { name: 'Display name' });
       await input.focus();
       await page.evaluate(() => { const node = document.createElement('p'); node.textContent = 'Background update'; document.querySelector('main').append(node); node.remove(); });
       assert.equal(await input.evaluate(node => node === document.activeElement), true, 'Background updates preserve editing focus');

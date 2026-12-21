@@ -13,7 +13,7 @@
 use super::*;
 use crate::{
     AcceptedArchive, Capability, ChosenCostAction, Definition, FunctioningZone, Instruction,
-    SpellProgram, TriggerCondition,
+    SpellProgram,
 };
 
 mod executes;
@@ -24,7 +24,7 @@ pub fn check_executes_program(
     p: &SpellProgram,
     context: Context,
     zone: FunctioningZone,
-    event: Option<&TriggerCondition>,
+    event: Option<&EventPattern>,
     announced_x: bool,
 ) -> Result<(), String> {
     executes::program(p, context, zone, event, announced_x)
@@ -159,6 +159,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::TransformingDoubleFacedV1
         | C::SplitV1
         | C::AdventurerV1
+        | C::PreparationV1
         | C::TransformSourceV1
         | C::PhaseOutV1
         | C::FaceDownCastV1
@@ -313,12 +314,14 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::InterveningIfV1
         | C::ResolutionTriggerV1
         | C::EventTriggerV1
+        | C::StateTriggerV1
         | C::TriggerTurnHistoryV1
         | C::TriggerEventConditionV1
         | C::SacrificeSourceV1
         | C::OpeningHandActionV1
         | C::HandExileV1
         | C::SuspendV1
+        | C::LevelCountersV1
         | C::TimeCountersV1 => Tiers::EXECUTES,
     }
 }
@@ -347,8 +350,16 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     if !reviewed_cast_and_activation_paths(d) {
         tiers = Tiers::EXECUTES;
     }
-    if let Some(back) = &d.back_face {
-        tiers = tiers.meet(definition_execution_tiers(back)?);
+    for face in d.back_face.iter().chain(&d.fused) {
+        tiers = tiers.meet(definition_execution_tiers(face)?);
+    }
+    // CR 709.5: a Room's lock states execute as its halves do.
+    for state in d
+        .room
+        .iter()
+        .flat_map(|room| [&room.locked, &room.unlocked])
+    {
+        tiers = tiers.meet(definition_execution_tiers(state)?);
     }
     Ok(tiers)
 }
@@ -373,7 +384,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     let mut add = |p: &SpellProgram,
                    context: Context,
                    source_zone: FunctioningZone,
-                   event: Option<&TriggerCondition>,
+                   event: Option<&EventPattern>,
                    announced_x: bool,
                    single_cost_object: bool,
                    exiles_graveyard_source: bool,
@@ -447,7 +458,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 p,
                 Context::Triggered,
                 a.functioning_zone,
-                Some(&a.condition),
+                a.condition.event(),
                 d.trigger_reads_x(a),
                 false,
                 false,
@@ -488,7 +499,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 p,
                 Context::Triggered,
                 a.functioning_zone,
-                Some(&a.condition),
+                a.condition.event(),
                 false,
                 false,
                 false,
@@ -534,6 +545,9 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 } = change
                 {
                     mana_ability_tiers(a)?;
+                    tiers = Tiers::EXECUTES;
+                }
+                if matches!(change, Change::AbilitiesOf { .. }) {
                     tiers = Tiers::EXECUTES;
                 }
             }

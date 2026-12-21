@@ -18,19 +18,41 @@ mod validate;
 pub use error::RuleError;
 pub use model::*;
 pub use objects::ObjectTable;
-pub use shared::Shared;
+pub use shared::{Shared, SmallPlayers, ViewerSlots};
 pub use txn::{Game, PreEvent};
 
 // Declare each field once. The flat decoder keeps deny_unknown_fields without
 // serde's flatten/unknown-field ambiguity, while the encoder borrows groups.
 macro_rules! state_layout {
     (rules { $( $(#[$ra:meta])* $r:ident: $rt:ty, )* }
+     cold_rules { $( $(#[$ca:meta])* $c:ident: $ct:ty, )* }
      knowledge { $( $(#[$ka:meta])* $k:ident: $kt:ty, )* }
      audit { $( $(#[$aa:meta])* $a:ident: $at:ty, )* }) => {
+        /// Infrequently written rules tables kept behind one `Shared` allocation
+        /// so hot per-step CoW clones of `RulesTables` bump a single `Arc`.
+        #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+        pub struct ColdRules { $( $(#[$ca])* pub $c: $ct, )* }
         /// The rules tables. Every routine reads them through `RulesState`;
         /// only `RulesTxn::rules_mut` hands out exclusive access.
         #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-        pub struct RulesTables { $( $(#[$ra])* pub $r: $rt, )* }
+        pub struct RulesTables {
+            $( $(#[$ra])* pub $r: $rt, )*
+            #[serde(flatten)]
+            pub cold: Shared<ColdRules>,
+        }
+        impl std::ops::Deref for RulesTables {
+            type Target = ColdRules;
+            #[inline]
+            fn deref(&self) -> &ColdRules {
+                &self.cold
+            }
+        }
+        impl std::ops::DerefMut for RulesTables {
+            #[inline]
+            fn deref_mut(&mut self) -> &mut ColdRules {
+                &mut self.cold
+            }
+        }
         #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
         pub struct KnowledgeState { $( $(#[$ka])* pub $k: $kt, )* }
         #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -47,6 +69,7 @@ macro_rules! state_layout {
                 #[serde(deny_unknown_fields)]
                 struct Flat {
                     $( $(#[$ra])* $r: $rt, )*
+                    $( $(#[$ca])* $c: $ct, )*
                     $( $(#[$ka])* $k: $kt, )*
                     $( $(#[$aa])* $a: $at, )*
                 }
@@ -54,10 +77,13 @@ macro_rules! state_layout {
                 fn from_value(
                     value: mtg_contracts::strict_value::JsonValue,
                 ) -> Result<State, mtg_contracts::strict_value::JsonError> {
-                    let Flat { $( $r, )* $( $k, )* $( $a, )* } =
+                    let Flat { $( $r, )* $( $c, )* $( $k, )* $( $a, )* } =
                         Flat::deserialize(mtg_contracts::strict_value::VerifiedValue(value))?;
                     Ok(State {
-                        rules: RulesState::new(RulesTables { $( $r, )* }),
+                        rules: RulesState::new(RulesTables {
+                            $( $r, )*
+                            cold: Shared::new(ColdRules { $( $c, )* }),
+                        }),
                         knowledge: KnowledgeState { $( $k, )* },
                         audit: AuditState { $( $a, )* },
                     })
@@ -88,6 +114,10 @@ pub struct RulesState {
     /// serving stale bytes if `cards` is replaced).
     #[serde(skip)]
     cards_canonical: CardsCanonicalCache,
+    /// Derived merged definitions, keyed by the values that make them, so
+    /// no write to the tables makes one stale.
+    #[serde(skip)]
+    merged: crate::engine::copiable_identity::MergedPool,
 }
 #[derive(Clone, Default)]
 struct CardsCanonicalCache(Arc<std::sync::OnceLock<CardsCanonical>>);
@@ -113,7 +143,11 @@ impl RulesState {
             tables: Shared::new(tables),
             layers: LayerCache::default(),
             cards_canonical: CardsCanonicalCache::default(),
+            merged: Default::default(),
         }
+    }
+    pub(in crate::engine) fn merged_pool(&self) -> &crate::engine::copiable_identity::MergedPool {
+        &self.merged
     }
     pub(in crate::engine) fn write_cards_canonical(
         &self,
@@ -138,37 +172,59 @@ impl RulesState {
         self.tables.objects.clear();
     }
     fn tables_mut(&mut self) -> &mut RulesTables {
-        self.layers = LayerCache::default();
+        self.layers.clear();
         &mut self.tables
     }
     fn tables_mut_preserving_layers(&mut self) -> &mut RulesTables {
         &mut self.tables
     }
+    #[inline]
     pub(in crate::engine) fn static_source_cache(&self) -> &std::sync::OnceLock<Arc<[CardId]>> {
-        &self.layers.static_sources
+        &self.layers.get().static_sources
     }
+    #[inline]
+    pub(in crate::engine) fn battlefield_cards(&self) -> &[CardId] {
+        self.tables.objects.battlefield_cards()
+    }
+    #[inline]
     pub(in crate::engine) fn static_summary_cache(&self) -> &std::sync::OnceLock<StaticSummary> {
-        &self.layers.static_summary
+        &self.layers.get().static_summary
     }
+    #[inline]
+    pub(in crate::engine) fn state_trigger_source_cache(
+        &self,
+    ) -> &std::sync::OnceLock<Arc<[ObjectId]>> {
+        &self.layers.get().state_trigger_sources
+    }
+    #[inline]
+    pub(in crate::engine) fn intrinsic_trigger_cards_cache(
+        &self,
+    ) -> &std::sync::OnceLock<Arc<[CardId]>> {
+        &self.layers.get().intrinsic_trigger_cards
+    }
+    #[inline]
     pub(in crate::engine) fn min_token_id(&self) -> u32 {
-        *self.layers.min_token_id.get_or_init(|| {
+        *self.layers.get().min_token_id.get_or_init(|| {
             self.tables
                 .tokens
                 .first_key_value()
                 .map_or(u32::MAX, |(k, _)| k.0)
         })
     }
+    #[inline]
     pub(in crate::engine) fn layer_cache(
         &self,
     ) -> &std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>> {
-        &self.layers.types
+        &self.layers.get().types
     }
     /// CR 613.2a, 613.7b: each incarnation's latest resolved copy effect,
     /// derived once from these tables; of one timestamp, the later created.
+    #[inline]
     pub(in crate::engine) fn copy_effects(
         &self,
     ) -> &std::collections::BTreeMap<ObjectId, crate::engine::CopiedValues> {
         self.layers
+            .get()
             .copies
             .get_or_init(|| {
                 let mut latest = std::collections::BTreeMap::new();
@@ -188,7 +244,14 @@ impl RulesState {
                 Arc::new(
                     latest
                         .into_iter()
-                        .map(|(target, (_, values))| (target, values.clone()))
+                        .map(|(target, (at, values))| {
+                            let entered = (self.tables.objects.get(&target.card))
+                                .filter(|object| object.id == target)
+                                .and_then(|object| object.copy.as_ref());
+                            let values =
+                                crate::engine::CopiedValues::under_effect(entered, values, at);
+                            (target, values)
+                        })
                         .collect(),
                 )
             })
@@ -223,14 +286,42 @@ pub(in crate::engine) struct StaticSummary {
     pub unresolved: bool,
 }
 /// Equal for every pair, so the cache never distinguishes two states.
-#[derive(Clone, Default)]
-pub struct LayerCache {
+/// Behind one `OnceLock<Arc<LayerCacheData>>` so cloning/dropping a `RulesState`
+/// performs at most one `Arc` op (zero when empty) instead of 7 `OnceLock` ops.
+#[derive(Default)]
+pub struct LayerCache(std::sync::OnceLock<Arc<LayerCacheData>>);
+#[derive(Default)]
+struct LayerCacheData {
     static_sources: std::sync::OnceLock<Arc<[CardId]>>,
     static_summary: std::sync::OnceLock<StaticSummary>,
+    /// CR 603.8: the battlefield objects whose values print a state trigger.
+    state_trigger_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
+    /// Battlefield/graveyard/exile cards with intrinsic/gained triggered abilities.
+    intrinsic_trigger_cards: std::sync::OnceLock<Arc<[CardId]>>,
     min_token_id: std::sync::OnceLock<u32>,
     types: std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>>,
     copies:
         std::sync::OnceLock<Arc<std::collections::BTreeMap<ObjectId, crate::engine::CopiedValues>>>,
+}
+impl LayerCache {
+    #[inline]
+    fn get(&self) -> &LayerCacheData {
+        self.0.get_or_init(Arc::default)
+    }
+    #[inline]
+    fn clear(&mut self) {
+        self.0.take();
+    }
+}
+impl Clone for LayerCache {
+    #[inline]
+    fn clone(&self) -> Self {
+        let cell = std::sync::OnceLock::new();
+        if let Some(data) = self.0.get() {
+            let _ = cell.set(Arc::clone(data));
+        }
+        Self(cell)
+    }
 }
 impl PartialEq for LayerCache {
     fn eq(&self, _: &Self) -> bool {
@@ -273,12 +364,9 @@ impl RulesTxn {
     }
 }
 
-fn clear_priority_cache(cache: &mut Arc<std::sync::OnceLock<Decision<Rules>>>) {
-    if let Some(lock) = Arc::get_mut(cache) {
-        lock.take();
-    } else {
-        *cache = Arc::default();
-    }
+#[inline]
+fn clear_priority_cache(cache: &mut std::sync::OnceLock<Arc<Decision<Rules>>>) {
+    cache.take();
 }
 
 fn rules_mut(txn: &mut RulesTxn) -> &mut RulesTables {
@@ -317,6 +405,32 @@ mod shared_map {
 }
 state_layout! {
     rules {
+        // Deterministic conservative charge for inputs and potential detailed
+        // evidence, even in Off/Compact modes. Replay proves the counter.
+        #[serde(default, skip_serializing_if = "stored_history::is_zero_charge")]
+        retained_auxiliary_charge: usize,
+        revision: u64,
+        rule_steps: u64,
+        players: Shared<Vec<Player>>,
+        objects: ObjectTable,
+        active: Option<PlayerId>,
+        turn_owner: PlayerId,
+        turn: Shared<TurnState>,
+        history: Shared<history_query::HistoryLedger>,
+        #[serde(default, skip_serializing_if = "TimestampAllocator::is_initial")]
+        timestamps: TimestampAllocator,
+        priority: PlayerId,
+        passes: SmallPlayers,
+        next_stack_id: u32,
+        stack: Shared<Vec<StackInstance>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        frames: Vec<Frame>,
+        frame: Frame,
+        pending: Option<PendingInput>,
+        next_batch_id: u64,
+        next_event_sequence: u64,
+    }
+    cold_rules {
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         mana_ability_uses: Shared<BTreeSet<mana_permanents::ManaAbilityUse>>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -330,10 +444,6 @@ state_layout! {
         /// CR 114: the emblems in the command zone, in creation order.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         emblems: Vec<emblems::Emblem>,
-        // Deterministic conservative charge for inputs and potential detailed
-        // evidence, even in Off/Compact modes. Replay proves the counter.
-        #[serde(default, skip_serializing_if = "stored_history::is_zero_charge")]
-        retained_auxiliary_charge: usize,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         typed_fault: Option<RuleFault>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -405,22 +515,14 @@ state_layout! {
         cleanup_repeat: bool,
         simultaneous_losses: bool,
         losing_players: Vec<PlayerId>,
-        revision: u64,
-        rule_steps: u64,
-        players: Shared<Vec<Player>>,
         #[serde(with = "shared_map")]
         cards: Arc<BTreeMap<CardId, Card>>,
-        objects: ObjectTable,
-        active: Option<PlayerId>,
-        turn_owner: PlayerId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         monarch: Option<PlayerId>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         citys_blessing: BTreeSet<PlayerId>,
-        turn: TurnState,
         original_seating: Shared<Vec<PlayerId>>,
         play_permission_uses: [Vec<casting::PlayPermissionUse>; 4],
-        history: Shared<history_query::HistoryLedger>,
         commanders: Shared<CommanderLedger>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         commander_returns: BTreeSet<ObjectId>,
@@ -428,26 +530,14 @@ state_layout! {
         linked_exile: Vec<linked_returns::ExileLink>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         linked_returns: Vec<Vec<linked_returns::ExileLink>>,
-        #[serde(default, skip_serializing_if = "TimestampAllocator::is_initial")]
-        timestamps: TimestampAllocator,
         pending_concessions: Vec<PlayerId>,
-        priority: PlayerId,
-        passes: Vec<PlayerId>,
-        next_stack_id: u32,
-        stack: Shared<Vec<StackInstance>>,
         /// Invocations a frame is still resolving after their entry left the
         /// stack (CR 608.2m). Keyed by identity; empty between resolutions.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         detached: BTreeMap<StackId, StackInstance>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        frames: Vec<Frame>,
-        frame: Frame,
-        pending: Option<PendingInput>,
-        next_batch_id: u64,
-        next_event_sequence: u64,
     }
     knowledge {
-        visibility: Vec<Shared<visibility::Knowledge>>,
+        visibility: ViewerSlots,
     }
     audit {
         external_inputs: Shared<History<ExternalInput>>,

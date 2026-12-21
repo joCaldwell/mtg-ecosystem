@@ -1,0 +1,474 @@
+use super::*;
+
+/// Public, noncopiable facts of a permanent (CR 701.15, 701.37, 707.2).
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectDesignations {
+    /// CR 717.2b,d: absent is level one, never a copiable value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_level: Option<u8>,
+    pub monstrous: bool,
+    /// CR 723.3a: the permanent has the prepared designation.
+    pub prepared: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ring_bearer: bool,
+    pub goaders: Vec<PlayerId>,
+    /// CR 709.5c: the Room's unlocked doors, sorted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlocked: Vec<DoorHalf>,
+}
+
+impl ObjectDesignations {
+    pub fn is_empty(&self) -> bool {
+        self.class_level.is_none()
+            && !self.monstrous
+            && !self.prepared
+            && !self.ring_bearer
+            && self.goaders.is_empty()
+            && self.unlocked.is_empty()
+    }
+    pub fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
+        use mtg_contracts::kir::Cmp;
+        let current = self.class_level.unwrap_or(1);
+        match cmp {
+            Cmp::Exactly => current == level,
+            Cmp::AtLeast => current >= level,
+            Cmp::AtMost => current <= level,
+        }
+    }
+    pub fn has(&self, designation: mtg_contracts::kir::ObjectDesignation) -> bool {
+        use mtg_contracts::kir::ObjectDesignation::*;
+        match designation {
+            Monstrous => self.monstrous,
+            Prepared => self.prepared,
+            RingBearer => self.ring_bearer,
+            Goaded => !self.goaders.is_empty(),
+            Unlocked { half } => self.unlocked.contains(&DoorHalf::from(half)),
+        }
+    }
+    pub fn valid(&self, zone: Zone, seats: usize) -> bool {
+        (zone == Zone::Battlefield || self.is_empty())
+            && !matches!(self.class_level, Some(0 | 1))
+            && self.goaders.windows(2).all(|p| p[0] < p[1])
+            && self.goaders.iter().all(|p| (p.0 as usize) < seats)
+            && self.unlocked.windows(2).all(|h| h[0] < h[1])
+    }
+}
+
+/// CR 122.1: how many counters of one kind a permanent has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleCounter {
+    pub kind: String,
+    pub count: Quantity,
+}
+
+/// A CR 614.1c choice attached to one public battlefield incarnation (display form).
+#[mtg_de::via_value]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(tag = "chosen", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(rename = "EntrySelection")]
+pub enum VisibleEntrySelection {
+    Color {
+        color: Color,
+    },
+    CreatureType {
+        kind: String,
+    },
+    Player {
+        player: PlayerId,
+    },
+    /// CR 614.12c: the chosen anchor word.
+    Anchor {
+        word: String,
+    },
+}
+
+impl VisibleEntrySelection {
+    pub fn color(&self) -> Option<Color> {
+        match self {
+            Self::Color { color } => Some(*color),
+            Self::CreatureType { .. } | Self::Player { .. } | Self::Anchor { .. } => None,
+        }
+    }
+}
+
+/// The printed parts of a double-faced, adventurer or split card. Available
+/// only when the viewer can identify the card (CR 712.4-5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleFaces {
+    pub layout: ViewFaceLayout,
+    pub front_name: String,
+    /// The back face, inset Adventure or right split half (CR 709.3, 716.2).
+    pub back_name: String,
+    /// The selected face. A split card off the stack has both printed
+    /// names and no single active half (CR 709.3b–4, 712.6, 716.3b).
+    pub active_face: Option<ViewCardFace>,
+}
+
+/// CR 702.143a, 716.3d: the designation an exiled card carries and the
+/// player it lets play the card; public to every seat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleExilePermission {
+    pub player: PlayerId,
+    pub designation: VisibleExileDesignation,
+    /// CR 702.143a: playable only on a turn after this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_turn: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleKeywordChanges {
+    /// CR 613.1f, 707.2: current keywords absent from copiable values, sorted.
+    pub gained: Vec<String>,
+    /// CR 613.1f, 707.2: copiable keywords absent from current values, sorted.
+    pub lost: Vec<String>,
+    /// CR 702.16a, 613.1f, 707.2: current protection qualities absent from
+    /// copiable values (display text). Face-down permanents have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gained_qualities: Vec<String>,
+    /// CR 702.16a, 613.1f, 707.2: copiable protection qualities absent from
+    /// current values (display text).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost_qualities: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleObject")]
+#[serde(bound(deserialize = "H: Deserialize<'de>, E: Deserialize<'de>"))]
+pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faces: Option<VisibleFaces>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub face_down: bool,
+    /// CR 607.2a: the permanent whose linked ability exiled this face-up
+    /// card. Face-down and unidentified rows never carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exiled_by: Option<H>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exile_permission: Option<VisibleExilePermission>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phased_out: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_selection: Option<VisibleEntrySelection>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub entered_this_turn: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_ability_used: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attached_to: Option<H>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attached_player: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<H>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
+    /// CR 708.2, 613.1f: current abilities from face-down values, including copies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub face_down_abilities: Vec<VisibleAbilityLine>,
+    /// CR 702.16a: non-color protection abilities on face-up battlefield objects (display text).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protection_qualities: Vec<String>,
+    /// CR 613.1f, 707.2: net keyword changes on a battlefield permanent.
+    /// Absent when unchanged or in another zone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyword_changes: Option<VisibleKeywordChanges>,
+    /// CR 113.10a, 613.1f: abilities battlefield statics and resolved
+    /// effects grant this permanent now, in timestamp order; public like
+    /// its keywords. Each names its grant and carries the granted ability.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted_abilities: Vec<VisibleGrantedAbility<H, E>>,
+    /// CR 604.1: this battlefield permanent's printed static abilities that
+    /// function there, one row per printed line; public like its text. A row
+    /// says the line is printed, not that its condition holds. None for any
+    /// other zone, or a face-down, phased-out or ability-less permanent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statics: Vec<VisibleStatic>,
+    /// CR 707.9a: activated abilities this permanent's copiable values
+    /// gained from copy exceptions, in order; public like its copied card.
+    /// `ActivatedAbilityIdentity::Gained` indexes this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gained_abilities: Vec<VisibleGainedAbility>,
+    /// CR 707.9b: how the copy exceptions change the printed card
+    /// `copied_oracle_id` names: card types added, supertypes removed and
+    /// keywords added. Shown with `copied_oracle_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_exceptions: Option<VisibleCopyExceptions>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restrictions: Vec<VisibleCreatureRestriction>,
+    /// CR 602.5, 605.1a: the activated abilities of this battlefield
+    /// permanent that a rule forbids activating now, for every player who
+    /// could activate them. Absent means the server proved that no such rule
+    /// applies, not that it was not computed. An object that is not
+    /// published (or is off the battlefield) carries no proof either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activation_ban: Option<VisibleActivationBan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<VisibleToken>,
+    #[serde(default, skip_serializing_if = "quantity_is_zero")]
+    pub plus_one_counters: Quantity,
+    #[serde(default, skip_serializing_if = "quantity_is_zero")]
+    pub loyalty_counters: Quantity,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loyalty_used_this_turn: bool,
+    /// CR 122.1: the other counter kinds on this permanent, public like
+    /// +1/+1 counters, in kind order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counters: Vec<VisibleCounter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub characteristics: Option<VisibleCharacteristics>,
+    /// CR 201.2: the object's names, published with its identity. Empty for
+    /// a face-down object or a card exiled face down, which
+    /// have no name (CR 708.2a, 406.3a); absent when unpublished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<Vec<String>>,
+    pub marked_damage: Quantity,
+    pub attack_ready: bool,
+    pub handle: H,
+    /// The printed card this object shows (CR 203.1); for a copy of a spell
+    /// that is not a token, the card whose values it has (CR 707.2, 111.13).
+    /// Empty for a token (`token` names any copied card), a copy of a
+    /// face-down spell (CR 708.2) and an object whose identity this viewer is
+    /// not shown.
+    pub oracle_id: String,
+    /// CR 707.2, 707.3: for a copy, token or not, the Oracle ID of the
+    /// printed card whose copiable values it has, so the table can draw that
+    /// card (with `faces` for a two-faced token, CR 707.8a, or the face
+    /// `names` names). Display only (CR 203.1). Absent for an object that is
+    /// no copy, a token made from a recipe, a copy of a face-down object and
+    /// any later copy of that copy (CR 708.2), and an object whose identity
+    /// this viewer is not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_oracle_id: Option<String>,
+    /// CR 731.2: every card and token a merged permanent is, topmost first;
+    /// empty for any other object. This row's own identity (`oracle_id`,
+    /// `names`, `token`) is the topmost one's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<VisibleComponent>,
+    pub owner: PlayerId,
+    pub controller: PlayerId,
+    pub zone: Zone,
+    #[serde(default, skip_serializing_if = "ObjectDesignations::is_empty")]
+    pub designations: ObjectDesignations,
+    pub tapped: bool,
+}
+
+impl<H, E> VisibleObject<H, E> {
+    pub fn has_keyword_ability(&self, keyword: mtg_contracts::KeywordAbility) -> bool {
+        let wire = keyword_wire(keyword);
+        self.keywords.iter().any(|k| k == &wire)
+    }
+
+    pub fn can_remove_counters(&self, cost: &mtg_contracts::RemoveCounterCost) -> bool {
+        self.counter_count(&cost.kind) >= *cost.amount.minimum()
+    }
+
+    /// CR 122.1: +1/+1 and loyalty balances have dedicated public fields.
+    pub fn counter_count(&self, kind: &mtg_contracts::kir::CounterKind) -> Quantity {
+        use mtg_contracts::kir::CounterKind;
+        match kind {
+            CounterKind::PlusOnePlusOne => self.plus_one_counters.clone(),
+            CounterKind::Loyalty => self.loyalty_counters.clone(),
+            _ => {
+                let label = counter_kind_label(kind);
+                self.counters
+                    .iter()
+                    .find(|c| c.kind == label)
+                    .map_or_else(Quantity::zero, |c| c.count.clone())
+            }
+        }
+    }
+
+    /// The printed card whose values this object has: `copied_oracle_id`
+    /// for a copy, else `oracle_id`.
+    pub fn values_oracle_id(&self) -> &str {
+        self.copied_oracle_id.as_deref().unwrap_or(&self.oracle_id)
+    }
+
+    pub fn map_handles<T, F>(
+        self,
+        mut convert: impl FnMut(H) -> T,
+        mut effect: impl FnMut(E) -> F,
+    ) -> VisibleObject<T, F> {
+        VisibleObject {
+            faces: self.faces,
+            face_down: self.face_down,
+            exiled_by: self.exiled_by.map(&mut convert),
+            exile_permission: self.exile_permission,
+            phased_out: self.phased_out,
+            entry_selection: self.entry_selection,
+            entered_this_turn: self.entered_this_turn,
+            mana_ability_used: self.mana_ability_used,
+            attached_to: self.attached_to.map(&mut convert),
+            attached_player: self.attached_player,
+            attachments: self.attachments.into_iter().map(&mut convert).collect(),
+            keywords: self.keywords,
+            face_down_abilities: self.face_down_abilities,
+            protection_qualities: self.protection_qualities,
+            keyword_changes: self.keyword_changes,
+            granted_abilities: self
+                .granted_abilities
+                .into_iter()
+                .map(|a| a.map_handles(&mut convert, &mut effect))
+                .collect(),
+            statics: self.statics,
+            gained_abilities: self.gained_abilities,
+            copy_exceptions: self.copy_exceptions,
+            restrictions: self.restrictions,
+            activation_ban: self.activation_ban,
+            token: self.token,
+            plus_one_counters: self.plus_one_counters,
+            loyalty_counters: self.loyalty_counters,
+            loyalty_used_this_turn: self.loyalty_used_this_turn,
+            counters: self.counters,
+            characteristics: self.characteristics,
+            names: self.names,
+            marked_damage: self.marked_damage,
+            attack_ready: self.attack_ready,
+            handle: convert(self.handle),
+            oracle_id: self.oracle_id,
+            copied_oracle_id: self.copied_oracle_id,
+            merged: self.merged,
+            owner: self.owner,
+            controller: self.controller,
+            zone: self.zone,
+            designations: self.designations,
+            tapped: self.tapped,
+        }
+    }
+    pub fn map_handles_ref<T, F>(
+        &self,
+        mut convert: impl FnMut(&H) -> T,
+        mut effect: impl FnMut(&E) -> F,
+    ) -> VisibleObject<T, F> {
+        VisibleObject {
+            faces: self.faces.clone(),
+            face_down: self.face_down,
+            exiled_by: self.exiled_by.as_ref().map(&mut convert),
+            exile_permission: self.exile_permission,
+            phased_out: self.phased_out,
+            entry_selection: self.entry_selection.clone(),
+            entered_this_turn: self.entered_this_turn,
+            mana_ability_used: self.mana_ability_used,
+            attached_to: self.attached_to.as_ref().map(&mut convert),
+            attached_player: self.attached_player,
+            attachments: self.attachments.iter().map(&mut convert).collect(),
+            keywords: self.keywords.clone(),
+            face_down_abilities: self.face_down_abilities.clone(),
+            protection_qualities: self.protection_qualities.clone(),
+            keyword_changes: self.keyword_changes.clone(),
+            granted_abilities: self
+                .granted_abilities
+                .iter()
+                .map(|a| a.map_handles_ref(&mut convert, &mut effect))
+                .collect(),
+            statics: self.statics.clone(),
+            gained_abilities: self.gained_abilities.clone(),
+            copy_exceptions: self.copy_exceptions.clone(),
+            restrictions: self.restrictions.clone(),
+            activation_ban: self.activation_ban,
+            token: self.token.clone(),
+            plus_one_counters: self.plus_one_counters.clone(),
+            loyalty_counters: self.loyalty_counters.clone(),
+            loyalty_used_this_turn: self.loyalty_used_this_turn,
+            counters: self.counters.clone(),
+            characteristics: self.characteristics.clone(),
+            names: self.names.clone(),
+            marked_damage: self.marked_damage.clone(),
+            attack_ready: self.attack_ready,
+            handle: convert(&self.handle),
+            oracle_id: self.oracle_id.clone(),
+            copied_oracle_id: self.copied_oracle_id.clone(),
+            merged: self.merged.clone(),
+            owner: self.owner,
+            controller: self.controller,
+            zone: self.zone,
+            designations: self.designations.clone(),
+            tapped: self.tapped,
+        }
+    }
+}
+
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleEmblem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub owner: PlayerId,
+    /// Oracle identity of the face that created the emblem.
+    pub creator: String,
+    /// Earned ability text, or the quoted grant for an anonymous emblem.
+    pub abilities: Vec<String>,
+}
+
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleToken {
+    pub name: String,
+    pub keywords: Vec<String>,
+    /// CR 111.3, 605.4a, 613.1f: a face-up battlefield token without a
+    /// copied card identity has active recipe text with no static abilities,
+    /// triggers on tapping for mana, or mana abilities that read power or
+    /// toughness. Keywords and grants are separate. Absence gives no proof.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mana_quiet: bool,
+    /// CR 111.10, 707.2: the token's copiable values match this whole
+    /// predefined recipe, including its active printed mana abilities,
+    /// costs and output. Omitted means unproved. Read the object row
+    /// for usability and the token identity for display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_template: Option<VisibleManaTemplate>,
+    /// The printed card whose Related Card Objects list this recipe token
+    /// (Scryfall `all_parts`, https://scryfall.com/docs/api/cards#related-card-objects),
+    /// so a client can show that token printing. Omitted for a copy of a card
+    /// (see `copied_oracle_id`), a face-down token, or no known creator.
+    /// Display only (CR 203.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_oracle_id: Option<String>,
+}
+
+/// One printed static line of an object: `index` is the first of the
+/// object's static abilities that line printed (`EffectKey::StaticAbility`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleStatic {
+    pub index: u32,
+    pub text: String,
+}
+
+/// CR 707.9a: where a copy-gained ability is defined on its face.
+#[mtg_de::via_value]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GainedAbilityLocation {
+    Printed {
+        index: u32,
+    },
+    Exception {
+        static_index: u32,
+        exception_index: u32,
+    },
+}
+
+/// CR 707.9a: a copy-gained ability and the quoted text, when present.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleGainedAbility")]
+pub struct VisibleGainedAbility {
+    pub oracle_id: String,
+    #[serde(default, skip_serializing_if = "ViewCardFace::is_front")]
+    pub face: ViewCardFace,
+    pub location: GainedAbilityLocation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}

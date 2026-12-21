@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { CenterStage, type LibraryRow, type PlayCard, type PlayStackOrder, type PlayStage } from '@multiverse/game-ui';
 import type { TableDraft, TableOption, TablePick } from '../../decisions/table-choice.ts';
-import { artOf, decisionImage, type PrintedSource } from '../../presentation/live-play.ts';
+import { artOf, decisionImage, type PrintedSource } from '../../presentation/live-printings.ts';
 
 /** The order's one row: the first card resolves first. */
 const ORDER_ROW: LibraryRow = { id: 'order', label: 'Order', short: 'Resolves', key: 'o', ordered: true, first: 'Resolves first' };

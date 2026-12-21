@@ -65,7 +65,7 @@ impl VerbDesc for Status {
             } if walk
                 .env
                 .event
-                .is_some_and(|event| event.pattern().supplies_battlefield_object(*role)) =>
+                .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
             {
                 Ok(Tiers::EXECUTES)
             }
@@ -236,7 +236,7 @@ fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         | SetExpr::Result { .. }
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
-        | SetExpr::LinkedExile {}
+        | SetExpr::LinkedExile { .. }
         | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. }

@@ -203,12 +203,12 @@
    name never narrows to a sliver (it breaks mid-word only when wider than the card). */
 .textName { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 .4em; font-weight: 650; }
 .textCost { margin-inline-start: auto; font: .9em var(--game-sans); font-variant-numeric: tabular-nums; color: var(--game-muted); white-space: nowrap; }
-.textType { color: var(--game-muted); font-size: .9em; border-block-end: 1px solid var(--game-line); padding-block-end: .25em; }
+.textType { color: var(--game-muted); font-size: .9em; border-block-end: 1px solid transparent; padding-block-end: .25em; }
 /* Rules that overflow fade out at the face's foot; rules that fit show whole:
    a scroll timeline is inactive without overflow, so the fade never applies. */
 .textRules { color: var(--game-soft); white-space: pre-line; overflow: hidden; flex: 1; animation: rules-fade linear both; animation-timeline: scroll(self block); }
 @keyframes rules-fade { from, to { mask-image: linear-gradient(180deg, #000 70%, transparent); } }
-.textStats { align-self: flex-end; font: 650 1em var(--game-sans); font-variant-numeric: tabular-nums; padding: .05em .4em; border: 1px solid var(--game-control-line); border-radius: .3em; }
+.textStats { align-self: flex-end; font: 650 1em var(--game-sans); font-variant-numeric: tabular-nums; padding: .05em .4em; border: 1px solid transparent; background: rgb(255 255 255 / .063); border-radius: .3em; }
 .back {
   position: absolute;
   inset: 0;
@@ -402,7 +402,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   inline-size: min(1.75rem, calc(var(--game-card-w, 6rem) * .4));
   block-size: min(1.75rem, calc(var(--game-card-w, 6rem) * .4));
   padding: 0;
-  border: 1px solid rgb(255 255 255 / .3);
+  border: 1px solid transparent;
   border-radius: 999px;
   background: rgb(10 10 10 / .9);
   color: var(--game-text);
@@ -421,7 +421,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   align-items: center;
   gap: .125rem;
   padding: .125rem .3125rem;
-  border: 1px solid rgb(255 255 255 / .35);
+  border: 1px solid transparent;
   border-radius: 999px;
   background: rgb(10 10 10 / .92);
   color: var(--game-text);
@@ -435,7 +435,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   min-block-size: 1.375rem;
   border-radius: 999px;
   background: rgb(10 10 10 / .92);
-  border: 1px solid rgb(255 255 255 / .22);
+  border: 1px solid transparent;
   color: var(--game-text);
   font: 650 .75rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   box-shadow: 0 2px 6px rgb(0 0 0 / .5);
@@ -557,7 +557,27 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   background: linear-gradient(135deg, #e9e4d8 50%, transparent 50%);
   filter: drop-shadow(1px 1px 1px rgb(0 0 0 / .6));
 }
-.slot[data-size='tucked'] > .attack, .slot[data-size='tucked'] > .token { display: none; }
+/* A card another seat owns: a dot in the owner's colour over the top edge
+   near the left corner: above the printed name, and inside the share of the
+   card an overlapping lane leaves in view, so it never reads as a
+   neighbour's. Tapped, it takes the wide card's upper left, beside the
+   token's mark; the badge column ends below both. */
+.slot:has(> .owner) { --game-owner-size: clamp(.3125rem, calc(var(--game-w) * .065), .4375rem); }
+.owner {
+  position: absolute;
+  inset-block-start: calc(var(--game-owner-size) * -.6);
+  inset-inline-start: .25rem;
+  z-index: 4;
+  inline-size: var(--game-owner-size);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--game-owner);
+  opacity: .7;
+  pointer-events: none;
+}
+.slot[data-tapped] > .owner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - var(--game-owner-size) * .6); }
+.slot[data-tapped]:has(> .token) > .owner { inset-inline-start: calc(max(.625rem, var(--game-w) * .14) + .125rem); }
+.slot[data-size='tucked'] > .attack, .slot[data-size='tucked'] > .token, .slot[data-size='tucked'] > .owner { display: none; }
 .mark { font-size: .6875rem; min-block-size: 1.125rem; }
 .mark:not(.badge) {
   display: inline-flex;
@@ -565,7 +585,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   padding: .125rem .4375rem;
   border-radius: 999px;
   background: rgb(10 10 10 / .88);
-  border: 1px solid rgb(255 255 255 / .22);
+  border: 1px solid transparent;
   color: var(--game-soft);
   font-weight: 650;
 }
@@ -645,3 +665,40 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]) > .badges { display: none; }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]) .text { padding-block-end: calc(var(--game-h) * .03 + var(--game-badge-row)); }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]):has(> .stats) .text { padding-block-end: calc(var(--game-stats-top) + var(--game-badge-row)); }
+/* A Room's locked doors (PlayDoors): the locked half of the art dims, a lock
+   at its centre, clear of the corners' marks and the badge column's edge. */
+.doors {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.door {
+  position: absolute;
+  inset-inline: 0;
+  block-size: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: rgb(0 0 0 / .58);
+  color: rgb(255 255 255 / .9);
+  font: inherit;
+}
+.door[data-half='0'] { inset-block-end: 0; }
+.door[data-half='1'] { inset-block-start: 0; }
+button.door { pointer-events: auto; cursor: pointer; }
+button.door:hover { background: rgb(0 0 0 / .42); }
+button.door:hover > .lock { box-shadow: 0 0 0 2px var(--game-good); }
+.lock {
+  display: grid;
+  place-items: center;
+  inline-size: clamp(.875rem, calc(var(--game-w) * .22), 1.5rem);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: rgb(10 10 10 / .85);
+}
+.lock > svg { inline-size: 62%; block-size: 62%; }

@@ -1,6 +1,9 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { attachmentTree, type PlayCandidate, type PlayCard, type PlayEffect } from './play-model.ts';
-import { PlayBadgeView, PlayFaceView } from './PlayCard.tsx';
+import type { PlayCandidate } from './play-adapter.ts';
+import type { PlayEffect } from './play-effect-model.ts';
+import { attachmentTree } from './play-groups.ts';
+import type { PlayCard } from './play-model.ts';
+import { PlayBadgeView, PlayDoors, PlayFaceView, useTextFace } from './PlayCard.tsx';
 import { PlayEffectLines } from './PlayEffects.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { FIT } from './play-fit.ts';
@@ -109,12 +112,11 @@ function placeBeside(lines: HTMLElement, { left, top, width, floor, bounds, card
  * that card here until the pointer leaves these lines, and `onHold` keeps the preview open meanwhile. All that is
  * under the image moves beside it when the window ends first. It is not a
  * popover, so host shortcuts keep working on the hovered card. */
-export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, onHold, onMeasure }: {
+export function PlayPreview({ card, dock, alternate, effects, offers, onHold, onMeasure }: {
   card: PlayCard;
   dock: PreviewDock;
   /** Show the other face (Shift held). */
   alternate: boolean;
-  textOnly: boolean;
   /** The table's ongoing effects: those on the shown card are listed. */
   effects?: readonly PlayEffect[] | undefined;
   /** What choosing the card does now, as the host words it (PlayCandidate.offers). */
@@ -134,11 +136,19 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
   // Only rules text and a stack object's modes, X and costs (card and core text)
   // show mana as symbols; other facts can carry a player's own name.
   const rules = new Set([...current.rules ?? [], ...current.onStack?.lines ?? []]);
+  // A chosen mode's fact ends with its targets, which stay text.
+  const factText = (fact: string) => {
+    const mode = current.onStack?.modes?.find(({ text }) => fact.startsWith(`${text} → `))?.text;
+    return mode ? <><PlayManaText text={mode} />{fact.slice(mode.length)}</> : rules.has(fact) ? <PlayManaText text={fact} /> : fact;
+  };
   // A face-down card is the real face for a viewer allowed to see it
-  // (CR 708.5), otherwise its back; either way marked, with whatever stats the host states.
+  // (CR 708.5), otherwise its back; either way marked with the type line and
+  // stats the host states for it face down (a 2/2, or a listed Forest land).
   const down = current.faceDown;
   const real = down ? current.hiddenFace : face;
-  const facts = (current.facts ?? []).filter((fact) => !(textOnly && real === shown && fact === current.imageFact));
+  // Drawn as text (text cards, no art, or art that failed or is still being asked for), the face prints the line the image fact stands in for.
+  const { textFace, onFail } = useTextFace(real?.image), [artText, setArtText] = useState(false), text = !!real && (textFace(real) || artText);
+  const facts = (current.facts ?? []).filter((fact) => !(text && real === shown && fact === current.imageFact));
   const frame = useRef<HTMLDivElement>(null), faceBox = useRef<HTMLDivElement>(null), lines = useRef<HTMLDivElement>(null), rows = useRef<HTMLDivElement>(null);
   // While a chip is pointed at, the shorter lines of its card keep the chips where they are.
   const [held, setHeld] = useState<string>();
@@ -175,9 +185,10 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
     style={{ left: dock.left, top: dock.top, '--game-preview-w': `${dock.width}px` } as CSSProperties}>
     <div ref={frame} className={styles.frame}>
       <div ref={faceBox} className={styles.card} data-tapped={current.tapped || undefined}>
-        {real ? <PlayFaceView face={real} textOnly={textOnly || !real.image} className={styles.face} priority="high" />
+        {real ? <PlayFaceView face={real} textOnly={!!real && textFace(real)} className={styles.face} priority="high" onFail={onFail} onText={setArtText} />
           : <span className={styles.back} />}
-        {down && <span className={styles.downMark}>Face-down</span>}
+        {real && !text && face === shown && <PlayDoors card={current} />}
+        {down && <span className={styles.downMark}>Face-down{shown.typeLine && <small>{shown.typeLine}</small>}</span>}
         {stats && (down || face === shown) && <span className={styles.stats}>{stats}</span>}
       </div>
       <div ref={lines} className={styles.lines} data-play-preview-lines="" data-held={focus ? '' : undefined}
@@ -190,8 +201,13 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
             {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
             {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
           </div>}
+          {!down && current.doors?.some((door) => door.locked) && <ul className={styles.facts} aria-label="Doors">
+            {current.doors.filter((door) => door.locked).map((door) => <li key={door.name}>
+              <PlayManaText text={`${door.name}, locked${door.cost ? ` ${door.cost}` : ''}`} />
+            </li>)}
+          </ul>}
           {facts.length > 0 && <ul className={styles.facts}>
-            {facts.map((fact, i) => <li key={i}>{rules.has(fact) ? <PlayManaText text={fact} /> : fact}</li>)}
+            {facts.map((fact, i) => <li key={i}>{factText(fact)}</li>)}
           </ul>}
           {on.length > 0 && <PlayEffectLines effects={on} card={current.id} className={styles.effects} />}
           {current.otherFace && !down && <p className={styles.hint}>{alternate ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}

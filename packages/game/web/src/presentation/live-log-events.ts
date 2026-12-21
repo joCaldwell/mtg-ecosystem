@@ -1,0 +1,393 @@
+import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
+import { DESIGNATED, rollLine } from '@multiverse/game-ui/badges';
+import { COLOR_WORDS } from './live-faces.ts';
+import { apnap, causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
+import { seatHandle, type View } from './live-printings.ts';
+import { madeBy, type Under } from './log-causes.ts';
+import { amount, list, lower, plural, sameCard, seatOwns, seatWords, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
+import { revealsIn } from './reveal-feed.ts';
+
+/** Mulligans and keeps from the opening's public tally. CR 103.5: a hand of
+ * seven; CR 103.5c: a Commander game's first mulligan is free, so a kept hand
+ * bottoms one card fewer than its mulligans (core: setup.rs, Bottom). */
+export function opening(lines: Lines, before: View | null, view: View, events: readonly VisibleTableEvent[]): void {
+  const was = new Map((before?.setup?.players ?? []).map((p) => [p.player, p]));
+  // The opening ends once every player kept.
+  const now = view.setup?.players ?? before?.setup?.players.map((p) => ({ ...p, kept: true })) ?? [];
+  for (const p of now) {
+    const prior = was.get(p.player);
+    for (let m = prior?.mulligans_taken ?? 0; m < p.mulligans_taken; m++) lines.add(p.player, ['Mulliganed'], { mulligan: true });
+    if (p.kept && !prior?.kept) {
+      const kept = 7 - Math.max(0, p.mulligans_taken - 1);
+      lines.add(p.player, [`Kept ${kept}`], { kept });
+    }
+  }
+  // CR 103.6b: a card revealed from its owner's opening hand.
+  revealed(lines, before, view, events);
+  // CR 103.6a: a card begun on the battlefield from its owner's opening hand.
+  const begun = new Set((before?.objects ?? []).filter((o) => o.zone.zone === 'battlefield').map((o) => o.handle));
+  for (const object of view.objects) {
+    if (object.zone.zone === 'battlefield' && !begun.has(object.handle)) lines.add(object.controller, ['Began with ', { object }, ' on the battlefield']);
+  }
+}
+
+/** "Revealed from hand: A, B · Source" under the revealer, or "Looked at
+ * Seat 2's hand: …" under this seat, for each reveal or look core sent it. */
+export function revealed(lines: Lines, before: View | null, view: View, events: readonly VisibleTableEvent[]): void {
+  // Each reads at its own event: a reveal precedes the trigger it explains.
+  const at = events.flatMap((e, i) => (e.kind === 'revealed' ? [i] : []));
+  for (const [k, { player, looked, from, cards, source }] of revealsIn(events, view, before).entries()) {
+    lines.at = at[k];
+    const what = looked ? `Looked at ${seatOwns(view, player)} ${from}: ` : `Revealed from ${ZONE_WORDS[from]}: `;
+    lines.add(looked ? view.viewer : player, [what, ...cards.flatMap((oracle_id, i): LogPart[] => [...(i ? [', '] : []), { oracle_id }]), ...(source ? ['\u00a0· ', { object: source }] : [])], { did: { what: 'revealed',
+      phrase: looked ? [`looked at ${seatOwns(view, player)} ${from}`] : ['revealed ', cards.length === 1 ? { oracle_id: cards[0]! } : plural(cards.length, 'card')] } });
+  }
+}
+
+/** Counters put on or taken off a permanent, at core's event for them
+ * (CR 122.1); a player's read in players. Like counters on copies of one
+ * card in one resolution read as one line at the first ("Spike
+ * Feeder ×2 got 2 +1/+1 counters each"). */
+export function counted(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  const said: { readonly key: string; readonly words: string; readonly objects: VisibleObject[]; readonly draft: Draft }[] = [];
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'counters_changed' || e.holder.entity !== 'object') continue;
+    const object = now.get(e.holder.object) ?? was.get(e.holder.object), delta = amount(e.current) - amount(e.previous);
+    if (!object || !delta) continue;
+    const words = ` ${delta > 0 ? 'got' : 'lost'} ${plural(Math.abs(delta), `${e.counter} counter`)}`;
+    const key = JSON.stringify([object.controller, words, lines.part(i)]);
+    const on = (objects: readonly VisibleObject[]) => ({ on: objects.map((o) => o.handle), did: { what: 'counters' as const, cards: objects, words: [words], counter: e.counter, n: delta * objects.length } });
+    const like = said.find((s) => s.key === key && sameCard(s.objects[0]!, object) && !s.objects.some((o) => o.handle === object.handle));
+    if (like) { like.objects.push(object); like.draft.parts = [...list(like.objects), `${like.words} each`]; like.draft.extra = on(like.objects); continue; }
+    lines.at = i;
+    said.push({ key, words, objects: [object], draft: lines.add(object.controller, [{ object }, words], on([object])) });
+  }
+}
+
+/** Each hit of damage dealt (CR 120.4b), at its event: before the life it
+ * costs. One source's like hits to copies of one card in one resolution
+ * read as one line at the first ("dealt 2 damage each to Thopter Token ×6"). */
+export function damaged(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  const object = (h: string) => now.get(h) ?? was.get(h);
+  const hits: { readonly key: string; readonly by: LogPart[]; readonly objects: VisibleObject[]; readonly draft: Draft }[] = [];
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'damage_dealt') continue;
+    const r = e.recipient, hit = r.entity === 'object' ? object(r.object) : undefined;
+    const to: LogPart | undefined = r.entity === 'player' ? seatWords(view, r.player) : hit && { object: hit };
+    if (!to) continue;
+    const source = e.source ? object(e.source) : undefined;
+    const by: LogPart[] = source ? [{ object: source }, ' dealt'] : e.oracle_id ? [{ oracle_id: e.oracle_id }, ' dealt'] : ['Dealt'];
+    const key = JSON.stringify([e.controller, e.source ?? e.oracle_id ?? null, e.amount, e.combat, lines.part(i)]);
+    const did = (to: readonly (number | VisibleObject)[]) => ({ did: { what: 'damage' as const, by, hits: to.map((to) => ({ n: amount(e.amount), to })) } });
+    const like = hit && hits.find((h) => h.key === key && sameCard(h.objects[0]!, hit) && !h.objects.some((o) => o.handle === hit.handle));
+    if (like) { like.objects.push(hit); like.draft.parts = [...like.by, ` ${amount(e.amount)} ${e.combat ? 'combat ' : ''}damage each to `, ...list(like.objects)]; like.draft.extra = { on: like.objects.map((o) => o.handle), ...did(like.objects) }; continue; }
+    lines.at = i;
+    const draft = lines.add(e.controller, [...by, ` ${amount(e.amount)} ${e.combat ? 'combat ' : ''}damage to `, to], { on: [r.entity === 'object' ? r.object : seatHandle(r.player)], ...did([hit ?? (r as { player: number }).player]) });
+    if (hit) hits.push({ key, by, objects: [hit], draft });
+  }
+}
+
+/** Each hit a prevention applied to (CR 615.1a), at its event, named as its
+ * damage would be and under who it would have hit. Combat's fold into one
+ * line (`combatDamage`). */
+export function prevented(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'damage_prevented') continue;
+    const r = e.recipient, hit = r.entity === 'object' ? now.get(r.object) ?? was.get(r.object) : undefined;
+    const to: LogPart | undefined = r.entity === 'player' ? seatWords(view, r.player) : hit && { object: hit };
+    if (!to) continue;
+    const source = e.source ? now.get(e.source) ?? was.get(e.source) : undefined;
+    const by: LogPart[] = source ? [{ object: source }] : e.oracle_id ? [{ oracle_id: e.oracle_id }] : [], n = amount(e.amount);
+    lines.at = i;
+    lines.add(hit?.controller ?? (r as { player: number }).player, [`Prevented ${n} ${e.combat ? 'combat ' : ''}damage`, ...(by.length ? [' from ', ...by] : []), ' to ', to],
+      { on: [r.entity === 'object' ? r.object : seatHandle(r.player)], did: { what: 'prevented', n, by, cards: hit ? [hit] : [] } });
+  }
+}
+
+const KEPT_WORDS = { regenerated: ' regenerated', shield_counter: ' wasn\'t destroyed (shield counter)', indestructible: ' wasn\'t destroyed (indestructible)', aura_destroyed: ' wasn\'t destroyed (its Aura was instead)' } as const;
+
+/** Each permanent that stayed when it would have been destroyed (CR 701.8,
+ * 614.8), at its event: "Troll regenerated", its regeneration's own tap in
+ * the line (CR 701.19a); an Aura destroyed instead (CR 702.89a) says so in
+ * place of its move. */
+export function kept(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'destruction_replaced') continue;
+    const object = now.get(e.object) ?? was.get(e.object), by = e.by;
+    // Only an Aura core moved to its graveyard was destroyed; one exiled instead keeps its own move line.
+    const instead = by.kind === 'aura_destroyed' ? by.aura : undefined;
+    const buried = instead ? events.findIndex((m) => m.kind === 'moved' && m.previous === instead && m.from.zone === 'battlefield' && m.to.zone === 'graveyard') : -1;
+    const aura = instead && buried >= 0 ? was.get(instead) ?? now.get(instead) : undefined;
+    lines.at = i;
+    if (aura) {
+      lines.take(new Set([buried]));
+      lines.add(aura.controller, [{ object: aura }, ' was destroyed instead'], { did: { what: 'kept', cards: [aura], words: [' was destroyed instead'] } });
+      continue;
+    }
+    if (!object) continue;
+    if (by.kind === 'regenerated') {
+      const tap = events.findIndex((t, j) => j > i && t.kind === 'tap_changed' && t.tapped && t.objects.length === 1 && t.objects[0] === e.object && lines.causes[j] === lines.causes[i]);
+      if (tap >= 0) lines.take(new Set([tap]));
+    }
+    const words = [KEPT_WORDS[by.kind]];
+    lines.add(object.controller, [{ object }, ...words], { did: { what: 'kept', cards: [object], words } });
+  }
+}
+
+/** Each permanent core phased out or in (CR 702.26b-c), at its event. A
+ * phase-in happens in its controller's untap step (CR 502.1), so it files
+ * under the new turn. */
+export function phased(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'phased_out' && e.kind !== 'phased_in') continue;
+    lines.at = i;
+    for (const object of e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? [])) {
+      const words = [e.kind === 'phased_out' ? ' phased out' : ' phased in'];
+      lines.add(object.controller, [{ object }, ...words], { did: { what: 'phased', cards: [object], words } }, e.kind === 'phased_in' ? lines.now : lines.earlier);
+    }
+  }
+}
+
+/** Each permanent an effect made a copy (CR 707.2), at its event, by the
+ * card it was before: its own when it already showed another's. */
+export function copied(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    const object = e.kind === 'became_copy' ? was.get(e.object) ?? now.get(e.object) : undefined;
+    if (e.kind !== 'became_copy' || !object) continue;
+    lines.at = i;
+    const subject: Card = object.copied_oracle_id && object.oracle_id && !object.face_down ? { oracle_id: object.oracle_id } : object;
+    lines.group(object.controller, ' became a copy of ', subject, { after: [e.copied_oracle_id ? { oracle_id: e.copied_oracle_id } : 'another permanent'], subject: true, what: 'copied' });
+  }
+}
+
+/** Each keyword action core says was completed (CR 701), at its event, holding
+ * the moves it made: "Milled 4 cards: …", "Bears explored, got 1 +1/+1 counter".
+ * Surveil and manifest dread say no more than the moves this seat saw. */
+export function keyworded(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'keyword_action') continue;
+    const { player, action } = e, cards = e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? []), [object] = cards;
+    lines.at = i;
+    if (action.keyword === 'mill') {
+      // CR 701.17c: the count is core's; a card that moved on since has no name here, and one a replacement exiled has its own line.
+      const { count } = action, named = cards.filter((c) => c.zone.zone === 'graveyard');
+      lines.add(player, count === 1 && named[0] ? ['Milled ', { object: named[0] }] : [`Milled ${plural(count, 'card')}`, ...(named.length ? [': ', ...list(named, Math.max(0, count - cards.length))] : [])], { did: { what: 'milled', cards: named, n: count } });
+      continue;
+    }
+    // A spell copy shows no payment of its own (CR 707.10). The original
+    // can still name a departed participant by this seat's receipt handle.
+    const departed = !object && e.objects.length && (action.keyword === 'connive' || action.keyword === 'explore')
+      ? [...view.stack, ...before.stack].flatMap((entry) => entry.paid_costs?.objects ?? []).find((row) => row.handle === e.objects[0])?.name : null;
+    const head: LogPart[] | null = action.keyword === 'surveil' ? ['Surveiled'] : action.keyword === 'manifest_dread' ? ['Manifested dread']
+      // CR 701.22a: the count is public; the cards stay with their placement line.
+      : action.keyword === 'scry' ? [`Scried ${action.looked}`]
+      : action.keyword === 'tempt' ? (object ? ['Chose ', { object }, ` as ${player === view.viewer ? 'your' : 'their'} Ring-bearer`] : ['Got tempted by the Ring'])
+      : action.keyword === 'explore' || action.keyword === 'connive' ? [object ? { object } : departed ?? 'A permanent', action.keyword === 'explore' ? ' explored' : ' connived']
+      : null;
+    if (!head) continue;
+    const held = lines.take(madeBy(events, lines.causes, i)).flatMap(([first, ...rest]): LogPart[] => {
+      const own = typeof first === 'object' && 'object' in first && first.object.handle === object?.handle, [lead, ...more] = own ? rest : [first!, ...rest];
+      const brief = more.map((p) => (typeof p === 'string' ? p.replace(' from the library', '') : p));
+      return typeof lead === 'string' ? [`, ${lower(lead.trimStart().replace(' from the library', ''))}`, ...brief] : [', ', lead!, ...brief];
+    });
+    lines.add(player, [...head, ...held], { did: { what: 'keyword', cards, phrase: !departed && typeof head[0] === 'string' ? [lower(head[0]), ...head.slice(1)] : head } });
+  }
+}
+
+/** Each designation core publishes, at its event: a goad (CR 701.15a), a
+ * monstrosity (CR 701.37a) or a Room's door by its printed half (CR 709.5e).
+ * Core sends none for a Ring-bearer or a prepared permanent: their tempt and
+ * prepare-copy lines name them. */
+export function designated(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    const object = e.kind === 'object_designated' ? now.get(e.object) ?? was.get(e.object) : undefined;
+    if (e.kind !== 'object_designated' || !object) continue;
+    lines.at = i;
+    const { designation: d } = e;
+    if (d === 'goaded') lines.group(e.player, DESIGNATED.goaded, object);
+    else if (d === 'monstrous') lines.group(e.player, DESIGNATED.monstrous, object, { subject: true });
+    else if (typeof d === 'object') lines.add(e.player, ['Unlocked ', { object, half: d.unlocked.half }]);
+  }
+  lines.at = undefined;
+}
+
+/** Cards separated into piles and the pile chosen (CR 700.3), at core's
+ * events: each pile by name to a seat shown it, else by its size. */
+export function piled(lines: Lines, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    lines.at = i;
+    if (e.kind === 'pile_chosen') lines.add(e.player, [`Chose Pile ${e.pile + 1}`], { did: { what: 'piles' } });
+    if (e.kind !== 'piles_separated') continue;
+    const said = `Separated ${plural(e.piles.reduce((n, p) => n + p.count, 0), 'card')} into piles of `;
+    lines.add(e.player, e.piles.flatMap(({ count, cards }, k): LogPart[] => [`${k ? ' and ' : said}${count}`,
+      ...(cards.length ? [' (', ...list(cards.map((oracle_id) => ({ oracle_id }))), ')'] : [])]), { did: { what: 'piles', phrase: [`${lower(said)}${e.piles.map((p) => p.count).join(' and ')}`] } });
+  }
+  lines.at = undefined;
+}
+
+/** Each answer to a "you may" at core's event for it (CR 608.2d): this seat's
+ * by its button if no public words are given, others then as yes or no. An answer core does not
+ * publish has no event, and no line says it is missing. */
+export function answered(lines: Lines, view: View, events: readonly VisibleTableEvent[], offer: Offer): void {
+  let asked: Offer = offer;
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'optional_answered') continue;
+    lines.at = i;
+    const chose = e.answer ?? (e.player === view.viewer ? asked[e.accepted ? 'accept' : 'decline'] : undefined);
+    lines.add(e.player, [chose ? `Chose “${chose}”` : e.accepted ? 'Said yes' : 'Declined'], { did: { what: e.accepted ? 'accepted' : 'declined', ...(chose ? { phrase: [`chose “${chose}”`] } : {}) } });
+    if (e.player === view.viewer) asked = {};
+  }
+  lines.at = undefined;
+}
+
+/** A permanent's choice as it entered (CR 614.12c): a color, a creature
+ * type, a player or an anchor word, at the event that put it there. */
+export function chosen(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const object of view.objects) {
+    const choice = object.entry_selection;
+    if (!choice || JSON.stringify(was.get(object.handle)?.entry_selection) === JSON.stringify(choice)) continue;
+    const word = choice.chosen === 'color' ? COLOR_WORDS[choice.color] ?? choice.color : choice.chosen === 'creature_type' ? choice.kind
+      : choice.chosen === 'anchor' ? choice.word : seatWords(view, choice.player);
+    lines.at = eventAt(events, (e) => ((e.kind === 'moved' || e.kind === 'departed') && e.successor === object.handle) || (e.kind === 'token_created' && e.object === object.handle));
+    lines.add(object.controller, [`Chose ${word} for `, { object }]);
+  }
+}
+
+/** Each declaration at core's event for it (CR 508.1, 509.1); creatures put
+ * onto the battlefield attacking log only their entry (CR 508.4). A step
+ * with no events (a resume) reads attackers and blockers new to view.combat. */
+export function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  const object = (h: string) => now.get(h) ?? was.get(h);
+  const declare = (attacks: readonly { attacker: string; defender: number; planeswalker?: string | null }[], blocks: readonly { blocker: string; attacker: string }[]) => {
+    const groups = new Map<string, { player: number; head: LogPart[]; objects: VisibleObject[] }>();
+    const add = (key: string, player: number, head: LogPart[], o: VisibleObject) => {
+      const group = groups.get(key) ?? { player, head, objects: [] };
+      group.objects.push(o);
+      groups.set(key, group);
+    };
+    for (const a of attacks) {
+      const o = object(a.attacker), walker = a.planeswalker ? object(a.planeswalker) : undefined;
+      if (o) add(`a|${o.controller}|${a.defender}|${a.planeswalker ?? ''}`, o.controller, ['Attacked ', walker ? { object: walker } : seatWords(view, a.defender)], o);
+    }
+    for (const b of blocks) {
+      const o = object(b.blocker), attacker = object(b.attacker);
+      if (o && attacker) add(`b|${b.attacker}|${o.controller}`, o.controller, ['Blocked ', { object: attacker }], o);
+    }
+    for (const { player, head, objects } of groups.values()) lines.add(player, [...head, ' with ', ...list(objects)], {}, lines.now);
+  };
+  if (!events.length) {
+    const prior = new Map(before.combat.map((attack) => [attack.attacker, attack]));
+    declare(view.combat.filter((a) => !prior.has(a.attacker)),
+      view.combat.flatMap((a) => a.blockers.filter((h) => !prior.get(a.attacker)?.blockers.includes(h)).map((blocker) => ({ blocker, attacker: a.attacker }))));
+    return;
+  }
+  for (const [i, e] of events.entries()) {
+    lines.at = i;
+    if (e.kind === 'attackers_declared') declare(e.attacks, []);
+    if (e.kind === 'blockers_declared') declare([], e.blocks);
+  }
+  lines.at = undefined;
+}
+
+/** Life, counters, the monarch, the city's blessing, emblems, shuffles and leaving the game, by player. */
+export function players(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
+  shuffles(lines, before, view, events);
+  for (const player of view.players) {
+    const prior = before.players.find((p) => p.player === player.player);
+    if (!prior) continue;
+    const id = player.player;
+    lines.at = undefined;
+    // A line for each of core's life changes, at its event; a view no event
+    // explains (a resume, a reload, a gap) says the net change once.
+    const said = (change: number, total: string) => change && lines.add(id, [`${change > 0 ? 'Gained' : 'Lost'} ${Math.abs(change)} life (${total})`], { did: { what: 'life', n: change } });
+    const changes = events.flatMap((e, i) => (e.kind === 'life_changed' && e.player === id ? [{ i, change: amount(e.current) - amount(e.previous), total: e.current }] : []));
+    for (const { i, change, total } of changes) { lines.at = i; said(change, total); }
+    lines.at = undefined;
+    if (!changes.length) said(amount(player.life) - amount(prior.life), player.life);
+    // Like life, each kind of counter a player got or lost (CR 122.1): one line
+    // at core's first event for it, else the net change of the kinds a view states.
+    const counts = new Map<string, { at?: number; delta: number; name: string }>();
+    for (const [i, e] of events.entries()) {
+      if (e.kind !== 'counters_changed' || e.holder.entity !== 'player' || e.holder.player !== id) continue;
+      const delta = amount(e.current) - amount(e.previous), name = e.counter, key = `${name} ${delta > 0} ${lines.part(i)}`, prior = counts.get(key);
+      counts.set(key, { at: prior?.at ?? i, name, delta: (prior?.delta ?? 0) + delta });
+    }
+    if (!counts.size) for (const name of ['poison', 'energy'] as const) counts.set(name, { name, delta: amount(player[`${name}_counters`]) - amount(prior[`${name}_counters`]) });
+    for (const { at, delta, name } of counts.values()) {
+      lines.at = at;
+      if (delta) lines.add(id, [`${delta > 0 ? 'Got' : 'Lost'} ${plural(Math.abs(delta), `${name} counter`)}`], { on: [seatHandle(id)], did: { what: 'counters', n: delta, counter: name } });
+    }
+    lines.at = undefined;
+    if (player.monarch && !prior.monarch) lines.add(id, ['Became the monarch']);
+    // Core sends no event for it; a player keeps it for the rest of the game (CR 702.131a-b).
+    if (player.citys_blessing && !prior.citys_blessing) lines.add(id, ["Got the city's blessing"]);
+    // A player's emblems come in creation order and go only when they leave the game (CR 800.4a).
+    const emblems = ({ emblems = [] }: View) => emblems.filter((e) => e.owner === id);
+    for (const { creator } of emblems(view).slice(emblems(before).length)) lines.add(id, ['Got an emblem from ', { oracle_id: creator }]);
+    const left = events.findIndex((e) => e.kind === 'player_left' && e.player === id), gone = events[left];
+    const removed = gone?.kind === 'player_left' && gone.permanents ? `\u00a0· ${gone.permanents} permanent${gone.permanents === 1 ? '' : 's'} removed` : '';
+    lines.at = left < 0 ? undefined : left;
+    if (player.status === 'left' && prior.status !== 'left') lines.add(id, [`Left the game${removed}`]);
+  }
+}
+
+const SHUFFLED = { did: { what: 'shuffled' as const } };
+
+/** Cards already in a library put on one end (CR 401.4), each named only when
+ * core says this seat was shown it, the rest a count. */
+export function placed(lines: Lines, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'library_placed') continue;
+    const cards = e.cards.map((oracle_id) => ({ oracle_id })), rest = e.count - cards.length;
+    const what: LogPart[] = cards.length ? list(cards, rest) : [plural(e.count, 'card')];
+    lines.at = i;
+    lines.add(e.owner, ['Put ', ...what, END_WORDS[e.end]], { did: { what: 'keyword', cards, n: e.count, phrase: ['put ', ...what, END_WORDS[e.end]] } });
+  }
+}
+
+/** Permanents an effect or a cost tapped or untapped (CR 701.26a-b), under the
+ * controller of what caused it, else of the first permanent. */
+export function tapped(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'tap_changed') continue;
+    const cards = e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? []);
+    if (!cards.length) continue;
+    const verb = e.tapped ? 'tapped ' : 'untapped ';
+    lines.at = i;
+    lines.add(causer(lines, before, view, i) ?? cards[0]!.controller, [`${verb[0]!.toUpperCase()}${verb.slice(1)}`, ...list(cards)], { did: { what: 'keyword', cards, phrase: [verb, ...list(cards)] } });
+  }
+}
+
+/** "Shuffled the library" at core's shuffle (CR 701.24a), or one line when several
+ * players shuffled for one cause ("Each player shuffled their library"), under
+ * the controller of the object resolving, else the active player. */
+function shuffles(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
+  const groups = new Map<Under | number, { at: number; players: number[] }>();
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'shuffled') continue;
+    const key = lines.causes[i] ?? i, group = groups.get(key) ?? { at: i, players: [] };
+    groups.set(key, { ...group, players: [...group.players, e.player] });
+  }
+  for (const { at, players: shuffled } of groups.values()) {
+    lines.at = at;
+    if (shuffled.length === 1) { lines.add(shuffled[0]!, ['Shuffled the library'], SHUFFLED); continue; }
+    const place = apnap(lines.earlier !== lines.now ? before : view), names = [...shuffled].sort((a, b) => place(a) - place(b)).map((p) => seatWords(view, p));
+    const all = shuffled.length === view.players.filter((p) => p.status !== 'left').length;
+    const who = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+    const said = all ? 'each player shuffled their library' : `${who} shuffled their libraries`;
+    lines.add(causer(lines, before, view, at) ?? view.active ?? shuffled[0]!, [`${said[0]!.toUpperCase()}${said.slice(1)}`], { did: { ...SHUFFLED.did, phrase: [said] } });
+  }
+}
+
+/** Coins and dice once each, by their game-monotonic ids (CR 705, 706). */
+export function rolls(lines: Lines, view: View, rolled: number): number {
+  let high = rolled;
+  for (const outcome of view.random_outcomes ?? []) {
+    if (outcome.id <= rolled) continue;
+    high = Math.max(high, outcome.id);
+    const roll = outcome.kind === 'coin' ? { kind: 'coin' as const, coins: outcome.coins }
+      : { kind: 'dice' as const, dice: outcome.dice.map((d) => ({ sides: d.sides, value: d.natural })) };
+    if (roll.kind === 'coin' ? roll.coins.length : roll.dice.length) lines.add(outcome.player, [rollLine(roll)], {}, outcome.turn);
+  }
+  return high;
+}

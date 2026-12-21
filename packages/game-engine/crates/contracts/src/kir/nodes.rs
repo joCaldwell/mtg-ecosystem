@@ -1260,6 +1260,38 @@ impl Node {
         Some((set, minimum.as_fixed()?, maximum.as_fixed()?))
     }
 
+    /// CR 701.34a, 608.2d: proliferate's pick of any number of permanents,
+    /// then any number of players, then their counters. Choosing none is
+    /// legal, so it can always be done.
+    pub fn proliferate_choice(&self) -> bool {
+        let Self::Choose {
+            var: objects,
+            chooser: ChoiceBy::Decision { .. },
+            domain: ChoiceDomain::Objects { minimum, .. },
+            body,
+        } = self
+        else {
+            return false;
+        };
+        let Self::Choose {
+            var: players,
+            chooser: ChoiceBy::Decision { .. },
+            domain: ChoiceDomain::Players { minimum: least, .. },
+            body,
+        } = body.as_ref()
+        else {
+            return false;
+        };
+        let zero = Some(&Quantity::zero());
+        minimum.as_fixed() == zero
+            && least.as_fixed() == zero
+            && matches!(body.verb(), Some(Verb::AddExistingCounters {
+                on: SetExpr::Pool { pool: Ref::BoundVar { id: on } },
+                players: Some(PlayerExpr::Is { who: Ref::BoundVar { id: who } }),
+                ..
+            }) if on == objects && who == players)
+    }
+
     /// CR 608.2d, 701.3: the two objects of an attachment, possibly
     /// under singleton choices binding either side of that very action.
     pub fn attachment_operands(&self) -> Option<(Ref, Ref)> {

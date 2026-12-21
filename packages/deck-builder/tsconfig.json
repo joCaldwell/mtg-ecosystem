@@ -5,6 +5,8 @@
     "sourceMap": false,
     "allowImportingTsExtensions": true,
     "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "generated/tsc.tsbuildinfo",
     "types": ["node"],
     "erasableSyntaxOnly": true
   },

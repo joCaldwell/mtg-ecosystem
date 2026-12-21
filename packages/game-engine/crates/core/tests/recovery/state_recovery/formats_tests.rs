@@ -247,11 +247,11 @@ fn capture_shape_fingerprint_is_pinned_to_capture_version() {
         .find(|p| p.get("object").is_some())
         .unwrap();
     let handle = participant["object"].as_str().unwrap().to_owned();
-    participant["copy"] = json!({"kind":"face_down"});
+    participant["copy"] = json!({"kind":"face_down", "origin":FaceDown::Listed(0)});
     projection["graveyard_grants"] = json!({"0": {"timestamp": 1, "rank": 2}});
     projection["battlefield"][handle]["copy"] = json!({
         "kind":"card", "key":{"card":"origin","face":"back"},
-        "gained":[{"key":{"card":"grantor"},"index":0}],
+        "gained":[{"key":{"card":"grantor"},"location":{"kind":"printed","index":0}}],
         "changes":[{"exception":"types","add":["artifact"]}]
     });
     let raw = [
@@ -658,7 +658,7 @@ fn delayed_capture_without_an_event_selector_rejects_a_rehashed_event_capture() 
         let forged = rehash_snap(&g.snapshot().unwrap(), |f| {
             let mut rows = json!(&f.state.rules.resolution_triggers);
             let row = &mut rows.as_object_mut().unwrap().values_mut().next().unwrap()[0];
-            row["capture"] = json!({"event_object": g.obj(1)});
+            row["capture"] = json!({"event_objects": [g.obj(1)]});
             f.state.rules.resolution_triggers = jval(rows);
         });
         chk_err(Game::restore(g.prepared.as_ref().clone(), &forged), exp);
@@ -738,13 +738,15 @@ fn chosen_mana_counter_removal_offer() -> Game {
 }
 
 fn suspended_copy_targets(mut mode_samples: Option<&mut Vec<Game>>) -> Game {
+    let modal = mode_samples.is_some();
     let trig = r#"{"condition":{"event":{"pattern":{"caster":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"event":"cast","spell":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"stack","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"copier":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"count":{"amount":"difference","minuend":{"amount":"history","query":{"aggregate":{"aggregate":"count"},"event":{"event":"cast","filter":{}},"player":"any","window":"event_prefix"}},"subtrahend":{"amount":"fixed","value":"1"}},"may_retarget":true,"verb":"copy_stack_object","what":{"ref":"event_stack_object"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
     let sac2 = r#"{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[],"count":{"fixed":"2"},"another":false}}"#;
     let oid = "c6f805c0-7d5a-4b31-a6e8-0a0000000000";
     let cat = clone_def("Lightning Bolt", "Copy Source", oid, |cs| {
         if mode_samples.is_some() {
             let sp = SpellProgram::instructions(SpellTiming::Instant);
-            let mode = cs.spell.replace(sp).unwrap();
+            let mut mode = cs.spell.replace(sp).unwrap();
+            mode.targets[0].mode = Some(0);
             let sb = mode.instructions[0].source_block();
             let ms = json!({"source_block": sb, "min": 1, "max": 1, "labels": ["First mode", "Second mode"], "repeat": false, "mode_cost": {"for": "all", "terms": [j::<CostTerm>(sac2)]}, "conditional_count": null, "selections": {"1": mode, "2": mode, "3": mode}});
             cs.modal_spell = Some(jval(ms));
@@ -768,6 +770,21 @@ fn suspended_copy_targets(mut mode_samples: Option<&mut Vec<Game>>) -> Game {
             player: PlayerId(1),
         };
         g.reply(&d, d.entity_targets(vec![p1]));
+        if c == 2 && modal {
+            let forged = rehash_snap(&g.snapshot().unwrap(), |f| {
+                let pending = f.state.rules.pending.as_mut().unwrap();
+                let Reason::Targets { specs } = &mut pending.decision.reason else {
+                    panic!("expected the target answer");
+                };
+                assert_eq!(specs[0].mode.replace(1), Some(0));
+            });
+            let sha = strict_read::<Snapshot>(&forged).unwrap().state_sha256;
+            let prepared = g.prepared.as_ref().clone();
+            chk_err(
+                Game::restore_committed(prepared, &forged, &sha),
+                "target occurrences differ from their program",
+            );
+        }
         Driver::pay(&mut g, &[c + 3]);
         if c < 2 {
             pass_round(&mut g);
@@ -1215,7 +1232,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     pick_p(&mut g, 0);
     assert_eq!(req1(&mut g).reason, Reason::Priority);
     let src_c = g.state.rules.stack.last().unwrap().source.unwrap().card;
-    let ms = g.state.rules.tokens[&src_c].definition.modal_spell.as_ref();
+    let ms = g.definition(src_c).unwrap().modal_spell.as_ref();
     let mc = ms.unwrap().mode_cost.as_ref().unwrap();
     assert!(
         matches!(mc, ModeCost::All { terms } if terms.len() == 1 && terms[0].chosen_object().is_some())
@@ -1847,8 +1864,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let tok_rows = json!([
         ["100000", null, {"original": orig, "stack_id": 42, "original_face_down": true}],
         ["100001", o42, mtg_contracts::PredefinedToken::Treasure.recipe()],
-        ["100002", null, {"original": orig, "original_face_down": true}],
-        ["100003", null, {"original": orig, "original_face_down": false, "copied_oracle_id": p}],
+        ["100002", null, {"original": orig, "original_face_down": FaceDown::Listed(0)}],
+        ["100003", null, {"original": orig, "copied_oracle_id": p}],
         ["100004", null, {"original": orig, "stack_id": 43, "original_face_down": false, "copied_oracle_id": p}]
     ]);
     let mut tv = snap(copy0);
@@ -1978,7 +1995,7 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     Driver::cast(&mut cg, CardId(0));
     let p = cg.req().player;
     let raw = obs_work(&cg, p, 1);
-    assert!(raw.contains(r#""atom":"counters""#));
+    assert!(raw.contains(r#""reason":"targets""#) && !raw.contains(r#""atom":"counters""#));
     samples.push(raw);
 
     for (g, expected) in [
@@ -1990,7 +2007,7 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
             chosen_mana_counter_removal_offer(),
             r#""reason":"counter_removal_cost""#,
         ),
-        (saga_chapter(), r#""counter":"lore""#),
+        (saga_chapter(), r#""kind":"lore""#),
     ] {
         let u = g.observation_work_units(PlayerId(0)).unwrap() - 1;
         let raw = obs_work(&g, PlayerId(0), u);

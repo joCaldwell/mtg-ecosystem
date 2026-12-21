@@ -3,7 +3,7 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Change, ColorsValue, CombatRequirement, DestroyedInstead, FaceChange, PlayAction,
-    PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacementRule,
+    PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacementRule, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -66,9 +66,7 @@ fn first_change(changes: &[Change]) -> Option<String> {
             Change::SetPowerToughness { .. } => "Set power and toughness",
             Change::SwitchPowerToughness => "Switch power and toughness",
             Change::Controller { .. } => "Change control",
-            _ if change.grants_unquoted() || matches!(change, Change::GrantAbility { .. }) => {
-                "Grant ability"
-            }
+            _ if change.grants_unquoted() || change.grants_ability() => "Grant ability",
             Change::RemoveAllAbilities { .. }
             | Change::RemoveKeywords { .. }
             | Change::ForbidKeywords { .. } => "Remove abilities",
@@ -123,7 +121,43 @@ fn player_action(
 
 /// The menu words for one instruction, or `None` when no short words are
 /// true of it (the menu then reads "Use effect").
-pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> {
+pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> Option<String> {
+    // Use only this verb's operand, and leave room for the activation cost.
+    let fits = |words: &String| words.chars().count() <= limit;
+    let target = |action: &str, slot: u32| {
+        let spec = targets.get(slot as usize)?;
+        let words =
+            |noun: nouns::Noun| format!("{action} target {}", noun.label().to_ascii_lowercase());
+        nouns::target_noun(spec)
+            .map(words)
+            .filter(fits)
+            .or_else(|| nouns::target_type(spec).map(words).filter(fits))
+    };
+    let objects = |action: &str, what: &SetExpr| {
+        match what {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => target(action, *slot),
+            SetExpr::Targets { slots } if slots.len() == 1 => target(action, slots[0]),
+            SetExpr::Matching { zone, filter } => {
+                let base = match zone {
+                    ZoneExpr::Battlefield => "permanent",
+                    ZoneExpr::Stack | ZoneExpr::Anywhere => return action.to_owned(),
+                    _ => "card",
+                };
+                let words = |noun: nouns::Noun| format!("{action} {}", noun.plural());
+                nouns::object_noun(filter, base)
+                    .map(words)
+                    .filter(fits)
+                    .or_else(|| {
+                        let kind = offers::noun(filter, base, false);
+                        Some(words(nouns::Noun::plain(&kind))).filter(fits)
+                    })
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| action.to_owned())
+    };
     let one = |amount: &Amount| amount.as_fixed() == Some(&Quantity::from(1));
     Some(match verb {
         Verb::CopyStackObject { .. } | Verb::CopyCard { .. } => "Copy".into(),
@@ -152,11 +186,14 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> 
         Verb::AddPhases { .. } => "Add phases".into(),
         Verb::Fight { .. } => "Fight".into(),
         Verb::Damage { .. } => "Deal damage".into(),
-        Verb::Destroy { .. } => "Destroy".into(),
-        Verb::Move { to, .. } => super::offers::destination(to).into(),
-        Verb::Tap { .. } => "Tap".into(),
-        Verb::Untap { .. } => "Untap".into(),
-        Verb::PhaseOut { .. } => "Phase out".into(),
+        Verb::Destroy { what, .. } => objects("Destroy", what),
+        Verb::Move { what, to } => match offers::destination(to) {
+            "Exile" => objects("Exile", what),
+            other => other.into(),
+        },
+        Verb::Tap { what } => objects("Tap", what),
+        Verb::Untap { what } => objects("Untap", what),
+        Verb::PhaseOut { what } => objects("Phase out", what),
         Verb::GiveCounters { counter, .. } => match counter {
             PlayerCounterKind::Poison => "Give poison counters",
             PlayerCounterKind::Energy => "Give energy",
@@ -189,9 +226,18 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> 
         Verb::AddMana { .. } => "Add mana".into(),
         Verb::Search { search, .. } if search.from.is_library() => "Search library".into(),
         Verb::Search { search, .. } => super::offers::destination(&search.to).into(),
-        Verb::Counter { .. } => "Counter".into(),
+        Verb::Counter { what } => match what {
+            Ref::Target { slot } => target("Counter", *slot),
+            _ => None,
+        }
+        .unwrap_or_else(|| "Counter".into()),
         Verb::AdditionalLandPlays { .. } => "Play extra lands".into(),
-        Verb::Attach { .. } => "Attach".into(),
+        Verb::Attach { what, to } => match (what, to) {
+            (Ref::Target { slot }, _) => target("Attach", *slot),
+            (_, Ref::Target { slot }) => target("Attach to", *slot),
+            _ => None,
+        }
+        .unwrap_or_else(|| "Attach".into()),
         Verb::Continuous { changes, .. } => {
             return continuous(changes).or_else(|| first_change(changes));
         }

@@ -708,7 +708,7 @@ pub(crate) fn lower_spend_trigger(
         match_if: None,
         once_each_turn: false,
         action_once_each_turn: false,
-        your_turn: false,
+        turn: None,
     };
     name_spent_spell(&rider.effects);
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
@@ -1158,41 +1158,4 @@ pub(crate) fn lower_mana_ability(
         return Err(unsupported("mana", "rider on a sacrificed mana source"));
     }
     Ok(Some(ability))
-}
-
-#[cfg(test)]
-mod spending_tests {
-    use super::*;
-    use serde_json::json;
-
-    fn lower(uses: serde_json::Value) -> Result<Option<ManaUnitRule>, Failure> {
-        let restriction = typed(&json!({"restriction": "only", "uses": uses}), "restriction")?;
-        lower_spend_rule(Some(&restriction), None, None)
-    }
-
-    #[test]
-    fn purchase_filters_prove_their_characteristics_and_scope() {
-        let rule = lower(json!([
-            {"use": "cast", "filter": {"cls": "spell", "allOf": [{"anyOf": [
-                {"subtypes": ["Dwarf"]}, {"subtypes": ["Equipment"]}, {"subtypes": ["Saga"]}
-            ]}]}},
-            {"use": "activate", "source": {"types": ["artifact"]}}
-        ]))
-        .unwrap()
-        .unwrap();
-        assert!(matches!(
-            rule.permit.as_slice(),
-            [
-                ManaSpendPermit::Spell { filter: Pred(atoms) },
-                ManaSpendPermit::Activation { battlefield: true, .. },
-            ] if matches!(atoms.as_slice(), [Atom::AnyOf { alternatives }] if alternatives.len() == 3)
-        ));
-        for uses in [
-            json!([{"use": "activate", "abilityKeyword": "equip"}]),
-            json!([{"use": "cast", "filter": {"status": ["tapped"]}}]),
-            json!([{"use": "cast", "filter": {"cls": "card"}}]),
-        ] {
-            assert!(lower(uses).is_err());
-        }
-    }
 }

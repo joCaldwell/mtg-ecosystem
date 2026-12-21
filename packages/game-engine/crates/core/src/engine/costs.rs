@@ -64,10 +64,12 @@ pub fn total_cost(
 }
 // CR 601.2f, 118.7a-d. Increases apply first. Generic reductions only
 // subtract generic mana. A colored or colorless reduction consumes its own
-// requirement first; any excess then reduces generic mana. CR 601.2f lets
-// the player order reductions; floored ones (which leave one mana in a cost
-// that had any) apply first, which gives the lowest total, so no order is
-// offered. The unfloored reductions commute: they share the zero floor.
+// requirement first; any excess then reduces generic mana, except under a
+// colored-only reduction, whose excess reduces nothing. CR 601.2f lets the
+// player order reductions; this order gives the lowest total, so no order
+// is offered: floored ones (which leave one mana in a cost that had any)
+// first, then colored-only ones while the colored symbols they match are
+// still there, then the rest, which share the zero floor.
 fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> Result<(), String> {
     for LockedChange { change, .. } in changes {
         if let SpellCostChange::Increase { mana } = change {
@@ -79,7 +81,10 @@ fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> R
         }
     }
     for LockedChange { change, .. } in changes {
-        if let SpellCostChange::Reduce { mana, floor: true } = change {
+        if let SpellCostChange::Reduce {
+            mana, floor: true, ..
+        } = change
+        {
             if mana.generic.is_negative() || !mana.colored.is_empty() {
                 return Err("invalid floored cost reduction".into());
             }
@@ -94,16 +99,27 @@ fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> R
             cost.generic = std::mem::take(&mut cost.generic).max(keep);
         }
     }
-    for LockedChange { change, .. } in changes {
-        if let SpellCostChange::Reduce { mana, floor: false } = change {
-            if mana.generic.is_negative() {
-                return Err("negative static cost reduction".into());
+    for colored_first in [true, false] {
+        for LockedChange { change, .. } in changes {
+            let SpellCostChange::Reduce {
+                mana,
+                floor: false,
+                colored_only,
+            } = change
+            else {
+                continue;
+            };
+            if *colored_only != colored_first {
+                continue;
+            }
+            if mana.generic.is_negative() || *colored_only && mana.generic != Quantity::zero() {
+                return Err("invalid static cost reduction".into());
             }
             cost.generic.subtract(&mana.generic);
             for color in &mana.colored {
                 if let Some(index) = cost.colored.iter().position(|c| c == color) {
                     cost.colored.remove(index);
-                } else {
+                } else if !colored_only {
                     cost.generic.subtract(&1.into());
                 }
             }
@@ -234,8 +250,9 @@ impl RulesTxn {
         &self,
         source: ObjectId,
         caster: PlayerId,
+        from: Zone,
     ) -> Result<bool, String> {
-        cost_reduced_by_targets(self, source, caster)
+        cost_reduced_by_targets(self, source, caster, from)
     }
 
     /// CR 601.2c, 601.2f: whether a static reduction to this cast counts
@@ -375,8 +392,11 @@ fn cost_reduced_by_targets(
     txn: &RulesTxn,
     source: ObjectId,
     caster: PlayerId,
+    from: Zone,
 ) -> Result<bool, String> {
-    Ok(txn.static_cost_changes(source, caster, 0, &[], None)?.1)
+    Ok(txn
+        .static_cost_changes(source, caster, from, 0, &[], None)?
+        .1)
 }
 #[inline]
 fn cast_cost_reduced_by_targets(
@@ -386,7 +406,23 @@ fn cast_cost_reduced_by_targets(
     face: CardFace,
 ) -> Result<bool, String> {
     let object = txn.resolve_handle(viewer, card)?;
-    txn.cost_reduced_by_targets(ObjectId { face, ..object }, viewer)
+    // CR 601.2a: a spell on the stack was cast from its entry's zone; a
+    // card not yet cast would be cast from where it is.
+    let from = match txn.current(object)?.zone {
+        Zone::Stack => {
+            txn.state
+                .rules
+                .stack
+                .iter()
+                .find(|entry| {
+                    entry.kind.is_spell() && entry.source_id().is_ok_and(|s| s.card == object.card)
+                })
+                .ok_or("spell without a stack entry")?
+                .cast_from
+        }
+        zone => zone,
+    };
+    txn.cost_reduced_by_targets(ObjectId { face, ..object }, viewer, from)
 }
 
 fn cost_lock_charge(txn: &RulesTxn) -> usize {
@@ -431,7 +467,7 @@ fn cost_lock_inputs(
     } else {
         Quantity::zero()
     };
-    let (static_changes, _) = txn.static_cost_changes(source, caster, targets, chosen, x)?;
+    let (static_changes, _) = txn.static_cost_changes(source, caster, from, targets, chosen, x)?;
     Ok(CostLock {
         increases,
         static_changes,
@@ -685,7 +721,7 @@ fn construct_spell_cost(
 ) -> Result<ManaCost, String> {
     // CR 601.2f, 708.4: the spell as proposed, face down when cast so.
     let definition = txn.proposal_definition(source, txn.is_face_down(source))?;
-    if !casting::allows_cast_origin(definition, from) {
+    if !casting::allows_cast_origin(source.face, definition, from) {
         return Err("spell cannot be cast from that zone".into());
     }
     let program = definition
@@ -770,7 +806,8 @@ fn hybrid_quote(
     }
     let mut quoted = entry.clone();
     quoted.hybrid_colors = hybrid.to_vec();
-    let reducible = txn.cost_reduced_by_targets(entry.source_id()?, entry.controller)?;
+    let reducible =
+        txn.cost_reduced_by_targets(entry.source_id()?, entry.controller, entry.cast_from)?;
     Ok((spell_lock_at(txn, &quoted, 0)?.1, reducible))
 }
 fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
@@ -826,6 +863,35 @@ fn quote_announced_targets_cost(
         .ok_or("target count")?;
     Ok(spell_lock_at(txn, entry, targets)?.1)
 }
+/// CR 118.9, 601.2b, 601.2f: publish the announced base when it replaces
+/// printed mana. A face-down cast never consults the hidden face for comparison.
+pub(super) fn stack_base_cost(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<ManaCost>, String> {
+    if !entry.kind.is_spell() || entry.cast_from == Zone::Stack {
+        return Ok(None);
+    }
+    let source = entry.source_id()?;
+    let face_down = txn.is_face_down(source);
+    let definition = txn.proposal_definition(source, face_down)?;
+    let (_, base) = cast_route(
+        txn,
+        source,
+        entry.cast_from,
+        definition,
+        &SpellCostChoices {
+            optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
+            mode_mask: entry.mode_mask,
+            cost: entry.play_cost.clone(),
+            permission: entry.play_permission.clone(),
+        },
+        entry.x.as_ref(),
+        (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
+    )?;
+    Ok((face_down || base != definition.characteristics.mana_cost).then_some(base))
+}
+
 /// CR 601.2f: the lock and total for `entry` with `targets` announced.
 fn spell_lock_at(
     txn: &RulesTxn,

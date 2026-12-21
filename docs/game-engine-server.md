@@ -31,7 +31,7 @@ Kind: Contract.
 - Callers never choose a seat; authorization alone binds viewer identity.
 - Transport counters and core quantities encode as exact decimal strings.
 - Each authenticated seat has a private revisioned stream: ≤64 entries per page, ≤20 s long poll.
-- The worker pages each seat's last 512 entries from memory; an older cursor gets the latest publication of each kind and skips forward.
+- The worker pages each seat's newest entries, up to 8 MiB (`recent::RING_BYTES`, about four whole games' streams for a human seat), from memory; an older cursor gets the latest publication of each kind and skips forward. Recovery's ring holds only records replayed after the last snapshot.
 - A live view entry always carries `events` (`[]` included); a resume, an older cursor, an entry replayed by recovery or a view too large for them carries none, and readers treat that step as a gap: its events are unknown.
 - A seat's view arrives whole (`view_replaced`) only as its first view, the first of each turn, or for a resume or older cursor. Otherwise `view_changed` carries the changes from that seat's previous permitted view plus the SHA-256 of the new full view's canonical JSON. A client that misses the digest reads `resume`; there are no periodic full sends.
 - Each view is serialised once in the worker; the parent forwards page bytes raw. The site and relay gzip bodies of 1 KiB or more.
@@ -39,7 +39,7 @@ Kind: Contract.
 
 ## Automated seats
 
-- `mtg-server --worker DIR CATALOG ID AUTOMATION [CONFIG]`: `AUTOMATION` is `SEATS@PACE_MS`, e.g. `123@0` or `none@0`. The lifecycle automates seats 1-3; `MULTIVERSE_BOT_PACE_MS` (default 0, at most 10,000) spaces their answers.
+- `mtg-server --worker DIR CATALOG ID AUTOMATION [CONFIG]`: `AUTOMATION` is `MODES@PACE_MS`, one mode per seat (`person`, `bot`, `passive`), e.g. `person,bot,bot,passive@0`. The lifecycle makes seats 1-3 bots; `MULTIVERSE_BOT_PACE_MS` (default 0, at most 10,000) spaces their answers.
 - The worker answers an automated seat's decision right after publishing it, inside the same broker step, up to 64 answers or 100 ms per step, so readers see a long bot turn between steps; no HTTP or process hop.
 - Seat boundary: a policy gets only that seat's permitted `Observation` (with its `Decision`) and returns an `Answer`. The worker submits it as that seat's `Decision` command (same decoder, revision check and core validation as a human), with `command_id` and policy seed derived from the public decision token. Answers are ordinary durable records, so recovery replays them and policies need not be deterministic.
 - Seam: [`policy::SeatPolicy`](../packages/game-server/src/policy.rs) `decide(PolicyInput{seat, observation, seed, deadline}) -> Answer`. `Scripted` is the default: plain heuristics over the seat's view (land, then the costliest affordable spell, then abilities on its own main phase; attacks, survivable or forced blocks; opponents first for targets), each priority action tried once a turn so a rewound cast never loops. A model plugs in through `Seats::with_policy(seat, policy, budget)`: in-process directly, or a blocking or out-of-process client through `Threaded`, which drops answers after the deadline. A late, invalid or failed answer falls back to `fallback` (pass priority, keep, commander to command zone, otherwise the minimum pick); if that fails too, the game pauses with `automation_failed`. Any resource pause or fault reports `consumers` as failed.

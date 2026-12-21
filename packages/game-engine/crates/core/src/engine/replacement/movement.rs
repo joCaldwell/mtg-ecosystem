@@ -3,7 +3,7 @@
 use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
 use mtg_contracts::kir::{
-    Atom, Destination, MoveCause, MoveSubject, Pred, ReplacementRule, Scope, ZoneExpr,
+    Destination, MoveCause, MoveSubject, ObjectDesignation, Pred, ReplacementRule, Scope, ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,6 +16,9 @@ pub struct MoveOffer {
     pub applied: Vec<MoveReplacementKey>,
     pub commander_declined: bool,
     pub commander_consent: bool,
+    /// CR 903.9c: the merged permanent's component the consent is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<ObjectId>,
     pub candidates: Vec<MoveCandidate>,
 }
 
@@ -43,6 +46,7 @@ impl MoveOffer {
             applied: vec![],
             commander_declined: false,
             commander_consent: false,
+            component: None,
             candidates: vec![],
         }
     }
@@ -90,25 +94,26 @@ pub(in crate::engine) fn settle_move(
     context: MoveContext<'_>,
     entrant: Option<&Object>,
 ) -> Result<Option<ZoneRedirect>, RuleError> {
-    let subject = txn.current(object)?;
-    let owner = txn.state.rules.cards[&object.card].owner;
+    settle_subject(txn, txn.current(object)?, original, context, entrant)
+}
+
+/// `subject` is the row that moves, or a merged permanent's without some of
+/// its components.
+pub(super) fn settle_subject(
+    txn: &RulesTxn,
+    subject: &Object,
+    original: Zone,
+    context: MoveContext<'_>,
+    entrant: Option<&Object>,
+) -> Result<Option<ZoneRedirect>, RuleError> {
+    let owner = txn.state.rules.cards[&subject.id.card].owner;
     let controller = if matches!(subject.zone, Zone::Stack | Zone::Battlefield) {
         subject.controller
     } else {
         owner
     };
-    let address = if let Some((batch, path)) = context.occurrence {
-        Some(MoveAddress {
-            batch_offset: batch
-                .checked_sub(txn.step_first_batch.unwrap_or(batch))
-                .ok_or("move proposal predates its rule step")?,
-            path: path.to_vec(),
-        })
-    } else {
-        None
-    };
     settle_proposal(
-        MoveOffer::new(address, context.member, original),
+        MoveOffer::new(address(txn, context)?, context.member, original),
         owner,
         controller,
         entrant,
@@ -117,10 +122,48 @@ pub(in crate::engine) fn settle_move(
     )
 }
 
+fn address(txn: &RulesTxn, context: MoveContext<'_>) -> Result<Option<MoveAddress>, String> {
+    let Some((batch, path)) = context.occurrence else {
+        return Ok(None);
+    };
+    Ok(Some(MoveAddress {
+        batch_offset: batch
+            .checked_sub(txn.step_first_batch.unwrap_or(batch))
+            .ok_or("move proposal predates its rule step")?,
+        path: path.to_vec(),
+    }))
+}
+
+/// CR 903.9b-c: whether `component`'s owner puts that commander, one of the
+/// objects `permanent` was, into the command zone instead of `proposed`.
+pub(super) fn commander_consent(
+    txn: &RulesTxn,
+    permanent: &Object,
+    component: ObjectId,
+    (original, proposed): (Zone, Zone),
+    context: MoveContext<'_>,
+) -> Result<bool, RuleError> {
+    let owner = txn.state.rules.cards[&component.card].owner;
+    let mut offer = MoveOffer::new(address(txn, context)?, context.member, original);
+    offer.proposed = proposed;
+    offer.component = Some(component);
+    offer.commander_consent = true;
+    offer.candidates = vec![MoveCandidate {
+        key: MoveReplacementKey::Commander,
+        destination: Zone::Command { owner },
+    }];
+    match txn.replacement_answer(request(txn, owner, permanent, offer))? {
+        ReplacementAnswer::Move { key } => Ok(key.is_some()),
+        _ => Err("expected a commander replacement answer".into()),
+    }
+}
+
 #[derive(Default)]
 pub(in crate::engine) struct EntryRules {
     pub tapped: bool,
     pub additions: BTreeMap<CounterKind, Quantity>,
+    /// CR 723.3a: settled once the entrant is live (`tokens::settle_entry`).
+    pub prepared: bool,
 }
 
 /// CR 614.12, 616.1c, 707.5: cards and tokens share one lookahead,
@@ -150,6 +193,7 @@ pub(in crate::engine) fn entry_rules(
                     affects
                 }
                 StaticEffect::EntersWithCounters { affects, .. } => affects,
+                StaticEffect::EntersDesignated { .. } => &Scope::Source,
                 _ => continue,
             };
             if self_entry != matches!(affects, Scope::Source) {
@@ -192,6 +236,17 @@ pub(in crate::engine) fn entry_rules(
                             .ok_or("nonfixed external entry addition")?;
                         rules.additions.entry(kind.clone()).or_default().add(count);
                     }
+                }
+                StaticEffect::EntersDesignated { designation } => {
+                    // CR 723.3c: the exile copy's controller is the
+                    // entrant's, settled at insertion.
+                    if *controller != draft.controller {
+                        return Err("entry designation controller differs from the proposal".into());
+                    }
+                    if *designation != ObjectDesignation::Prepared {
+                        return Err("unadmitted entry designation".into());
+                    }
+                    rules.prepared = true;
                 }
                 _ => unreachable!(),
             }
@@ -381,12 +436,14 @@ fn move_candidates(
     {
         add(MoveReplacementKey::Finality, Zone::Exile);
     }
-    if txn
-        .state
-        .rules
-        .commanders
-        .history(subject.id.card)
-        .is_some()
+    // CR 903.9c: a merged permanent's commander is asked about on its own.
+    if subject.merged.is_empty()
+        && txn
+            .state
+            .rules
+            .commanders
+            .history(subject.id.card)
+            .is_some()
         && matches!(destination, Zone::Hand { owner: p } | Zone::Library { owner: p } if p == owner)
     {
         add(MoveReplacementKey::Commander, Zone::Command { owner });
@@ -395,7 +452,11 @@ fn move_candidates(
         if matches!(&effect.kind, ResolvedEffectKind::MoveReplacement { .. })
             && subject.zone == Zone::Battlefield
             && matches!(destination, Zone::Graveyard { .. })
-            && move_subject_matches(txn, effect, &txn.object_before(subject.id)?, destination)?
+            && {
+                let mut before = txn.object_before(subject.id)?;
+                before.merged.clone_from(&subject.merged);
+                move_subject_matches(txn, effect, &before, destination)?
+            }
         {
             add(
                 MoveReplacementKey::Resolved { effect: effect.id },
@@ -433,7 +494,11 @@ fn printed_moves(
             .filter(|source| external && source.id != subject.id),
     );
     let token = txn.state.rules.tokens.get(&subject.id.card);
-    let is_token = token.is_some_and(|token| token.is_token(subject));
+    let is_token = if subject.zone == Zone::Battlefield {
+        txn.is_token_card(subject.components())
+    } else {
+        token.is_some_and(|token| token.is_token(subject))
+    };
     for source in sources {
         // CR 614.12, 708.3: the entrant's own rules are those it would
         // have on the battlefield; a face-down draft has none.
@@ -455,11 +520,18 @@ fn printed_moves(
                     filter,
                     member: None,
                     zone: ZoneExpr::Battlefield,
-                } if source.present_on_battlefield() && (token.is_none() || is_token) => {
-                    matches_subject(filter, is_token, &|kind| {
-                        Ok(subject.exiled_face_down.is_none()
-                            && txn.characteristics(subject.id)?.has_type(kind))
-                    })?
+                } if source.present_on_battlefield()
+                    && (token.is_none() || is_token || subject.zone == Zone::Battlefield) =>
+                {
+                    matches_subject(
+                        filter,
+                        &MoveSubjectFacts::Live {
+                            txn,
+                            subject,
+                            token: is_token,
+                        },
+                        source.controller,
+                    )?
                 }
                 _ => false,
             };
@@ -470,11 +542,13 @@ fn printed_moves(
                     None => txn.printed_abilities_lost(source.id)?,
                 }
             {
+                let index = u32::try_from(index).map_err(|_| "static ability index")?;
+                let (key, ability) = txn.static_origin(source.id, index)?;
                 add(
                     MoveReplacementKey::Static {
                         source: source.id,
-                        key: txn.values_key(source.id)?,
-                        ability: u32::try_from(index).map_err(|_| "static ability index")?,
+                        key,
+                        ability,
                     },
                     instead,
                 );
@@ -624,10 +698,12 @@ pub(in crate::engine) fn paid_move_destination(
         } if matches!(proposed, Zone::Graveyard { .. })
             && (*source != before.object || before.zone == Zone::Battlefield) =>
         {
-            let token = txn.state.rules.tokens.contains_key(&before.object.card);
-            matches_subject(filter, token, &|kind| {
-                Ok(before.characteristics.has_type(kind))
-            })?
+            let token = txn.is_token_card(before.components());
+            matches_subject(
+                filter,
+                &MoveSubjectFacts::Before { before, token },
+                before.controller,
+            )?
         }
         _ => false,
     })
@@ -682,31 +758,74 @@ fn zone_matches(proposed: Zone, zone: &ZoneExpr) -> bool {
     )
 }
 
-fn matches_subject(
-    filter: &Pred,
-    token: bool,
-    has_type: &impl Fn(CardKind) -> Result<bool, String>,
-) -> Result<bool, String> {
-    for atom in &filter.0 {
-        let matched = match atom {
-            Atom::Type { kind } => has_type(*kind)?,
-            Atom::Token => token,
-            Atom::NotToken => !token,
-            Atom::AnyOf { alternatives } => {
-                let mut found = false;
-                for alternative in alternatives {
-                    if matches_subject(alternative, token, has_type)? {
-                        found = true;
-                        break;
-                    }
-                }
-                found
-            }
-            _ => return Err("unaudited move replacement filter".into()),
-        };
-        if !matched {
-            return Ok(false);
+enum MoveSubjectFacts<'a> {
+    Live {
+        txn: &'a RulesTxn,
+        subject: &'a Object,
+        token: bool,
+    },
+    Before {
+        before: &'a ObjectBefore,
+        token: bool,
+    },
+}
+
+impl crate::query::ObjectFacts for MoveSubjectFacts<'_> {
+    fn zone(&self) -> Zone {
+        match self {
+            Self::Live { subject, .. } => subject.zone,
+            Self::Before { before, .. } => before.zone,
         }
     }
-    Ok(true)
+    fn controller(&self) -> PlayerId {
+        match self {
+            Self::Live { subject, .. } => subject.controller,
+            Self::Before { before, .. } => before.controller,
+        }
+    }
+    fn is_token(&self) -> crate::query::Tri {
+        match self {
+            Self::Live { token, .. } | Self::Before { token, .. } => (*token).into(),
+        }
+    }
+}
+
+impl crate::query::TryObjectFacts for MoveSubjectFacts<'_> {
+    type Error = String;
+    type Facts = Self;
+
+    fn base(&self) -> &Self {
+        self
+    }
+    fn try_structural(&self) -> Result<Option<std::borrow::Cow<'_, Characteristics>>, String> {
+        Ok(match self {
+            Self::Live { txn, subject, .. } => {
+                if subject.exiled_face_down.is_some() {
+                    return Ok(None);
+                }
+                Some(std::borrow::Cow::Owned(txn.characteristics(subject.id)?))
+            }
+            Self::Before { before, .. } => {
+                Some(std::borrow::Cow::Borrowed(&before.characteristics))
+            }
+        })
+    }
+}
+
+fn matches_subject(
+    filter: &Pred,
+    subject: &MoveSubjectFacts<'_>,
+    you: PlayerId,
+) -> Result<bool, String> {
+    use crate::query::Tri;
+    match crate::query::try_matches_pred(subject, you.into(), filter)? {
+        Tri::Yes => Ok(true),
+        Tri::No => Ok(false),
+        Tri::Unknown => match subject {
+            MoveSubjectFacts::Live { subject, .. } if subject.exiled_face_down.is_some() => {
+                Ok(false)
+            }
+            _ => Err("unaudited move replacement filter".into()),
+        },
+    }
 }

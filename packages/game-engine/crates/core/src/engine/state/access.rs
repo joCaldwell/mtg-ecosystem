@@ -39,6 +39,12 @@ pub struct CardIndex {
 pub(in crate::engine) struct CardIndexData {
     pub(in crate::engine) definitions: Box<[u32]>,
     pub(in crate::engine) owners: Box<[Option<PlayerId>]>,
+    /// CR 603.8: some card of the game prints a state trigger on a face (its
+    /// definition's capabilities, which admission proves equal to its
+    /// requirements). Only a printed ability is one, and every copy takes a
+    /// card's values, so without one no object ever has a state trigger.
+    pub(in crate::engine) state_triggers: bool,
+    pub(in crate::engine) has_ascend: bool,
 }
 
 impl RulesTxn {
@@ -71,6 +77,11 @@ impl RulesTxn {
     #[inline]
     pub(crate) fn current(&self, id: ObjectId) -> Result<&Object, RuleError> {
         current(self, id)
+    }
+
+    #[inline]
+    pub(crate) fn current_opt(&self, id: ObjectId) -> Option<&Object> {
+        current_opt(self, id)
     }
 
     #[inline]
@@ -199,11 +210,7 @@ fn card_index(catalog: &Catalog, cards: &Arc<BTreeMap<CardId, Card>>) -> CardInd
     let mut owners = vec![None; len];
     let mut rows = BTreeMap::<&str, u32>::new();
     for (card, physical) in cards.iter() {
-        let Some(slot) = definitions.get_mut(card.0 as usize) else {
-            continue;
-        };
-        owners[card.0 as usize] = Some(physical.owner);
-        *slot = *rows.entry(&physical.oracle_id).or_insert_with(|| {
+        let row = *rows.entry(&physical.oracle_id).or_insert_with(|| {
             catalog
                 .definition_by_oracle_id(&physical.oracle_id)
                 .and_then(|found| {
@@ -215,12 +222,45 @@ fn card_index(catalog: &Catalog, cards: &Arc<BTreeMap<CardId, Card>>) -> CardInd
                 .and_then(|row| u32::try_from(row).ok())
                 .unwrap_or(u32::MAX)
         });
+        if let Some(slot) = definitions.get_mut(card.0 as usize) {
+            owners[card.0 as usize] = Some(physical.owner);
+            *slot = row;
+        }
+    }
+    let mut state_triggers = false;
+    let mut has_ascend = false;
+    for &row in rows.values() {
+        if let Some(def) = catalog.definitions.get(row as usize) {
+            if def
+                .capabilities
+                .contains(&mtg_contracts::Capability::StateTriggerV1)
+            {
+                state_triggers = true;
+            }
+            if def.keywords.contains(&KeywordAbility::Ascend)
+                || def
+                    .back_face
+                    .as_ref()
+                    .is_some_and(|b| b.keywords.contains(&KeywordAbility::Ascend))
+                || def
+                    .fused
+                    .as_ref()
+                    .is_some_and(|f| f.keywords.contains(&KeywordAbility::Ascend))
+            {
+                has_ascend = true;
+            }
+            if state_triggers && has_ascend {
+                break;
+            }
+        }
     }
     CardIndex {
         cards: cards.clone(),
         data: Arc::new(CardIndexData {
             definitions: definitions.into_boxed_slice(),
             owners: owners.into_boxed_slice(),
+            state_triggers,
+            has_ascend,
         }),
     }
 }
@@ -232,16 +272,18 @@ fn card_owner(txn: &RulesTxn, card: CardId) -> Option<PlayerId> {
     }
     txn.state.rules.cards.get(&card).map(|c| c.owner)
 }
+#[inline]
 fn current(txn: &RulesTxn, id: ObjectId) -> Result<&Object, RuleError> {
-    txn.state
-        .rules
-        .objects
-        .get(&id.card)
-        .filter(|o| o.id == id)
-        .ok_or_else(|| "stale or absent object incarnation".into())
+    current_opt(txn, id).ok_or_else(|| "stale or absent object incarnation".into())
 }
+#[inline]
+fn current_opt(txn: &RulesTxn, id: ObjectId) -> Option<&Object> {
+    txn.state.rules.objects.get(&id.card).filter(|o| o.id == id)
+}
+#[inline]
 fn is_battlefield_object(txn: &RulesTxn, id: ObjectId) -> bool {
-    txn.current(id).is_ok_and(|o| o.present_on_battlefield())
+    txn.current_opt(id)
+        .is_some_and(|o| o.present_on_battlefield())
 }
 fn is_battlefield_creature(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
     if !txn.is_battlefield_object(id) {
@@ -265,6 +307,17 @@ fn program_for<'a>(
     txn: &'a RulesTxn,
     stack: &'a StackInstance,
 ) -> Result<&'a SpellProgram, RuleError> {
+    if let StackKind::Triggered {
+        ability: EffectiveTriggerAbility::FaceDown { origin, index },
+        ..
+    } = stack.kind
+    {
+        if stack.source_key.is_some() {
+            return Err("face-down program with a printed key".into());
+        }
+        let ability = origin.trigger(txn, index)?;
+        return selected(&ability.program, ability.modal.as_ref(), stack.mode_mask);
+    }
     if let StackKind::Triggered {
         ability: EffectiveTriggerAbility::Rule { ability },
         ..
@@ -303,12 +356,16 @@ fn program_face(txn: &RulesTxn, stack: &StackInstance) -> Option<copiable_identi
         StackKind::Spell => None,
         StackKind::Triggered { ability, .. } if ability.emblem_origin(txn).is_some() => None,
         StackKind::Triggered { ability, .. } => match ability {
-            EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. } => None,
+            EffectiveTriggerAbility::FaceDown { .. }
+            | EffectiveTriggerAbility::Rule { .. }
+            | EffectiveTriggerAbility::Emblem { .. } => None,
             EffectiveTriggerAbility::Granted { key, .. } => Some(key),
             EffectiveTriggerAbility::Followup { creator, cursor } => txn
                 .resolution_trigger_key(ResolutionTriggerKey { creator, cursor })
                 .ok(),
-            EffectiveTriggerAbility::Intrinsic { .. } => stack.program_key().ok(),
+            EffectiveTriggerAbility::Gained { .. } | EffectiveTriggerAbility::Intrinsic { .. } => {
+                stack.program_key().ok()
+            }
         },
         StackKind::Activated { .. } => stack.program_key().ok(),
     }
@@ -343,6 +400,16 @@ pub(in crate::engine) fn ability_program<'a>(
                     creator: *creator,
                     cursor: *cursor,
                 })?),
+            EffectiveTriggerAbility::Gained { gained: origin } => {
+                if origin.key != source {
+                    return Err("gained trigger program key mismatch".to_string().into());
+                }
+                let a = origin.triggered(txn)?;
+                selected(&a.program, a.modal.as_ref(), mask)
+            }
+            EffectiveTriggerAbility::FaceDown { .. } => {
+                Err("face-down ability cannot have a printed program key".into())
+            }
             EffectiveTriggerAbility::Intrinsic { index } => {
                 let ability = txn
                     .face_definition(source)?

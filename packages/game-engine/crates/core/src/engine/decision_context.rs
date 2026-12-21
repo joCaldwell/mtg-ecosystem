@@ -3,8 +3,10 @@
 use super::*;
 use mtg_contracts::ClauseAt;
 mod wording;
+#[cfg(feature = "testkit")]
+pub use wording::PickRoute;
 pub(in crate::engine) use wording::answer_words;
-pub use wording::{PickRoute, requirement_reason};
+pub use wording::requirement_reason;
 
 impl RulesTxn {
     /// A replacement effect's source object, when this viewer can see it.
@@ -106,8 +108,22 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn candidate_label(&self, viewer: PlayerId, candidate: &Candidate<Viewer>) -> CandidateLabel {
-        candidate_label(self, viewer, candidate)
+    pub(crate) fn policy_decision_context(
+        &self,
+        viewer: PlayerId,
+        request: Option<&Decision<Viewer>>,
+    ) -> Option<DecisionContext> {
+        policy_decision_context(self, viewer, request)
+    }
+
+    #[inline]
+    fn candidate_label(
+        &self,
+        viewer: PlayerId,
+        candidate: &Candidate<Viewer>,
+        rules_candidate: Option<&Candidate<Rules>>,
+    ) -> CandidateLabel {
+        candidate_label(self, viewer, candidate, rules_candidate)
     }
 }
 
@@ -142,8 +158,14 @@ fn trigger_source_label(
         return txn.emblem_line(&grant, index).ok().map(Cow::Borrowed);
     }
     let (key, index, is_static) = match ability {
+        EffectiveTriggerAbility::FaceDown { .. } => {
+            return Some(Cow::Borrowed(face_down::WARD_LABEL));
+        }
         EffectiveTriggerAbility::Rule { ability } => return Some(Cow::Borrowed(ability.label())),
         EffectiveTriggerAbility::Emblem { .. } => return None,
+        EffectiveTriggerAbility::Gained { gained: origin } => {
+            return origin.text(txn).map(Cow::Borrowed);
+        }
         EffectiveTriggerAbility::Intrinsic { index } => (key?, index, false),
         // CR 113.7a: a granted trigger is labelled by its granting line,
         // read from the grantor values its identity names.
@@ -292,6 +314,11 @@ fn granted_line(
     key: Option<copiable_identity::ValuesKey>,
     own: bool,
 ) -> Option<String> {
+    if let ability_layers::GrantKey::Borrowed { position, .. } = grant {
+        let definition = live_grant_definition(txn, grant)?;
+        let line = borrowed_line(definition, position)?;
+        return Some(format!("From {}: {line}", definition.name));
+    }
     let definition = match key {
         Some(key) => txn.face_definition(key).ok()?,
         None => live_grant_definition(txn, grant)?,
@@ -305,17 +332,38 @@ fn granted_line(
         ability_layers::GrantKey::Effect { step, .. } => {
             definition.grant_steps().get(step as usize)?.0
         }
+        ability_layers::GrantKey::Borrowed { .. } => return None,
     };
-    let line = block_line(labels, Some(grant_clause_at(grant)), block)?;
+    let line = block_line(labels, grant_clause_at(grant), block)?;
     // CR 113.7: an object's grant to itself is its own ability.
     Some(match own {
         true => line.to_owned(),
         false => format!("Granted by {}: {line}", definition.name),
     })
 }
+/// CR 607.2a: the printed line of a borrowed ability, or the intrinsic
+/// ability of a basic land type (CR 305.6).
+fn borrowed_line(
+    definition: &Definition,
+    position: mtg_view::BorrowedPosition,
+) -> Option<std::borrow::Cow<'_, str>> {
+    use mtg_view::BorrowedPosition;
+    let labels = definition.source_labels.as_ref();
+    let block = match position {
+        BorrowedPosition::Intrinsic { color } => {
+            return Some(format!("{{T}}: Add {{{color:?}}}.").into());
+        }
+        BorrowedPosition::Activated { index } => labels?.activated.get(index as usize)?,
+        BorrowedPosition::Mana { index } => labels?.mana.get(index as usize)?,
+    };
+    labels?
+        .blocks
+        .get(*block as usize)
+        .map(|line| line.as_str().into())
+}
 /// CR 603.7, 113.10: the text a label shows for `block`: the clause at
 /// `at` the face recorded, else the block's line.
-fn block_line(
+pub(super) fn block_line(
     labels: &mtg_contracts::SourceLabels,
     at: Option<ClauseAt>,
     block: u32,
@@ -323,37 +371,68 @@ fn block_line(
     at.and_then(|at| labels.clause(at))
         .or_else(|| labels.blocks.get(block as usize).map(String::as_str))
 }
-/// The clause key of a grant's change on its face.
-fn grant_clause_at(grant: ability_layers::GrantKey) -> ClauseAt {
+/// The clause key of a grant's change on its face; a borrowed ability is a
+/// printed line, not a clause.
+fn grant_clause_at(grant: ability_layers::GrantKey) -> Option<ClauseAt> {
     match grant {
         ability_layers::GrantKey::Static {
             static_ability,
             change,
             ..
-        } => ClauseAt::Static {
+        } => Some(ClauseAt::Static {
             static_ability,
             change,
-        },
-        ability_layers::GrantKey::Effect { step, change, .. } => ClauseAt::Step { step, change },
+        }),
+        ability_layers::GrantKey::Effect { step, change, .. } => {
+            Some(ClauseAt::Step { step, change })
+        }
+        ability_layers::GrantKey::Borrowed { .. } => None,
     }
 }
 /// The clause key of the follow-up or granted ability `entry` is.
 fn entry_clause_at(entry: &StackInstance, block: u32) -> Option<ClauseAt> {
     match entry.kind {
+        StackKind::Activated {
+            ability:
+                ActivatedAbilityIdentity::Exception {
+                    static_index,
+                    exception_index,
+                },
+            ..
+        }
+        | StackKind::Triggered {
+            ability:
+                EffectiveTriggerAbility::Gained {
+                    gained:
+                        AbilityKey {
+                            location:
+                                GainedAbilityLocation::Exception {
+                                    static_index,
+                                    exception_index,
+                                },
+                            ..
+                        },
+                },
+            ..
+        } => Some(ClauseAt::Static {
+            static_ability: static_index,
+            change: exception_index,
+        }),
         StackKind::Triggered {
             ability: EffectiveTriggerAbility::Followup { .. },
             ..
         } => Some(ClauseAt::Followup { block }),
-        _ => Some(grant_clause_at(entry.kind.granted_origin()?.grant)),
+        _ => grant_clause_at(entry.kind.granted_origin()?.grant),
     }
 }
-/// CR 113.10a: the face a live grant reads: its static grantor's, or the
-/// face whose instruction created the granting effect (CR 611.2c).
+/// CR 113.10a: the face a live grant reads: its static grantor's, the face
+/// whose instruction created the granting effect (CR 611.2c), or the card
+/// it is borrowed from.
 fn live_grant_definition(txn: &RulesTxn, grant: ability_layers::GrantKey) -> Option<&Definition> {
     match grant {
         ability_layers::GrantKey::Static { grantor, .. } => txn.copiable_definition(grantor).ok(),
-        ability_layers::GrantKey::Effect { .. } => txn
-            .face_definition(ability_layers::grant_face_key(txn, grant).ok()?)
+        ability_layers::GrantKey::Effect { .. } | ability_layers::GrantKey::Borrowed { .. } => txn
+            .face_definition(ability_layers::grant_origin(txn, grant).ok()?.0)
             .ok(),
     }
 }
@@ -381,6 +460,22 @@ fn stack_ability_line<'txn>(
             entry.kind.own_grant(entry.source),
         )
         .map(Cow::Owned),
+        StackKind::Activated {
+            ability:
+                ActivatedAbilityIdentity::Exception {
+                    static_index,
+                    exception_index,
+                },
+            ..
+        } => AbilityKey {
+            key: entry.program_key().ok()?,
+            location: GainedAbilityLocation::Exception {
+                static_index,
+                exception_index,
+            },
+        }
+        .text(txn)
+        .map(Cow::Borrowed),
         StackKind::Activated { ability, .. } => {
             let labels = txn
                 .face_definition(entry.program_key().ok()?)
@@ -419,9 +514,23 @@ fn stack_description(
         return emblem_description(txn, grant, index);
     }
     let (kind, ability) = match entry.kind {
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::FaceDown { index, .. },
+            ref source_handles,
+            ..
+        } => {
+            return Some(DecisionSource {
+                kind: DecisionSourceKind::Triggered,
+                oracle_id: String::new(),
+                object: Some(source_handles.get(usize::from(viewer.0))?.into()),
+                ability: Some(index),
+                text: face_down::WARD_LABEL.into(),
+            });
+        }
         StackKind::Spell => (DecisionSourceKind::Spell, None),
         StackKind::Activated {
-            ability: ActivatedAbilityIdentity::Granted { .. },
+            ability:
+                ActivatedAbilityIdentity::Granted { .. } | ActivatedAbilityIdentity::Exception { .. },
             ..
         } => return recipient_description(txn, viewer, entry, DecisionSourceKind::Activated),
         StackKind::Activated { ability, .. } => {
@@ -460,6 +569,17 @@ fn recipient_description(
         text: stack_ability_line(txn, entry)?.into_owned(),
     })
 }
+fn policy_decision_context(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    request: Option<&Decision<Viewer>>,
+) -> Option<DecisionContext> {
+    let decision = request.filter(|d| d.player == viewer)?;
+    if matches!(decision.reason, Reason::Priority) {
+        return None;
+    }
+    provenance(txn, viewer, &decision.reason)
+}
 fn permitted_decision_context(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -468,13 +588,18 @@ fn permitted_decision_context(
     let Some(decision) = request.filter(|d| d.player == viewer) else {
         return Ok(None);
     };
+    let rules = txn.decision_for(viewer).ok().flatten();
     let mut context = provenance(txn, viewer, &decision.reason).unwrap_or_default();
     context.candidates = decision
         .candidates
         .iter()
-        .map(|c| txn.candidate_label(viewer, c))
+        .enumerate()
+        .map(|(i, c)| {
+            let rc = rules.as_ref().and_then(|r| r.candidates.get(i));
+            txn.candidate_label(viewer, c, rc)
+        })
         .collect();
-    wording::describe(txn, decision, &mut context)?;
+    wording::describe(txn, decision, rules.as_ref(), &mut context)?;
     context.progress = cost_step_progress(txn).or_else(|| match &txn.state.rules.frame {
         Frame::Kernel { task } => task.repeat_progress(txn),
         _ => None,
@@ -536,12 +661,12 @@ fn zone_words(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle) -> &'stat
 /// CR 701.50b, 707.2: keep the last known face for a departed candidate.
 fn departed_label(txn: &RulesTxn, facts: &ObjectBefore) -> CandidateLabel {
     let card = facts.object.card;
-    let token = txn
-        .state
-        .rules
-        .tokens
-        .get(&card)
-        .filter(|t| t.form() != tokens::IdentityForm::CardCopy);
+    let token = txn.state.rules.tokens.get(&card).filter(|t| {
+        !matches!(
+            t.form(),
+            tokens::IdentityForm::CardCopy | tokens::IdentityForm::PrepareCopy
+        )
+    });
     // CR 708.9, 712.12a: only a permanent leaving face down reveals its
     // actual front here. A face-down token has no printing (CR 708.2).
     let key = if facts.face_down.is_some() {
@@ -552,14 +677,26 @@ fn departed_label(txn: &RulesTxn, facts: &ObjectBefore) -> CandidateLabel {
     } else {
         txn.fact_key(facts).ok().flatten()
     };
+    // CR 731.2a: a merged permanent had its topmost component's name.
+    let top = facts.components()[0];
+    let merged = (facts.face_down.is_none() && !facts.merged.is_empty())
+        .then(|| txn.fact_definition(facts).ok())
+        .flatten();
     CandidateLabel {
         departed_creator_oracle_id: token
             .filter(|_| facts.zone == Zone::Battlefield && facts.face_down.is_none())
             .and_then(|t| txn.token_creator_oracle_id(t).ok().flatten()),
         text: key
             .and_then(|key| txn.face_definition(key).ok())
-            .map_or_else(|| "Face-down permanent".into(), |d| d.name.clone()),
-        departed_oracle_id: key.and_then(|key| txn.key_oracle_id(key).ok().flatten()),
+            .or(merged)
+            .map_or_else(
+                || "Face-down permanent".into(),
+                |d| rooms::label(txn, top.card, &d.name),
+            ),
+        departed_oracle_id: match merged {
+            Some(d) => (!d.oracle_id.starts_with("token:")).then(|| d.oracle_id.clone()),
+            None => key.and_then(|key| txn.key_oracle_id(key).ok().flatten()),
+        },
         ..Default::default()
     }
 }
@@ -585,11 +722,11 @@ fn object_candidate_text(
         }
     });
     if let Some(definition) = definition {
-        return definition.name.clone();
+        return rooms::label(txn, id.card, &definition.name);
     }
     match txn.current(id).ok().map(|object| object.zone) {
         Some(Zone::Battlefield) => "Face-down permanent",
-        Some(Zone::Stack) => "Face-down spell",
+        Some(Zone::Stack) => face_down::SPELL_LABEL,
         Some(Zone::Exile) => "the face-down card",
         _ => "Card",
     }
@@ -716,6 +853,11 @@ fn trigger_candidate_source(
     }
     let source = trigger.source?;
     let (oracle_id, object, ability) = match trigger.ability {
+        EffectiveTriggerAbility::FaceDown { index, .. } => (
+            String::new(),
+            trigger.source_handles.get(usize::from(viewer.0))?.into(),
+            Some(index),
+        ),
         EffectiveTriggerAbility::Rule { .. } => return None,
         ability => {
             // CR 603.7d: a spell's followup names that spell, which
@@ -740,7 +882,10 @@ fn trigger_candidate_source(
             };
             let d = txn.face_definition(trigger.source_key().ok()?).ok()?;
             // CR 113.7: a granted trigger names the object that has it.
-            let granted = matches!(ability, EffectiveTriggerAbility::Granted { .. });
+            let granted = matches!(
+                ability,
+                EffectiveTriggerAbility::Granted { .. } | EffectiveTriggerAbility::Gained { .. }
+            );
             let oracle_id = if granted || d.oracle_id.starts_with("token:") {
                 txn.visible_ability_oracle_id(source).ok()?.into()
             } else {
@@ -772,8 +917,12 @@ fn stack_candidate_label(
         .and_then(|id| identified_candidate_object(txn, viewer, id));
     let source = object.and_then(|_| txn.stack_description(viewer, entry));
     let text = match kind {
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::FaceDown { .. },
+            ..
+        } => face_down::WARD_LABEL.into(),
         StackKind::Spell if entry.source.is_some_and(|id| txn.is_face_down(id)) => {
-            "Face-down spell".into()
+            face_down::SPELL_LABEL.into()
         }
         StackKind::Spell => object
             .and_then(|_| txn.stack_definition(entry).ok())
@@ -894,9 +1043,10 @@ fn zone_cast_offer(
     let (card, face, grant) = match action {
         Action::Cast { card } => (card, CardFace::Front, GrantChoice::Printed),
         Action::CastBackFace { card } => (card, CardFace::Back, GrantChoice::Printed),
+        Action::CastFused { card } => (card, CardFace::Fused, GrantChoice::Printed),
         Action::CastGranted { card, face, source } => (
             card,
-            *face,
+            CardFace::from(*face),
             match source {
                 Some(handle) => GrantChoice::Limited(txn.resolve_handle(viewer, handle).ok()?),
                 None => GrantChoice::Unlimited,
@@ -943,14 +1093,29 @@ fn candidate_label(
     txn: &RulesTxn,
     viewer: PlayerId,
     candidate: &Candidate<Viewer>,
+    rules_candidate: Option<&Candidate<Rules>>,
 ) -> CandidateLabel {
     let describe = |handle, kind, ability| {
         let id = txn.resolve_handle(viewer, handle).ok()?;
         identified_candidate_object(txn, viewer, id)?;
         txn.described_source(viewer, id, kind, ability)
     };
-    let play_text = |verb: &str, object: &ObjectHandle, back| {
-        let name = object_candidate_text(txn, viewer, object, back);
+    let chosen_face = |object: &ObjectHandle, face| {
+        txn.resolve_handle(viewer, object)
+            .ok()
+            .filter(|&id| identified_candidate_object(txn, viewer, id).is_some())
+            .and_then(|id| txn.card_definition(id.card).ok()?.face(face))
+    };
+    let play_text = |verb: &str, object: &ObjectHandle, face| {
+        let name = match face {
+            CardFace::Front => object_candidate_text(txn, viewer, object, false),
+            CardFace::Back => object_candidate_text(txn, viewer, object, true),
+            // CR 702.102b: a fused split spell has both halves' names.
+            CardFace::Fused => format!(
+                "{} fused",
+                chosen_face(object, face).map_or("Card", |d| d.name.as_str())
+            ),
+        };
         if let Some(owner) = offered_owner(txn, viewer, object) {
             return format!("{verb} {}'s {name}", player_name(owner));
         }
@@ -967,21 +1132,24 @@ fn candidate_label(
             .unwrap_or_else(|| "Choose payment order".into()),
         Candidate::Action { action } => match action {
             Action::Pass => "Pass".into(),
-            Action::PlayLand { object } => play_text("Play", object, false),
+            Action::PlayLand { object } => play_text("Play", object, CardFace::Front),
             Action::CastGranted { card, face, .. } => {
-                play_text("Cast", card, *face == CardFace::Back)
+                play_text("Cast", card, CardFace::from(*face))
             }
             Action::Cast { card } => {
                 source = describe(card, DecisionSourceKind::Spell, None);
-                play_text("Cast", card, false)
+                play_text("Cast", card, CardFace::Front)
             }
-            Action::PlayLandBackFace { object } | Action::CastBackFace { card: object } => {
-                let cast = matches!(action, Action::CastBackFace { .. });
-                let definition = txn
-                    .resolve_handle(viewer, object)
-                    .ok()
-                    .filter(|&id| identified_candidate_object(txn, viewer, id).is_some())
-                    .and_then(|id| txn.card_definition(id.card).ok()?.face(CardFace::Back));
+            Action::PlayLandBackFace { object }
+            | Action::CastBackFace { card: object }
+            | Action::CastFused { card: object } => {
+                let cast = !matches!(action, Action::PlayLandBackFace { .. });
+                let face = if matches!(action, Action::CastFused { .. }) {
+                    CardFace::Fused
+                } else {
+                    CardFace::Back
+                };
+                let definition = chosen_face(object, face);
                 if cast {
                     source = definition.and_then(|d| {
                         Some(DecisionSource {
@@ -993,7 +1161,7 @@ fn candidate_label(
                         })
                     });
                 }
-                play_text(if cast { "Cast" } else { "Play" }, object, true)
+                play_text(if cast { "Cast" } else { "Play" }, object, face)
             }
             Action::ActivateAbility { object, ability } => {
                 let id = txn
@@ -1024,6 +1192,26 @@ fn candidate_label(
                     // CR 707.9a: describe gained abilities from their printed face.
                     _ => {
                         let (face, printed) = txn.activated_origin(id, key).ok()?;
+                        if let ActivatedAbilityIdentity::Exception {
+                            static_index,
+                            exception_index,
+                        } = printed
+                        {
+                            let origin = AbilityKey {
+                                key: face,
+                                location: GainedAbilityLocation::Exception {
+                                    static_index,
+                                    exception_index,
+                                },
+                            };
+                            return Some(DecisionSource {
+                                kind: DecisionSourceKind::Activated,
+                                oracle_id: txn.visible_ability_oracle_id(id).ok()?.into(),
+                                object: txn.handle_for(viewer, id).ok(),
+                                ability: None,
+                                text: origin.text(txn)?.into(),
+                            });
+                        }
                         txn.described_face_source(
                             viewer,
                             id,
@@ -1063,7 +1251,18 @@ fn candidate_label(
             Action::TurnFaceUp { object, route } => {
                 source = describe(object, DecisionSourceKind::Spell, None);
                 match route {
-                    FaceUpRoute::Morph => "Turn up for morph",
+                    FaceUpRoute::Morph => match txn
+                        .resolve_handle(viewer, object)
+                        .ok()
+                        .and_then(|id| txn.physical_definition(id.card).ok())
+                        .and_then(|d| d.face_down.as_ref())
+                        .map(|ability| ability.kind)
+                    {
+                        Some(FaceDownKind::Morph) => "Turn up for morph",
+                        Some(FaceDownKind::Megamorph) => "Turn up for megamorph",
+                        Some(FaceDownKind::Disguise) => "Turn up for disguise",
+                        None => "Turn face up",
+                    },
                     FaceUpRoute::ManaCost => "Turn up for mana",
                 }
                 .into()
@@ -1086,6 +1285,16 @@ fn candidate_label(
                     }
                     None => "Exile from hand".into(),
                 }
+            }
+            // CR 709.5e: the unlock names the door it opens.
+            Action::UnlockDoor { permanent, half } => {
+                source = describe(permanent, DecisionSourceKind::Spell, None);
+                let face = match half {
+                    mtg_view::DoorHalf::Left => CardFace::Front,
+                    mtg_view::DoorHalf::Right => CardFace::Back,
+                };
+                let door = chosen_face(permanent, face).map_or("door", |d| d.name.as_str());
+                format!("Unlock {door}")
             }
             Action::ActivateMana { object } => {
                 // The source is described whole; its options name each ability.
@@ -1227,23 +1436,28 @@ fn candidate_label(
             (Zone::Battlefield, _) => "Put onto the battlefield".into(),
             (Zone::Stack, _) => "Put on the stack".into(),
         },
-        Candidate::CreatureType { kind } => kind.name().into(),
+        Candidate::CreatureType { kind } => kind.clone(),
         Candidate::CounterKind { counter } => {
-            use mtg_contracts::kir::CounterKind;
-            match counter {
-                CounterKind::PlusOnePlusOne => "+1/+1".into(),
-                CounterKind::MinusOneMinusOne => "-1/-1".into(),
-                CounterKind::Named { name } => name.clone(),
-                CounterKind::Keyword { keyword } => {
-                    let mut name = wording::keyword_name(keyword);
-                    name[..1].make_ascii_uppercase();
-                    name
+            if let Some(Candidate::CounterKind { counter }) = rules_candidate {
+                use mtg_contracts::kir::CounterKind;
+                match counter {
+                    CounterKind::PlusOnePlusOne => "+1/+1".into(),
+                    CounterKind::MinusOneMinusOne => "-1/-1".into(),
+                    CounterKind::Named { name } => name.clone(),
+                    CounterKind::Keyword { keyword } => {
+                        let mut name = wording::keyword_name(keyword);
+                        name[..1].make_ascii_uppercase();
+                        name
+                    }
+                    _ => format!("{counter:?}"),
                 }
-                _ => format!("{counter:?}"),
+            } else {
+                counter.clone()
             }
         }
-        Candidate::CardType { kind } => kind.name().into(),
+        Candidate::CardType { kind } => kind.clone(),
         Candidate::Instruction { index } => wording::anchor_word(&txn.state.rules.frame, *index)
+            .or_else(|| wording::arranged_card(txn, viewer, *index))
             .or_else(|| {
                 let cards = txn.instruction_option_objects(*index)?;
                 let handles = cards
@@ -1373,11 +1587,16 @@ fn candidate_label(
 /// that name only when the decision has no subject of its own.
 fn entry_context(txn: &RulesTxn, viewer: PlayerId, entry: &StackInstance) -> DecisionContext {
     let named = publish::visibility::stack_ability_source(txn, entry);
+    let face_down = entry.kind.is_spell() && entry.source.is_some_and(|id| txn.is_face_down(id));
     DecisionContext {
-        name: named
-            .ok()
-            .and_then(|source| source.name)
-            .unwrap_or_default(),
+        name: if face_down {
+            face_down::SPELL_LABEL.into()
+        } else {
+            named
+                .ok()
+                .and_then(|source| source.name)
+                .unwrap_or_default()
+        },
         source: txn.stack_description(viewer, entry),
         ..Default::default()
     }
@@ -1478,6 +1697,14 @@ fn provenance(
                 }
                 _ => None,
             };
+            // CR 607.2a: a borrowed ability is described from its own card.
+            let kept = match activation.borrowed_from().zip(activation.printed_index()) {
+                Some((card, _)) => {
+                    let key = copiable_identity::ValuesKey::of_card(card);
+                    Some(txn.face_definition(key).ok()?)
+                }
+                None => kept,
+            };
             return txn
                 .described_face_source(
                     viewer,
@@ -1577,7 +1804,7 @@ fn effect_decision_context(
                 effect
                     .origin
                     .granted
-                    .map(|granted| grant_clause_at(granted.grant)),
+                    .and_then(|granted| grant_clause_at(granted.grant)),
             )
         }
     };

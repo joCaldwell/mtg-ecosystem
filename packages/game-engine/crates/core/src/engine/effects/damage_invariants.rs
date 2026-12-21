@@ -105,13 +105,24 @@ impl RulesTxn {
 /// Every program of the catalog: printed spells and abilities, and the
 /// abilities statics grant in quotes (CR 113.10a).
 fn catalog_programs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::SpellProgram> {
-    txn.prepared.catalog.definitions.iter().flat_map(|d| {
-        d.spell_programs()
-            .chain(d.activated.iter().flat_map(|ability| ability.programs()))
-            .chain(d.triggered.iter().flat_map(|ability| ability.programs()))
-            .chain(d.granted_activated().flat_map(|ability| ability.programs()))
-            .chain(d.granted_triggered().flat_map(|ability| ability.programs()))
-    })
+    // CR 611.2c: even a spell cast from an inset copy can grant a
+    // keyword. Inspect all compiled programs, independently of cast offers.
+    txn.prepared
+        .catalog
+        .definitions
+        .iter()
+        .flat_map(|d| {
+            std::iter::once(d)
+                .chain(d.back_face.as_deref())
+                .chain(d.fused.as_deref())
+        })
+        .flat_map(|d| {
+            d.spell_programs()
+                .chain(d.activated.iter().flat_map(|ability| ability.programs()))
+                .chain(d.triggered.iter().flat_map(|ability| ability.programs()))
+                .chain(d.granted_activated().flat_map(|ability| ability.programs()))
+                .chain(d.granted_triggered().flat_map(|ability| ability.programs()))
+        })
 }
 
 fn catalog_verbs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::kir::Verb> {
@@ -241,6 +252,8 @@ fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), Str
     if !fact.designations.valid(fact.zone, seats)
         || !fact.effective_designations.valid(fact.zone, seats)
         || fact.designations.monstrous != fact.effective_designations.monstrous
+        || fact.designations.prepared != fact.effective_designations.prepared
+        || fact.designations.unlocked != fact.effective_designations.unlocked
         || (fact.designations.ring_bearer && fact.phased_out.is_none())
             != fact.effective_designations.ring_bearer
         || !fact
@@ -252,16 +265,7 @@ fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), Str
         return Err("captured object designations".into());
     }
     RulesTxn::validate_fact_counters(fact)?;
-    txn.validate_characteristic_identity(
-        CopiableView::Fact {
-            source: fact.object,
-            transforms: fact.transforms,
-            face_down: fact.face_down.is_some(),
-            copy: fact.copy.as_ref(),
-        },
-        fact.zone,
-        &fact.characteristics,
-    )
+    txn.validate_characteristic_identity(fact.view(), fact.zone, &fact.characteristics)
 }
 
 fn validate_characteristic_identity(
@@ -275,10 +279,33 @@ fn validate_characteristic_identity(
         transforms,
         face_down,
         copy,
+        lock,
     } = view
     else {
         return Err("characteristic identity reads captured facts".into());
     };
+    // CR 709.5: facts that kept no lock state match any state a
+    // battlefield Room can have.
+    if lock.is_none()
+        && zone == Zone::Battlefield
+        && txn.copiable_values(view)?.definition.room.is_some()
+    {
+        let mut result = Err("captured Room facts match no lock state".to_owned());
+        for lock in crate::engine::rooms::LockState::ALL {
+            let view = CopiableView::Fact {
+                source,
+                transforms,
+                face_down,
+                copy,
+                lock: Some(lock),
+            };
+            result = validate_characteristic_identity(txn, view, zone, c);
+            if result.is_ok() {
+                break;
+            }
+        }
+        return result;
+    }
     // CR 707.5: an entry copy exists only on the battlefield.
     if copy.is_some() && zone != Zone::Battlefield {
         return Err("captured copy facts off the battlefield".into());
@@ -293,20 +320,27 @@ fn validate_characteristic_identity(
     }
     // CR 708.2: face-down facts have the face-down copiable values. Any
     // card can be manifested face down (CR 701.40a), never transformed.
-    if face_down && transforms > 0 {
+    if face_down.is_some() && transforms > 0
+        || matches!(face_down, Some(FaceDown::Listed(_)))
+            && (zone != Zone::Battlefield || txn.state.rules.tokens.contains_key(&source.card))
+    {
         return Err("captured face-down facts for a card that cannot be face down".into());
     }
     let values = txn.copiable_values(view)?;
-    let mut base =
-        if copy.is_none() && definition.layout == FaceLayout::Split && zone != Zone::Stack {
-            if source.face != CardFace::Front {
-                return Err("captured split half outside the stack".into());
-            }
-            definition.card_characteristics().into_owned()
-        } else {
-            // CR 707.9b: the copy exceptions are copiable values.
-            values.characteristics()?.into_owned()
-        };
+    let mut base = if face_down.is_none()
+        && copy.is_none()
+        && definition.layout == FaceLayout::Split
+        && zone != Zone::Stack
+        && values.lock().is_none()
+    {
+        if source.face != CardFace::Front {
+            return Err("captured split half outside the stack".into());
+        }
+        definition.card_characteristics().into_owned()
+    } else {
+        // CR 707.9b: the copy exceptions are copiable values.
+        values.characteristics()?.into_owned()
+    };
     // CR 208.3: on the battlefield only a creature has power and toughness;
     // elsewhere an object has its printed values.
     let has_stats =
@@ -625,14 +659,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         }
         // CR 712.15: the face the damage source had when its facts were
         // captured.
-        let source_keywords = txn
-            .copiable_values(CopiableView::Fact {
-                source: d.source.object,
-                transforms: d.source.transforms,
-                face_down: d.source.face_down.is_some(),
-                copy: d.source.copy.as_ref(),
-            })?
-            .keywords()?;
+        let source_keywords = txn.copiable_values(d.source.view())?.keywords()?;
         let expected_keywords = &*source_keywords;
         let battlefield_creature = d.source.zone == Zone::Battlefield
             && d.source.characteristics.has_type(CardKind::Creature);

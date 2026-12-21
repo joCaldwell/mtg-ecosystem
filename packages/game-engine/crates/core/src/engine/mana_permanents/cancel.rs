@@ -1,6 +1,7 @@
-//! CR 734.1-2: a player announcing or paying for a spell or ability, or
+//! CR 734.1-2: a player announcing or paying for a spell or ability, taking
+//! a special action, paying a declaration's or a resolution's cost, or
 //! activating a mana ability, may stop; the action is reversed with each
-//! mana ability they can reverse, and they keep priority.
+//! mana ability they can reverse.
 use super::*;
 
 impl RulesTxn {
@@ -96,10 +97,13 @@ fn cancellable(txn: &RulesTxn) -> Result<bool, String> {
     {
         return Ok(false);
     }
-    // Resolution, ward, attack and special-action payments are not
-    // announcements; a cast during resolution resumes that resolution.
+    // A cast during resolution resumes that resolution. A special action
+    // and a declaration's costs abandon to where they began; a declinable
+    // resolution payment, once started, abandons as a decline.
     Ok(match mana_root(txn)? {
         Frame::Priority => !matches!(txn.state.rules.frame, Frame::Priority),
+        Frame::SpecialAction { .. } | Frame::DeclarationPayment { .. } => true,
+        Frame::ResolutionPayment { payment, .. } => txn.resolution_payment_cancellable(payment)?,
         root => root
             .announcement()
             .is_some_and(|cast| cast.resume.is_none()),
@@ -124,6 +128,22 @@ fn cancel_payment(txn: &mut RulesTxn) -> Result<(), String> {
         receipts = a.receipts;
         player = Some(a.player);
         txn.rules_mut().frame = txn.saved_frame(a.resume)?.clone();
+    }
+    // Each root's own abandon path reverses its payment, oldest receipts first.
+    match txn.working_frame() {
+        Frame::SpecialAction { mut payment } => {
+            payment.receipts.append(&mut receipts);
+            return txn.abandon_special_action(&payment);
+        }
+        Frame::DeclarationPayment { mut payment } => {
+            payment.receipts.append(&mut receipts);
+            return txn.abandon_declaration_payment(&payment, true);
+        }
+        Frame::ResolutionPayment { mut payment, .. } => {
+            payment.receipts.append(&mut receipts);
+            return txn.abandon_resolution_payment(&payment, true, true);
+        }
+        _ => {}
     }
     if let Some(cast) = txn.state.rules.frame.announcement() {
         let mut cast = cast.clone();

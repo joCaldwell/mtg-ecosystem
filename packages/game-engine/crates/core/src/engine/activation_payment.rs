@@ -407,6 +407,14 @@ impl BoundCostTerm {
         })
     }
 
+    /// The one event a non-object term proposes.
+    pub(super) fn proposed(&self, txn: &RulesTxn) -> Result<ProposedEvent, String> {
+        match self.group(txn)? {
+            EventGroup::Occurrence { proposed } => Ok(proposed),
+            _ => Err("cost term proposes several events".into()),
+        }
+    }
+
     fn group(&self, txn: &RulesTxn) -> Result<EventGroup, String> {
         let player = self.player;
         let source = self.source;
@@ -658,7 +666,7 @@ impl BoundPayment {
             fork.in_rule_step = true;
             fork.trace = TraceEvidence::new(TraceMode::Off);
             fork.actual_journal = None;
-            fork.replacement_answers = Arc::from([]);
+            fork.replacement_answers = None;
             match self.settle(&mut fork, &order) {
                 Ok(occurrences) => {
                     let mut history = std::mem::replace(
@@ -1015,64 +1023,52 @@ fn complete_stack_payment(
         Some((term, _)) => txn.chosen_cost_attacks(&term.selected),
         None => vec![],
     };
-    // CR 601.2h, 602.2b, 701.21a, 702.51c. Retain the battlefield
-    // incarnation only for costs that can use it. An improvise tap never
-    // names its permanent as convoking.
-    let convokers = cast
-        .tap_payment
-        .iter()
-        .flatten()
-        .filter(|(_, pay)| pay.via == mtg_contracts::kir::TapKeyword::Convoke)
-        .map(|&(object, _)| object)
-        .collect::<BTreeSet<_>>();
-    let names_permanent = |action| {
-        matches!(
-            action,
-            ChosenCostAction::Sacrifice | ChosenCostAction::ReturnToHand
-        )
+    // CR 601.2h, 602.2b, 702.51c, 702.126a. Retain the battlefield
+    // incarnation of each convoking or improvising permanent.
+    let tapped_via = |keyword| {
+        cast.tap_payment
+            .iter()
+            .flatten()
+            .filter(move |(_, pay)| pay.via == keyword)
+            .map(|&(object, _)| object)
+            .collect::<BTreeSet<_>>()
     };
-    let departures = payment.terms.iter().any(|bound| match &bound.term {
-        CostTerm::Object {
-            cost: ObjectCost::Source { action },
-        } => names_permanent(*action),
-        CostTerm::Object {
-            cost: ObjectCost::Chosen(cost),
-        } => names_permanent(cost.action),
-        _ => false,
-    });
-    let before = (!convokers.is_empty() || departures).then(|| txn.pre_event());
+    let convokers = tapped_via(mtg_view::TapPayKind::Convoke);
+    let improvisers = tapped_via(mtg_view::TapPayKind::Improvise);
+    let before = (!convokers.is_empty()
+        || !improvisers.is_empty()
+        || payment.terms.iter().any(|bound| {
+            matches!(bound.term, CostTerm::Object { .. })
+                || bound.term.chosen_counter_subject().is_some()
+        }))
+    .then(|| txn.pre_event());
     let occurrences = payment.settle(txn, order)?;
+    let mut receipt = StackPaymentReceipt {
+        counters: payment_receipt::counter_rows(
+            before.as_deref().unwrap_or(txn),
+            &stack,
+            stack.controller,
+            &payment.terms,
+            &occurrences,
+        )?,
+        ..Default::default()
+    };
+    let mut convoked_by = vec![];
     if let Some(before) = &before {
-        let mut receipt = StackPaymentReceipt::default();
-        let mut convoked_by = vec![];
         for paid in &occurrences {
-            let (object, rows) = match paid.proposed {
-                ProposedEvent::Tap { object }
-                    if paid.actual.tapped == Some(true) && convokers.contains(&object) =>
-                {
-                    (object, &mut convoked_by)
-                }
-                ProposedEvent::Sacrifice { object, .. }
-                    if matches!(paid.actual.action, Some(ZoneAction::Sacrifice { .. })) =>
-                {
-                    (object, &mut receipt.sacrificed)
-                }
-                // CR 903.9b, 702.84a: replacing the destination does not
-                // change which cost the battlefield permanent paid.
-                ProposedEvent::Move {
-                    object,
-                    destination: Zone::Hand { .. },
-                } => (object, &mut receipt.returned),
-                _ => continue,
+            let ProposedEvent::Tap { object } = paid.proposed else {
+                continue;
             };
-            // CR 400.7, 708.2a. Use public names before the move so even a
-            // token can be named later. Never read a hidden printing.
-            let names = before.object_names(before.current(object)?)?;
-            rows.push(PaidPermanent {
-                object,
-                handles: before.issued_object_handles(object),
-                name: (!names.is_empty()).then(|| names.join(" // ")),
-            });
+            let rows = if paid.actual.tapped != Some(true) {
+                continue;
+            } else if convokers.contains(&object) {
+                &mut convoked_by
+            } else if improvisers.contains(&object) {
+                &mut receipt.improvised
+            } else {
+                continue;
+            };
+            rows.push(payment_receipt::paid_permanent(before, object)?);
         }
         // CR 608.2h: a creature tapped for convoke may also be sacrificed
         // for the same cost, before the spell names it.
@@ -1081,15 +1077,18 @@ fn complete_stack_payment(
             .filter(|row| txn.current(row.object).is_err())
             .map(|row| before.object_before(row.object))
             .collect::<Result<Vec<_>, _>>()?;
-        let rules = txn.rules_mut();
         for fact in departed {
-            last_known::remember(rules, fact);
+            last_known::remember(txn.rules_mut(), fact);
         }
-        if !receipt.is_empty() || !convoked_by.is_empty() {
-            let entry = rules.stack.last_mut().ok_or("missing paid invocation")?;
-            entry.convoked_by = convoked_by;
-            entry.paid_costs = (!receipt.is_empty()).then(|| Box::new(receipt));
-        }
+    }
+    if !receipt.is_empty() || !convoked_by.is_empty() {
+        let entry = txn
+            .rules_mut()
+            .stack
+            .last_mut()
+            .ok_or("missing paid invocation")?;
+        entry.convoked_by = convoked_by;
+        entry.paid_costs = (!receipt.is_empty()).then(|| Box::new(receipt));
     }
     if let Some(removal) = &stack.counter_removal
         && removal.count > Quantity::zero()
@@ -1136,7 +1135,8 @@ fn complete_stack_payment(
                 .ok_or("missing chosen-object payment occurrence")?;
             receipts.push(paid.clone());
         }
-        txn.record_chosen_payment(receipts, tap_facts, &attacks)?;
+        let pre = before.as_deref().ok_or("missing pre-payment facts")?;
+        txn.record_chosen_payment(pre, receipts, tap_facts, &attacks)?;
     }
     txn.rules_mut()
         .stack

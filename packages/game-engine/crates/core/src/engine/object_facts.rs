@@ -10,6 +10,15 @@ pub struct DerivedObject<'a> {
     proposed_face: Option<&'a Definition>,
 }
 
+/// CR 609.7a, 608.2h: `ObjectFacts` reader over a frozen [`ObjectBefore`]
+/// appearance (damage-time source facts, inspected hidden-zone cards, or
+/// last-known zone-change results).
+pub(super) struct BeforeFacts<'a> {
+    game: &'a RulesTxn,
+    fact: &'a ObjectBefore,
+    holder: Option<ObjectId>,
+}
+
 impl RulesTxn {
     #[inline]
     pub(crate) fn object_facts<'a>(&'a self, object: &'a Object) -> DerivedObject<'a> {
@@ -23,6 +32,15 @@ impl RulesTxn {
         face: &'a Definition,
     ) -> DerivedObject<'a> {
         proposed_face_facts(self, object, face)
+    }
+
+    #[inline]
+    pub(super) fn before_facts<'a>(
+        &'a self,
+        fact: &'a ObjectBefore,
+        holder: Option<ObjectId>,
+    ) -> BeforeFacts<'a> {
+        before_facts(self, fact, holder)
     }
 }
 
@@ -42,6 +60,17 @@ fn proposed_face_facts<'a>(
         game: txn,
         object,
         proposed_face: Some(face),
+    }
+}
+fn before_facts<'a>(
+    txn: &'a RulesTxn,
+    fact: &'a ObjectBefore,
+    holder: Option<ObjectId>,
+) -> BeforeFacts<'a> {
+    BeforeFacts {
+        game: txn,
+        fact,
+        holder,
     }
 }
 
@@ -73,17 +102,9 @@ impl ObjectFacts for DerivedObject<'_> {
     }
     fn counters(&self, kind: Option<&mtg_contracts::kir::CounterKind>) -> Option<Quantity> {
         // CR 122.1, 702.62a: counters on permanents and on exiled cards.
-        self.object.holds_counters().then(|| {
-            crate::query::counter_balance(
-                kind,
-                &self.object.plus_one_counters,
-                &self.object.loyalty_counters,
-                self.object
-                    .counters
-                    .iter()
-                    .map(|stack| (&stack.kind, &stack.count)),
-            )
-        })
+        self.object
+            .holds_counters()
+            .then(|| self.object.counters_of(kind))
     }
 
     fn equipped(&self) -> Tri {
@@ -111,14 +132,8 @@ impl ObjectFacts for DerivedObject<'_> {
         let card = self.game.state.rules.cards.get(&self.object.id.card)?;
         Some(card.owner)
     }
-    fn commander_for(&self, player: Option<PlayerId>) -> Tri {
-        self.game
-            .state
-            .rules
-            .commanders
-            .history(self.object.id.card)
-            .is_some_and(|history| player.is_none_or(|player| history.owner == player))
-            .into()
+    fn commander_owner(&self) -> Option<Option<PlayerId>> {
+        Some(self.game.commander_of(self.object.components()))
     }
     fn controller(&self) -> PlayerId {
         self.object.controller
@@ -126,23 +141,30 @@ impl ObjectFacts for DerivedObject<'_> {
     fn phased_out(&self) -> bool {
         self.object.phased_out.is_some()
     }
-    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
-        self.object.designations.level_matches(cmp, level)
+    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> Tri {
+        self.object.designations.level_matches(cmp, level).into()
     }
     fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
-        self.game
-            .object_designations(self.object)
-            .map_or(Tri::Unknown, |d| d.has(designation).into())
+        use mtg_contracts::kir::ObjectDesignation::*;
+        match designation {
+            Monstrous | Prepared | Unlocked { .. } => {
+                self.object.designations.has(designation).into()
+            }
+            RingBearer => self.object.ring_bearer().into(),
+            Goaded => self
+                .game
+                .object_designations(self.object)
+                .map_or(Tri::Unknown, |d| d.has(designation).into()),
+        }
     }
-    fn tapped(&self) -> bool {
-        self.object.tapped
+    fn face_down(&self) -> Tri {
+        self.object.face_down.is_some().into()
     }
-    fn is_token(&self) -> bool {
-        self.game
-            .state
-            .rules
-            .tokens
-            .contains_key(&self.object.id.card)
+    fn tapped(&self) -> Tri {
+        self.object.tapped.into()
+    }
+    fn is_token(&self) -> Tri {
+        self.game.is_token_card(self.object.components()).into()
     }
     // CR 201.2: a proposed face is the spell's face on the stack.
     fn names(&self) -> Option<Vec<&str>> {
@@ -200,6 +222,9 @@ impl ObjectFacts for DerivedObject<'_> {
     fn controller_is_live(&self) -> Tri {
         self.game.is_live(self.object.controller).into()
     }
+    fn player_is_live(&self, player: PlayerId) -> Tri {
+        self.game.is_live(player).into()
+    }
     fn attacked(&self) -> Option<Option<crate::query::Attacked>> {
         Some(
             self.game
@@ -223,5 +248,118 @@ impl ObjectFacts for DerivedObject<'_> {
             .blocking_creatures
             .contains(&self.object.id)
             .into()
+    }
+}
+
+fn same_incarnation(left: ObjectId, right: ObjectId) -> bool {
+    left.card == right.card && left.incarnation == right.incarnation
+}
+
+impl ObjectFacts for BeforeFacts<'_> {
+    fn zone(&self) -> Zone {
+        self.fact.zone
+    }
+    fn owner(&self) -> Option<PlayerId> {
+        Some(self.fact.owner)
+    }
+    fn commander_owner(&self) -> Option<Option<PlayerId>> {
+        Some(self.game.commander_of(self.fact.components()))
+    }
+    fn controller(&self) -> PlayerId {
+        self.fact.controller
+    }
+    fn phased_out(&self) -> bool {
+        self.fact.phased_out.is_some()
+    }
+    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> Tri {
+        self.fact.designations.level_matches(cmp, level).into()
+    }
+    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
+        self.fact.effective_designations.has(designation).into()
+    }
+    fn face_down(&self) -> Tri {
+        self.fact.face_down.is_some().into()
+    }
+    fn tapped(&self) -> Tri {
+        self.fact.tapped.into()
+    }
+    fn is_token(&self) -> Tri {
+        self.game.is_token_card(self.fact.components()).into()
+    }
+    fn names(&self) -> Option<Vec<&str>> {
+        self.game.fact_names(self.fact).ok()
+    }
+    fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(Cow::Borrowed(&self.fact.characteristics))
+    }
+    fn structural(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(Cow::Borrowed(&self.fact.characteristics))
+    }
+    fn current(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(Cow::Borrowed(&self.fact.characteristics))
+    }
+    fn derived(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(Cow::Borrowed(&self.fact.characteristics))
+    }
+    fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
+        self.fact.keywords.contains(&keyword).into()
+    }
+    fn controller_is_live(&self) -> Tri {
+        self.game.is_live(self.fact.controller).into()
+    }
+    fn player_is_live(&self, player: PlayerId) -> Tri {
+        self.game.is_live(player).into()
+    }
+    fn attacked(&self) -> Option<Option<crate::query::Attacked>> {
+        Some(
+            self.game
+                .state
+                .rules
+                .combat
+                .iter()
+                .find(|attack| same_incarnation(attack.attacker, self.fact.object))
+                .map(Attacker::attacked),
+        )
+    }
+    fn unblocked(&self) -> Tri {
+        self.game
+            .unblocked_attacker(|attacker| same_incarnation(attacker, self.fact.object))
+            .into()
+    }
+    fn blocking(&self) -> Tri {
+        self.game
+            .state
+            .rules
+            .blocking_creatures
+            .iter()
+            .any(|blocker| same_incarnation(*blocker, self.fact.object))
+            .into()
+    }
+    fn counters(&self, kind: Option<&mtg_contracts::kir::CounterKind>) -> Option<Quantity> {
+        Some(self.fact.counter_balance(kind))
+    }
+    fn mana_value(&self) -> Option<Quantity> {
+        Some(
+            self.game
+                .mana_value_of(self.fact.object, &self.fact.characteristics),
+        )
+    }
+    fn matches_identity(&self, reference: &mtg_contracts::kir::Ref) -> Tri {
+        use mtg_contracts::kir::Ref;
+        match reference {
+            Ref::Source => self.holder.map_or(Tri::Unknown, |holder| {
+                same_incarnation(holder, self.fact.object).into()
+            }),
+            // CR 301.5, 303.4: the object the rule's holder is attached to.
+            Ref::AttachedTo => self
+                .holder
+                .and_then(|holder| self.game.current(holder).ok())
+                .and_then(|holder| holder.attached_to)
+                .and_then(AttachmentHost::object)
+                .map_or(Tri::Unknown, |host| {
+                    same_incarnation(host, self.fact.object).into()
+                }),
+            _ => Tri::Unknown,
+        }
     }
 }

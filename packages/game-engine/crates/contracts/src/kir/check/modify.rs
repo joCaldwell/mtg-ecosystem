@@ -466,6 +466,9 @@ impl Walk<'_, '_> {
                     return unaudited("copied permanent reference");
                 }
                 self.expect(of, &[RefKind::Object], "copied permanent")?;
+                if self.scan {
+                    return Ok(());
+                }
                 for exception in exceptions {
                     match exception {
                         // CR 707.9a, 602.1: "this ability" names a printed
@@ -530,7 +533,9 @@ impl Walk<'_, '_> {
             Change::GrantAbility {
                 ability: GrantedAbility::Triggered(a),
             } if super::super::statics::granted_triggered_supported(None, a) => Ok(()),
-            Change::GrantAbility { .. } => kind("resolving ability grant"),
+            Change::GrantAbility { .. } | Change::AbilitiesOf { .. } => {
+                kind("resolving ability grant")
+            }
         }
     }
 
@@ -539,12 +544,15 @@ impl Walk<'_, '_> {
         rule: &ReplacementRule,
         until: &Until,
     ) -> Result<MoveSubject<u32, u32>, KirError> {
-        if self.env.context != Context::Spell || *until != Until::EndOfTurn {
+        if !self.scan && (self.env.context != Context::Spell || *until != Until::EndOfTurn) {
             return unaudited("resolving move replacement context or duration");
         }
         let Some(subject) = rule.battlefield_exile_subject() else {
             return unaudited("resolving move replacement scope or destination");
         };
+        if self.scan {
+            return Ok(subject);
+        }
         if let MoveSubject::Captured { objects: step, .. } = &subject
             && !matches!(self.steps.get(*step as usize), Some(Some(producer))
                 if producer.signature.is_some_and(|s| s.verb == EvaluatedVerb::Damage))
@@ -593,7 +601,7 @@ impl Walk<'_, '_> {
         ) && self
             .env
             .event
-            .is_some_and(|event| event.pattern().supplies_battlefield_object(role))
+            .is_some_and(|event| event.supplies_battlefield_object(role))
         {
             Ok(Tiers::EXECUTES)
         } else {
@@ -789,7 +797,12 @@ impl Walk<'_, '_> {
             self.audit_as_long_as(cond, what, "characteristic setter values or duration")?;
         }
         // CR 707.2, 613.2a: a copy effect's shape is checked with its verb.
-        if let [Change::Copy { .. }] = changes {
+        if let [Change::Copy { of, .. }] = changes {
+            if *of == Ref::Source && *what != SetExpr::source() {
+                return unaudited(
+                    "copy of the source onto another object needs its last known copiable values (CR 608.2h, 707.2)",
+                );
+            }
             return self.audit_continuous_objects(what);
         }
         let activated_source = self.env.context == Context::Activated && *what == SetExpr::source();
@@ -1120,6 +1133,18 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::Source,
             } => Ok(()),
+            // CR 400.7, 611.2c: every trigger alternative must name a
+            // battlefield incarnation. Resolution captures it only if still live.
+            SetExpr::One {
+                object: Ref::EventObject { role },
+            } if self.scan
+                || self
+                    .env
+                    .event
+                    .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
+            {
+                Ok(())
+            }
             SetExpr::One {
                 object: Ref::Target { slot },
             } if matches!(
@@ -1448,7 +1473,7 @@ impl Walk<'_, '_> {
             } if self
                 .env
                 .event
-                .is_some_and(|event| event.pattern().supplies_battlefield_object(*role)) =>
+                .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
             {
                 Ok(())
             }

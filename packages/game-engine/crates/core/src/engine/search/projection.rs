@@ -157,8 +157,9 @@ impl ProjectedAppearance {
             zone: self.zone,
             controller: self.controller,
             transforms: 0,
-            face_down: false,
+            face_down: None,
             copy: install_copy(self.copy.as_ref(), objects)?,
+            merged: Vec::new(),
             characteristics: self.characteristics.clone(),
         }))
     }
@@ -389,6 +390,8 @@ pub(super) struct GraveyardGrant {
 pub(super) struct BattlefieldHistory {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) copy: Option<CopiedValues<ObjectHandle>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) entry_selection: Option<EntrySelection>,
     pub(super) attached_to: Option<ObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) attached_player: Option<PlayerId>,
@@ -595,6 +598,8 @@ fn project_sampled_world(
             || object.deathtouch_damage
             // CR 514.2: a temporary copy also needs its cleanup transition.
             || object.copy_ends.is_some()
+            // CR 731.2: its other cards have no row of their own to sample.
+            || !object.merged.is_empty()
         {
             return Err(history_rejection(format!(
                 "observation.view.objects[{i}].state"
@@ -650,6 +655,7 @@ fn project_sampled_world(
             row.handle.0.clone(),
             BattlefieldHistory {
                 copy: object.copy.as_ref().map(project_copy).transpose()?,
+                entry_selection: object.entry_selection.clone(),
                 attached_to: row.attached_to.clone(),
                 attached_player: row.attached_player,
                 attachment_timestamp: object.attachment_timestamp,
@@ -693,7 +699,9 @@ fn project_sampled_world(
             kept_mana: rules.players[usize::from(row.player.0)].kept_mana.clone(),
             // CR 106.4a-b and 106.6: the permitted pool includes the
             // same bound restriction that future payments must apply.
-            restricted_mana: row.restricted_mana.clone(),
+            restricted_mana: rules.players[usize::from(row.player.0)]
+                .restricted_mana
+                .clone(),
             upkeeps: rules.players[usize::from(row.player.0)].upkeeps,
         })
         .collect::<Vec<_>>()
@@ -732,7 +740,10 @@ fn project_sampled_world(
                 fact.zone,
                 Zone::Battlefield | Zone::Stack | Zone::Graveyard { .. } | Zone::Command { .. }
             );
-            if fact.face_down || fact.transforms != 0 || !(public_zone || handle.is_some()) {
+            if fact.face_down.is_some()
+                || fact.transforms != 0
+                || !(public_zone || handle.is_some())
+            {
                 return Err(history_rejection(format!(
                     "history.records[{i}].{kind}.appearance (turn {})",
                     row.turn

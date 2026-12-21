@@ -102,7 +102,7 @@ pub(super) fn originals(
         let name = match spell_copy::copied_spell(txn, frame, choice) {
             Some(spell_copy::CopiedSpell::Spell {
                 face_down: true, ..
-            }) => Some("Face-down spell".to_owned()),
+            }) => Some(crate::engine::face_down::SPELL_LABEL.to_owned()),
             Some(spell_copy::CopiedSpell::Spell { definition, .. }) => {
                 Some(definition.name.clone())
             }
@@ -132,7 +132,7 @@ pub(super) fn originals(
         let name = match &old {
             Candidate::Player { player } => (*player == d.player).then(|| "you".to_owned()),
             _ => {
-                let mut name = txn.candidate_label(d.player, &old).text;
+                let mut name = txn.candidate_label(d.player, &old, None).text;
                 if let Some(i) = candidate
                     && let Some(n) = ctx.candidates[i as usize].ordinal
                 {

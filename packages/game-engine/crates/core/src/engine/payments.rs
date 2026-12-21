@@ -43,6 +43,23 @@ impl ManaUse {
     }
 }
 
+/// CR 106.6: the pool, production offers and viewer hint belong to the
+/// same payment, including a mana ability nested inside another payment.
+pub(super) fn payment_use(txn: &RulesTxn) -> Result<ManaUse, String> {
+    match &txn.state.rules.frame {
+        Frame::Mana { .. } | Frame::SpendMana { .. } => txn.announced_mana_use(txn.top()?),
+        Frame::ManaAbility { activation } => txn.activation_mana_use(activation.source, None),
+        Frame::ResolutionPayment { payment, .. } => {
+            resolution_payment::resolution_use(txn, payment)
+        }
+        Frame::SpecialAction { payment } => {
+            face_down::special_action_use(txn, payment.kind, payment.object)
+        }
+        Frame::DeclarationPayment { .. } => Ok(declaration_cost::DECLARATION_USE),
+        _ => Err("missing mana payment frame".into()),
+    }
+}
+
 /// Lack of funds is an ordinary casting outcome; corrupt inputs are not.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PaymentError {
@@ -193,6 +210,16 @@ impl RulesTxn {
         restricted: &[RestrictedMana],
     ) -> Result<(), String> {
         validate_spending(self, player, cost, use_on, spending, restricted)
+    }
+
+    #[inline]
+    pub(super) fn resolve_restricted_spend(
+        &self,
+        player: PlayerId,
+        use_on: ManaUse,
+        selected: &[mtg_view::RestrictedSpend],
+    ) -> Result<Vec<RestrictedMana>, String> {
+        resolve_restricted_spend(self, player, use_on, selected)
     }
 
     #[inline]
@@ -389,12 +416,50 @@ fn mana_payment_pool(
         .restricted_mana
         .iter()
         .filter(|unit| use_on.permits(&unit.restriction))
-        .cloned()
+        .map(|unit| effects::display::format_restricted_mana(unit, player, player))
         .collect();
     Ok(ManaPool {
         unrestricted: payer.mana.clone(),
         restricted,
     })
+}
+fn resolve_restricted_spend(
+    txn: &RulesTxn,
+    player: PlayerId,
+    use_on: ManaUse,
+    selected: &[mtg_view::RestrictedSpend],
+) -> Result<Vec<RestrictedMana>, String> {
+    if selected.is_empty() {
+        return Ok(vec![]);
+    }
+    let payer = &txn.state.rules.players[player.0 as usize];
+    let eligible: Vec<&RestrictedMana> = payer
+        .restricted_mana
+        .iter()
+        .filter(|unit| use_on.permits(&unit.restriction))
+        .collect();
+    let mut out = Vec::with_capacity(selected.len());
+    let mut seen = BTreeSet::new();
+    for spend in selected {
+        if spend.amount <= Quantity::zero() {
+            return Err("restricted spend must be positive".into());
+        }
+        if !seen.insert(spend.bucket) {
+            return Err("duplicate restricted mana bucket".into());
+        }
+        let unit = eligible
+            .get(spend.bucket as usize)
+            .ok_or("restricted mana bucket out of range")?;
+        if spend.amount > unit.amount {
+            return Err("insufficient restricted mana".into());
+        }
+        out.push(RestrictedMana {
+            color: unit.color,
+            amount: spend.amount.clone(),
+            restriction: unit.restriction.clone(),
+        });
+    }
+    Ok(out)
 }
 fn can_pay_for(
     txn: &RulesTxn,
@@ -426,7 +491,7 @@ fn announced_mana_use(txn: &RulesTxn, stack: &StackInstance) -> Result<ManaUse, 
         )?
     })
 }
-fn activation_mana_use(
+pub(super) fn activation_mana_use(
     txn: &RulesTxn,
     source: ObjectId,
     last: Option<&ObjectBefore>,
@@ -475,24 +540,20 @@ fn validate_spending(
     spending: &BTreeMap<Color, Quantity>,
     restricted: &[RestrictedMana],
 ) -> Result<(), String> {
-    let pool = txn.mana_payment_pool(player, use_on)?;
-    let pay = if restricted.is_empty() {
-        PayAnswer::Spend {
-            unrestricted: spending.clone(),
-        }
-    } else {
-        PayAnswer::SpendRestricted {
-            unrestricted: spending.clone(),
-            restricted: restricted.to_vec(),
-        }
-    };
-    Shape::Pay {
-        life: None,
-        cost: cost.clone(),
-        pool,
-        step: PayStep::Spend { forced: None },
+    let payer = &txn.state.rules.players[player.0 as usize];
+    mtg_view::subtract_selected_mana(payer.mana.clone(), spending)?;
+    let eligible: Vec<RestrictedMana> = payer
+        .restricted_mana
+        .iter()
+        .filter(|unit| use_on.permits(&unit.restriction))
+        .cloned()
+        .collect();
+    mtg_view::subtract_restricted_mana(eligible, restricted)?;
+    let mut total = spending.clone();
+    for unit in restricted {
+        total.entry(unit.color).or_default().add(&unit.amount);
     }
-    .check(&Answer::Pay { pay })
+    mtg_view::validate_selected_mana_cost(cost, &total)
 }
 fn delve_candidates(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ObjectId>, String> {
     if !entry.kind.is_spell()
@@ -584,7 +645,7 @@ fn delve_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decision<Rule
             entry.controller,
             Reason::ChosenObjectCost {
                 action: CostChoiceAction::Exile {
-                    from: mtg_contracts::CostCardZone::Graveyard,
+                    from: mtg_view::CostZone::Graveyard,
                 },
             },
             candidates
@@ -667,8 +728,11 @@ fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
         return Err("expected mana spending".into());
     };
     let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
+    let stack = txn.top()?;
+    let resolved =
+        txn.resolve_restricted_spend(stack.controller, txn.announced_mana_use(stack)?, restricted)?;
     cast.spending = Some(unrestricted.clone());
-    cast.spending_restricted = restricted.to_vec();
+    cast.spending_restricted = resolved;
     enter_spent_stage(txn, cast)
 }
 /// The cost stage after the mana spend is chosen.
@@ -905,6 +969,15 @@ fn finish_paid_cast(
     let entry = txn.rules_mut().stack.last_mut().ok_or("missing stack")?;
     entry.mana_uncounterable = riders.uncounterable;
     entry.mana_entry_counters = riders.entry_counters;
+    // CR 723.3c, 601.2i: an abandoned proposal never reaches this point.
+    if stack.play_permission == Some(casting::PlayPermissionId::Prepare) {
+        let source = txn.state.rules.tokens[&stack.source_id()?.card].source;
+        if let Some(permanent) = txn.rules_mut().objects.get_mut(&source.card)
+            && permanent.id == source
+        {
+            permanent.designations.prepared = false;
+        }
+    }
     txn.record_event(Event::SpellCast { stack_id: stack.id })?;
     txn.finish_target_triggers(stack.id)?;
     txn.record_cast_history(

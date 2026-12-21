@@ -1,5 +1,6 @@
 import type { PlayLogCounts } from '@multiverse/game-ui';
-import { keywordText, type View } from './live-play.ts';
+import { keywordText } from './live-faces.ts';
+import type { View } from './live-printings.ts';
 
 /* A live log line and the words its modules share (live-log, live-log-details). */
 
@@ -8,15 +9,17 @@ export type VisibleObject = View['objects'][number];
 export type Card = VisibleObject | { readonly oracle_id: string };
 export const seen = (card: Card): card is VisibleObject => 'handle' in card;
 
-/** Words, a card as the line's view showed it, a card the view names by
+/** Words, a card as the line's view showed it (a Room's door by its printed
+ * half, CR 709.5), a card the view names by
  * Oracle identity alone (a card revealed from another player's hand), a word
  * in a player's colour, or the rest of a long list, `rest` unnamed ones past it. */
-export type LogPart = string | { readonly object: VisibleObject } | { readonly oracle_id: string } | { readonly word: string; readonly player: number }
+export type LogPart = string | { readonly object: VisibleObject; readonly half?: 'left' | 'right' } | { readonly oracle_id: string } | { readonly word: string; readonly player: number }
   | { readonly more: readonly LogPart[]; readonly count: number; readonly rest: number };
 /** What a line says happened, for its resolution's digest and lists (live-log-details). */
 export interface Did {
   readonly what: 'died' | 'graveyard' | 'exiled' | 'returned' | 'library' | 'battlefield' | 'control' | 'command' | 'left' | 'countered' | 'phased' | 'copied' | 'created'
-    | 'counters' | 'damage' | 'life' | 'drew' | 'discarded' | 'sacrificed' | 'milled' | 'binned' | 'hand' | 'keyword' | 'piles' | 'revealed' | 'shuffled' | 'voted' | 'accepted' | 'declined' | 'targeted';
+    | 'counters' | 'damage' | 'life' | 'drew' | 'discarded' | 'sacrificed' | 'milled' | 'binned' | 'hand' | 'keyword' | 'piles' | 'revealed' | 'shuffled' | 'voted' | 'accepted' | 'declined' | 'targeted'
+    | 'prevented' | 'kept';
   /** The cards it happened to. */
   readonly cards?: readonly Card[];
   /** How many cards, unnamed ones included, the life gained (lost: below 0), or the counters got in all. */
@@ -25,7 +28,7 @@ export interface Did {
   readonly counter?: string;
   /** When its cards lead the line: the words after them, as one card reads. */
   readonly words?: readonly LogPart[];
-  /** Damage: what dealt it, and each hit on a player or a card. */
+  /** Damage: what dealt it (or would have, prevented), and each hit on a player or a card. */
   readonly by?: readonly LogPart[];
   readonly hits?: readonly { readonly n: number; readonly to: number | VisibleObject }[];
   /** Its own words for the digest. */
@@ -70,7 +73,7 @@ export const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one
 export const isType = (object: VisibleObject, type: string) => object.characteristics?.kind === type || (object.characteristics?.additional_types ?? []).some((t) => t === type);
 
 /** Only collapse repeated names when the same printing can represent them. */
-export const cardKey = (o: VisibleObject) => o.face_down ? `handle:${o.handle}` : o.token
+export const cardKey = (o: VisibleObject) => o.face_down || o.merged?.length ? `handle:${o.handle}` : o.token
   ? JSON.stringify([o.copied_oracle_id, o.token.creator_oracle_id, o.token.name, o.token.keywords]) : o.copied_oracle_id ?? o.oracle_id;
 export const sameCard = (a: Card, b: Card): boolean => !seen(a) || !seen(b) ? !seen(a) && !seen(b) && a.oracle_id === b.oracle_id : !a.face_down && !b.face_down && cardKey(a) === cardKey(b)
   && (!a.token || (a.characteristics?.power === b.characteristics?.power && a.characteristics?.toughness === b.characteristics?.toughness
@@ -121,12 +124,13 @@ export const both = (a: Did, b: Did): Did => ({ ...a,
   ...(a.n !== undefined && b.n !== undefined ? { n: a.n + b.n } : {}) });
 const COUNT = /^ ×(\d+)$/;
 const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights', 'adds', 'on', 'copies', 'did']);
-/** A line's words with each card as a slot and any count dropped. */
+/** A line's words with each card as a slot (a Room's door by its half) and any count dropped. */
 export const shape = (parts: readonly LogPart[]) => JSON.stringify(parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p.replace(/^ were /, ' was ').replace(/ each to $/, ' to ')])
-  : 'object' in p || 'oracle_id' in p ? [0] : 'more' in p ? [p.count] : [p]));
+  : 'object' in p ? [p.half ?? 0] : 'oracle_id' in p ? [0] : 'more' in p ? [p.count] : [p]));
 /** A line's only card, when it names exactly one and carries no more than handles. */
 function soleCard(entry: LogEntry): { readonly at: number; readonly object: VisibleObject } | null {
-  if (!Object.keys(entry).every((k) => MERGEABLE.has(k))) return null;
+  // A prevented hit reads alone, as its details do.
+  if (!Object.keys(entry).every((k) => MERGEABLE.has(k)) || entry.did?.what === 'prevented') return null;
   const cards = entry.parts.flatMap((p, at) => typeof p === 'object' && ('object' in p || 'oracle_id' in p) ? [{ at, p }] : []);
   const only = cards.length === 1 ? cards[0]! : null;
   return only && 'object' in only.p ? { at: only.at, object: only.p.object } : null;

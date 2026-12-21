@@ -1,0 +1,392 @@
+//! Object-reference resolution inside the block walker.
+use super::related::{described, revealed_cards, revealed_this_way};
+use super::*;
+
+pub(super) struct ObjectRefOutcome {
+    pub(super) names_source: bool,
+    pub(super) done: bool,
+}
+
+impl Walker<'_> {
+    pub(super) fn object_reference(
+        &mut self,
+        path: &str,
+        reference: object_evidence::Reference<'_>,
+        in_trigger: bool,
+        role: Option<EventObjectRole>,
+        printed_ref: Option<&str>,
+    ) -> Proof<ObjectRefOutcome> {
+        use ast::{AbilityNode, ObjectRef};
+        use object_evidence::{self as evidence, Reference};
+
+        let tree = self.tree;
+        let mut names_source = false;
+        match reference {
+            Reference::Source => {
+                names_source = true;
+                self.source_event |= path == "/trigger/what";
+                // CR 603.2, 603.6c: the event names the source; the
+                // source a trigger mentions otherwise is still the source.
+                // In a union the event's object may be another.
+                let named = match role {
+                    // A condition gates this one printed subject, which
+                    // remains the explicit source (CR 201.5, 603.4).
+                    Some(_) if path == "/trigger/event/what" => Named::Source,
+                    Some(role) => Named::TriggerRole {
+                        role,
+                        alias: path == "/trigger/what",
+                    },
+                    None => Named::Source,
+                };
+                self.named.push((named, path.to_owned()));
+                // CR 113.7a, 608.2h, 603.10a: a source that left through
+                // its own trigger event is read by its last known
+                // information, and can still deal damage. An instruction
+                // acting on it acts on the object it became, which the
+                // trigger finds as its event's object (CR 400.7, 400.7e);
+                // the acting lowerer decides whether it can.
+                if self.left
+                    && !in_trigger
+                    && acts_on(path)
+                    && let Some(role) = self.source_event_role()
+                {
+                    self.refer(path.to_owned(), event_object(role));
+                } else if self.host_left && !in_trigger && acts_on(path) {
+                    // CR 400.7f, 603.6e, 704.5m: an Aura whose host left
+                    // is put into its owner's graveyard; its trigger acts
+                    // on the card it became there.
+                    self.refer(
+                        path.to_owned(),
+                        ResolvedRef::SourceSuccessor(Box::new(ResolvedRefSourceSuccessor {})),
+                    );
+                } else {
+                    self.refer(path.to_owned(), source());
+                }
+            }
+            // CR 601.2i, 603.7, 707.10f: the cast event names the spell
+            // on the stack, including a permanent spell. A delayed
+            // trigger's body has its own event.
+            Reference::Object(ObjectRef::TriggerEventObject(object))
+                if object.event == ast::ObjectRefTriggerEventObjectEvent::Cast
+                    && self.printed_block
+                    && self.cast_subject(path) =>
+            {
+                self.refer(path.to_owned(), event_object(EventObjectRole::CastSpell));
+            }
+            // CR 115.4: "any target" is a target.
+            Reference::Object(object @ (ObjectRef::Target(_) | ObjectRef::AnyTarget(_))) => {
+                let slot = self.target(path)?;
+                // CR 109.2: a description without "card" or a zone
+                // names a permanent on the battlefield.
+                if matches!(
+                    object,
+                    ObjectRef::Target(target)
+                        if matches!(target.filter.cls, None | Some(ast::ObjectFilterCls::Permanent))
+                            && target.filter.zone.is_none()
+                ) && !self.permanent_targets.contains(&slot)
+                {
+                    self.permanent_targets.push(slot);
+                }
+                if let ObjectRef::Target(target) = object
+                    && !in_trigger
+                    && let Some(relation) = target_relation(target)
+                {
+                    self.player_row(path, Ok(Candidate::Related(relation, target_ref(slot))));
+                }
+                self.refer(path.to_owned(), target_ref(slot));
+                let named = if in_trigger {
+                    Named::UnprovedTriggerObject
+                } else {
+                    Named::Target(slot)
+                };
+                self.named.push((named, path.to_owned()));
+            }
+            // CR 301.5f, 303.4m: what the source is attached to. A
+            // source that its trigger event or a cost moved names its
+            // last-known host (CR 113.7a, 608.2h); one an instruction
+            // moves is unproved.
+            Reference::Object(ObjectRef::Variant29(_) | ObjectRef::Fortified(_)) => {
+                if self.instruction_moved && !in_trigger {
+                    return Err(no("attached:source-moved"));
+                }
+                self.refer(
+                    path.to_owned(),
+                    ResolvedRef::AttachedTo(Box::new(ResolvedRefAttachedTo {})),
+                );
+                let named = match role {
+                    Some(role) => Named::TriggerRole {
+                        role,
+                        alias: path == "/trigger/what",
+                    },
+                    // A trigger's host subject with no event-object
+                    // role is unproved for a later pronoun: "it" is the
+                    // object that acted (CR 603.2), while the words
+                    // "enchanted/equipped" read the current host (CR
+                    // 301.5f, 303.4m), another object once the Aura or
+                    // Equipment is attached elsewhere (CR 701.3a).
+                    None if in_trigger => Named::UnprovedTriggerObject,
+                    // An explicitly attached host names that host even
+                    // when the pattern supplies no event-object role.
+                    None => Named::Attached,
+                };
+                self.named.push((named, path.to_owned()));
+            }
+            // CR 608.2c, 701.20a: "all land cards revealed this way" are
+            // those of the cards an earlier instruction revealed.
+            Reference::Object(ObjectRef::All(all))
+                if revealed_this_way(&all.filter) && self.reveals_library(path) =>
+            {
+                let reveal = self.library_reveal(path)?;
+                if described(&all.filter) {
+                    self.refine(reveal.clone());
+                }
+                self.refer(
+                    path.to_owned(),
+                    step_result(reveal, StepResultRole::Objects),
+                );
+                self.named.push((Named::Selection, path.to_owned()));
+            }
+            Reference::Object(object) if evidence::evaluated(object) => {
+                self.evaluated(path.to_owned());
+                let named = match role {
+                    Some(role) => Named::TriggerRole { role, alias: false },
+                    None if in_trigger => Named::UnprovedTriggerObject,
+                    None => Named::Selection,
+                };
+                self.named.push((named, path.to_owned()));
+            }
+            // CR 509.1b: the source measured by this blocker's power
+            // comparison is the only singular antecedent of "it".
+            Reference::Object(ObjectRef::It(_))
+                if path == "/effect/rule/attackers"
+                    && tree.nodes("/effect").any(|node| {
+                        matches!(node,
+                            AbilityNode::StaticEffect(ast::StaticEffect::CombatRule(effect))
+                                if crate::rules::source_blocker_power(&effect.what, &effect.rule).is_some())
+                    }) =>
+            {
+                self.refer(path.to_owned(), source());
+                names_source = true;
+            }
+            // CR 702.33d: "if it was kicked" asks of the source, the
+            // permanent the kicked spell became.
+            Reference::Object(ObjectRef::It(_))
+                if self.source_event && self.kicked.as_deref() == Some(path) =>
+            {
+                self.refer(path.to_owned(), source());
+                names_source = true;
+            }
+            Reference::Object(ObjectRef::It(_) | ObjectRef::That(_) | ObjectRef::Them(_))
+            | Reference::EntryObject => {
+                let (it, one, description) = match reference {
+                    Reference::Object(ObjectRef::That(that)) => {
+                        (false, that.plural.is_none(), Some(that.filter.as_ref()))
+                    }
+                    Reference::Object(ObjectRef::Them(_)) => (false, false, None),
+                    _ => (true, true, None),
+                };
+                let cls = description.and_then(|filter| filter.cls);
+                let types = description
+                    .and_then(|filter| filter.types.as_deref())
+                    .unwrap_or_default();
+                let named = match self.cast_spell(path) {
+                    Some(cast) => step_result(cast, StepResultRole::Objects),
+                    None => {
+                        let (named, at) = self.antecedent_at(&Anaphor {
+                            path,
+                            it,
+                            one,
+                            cls,
+                            types,
+                            described: description.is_some_and(|filter| {
+                                cls.is_some()
+                                    || !types.is_empty()
+                                    || filter
+                                        .all_of
+                                        .as_ref()
+                                        .is_some_and(|group| !group.is_empty())
+                                    || filter
+                                        .any_of
+                                        .as_ref()
+                                        .is_some_and(|group| !group.is_empty())
+                            }),
+                        })?;
+                        if let (ResolvedRef::Target(_), Some(at)) = (&named, at) {
+                            self.target_pronouns.push((path.to_owned(), at));
+                        }
+                        named
+                    }
+                };
+                // CR 608.2c: "reveal a card from among them" ("put one
+                // of them") selects one of the instruction's objects,
+                // or of the cards a search found (CR 701.23a).
+                if (path.ends_with("/fromAmong") || path.ends_with("/pool"))
+                    && let ResolvedRef::StepResult(result) = &named
+                    && (result.role == StepResultRole::Objects
+                        || (result.role == StepResultRole::Selection
+                            && result.step.ends_with("/for")))
+                {
+                    self.refine(result.step.clone());
+                    if let Some(choice) = step_of(path)
+                        && matches!(
+                            self.paths.effect(choice),
+                            Some(ast::Effect::ChooseObject(_))
+                        )
+                    {
+                        self.chosen.push((result.step.clone(), choice.to_owned()));
+                    }
+                }
+                names_source = matches!(named, ResolvedRef::Source(_))
+                    || matches!(&named, ResolvedRef::EventObject(event) if self.is_event_source(event));
+                self.refer(path.to_owned(), named);
+            }
+            // CR 700.3: the two operands name complementary groups of
+            // the same split. Neither reference denotes a new object.
+            Reference::Object(ObjectRef::Variant(_) | ObjectRef::Rest(_))
+                if let Some((split, role)) = admission::pile_operand(self.paths, path) =>
+            {
+                self.refer(path.to_owned(), step_result(split, role));
+            }
+            // CR 101.4, 608.2c: "the rest" ("all other [pool]") of a
+            // kept set chosen for each player.
+            Reference::Object(ObjectRef::Rest(_))
+                if let Some(choice) =
+                    step_of(path).and_then(|step| kept_choice_of(self.paths, step)) =>
+            {
+                self.refer(
+                    path.to_owned(),
+                    step_result(choice, StepResultRole::Remainder),
+                );
+            }
+            // CR 608.2c: "the rest" are the objects of the one group a
+            // selection was drawn from that the selection left, as the
+            // remainder of the instruction that moves them.
+            Reference::Object(ObjectRef::Rest(rest))
+                if rest.exclude.is_none()
+                    && rest.of.as_deref().is_none_or(revealed_cards) =>
+            {
+                // CR 608.2c-d: after "choose N ... at random", the
+                // objects of its pool the pick left.
+                let step = step_of(path).ok_or_else(|| no("rest:step"))?;
+                let pick = previous_step(step).filter(|pick| {
+                    matches!(self.paths.effect(pick), Some(ast::Effect::ChooseRandom(_)))
+                });
+                // "The rest of the revealed cards" are those of the one group.
+                if rest.of.is_some()
+                    && (pick.is_some() || self.refined != [self.library_reveal(path)?])
+                {
+                    return Err(no("rest:group"));
+                }
+                let group = match pick {
+                    Some(pick) => pick,
+                    None => {
+                        let [_] = self.refined.as_slice() else {
+                            return Err(no("rest:group"));
+                        };
+                        step.to_owned()
+                    }
+                };
+                self.refer(
+                    path.to_owned(),
+                    step_result(group, StepResultRole::Remainder),
+                );
+            }
+            Reference::Object(ObjectRef::Related(related)) => {
+                self.related(path, related, printed_ref)?;
+            }
+            // CR 115.1d, 608.2c: "Choose two target creature cards ...
+            // return the chosen cards": the one target group the block
+            // declared, which the target proof ties to its occurrence.
+            Reference::Object(ObjectRef::ChoiceResult(choice))
+                if choice.which == ast::ObjectFilterChosenColorWhich::Chosen =>
+            {
+                let declared: Vec<i64> = self
+                    .named
+                    .iter()
+                    .filter_map(|(named, at)| match named {
+                        Named::Target(slot)
+                            if step_of(at).is_some_and(|step| {
+                                matches!(
+                                    self.paths.effect(step),
+                                    Some(ast::Effect::DeclareTarget(_))
+                                ) && after(step, path)
+                            }) =>
+                        {
+                            Some(*slot)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let [slot] = declared.as_slice() else {
+                    return Err(no("ref:choice-result"));
+                };
+                self.refer(path.to_owned(), target_ref(*slot));
+            }
+            // "They gain haste": a recipient pronoun is "them".
+            Reference::Recipient => {
+                let named = self.antecedent(&Anaphor {
+                    path,
+                    it: false,
+                    one: false,
+                    cls: None,
+                    types: &[],
+                    described: false,
+                })?;
+                self.refer(path.to_owned(), named);
+                return Ok(ObjectRefOutcome {
+                    names_source: false,
+                    done: true,
+                });
+            }
+            // CR 614.1a: this static replacement's affected object is
+            // the object named in the replaced move.
+            Reference::Object(ObjectRef::ReplacementEventObject(_))
+                if let Some(affected) = self
+                    .paths
+                    .ability("")
+                    .and_then(|block| affected_move(block, path)) =>
+            {
+                self.refer(path.to_owned(), affected);
+            }
+            // CR 614.1a: the folded "exile it instead" exiles the spell
+            // the preceding resolution cast made.
+            Reference::Object(ObjectRef::ReplacementEventObject(_))
+                if let Some(step) =
+                    path.strip_suffix("/replacement/replace/effects/0/steps/0/what")
+                    && let Some(cast) =
+                        self.cast_spell(&format!("{step}/replacement/event/what")) =>
+            {
+                self.refer(path.to_owned(), step_result(cast, StepResultRole::Objects));
+            }
+            Reference::Object(ObjectRef::ReplacementEventObject(_))
+                if let Some(affected) = self.installed_move_target(path) =>
+            {
+                self.refer(path.to_owned(), affected);
+            }
+            // CR 707.12: "the copy" / "the copies" are the objects of
+            // the one earlier copy-card step of this mode.
+            Reference::Object(ObjectRef::CopyResult(_)) => {
+                let copy = self.earlier_step(path, "ref:copy-result", |effect| {
+                    matches!(effect, ast::Effect::CopyCard(_))
+                })?;
+                self.refer(path.to_owned(), step_result(&copy, StepResultRole::Objects));
+            }
+            // "If two or more are tied, <player> chooses one": no
+            // compiled choice picks one of the tied objects.
+            Reference::Object(ObjectRef::Extremum(_)) => return Err(no("extremum:tie-choice")),
+            // CR 615.5: a prevention's follow-up names the object the
+            // prevented damage would have been dealt to.
+            Reference::Object(ObjectRef::PreventionEventObject(event))
+                if event.role == ast::ObjectRefPreventionEventObjectRole::Recipient
+                    && path.contains("/prevention/after/") =>
+            {
+                self.refer(path.to_owned(), event_object(EventObjectRole::Damaged));
+            }
+            _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
+        }
+        Ok(ObjectRefOutcome {
+            names_source,
+            done: false,
+        })
+    }
+}

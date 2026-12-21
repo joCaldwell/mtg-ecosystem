@@ -651,8 +651,9 @@ impl Walk<'_, '_, '_> {
                 txn.current(read.source)
                     .is_ok_and(|o| o.phased_out.is_none()),
             ),
-            // CR 701.37b, 110.5: the source's monstrous designation and tap
-            // status, the facts the checker admits here.
+            // CR 701.37b, 110.5: the source's monstrous designation, class
+            // level and tap status, the facts the checker admits here without
+            // reading layers.
             (
                 CondCtx::Static { source, .. },
                 Cond::Satisfies {
@@ -660,21 +661,40 @@ impl Walk<'_, '_, '_> {
                     filter,
                 },
             ) => {
-                let mut holds = true;
-                for atom in &filter.0 {
-                    holds &= match atom {
-                        Atom::Designated {
-                            designation: mtg_contracts::kir::ObjectDesignation::Monstrous,
-                        } => source.designations.monstrous,
-                        Atom::ClassLevel { cmp, level } => {
-                            source.designations.level_matches(*cmp, *level)
+                struct SourceStatus<'a>(&'a Object);
+                impl ObjectFacts for SourceStatus<'_> {
+                    fn zone(&self) -> Zone {
+                        self.0.zone
+                    }
+                    fn controller(&self) -> PlayerId {
+                        self.0.controller
+                    }
+                    fn phased_out(&self) -> bool {
+                        self.0.phased_out.is_some()
+                    }
+                    fn level_matches(&self, cmp: Cmp, level: u8) -> Tri {
+                        self.0.designations.level_matches(cmp, level).into()
+                    }
+                    fn designated(
+                        &self,
+                        designation: mtg_contracts::kir::ObjectDesignation,
+                    ) -> Tri {
+                        match designation {
+                            mtg_contracts::kir::ObjectDesignation::Monstrous => {
+                                self.0.designations.monstrous.into()
+                            }
+                            _ => Tri::Unknown,
                         }
-                        Atom::Tapped => source.tapped,
-                        Atom::Untapped => !source.tapped,
-                        _ => return Err("unchecked static source condition".into()),
-                    };
+                    }
+                    fn tapped(&self) -> Tri {
+                        self.0.tapped.into()
+                    }
                 }
-                Some(holds)
+                match query::matches_pred(&SourceStatus(source), source.controller, filter) {
+                    Tri::Yes => Some(true),
+                    Tri::No => Some(false),
+                    Tri::Unknown => return Err("unchecked static source condition".into()),
+                }
             }
             (
                 CondCtx::Resolution { .. },
@@ -764,7 +784,7 @@ impl Walk<'_, '_, '_> {
                     filter,
                 },
             ) => {
-                let Some(facts) = read.binding.measured_object(txn, *role) else {
+                let Some(facts) = read.binding.measured_object(txn, *role)? else {
                     return Ok(Some(false));
                 };
                 let source = trigger_source_facts(txn, read);
@@ -806,9 +826,9 @@ impl Walk<'_, '_, '_> {
                     && read.last_known.zone == Zone::Battlefield =>
                 {
                     let facts = triggers::Frozen {
-                        name: None,
+                        names: None,
                         facts: read.last_known,
-                        token: txn.state.rules.tokens.contains_key(&read.source.card),
+                        token: txn.is_token_card(read.last_known.components()),
                         commander: None,
                         live: false,
                     };
@@ -887,7 +907,7 @@ impl Walk<'_, '_, '_> {
                 },
             ) => {
                 let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-                let facts = entry.kind.event_binding()?.measured_object(txn, *role);
+                let facts = entry.kind.event_binding()?.measured_object(txn, *role)?;
                 facts
                     .filter(|facts| {
                         facts.exiled_face_down.is_none()
@@ -948,9 +968,9 @@ impl Walk<'_, '_, '_> {
                                     .and_then(|facts| facts.object())
                                     .ok_or("missing last-known target")?;
                                 let facts = triggers::Frozen {
-                                    name: None,
+                                    names: None,
                                     facts,
-                                    token: txn.state.rules.tokens.contains_key(&id.card),
+                                    token: txn.is_token_card(facts.components()),
                                     commander: None,
                                     live: false,
                                 };
@@ -1144,6 +1164,17 @@ impl Walk<'_, '_, '_> {
     fn board(&self, filter: &Pred) -> Result<Vec<ObjectId>, String> {
         let txn = self.txn;
         let you = self.ctx.you(txn)?;
+        // CR 608.2h: each computed comparison is measured once.
+        let absent = Resolved::Absent(mtg_contracts::kir::AbsentReason::NotPerformed);
+        let measured = filter.measured(&mut |value| {
+            Ok::<_, String>(Some(
+                self.current_amount(value)?
+                    .map_or_else(|| absent.clone(), Resolved::Present),
+            ))
+        })?;
+        let Resolved::Present(filter) = measured else {
+            return Ok(Vec::new());
+        };
         let mut controller = None;
         let mut hosts = Vec::new();
         let mut rest = Vec::with_capacity(filter.0.len());
@@ -1212,7 +1243,7 @@ impl Walk<'_, '_, '_> {
             .filter(|o| {
                 let facts = txn.object_facts(o);
                 o.zone == (Zone::Graveyard { owner })
-                    && !facts.is_token()
+                    && facts.is_token() == Tri::No
                     && query::matches_pred(&facts, you, filter) == Tri::Yes
             })
             .collect())
@@ -1242,7 +1273,7 @@ impl Walk<'_, '_, '_> {
                     .filter(|o| {
                         let facts = txn.object_facts(o);
                         matches!(o.zone, Zone::Graveyard { .. })
-                            && !facts.is_token()
+                            && facts.is_token() == Tri::No
                             && query::matches_pred(&facts, you, filter) == Tri::Yes
                     })
                     .count()
@@ -1265,7 +1296,7 @@ impl Walk<'_, '_, '_> {
                     .count()
             }
             // CR 607.2a, 400.7: the cards linked to the activation's source.
-            SetExpr::LinkedExile {} if matches!(self.ctx, CondCtx::Activation { .. }) => txn
+            SetExpr::LinkedExile { .. } if matches!(self.ctx, CondCtx::Activation { .. }) => txn
                 .linked_cards(self.source().ok_or("linked exile read has no source")?)
                 .len(),
             _ => return Err("condition set has no current-state reader".into()),
@@ -1359,7 +1390,7 @@ impl Walk<'_, '_, '_> {
                     },
                 stat: stat @ (Stat::Power | Stat::Toughness),
             } => txn.total_stat(self.board(filter)?, *stat)?,
-            // CR 202.3: the greatest mana value among the matching
+            // CR 202.3, 208.1: the greatest stat among the matching
             // permanents; zero when none match.
             greatest @ Amount::Greatest { .. }
                 if let Some((

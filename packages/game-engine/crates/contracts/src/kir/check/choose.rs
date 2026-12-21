@@ -438,6 +438,7 @@ impl Walk<'_, '_> {
                     zone: ZoneExpr::Battlefield,
                     filter,
                 } = from
+                    && !self.scan
                     && (chooser.is_target() || self.supplies_event_player(chooser))
                     && filter.0.iter().any(
                         |atom| matches!(atom, Atom::ControlledBy { player } if player == chooser),
@@ -446,9 +447,7 @@ impl Walk<'_, '_> {
                     // CR 608.2d: the named player chooses among permanents
                     // they control, read in the same frame as the choice.
                     self.set(from)?;
-                    if !self.scan {
-                        self.resolving_board_filter(filter, false, &self.bound)?;
-                    }
+                    self.resolving_board_filter(filter, false, &self.bound)?;
                 } else {
                     self.control_set(from)?;
                 }
@@ -832,5 +831,112 @@ impl Node {
             return None;
         };
         (subset == except && moves(second)? == (b, a)).then_some((pool, subset))
+    }
+}
+
+impl Walk<'_, '_> {
+    fn audit_choice(from: &SetExpr, minimum: &Amount, maximum: &Amount) -> Result<(), KirError> {
+        if let (Some(min), Some(max)) = (minimum.as_fixed(), maximum.as_fixed())
+            && min > max
+        {
+            return kind("reversed choice bounds");
+        }
+        // CR 608.2d, 609.3, 800.4a: one pick of exactly or up to N.
+        // Core caps both bounds at the available candidates.
+        if matches!(
+            from,
+            SetExpr::Revealed { .. }
+                | SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                }
+                | SetExpr::LiveResult {
+                    zone: ResultZone::MillDestination,
+                    ..
+                }
+        ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
+            && (*min == Quantity::zero() || minimum == maximum)
+        {
+            return Ok(());
+        }
+        if !matches!(
+            from,
+            SetExpr::Matching { .. } | SetExpr::LiveResult { .. } | SetExpr::Union { .. }
+        ) {
+            return unaudited("choice needs a current public object set");
+        }
+        // CR 608.2d: choose one member, or as many as remain if none do.
+        if matches!(
+            from,
+            SetExpr::LiveResult {
+                zone: ResultZone::Battlefield,
+                ..
+            }
+        ) && minimum == maximum
+            && minimum.as_fixed() == Some(&Quantity::from(1))
+        {
+            return Ok(());
+        }
+        // CR 608.2d, 701.56a, 800.4a: "any number" stays satisfiable as members leave.
+        if matches!(
+            from,
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                ..
+            } | SetExpr::Union { .. }
+        ) && minimum.as_fixed() == Some(&Quantity::zero())
+            && matches!(maximum, Amount::Count { set } if set == from)
+        {
+            return Ok(());
+        }
+        // CR 800.4a/g: an interactive choice stores candidates and a chooser
+        // across concessions. Core cannot replace a departed chooser or
+        // refresh candidates. These bounds force the empty or entire set.
+        if minimum == maximum
+            && (minimum.as_fixed() == Some(&Quantity::zero())
+                || matches!(minimum, Amount::Count { set } if set == from))
+        {
+            return Ok(());
+        }
+        unaudited("choice can suspend with stale candidates")
+    }
+
+    /// CR 608.2d, 400.2: a random pick takes a fixed number of objects,
+    /// as many as possible, from a public set: the battlefield or the
+    /// controller's graveyard. Nothing publishes which objects a pick
+    /// took, so a pick from a hidden zone is rejected rather than left
+    /// unpublished.
+    fn audit_random_pick(
+        &self,
+        set: &SetExpr,
+        minimum: &Amount,
+        maximum: &Amount,
+    ) -> Result<(), KirError> {
+        match set {
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } => self.bound_filter(
+                &ZoneExpr::Battlefield,
+                &self.without_source_exclusion(filter)?,
+            )?,
+            SetExpr::Matching {
+                zone: zone @ ZoneExpr::Graveyard { of },
+                filter,
+            } if of.is_you() => self.bound_filter(zone, filter)?,
+            SetExpr::Matching {
+                zone: ZoneExpr::Hand { .. } | ZoneExpr::Library { .. } | ZoneExpr::Exile,
+                ..
+            } => return unaudited("random pick from a hidden zone"),
+            _ => return unaudited("random pick set"),
+        }
+        if minimum != maximum
+            || !minimum
+                .as_fixed()
+                .is_some_and(|count| *count >= Quantity::from(1))
+        {
+            return unaudited("random pick needs a fixed count");
+        }
+        Ok(())
     }
 }

@@ -378,7 +378,6 @@ fn validate_permanent_mana_costs(
 ) -> Result<(), String> {
     let o = txn.current(source)?;
     let a = &txn.mana_ability_at(source, slot)?;
-    let index = slot.printed();
     // CR 602.5, 605.1a: a ban that covers mana abilities forbids printed
     // and granted slots alike (CR 101.2a).
     if txn.activation_forbidden(player, source, true)? {
@@ -393,7 +392,7 @@ fn validate_permanent_mana_costs(
             .check_activation_source_terms(player, source, &a.costs)
             .is_err()
         || (a.restriction.is_some()
-            && index.is_none_or(|index| txn.mana_ability_index_used(source, index)))
+            && (slot.printed().is_none() || txn.mana_slot_used(source, slot)))
         || a.condition
             .as_ref()
             .is_some_and(|c| txn.activation_condition_check(player, source, c).is_err())
@@ -782,13 +781,14 @@ fn permanent_mana_request(
             txn.next_mana_cost_objects(a)?,
             1,
         )),
+        // CR 605.3a: a mana ability's own cost belongs to its source.
         ManaStage::Payment | ManaStage::Spend => txn.payment_decision(
             a.player,
+            Some(PaymentAnchor::Object { object: a.source }),
             a.payment_cost()?.ok_or("missing mana ability cost")?,
             a.ability.costs.life().cloned(),
             Some(a.source),
             a.stage == ManaStage::Payment,
-            txn.activation_mana_use(a.source, None)?,
         ),
         // CR 106.1a, 605.3b: the controller splits a combination's count
         // among its colors as the ability resolves.
@@ -953,7 +953,12 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
         }
         Answer::Pay { pay } if a.stage == ManaStage::Spend => {
             let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
-            pay_mana_ability(txn, a, unrestricted.clone(), restricted.to_vec(), vec![])?;
+            let restricted = txn.resolve_restricted_spend(
+                a.player,
+                txn.activation_mana_use(a.source, None)?,
+                restricted,
+            )?;
+            pay_mana_ability(txn, a, unrestricted.clone(), restricted, vec![])?;
         }
         Answer::Pick { .. } if a.stage == ManaStage::TapObject => {
             let Candidate::Object { object } = *input.one()? else {
@@ -1133,11 +1138,11 @@ fn settle_mana_ability(
             .ability
             .restriction
             .and(a.printed_index())
-            .map(|index| rules_txn.mana_use_key(a.source, index))
+            .map(|_| rules_txn.mana_use_key(a.source, a.slot))
             .transpose()?,
         previously_used: a
             .printed_index()
-            .is_some_and(|index| rules_txn.mana_ability_index_used(a.source, index)),
+            .is_some_and(|_| rules_txn.mana_slot_used(a.source, a.slot)),
         condition: a
             .ability
             .condition

@@ -1,5 +1,4 @@
 [
- {"variant": "Destination::BattlefieldWithEffects", "item": "CAP-159"},
  {"variant": "QuantityModification::Skip", "item": "CAP-130"},
  {"variant": "QuantityModification::Subtract", "item": "CAP-28"},
  {"variant": "StaticRule::ActivationCost", "item": "CAP-66"},
@@ -26,5 +25,7 @@
  {"variant": "SetExpr::TappedFor", "item": "CAP-264"},
  {"variant": "Amount::CommanderIdentityColors", "item": "CAP-275"},
  {"variant": "Atom::ClassLevel", "item": "CAP-284"},
- {"variant": "Verb::SetClassLevel", "item": "CAP-284"}
+ {"variant": "Verb::SetClassLevel", "item": "CAP-284"},
+ {"variant": "StaticEffect::EntersDesignated", "item": "CAP-291"},
+ {"variant": "Amount::Mutations", "item": "CAP-310"}
 ]

@@ -13,6 +13,8 @@ pub struct TableEvents {
     /// CR 110.2: control changes core made since the last settled batch:
     /// object, previous and new controller. Never saved.
     pub(in crate::engine) controls: Vec<(ObjectId, PlayerId, PlayerId)>,
+    /// CR 723.3c: creator, exile copy and prepared permanent, pending settlement.
+    pub(in crate::engine) prepare_copies: Vec<(PlayerId, ObjectId, ObjectId)>,
     /// Batches being applied; never saved.
     open: u32,
 }
@@ -46,15 +48,15 @@ pub(in crate::engine) enum Beat {
     Resolving(StackId, Vec<PlayerId>),
     OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
-    /// The seats shown the card as it moved, whether it was sacrificed,
-    /// and the library end it went to when proven.
+    /// The seats shown the card as it moved and that card, whether it was
+    /// sacrificed, and the library end it went to when proven.
     Move(
         Zone,
         Zone,
         ObjectId,
         ObjectId,
         Option<ZoneRedirect>,
-        [bool; 4],
+        ([bool; 4], ObjectId),
         bool,
         Option<LibraryEnd>,
     ),
@@ -64,6 +66,8 @@ pub(in crate::engine) enum Beat {
     /// CR 701.26: one occurrence's permanents and their new status.
     Tap(Vec<ObjectId>, bool),
     Token(PlayerId, ObjectId),
+    PrepareCopy(PlayerId, ObjectId, ObjectId),
+    Designated(PlayerId, ObjectId, mtg_contracts::kir::ObjectDesignation),
     Counters(CounterChange),
     Damage(Box<ActualDamage>, DamageKind),
     /// CR 615.1a: one hit's summed prevented amount, to that recipient.
@@ -279,6 +283,20 @@ impl TableEvents {
                     push(Beat::Phased(ids.clone(), out));
                 }
             }
+            // CR 702.140c: the spell becomes part of the creature.
+            if let ProposedEvent::Mutate {
+                object, spell: id, ..
+            } = facts.proposed
+                && let Some(entry) = spell(id)
+            {
+                let battlefield = Some(Zone::Battlefield);
+                push(Beat::Depart(
+                    entry.id,
+                    Exit::Resolved,
+                    battlefield,
+                    Some(object),
+                ));
+            }
             // No facet records a created effect; this one changes what the
             // object is (CR 707.2).
             if let ProposedEvent::CreateEffect { effect } = &facts.proposed {
@@ -286,6 +304,23 @@ impl TableEvents {
                     push(Beat::BecameCopy(*target, values.clone()));
                 } else if matches!(cause, BatchCause::Instruction { .. }) {
                     push(Beat::EffectStarted);
+                }
+            }
+            if let ProposedEvent::DesignateObject {
+                controller,
+                object,
+                designation,
+            } = facts.proposed
+            {
+                use mtg_contracts::kir::ObjectDesignation::*;
+                match designation {
+                    Unlocked { .. } | Goaded | Monstrous => {
+                        push(Beat::Designated(controller, object, designation));
+                    }
+                    // CR 701.54a: Tempt names the chosen creature.
+                    RingBearer => {}
+                    // CR 723.3c: PrepareCopyCreated names the prepared permanent.
+                    Prepared => {}
                 }
             }
             for beat in facts::beats(facts)
@@ -352,6 +387,31 @@ impl TableEvents {
                         // A cast from a hand or library links through its Pushed alone. One
                         // from a public zone (CR 400.2), face-down exile included, also
                         // publishes its move so every seat links the exiled card to the spell.
+                        // CR 731.3: each card of a merged permanent moves from it.
+                        // They were public, and CR 708.9 reveals a face-down one.
+                        Facet::Moved { change: m, .. } if !m.components.is_empty() => {
+                            let mut parts: Vec<_> = m.components.iter().collect();
+                            // CR 731.3a: never the order chosen in a library.
+                            if (parts.iter())
+                                .any(|part| matches!(part.destination, Zone::Library { .. }))
+                            {
+                                parts.sort_by_key(|part| part.previous.card);
+                            }
+                            for part in parts {
+                                let whole = part.destination == m.destination;
+                                push(Beat::Move(
+                                    m.from,
+                                    part.destination,
+                                    m.previous,
+                                    part.successor,
+                                    m.redirect.clone().filter(|_| whole),
+                                    ([true; 4], part.previous),
+                                    sacrificed,
+                                    library::position(&facts.proposed, m).filter(|_| whole),
+                                ));
+                            }
+                            continue;
+                        }
                         Facet::Moved { change: m, .. }
                             if m.destination != Zone::Stack
                                 || !matches!(m.from, Zone::Hand { .. } | Zone::Library { .. }) =>
@@ -362,7 +422,7 @@ impl TableEvents {
                                 m.previous,
                                 m.successor,
                                 m.redirect.clone(),
-                                shown(m),
+                                (shown(m), m.previous),
                                 sacrificed,
                                 library::position(&facts.proposed, m),
                             )
@@ -657,13 +717,13 @@ impl Beat {
                     .filter(|_| !destination.is_some_and(hidden))
                     .and_then(new),
             },
-            Self::Move(from, to, prev, next, ref redirect, shown, sacrificed, position) => {
+            Self::Move(from, to, prev, next, ref redirect, (shown, card), sacrificed, position) => {
                 let previous = old(prev).filter(|_| !hidden(from));
                 let successor = new(next).filter(|_| !hidden(to));
                 // The card that moved, read where it has left, so a face-down
                 // permanent names its card and a plain token none.
                 let oracle_id = shown[seat.0 as usize]
-                    .then(|| after.visible_ability_oracle_id(prev).ok())
+                    .then(|| after.visible_ability_oracle_id(card).ok())
                     .flatten()
                     .filter(|oracle| !oracle.is_empty())
                     .map(str::to_owned);
@@ -718,6 +778,16 @@ impl Beat {
                 creator,
                 object: new(id)?,
             },
+            Self::PrepareCopy(creator, id, source) => Event::PrepareCopyCreated {
+                creator,
+                object: new(id)?,
+                source: new(source)?,
+            },
+            Self::Designated(player, id, designation) => Event::ObjectDesignated {
+                player,
+                object: new(id).or_else(|| old(id))?,
+                designation: designation.into(),
+            },
             Self::Counters(ref c) => Event::CountersChanged {
                 holder: match c.holder {
                     CounterHolder::Player { player } => PlayerTargetEntity::Player { player },
@@ -725,7 +795,7 @@ impl Beat {
                         object: new(object).or_else(|| old(object))?,
                     },
                 },
-                counter: c.counter.clone(),
+                counter: mtg_view::counter_kind_label(&c.counter),
                 previous: c.previous.clone(),
                 current: c.current.clone(),
             },

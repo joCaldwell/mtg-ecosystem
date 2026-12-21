@@ -418,7 +418,7 @@ fn move_members(
         return txn.live_result(task, *step, *zone, filter);
     }
     // CR 607.2a: the linked cards, read by the source incarnation.
-    if matches!(what, SetExpr::Revealed { .. } | SetExpr::LinkedExile {}) {
+    if matches!(what, SetExpr::Revealed { .. } | SetExpr::LinkedExile { .. }) {
         return txn.evaluated_objects(task, what);
     }
     if let Some(member) = manifest_member(txn, task, what)? {
@@ -447,16 +447,19 @@ fn move_members(
     }
     if let SetExpr::One {
         object:
-            object @ Ref::EventObject {
-                role: mtg_contracts::kir::EventObjectRole::ZoneChangeSuccessor,
+            Ref::EventObject {
+                role: role @ mtg_contracts::kir::EventObjectRole::ZoneChangeSuccessor,
             },
     } = what
     {
-        return Ok(match txn.evaluated_object(task, object)? {
-            Resolved::Present(id) if txn.move_event_successor_present(id) => {
-                Resolved::Present(vec![id])
-            }
-            _ => Resolved::Absent(AbsentReason::NoEventMember),
+        // CR 731.3c: a merged permanent's cards all move.
+        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        let mut found = entry.kind.event_binding()?.live_objects(txn, *role);
+        found.retain(|id| txn.move_event_successor_present(*id));
+        return Ok(if found.is_empty() {
+            Resolved::Absent(AbsentReason::NoEventMember)
+        } else {
+            Resolved::Present(found)
         });
     }
     if exiled_source_move(txn, task, what)? {
@@ -711,12 +714,12 @@ fn begin_move(
             );
         }
         let entrants = txn.present_entrants(&objects);
-        // CR 701.40a, 708.3: a manifested card enters as a face-down 2/2
+        // CR 701.40a, 708.3: a face-down card enters
         // with none of its own entry choices.
         if matches!(
             to,
             Destination::Battlefield {
-                face_down: true,
+                face_down: Some(_),
                 ..
             }
         ) || txn
@@ -944,15 +947,15 @@ fn commit_moves(
     let (batch, journal) = rules_txn.with_actual_journal(|txn| {
         if let Destination::Battlefield {
             controller,
-            face_down: true,
+            face_down: Some(entry),
             ..
         } = &to
         {
             let Resolved::Present(player) = txn.measured_player(task, controller)? else {
                 return Err("battlefield move lost its controller".into());
             };
-            // CR 701.40a: each manifested card enters face down under the
-            // manifesting player's control, whatever its own characteristics.
+            // CR 708.3: use the effect's characteristics before entry.
+            let origin = crate::engine::face_down::entry_origin(txn, entry)?;
             let entries: Vec<_> = live
                 .iter()
                 .map(|object| {
@@ -961,7 +964,7 @@ fn commit_moves(
                         crate::engine::events::EntryOverride {
                             controller: Some(player)
                                 .filter(|p| txn.state.rules.cards[&object.card].owner != *p),
-                            manifested: true,
+                            face_down: Some(origin),
                             ..Default::default()
                         },
                     )
@@ -1156,10 +1159,12 @@ fn commit_moves(
         // remembered, and the successor is the one that reached the hand.
         // A replacement choice replays this step with its answers, so the
         // rule reads only the final settlement.
-        if task.publicly_reveals(movement.previous)
-            && let Zone::Hand { owner } = movement.destination
-        {
-            rules_txn.remember_revealed_hand(owner, &[movement.successor])?;
+        if task.publicly_reveals(movement.previous) {
+            for part in movement.arrivals() {
+                if let Zone::Hand { owner } = part.destination {
+                    rules_txn.remember_revealed_hand(owner, &[part.successor])?;
+                }
+            }
         }
         // CR 608.2c: the actual result after replacement: an object
         // that went elsewhere was not moved "this way".
@@ -1167,12 +1172,14 @@ fn commit_moves(
             continue;
         }
         if let Some(source) = linked_source {
-            rules_txn.link_exile_return(
-                source,
-                movement.successor,
-                actual.id.occurrence.clone(),
-                matches!(to, Destination::ExileLinkedToSource { .. }),
-            );
+            for successor in movement.landed() {
+                rules_txn.link_exile_return(
+                    source,
+                    successor,
+                    actual.id.occurrence.clone(),
+                    matches!(to, Destination::ExileLinkedToSource { .. }),
+                );
+            }
         }
         if !result.events.contains(&actual.id.occurrence) {
             result.events.push(actual.id.occurrence.clone());
@@ -1253,7 +1260,7 @@ fn surviving_move_members(
             object: Ref::BoundVar { .. },
         }
         | SetExpr::Captured {} => txn.resolution_capture_members(txn.kernel_root()?)?,
-        SetExpr::LinkedExile {} => linked_members(txn)?,
+        SetExpr::LinkedExile { .. } => linked_members(txn)?,
         _ => vec![],
     };
     Ok(objects
@@ -1278,7 +1285,7 @@ fn surviving_move_members(
                     object: Ref::BoundVar { .. },
                 }
                 | SetExpr::Captured {}
-                | SetExpr::LinkedExile {} => captured.contains(o),
+                | SetExpr::LinkedExile { .. } => captured.contains(o),
                 SetExpr::One {
                     object:
                         Ref::EventObject {
@@ -1437,11 +1444,11 @@ fn move_performable(
     if !txn.is_live(player) {
         return Ok(false);
     }
-    // CR 701.40a: any card can be manifested.
+    // CR 701.40a, 708.3: the printed face cannot restrict entry.
     if matches!(
         to,
         Destination::Battlefield {
-            face_down: true,
+            face_down: Some(_),
             ..
         }
     ) {
@@ -1487,7 +1494,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     } else {
         &[]
     };
-    let linked = if matches!(what, SetExpr::LinkedExile {}) {
+    let linked = if matches!(what, SetExpr::LinkedExile { .. }) {
         linked_members(txn)?
     } else {
         vec![]
@@ -1529,20 +1536,22 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
             result
                 .objects
                 .iter()
-                .any(|member| member.successor == Some(*object))
+                .flat_map(ResultObject::arrivals)
+                .any(|arrival| arrival.successor == *object)
         }),
         SetExpr::Revealed { var, .. } => matches!(task.bindings.get(var),
                 Some(Binding::Inspected { cards, .. }) if cards.contains(object)),
-        SetExpr::LinkedExile {} => linked.contains(object),
+        SetExpr::LinkedExile { .. } => linked.contains(object),
         // CR 400.7e: the card the event object became, and only it.
         SetExpr::One {
             object:
-                successor @ Ref::EventObject {
-                    role: mtg_contracts::kir::EventObjectRole::ZoneChangeSuccessor,
+                Ref::EventObject {
+                    role: role @ mtg_contracts::kir::EventObjectRole::ZoneChangeSuccessor,
                 },
-        } => {
-            matches!(txn.evaluated_object(task, successor), Ok(Resolved::Present(id)) if id == *object)
-        }
+        } => entry
+            .kind
+            .event_binding()
+            .is_ok_and(|binding| binding.live_objects(txn, *role).contains(object)),
         _ => true,
     };
     if objects.is_empty()

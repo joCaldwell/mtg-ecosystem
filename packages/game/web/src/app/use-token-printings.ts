@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { sameOriginRead } from '../session/effects/browser.ts';
 import type { TrailStep } from '../session/read-state.ts';
-import { isOwnOriginRoute, steppedAbilities, type TokenNamed, type TokenPrinting, type TokenPrintings } from '../presentation/live-play.ts';
+import { isOwnOriginRoute, steppedAbilities, type TokenNamed, type TokenPrinting, type TokenPrintings } from '../presentation/live-printings.ts';
 
 /** The deck-builder's per-read cap (`TOKEN_PRINTINGS_LIMIT`). */
 const PER_READ = 100;

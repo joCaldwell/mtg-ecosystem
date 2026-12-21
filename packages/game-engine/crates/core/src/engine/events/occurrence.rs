@@ -3,18 +3,6 @@ use mtg_contracts::kir::PlayerAction;
 
 impl RulesTxn {
     #[inline]
-    pub(in crate::engine) fn apply_move(
-        &mut self,
-        object: ObjectId,
-        destination: Zone,
-        arg2: (Option<(PlayerId, CardFace)>, bool),
-        movement: MoveContext<'_>,
-        modifiers: battlefield_entry::EntryModifiers,
-    ) -> Result<Option<MoveOutcome>, String> {
-        apply_move(self, object, destination, arg2, movement, modifiers)
-    }
-
-    #[inline]
     pub(crate) fn apply_occurrence(
         &mut self,
         proposed: &ProposedEvent,
@@ -69,359 +57,6 @@ impl RulesTxn {
     ) -> Result<EventFacts, String> {
         apply_occurrence_leaf(self, proposed, before, authority, movement)
     }
-}
-
-fn apply_move(
-    txn: &mut RulesTxn,
-    object: ObjectId,
-    destination: Zone,
-    intent: (Option<(PlayerId, CardFace)>, bool),
-    movement: MoveContext<'_>,
-    modifiers: battlefield_entry::EntryModifiers,
-) -> Result<Option<MoveOutcome>, String> {
-    let object = &object;
-    let o = txn.current(*object)?.clone();
-    let owner = txn
-        .state
-        .rules
-        .cards
-        .get(&object.card)
-        .ok_or("missing movement card")?
-        .owner;
-    let prior = movement.prior.unwrap_or(txn);
-    let intended_exile = destination == Zone::Exile;
-    let draft = (destination == Zone::Battlefield)
-        .then(|| move_draft(prior, &o, owner, destination, intent, &modifiers))
-        .transpose()?;
-    let settlement =
-        super::replacement::settle_move(prior, *object, destination, movement, draft.as_ref());
-    let mut redirect = txn.defer_replacement(settlement)?;
-    let mut destination = redirect
-        .as_ref()
-        .map_or(destination, |redirect| redirect.destination);
-    let mut entering = if destination == Zone::Battlefield {
-        draft.ok_or("battlefield entry has no move proposal")?
-    } else {
-        move_draft(
-            movement.prior.unwrap_or(txn),
-            &o,
-            owner,
-            destination,
-            intent,
-            &modifiers,
-        )?
-    };
-    let mut copied = None;
-    let mut attacking = None;
-    if destination == Zone::Battlefield {
-        let entered = movement
-            .prior
-            .unwrap_or(txn)
-            .enter_as_copy(*object, &mut entering, None);
-        match txn.defer_replacement(entered)? {
-            battlefield_entry::EntryCopy::Entered(additions) => copied = additions,
-            // CR 303.4g: from the stack it goes to its owner's graveyard;
-            // from any other zone it stays where it is.
-            battlefield_entry::EntryCopy::Hostless if o.zone == Zone::Stack => {
-                let graveyard = Zone::Graveyard { owner };
-                let prior = movement.prior.unwrap_or(txn);
-                let settlement =
-                    super::replacement::settle_move(prior, *object, graveyard, movement, None);
-                redirect = txn.defer_replacement(settlement)?;
-                destination = redirect.as_ref().map_or(graveyard, |r| r.destination);
-                if destination == Zone::Battlefield {
-                    return Err("hostless Aura redirected to the battlefield".into());
-                }
-                let prior = movement.prior.unwrap_or(txn);
-                entering = move_draft(prior, &o, owner, destination, intent, &modifiers)?;
-            }
-            battlefield_entry::EntryCopy::Hostless => return Ok(None),
-        }
-    }
-    let destination = &destination;
-    let successor = entering.id;
-    let face_down_entry = entering.face_down.is_some();
-    if intent.1 && (*destination != Zone::Stack || successor.face != CardFace::Front) {
-        return Err("face-down cast outside the stack".into());
-    }
-    // CR 304.4, 307.4, 712.11b: an instant or sorcery cannot enter, unless
-    // face down as a creature (CR 701.40a).
-    if *destination == Zone::Battlefield
-        && !face_down_entry
-        && matches!(
-            txn.card_definition(object.card)?
-                .face(successor.face)
-                .ok_or("card has no selected face")?
-                .characteristics
-                .kind,
-            CardKind::Instant | CardKind::Sorcery
-        )
-    {
-        return Err("an instant or sorcery cannot enter the battlefield".into());
-    }
-    // CR 111.8: once a token has left the battlefield it cannot move again.
-    if txn
-        .state
-        .rules
-        .tokens
-        .get(&object.card)
-        .is_some_and(|t| t.is_token(&o))
-        && o.zone != Zone::Battlefield
-    {
-        return Err("token cannot move again after leaving battlefield".into());
-    }
-    txn.retain_source_lki(*object, o.zone == Zone::Battlefield)?;
-    if o.zone == Zone::Battlefield && o.phased_out.is_some() {
-        txn.strand_indirect_members(*object);
-    }
-    if let Zone::Hand { owner: p }
-    | Zone::Graveyard { owner: p }
-    | Zone::Library { owner: p }
-    | Zone::Command { owner: p } = destination
-        && *p != owner
-    {
-        return Err("zone owner invariant".into());
-    }
-    if txn
-        .state
-        .rules
-        .match_state
-        .as_ref()
-        .is_some_and(|m| m.setup.is_none())
-        && o.zone == (Zone::Library { owner })
-        && *destination == (Zone::Hand { owner })
-    {
-        let oracle_id = txn.state.rules.cards[&object.card].oracle_id.clone();
-        txn.remember_draw(owner, oracle_id);
-    }
-    txn.rules_mut()
-        .mana_ability_uses
-        .retain(|k| k.source != *object);
-    txn.rules_mut()
-        .activation_uses
-        .retain(|k| k.source != *object);
-    txn.rules_mut()
-        .commander_returns
-        .retain(|id| id.card != object.card);
-    if txn.state.rules.commanders.history(object.card).is_some()
-        && matches!(destination, Zone::Graveyard { .. } | Zone::Exile)
-    {
-        txn.rules_mut().commander_returns.insert(successor);
-    }
-    // CR 716.3d: the permission belongs to the applied Adventure rule
-    // and to this actual exile incarnation.
-    if *destination == Zone::Exile
-        && redirect.as_ref().is_some_and(|change| {
-            change
-                .applied
-                .iter()
-                .any(|key| matches!(key, MoveReplacementKey::Adventure { .. }))
-        })
-    {
-        entering.exile_permission = Some(ExilePermission {
-            player: o.controller,
-            designation: ExileDesignation::Adventure,
-            action: mtg_contracts::kir::PlayAction::Play,
-            after_turn: None,
-        });
-    }
-    let mut exile_counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
-    if intended_exile && *destination == Zone::Exile {
-        for (kind, count) in modifiers.counters {
-            exile_counters.entry(kind.clone()).or_default().add(count);
-        }
-    }
-    // CR 406.3: the one entry of a card exiled face down; only the players
-    // its instruction allows may look at it (CR 702.75a's inspector).
-    // CR 702.143a: a foretold card is face down; its owner may look at it
-    // and cast it on a later turn by its designation. CR 702.62a: a
-    // suspended card is exiled face up with its counters.
-    let mut face_down = modifiers.exiled_face_down;
-    if let Some(player) = movement.hand_exile
-        && *destination == Zone::Exile
-        && o.zone == (Zone::Hand { owner: player })
-        && let Some(action) = txn.physical_definition(object.card)?.hand_exile.clone()
-    {
-        match action.exiled {
-            HandExiled::Foretold { .. } => {
-                face_down = Some(FaceDownExile::seen_by(player));
-                entering.exile_permission = Some(ExilePermission {
-                    player,
-                    designation: ExileDesignation::Foretold,
-                    action: mtg_contracts::kir::PlayAction::Cast,
-                    after_turn: Some(txn.state.rules.turn.number),
-                });
-            }
-            HandExiled::WithCounters { counter, amount } => {
-                exile_counters
-                    .entry(counter)
-                    .or_default()
-                    .add(&Quantity::from(i64::from(amount)));
-            }
-        }
-    }
-    if *destination == Zone::Exile {
-        entering.exiled_face_down = face_down;
-    }
-    // CR 400.7, 613.7d/m: only the final destination earns a time.
-    // The new nonbattlefield object already has its owner's APNAP rank.
-    if matches!(destination, Zone::Graveyard { .. })
-        && ability_layers::graveyard_grantor(txn.physical_definition(object.card)?)
-    {
-        let boundary = movement.member_time.or_else(|| {
-            movement
-                .prior
-                .map(|prior| prior.state.rules.timestamps.next())
-        });
-        entering.keyword_timestamp = Some(timestamps::allocate_shared(txn, boundary)?);
-    }
-    if *destination == Zone::Exile && !exile_counters.is_empty() {
-        let timestamp = txn.allocate_timestamp(movement.prior)?;
-        let placements = battlefield_entry::place_entry_counters(
-            movement.prior.unwrap_or(txn),
-            *object,
-            &mut entering,
-            None,
-            exile_counters,
-            &BTreeMap::new(),
-            timestamp,
-        );
-        for placed in txn.defer_replacement(placements)? {
-            txn.record_quantity(placed);
-        }
-    }
-    if *destination == Zone::Battlefield {
-        let timestamp = txn.allocate_timestamp(movement.prior)?;
-        if entering.battlefield_entry_timestamp != Some(timestamp) {
-            return Err("move proposal timestamp differs from settlement".into());
-        }
-        let prior = movement.prior.unwrap_or(txn);
-        let replacements =
-            prior.apply_entry_replacements(*object, &mut entering, &modifiers, None, copied);
-        for placed in txn.defer_replacement(replacements)? {
-            txn.record_quantity(placed);
-        }
-        // CR 508.4: what it attacks is chosen as it enters, from the settled
-        // entrant.
-        if let Some(attack) = modifiers.attacking {
-            let prior = movement.prior.unwrap_or(txn);
-            let settled = prior.settle_entry_attack(&entering, None, attack);
-            attacking = txn.defer_replacement(settled)?;
-        }
-    }
-    txn.remove_from_combat(*object);
-    txn.remove_object_bound_effects(*object);
-    txn.remove_graveyard_member(*object, o.zone)?;
-    for library in txn.rules_mut().libraries.values_mut() {
-        library.retain(|c| *c != object.card);
-    }
-    if let Zone::Library { owner } = destination {
-        txn.rules_mut()
-            .libraries
-            .entry(*owner)
-            .or_default()
-            .push(object.card);
-    }
-    txn.rules_mut().objects.insert(object.card, entering);
-    if let Some(defender) = attacking {
-        txn.enter_attacking(successor, defender);
-    }
-    if o.zone == Zone::Stack && *destination == Zone::Battlefield {
-        txn.carry_spell_changes(*object, successor)?;
-    }
-    // CR 708.9: a face-down permanent or spell leaving for any zone other
-    // than the battlefield is revealed to all players as it moves. Public
-    // zones show it; a hand or library keeps that public knowledge.
-    if o.face_down.is_some() && !face_down_entry {
-        if *destination != Zone::Battlefield {
-            publish::table_events::push_reveal(
-                txn,
-                kir::Shown::All,
-                owner,
-                o.zone,
-                &[*object],
-                None,
-            )?;
-        }
-        match *destination {
-            Zone::Hand { owner } => txn.remember_revealed_hand(owner, &[successor])?,
-            Zone::Library { .. } => txn.remember_revealed_library_top(successor),
-            _ => {}
-        }
-    } else if matches!(destination, Zone::Library { .. })
-        && !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
-        && o.exiled_face_down.is_none()
-        && !txn.state.rules.tokens.contains_key(&object.card)
-    {
-        // CR 400.2: a card seen in a public zone stays known where it lands;
-        // a token or copy ceases there (CR 704.5d-e) and is never remembered.
-        txn.remember_revealed_library_top(successor);
-    }
-    Ok(Some(MoveOutcome {
-        previous: *object,
-        successor,
-        from: o.zone,
-        destination: *destination,
-        redirect,
-    }))
-}
-
-fn move_draft(
-    prior: &RulesTxn,
-    previous: &Object,
-    owner: PlayerId,
-    destination: Zone,
-    (intended, face_down_cast): (Option<(PlayerId, CardFace)>, bool),
-    modifiers: &battlefield_entry::EntryModifiers,
-) -> Result<Object, String> {
-    // CR 712.6a,e, 712.8–11: use the chosen face on cast or land play,
-    // retain it on spell resolution, and otherwise use the front.
-    let face = match destination {
-        Zone::Battlefield if previous.zone == Zone::Stack => previous.id.face,
-        Zone::Battlefield | Zone::Stack => intended.map_or(CardFace::Front, |(_, face)| face),
-        _ => CardFace::Front,
-    };
-    // CR 702.37c, 708.3–4, 708.9: only a face-down cast, a face-down
-    // permanent spell resolving or a manifest (CR 701.40a) enters face down.
-    let face_down = match destination {
-        Zone::Stack => face_down_cast.then_some(FaceDown::Cast),
-        Zone::Battlefield if previous.zone == Zone::Stack => previous.face_down,
-        Zone::Battlefield => modifiers.manifested.then_some(FaceDown::Manifested),
-        _ => None,
-    };
-    // CR 400.7: both preview and commit use the same successor incarnation.
-    let successor = ObjectId {
-        face,
-        incarnation: previous
-            .id
-            .incarnation
-            .checked_add(1)
-            .ok_or("incarnation resource limit")?,
-        ..previous.id
-    };
-    let controller = match destination {
-        Zone::Battlefield => intended.map_or(previous.controller, |(player, _)| player),
-        Zone::Stack => intended.map_or(owner, |(player, _)| player),
-        _ => owner,
-    };
-    let mut draft = prior.new_zone_object(
-        successor,
-        controller,
-        destination,
-        face_down,
-        (destination == Zone::Battlefield).then(|| prior.state.rules.timestamps.next()),
-        modifiers,
-    );
-    // CR 702.109a: an alternative cost can grant haste before entry
-    // characteristics are read.
-    if destination == Zone::Battlefield
-        && let Some(spell) = modifiers.resolving_spell
-    {
-        draft.entry_haste = prior
-            .paid_permanent_completion(prior.entry(spell)?)?
-            .is_some_and(|completion| completion.grant_haste);
-    }
-    Ok(draft)
 }
 
 fn apply_occurrence(txn: &mut RulesTxn, proposed: &ProposedEvent) -> Result<EventFacts, String> {
@@ -1316,26 +951,48 @@ fn apply_occurrence_leaf(
             if next.step == TurnStep::Upkeep && next.step != _txn.state.rules.turn.step {
                 _txn.rules_mut().players[owner.0 as usize].upkeeps += 1;
             }
-            let previous = std::mem::replace(&mut _txn.rules_mut().turn, next.clone());
+            let previous =
+                (*std::mem::replace(&mut _txn.rules_mut().turn, Shared::new(next.clone()))).clone();
             let previous_owner = std::mem::replace(&mut _txn.rules_mut().turn_owner, *owner);
             _txn.rules_mut().active = _txn.is_live(*owner).then_some(*owner);
             if next.step != previous.step || next.number != previous.number {
                 expired_effects.extend(_txn.expire_at_step_start(&previous, previous_owner));
             }
             if next.number != previous.number {
-                _txn.rules_mut().mana_ability_uses.clear();
-                _txn.rules_mut().activation_uses.clear();
-                _txn.rules_mut().trigger_uses.clear();
-                _txn.rules_mut().action_uses.clear();
+                if !_txn.state.rules.mana_ability_uses.is_empty() {
+                    _txn.rules_mut().mana_ability_uses.clear();
+                }
+                if !_txn.state.rules.activation_uses.is_empty() {
+                    _txn.rules_mut().activation_uses.clear();
+                }
+                if !_txn.state.rules.trigger_uses.is_empty() {
+                    _txn.rules_mut().trigger_uses.clear();
+                }
+                if !_txn.state.rules.action_uses.is_empty() {
+                    _txn.rules_mut().action_uses.clear();
+                }
                 _txn.rules_mut().history.rotate(next.number);
                 _txn.retire_random_outcomes(next.number);
                 _txn.retire_votes(next.number);
-                _txn.rules_mut().play_permission_uses = std::array::from_fn(|_| vec![]);
+                if _txn
+                    .state
+                    .rules
+                    .play_permission_uses
+                    .iter()
+                    .any(|uses| !uses.is_empty())
+                {
+                    _txn.rules_mut().play_permission_uses = std::array::from_fn(|_| vec![]);
+                }
                 let active = _txn.state.rules.active;
-                for o in _txn.rules_mut().objects.values_mut() {
-                    if o.zone == Zone::Battlefield && Some(o.controller) == active {
-                        o.attack_ready = true;
-                    }
+                if active.is_some() {
+                    _txn.rules_mut().objects.mutate_where(
+                        |o| {
+                            o.zone == Zone::Battlefield
+                                && Some(o.controller) == active
+                                && !o.attack_ready
+                        },
+                        |o| o.attack_ready = true,
+                    );
                 }
             }
             let phased_in = if next.step == TurnStep::Untap {
@@ -1355,6 +1012,11 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
+        ProposedEvent::Mutate {
+            object,
+            spell,
+            over,
+        } => merge::apply(_txn, *object, *spell, *over, movement)?,
         // CR 701.27a, 708.8, 712.15: the same permanent changes face.
         // CR 613.7f-g,m: both operations refresh its keyword timestamp.
         ProposedEvent::ChangeFace { object, change } => {
@@ -1402,8 +1064,9 @@ fn apply_occurrence_leaf(
                                 == FaceDownKind::Megamorph
                         }
                         Some(mtg_view::FaceUpRoute::ManaCost)
-                            if prior.face_down == Some(FaceDown::Manifested)
-                                && definition.characteristics.has_type(CardKind::Creature) =>
+                            if prior.face_down.is_some_and(|origin| {
+                                origin.mana_turn_up(&definition.characteristics)
+                            }) =>
                         {
                             false
                         }
@@ -1666,7 +1329,7 @@ fn apply_occurrence_leaf(
                     resolving_spell: authority.resolving_spell(*object),
                     effects: authority.entry_effects(*object),
                     attacking: entry.attacking,
-                    manifested: entry.manifested,
+                    face_down: entry.face_down,
                     exiled_face_down: entry.exiled_face_down,
                 },
             )?;

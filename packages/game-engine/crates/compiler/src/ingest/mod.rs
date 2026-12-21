@@ -4,6 +4,10 @@ use super::*;
 
 mod printed;
 mod schema5;
+
+/// CR 709.5a: the one shared type line an admitted Room prints on each half.
+pub(crate) const ROOM_TYPE_LINE: &str = "Enchantment — Room";
+
 pub(crate) use schema5::{
     CurrentEvidence, Schema5Evidence, VerifiedRow, current_manifest, verify_current_fixture,
     verify_pinned_fixture,
@@ -116,13 +120,17 @@ fn present_keywords<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Source {
+    pub(crate) fn is_leveler(&self) -> bool {
+        self.layout == "leveler"
+    }
+
     /// Scryfall's `keywords` list, or `None` when the source omits it.
     pub(crate) fn keywords(&self) -> Option<&[String]> {
         self.keywords.as_deref()
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct SourceFace {
     pub(crate) name: String,
     pub(crate) oracle_text: String,
@@ -218,12 +226,20 @@ pub(crate) struct CardSource {
     pub(crate) faces: Vec<(SourceFace, ParseResult)>,
     pub(crate) ast_sha256: String,
     pub(crate) verified_faces: bool,
+    /// CR 709.5: a split card whose halves share an Enchantment — Room type
+    /// line. Kept apart from `faces`, which composition takes.
+    room: bool,
 }
 
 impl CardSource {
     /// The card's printed colors (Scryfall's top-level `colors`).
     pub(crate) fn printed_colors(&self) -> Option<&[Color]> {
         self.source.colors.as_deref()
+    }
+
+    /// CR 709.5: a split card whose halves share an Enchantment — Room type line.
+    pub(crate) fn is_room(&self) -> bool {
+        self.room
     }
 }
 
@@ -250,10 +266,11 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
         return Err(invalid("source", "missing or mismatched card identity"));
     }
     let layout = match source.layout.as_str() {
-        "normal" | "saga" | "class" => FaceLayout::Single,
+        "normal" | "saga" | "class" | "leveler" | "mutate" => FaceLayout::Single,
         "modal_dfc" => FaceLayout::ModalDoubleFaced,
         "transform" => FaceLayout::Transforming,
         "adventure" => FaceLayout::Adventurer,
+        "prepare" => FaceLayout::Preparation,
         "split" => FaceLayout::Split,
         layout => return Err(unsupported("source.layout", format!("layout:{layout}"))),
     };
@@ -287,17 +304,15 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
             }
             let faces = <[SourceFace; 2]>::deserialize(faces)
                 .map_err(|e| invalid("source.card_faces", e.to_string()))?;
-            if layout == FaceLayout::Split {
-                // CR 709.5, 702.102: each shell needs its own rules.
-                if faces
+            // CR 709.5, 709.5a: a Room's halves share one Enchantment — Room
+            // type line; any other Room shell is refused.
+            if layout == FaceLayout::Split
+                && faces
                     .iter()
                     .any(|f| f.type_line.split_whitespace().any(|t| t == "Room"))
-                {
-                    return Err(unsupported("source.type_line", "subtype:Room"));
-                }
-                if source.keywords().into_iter().flatten().any(|k| k == "Fuse") {
-                    return Err(unsupported("source.keywords", "keyword:fuse"));
-                }
+                && !faces.iter().all(|f| f.type_line == ROOM_TYPE_LINE)
+            {
+                return Err(unsupported("source.type_line", "subtype:Room"));
             }
             if source.name != format!("{} // {}", faces[0].name, faces[1].name) {
                 return Err(invalid(
@@ -305,10 +320,13 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
                     "card name does not match its printed parts",
                 ));
             }
-            // CR 709.4b, 716.2, 202.2: split and adventurer parts have no color indicator,
+            // CR 709.4b, 716.2, 723.2, 202.2: split and inset parts have no color indicator,
             // and each part's colors follow its own mana cost; double-faced
             // faces print their colors (CR 712.6).
-            let colors_from_cost = matches!(layout, FaceLayout::Adventurer | FaceLayout::Split);
+            let colors_from_cost = matches!(
+                layout,
+                FaceLayout::Adventurer | FaceLayout::Preparation | FaceLayout::Split
+            );
             if faces.iter().any(|face| {
                 face.colors.is_some() == colors_from_cost
                     || (colors_from_cost && face.color_indicator.is_some())
@@ -367,7 +385,13 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
             .complete()?;
         faces.push((source, result));
     }
+    let room = layout == FaceLayout::Split
+        && faces.len() == 2
+        && faces
+            .iter()
+            .all(|(face, _)| face.type_line == ROOM_TYPE_LINE);
     Ok(CardSource {
+        room,
         layout,
         record: record.clone(),
         source,

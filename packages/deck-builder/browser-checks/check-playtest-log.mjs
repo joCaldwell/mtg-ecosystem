@@ -141,6 +141,9 @@ assert.ok(view.session.log.length > normalLog);
 const stored = structuredClone(view.session.log);
 
 await openLog();
+// Opened during an opponent's turn, the table shows that player's hand.
+assert.equal(f().active, 1);
+await page.locator(`[data-play-hand] [data-play-id="${f().zones.hand.find((id) => f().objects[id].owner === 1)}"]`).first().waitFor();
 assert.match(await drawer.getByRole('button', { name: /^Opening/ }).innerText(), /Kept 6, 2 mulligans/);
 assert.ok(await drawer.getByRole('group', { name: 'Game totals' }).isVisible());
 

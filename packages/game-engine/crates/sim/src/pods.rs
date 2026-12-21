@@ -3,13 +3,14 @@
 //! measured window and go through the ordinary snapshot verifier.
 use crate::events::{EventSink, drain};
 use crate::play::{
-    ClaimedEnd, DECISION_LIMIT, TURN_LIMIT, WORK_LIMIT, complete, observe, seed_for, verify_end,
+    ClaimedEnd, DECISION_LIMIT, TURN_LIMIT, WORK_LIMIT, complete, observe_cached, seed_for,
+    verify_end,
 };
 use crate::policy::{Policy, Strategy};
 use mtg_contracts::Catalog;
 use mtg_core::{
-    Advance, Budget, BuildIdentity, Game, MatchConfig, PlayerId, Prepared, QueryValue,
-    SnapshotVerifier, TraceMode,
+    Advance, Budget, BuildIdentity, Game, MatchConfig, PlayerId, Prepared, PublicViewCache,
+    QueryValue, SnapshotVerifier, TraceMode,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -170,10 +171,8 @@ impl<'a> PodSource<'a> {
             Self::Embedded(profile) => {
                 let config = case.config(&profile.name)?;
                 let starting = config.starting_player.0;
-                let prepared = timed(admission_ns, || {
-                    Prepared::admit_pod(profile.catalog().clone(), config)
-                })
-                .map_err(|error| error.to_string())?;
+                let prepared = timed(admission_ns, || Prepared::admit_profile(profile, config))
+                    .map_err(|error| error.to_string())?;
                 Ok((prepared, starting, None))
             }
             Self::Dynamic(template) => {
@@ -350,6 +349,7 @@ fn play(
         analytics::AnalyticsSink::new(source.catalog(), game.config(), game.turn().number)
     });
     let mut strategy = Strategy::new(source.catalog(), Policy::Develop, [0; 4]);
+    let mut view_cache = PublicViewCache::default();
     let mut placements = Placements::default();
     let mut winner = None;
     let mut detail = None;
@@ -415,7 +415,14 @@ fn play(
         }
         let player = request.player;
         let observed = timed(&mut clocks.observation, || {
-            observe(&game, player, QUANTUM, &mut work, &mut query_calls)
+            observe_cached(
+                &game,
+                player,
+                QUANTUM,
+                &mut work,
+                &mut query_calls,
+                &mut view_cache,
+            )
         });
         let observation = match observed {
             Ok(observation) => observation,

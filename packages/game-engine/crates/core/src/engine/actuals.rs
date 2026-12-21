@@ -911,10 +911,12 @@ fn committed_counter_changes(
         }
     } else {
         for (member, movement) in outcome.moves().enumerate() {
-            if (movement.from != Zone::Battlefield && movement.destination == Zone::Battlefield)
-                || movement.destination == Zone::Exile
-            {
-                entry(member, movement.successor)?;
+            for part in movement.arrivals() {
+                if (movement.from != Zone::Battlefield && part.destination == Zone::Battlefield)
+                    || part.destination == Zone::Exile
+                {
+                    entry(member, part.successor)?;
+                }
             }
         }
     }
@@ -1410,8 +1412,9 @@ fn counter_placement_route(
         // CR 702.62a, 108.4a: the action or instruction puts the
         // counters on the new exiled object, which has no controller.
         if let Some(movement) = occurrence.actual.moves().nth(entry.member as usize)
-            && movement.destination == Zone::Exile
-            && movement.successor == object
+            && movement
+                .arrivals()
+                .any(|part| part.destination == Zone::Exile && part.successor == object)
             && let BatchCause::Instruction { player, .. } | BatchCause::SpecialAction { player, .. } =
                 cause
             && change.placed_by == [*player]
@@ -1821,7 +1824,7 @@ fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruc
         cursor,
         source_block,
         source,
-        successor: movement.successor,
+        successors: movement.landed().collect(),
     })
 }
 // CR 401.2, 402.3, 404.2, 406.3: the identities that become public in
@@ -1831,14 +1834,14 @@ fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruc
 pub(super) fn unordered_visibility_order(
     txn: &RulesTxn,
     objects: impl Iterator<Item = ObjectId>,
-) -> Vec<ObjectId> {
+) -> Result<Vec<ObjectId>, String> {
     unordered_visibility_order_with(txn, objects.map(|id| (id, ())))
 }
 
 fn unordered_visibility_order_with<K: Copy + Ord>(
     txn: &RulesTxn,
     objects: impl Iterator<Item = (ObjectId, K)>,
-) -> Vec<ObjectId> {
+) -> Result<Vec<ObjectId>, String> {
     let mut rows = objects
         .map(|(id, continuing_position)| {
             // A departed searcher can retain its found set in the saved
@@ -1870,22 +1873,28 @@ fn unordered_visibility_order_with<K: Copy + Ord>(
             };
             // A generated definition's Oracle ID embeds an engine ID. Its
             // visible template has a name and public printed characteristics.
-            let token = txn.state.rules.tokens.get(&id.card).map(|token| {
-                let definition = &token.definition;
-                let chars = &definition.characteristics;
-                (
-                    definition.name.as_str(),
-                    chars.kind,
-                    &chars.additional_types,
-                    &chars.subtypes,
-                    &chars.colors,
-                    chars.all_creature_types,
-                    &chars.power,
-                    &chars.toughness,
-                    &definition.keywords,
-                    &definition.protection_qualities,
-                )
-            });
+            let token = txn
+                .state
+                .rules
+                .tokens
+                .get(&id.card)
+                .map(|_| txn.physical_definition(id.card))
+                .transpose()?
+                .map(|definition| {
+                    let chars = &definition.characteristics;
+                    (
+                        definition.name.as_str(),
+                        chars.kind,
+                        &chars.additional_types,
+                        &chars.subtypes,
+                        &chars.colors,
+                        chars.all_creature_types,
+                        &chars.power,
+                        &chars.toughness,
+                        &definition.keywords,
+                        &definition.protection_qualities,
+                    )
+                });
             let key = (
                 card.owner,
                 zone,
@@ -1901,21 +1910,31 @@ fn unordered_visibility_order_with<K: Copy + Ord>(
                     .and_then(AttachmentHost::player),
                 continuing_position,
             );
-            (key, id)
+            Ok((key, id))
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, String>>()?;
     rows.sort_by(|(a, _), (b, _)| a.cmp(b));
-    rows.into_iter().map(|(_, successor)| successor).collect()
+    Ok(rows.into_iter().map(|(_, successor)| successor).collect())
 }
 
 fn graveyard_arrivals<'a>(
     txn: &RulesTxn,
     before: &RulesTxn,
     movements: impl Iterator<Item = &'a MoveOutcome>,
-) -> Vec<ObjectId> {
-    let arrivals = movements.filter_map(|movement| {
-        let Zone::Graveyard { .. } = movement.destination else {
-            return None;
+) -> Result<Vec<ObjectId>, String> {
+    // CR 731.3b: a merged permanent's cards keep the order their owner chose,
+    // so they take one place among the others. A pile's top is last.
+    let mut piles: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
+    let mut slots = Vec::new();
+    for movement in movements {
+        let mut pile: Vec<_> = movement
+            .arrivals()
+            .filter(|part| matches!(part.destination, Zone::Graveyard { .. }))
+            .map(|part| part.successor)
+            .collect();
+        pile.reverse();
+        let Some(first) = pile.first().copied() else {
+            continue;
         };
         // The ordered public zones can distinguish otherwise identical
         // predecessors. Cards in a hidden zone have no shared position.
@@ -1934,9 +1953,13 @@ fn graveyard_arrivals<'a>(
                 .map(|slot| (1, slot)),
             _ => None,
         };
-        Some((movement.successor, position))
-    });
-    unordered_visibility_order_with(txn, arrivals)
+        piles.insert(first, pile);
+        slots.push((first, position));
+    }
+    Ok(unordered_visibility_order_with(txn, slots.into_iter())?
+        .into_iter()
+        .flat_map(|first| piles.remove(&first).unwrap_or_default())
+        .collect())
 }
 
 fn publish_actuals(
@@ -1960,7 +1983,7 @@ fn publish_actuals(
         });
     // Reserve at the settlement boundary, before a trigger can capture a
     // successor and before general visibility walks the physical table.
-    let public_order = unordered_visibility_order(txn, hidden_departures.map(|object| object.id));
+    let public_order = unordered_visibility_order(txn, hidden_departures.map(|object| object.id))?;
     let battlefield = public_order
         .iter()
         .copied()
@@ -1974,7 +1997,7 @@ fn publish_actuals(
     }
     // CR 404.1–3: append once per settled wave. Only actual graveyard
     // arrivals enter the pile, and simultaneous arrivals use public facts.
-    for object in graveyard_arrivals(txn, before, movements()) {
+    for object in graveyard_arrivals(txn, before, movements())? {
         let Zone::Graveyard { owner } = txn.current(object)?.zone else {
             return Err("graveyard arrival changed zone before publication".into());
         };
@@ -1992,7 +2015,7 @@ fn publish_actuals(
             .filter(|movement| matches!(movement.from, Zone::Library { .. }))
             .filter_map(|movement| txn.current(movement.successor).ok())
             .filter(|object| matches!(object.zone, Zone::Hand { .. }));
-        let hand_order = unordered_visibility_order(txn, found.map(|object| object.id));
+        let hand_order = unordered_visibility_order(txn, found.map(|object| object.id))?;
         if hand_order.len() > 1 {
             for object in hand_order {
                 if let Zone::Hand { owner } = txn.current(object)?.zone {
@@ -2094,21 +2117,15 @@ fn publish_actuals(
             ..
         }) = member.facet(FacetKind::Damage)
             && let DamageRecipient::Player { player } = hit.recipient
-            && txn
-                .state
-                .rules
-                .commanders
-                .history(hit.source.object.card)
-                .is_some()
         {
             // CR 903.10a tracks the physical commander through zone,
-            // face and controller changes.
-            txn.rules_mut().commanders.record_damage(
-                hit.source.object.card,
-                player,
-                true,
-                &hit.amount,
-            )?;
+            // face and controller changes; CR 903.3c: a merged permanent is
+            // each of its commanders.
+            for card in txn.commander_cards(hit.source.components()) {
+                txn.rules_mut()
+                    .commanders
+                    .record_damage(card, player, true, &hit.amount)?;
+            }
         }
         if let Some(Facet::Mill { player, count }) = member.facet(FacetKind::Mill) {
             txn.remember_library_action(*player, OwnKnowledgeAction::Milled { count: *count })?;
@@ -2159,6 +2176,9 @@ fn publish_actuals(
         events.settled(before, cause, occurrences, &actuals);
     }
     txn.collect_triggers(before, occurrences, &actuals, trigger_order)?;
+    // CR 603.8: a state trigger checks after every settled batch, even one
+    // in the middle of a resolution.
+    txn.collect_state_triggers()?;
     txn.collect_linked_returns();
     // 5. Bounded procedures and the resolving counter step bind the
     // members from this publication.

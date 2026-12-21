@@ -174,11 +174,12 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             object(&tapped.what)?;
         }
-        T::Variant33(face_up) if face_up.trigger == ast::TriggerVariant33Trigger::TurnedFaceUp => {
+        T::Variant33(change) => {
             reads(&["what"])?;
-            object(&face_up.what)?;
+            object(&change.what)?;
         }
         T::AnyOf(_) => reads(&["events"])?,
+        T::UnlocksDoor(_) => reads(&["who", "door"])?,
         _ => return Err(trigger_field(name, "unlowered")),
     }
     Ok(())
@@ -498,7 +499,9 @@ pub(super) fn pattern(
                 let mut plain = printed.clone();
                 let relation = shared_value(printed, &mut plain, |operand| {
                     if super::linked_exile::read(operand) {
-                        Ok(SetExpr::LinkedExile {})
+                        Ok(SetExpr::LinkedExile {
+                            filter: kir::Pred::default(),
+                        })
                     } else {
                         Err(fail("characteristicRelations"))
                     }
@@ -1158,11 +1161,29 @@ pub(super) fn pattern(
                 }))
             })
         }
-        T::Variant33(face_up) => {
-            let attached = match object(&face_up.what) {
+        // CR 709.5h: "When you unlock this door": this half gets its unlocked
+        // designation, as the Room enters or later.
+        T::UnlocksDoor(unlock) => match card.door {
+            Some(half) if matches!(unlock.who.as_ref(), ast::PlayerRef::You(_)) => {
+                Ok(EventPattern::BecomesStatus {
+                    object: Pred::source(),
+                    status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Unlocked {
+                        half,
+                    }),
+                })
+            }
+            _ => Err(trigger_field(name, "who")),
+        },
+        T::Variant33(change) => {
+            let status = match change.trigger {
+                ast::TriggerVariant33Trigger::TurnedFaceUp => kir::ObjectStatus::FaceUp,
+                // CR 702.140d: this creature is what a mutating spell merged with.
+                ast::TriggerVariant33Trigger::Mutates => kir::ObjectStatus::Mutated,
+            };
+            let attached = match object(&change.what) {
                 Some(Subject::Source) => Some(EventPattern::BecomesStatus {
                     object: Pred::source(),
-                    status: kir::ObjectStatus::FaceUp,
+                    status,
                 }),
                 _ => None,
             };
@@ -1529,6 +1550,15 @@ fn event_alternative(first: EventPattern, second: EventPattern) -> EventPattern 
             first: Box::new(first),
             second: Box::new(second),
         },
+    }
+}
+
+/// CR 603.8: the body of a state trigger, which names no event and so no
+/// [`pattern`]; `None` for every event trigger.
+pub(super) fn state(trigger: &ast::Trigger) -> Option<&ast::TriggerState> {
+    match trigger {
+        ast::Trigger::State(state) => Some(state),
+        _ => None,
     }
 }
 

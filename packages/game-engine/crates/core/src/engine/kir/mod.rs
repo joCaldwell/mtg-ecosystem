@@ -487,7 +487,7 @@ fn resolved_kernel_set(
                     measured = entry
                         .kind
                         .event_binding()?
-                        .measured_object(txn, *role)
+                        .measured_object(txn, *role)?
                         .ok_or("missing comparison subject")?;
                     event = Some((*role, measured.object));
                     &measured
@@ -521,7 +521,7 @@ fn resolved_kernel_set(
                         entry
                             .kind
                             .event_binding()?
-                            .measured_object(txn, *role)
+                            .measured_object(txn, *role)?
                             .ok_or("unbound event exclusion")?
                             .object
                     }
@@ -620,7 +620,7 @@ fn count_graveyard(txn: &RulesTxn, owner: PlayerId, you: PlayerId, filter: &Pred
             .iter()
             .filter(|facts| {
                 let card = triggers::Frozen {
-                    name: None,
+                    names: None,
                     facts,
                     token: false,
                     commander: None,
@@ -816,6 +816,10 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         Amount::CostPayments { identity } => {
             let source = txn.source_facts(txn.entry(frame.stack_id)?)?;
             history_query::payments(txn, &source.restored_object(), identity, None)
+        }
+        Amount::Mutations {} => {
+            let source = txn.source_facts(txn.entry(frame.stack_id)?)?;
+            Ok((source.merged.len().saturating_sub(1) as i64).into())
         }
         Amount::Var {
             of: Ref::AnnouncedX,

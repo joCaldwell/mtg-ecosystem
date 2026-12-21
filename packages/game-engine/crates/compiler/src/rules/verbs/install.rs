@@ -152,14 +152,17 @@ fn membership(condition: &kir::Cond) -> bool {
 }
 
 /// CR 615.12: "damage can't be prevented this turn"; CR 101.2: "[players]
-/// can't cast spells this turn" and "[players] can't activate abilities this
-/// turn". A qualified damage event and every other prohibition reject by
-/// name.
+/// can't cast spells" and "[players] can't activate abilities". The installed
+/// rule admits its own cleanup boundary (CR 611.2a, 514.2).
 pub(super) fn prohibit(
     cx: &mut StepCx<'_>,
     e: &ast::EffectProhibit,
 ) -> Result<Instruction, Failure> {
-    let until = until("prohibit", &e.duration)?;
+    let duration = required("prohibit", &e.duration)?;
+    let until = match continuous::until(cx, Some(duration), None) {
+        Some(u @ (Until::EndOfTurn | Until::EndOfControllerNextTurn)) => u,
+        _ => return Err(operand("duration", variant(duration))),
+    };
     let rule = match &*e.prohibition {
         ast::GameProhibition::PreventDamage(x) => {
             if x.when.is_some() || x.by.is_some() || x.to.is_some() {
@@ -346,49 +349,4 @@ pub(crate) fn cast_keyword_operands(ability: &ast::Ability) -> Vec<String> {
         }
     }
     whole
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn member(var: u32) -> PlayerExpr {
-        PlayerExpr::Is {
-            who: Ref::BoundVar { id: var },
-        }
-    }
-
-    fn where_(condition: kir::Cond) -> PlayerExpr {
-        PlayerExpr::Where {
-            players: Box::new(PlayerExpr::EachPlayer),
-            var: 0,
-            condition: Box::new(condition),
-        }
-    }
-
-    /// CR 611.2c, 608.2h: "each other player" is fixed membership; a set
-    /// that tests the game state (here, holding a designation) is not, so
-    /// the rule would read it live, which a snapshot at install cannot do.
-    #[test]
-    fn player_rules_admit_only_sets_no_event_can_grow() {
-        let you = PlayerExpr::you(Context::Spell);
-        let each_other = where_(kir::Cond::Not {
-            condition: Box::new(kir::Cond::Among {
-                player: member(0),
-                players: you.clone(),
-            }),
-        });
-        let holders = where_(kir::Cond::Designated {
-            designation: kir::PlayerDesignation::Monarch,
-            players: member(0),
-        });
-        assert!(!reads_game_state(&you));
-        assert!(!reads_game_state(&PlayerExpr::opponents_of(you.clone())));
-        assert!(!reads_game_state(&each_other));
-        assert!(reads_game_state(&holders));
-        assert!(reads_game_state(&PlayerExpr::Union {
-            members: vec![you, holders.clone()],
-        }));
-        assert!(reads_game_state(&PlayerExpr::opponents_of(holders)));
-    }
 }

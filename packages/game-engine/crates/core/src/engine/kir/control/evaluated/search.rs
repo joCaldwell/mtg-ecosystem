@@ -684,7 +684,7 @@ fn complete_search(
     if is_group {
         // CR 101.4a: the pick stays face down in its library until every
         // searcher has picked.
-        let found = order_found_cards(txn, &search, found);
+        let found = order_found_cards(txn, &search, found)?;
         if !found.is_empty() {
             group.found.push((chooser, found));
         }
@@ -693,7 +693,7 @@ fn complete_search(
     if ordered_selection(&search) {
         return txn.route_found_cards(task, chooser, maximum, &search, found);
     }
-    let found = order_found_cards(txn, &search, found);
+    let found = order_found_cards(txn, &search, found)?;
     if search.reveal && !found.is_empty() {
         txn.commit(
             ProposedEvent::RevealFound {
@@ -749,7 +749,7 @@ fn order_found_cards(
     txn: &RulesTxn,
     search: &SearchSpec,
     mut found: Vec<ObjectId>,
-) -> Vec<ObjectId> {
+) -> Result<Vec<ObjectId>, String> {
     if matches!(search.to, Destination::Battlefield { .. })
         && search.from != SelectionZone::Graveyard
     {
@@ -758,7 +758,7 @@ fn order_found_cards(
         actuals::unordered_visibility_order(txn, found.into_iter())
     } else {
         found.sort();
-        found
+        Ok(found)
     }
 }
 fn search_cause(txn: &RulesTxn, task: &Task) -> Result<BatchCause, String> {
@@ -995,7 +995,7 @@ fn settle_group(
         Destination::Battlefield {
             tapped,
             attacking: None,
-            face_down: false,
+            face_down: None,
             counters,
             ..
         } if counters.is_empty() => *tapped,
@@ -1232,7 +1232,7 @@ fn validate_search(txn: &RulesTxn, task: &Task, progress: &SearchProgress) -> Re
             RulesTxn::search_enters(&search.to)
                 && valid_found(found)?
                 && (search.to == Destination::OneTappedRestOwnerHand
-                    || order_found_cards(txn, search, found.clone()) == *found)
+                    || order_found_cards(txn, search, found.clone())? == *found)
                 && txn.valid_entry_answers(
                     chooser,
                     maximum as usize,
@@ -1314,7 +1314,7 @@ fn valid_group(
             || !denoted.contains(owner)
             || !txn.valid_looked(root, *owner, cards, &locked)?
             || !txn.valid_search_answer(*owner, search, &bounds, cards)?
-            || order_found_cards(txn, search, cards.clone()) != *cards
+            || order_found_cards(txn, search, cards.clone())? != *cards
         {
             return Ok(false);
         }

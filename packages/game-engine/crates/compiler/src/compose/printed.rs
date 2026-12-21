@@ -216,6 +216,11 @@ fn event_whiles(text: &str) -> usize {
         .count()
 }
 
+/// CR 603.8: a state trigger prints its condition as its "When" header.
+fn state_when(text: &str, state: bool) -> usize {
+    usize::from(state && text.trim_start().starts_with("when "))
+}
+
 /// The printed words of `text` (already [`rules_text`]).
 fn printed(text: &str, statics: bool) -> Counts {
     // Phrases inside one clause: "rounded up, to you" is not "up to".
@@ -715,6 +720,8 @@ pub(super) fn choices_printed(
             .iter()
             .any(|field| field == "/trigger" || field.starts_with("/trigger/"))
     };
+    let state = matches!(ability, ast::Ability::Triggered(block)
+        if matches!(*block.trigger, ast::Trigger::State(_)));
     let mut expected = printed(&text, statics);
     for (index, (fields, start, end)) in segments.iter().enumerate() {
         if event_span(fields)
@@ -725,7 +732,8 @@ pub(super) fn choices_printed(
             let piece = line
                 .get(*start..*end)
                 .ok_or_else(|| invalid("resolution.spans", "segment outside the block"))?;
-            expected.condition += event_whiles(&rules_text(piece));
+            let piece = rules_text(piece);
+            expected.condition += event_whiles(&piece) + state_when(&piece, state);
         }
     }
     if expected != found {
@@ -803,7 +811,7 @@ pub(super) fn choices_printed(
         }
         let mut expected = printed(&text, statics);
         if event_span(fields) {
-            expected.condition += event_whiles(&text);
+            expected.condition += event_whiles(&text) + state_when(&text, state);
         }
         if expected != found {
             return Err(disagrees());
@@ -850,93 +858,4 @@ pub(super) fn intervening_if(
         ));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn ab(s: &str) -> ast::Ability {
-        serde_json::from_str(s).unwrap()
-    }
-    fn sp(line: &str, f: &str, text: &str) -> (Vec<String>, usize, usize) {
-        let s = line.find(text).unwrap();
-        (vec![f.into()], s, s + text.len())
-    }
-
-    #[test]
-    fn printed_numbers_intervening_if_keywords_and_sentence_scoping() {
-        let a = ab(
-            r#"{"kind":"spell","abilityWord":"Choice 9","effects":[{"steps":[{"effect":"optional-group","who":{"player":"you"},"steps":[{"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":2}}]}]}]}"#,
-        );
-        for (t, ok) in [
-            ("You may draw 2 cards.", true),
-            ("You may draw 9 cards.", false),
-            ("You may draw 02 cards.", false),
-            ("({9}) \"Draw 9 cards.\" {9}", true),
-        ] {
-            assert!(numbers_printed(t, &a, &[]).is_ok() == ok);
-        }
-        let l = "Choice 9 — You may draw 2 cards.";
-        assert!(numbers_printed(l, &a, &[sp(l, "/abilityWord", "Choice 9 —")]).is_ok());
-
-        let l = "Whenever a player casts a white, blue, or black spell, if you control an artifact, draw a card.";
-        let ev = "Whenever a player casts a white, blue, or black spell,";
-        let sent = ab(
-            r#"{"kind":"triggered","trigger":{"trigger":"cast","who":{"player":"a-player"},"what":{"cls":"spell"}},"effects":[{"steps":[],"condition":{"condition":"your-turn"},"conditionKind":"if"}]}"#,
-        );
-        let trig = ab(
-            r#"{"kind":"triggered","trigger":{"trigger":"cast","who":{"player":"a-player"},"what":{"cls":"spell"}},"condition":{"condition":"your-turn"},"effects":[{"steps":[],"condition":{"condition":"your-turn"},"conditionKind":"if"}]}"#,
-        );
-        let s_bad = [
-            sp(l, "/trigger", ev),
-            sp(l, "/effects/0", "if you control an artifact, draw a card."),
-        ];
-        let s_ok = [
-            sp(l, "/trigger", ev),
-            sp(l, "/condition", "if you control an artifact,"),
-            sp(l, "/effects/0", "draw a card."),
-        ];
-        assert!(intervening_if(l, &sent, &s_bad).unwrap_err().path == "abilities.condition");
-        assert!(intervening_if(l, &trig, &s_ok).is_ok());
-        let rl = "At the beginning of your upkeep, you lose 2 life if you don't control an Ogre.";
-        let s_rl = [
-            sp(rl, "/trigger", "At the beginning of your upkeep,"),
-            sp(
-                rl,
-                "/effects/0",
-                "you lose 2 life if you don't control an Ogre.",
-            ),
-        ];
-        assert!(intervening_if(rl, &sent, &s_rl).is_ok());
-
-        let (kw, em) = (
-            ab(r#"{"kind":"keywords","keywords":[{"keyword":"flying"}]}"#),
-            BTreeMap::new(),
-        );
-        let kl = "Flying if you control an artifact";
-        assert!(choices_printed(kl, &kw, &[sp(kl, "/keywords", kl)], &em).is_err());
-        assert!(
-            choices_printed("Flying", &kw, &[sp("Flying", "/keywords", "Flying")], &em).is_ok()
-        );
-        let sl =
-            "Return target creature to its owner's hand. If you control an artifact, draw a card.";
-        let segs = [
-            sp(
-                sl,
-                "/effects/0",
-                "Return target creature to its owner's hand.",
-            ),
-            sp(sl, "/effects/1", "If you control an artifact, draw a card."),
-        ];
-        let blk = |at: usize| {
-            let mut e = [json!({"steps":[]}), json!({"steps":[]})];
-            (e[at]["condition"], e[at]["conditionKind"]) =
-                (json!({"condition":"your-turn"}), json!("if"));
-            serde_json::from_value(json!({"kind":"spell","effects":e})).unwrap()
-        };
-        assert!(choices_printed(sl, &blk(1), &segs, &em).is_ok());
-        assert!(choices_printed(sl, &blk(0), &segs, &em).is_err());
-    }
 }

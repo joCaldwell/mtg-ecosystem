@@ -1,4 +1,4 @@
-//! Per-recipient mana value, additive animation and timestamps (CR 202.3, 611.3a, 613.6–8).
+//! Per-recipient mana value, additive animation and timestamps (CR 202.3, 205.1b, 608.2d, 611.3a, 613.6–8).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
@@ -13,6 +13,7 @@ const RISHKAR: &str = record!("761021ce-4559-464e-aa03-85c2fe78e267");
 const HIVE_TYRANT: &str = record!("6f0d8900-8460-4b31-8b67-eb4e470c3317");
 const GRAVITATIONAL_SHIFT: &str = record!("0411aead-9f77-435d-a343-635f23221cf7");
 const PARADISE_DRUID: &str = record!("e119869d-1f66-402b-8251-d351965cf0d3");
+const EMBODIMENT: &str = record!("ee1c7532-dc97-432d-964f-1c4087ab5248");
 
 #[test]
 fn opalescence_sizes_each_other_non_aura_and_obeys_timestamps() {
@@ -83,6 +84,35 @@ fn counters_flying_and_untapped_source_gate_continuous_effects() {
             "any; 0B Paradise Druid",
             "chk has_kw 0=hexproof; mana 0; col G",
             "tap 0=y; no_kw 0=hexproof",
+        ),
+    ]);
+}
+
+#[test]
+fn creature_types_in_addition_and_optional_animation() {
+    const EMB: &str = "0B Embodiment of Insight; 0H Forest; 0B Island; libs Forest*6";
+    run_cases(&[
+        (
+            "a Villain in addition, with haste, until end of turn",
+            &[record!("5f8941d8-f8f7-4ec3-86c3-88af8829080b")],
+            "0H Loki's Scepter; 1B Grizzly Bears; 0B Mountain*3; libs Forest*6",
+            "play 0 pay=2..=4 prio; to_choice; t 1; settle; chk ctrl 1=0; \
+             chk subtypes 1=Bear,Villain; chk has_kw 1=haste; recover; next_turn",
+            "ctrl 1=1; subtypes 1=Bear; no_kw 1=haste",
+        ),
+        (
+            "you may have the land become a creature: accepted",
+            &[EMBODIMENT],
+            EMB,
+            "land 1; to_choice; t 2; to_choice; chk reason=0:OptionalEffect; recover; opt y; settle",
+            "pt 2=3/3; has_type 2=Land; has_type 2=Creature; subtypes 2=Island,Elemental; has_kw 2=haste",
+        ),
+        (
+            "declined",
+            &[EMBODIMENT],
+            EMB,
+            "land 1; to_choice; t 2; to_choice; opt n; settle",
+            "kind 2=Land; no_pt 2=y; subtypes 2=Island",
         ),
     ]);
 }

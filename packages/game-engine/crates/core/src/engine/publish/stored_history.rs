@@ -374,6 +374,18 @@ impl<T> SharedRows<T> {
             charge: OnceLock::new(),
         }
     }
+    fn new_with_charge(rows: Vec<T>, charge: usize) -> Self {
+        let cell = OnceLock::new();
+        let _ = cell.set(charge);
+        Self {
+            rows,
+            bytes: OnceLock::new(),
+            charge: cell,
+        }
+    }
+    pub(in crate::engine) fn cached_charge(&self) -> Option<usize> {
+        self.charge.get().copied()
+    }
 }
 impl<T: Serialize> SharedRows<StoredRow<T>> {
     fn bytes_and_safe(&self) -> Result<(&[u8], bool), String> {
@@ -516,9 +528,9 @@ pub struct StoredViewBody {
 #[derive(Debug)]
 pub struct StoredViewData {
     pub(in crate::engine) choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
-    pub turn: TurnState,
+    pub turn: Shared<TurnState>,
     pub(in crate::engine) priority: Option<PlayerId>,
-    pub(in crate::engine) passed: Vec<PlayerId>,
+    pub(in crate::engine) passed: SmallPlayers,
     pub body: Arc<StoredViewBody>,
     // Cached canonical metadata length (with empty shared collections).
     metadata_len: OnceLock<usize>,
@@ -586,8 +598,8 @@ struct FlatStoredViewRef<'a> {
     live_turn_order: &'a Vec<PlayerId>,
     commanders: &'a [VisibleCommander],
     priority: Option<PlayerId>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    passed: &'a Vec<PlayerId>,
+    #[serde(skip_serializing_if = "SmallPlayers::is_empty")]
+    passed: &'a SmallPlayers,
     players: &'a [StoredPlayer],
     objects: &'a [StoredObject],
     stack: &'a StoredStack,
@@ -665,10 +677,12 @@ impl Serialize for StoredViewData {
 
 pub(in crate::engine) enum StoredObjects {
     Fresh(Vec<StoredObject>),
+    FreshWithCharge(Vec<StoredObject>, usize),
     Reused(Arc<SharedRows<StoredObject>>),
 }
 pub(in crate::engine) enum StoredPlayers {
     Fresh(Vec<StoredPlayer>),
+    FreshWithCharge(Vec<StoredPlayer>, usize),
     Reused(Arc<SharedRows<StoredPlayer>>),
 }
 pub(in crate::engine) enum StoredCommanders {
@@ -706,9 +720,9 @@ impl<'de> Deserialize<'de> for StoredPermittedView {
         FlatStoredViewOwned::deserialize(d).map(|flat| Self {
             data: Arc::new(StoredViewData {
                 choosing: flat.choosing,
-                turn: flat.turn,
+                turn: Shared::new(flat.turn),
                 priority: flat.priority,
-                passed: flat.passed,
+                passed: SmallPlayers::from(flat.passed),
                 body: Arc::new(StoredViewBody {
                     known_searched_hand: flat.known_searched_hand,
                     known_library_positions: flat.known_library_positions,
@@ -777,9 +791,9 @@ impl From<PermittedView> for StoredPermittedView {
         Self {
             data: Arc::new(StoredViewData {
                 choosing: choosing.as_ref().map(VisibleChoosing::convert),
-                turn,
+                turn: Shared::new(turn),
                 priority,
-                passed,
+                passed: SmallPlayers::from(passed),
                 body: Arc::new(StoredViewBody {
                     known_searched_hand,
                     known_library_positions,
@@ -815,6 +829,304 @@ impl From<PermittedView> for StoredPermittedView {
         }
     }
 }
+fn sync_visible_player_in_place(
+    old: &VisiblePlayer<super::StoredObjectHandle>,
+    new: &VisiblePlayer<super::StoredObjectHandle>,
+    target: &mut VisiblePlayer,
+) {
+    let VisiblePlayer {
+        temptations,
+        monarch,
+        citys_blessing,
+        exile,
+        graveyard,
+        library_shuffles,
+        poison_counters,
+        energy_counters,
+        player,
+        status,
+        life,
+        mana,
+        restricted_mana,
+        emptying_mana,
+        hand_count,
+        library_count,
+        cant_lose_life,
+        keywords,
+    } = new;
+    target.monarch = *monarch;
+    target.citys_blessing = *citys_blessing;
+    target.library_shuffles = *library_shuffles;
+    target.player = *player;
+    target.status = *status;
+    target.hand_count = *hand_count;
+    target.library_count = *library_count;
+    target.cant_lose_life = *cant_lose_life;
+    if old.temptations != *temptations {
+        target.temptations.clone_from(temptations);
+    }
+    if old.poison_counters != *poison_counters {
+        target.poison_counters.clone_from(poison_counters);
+    }
+    if old.energy_counters != *energy_counters {
+        target.energy_counters.clone_from(energy_counters);
+    }
+    if old.life != *life {
+        target.life.clone_from(life);
+    }
+    if old.exile != *exile {
+        target.exile.clear();
+        target.exile.extend(exile.iter().map(ObjectHandle::from));
+    }
+    if old.graveyard != *graveyard {
+        target.graveyard.clear();
+        target
+            .graveyard
+            .extend(graveyard.iter().map(ObjectHandle::from));
+    }
+    if old.mana != *mana {
+        target.mana.clone_from(mana);
+    }
+    if old.restricted_mana != *restricted_mana {
+        target.restricted_mana.clone_from(restricted_mana);
+    }
+    if old.emptying_mana != *emptying_mana {
+        target.emptying_mana.clone_from(emptying_mana);
+    }
+    if old.keywords != *keywords {
+        target.keywords.clone_from(keywords);
+    }
+}
+
+fn sync_visible_object_in_place(
+    old: &VisibleObject<super::HandleId<b'o'>, super::HandleId<b'e'>>,
+    new: &VisibleObject<super::HandleId<b'o'>, super::HandleId<b'e'>>,
+    target: &mut VisibleObject,
+) {
+    let VisibleObject {
+        faces,
+        merged,
+        face_down,
+        exiled_by,
+        exile_permission,
+        phased_out,
+        entry_selection,
+        entered_this_turn,
+        mana_ability_used,
+        attached_to,
+        attached_player,
+        attachments,
+        keywords,
+        face_down_abilities,
+        protection_qualities,
+        keyword_changes,
+        granted_abilities,
+        statics,
+        gained_abilities,
+        copy_exceptions,
+        restrictions,
+        activation_ban,
+        token,
+        plus_one_counters,
+        loyalty_counters,
+        loyalty_used_this_turn,
+        counters,
+        characteristics,
+        names,
+        marked_damage,
+        attack_ready,
+        handle: _,
+        oracle_id,
+        copied_oracle_id,
+        owner,
+        controller,
+        zone,
+        designations,
+        tapped,
+    } = new;
+    target.face_down = *face_down;
+    target.exile_permission = *exile_permission;
+    target.phased_out = *phased_out;
+    target.entered_this_turn = *entered_this_turn;
+    target.mana_ability_used = *mana_ability_used;
+    target.attached_player = *attached_player;
+    target.loyalty_used_this_turn = *loyalty_used_this_turn;
+    target.attack_ready = *attack_ready;
+    target.owner = *owner;
+    target.controller = *controller;
+    target.zone = *zone;
+    target.tapped = *tapped;
+    if old.plus_one_counters != *plus_one_counters {
+        target.plus_one_counters.clone_from(plus_one_counters);
+    }
+    if old.loyalty_counters != *loyalty_counters {
+        target.loyalty_counters.clone_from(loyalty_counters);
+    }
+    if old.marked_damage != *marked_damage {
+        target.marked_damage.clone_from(marked_damage);
+    }
+    if old.faces != *faces {
+        target.faces.clone_from(faces);
+    }
+    if old.merged != *merged {
+        target.merged.clone_from(merged);
+    }
+    if old.exiled_by != *exiled_by {
+        target.exiled_by = exiled_by.as_ref().map(ObjectHandle::from);
+    }
+    if old.entry_selection != *entry_selection {
+        target.entry_selection.clone_from(entry_selection);
+    }
+    if old.attached_to != *attached_to {
+        target.attached_to = attached_to.as_ref().map(ObjectHandle::from);
+    }
+    if old.attachments != *attachments {
+        target.attachments.clear();
+        target
+            .attachments
+            .extend(attachments.iter().map(ObjectHandle::from));
+    }
+    if old.keywords != *keywords {
+        target.keywords.clone_from(keywords);
+    }
+    if old.face_down_abilities != *face_down_abilities {
+        target.face_down_abilities.clone_from(face_down_abilities);
+    }
+    if old.protection_qualities != *protection_qualities {
+        target.protection_qualities.clone_from(protection_qualities);
+    }
+    if old.keyword_changes != *keyword_changes {
+        target.keyword_changes.clone_from(keyword_changes);
+    }
+    if old.granted_abilities != *granted_abilities {
+        target.granted_abilities = granted_abilities
+            .iter()
+            .map(|g| g.map_handles_ref(|h| ObjectHandle::from(h), |h| EffectHandle::from(h)))
+            .collect();
+    }
+    if old.statics != *statics {
+        target.statics.clone_from(statics);
+    }
+    if old.gained_abilities != *gained_abilities {
+        target.gained_abilities.clone_from(gained_abilities);
+    }
+    if old.copy_exceptions != *copy_exceptions {
+        target.copy_exceptions.clone_from(copy_exceptions);
+    }
+    if old.restrictions != *restrictions {
+        target.restrictions.clone_from(restrictions);
+    }
+    if old.activation_ban != *activation_ban {
+        target.activation_ban.clone_from(activation_ban);
+    }
+    if old.token != *token {
+        target.token.clone_from(token);
+    }
+    if old.counters != *counters {
+        target.counters.clone_from(counters);
+    }
+    if old.characteristics != *characteristics {
+        target.characteristics.clone_from(characteristics);
+    }
+    if old.names != *names {
+        target.names.clone_from(names);
+    }
+    if old.oracle_id != *oracle_id {
+        target.oracle_id.clone_from(oracle_id);
+    }
+    if old.copied_oracle_id != *copied_oracle_id {
+        target.copied_oracle_id.clone_from(copied_oracle_id);
+    }
+    if old.designations != *designations {
+        target.designations.clone_from(designations);
+    }
+}
+
+fn sync_visible_objects(
+    old: &[StoredObject],
+    new: &[StoredObject],
+    target: &mut Vec<VisibleObject>,
+) {
+    if target.len() != old.len() {
+        target.clear();
+        target.extend(new.iter().map(|r| {
+            r.0.value
+                .map_handles_ref(|h| ObjectHandle::from(h), |h| EffectHandle::from(h))
+        }));
+        return;
+    }
+    let common = old.len().min(new.len());
+    let mut prefix = 0;
+    while prefix < common && Arc::ptr_eq(&old[prefix].0, &new[prefix].0) {
+        prefix += 1;
+    }
+    if prefix == old.len() {
+        if new.len() > old.len() {
+            target.reserve(new.len() - old.len());
+            for row in &new[old.len()..] {
+                target.push(
+                    row.0
+                        .value
+                        .map_handles_ref(|h| ObjectHandle::from(h), |h| EffectHandle::from(h)),
+                );
+            }
+        }
+        return;
+    }
+    if new.len() >= old.len()
+        && old[prefix..]
+            .iter()
+            .zip(&new[prefix..old.len()])
+            .all(|(a, b)| a.handle == b.handle)
+    {
+        for i in prefix..old.len() {
+            if !Arc::ptr_eq(&old[i].0, &new[i].0) {
+                sync_visible_object_in_place(&old[i].0.value, &new[i].0.value, &mut target[i]);
+            }
+        }
+        if new.len() > old.len() {
+            target.reserve(new.len() - old.len());
+            for row in &new[old.len()..] {
+                target.push(
+                    row.0
+                        .value
+                        .map_handles_ref(|h| ObjectHandle::from(h), |h| EffectHandle::from(h)),
+                );
+            }
+        }
+        return;
+    }
+    // Leave `target[0..prefix]` untouched in place and merge only the tail.
+    let old_tail: Vec<_> = target.drain(prefix..).collect();
+    let mut old_iter = old[prefix..].iter().zip(old_tail).peekable();
+    if new.len() > target.capacity() {
+        target.reserve(new.len() - target.len());
+    }
+    for new_row in &new[prefix..] {
+        while old_iter
+            .peek()
+            .is_some_and(|(old_row, _)| old_row.handle < new_row.handle)
+        {
+            old_iter.next();
+        }
+        if let Some((old_row, mut old_vis)) =
+            old_iter.next_if(|(old_row, _)| old_row.handle == new_row.handle)
+        {
+            if !Arc::ptr_eq(&old_row.0, &new_row.0) {
+                sync_visible_object_in_place(&old_row.0.value, &new_row.0.value, &mut old_vis);
+            }
+            target.push(old_vis);
+        } else {
+            target.push(
+                new_row
+                    .0
+                    .value
+                    .map_handles_ref(|h| ObjectHandle::from(h), |h| EffectHandle::from(h)),
+            );
+        }
+    }
+}
+
 impl StoredPermittedView {
     /// Builds a view as it is stored, from rows already in view order.
     /// `header` carries every field that is not a row collection. Each
@@ -860,6 +1172,23 @@ impl StoredPermittedView {
                 old.data.body.objects.clone()
             }
             (StoredObjects::Fresh(objects), _) => Arc::new(SharedRows::new(objects)),
+            (StoredObjects::FreshWithCharge(objects, charge), Some(old))
+                if old.objects.rows == objects =>
+            {
+                let _ = charge;
+                old.data.body.objects.clone()
+            }
+            (StoredObjects::FreshWithCharge(objects, charge), _) => {
+                #[cfg(debug_assertions)]
+                debug_assert_eq!(
+                    charge,
+                    objects
+                        .iter()
+                        .fold(objects.len().saturating_mul(8), |acc, row| acc
+                            .saturating_add(row.charge()))
+                );
+                Arc::new(SharedRows::new_with_charge(objects, charge))
+            }
         };
         let players = match (players, previous) {
             (StoredPlayers::Reused(shared), _) => shared,
@@ -867,6 +1196,23 @@ impl StoredPermittedView {
                 old.data.body.players.clone()
             }
             (StoredPlayers::Fresh(players), _) => Arc::new(SharedRows::new(players)),
+            (StoredPlayers::FreshWithCharge(players, charge), Some(old))
+                if old.players.rows == players =>
+            {
+                let _ = charge;
+                old.data.body.players.clone()
+            }
+            (StoredPlayers::FreshWithCharge(players, charge), _) => {
+                #[cfg(debug_assertions)]
+                debug_assert_eq!(
+                    charge,
+                    players
+                        .iter()
+                        .fold(players.len().saturating_mul(8), |acc, row| acc
+                            .saturating_add(row.charge()))
+                );
+                Arc::new(SharedRows::new_with_charge(players, charge))
+            }
         };
         let commanders = match (commanders, previous) {
             (StoredCommanders::Reused(shared), _) => shared,
@@ -936,12 +1282,16 @@ impl StoredPermittedView {
                 stack,
             }),
         };
+        let turn = match previous {
+            Some(old) if *old.data.turn == turn => old.data.turn.clone(),
+            _ => Shared::new(turn),
+        };
         Self {
             data: Arc::new(StoredViewData {
                 choosing,
                 turn,
                 priority,
-                passed,
+                passed: SmallPlayers::from(passed),
                 body,
                 metadata_len: OnceLock::new(),
                 standalone_charge: OnceLock::new(),
@@ -953,8 +1303,8 @@ impl StoredPermittedView {
     pub(in crate::engine) fn with_header(
         &self,
         priority: Option<PlayerId>,
-        passed: &[PlayerId],
-        turn: TurnState,
+        passed: SmallPlayers,
+        turn: Shared<TurnState>,
         choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
     ) -> Self {
         Self {
@@ -962,7 +1312,7 @@ impl StoredPermittedView {
                 choosing,
                 turn,
                 priority,
-                passed: passed.to_vec(),
+                passed,
                 body: self.data.body.clone(),
                 metadata_len: OnceLock::new(),
                 standalone_charge: OnceLock::new(),
@@ -1018,11 +1368,11 @@ impl StoredPermittedView {
             viewer: *viewer,
             active: *active,
             turn_owner: *turn_owner,
-            turn: turn.clone(),
+            turn: (**turn).clone(),
             live_turn_order: live_turn_order.clone(),
             commanders: commanders.rows.clone(),
             priority: *priority,
-            passed: passed.clone(),
+            passed: passed.to_vec(),
             players: players.iter().map(|r| r.0.value.convert_ref()).collect(),
             objects: objects
                 .iter()
@@ -1033,6 +1383,147 @@ impl StoredPermittedView {
                 .collect(),
             stack: stack.to_public(),
         }
+    }
+    #[cfg(debug_assertions)]
+    pub(in crate::engine::publish) fn shares_data(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
+    /// Incrementally updates `target` (which must match `previous.to_public()`)
+    /// to equal `self.to_public()`, reusing unchanged rows by `Arc::ptr_eq`.
+    pub(in crate::engine) fn sync_public_view(&self, previous: &Self, target: &mut PermittedView) {
+        if Arc::ptr_eq(&self.data, &previous.data) {
+            return;
+        }
+        let StoredViewData {
+            choosing,
+            turn,
+            priority,
+            passed,
+            body,
+            metadata_len: _,
+            standalone_charge: _,
+        } = self.data.as_ref();
+        let old = previous.data.as_ref();
+        if *choosing != old.choosing {
+            target.choosing = choosing.as_ref().map(VisibleChoosing::convert);
+        }
+        if *turn != old.turn {
+            target.turn = (**turn).clone();
+        }
+        target.priority = *priority;
+        if *passed != old.passed {
+            target.passed.clear();
+            target.passed.extend_from_slice(passed);
+        }
+        if !Arc::ptr_eq(body, &old.body) {
+            let StoredViewBody {
+                known_searched_hand,
+                known_library_positions,
+                revealed_library_cards,
+                revealed_face_down,
+                setup,
+                effects,
+                random_outcomes,
+                votes,
+                emblems,
+                combat,
+                viewer,
+                active,
+                turn_owner,
+                live_turn_order,
+                commanders,
+                players,
+                objects,
+                stack,
+            } = body.as_ref();
+            let ob = old.body.as_ref();
+            if *known_searched_hand != ob.known_searched_hand {
+                target.known_searched_hand.clone_from(known_searched_hand);
+            }
+            if *known_library_positions != ob.known_library_positions {
+                target
+                    .known_library_positions
+                    .clone_from(known_library_positions);
+            }
+            if *revealed_library_cards != ob.revealed_library_cards {
+                target
+                    .revealed_library_cards
+                    .clone_from(revealed_library_cards);
+            }
+            if *revealed_face_down != ob.revealed_face_down {
+                target.revealed_face_down.clone_from(revealed_face_down);
+            }
+            if *random_outcomes != ob.random_outcomes {
+                target.random_outcomes.clone_from(random_outcomes);
+            }
+            if *votes != ob.votes {
+                target.votes.clone_from(votes);
+            }
+            if *emblems != ob.emblems {
+                target.emblems.clone_from(emblems);
+            }
+            if *setup != ob.setup {
+                target.setup.clone_from(setup);
+            }
+            if *effects != ob.effects {
+                target.effects = effects
+                    .iter()
+                    .cloned()
+                    .map(|e| e.map_handle(|h| EffectHandle::from(&h)))
+                    .collect();
+            }
+            if *combat != ob.combat {
+                target.combat = combat.iter().cloned().map(|a| a.convert()).collect();
+            }
+            target.viewer = *viewer;
+            target.active = *active;
+            target.turn_owner = *turn_owner;
+            if *live_turn_order != ob.live_turn_order {
+                target.live_turn_order.clone_from(live_turn_order);
+            }
+            if !Arc::ptr_eq(commanders, &ob.commanders) {
+                target.commanders.clone_from(&commanders.rows);
+            }
+            if !Arc::ptr_eq(players, &ob.players) {
+                if players.len() == ob.players.len() && target.players.len() == players.len() {
+                    for i in 0..players.len() {
+                        if !Arc::ptr_eq(&players[i].0, &ob.players[i].0) {
+                            sync_visible_player_in_place(
+                                &ob.players[i].0.value,
+                                &players[i].0.value,
+                                &mut target.players[i],
+                            );
+                        }
+                    }
+                } else {
+                    let mut old_players = std::mem::take(&mut target.players).into_iter();
+                    let mut next_players = Vec::with_capacity(players.len());
+                    for (i, new_row) in players.iter().enumerate() {
+                        let reused = old_players.next().filter(|_| {
+                            ob.players
+                                .get(i)
+                                .is_some_and(|old_row| Arc::ptr_eq(&old_row.0, &new_row.0))
+                        });
+                        next_players.push(reused.unwrap_or_else(|| new_row.0.value.convert_ref()));
+                    }
+                    target.players = next_players;
+                }
+            }
+            if !Arc::ptr_eq(objects, &ob.objects) {
+                sync_visible_objects(&ob.objects, objects, &mut target.objects);
+            }
+            let same_stack = stack.len == ob.stack.len
+                && match (&stack.tail, &ob.stack.tail) {
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                };
+            if !same_stack {
+                target.stack = stack.to_public();
+            }
+        }
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(*target, self.to_public());
     }
     /// Whether this stored view equals a public view, row for row.
     #[cfg(any(debug_assertions, test, feature = "testkit"))]
@@ -1425,7 +1916,7 @@ impl StoredPermittedView {
             step,
             lands_played,
             schedule: mtg_view::PhaseSchedule { begun, to_come },
-        } = turn;
+        } = &**turn;
         put(writer, &mut meta_len, b",\"turn\":{\"lands_played\":")?;
         put_u64(writer, &mut meta_len, u64::from(*lands_played))?;
         put(writer, &mut meta_len, b",\"number\":")?;
@@ -1468,32 +1959,236 @@ impl StoredPermittedView {
         put(writer, &mut meta_len, b"}")?;
         Ok((meta_len, all_safe))
     }
+    fn metadata_len_direct(&self) -> usize {
+        let StoredViewData {
+            choosing,
+            turn,
+            priority,
+            passed,
+            body,
+            metadata_len: _,
+            standalone_charge: _,
+        } = self.data.as_ref();
+        let StoredViewBody {
+            known_searched_hand,
+            known_library_positions,
+            revealed_library_cards,
+            revealed_face_down,
+            setup,
+            effects,
+            random_outcomes,
+            votes,
+            emblems,
+            combat,
+            viewer,
+            active,
+            turn_owner,
+            live_turn_order,
+            commanders: _,
+            players: _,
+            objects: _,
+            stack: _,
+        } = body.as_ref();
+
+        #[inline]
+        fn u64_len(n: u64) -> usize {
+            if n < 10 {
+                1
+            } else if n < 100 {
+                2
+            } else if n < 1_000 {
+                3
+            } else if n < 10_000 {
+                4
+            } else {
+                (n.ilog10() as usize) + 1
+            }
+        }
+        #[inline]
+        fn opt_player_len(player: Option<PlayerId>) -> usize {
+            match player {
+                None => 4, // "null"
+                Some(p) => u64_len(u64::from(p.0)),
+            }
+        }
+        #[inline]
+        fn players_len(list: &[PlayerId]) -> usize {
+            let mut len = 2usize; // "[]"
+            for (i, p) in list.iter().enumerate() {
+                if i != 0 {
+                    len += 1;
+                }
+                len += u64_len(u64::from(p.0));
+            }
+            len
+        }
+        #[inline]
+        fn phase_len(phase: mtg_view::Phase) -> usize {
+            match phase {
+                mtg_view::Phase::Beginning => 11,      // "\"beginning\""
+                mtg_view::Phase::PrecombatMain => 16,  // "\"precombat_main\""
+                mtg_view::Phase::Combat => 8,          // "\"combat\""
+                mtg_view::Phase::PostcombatMain => 17, // "\"postcombat_main\""
+                mtg_view::Phase::Ending => 8,          // "\"ending\""
+            }
+        }
+        #[inline]
+        fn step_len(step: TurnStep) -> usize {
+            match step {
+                TurnStep::Untap => 7,
+                TurnStep::Upkeep => 8,
+                TurnStep::Draw => 6,
+                TurnStep::PrecombatMain => 16,
+                TurnStep::BeginningCombat => 18,
+                TurnStep::DeclareAttackers => 19,
+                TurnStep::DeclareBlockers => 18,
+                TurnStep::FirstStrikeDamage => 21,
+                TurnStep::CombatDamage => 15,
+                TurnStep::EndCombat => 12,
+                TurnStep::PostcombatMain => 17,
+                TurnStep::End => 5,
+                TurnStep::Cleanup => 9,
+            }
+        }
+
+        // Fixed scaffolding (always-present keys, brackets, colons, commas, closing brace):
+        // `{"active":` (10)
+        // `,"combat":` (10)
+        // `,"commanders":[]` (16)
+        // `,"live_turn_order":` (19)
+        // `,"objects":[]` (13)
+        // `,"players":[]` (13)
+        // `,"priority":` (12)
+        // `,"stack":[]` (11)
+        // `,"turn":{"lands_played":` (24)
+        // `,"number":` (10)
+        // `,"schedule":{"begun":[` (22)
+        // `],"to_come":[` (13)
+        // `]},"step":` (10)
+        // `},"turn_owner":` (15)
+        // `,"viewer":` (10)
+        // `}` (1)
+        // Total fixed = 209 bytes.
+        let mut len = 209usize;
+        len = len.saturating_add(opt_player_len(*active));
+        if let Some(choosing) = choosing {
+            len = len
+                .saturating_add(12) // `,"choosing":`
+                .saturating_add(payload_charge(choosing));
+        }
+        if combat.is_empty() {
+            len = len.saturating_add(2); // `[]`
+        } else {
+            len = len.saturating_add(payload_charge(combat));
+        }
+        if !effects.is_empty() {
+            len = len
+                .saturating_add(11) // `,"effects":`
+                .saturating_add(payload_charge(effects));
+        }
+        if !emblems.is_empty() {
+            len = len
+                .saturating_add(11) // `,"emblems":`
+                .saturating_add(payload_charge(emblems));
+        }
+        if !known_library_positions.is_empty() {
+            len = len
+                .saturating_add(27) // `,"known_library_positions":`
+                .saturating_add(payload_charge(known_library_positions));
+        }
+        if !known_searched_hand.is_empty() {
+            len = len
+                .saturating_add(23) // `,"known_searched_hand":`
+                .saturating_add(payload_charge(known_searched_hand));
+        }
+        len = len.saturating_add(players_len(live_turn_order));
+        if !passed.is_empty() {
+            len = len
+                .saturating_add(10) // `,"passed":`
+                .saturating_add(players_len(passed));
+        }
+        len = len.saturating_add(opt_player_len(*priority));
+        if !random_outcomes.is_empty() {
+            len = len
+                .saturating_add(19) // `,"random_outcomes":`
+                .saturating_add(payload_charge(random_outcomes));
+        }
+        if !revealed_face_down.is_empty() {
+            len = len
+                .saturating_add(22) // `,"revealed_face_down":`
+                .saturating_add(payload_charge(revealed_face_down));
+        }
+        if !revealed_library_cards.is_empty() {
+            len = len
+                .saturating_add(26) // `,"revealed_library_cards":`
+                .saturating_add(payload_charge(revealed_library_cards));
+        }
+        if let Some(setup) = setup {
+            len = len
+                .saturating_add(9) // `,"setup":`
+                .saturating_add(payload_charge(setup));
+        }
+        let TurnState {
+            number,
+            step,
+            lands_played,
+            schedule: mtg_view::PhaseSchedule { begun, to_come },
+        } = &**turn;
+        len = len
+            .saturating_add(u64_len(u64::from(*lands_played)))
+            .saturating_add(u64_len(*number));
+        for (i, entry) in begun.iter().enumerate() {
+            if i != 0 {
+                len = len.saturating_add(1);
+            }
+            // `{"added":true,"phase":` (22) or `{"added":false,"phase":` (23) + `}` (1)
+            let prefix = if entry.added { 23 } else { 24 };
+            len = len
+                .saturating_add(prefix)
+                .saturating_add(phase_len(entry.phase));
+        }
+        for (i, phase) in to_come.iter().enumerate() {
+            if i != 0 {
+                len = len.saturating_add(1);
+            }
+            len = len.saturating_add(phase_len(*phase));
+        }
+        len = len
+            .saturating_add(step_len(*step))
+            .saturating_add(u64_len(u64::from(turn_owner.0)))
+            .saturating_add(u64_len(u64::from(viewer.0)));
+        if !votes.is_empty() {
+            len = len
+                .saturating_add(9) // `,"votes":`
+                .saturating_add(payload_charge(votes));
+        }
+        len
+    }
     fn cached_metadata_len(&self) -> usize {
         *self.data.metadata_len.get_or_init(|| {
-            struct Sink;
-            impl Write for Sink {
-                #[inline]
-                fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                    Ok(buf.len())
+            let direct = self.metadata_len_direct();
+            #[cfg(debug_assertions)]
+            {
+                struct Sink;
+                impl Write for Sink {
+                    #[inline]
+                    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                        Ok(buf.len())
+                    }
+                    #[inline]
+                    fn flush(&mut self) -> std::io::Result<()> {
+                        Ok(())
+                    }
                 }
-                #[inline]
-                fn flush(&mut self) -> std::io::Result<()> {
-                    Ok(())
-                }
-            }
-            let mut sink = Sink;
-            match self.stream_canonical(&mut sink, false) {
-                Ok((len, _)) => len,
-                Err(_) => {
-                    let mut metadata = self.data.as_ref().clone();
-                    let body = Arc::make_mut(&mut metadata.body);
-                    body.objects = Arc::new(SharedRows::new(vec![]));
-                    body.stack = StoredStack::default();
-                    body.players = Arc::new(SharedRows::new(vec![]));
-                    body.commanders = Arc::new(SharedCommanders::new(vec![]));
-                    payload_charge(&metadata)
+                let mut sink = Sink;
+                if let Ok((streamed, _)) = self.stream_canonical(&mut sink, false) {
+                    debug_assert_eq!(
+                        direct, streamed,
+                        "metadata_len_direct diverged from stream_canonical"
+                    );
                 }
             }
+            direct
         })
     }
     pub fn write_canonical(&self, writer: &mut dyn Write) -> Result<(), String> {
@@ -1534,11 +2229,757 @@ impl StoredPermittedView {
     }
 }
 
-// Canonical serialized length is a platform-independent policy unit, not RSS.
-// Key sorting changes order but not encoded length; the streaming serde writer
-// uses the same JSON escaping/number encoding as canonical(), without a buffer.
-// Charge new retained content only. Allocator/memo warmth never selects a fault.
-pub fn payload_charge(value: &impl Serialize) -> usize {
+#[derive(Debug)]
+struct LenErr;
+
+impl fmt::Display for LenErr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("payload charge error")
+    }
+}
+impl std::error::Error for LenErr {}
+impl serde::ser::Error for LenErr {
+    fn custom<T: fmt::Display>(_msg: T) -> Self {
+        Self
+    }
+}
+
+#[inline]
+fn json_str_len(s: &str) -> usize {
+    let bytes = s.as_bytes();
+    let mut len = bytes.len().saturating_add(2);
+    for &b in bytes {
+        if b < 0x20 {
+            len = len.saturating_add(match b {
+                b'\x08' | b'\x0c' | b'\n' | b'\r' | b'\t' => 1,
+                _ => 5,
+            });
+        } else if b == b'"' || b == b'\\' {
+            len = len.saturating_add(1);
+        }
+    }
+    len
+}
+
+#[inline]
+fn u64_dec_len(v: u64) -> usize {
+    if v < 10 {
+        1
+    } else if v < 100 {
+        2
+    } else if v < 1_000 {
+        3
+    } else if v < 10_000 {
+        4
+    } else {
+        (v.ilog10() + 1) as usize
+    }
+}
+
+#[inline]
+fn u128_dec_len(v: u128) -> usize {
+    if v == 0 { 1 } else { (v.ilog10() + 1) as usize }
+}
+
+struct JsonLenSerializer {
+    len: usize,
+}
+
+impl JsonLenSerializer {
+    #[inline]
+    fn add(&mut self, n: usize) {
+        self.len = self.len.saturating_add(n);
+    }
+}
+
+struct SeqLen<'a> {
+    ser: &'a mut JsonLenSerializer,
+    first: bool,
+    closing: usize,
+}
+
+impl serde::ser::SerializeSeq for SeqLen<'_> {
+    type Ok = ();
+    type Error = LenErr;
+    #[inline]
+    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), LenErr> {
+        if !self.first {
+            self.ser.add(1);
+        }
+        self.first = false;
+        value.serialize(&mut *self.ser)
+    }
+    #[inline]
+    fn end(self) -> Result<(), LenErr> {
+        self.ser.add(self.closing);
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTuple for SeqLen<'_> {
+    type Ok = ();
+    type Error = LenErr;
+    #[inline]
+    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), LenErr> {
+        serde::ser::SerializeSeq::serialize_element(self, value)
+    }
+    #[inline]
+    fn end(self) -> Result<(), LenErr> {
+        serde::ser::SerializeSeq::end(self)
+    }
+}
+
+impl serde::ser::SerializeTupleStruct for SeqLen<'_> {
+    type Ok = ();
+    type Error = LenErr;
+    #[inline]
+    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), LenErr> {
+        serde::ser::SerializeSeq::serialize_element(self, value)
+    }
+    #[inline]
+    fn end(self) -> Result<(), LenErr> {
+        serde::ser::SerializeSeq::end(self)
+    }
+}
+
+impl serde::ser::SerializeTupleVariant for SeqLen<'_> {
+    type Ok = ();
+    type Error = LenErr;
+    #[inline]
+    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), LenErr> {
+        serde::ser::SerializeSeq::serialize_element(self, value)
+    }
+    #[inline]
+    fn end(self) -> Result<(), LenErr> {
+        serde::ser::SerializeSeq::end(self)
+    }
+}
+
+struct MapKeyLenSerializer<'a> {
+    ser: &'a mut JsonLenSerializer,
+}
+
+impl Serializer for MapKeyLenSerializer<'_> {
+    type Ok = ();
+    type Error = LenErr;
+    type SerializeSeq = serde::ser::Impossible<(), LenErr>;
+    type SerializeTuple = serde::ser::Impossible<(), LenErr>;
+    type SerializeTupleStruct = serde::ser::Impossible<(), LenErr>;
+    type SerializeTupleVariant = serde::ser::Impossible<(), LenErr>;
+    type SerializeMap = serde::ser::Impossible<(), LenErr>;
+    type SerializeStruct = serde::ser::Impossible<(), LenErr>;
+    type SerializeStructVariant = serde::ser::Impossible<(), LenErr>;
+
+    fn serialize_bool(self, v: bool) -> Result<(), LenErr> {
+        self.ser.add(if v { 6 } else { 7 });
+        Ok(())
+    }
+    fn serialize_i8(self, v: i8) -> Result<(), LenErr> {
+        self.serialize_i64(i64::from(v))
+    }
+    fn serialize_i16(self, v: i16) -> Result<(), LenErr> {
+        self.serialize_i64(i64::from(v))
+    }
+    fn serialize_i32(self, v: i32) -> Result<(), LenErr> {
+        self.serialize_i64(i64::from(v))
+    }
+    fn serialize_i64(self, v: i64) -> Result<(), LenErr> {
+        self.ser
+            .add(2 + usize::from(v < 0) + u64_dec_len(v.unsigned_abs()));
+        Ok(())
+    }
+    fn serialize_i128(self, v: i128) -> Result<(), LenErr> {
+        self.ser
+            .add(2 + usize::from(v < 0) + u128_dec_len(v.unsigned_abs()));
+        Ok(())
+    }
+    fn serialize_u8(self, v: u8) -> Result<(), LenErr> {
+        self.ser.add(2 + u64_dec_len(u64::from(v)));
+        Ok(())
+    }
+    fn serialize_u16(self, v: u16) -> Result<(), LenErr> {
+        self.ser.add(2 + u64_dec_len(u64::from(v)));
+        Ok(())
+    }
+    fn serialize_u32(self, v: u32) -> Result<(), LenErr> {
+        self.ser.add(2 + u64_dec_len(u64::from(v)));
+        Ok(())
+    }
+    fn serialize_u64(self, v: u64) -> Result<(), LenErr> {
+        self.ser.add(2 + u64_dec_len(v));
+        Ok(())
+    }
+    fn serialize_u128(self, v: u128) -> Result<(), LenErr> {
+        self.ser.add(2 + u128_dec_len(v));
+        Ok(())
+    }
+    fn serialize_f32(self, _v: f32) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_f64(self, _v: f64) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_char(self, v: char) -> Result<(), LenErr> {
+        let mut buf = [0u8; 4];
+        self.serialize_str(v.encode_utf8(&mut buf))
+    }
+    fn serialize_str(self, v: &str) -> Result<(), LenErr> {
+        self.ser.add(json_str_len(v));
+        Ok(())
+    }
+    fn serialize_bytes(self, _v: &[u8]) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_none(self) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<(), LenErr> {
+        value.serialize(self)
+    }
+    fn serialize_unit(self) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+    ) -> Result<(), LenErr> {
+        self.ser.add(json_str_len(variant));
+        Ok(())
+    }
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self,
+        _name: &'static str,
+        value: &T,
+    ) -> Result<(), LenErr> {
+        value.serialize(self)
+    }
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _value: &T,
+    ) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_seq(self, _len: Option<usize>) -> Result<Self::SerializeSeq, LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_tuple(self, _len: usize) -> Result<Self::SerializeTuple, LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_tuple_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleStruct, LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleVariant, LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_map(self, _len: Option<usize>) -> Result<Self::SerializeMap, LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStruct, LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStructVariant, LenErr> {
+        Err(LenErr)
+    }
+    fn collect_str<T: ?Sized + fmt::Display>(self, value: &T) -> Result<(), LenErr> {
+        struct FmtLen<'a>(&'a mut JsonLenSerializer);
+        impl fmt::Write for FmtLen<'_> {
+            fn write_str(&mut self, s: &str) -> fmt::Result {
+                self.0.add(json_str_len(s) - 2);
+                Ok(())
+            }
+        }
+        self.ser.add(2);
+        fmt::Write::write_fmt(&mut FmtLen(self.ser), format_args!("{value}")).map_err(|_| LenErr)
+    }
+}
+
+struct RawStrLenSerializer<'a> {
+    ser: &'a mut JsonLenSerializer,
+}
+
+impl Serializer for RawStrLenSerializer<'_> {
+    type Ok = ();
+    type Error = LenErr;
+    type SerializeSeq = serde::ser::Impossible<(), LenErr>;
+    type SerializeTuple = serde::ser::Impossible<(), LenErr>;
+    type SerializeTupleStruct = serde::ser::Impossible<(), LenErr>;
+    type SerializeTupleVariant = serde::ser::Impossible<(), LenErr>;
+    type SerializeMap = serde::ser::Impossible<(), LenErr>;
+    type SerializeStruct = serde::ser::Impossible<(), LenErr>;
+    type SerializeStructVariant = serde::ser::Impossible<(), LenErr>;
+
+    fn serialize_str(self, v: &str) -> Result<(), LenErr> {
+        self.ser.add(v.len());
+        Ok(())
+    }
+    fn serialize_bool(self, _: bool) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_i8(self, _: i8) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_i16(self, _: i16) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_i32(self, _: i32) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_i64(self, _: i64) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_u8(self, _: u8) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_u16(self, _: u16) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_u32(self, _: u32) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_u64(self, _: u64) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_f32(self, _: f32) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_f64(self, _: f64) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_char(self, _: char) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_bytes(self, _: &[u8]) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_none(self) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_some<T: ?Sized + Serialize>(self, _: &T) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_unit(self) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_unit_struct(self, _: &'static str) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_unit_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+    ) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self,
+        _: &'static str,
+        _: &T,
+    ) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: &T,
+    ) -> Result<(), LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_tuple_struct(
+        self,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeTupleStruct, LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_tuple_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeTupleVariant, LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_struct(self, _: &'static str, _: usize) -> Result<Self::SerializeStruct, LenErr> {
+        Err(LenErr)
+    }
+    fn serialize_struct_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeStructVariant, LenErr> {
+        Err(LenErr)
+    }
+}
+
+struct MapLen<'a> {
+    ser: &'a mut JsonLenSerializer,
+    first: bool,
+    closing: usize,
+    raw_token: bool,
+}
+
+impl serde::ser::SerializeMap for MapLen<'_> {
+    type Ok = ();
+    type Error = LenErr;
+    #[inline]
+    fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), LenErr> {
+        if !self.first {
+            self.ser.add(1);
+        }
+        self.first = false;
+        key.serialize(MapKeyLenSerializer {
+            ser: &mut *self.ser,
+        })
+    }
+    #[inline]
+    fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), LenErr> {
+        self.ser.add(1);
+        value.serialize(&mut *self.ser)
+    }
+    #[inline]
+    fn end(self) -> Result<(), LenErr> {
+        self.ser.add(self.closing);
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeStruct for MapLen<'_> {
+    type Ok = ();
+    type Error = LenErr;
+    #[inline]
+    fn serialize_field<T: ?Sized + Serialize>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), LenErr> {
+        if self.raw_token {
+            return value.serialize(RawStrLenSerializer {
+                ser: &mut *self.ser,
+            });
+        }
+        if !self.first {
+            self.ser.add(1);
+        }
+        self.first = false;
+        self.ser.add(json_str_len(key) + 1);
+        value.serialize(&mut *self.ser)
+    }
+    #[inline]
+    fn end(self) -> Result<(), LenErr> {
+        self.ser.add(self.closing);
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeStructVariant for MapLen<'_> {
+    type Ok = ();
+    type Error = LenErr;
+    #[inline]
+    fn serialize_field<T: ?Sized + Serialize>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), LenErr> {
+        serde::ser::SerializeStruct::serialize_field(self, key, value)
+    }
+    #[inline]
+    fn end(self) -> Result<(), LenErr> {
+        serde::ser::SerializeStruct::end(self)
+    }
+}
+
+impl<'a> Serializer for &'a mut JsonLenSerializer {
+    type Ok = ();
+    type Error = LenErr;
+    type SerializeSeq = SeqLen<'a>;
+    type SerializeTuple = SeqLen<'a>;
+    type SerializeTupleStruct = SeqLen<'a>;
+    type SerializeTupleVariant = SeqLen<'a>;
+    type SerializeMap = MapLen<'a>;
+    type SerializeStruct = MapLen<'a>;
+    type SerializeStructVariant = MapLen<'a>;
+
+    #[inline]
+    fn serialize_bool(self, v: bool) -> Result<(), LenErr> {
+        self.add(if v { 4 } else { 5 });
+        Ok(())
+    }
+    #[inline]
+    fn serialize_i8(self, v: i8) -> Result<(), LenErr> {
+        self.serialize_i64(i64::from(v))
+    }
+    #[inline]
+    fn serialize_i16(self, v: i16) -> Result<(), LenErr> {
+        self.serialize_i64(i64::from(v))
+    }
+    #[inline]
+    fn serialize_i32(self, v: i32) -> Result<(), LenErr> {
+        self.serialize_i64(i64::from(v))
+    }
+    #[inline]
+    fn serialize_i64(self, v: i64) -> Result<(), LenErr> {
+        self.add(usize::from(v < 0) + u64_dec_len(v.unsigned_abs()));
+        Ok(())
+    }
+    #[inline]
+    fn serialize_i128(self, v: i128) -> Result<(), LenErr> {
+        self.add(usize::from(v < 0) + u128_dec_len(v.unsigned_abs()));
+        Ok(())
+    }
+    #[inline]
+    fn serialize_u8(self, v: u8) -> Result<(), LenErr> {
+        self.add(u64_dec_len(u64::from(v)));
+        Ok(())
+    }
+    #[inline]
+    fn serialize_u16(self, v: u16) -> Result<(), LenErr> {
+        self.add(u64_dec_len(u64::from(v)));
+        Ok(())
+    }
+    #[inline]
+    fn serialize_u32(self, v: u32) -> Result<(), LenErr> {
+        self.add(u64_dec_len(u64::from(v)));
+        Ok(())
+    }
+    #[inline]
+    fn serialize_u64(self, v: u64) -> Result<(), LenErr> {
+        self.add(u64_dec_len(v));
+        Ok(())
+    }
+    #[inline]
+    fn serialize_u128(self, v: u128) -> Result<(), LenErr> {
+        self.add(u128_dec_len(v));
+        Ok(())
+    }
+    fn serialize_f32(self, v: f32) -> Result<(), LenErr> {
+        let len = payload_charge_serde_json(&v);
+        if len == usize::MAX {
+            return Err(LenErr);
+        }
+        self.add(len);
+        Ok(())
+    }
+    fn serialize_f64(self, v: f64) -> Result<(), LenErr> {
+        let len = payload_charge_serde_json(&v);
+        if len == usize::MAX {
+            return Err(LenErr);
+        }
+        self.add(len);
+        Ok(())
+    }
+    #[inline]
+    fn serialize_char(self, v: char) -> Result<(), LenErr> {
+        let mut buf = [0u8; 4];
+        self.serialize_str(v.encode_utf8(&mut buf))
+    }
+    #[inline]
+    fn serialize_str(self, v: &str) -> Result<(), LenErr> {
+        self.add(json_str_len(v));
+        Ok(())
+    }
+    #[inline]
+    fn serialize_bytes(self, v: &[u8]) -> Result<(), LenErr> {
+        self.add(2);
+        for (i, &b) in v.iter().enumerate() {
+            if i != 0 {
+                self.add(1);
+            }
+            self.add(u64_dec_len(u64::from(b)));
+        }
+        Ok(())
+    }
+    #[inline]
+    fn serialize_none(self) -> Result<(), LenErr> {
+        self.add(4);
+        Ok(())
+    }
+    #[inline]
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<(), LenErr> {
+        value.serialize(self)
+    }
+    #[inline]
+    fn serialize_unit(self) -> Result<(), LenErr> {
+        self.add(4);
+        Ok(())
+    }
+    #[inline]
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<(), LenErr> {
+        self.add(4);
+        Ok(())
+    }
+    #[inline]
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+    ) -> Result<(), LenErr> {
+        self.add(json_str_len(variant));
+        Ok(())
+    }
+    #[inline]
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self,
+        _name: &'static str,
+        value: &T,
+    ) -> Result<(), LenErr> {
+        value.serialize(self)
+    }
+    #[inline]
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+        value: &T,
+    ) -> Result<(), LenErr> {
+        self.add(1 + json_str_len(variant) + 1);
+        value.serialize(&mut *self)?;
+        self.add(1);
+        Ok(())
+    }
+    #[inline]
+    fn serialize_seq(self, _len: Option<usize>) -> Result<Self::SerializeSeq, LenErr> {
+        self.add(1);
+        Ok(SeqLen {
+            ser: self,
+            first: true,
+            closing: 1,
+        })
+    }
+    #[inline]
+    fn serialize_tuple(self, _len: usize) -> Result<Self::SerializeTuple, LenErr> {
+        self.serialize_seq(None)
+    }
+    #[inline]
+    fn serialize_tuple_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleStruct, LenErr> {
+        self.serialize_seq(None)
+    }
+    #[inline]
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleVariant, LenErr> {
+        self.add(1 + json_str_len(variant) + 2);
+        Ok(SeqLen {
+            ser: self,
+            first: true,
+            closing: 2,
+        })
+    }
+    #[inline]
+    fn serialize_map(self, _len: Option<usize>) -> Result<Self::SerializeMap, LenErr> {
+        self.add(1);
+        Ok(MapLen {
+            ser: self,
+            first: true,
+            closing: 1,
+            raw_token: false,
+        })
+    }
+    #[inline]
+    fn serialize_struct(
+        self,
+        name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStruct, LenErr> {
+        if name == "$serde_json::private::Number" || name == "$serde_json::private::RawValue" {
+            return Ok(MapLen {
+                ser: self,
+                first: true,
+                closing: 0,
+                raw_token: true,
+            });
+        }
+        self.add(1);
+        Ok(MapLen {
+            ser: self,
+            first: true,
+            closing: 1,
+            raw_token: false,
+        })
+    }
+    #[inline]
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStructVariant, LenErr> {
+        self.add(1 + json_str_len(variant) + 2);
+        Ok(MapLen {
+            ser: self,
+            first: true,
+            closing: 2,
+            raw_token: false,
+        })
+    }
+    #[inline]
+    fn collect_str<T: ?Sized + fmt::Display>(self, value: &T) -> Result<(), LenErr> {
+        struct FmtLen<'a>(&'a mut JsonLenSerializer);
+        impl fmt::Write for FmtLen<'_> {
+            fn write_str(&mut self, s: &str) -> fmt::Result {
+                self.0.add(json_str_len(s) - 2);
+                Ok(())
+            }
+        }
+        self.add(2);
+        fmt::Write::write_fmt(&mut FmtLen(self), format_args!("{value}")).map_err(|_| LenErr)
+    }
+}
+
+fn payload_charge_serde_json(value: &impl Serialize) -> usize {
     struct Count(usize);
     impl Write for Count {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -1550,10 +2991,27 @@ pub fn payload_charge(value: &impl Serialize) -> usize {
         }
     }
     let mut count = Count(0);
-    if serde_json::to_writer(&mut count as &mut dyn Write, value).is_err() {
+    if serde_json::to_writer(&mut count, value).is_err() {
         return usize::MAX;
     }
     count.0
+}
+
+// Canonical serialized length is a platform-independent policy unit, not RSS.
+// Key sorting changes order but not encoded length; the direct length
+// serializer counts the exact compact serde_json encoding without formatting
+// or virtual I/O dispatch.
+// Charge new retained content only. Allocator/memo warmth never selects a fault.
+pub fn payload_charge(value: &impl Serialize) -> usize {
+    let mut ser = JsonLenSerializer { len: 0 };
+    let len = if value.serialize(&mut ser).is_err() {
+        usize::MAX
+    } else {
+        ser.len
+    };
+    #[cfg(debug_assertions)]
+    debug_assert_eq!(len, payload_charge_serde_json(value));
+    len
 }
 impl StoredPermittedView {
     pub(in crate::engine) fn standalone_retention_charge(&self) -> usize {
@@ -1790,6 +3248,51 @@ fn write_turn_state<W: Write>(out: &mut W, turn: &TurnState) -> Result<(), Strin
 
 fn write_canonical_field<W: Write, T: Serialize>(out: &mut W, value: &T) -> Result<(), String> {
     mtg_contracts::canonical_write(value, out)
+}
+
+/// Per-seat reusable `Observation` buffer that incrementally syncs from each
+/// viewer's Arc-shared `StoredPermittedView`, avoiding full `VisibleObject`
+/// clones on every decision in headless simulation.
+#[derive(Default)]
+pub struct PublicViewCache {
+    seats: [Option<CachedSeatObservation>; 4],
+}
+
+struct CachedSeatObservation {
+    stored: StoredPermittedView,
+    observation: Observation,
+}
+
+impl PublicViewCache {
+    pub(in crate::engine) fn update_seat(
+        &mut self,
+        viewer: PlayerId,
+        stored: &StoredPermittedView,
+        decision: Option<Decision<Viewer>>,
+        decision_context: Option<DecisionContext>,
+        observation_version: u32,
+    ) -> &Observation {
+        let slot = &mut self.seats[viewer.0 as usize];
+        if slot.as_ref().is_some_and(|c| c.stored.viewer == viewer) {
+            let cached = slot.as_mut().expect("checked above");
+            stored.sync_public_view(&cached.stored, &mut cached.observation.view);
+            cached.stored = stored.clone();
+            cached.observation.decision = decision;
+            cached.observation.decision_context = decision_context;
+            cached.observation.observation_version = observation_version;
+            return &cached.observation;
+        }
+        let inserted = slot.insert(CachedSeatObservation {
+            stored: stored.clone(),
+            observation: Observation {
+                observation_version,
+                decision_context,
+                view: stored.to_public(),
+                decision,
+            },
+        });
+        &inserted.observation
+    }
 }
 
 /// A viewer's committed observation backed by the engine's Arc-shared

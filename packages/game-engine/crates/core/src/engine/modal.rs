@@ -307,7 +307,7 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
     let source = entry.source_id()?;
     // CR 601.2c, 601.2f: a reduction counting targets not yet announced
     // leaves this quote a bound, not the cost; the payment window checks.
-    if txn.cost_reduced_by_targets(source, entry.controller)? {
+    if txn.cost_reduced_by_targets(source, entry.controller, entry.cast_from)? {
         return Ok(true);
     }
     let lock = txn.cost_lock_inputs(source, entry.controller, entry.cast_from, 0, &[], None)?;
@@ -359,6 +359,10 @@ fn modal_declaration<'txn>(
         StackKind::Spell => definition.modal_spell.as_ref(),
         StackKind::Activated { .. } => txn.entry_activated(entry)?.modal.as_ref(),
         StackKind::Triggered {
+            ability: EffectiveTriggerAbility::FaceDown { origin, index },
+            ..
+        } => origin.trigger(txn, *index)?.modal.as_ref(),
+        StackKind::Triggered {
             ability: EffectiveTriggerAbility::Intrinsic { index },
             ..
         } => definition
@@ -367,6 +371,10 @@ fn modal_declaration<'txn>(
             .ok_or("missing triggered ability")?
             .modal
             .as_ref(),
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::Gained { gained: origin },
+            ..
+        } => origin.triggered(txn)?.modal.as_ref(),
         // CR 113.7a: read from the grantor face the identity names.
         StackKind::Triggered {
             ability: ability @ EffectiveTriggerAbility::Granted { grant, .. },

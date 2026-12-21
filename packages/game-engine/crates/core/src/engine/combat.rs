@@ -71,14 +71,14 @@ pub struct DamageResult {
     pub previous: Quantity,
     pub current: Quantity,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CreatureLossReason {
     LethalDamage,
     Deathtouch,
     ZeroToughness,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerLossReason {
     Poison,
@@ -237,7 +237,7 @@ impl RulesTxn {
         &self,
         source: ObjectId,
         candidates: &mut Vec<Candidate<Rules>>,
-    ) -> Result<Option<Shape>, String> {
+    ) -> Result<Option<Shape<Rules>>, String> {
         joint_damage_groups(self, source, candidates)
     }
 
@@ -438,12 +438,17 @@ fn combat_decision_player(txn: &RulesTxn) -> Option<PlayerId> {
 }
 fn creatures(txn: &RulesTxn, player: PlayerId, attacking: bool) -> Result<Vec<ObjectId>, String> {
     let mut creatures = Vec::new();
-    for object in txn.state.rules.objects.values() {
+    for card in txn.state.rules.battlefield_cards() {
+        let Some(object) = txn.state.rules.objects.get(card) else {
+            continue;
+        };
         // CR 508.1a, 509.1a: only untapped creatures can be declared as attackers or blockers.
         if object.controller != player
             || object.tapped
             || !object.present_on_battlefield()
-            || !txn.characteristics(object.id)?.has_type(CardKind::Creature)
+            || !txn
+                .structural_characteristics(object.id)?
+                .has_type(CardKind::Creature)
         {
             continue;
         }
@@ -1001,7 +1006,7 @@ fn joint_damage_groups(
     txn: &RulesTxn,
     source: ObjectId,
     candidates: &mut Vec<Candidate<Rules>>,
-) -> Result<Option<Shape>, String> {
+) -> Result<Option<Shape<Rules>>, String> {
     let attacks = &txn.state.rules.combat;
     let mut variable = Vec::new();
     for attack in attacks {
@@ -1095,8 +1100,9 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 let mut walkers = txn
                     .state
                     .rules
-                    .objects
-                    .values()
+                    .battlefield_cards()
+                    .iter()
+                    .filter_map(|card| txn.state.rules.objects.get(card))
                     .filter(|o| o.controller != player && txn.is_battlefield_planeswalker(o.id))
                     .map(|o| {
                         Ok((
@@ -1916,6 +1922,36 @@ fn stabilization_wave(
 ) -> Result<(), String> {
     txn.stabilization_wave_with_legends(resume, cleanup, changed, None)
 }
+/// What one check of the state-based actions finds (CR 704.3). Finding
+/// changes nothing; [`stabilization_wave_with_legends`] settles it.
+pub(super) struct StateBasedFindings {
+    /// CR 704.5j: each group its controller keeps one of.
+    pub(super) legends: Vec<Vec<ObjectId>>,
+    /// Every other action, in settlement order, player losses last.
+    pub(super) occurrences: Vec<ProposedEvent>,
+    /// The deathtouch marks this check consumes.
+    checked_deathtouch: Vec<ObjectId>,
+    /// CR 704.5b: players who can't lose, whose failed draw this check spends.
+    spent_draws: Vec<PlayerId>,
+}
+/// CR 704.3: everything a check finds now, no legend being chosen yet.
+pub(super) fn find_state_based_actions(txn: &RulesTxn) -> Result<StateBasedFindings, String> {
+    let battlefield = present_battlefield(txn);
+    let legends = txn.legend_groups_on(&battlefield)?;
+    state_based_sweep(txn, battlefield, legends, None)
+}
+fn present_battlefield(txn: &RulesTxn) -> Vec<&Object> {
+    let bf_cards = txn.state.rules.battlefield_cards();
+    let mut battlefield: Vec<&Object> = Vec::with_capacity(bf_cards.len());
+    for card in bf_cards {
+        if let Some(o) = txn.state.rules.objects.get(card)
+            && o.present_on_battlefield()
+        {
+            battlefield.push(o);
+        }
+    }
+    battlefield
+}
 fn stabilization_wave_with_legends(
     txn: &mut RulesTxn,
     resume: Frame,
@@ -1923,10 +1959,11 @@ fn stabilization_wave_with_legends(
     changed: bool,
     kept: Option<Vec<ObjectId>>,
 ) -> Result<(), String> {
-    let parent = txn.save_frame(resume);
-    let groups = txn.legend_groups()?;
+    let battlefield = present_battlefield(txn);
+    let groups = txn.legend_groups_on(&battlefield)?;
     if kept.is_none() && !groups.is_empty() {
-        txn.rules_mut().frame = Frame::LegendRule {
+        let parent = txn.save_frame(resume);
+        txn.rules_mut_preserving_layers().frame = Frame::LegendRule {
             resume: txn.save_frame(Frame::Stabilize {
                 resume: parent,
                 cleanup,
@@ -1937,6 +1974,92 @@ fn stabilization_wave_with_legends(
         };
         return Ok(());
     }
+    let StateBasedFindings {
+        occurrences,
+        checked_deathtouch,
+        spent_draws,
+        ..
+    } = state_based_sweep(txn, battlefield, groups, kept.as_deref())?;
+    for p in spent_draws {
+        txn.rules_mut().players[p.0 as usize].failed_draw = false;
+    }
+    if occurrences.is_empty() {
+        txn.consume_checked_deathtouch(&checked_deathtouch)?;
+        if !txn.state.rules.commander_returns.is_empty() {
+            let parent = txn.save_frame(resume.clone());
+            if txn.offer_commander_sba(Frame::Stabilize {
+                resume: parent,
+                cleanup,
+                changed,
+            })? {
+                return Ok(());
+            }
+        }
+        // CR 603.8: with the state-based actions settled, the game checks its
+        // state triggers before any trigger is put on the stack.
+        txn.collect_state_triggers()?;
+        if !txn.state.rules.pending_triggers.is_empty()
+            && txn.begin_trigger_placement(resume.clone(), cleanup, changed)?
+        {
+            return Ok(());
+        }
+        debug_assert!(
+            txn.state
+                .rules
+                .objects
+                .values()
+                .all(|o| o.zone != Zone::Battlefield || !o.deathtouch_damage)
+        );
+        if cleanup && changed {
+            let rules = txn.rules_mut_preserving_layers();
+            rules.cleanup_repeat = true;
+            rules.frame = Frame::Priority;
+        } else {
+            txn.rules_mut_preserving_layers().frame = resume;
+        }
+        if cleanup && changed && matches!(txn.state.rules.frame, Frame::Priority) {
+            txn.rules_mut_preserving_layers().priority = txn
+                .state
+                .rules
+                .active
+                .or_else(|| txn.next_live(txn.state.rules.turn_owner))
+                .ok_or("no stabilization priority")?;
+        }
+        if matches!(txn.state.rules.frame, Frame::Priority)
+            && txn.state.rules.pending.is_none()
+            && txn.state.rules.pending_concessions.is_empty()
+            && txn.all_live_passed()
+        {
+            txn.begin_resolution()?;
+        }
+        return Ok(());
+    }
+    // CR 704.3/704.5: capture the whole wave before removal or winner tests.
+    // All constituent changes commit in this single atomic rules unit.
+    let parent = txn.save_frame(resume);
+    let resume = txn.save_frame(Frame::Stabilize {
+        resume: parent,
+        cleanup,
+        changed: true,
+    });
+    txn.settle_event_batch(
+        BatchCause::StateBased,
+        occurrences,
+        BatchCompletion::StateBased {
+            resume,
+            checked: checked_deathtouch,
+            kept: kept.unwrap_or_default(),
+        },
+    )
+}
+/// The one state-based sweep. `kept` names the legend each group keeps;
+/// without it the groups are only reported.
+fn state_based_sweep(
+    txn: &RulesTxn,
+    battlefield: Vec<&Object>,
+    legends: Vec<Vec<ObjectId>>,
+    kept: Option<&[ObjectId]>,
+) -> Result<StateBasedFindings, String> {
     // Freeze the CR 702.2b/704.5h observation window before deciding SBAs.
     // CR 704.3 repeats checks, not old damage. Marks remain until CR 514.2.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -1948,22 +2071,39 @@ fn stabilization_wave_with_legends(
         && !summary.layer_pt_set
         && !summary.layer_pt_mod
         && txn.state.rules.effects.is_empty();
+    let type_layer_empty = txn.global_types()?.is_empty();
+    let no_copies = txn.state.rules.copy_effects().is_empty();
+    let min_token_id = txn.state.rules.min_token_id();
     let mut checked_deathtouch = Vec::new();
     let mut occurrences = Vec::new();
     let mut planeswalker_moves = Vec::new();
     let mut attachment_candidates = Vec::new();
     let mut annihilation_candidates = Vec::new();
-    for o in txn.state.rules.objects.values() {
-        if !o.present_on_battlefield() {
-            continue;
-        }
+    for o in battlefield {
         if o.deathtouch_damage {
             checked_deathtouch.push(o.id);
         }
         if o.plus_one_counters > Quantity::zero() && !o.counters.is_empty() {
             annihilation_candidates.push(o);
         }
-        let current = txn.structural_characteristics(o.id)?;
+        let fast_def = if type_layer_empty
+            && no_copies
+            && o.face_down.is_none()
+            && o.copy.is_none()
+            && o.id.card.0 < min_token_id
+            && o.id.face == CardFace::Front
+            && o.transforms == 0
+        {
+            txn.card_definition(o.id.card)
+                .ok()
+                .filter(|def| def.room.is_none())
+        } else {
+            None
+        };
+        let current = match fast_def {
+            Some(def) => std::borrow::Cow::Borrowed(&def.characteristics),
+            None => txn.structural_characteristics(o.id)?,
+        };
         let is_enchantment = current.has_type(CardKind::Enchantment);
         let is_creature = current.has_type(CardKind::Creature);
         let is_artifact = current.has_type(CardKind::Artifact);
@@ -1981,14 +2121,17 @@ fn stabilization_wave_with_legends(
                     .toughness
                     .as_ref()
                     .is_some_and(|t| *t > Quantity::zero())
-                && txn.copiable_definition(o.id).is_ok_and(|def| {
-                    !def.static_abilities.iter().any(|a| {
-                        matches!(
-                            a.effect,
-                            mtg_contracts::kir::StaticEffect::DefinePowerToughness { .. }
-                        )
-                    })
-                });
+                && fast_def
+                    .ok_or(())
+                    .or_else(|_| txn.copiable_definition(o.id).map_err(|_| ()))
+                    .is_ok_and(|def| {
+                        !def.static_abilities.iter().any(|a| {
+                            matches!(
+                                a.effect,
+                                mtg_contracts::kir::StaticEffect::DefinePowerToughness { .. }
+                            )
+                        })
+                    });
             if !healthy_fast
                 && let Some(reason) = txn.creature_sba_reason_with_sources(o.id, Some(sources))?
             {
@@ -2022,9 +2165,8 @@ fn stabilization_wave_with_legends(
     txn.reject_simultaneous_timestamp_order()?;
     // CR 704.5j: put the unchosen legends into their owners' graveyards.
     // This is neither destruction nor sacrifice (CR 701.8/701.21).
-    for group in &groups {
+    for group in legends.iter().filter(|_| kept.is_some()) {
         let keep = kept
-            .as_ref()
             .and_then(|kept| kept.iter().find(|id| group.contains(id)))
             .ok_or("missing legend keep choice")?;
         for object in group.iter().filter(|id| *id != keep) {
@@ -2064,117 +2206,52 @@ fn stabilization_wave_with_legends(
     }
     // CR 111.7/704.5d-e: the previous movement already collected dies
     // triggers using lookback. Ceasing is its own next SBA wave.
-    occurrences.extend(
-        txn.state
-            .rules
-            .objects
-            .values()
-            .filter_map(|o| txn.cessation(o)),
-    );
-    let mut losses = vec![];
+    if !txn.state.rules.tokens.is_empty() {
+        occurrences.extend(
+            txn.state
+                .rules
+                .tokens
+                .keys()
+                .filter_map(|card| txn.state.rules.objects.get(card))
+                .filter_map(|o| txn.cessation(o)),
+        );
+    }
+    let may_restrict_loss =
+        summary.unresolved || summary.player_restrictions || !txn.state.rules.effects.is_empty();
+    let mut spent_draws = vec![];
     for p in txn.live_players() {
         // CR 104.3, 101.2: a player who can't lose the game doesn't, by
         // any state-based action. Life, poison and commander damage persist
         // (CR 104.3b, c, j), so that player loses at the first check after
         // the rule stops applying.
-        if txn.player_restricted(p, PlayerAction::LoseGame)? {
+        if may_restrict_loss && txn.player_restricted(p, PlayerAction::LoseGame)? {
             // CR 704.5b: an empty-library draw counts only until the next
             // check, so this check consumes it.
             if txn.state.rules.players[p.0 as usize].failed_draw {
-                txn.rules_mut().players[p.0 as usize].failed_draw = false;
+                spent_draws.push(p);
             }
             continue;
         }
         let x = &txn.state.rules.players[p.0 as usize];
-        let reason = if x.life <= Quantity::zero() {
+        let reason = if !x.life.is_positive() {
             PlayerLossReason::Life
         } else if x.poison_counters >= Quantity::from(10) {
             PlayerLossReason::Poison
         } else if x.failed_draw {
             PlayerLossReason::FailedDraw
-        } else if txn
-            .state
-            .rules
-            .commanders
-            .combat_loss_candidates()
-            .contains(&p)
-        {
+        } else if txn.state.rules.commanders.has_lethal_commander_damage(p) {
             PlayerLossReason::CommanderDamage
         } else {
             continue;
         };
-        losses.push((p, reason));
+        occurrences.push(ProposedEvent::Lose { player: p, reason });
     }
-    if occurrences.is_empty() && losses.is_empty() {
-        txn.consume_checked_deathtouch(&checked_deathtouch)?;
-    }
-    if occurrences.is_empty()
-        && losses.is_empty()
-        && txn.offer_commander_sba(Frame::Stabilize {
-            resume: parent,
-            cleanup,
-            changed,
-        })?
-    {
-        return Ok(());
-    }
-    if occurrences.is_empty()
-        && losses.is_empty()
-        && txn.begin_trigger_placement(txn.saved_frame(parent)?.clone(), cleanup, changed)?
-    {
-        return Ok(());
-    }
-    if occurrences.is_empty() && losses.is_empty() {
-        debug_assert!(
-            txn.state
-                .rules
-                .objects
-                .values()
-                .all(|o| o.zone != Zone::Battlefield || !o.deathtouch_damage)
-        );
-        txn.rules_mut().frame = if cleanup && changed {
-            txn.rules_mut().cleanup_repeat = true;
-            Frame::Priority
-        } else {
-            txn.saved_frame(parent)?.clone()
-        };
-        if cleanup && changed && matches!(txn.state.rules.frame, Frame::Priority) {
-            txn.rules_mut().priority = txn
-                .state
-                .rules
-                .active
-                .or_else(|| txn.next_live(txn.state.rules.turn_owner))
-                .ok_or("no stabilization priority")?;
-        }
-        if matches!(txn.state.rules.frame, Frame::Priority)
-            && txn.state.rules.pending.is_none()
-            && txn.state.rules.pending_concessions.is_empty()
-            && txn.all_live_passed()
-        {
-            txn.begin_resolution()?;
-        }
-        return Ok(());
-    }
-    // CR 704.3/704.5: capture the whole wave before removal or winner tests.
-    // All constituent changes commit in this single atomic rules unit.
-    occurrences.extend(losses.iter().map(|(player, reason)| ProposedEvent::Lose {
-        player: *player,
-        reason: *reason,
-    }));
-    let resume = txn.save_frame(Frame::Stabilize {
-        resume: parent,
-        cleanup,
-        changed: true,
-    });
-    txn.settle_event_batch(
-        BatchCause::StateBased,
+    Ok(StateBasedFindings {
+        legends,
         occurrences,
-        BatchCompletion::StateBased {
-            resume,
-            checked: checked_deathtouch,
-            kept: kept.unwrap_or_default(),
-        },
-    )
+        checked_deathtouch,
+        spent_draws,
+    })
 }
 fn creature_sba_reason(
     txn: &RulesTxn,

@@ -315,6 +315,10 @@ fn activated_condition(
         ActivatedAbilityIdentity::Granted { grant } => {
             ability_layers::granted_activated(txn.face_definition(defining)?, grant)?
         }
+        ActivatedAbilityIdentity::Exception {
+            static_index,
+            exception_index,
+        } => copiable_identity::exception_activation(txn, defining, static_index, exception_index)?,
         ActivatedAbilityIdentity::Gained { .. } => {
             return Err("a gained ability's condition is read as printed".into());
         }
@@ -600,10 +604,11 @@ fn announce_ability(
     let cost = txn.object_activated(object, ability)?.cost.clone();
     let cast_from = txn.current(object)?.zone;
     let source_handles = txn.capture_trigger_source_handles(object)?;
-    // CR 113.7a: a granted ability keeps its grantor's face and facts.
-    let grantor = match ability.granted() {
+    // CR 113.7a: a granted ability keeps its grantor's face and facts; a
+    // borrowed one is printed on the card `defining` names (CR 607.2a).
+    let grantor = match stacked.granted() {
         Some(grant) => Some(Box::new(actions::GrantorRecord {
-            key: ability_layers::grant_face_key(txn, *grant)?,
+            key: ability_layers::grant_origin(txn, *grant)?.0,
             grantor: ability_layers::capture_grant(txn, *grant)?,
         })),
         None => None,
@@ -629,11 +634,12 @@ fn announce_ability(
     let source_facts = txn.object_before(object)?;
     // CR 602.2a, 113.7a: the activated values, fixed as it is put on the
     // stack (CR 701.27g): a face-down holder has none (CR 708.2a), and a
-    // granted ability runs its grantor's (CR 113.10a); a gained ability's
-    // are the face it is printed on (CR 707.9a).
-    let source_key = match ability {
-        ActivatedAbilityIdentity::Gained { .. } => Some(defining),
-        _ => txn.fact_key(&source_facts)?,
+    // granted ability runs its grantor's (CR 113.10a); a gained or borrowed
+    // ability's are the face it is printed on (CR 607.2a, 707.9a), and a
+    // merged holder's those of its own component (CR 702.140e).
+    let source_key = match stacked {
+        ActivatedAbilityIdentity::Granted { .. } => txn.fact_key(&source_facts)?,
+        _ => Some(defining),
     };
     let entry = StackInstance {
         target_update: None,
@@ -700,7 +706,7 @@ fn announce_ability(
         stack_id: id,
         original_object: object,
         graveyard_slot: None,
-        prior_passes: txn.state.rules.passes.clone(),
+        prior_passes: txn.state.rules.passes.to_vec(),
         mana_activations: vec![],
         undo_mana: false,
         revealed_hand_consumed: false,
@@ -1022,6 +1028,8 @@ fn validate_activated_entry(
 /// CR 602.2b, 601.2h–i, 707.10: a copy keeps the source and original
 /// payer. Of these terms only the departure writes history, immediately
 /// before the completed activation. Its successor may since have moved.
+/// The entry's values may be another card's (CR 607.2a, 707.9a), so they
+/// prove nothing about the source.
 fn validate_source_exile(
     txn: &RulesTxn,
     entry: &StackInstance,
@@ -1039,7 +1047,6 @@ fn validate_source_exile(
         || fact.zone != Zone::Battlefield
         || fact.controller != activator
         || fact.phased_out.is_some()
-        || txn.fact_key(fact)? != entry.source_key
         || rules
             .cards
             .get(&source.card)
@@ -1092,7 +1099,7 @@ fn validate_source_exile(
                 && (source.incarnation.checked_add(1) != Some(live.id.incarnation)
                     || live.zone == Zone::Exile)
         }
-        None => !txn.is_live(fact.owner) || rules.tokens.contains_key(&source.card),
+        None => txn.is_rowless(source),
     };
     if !paid || !departed || (terms.taps_source() && !fact.tapped) {
         return Err("snapshot battlefield exile payment invariant".into());
@@ -1142,68 +1149,6 @@ fn validate_counter_removal_binding(
     }
 }
 
-/// Check the payment facts retained by a live or detached invocation.
-pub(super) fn validate_payment_receipt(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-) -> Result<(), String> {
-    // CR 702.51c, 707.10: only a spell is convoked, and its copy keeps the
-    // creatures. Its convoke may be gone by now (a grantor left); the 601.2h
-    // payment checked it.
-    if !entry.convoked_by.is_empty() && !entry.kind.is_spell() {
-        return Err("only a spell is convoked".into());
-    }
-    last_known::validate_paid(txn, &entry.convoked_by)?;
-    // CR 707.10. Copies can retain announced choices, but paid nothing.
-    if entry.paid.is_none()
-        || entry.copy_of.is_some()
-        || txn.is_spell_copy(entry)
-        || matches!(entry.kind, StackKind::Triggered { .. })
-    {
-        return if entry.paid_costs.is_none() {
-            Ok(())
-        } else {
-            Err("unexpected stack payment receipt".into())
-        };
-    }
-    let returned = chosen_cost::returned_permanents(txn, entry)?;
-    let Some(costs) = &entry.paid_costs else {
-        return if returned.is_empty() {
-            Ok(())
-        } else {
-            Err("missing returned payment subjects".into())
-        };
-    };
-    if costs.returned.len() != returned.len()
-        || costs
-            .returned
-            .iter()
-            .any(|row| !returned.contains(&row.object))
-    {
-        return Err("invalid returned payment subjects".into());
-    }
-    if costs.is_empty() {
-        return Err("invalid stack payment receipt".into());
-    }
-    let source_sacrifice = txn
-        .stack_cost_terms(entry)
-        .is_some_and(|cost| cost.has_source_object_cost(ChosenCostAction::Sacrifice));
-    let chosen = txn
-        .invocation_sacrifice(entry)
-        .map_or(0, |(_, count, _)| count as usize);
-    if costs.sacrificed.len() != chosen + usize::from(source_sacrifice)
-        || source_sacrifice
-            && !costs
-                .sacrificed
-                .iter()
-                .any(|row| Some(row.object) == entry.source)
-    {
-        return Err("invalid sacrificed payment subjects".into());
-    }
-    last_known::validate_paid(txn, &costs.sacrificed)?;
-    last_known::validate_paid(txn, &costs.returned)
-}
-
 fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     let retargeted = spell_copy::validate_live_target_update(txn, entry)?;
     if (entry.mana_uncounterable || !entry.mana_entry_counters.is_empty())
@@ -1221,7 +1166,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         return Err("snapshot entry-counter rider invariant".into());
     }
     txn.validate_paid_chosen_cost(entry)?;
-    validate_payment_receipt(txn, entry)?;
+    payment_receipt::validate(txn, entry)?;
     // CR 601.2a, 702.34a, 903.8: a spell is cast by its owner from that
     // owner's own hand, from the command zone as that owner's commander,
     // or from that owner's own graveyard with a supported permission. No other
@@ -1246,7 +1191,9 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         // CR 608.2g: an effect cast it while resolving, under that
         // effect's permission, from the zone the effect named.
         let d = txn.stack_definition(entry)?;
-        let consistent = if resolution_cast {
+        let consistent = if resolution_cast
+            || entry.play_permission == Some(casting::PlayPermissionId::Prepare)
+        {
             !transformed_back && txn.valid_stack_play_permission(entry)?
         } else {
             entry.controller == owner
@@ -1275,7 +1222,8 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                     Zone::Battlefield | Zone::Stack => false,
                 }
         };
-        if !consistent || !casting::allows_cast_origin(d, entry.cast_from) {
+        if !consistent || !casting::allows_cast_origin(entry.source_id()?.face, d, entry.cast_from)
+        {
             return Err("snapshot spell casting origin invariant".into());
         }
     }

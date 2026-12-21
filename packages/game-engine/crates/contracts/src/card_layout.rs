@@ -1,0 +1,259 @@
+use crate::{Definition, ManaCost, Quantity, SpellProgram, kir};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SourceProvenance {
+    pub printing_id: String,
+    pub source_index: u32,
+    pub source_sha256: String,
+    pub ast_sha256: String,
+    pub archive_manifest_sha256: String,
+    pub parser_sha256: String,
+    /// Exact compact archive subvalues, not executable text.
+    pub source_json: String,
+    pub abilities_json: String,
+}
+
+/// Exact printed source blocks and compiler index bindings, never executable text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SourceLabels {
+    pub text: String,
+    pub blocks: Vec<String>,
+    pub activated: Vec<u32>,
+    pub triggered: Vec<u32>,
+    pub mana: Vec<u32>,
+    #[serde(default)]
+    pub statics: Vec<u32>,
+    /// CR 603.7, 603.12, 113.10: a block's own printed clause for a
+    /// follow-up trigger or a quoted grant, sorted by `at`; a block with
+    /// none shows its line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clauses: Vec<SourceClause>,
+}
+
+/// The printed text of one ability within its block.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SourceClause {
+    pub at: ClauseAt,
+    pub text: String,
+}
+
+/// Where a clause belongs on its face: a block's delayed or reflexive
+/// trigger, or one grant change of a static ability or of a grant step
+/// (`Definition::grant_steps`).
+#[mtg_de::via_value(crate)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ClauseAt {
+    Followup { block: u32 },
+    Static { static_ability: u32, change: u32 },
+    Step { step: u32, change: u32 },
+}
+
+impl SourceLabels {
+    /// The clause recorded at `at`.
+    pub fn clause(&self, at: ClauseAt) -> Option<&str> {
+        self.clauses
+            .binary_search_by_key(&at, |clause| clause.at)
+            .ok()
+            .map(|i| self.clauses[i].text.as_str())
+    }
+}
+
+/// CR 712.6a,c-e and 716.4: a two-part card has its front (or normal)
+/// characteristics until its back face (or Adventure) is chosen for the
+/// stack or battlefield, or the permanent transforms.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CardFace {
+    #[default]
+    Front,
+    Back,
+    /// CR 702.102a-b: a split card with fuse cast from its owner's hand as
+    /// both halves: one fused split spell with their combined characteristics.
+    Fused,
+}
+
+impl CardFace {
+    pub fn is_front(&self) -> bool {
+        *self == Self::Front
+    }
+
+    /// CR 701.27a: the other face of a two-faced object.
+    pub fn other(self) -> Self {
+        match self {
+            Self::Front => Self::Back,
+            Self::Back => Self::Front,
+            // CR 712.7: only a transforming permanent turns over; a fused
+            // split spell has no other face.
+            Self::Fused => Self::Fused,
+        }
+    }
+}
+
+/// How the two printed parts of one physical card relate (CR 712, 716).
+/// <https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt>
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceLayout {
+    /// One printed face.
+    #[default]
+    Single,
+    /// CR 712.3, 712.8b, 712.9: either face may be cast or played.
+    ModalDoubleFaced,
+    /// CR 712.2, 712.8, 712.11: cast and enters front face up; the
+    /// permanent turns over only when it transforms (CR 701.27).
+    Transforming,
+    /// CR 716.3: cast normally or as its Adventure (the back part).
+    Adventurer,
+    /// CR 723.3: the inset is never a castable face.
+    Preparation,
+    /// CR 709.3–4: two spell halves on one card.
+    Split,
+}
+
+impl FaceLayout {
+    pub fn is_single(&self) -> bool {
+        *self == Self::Single
+    }
+}
+
+/// The printed keyword that lets a card be cast face down (CR 702.37a-b, 702.168a).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceDownKind {
+    /// CR 702.37a: "Morph [cost]".
+    Morph,
+    /// CR 702.37b: "Megamorph [cost]"; a +1/+1 counter as it is turned face
+    /// up for that cost.
+    Megamorph,
+    /// CR 702.168a: the face-down values include ward {2}.
+    Disguise,
+}
+
+/// CR 702.143c, 716.3d: the designation of a card exiled with a permission
+/// to play it, which effects and players refer to. It names the permission's
+/// origin; what the permission allows comes from the card's definition.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ExileDesignation {
+    /// CR 716.3d: on an adventure; its owner may cast the creature or play
+    /// the card, never as the Adventure.
+    Adventure,
+    /// CR 702.143c-d: foretold; its owner may cast it for its foretell cost
+    /// on a later turn.
+    Foretold,
+}
+
+/// CR 116.2f-h: a special action exiling this card from its owner's hand
+/// for `cost`, taken any time they have priority and `timing` allows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HandExileAction {
+    pub cost: ManaCost,
+    pub timing: HandExileTiming,
+    pub exiled: HandExiled,
+}
+
+/// When the owner may take a [`HandExileAction`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HandExileTiming {
+    /// CR 702.143a: during their own turn.
+    OwnersTurn,
+    /// CR 702.62a, c: only if they could begin to cast this card by
+    /// putting it onto the stack from their hand.
+    CouldBeginToCast,
+}
+
+/// How the card is exiled by a [`HandExileAction`].
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "exiled", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HandExiled {
+    /// CR 702.143a, c-d, 406.3: face down and foretold; on a later turn its
+    /// owner may cast it from exile for `cast_cost` rather than its mana
+    /// cost (CR 118.9).
+    Foretold { cast_cost: ManaCost },
+    /// CR 702.62a: face up, with `amount` counters of `counter` on it.
+    WithCounters {
+        counter: kir::CounterKind,
+        amount: u32,
+    },
+}
+
+impl HandExileAction {
+    /// The designation the exiled card carries, if any.
+    pub fn designation(&self) -> Option<ExileDesignation> {
+        matches!(self.exiled, HandExiled::Foretold { .. }).then_some(ExileDesignation::Foretold)
+    }
+
+    /// The cost to cast the card from exile under its designation.
+    pub fn cast_cost(&self) -> Option<&ManaCost> {
+        match &self.exiled {
+            HandExiled::Foretold { cast_cost } => Some(cast_cost),
+            HandExiled::WithCounters { .. } => None,
+        }
+    }
+}
+
+/// CR 702.37a-b, e: "[Morph] [cost]": the card may be cast as a 2/2
+/// face-down creature for {3} (CR 708.2a), and its controller may turn the
+/// face-down permanent face up any time they have priority by paying `cost`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FaceDownCast {
+    pub kind: FaceDownKind,
+    pub cost: ManaCost,
+}
+
+impl FaceDownCast {
+    /// CR 702.37a: the alternative cost of a face-down cast.
+    pub fn cast_cost() -> ManaCost {
+        ManaCost {
+            generic: Quantity::from(3),
+            colored: vec![],
+        }
+    }
+}
+
+/// CR 103.6: an action a card lets its owner take with it from their
+/// opening hand after the mulligans, before the first turn.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum OpeningHandAction {
+    /// CR 103.6a: the owner puts the card onto the battlefield.
+    BeginOnBattlefield,
+    /// CR 103.6b, 701.20a: the owner reveals the card from their hand, and
+    /// `program` creates the printed delayed trigger, which they control.
+    Reveal { program: SpellProgram },
+}
+
+#[mtg_de::via_value(crate)]
+/// CR 709.5: the two synthesized lock states of a Room on the battlefield.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RoomStates {
+    /// Neither half unlocked: the shared type line only; no name, mana cost,
+    /// colour or rules text (CR 201.2a, 202.3a).
+    pub locked: Definition,
+    /// Both halves unlocked: the combined characteristics, the left half's
+    /// abilities before the right half's (CR 709.4).
+    pub unlocked: Definition,
+}

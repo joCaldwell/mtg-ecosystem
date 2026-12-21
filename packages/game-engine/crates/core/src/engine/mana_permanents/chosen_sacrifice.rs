@@ -84,7 +84,11 @@ impl ChosenSacrifice {
             other_departure_changes: false,
         };
         let (proved_move, appearance) = proof.departure(receipt)?;
-        if proved_move != *movement || *appearance != HistoryAppearance::from(departing) {
+        let whole = MoveOutcome {
+            components: vec![],
+            ..movement.clone()
+        };
+        if proved_move != whole || *appearance != HistoryAppearance::from(departing) {
             return Err("chosen sacrifice evidence differs from its committed move".into());
         }
         proof.check_destination(txn, receipt, &proved_move, appearance)?;
@@ -97,8 +101,10 @@ impl ChosenSacrifice {
 
     pub(super) fn keeps_departure(&self, receipt: &ManaActivationReceipt) -> bool {
         // CR 708.9 reveals a face-down object on departure. CR 610.3c
-        // returns the linked card. An inverse cannot undo either change.
+        // returns the linked card. CR 731.3a: a merged permanent's cards were
+        // put in an order. An inverse cannot undo any of these changes.
         self.before(receipt).face_down.is_some()
+            || !self.before(receipt).merged.is_empty()
             || !self.released_links.is_empty()
             || self.other_departure_changes
     }
@@ -149,9 +155,9 @@ impl ChosenSacrifice {
             return false;
         };
         let facts = triggers::Frozen {
-            name: None,
+            names: None,
             facts: self.before(receipt),
-            token: txn.state.rules.tokens.contains_key(&self.object.card),
+            token: txn.is_token_card(self.before(receipt).components()),
             commander: None,
             live: true,
         };
@@ -265,6 +271,7 @@ impl ChosenSacrifice {
             from: Zone::Battlefield,
             destination: *destination,
             redirect: self.redirect.clone(),
+            components: vec![],
         };
         Ok((movement, appearance))
     }

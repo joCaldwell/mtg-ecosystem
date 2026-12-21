@@ -22,9 +22,10 @@ pub(crate) struct Links {
 }
 
 /// CR 607.2a, 607.1: a face whose abilities read the cards "exiled with"
-/// it links them to its one exiling triggered or activated ability. A read
-/// with no such single producer, or beside an until-leaves exile (CR
-/// 610.3), is refused by name. `None` when no block reads a link.
+/// it links them to its one exiling triggered, activated or chapter
+/// ability (CR 715.2). A read with no such single producer, or beside an
+/// until-leaves exile (CR 610.3), is refused by name. `None` when no block
+/// reads a link.
 pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
     let mut readers = vec![];
     let mut producers = vec![];
@@ -49,6 +50,7 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
             ast::AbilityNode::Filter(filter) => reads |= linked_filter(filter),
             _ => {}
         });
+        reads |= !borrowed_operands(block).is_empty();
         // CR 702.75a: a keyword whose trigger exiles is the face's
         // exiling ability as a printed one is.
         let keyword_exiles = matches!(block, ast::Ability::Keywords(ability)
@@ -59,7 +61,9 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
             || exiles
                 && matches!(
                     block,
-                    ast::Ability::Triggered(_) | ast::Ability::Activated(_)
+                    ast::Ability::Triggered(_)
+                        | ast::Ability::Activated(_)
+                        | ast::Ability::Chapter(_)
                 )
         {
             producers.push(index);
@@ -96,7 +100,7 @@ pub(crate) fn producer(blocks: &[ast::Ability], index: usize) -> bool {
 }
 
 fn reads(blocks: &[ast::Ability], index: usize) -> bool {
-    let mut reads = false;
+    let mut reads = !borrowed_operands(&blocks[index]).is_empty();
     blocks[index].visit_operands(|_, node| match node {
         ast::AbilityNode::Object(ast::ObjectRef::Related(related)) => {
             reads |= exiled_card(related);
@@ -107,41 +111,94 @@ fn reads(blocks: &[ast::Ability], index: usize) -> bool {
     reads
 }
 
-/// CR 607.2a: the producer's one exile, of announced permanents or of cards
-/// its controller chooses from their hand, is linked to its source.
+/// CR 607.2a: every exile the producer itself performs, anywhere in its
+/// program, is linked to its source. A producer with an exile that cannot
+/// be linked (counters, the library top, a delayed or reflexive trigger's,
+/// CR 603.7, 603.12) or that would exile the source itself is refused, since
+/// a reader would then miss or misread its cards.
 pub(crate) fn mark_producer(instructions: &mut [Instruction]) -> Result<(), Failure> {
-    let reject = || unsupported("compose.block", "linked-exile:producer");
-    let [Instruction::Kernel { node, .. }] = instructions else {
-        return Err(reject());
-    };
-    let node = match node {
-        kir::Node::Optional { node, .. } => node.as_mut(),
-        node => node,
-    };
+    let mut marked = false;
+    for Instruction::Kernel { node, .. } in instructions.iter_mut() {
+        mark(node, &mut marked)?;
+    }
+    if marked { Ok(()) } else { Err(rejected()) }
+}
+
+fn rejected() -> Failure {
+    unsupported("compose.block", "linked-exile:producer")
+}
+
+fn mark(node: &mut kir::Node, marked: &mut bool) -> Result<(), Failure> {
     match node {
-        kir::Node::Do(
-            kir::Verb::Move {
-                what:
-                    kir::SetExpr::One {
-                        object: kir::Ref::Target { .. },
-                    }
-                    | kir::SetExpr::Targets { .. },
-                to,
+        kir::Node::Do(verb) => mark_verb(verb, marked),
+        kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => {
+            if node.any_along(
+                kir::Edges::ALL,
+                &mut |node| matches!(node, kir::Node::Do(verb) if exiles(verb)),
+            ) {
+                return Err(rejected());
             }
-            | kir::Verb::Search {
-                search:
-                    kir::SearchSpec {
-                        from: kir::SelectionZone::Hand,
-                        to,
-                        ..
-                    },
-                ..
-            },
-        ) if matches!(&*to, kir::Destination::Exile { counters } if counters.is_empty()) => {
-            *to = kir::Destination::ExileLinkedToSource { face_down: false };
             Ok(())
         }
-        _ => Err(reject()),
+        node => node.try_children_mut(kir::Edges::RESOLUTION, &mut |child| mark(child, marked)),
+    }
+}
+
+fn mark_verb(verb: &mut kir::Verb, marked: &mut bool) -> Result<(), Failure> {
+    let exiling = exiles(verb);
+    let to = match verb {
+        // CR 607.2a: a reader of a source that exiled itself would read
+        // that source's own card.
+        kir::Verb::Move { what, .. } if exiling && moves_source(what) => {
+            return Err(rejected());
+        }
+        kir::Verb::Move { to, .. }
+        | kir::Verb::Search {
+            search: kir::SearchSpec { to, .. },
+            ..
+        } => to,
+        _ if exiling => return Err(rejected()),
+        _ => return Ok(()),
+    };
+    match to {
+        kir::Destination::Exile { counters } if counters.is_empty() => {
+            *to = kir::Destination::ExileLinkedToSource { face_down: false };
+            *marked = true;
+        }
+        kir::Destination::ExileLinkedToSource { .. } => *marked = true,
+        kir::Destination::Exile { .. } | kir::Destination::ExileUntilSourceLeaves => {
+            return Err(rejected());
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The verb puts cards into exile.
+fn exiles(verb: &kir::Verb) -> bool {
+    match verb {
+        kir::Verb::Move { to, .. }
+        | kir::Verb::Search {
+            search: kir::SearchSpec { to, .. },
+            ..
+        } => {
+            matches!(
+                to,
+                kir::Destination::Exile { .. }
+                    | kir::Destination::ExileLinkedToSource { .. }
+                    | kir::Destination::ExileUntilSourceLeaves
+            )
+        }
+        kir::Verb::ExileLibraryTop { .. } => true,
+        _ => false,
+    }
+}
+
+fn moves_source(what: &kir::SetExpr) -> bool {
+    match what {
+        kir::SetExpr::One { object } => *object == kir::Ref::Source,
+        kir::SetExpr::Union { parts } => parts.iter().any(moves_source),
+        _ => false,
     }
 }
 
@@ -236,7 +293,7 @@ pub(crate) fn read_operands(blocks: &[ast::Ability], index: usize) -> Vec<String
     if !links.readers.contains(&index) {
         return vec![];
     }
-    let mut paths = vec![];
+    let mut paths = borrowed_operands(&blocks[index]);
     blocks[index].visit_operands(|path, node| match node {
         // CR 400.3: "its owner" of the moved read names each card's owner.
         ast::AbilityNode::Object(ast::ObjectRef::Related(related)) if exiled_card(related) => {
@@ -250,6 +307,80 @@ pub(crate) fn read_operands(blocks: &[ast::Ability], index: usize) -> Vec<String
         }
         _ => {}
     });
+    paths
+}
+
+/// CR 113.10, 607.2a: in a reader block, "all activated abilities of all
+/// [type] cards exiled with this": the linked cards of the listed card types,
+/// each read as its own printed characteristics (CR 205.2). `None` for every
+/// other set.
+pub(crate) fn borrowed(
+    grant: &ast::GainedAbilityAbilitiesOf,
+    subject: &ast::ObjectRef,
+) -> Result<Option<kir::SetExpr>, Failure> {
+    if !READER.with(Cell::get) {
+        return Ok(None);
+    }
+    let Some(filter) = borrowed_filter(grant, subject) else {
+        return Ok(None);
+    };
+    let atoms = filter
+        .types
+        .iter()
+        .flatten()
+        .map(|name| crate::operands::card_kind(name, "filter").map(|kind| kir::Atom::Type { kind }))
+        .collect::<Result<_, _>>()?;
+    Ok(Some(kir::SetExpr::LinkedExile {
+        filter: kir::Pred(atoms),
+    }))
+}
+
+/// The linked cards whose activated abilities a static gives `subject`. "it"
+/// is the static's own source when that source is its subject (CR 608.2c).
+fn borrowed_filter<'a>(
+    grant: &'a ast::GainedAbilityAbilitiesOf,
+    subject: &ast::ObjectRef,
+) -> Option<&'a ast::ObjectFilter> {
+    let ast::ObjectRef::All(all) = &*grant.of else {
+        return None;
+    };
+    let filter = &all.filter;
+    let activated = grant.kinds == [ast::GainedAbilityAbilitiesOfKindsItem::Activated];
+    (activated
+        && grant.except.is_none()
+        && filter.cls == Some(ast::ObjectFilterCls::Card)
+        && crate::operands::present_fields(filter)
+            .iter()
+            .all(|field| ["cls", "relation", "types"].contains(field))
+        && matches!(filter.relation.as_deref(), Some(ast::ObjectRelation::LinkedExile(linked))
+            if linked.period.is_none() && linked.who.is_none()
+                && (source(&linked.source)
+                    || matches!(&*linked.source, ast::ObjectRef::It(_)) && source(subject))))
+    .then_some(filter)
+}
+
+/// The operand paths of the sets a static `block` reads through
+/// [`borrowed_filter`].
+fn borrowed_operands(block: &ast::Ability) -> Vec<String> {
+    let ast::Ability::Static(ability) = block else {
+        return vec![];
+    };
+    let ast::StaticEffect::Modify(modify) = &*ability.effect else {
+        return vec![];
+    };
+    let mut paths = vec![];
+    for (m, modifier) in modify.modifiers.iter().enumerate() {
+        let ast::StaticModifier::Abilities(gained) = modifier else {
+            continue;
+        };
+        for (a, grant) in gained.abilities.iter().enumerate() {
+            if let ast::GainedAbility::AbilitiesOf(grant) = grant
+                && borrowed_filter(grant, &modify.what).is_some()
+            {
+                paths.push(format!("/effect/modifiers/{m}/abilities/{a}/of"));
+            }
+        }
+    }
     paths
 }
 

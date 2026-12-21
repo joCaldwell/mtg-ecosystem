@@ -1,0 +1,742 @@
+use super::*;
+
+/// CR 401.5: who can see a library owner's current top card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LookAudience {
+    Holder,
+    AllPlayers,
+}
+
+/// CR 101.2: an action a player rule says a player can't take. Each is
+/// enforced where the action would happen.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum PlayerAction {
+    /// CR 119.7: the life gain doesn't happen and isn't an event.
+    GainLife,
+    /// CR 119.8: no life loss, and no life payment other than 0.
+    LoseLife,
+    /// CR 104.3: the player doesn't lose the game, except by conceding.
+    LoseGame,
+    /// CR 104.2b: the player doesn't win the game by an effect. The only
+    /// verb that makes a player win, `Verb::GameResult`, reads this rule
+    /// where it lands in the core, as its loss arm reads `LoseGame`; a new
+    /// win must read it there too. CR 104.2a's last-player win overrides
+    /// this rule.
+    WinGame,
+    /// CR 101.2, 601.3: the player can't begin to cast a spell `spells`
+    /// matches, by any permission; an empty filter is every spell. The
+    /// filter reads only what [`Pred::matches_characteristics`] reads.
+    Cast { spells: Pred },
+    /// CR 602.5, 101.2: the player can't begin to activate an activated
+    /// ability `abilities` covers (a mana ability is one, CR 605.1a).
+    /// `sources: None` describes no source, so it covers every activated
+    /// ability the player could begin to activate, in every zone (Abeyance:
+    /// "can't activate abilities that aren't mana abilities"). `Some`
+    /// describes the source by type with no zone, so it means a permanent
+    /// on the battlefield (CR 109.2) whose current characteristics
+    /// [`Pred::matches_characteristics`] admits (Grand Abolisher: "abilities of
+    /// artifacts, creatures, or enchantments"). Triggered abilities and
+    /// special actions are not activated (CR 603.2, 116.1).
+    Activate {
+        abilities: ActivationBan,
+        sources: Option<Pred>,
+    },
+}
+
+// CR 601.3, 601.3e, 708.4, 109.2: a player rule's filter is read by
+// [`Pred::matches_characteristics`]: for a cast, the characteristics of
+// the proposal's chosen face (the half, face or Adventure) or its face-down characteristics; for an
+// activation, the source permanent's current characteristics as the player
+// begins to activate.
+//
+// (D) The filter reads only values fixed once the face is chosen (CR
+// 601.2a), so the cast is offered, begun and refused on one reading and
+// no later proposal choice (X, a mode, a cost) changes it. Two cast
+// choices would change these values and both are refused today: bestow
+// (an Aura enchantment, not a creature, CR 702.103b) and prototype (its
+// colour, CR 719.3b). Admitting either, or a characteristic change that
+// reaches a spell off the battlefield (CR 601.3e), first moves the read
+// after that choice (CR 601.3a, 601.2e). A split spell is its cast half
+// (CR 709.3b); a fused split spell's chosen face is the fused definition,
+// which has both halves' combined characteristics (CR 702.102b).
+impl PlayerAction {
+    /// Whether every operand of the action is one its reader reads.
+    pub fn admitted(&self) -> bool {
+        match self {
+            Self::Cast { spells } => spells.characteristics_only(),
+            Self::Activate { sources, .. } => {
+                sources.as_ref().is_none_or(Pred::characteristics_only)
+            }
+            Self::GainLife | Self::LoseLife | Self::LoseGame | Self::WinGame => true,
+        }
+    }
+}
+
+/// CR 101.2: "[players] can't [action]." "Life total can't change" is two
+/// rules, `GainLife` and `LoseLife` (CR 119.7, 119.8). One payload serves
+/// every form of the rule.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerRestriction {
+    pub player: PlayerExpr,
+    pub action: PlayerAction,
+}
+
+/// CR 113.10, 601.2i, 611.3a: each spell `caster` casts that matches
+/// `spells` (and, when stated, was cast from `from` and is the caster's
+/// `nth` such cast this turn) has `ability`, a
+/// trigger on its own cast (CR 702.40a, 702.85a). The rule is read as the
+/// spell becomes cast, so the trigger is the spell's own and an instance
+/// of each grant triggers (CR 702.85c). A copy is never cast (CR 707.10).
+///
+/// (D) `spells` reads the spell's characteristics as it became cast, and
+/// its mana value with the announced X (CR 202.3e), so it admits only
+/// [`cast_spell_filter_admitted`] atoms. (D) `nth` counts the turn's
+/// casts by zone alone, so it stands only with an empty `spells`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpellAbilityGrant {
+    pub caster: PlayerExpr,
+    pub spells: Pred,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<HistoryZone>,
+    /// "The first spell [caster] casts [from zone] each turn": the spell is
+    /// the caster's `nth` cast this turn from `from`, counting every cast
+    /// of the turn (CR 611.3a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nth: Option<u32>,
+    pub gives: SpellRuleGift,
+}
+
+/// Whether a spell filter reads only what a spell's reader reads: the
+/// atoms of [`Pred::matches_characteristics`] and a fixed, non-negative
+/// mana value, in any alternative. A granted cast trigger and a stack target share it.
+pub fn cast_spell_filter_admitted(spells: &Pred) -> bool {
+    spells.0.iter().all(|atom| match atom {
+        Atom::ManaValue { value, .. } => value.as_fixed().is_some_and(|value| !value.is_negative()),
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(cast_spell_filter_admitted)
+        }
+        atom => atom.is_characteristic(),
+    })
+}
+
+impl SpellAbilityGrant {
+    /// CR 601.2i, 113.10: a static grant's caster is bound and its grant is
+    /// [`Self::grant_admitted`].
+    pub fn admitted(&self) -> bool {
+        player_is_bound(&self.caster) && self.grant_admitted()
+    }
+
+    /// CR 601.2i, 113.10: the filter is read, the zone is one a spell is
+    /// cast from, and the gift is a trigger on its holder's own cast with no
+    /// condition, limit or window (each would key a use row or gate by a
+    /// printed index the grant does not have), or a tap payment (CR 702.51a,
+    /// 702.126a). (D) A tap payment is read at payment and before a cast
+    /// from characteristics alone ([`Pred::matches_characteristics`]), so
+    /// its filter reads no mana value and it has no ordinal. The static and
+    /// the installed arm share it; each checks its own caster.
+    pub fn grant_admitted(&self) -> bool {
+        cast_spell_filter_admitted(&self.spells)
+            && cast_zone_admitted(self.from)
+            && self
+                .nth
+                .is_none_or(|nth| (1..=4).contains(&nth) && self.spells.is_empty())
+            && match &self.gives {
+                SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
+                SpellRuleGift::TapPayment { .. } => {
+                    self.nth.is_none() && self.spells.0.iter().all(Atom::is_characteristic)
+                }
+                SpellRuleGift::CantBeCountered => false,
+            }
+    }
+}
+
+/// CR 601.2a: a zone a spell is cast from.
+fn cast_zone_admitted(from: Option<HistoryZone>) -> bool {
+    !matches!(from, Some(HistoryZone::Any | HistoryZone::Battlefield))
+}
+
+/// CR 601.2i, 113.10: a granted ability is exactly a trigger on its
+/// holder's own cast with no condition, limit or window (each would key a
+/// use row or gate by a printed index the grant does not have). Static
+/// grants and installed spell rules share it.
+pub fn cast_trigger_admitted(a: &crate::TriggeredAbility) -> bool {
+    a.functioning_zone == crate::FunctioningZone::Stack
+        && a.chapter.is_none()
+        && a.modal.is_none()
+        && a.condition.intervening_if().is_none()
+        && a.condition.match_if().is_none()
+        && !a.condition.once_each_turn()
+        && !a.condition.action_once_each_turn()
+        && a.condition.turn().is_none()
+        && a.condition.event()
+            == Some(&EventPattern::Cast {
+                caster: PlayerExpr::you(Context::Triggered),
+                spell: Pred::source(),
+                targets_source: false,
+                target: Pred::default(),
+                from: None,
+                not_from: None,
+            })
+        && !granted_program_creates_trigger(&a.program)
+        // A quote a resolving step of the trigger grants is read from the
+        // face (`Definition::grant_steps`), which this gift is not.
+        && !program_grants_ability(&a.program)
+}
+
+/// CR 113.10a: whether a program has a resolving step granting a quoted
+/// ability.
+pub fn program_grants_ability(program: &crate::SpellProgram) -> bool {
+    program
+        .instructions
+        .iter()
+        .any(|crate::Instruction::Kernel { node, .. }| {
+            node.any_node(&mut |node| {
+                matches!(node, Node::Do(super::super::Verb::Continuous { changes, .. })
+                    if changes.iter().any(|c| matches!(c, Change::GrantAbility { .. })))
+            })
+        })
+}
+
+/// CR 113.10, 611.2a, 611.2f: a rule a resolving instruction installs over
+/// the spells `caster` casts from `from` that match `spells`. With `next`
+/// only the first such spell `caster` puts on the stack after the rule
+/// begins takes it (CR 601.2a), and the rule then applies to that spell
+/// alone; otherwise every such spell cast while the rule lasts does.
+/// "Next" counts from the install, not the turn's casts (`nth`).
+///
+/// (D) A `next` rule picks its spell by the characteristics it has as it
+/// moves to the stack, before X is announced, so its filter reads no mana
+/// value. (D) A rule for every spell has no filter until a card needs one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpellRule {
+    pub caster: PlayerExpr,
+    pub spells: Pred,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<HistoryZone>,
+    pub next: bool,
+    pub gives: SpellRuleGift,
+}
+
+/// What a spell rule gives each spell it applies to.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "gift", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SpellRuleGift {
+    /// CR 601.2i, 113.7a, 702.85c: a trigger on the spell's own cast; each
+    /// rule's instance triggers, and once triggered it needs neither.
+    Trigger { ability: crate::TriggeredAbility },
+    /// CR 101.2: the spell can't be countered; a counter effect leaves it
+    /// on the stack and does the rest it can. (D) Only a `next` rule gives
+    /// it until a card needs a lasting one.
+    CantBeCountered,
+    /// CR 702.51a, 702.126a: the spell has convoke or improvise while it is
+    /// on the stack, so tap payers pay its total cost as if printed. (D) An
+    /// installed rule gives it only as `next` until a card needs a lasting one.
+    TapPayment { keyword: TapKeyword },
+}
+
+/// CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a
+/// spell's total cost.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TapKeyword {
+    Convoke,
+    Improvise,
+}
+
+impl SpellRule {
+    pub fn admitted(&self) -> bool {
+        cast_spell_filter_admitted(&self.spells)
+            && cast_zone_admitted(self.from)
+            && if self.next {
+                !reads_mana_value(&self.spells)
+            } else {
+                self.spells.is_empty()
+            }
+            && match &self.gives {
+                SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
+                SpellRuleGift::CantBeCountered | SpellRuleGift::TapPayment { .. } => self.next,
+            }
+    }
+}
+
+fn reads_mana_value(spells: &Pred) -> bool {
+    spells.0.iter().any(|atom| match atom {
+        Atom::ManaValue { .. } => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(reads_mana_value),
+        _ => false,
+    })
+}
+
+/// CR 602.5, 605.1a: the activated abilities a prohibition or an activation
+/// cost change reaches. The wider set orders greater, so several
+/// prohibitions combine by `max`.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivationBan {
+    /// "… unless they're mana abilities": every activated ability that is
+    /// not a mana ability (CR 605.1a).
+    NonMana,
+    /// Every activated ability, mana abilities included.
+    All,
+}
+
+impl ActivationBan {
+    /// Whether the set holds an ability of the given kind.
+    pub fn covers(self, mana_ability: bool) -> bool {
+        self == Self::All || !mana_ability
+    }
+}
+
+/// CR 602.5, 101.2: "Activated abilities of [objects] can't be activated
+/// [unless they're mana abilities]." `affects` is a static's scope; one
+/// payload serves every form of the rule. Granted abilities are forbidden
+/// alike: CR 101.2a exempts only adding or removing abilities. The rule
+/// names permanents (CR 109.2), so it reaches only battlefield objects.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ActivationProhibition<S> {
+    pub affects: S,
+    pub abilities: ActivationBan,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum HandSizeChange {
+    Unlimited,
+    Set { size: Quantity },
+    Adjust { delta: Quantity },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Allowance {
+    Unlimited,
+    Additional { count: Quantity },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum SpellCostChange {
+    Increase {
+        mana: crate::ManaCost,
+    },
+    Reduce {
+        mana: crate::ManaCost,
+        /// CR 601.2f: "This effect can't reduce the mana in that cost to less
+        /// than one mana." Generic only; admitted on an activation static.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        floor: bool,
+        /// CR 118.7b-c, 601.2f: "This effect reduces only the amount of
+        /// colored mana you pay": an unmatched colored symbol reduces
+        /// nothing. Colored symbols only; admitted on a spell cost static.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        colored_only: bool,
+    },
+}
+
+/// CR 601.2a: the zone a spell is cast from, "your" zones read for the
+/// static's controller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CastOrigin {
+    From {
+        zone: HistoryZone,
+    },
+    /// "From anywhere other than [zone]".
+    NotFrom {
+        zone: HistoryZone,
+    },
+}
+
+impl SpellCostChange {
+    /// The mana the change adds or removes.
+    pub fn mana_mut(&mut self) -> &mut crate::ManaCost {
+        let (Self::Increase { mana } | Self::Reduce { mana, .. }) = self;
+        mana
+    }
+
+    pub fn mana(&self) -> &crate::ManaCost {
+        let (Self::Increase { mana } | Self::Reduce { mana, .. }) = self;
+        mana
+    }
+
+    fn floored(&self) -> bool {
+        matches!(self, Self::Reduce { floor: true, .. })
+    }
+
+    /// CR 118.7b-c, 601.2f: a reduction of colored mana only.
+    pub fn colored_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Reduce {
+                colored_only: true,
+                ..
+            }
+        )
+    }
+}
+
+impl CastOrigin {
+    /// CR 601.2a: a zone a spell can be cast from.
+    fn admitted(self) -> bool {
+        let (Self::From { zone } | Self::NotFrom { zone }) = self;
+        !matches!(zone, HistoryZone::Any | HistoryZone::Battlefield)
+    }
+}
+
+/// CR 601.2f: "the Nth [spell] you cast each turn" is admitted only as its
+/// caster's casts this turn that the affects filter matches numbering N-1
+/// (N from 1 to 4, as trigger ordinals), the caster the static's controller.
+pub(super) fn ordinal_cast_if(cast_if: &Cond, affects: &Scope, caster: &PlayerExpr) -> bool {
+    let Scope::Matching {
+        filter,
+        member: None,
+        ..
+    } = affects
+    else {
+        return false;
+    };
+    let Some((query, Cmp::Exactly, earlier)) = HistoryQuery::compared(cast_if) else {
+        return false;
+    };
+    *caster == PlayerExpr::static_controller()
+        && (0..=3).any(|n| *earlier == Quantity::from(n))
+        && *query
+            == HistoryQuery::casts(
+                HistoryWindow::Turn,
+                HistoryPlayer::Controller,
+                HistoryCast {
+                    spell: filter.clone(),
+                    ..HistoryCast::default()
+                },
+            )
+        && query.static_read()
+}
+
+/// CR 601.2f: a cost change's count is read once, as the total cost is
+/// determined, outside the layer system; besides the static counts it may
+/// read the greatest or total power or toughness of public battlefield
+/// permanents by their current characteristics.
+pub(crate) fn cost_amount(amount: &Amount) -> bool {
+    match amount {
+        Amount::Distinct {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+            characteristic: DistinctCharacteristic::Color,
+        } => predicate_in_layer(filter, Layer::Color),
+        Amount::CountPlayers { players } => players.is_opponents_of_you(),
+        greatest @ Amount::Greatest { .. }
+            if let Some((
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+                Stat::Power | Stat::Toughness,
+            )) = greatest.greatest_stat() =>
+        {
+            predicate_in_layer(filter, Layer::Color)
+        }
+        Amount::Total {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+            stat: Stat::Power | Stat::Toughness,
+        } => predicate_in_layer(filter, Layer::Color),
+        Amount::LifeOf { .. } => false,
+        other => condition_amount(other),
+    }
+}
+
+/// CR 601.2f, 602.2b: an ability's own cost change reads its multiplier and
+/// condition from its source as a static ability does; a counted change
+/// repeats every symbol it names.
+pub fn activation_cost_change_supported(change: &crate::ActivationCostChange) -> bool {
+    let mana = change.change.mana();
+    !change.change.floored()
+        && !change.change.colored_only()
+        && !mana.generic.is_negative()
+        && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
+        && !mana.colored.contains(&Color::C)
+        && change
+            .multiplier
+            .as_ref()
+            .is_none_or(|m| cost_amount(m) && !m.as_fixed().is_some_and(Quantity::is_negative))
+        && change.condition.as_ref().is_none_or(condition_supported)
+        // CR 601.2c, 602.2b: only a reduction waits on the ability's own
+        // targets. CR 605.1a: a mana ability is a `ManaAbility`, which has no
+        // cost changes, so a mana ability never carries one.
+        && change.targets.as_ref().is_none_or(|t| {
+            change.condition.is_none()
+                && matches!(change.change, SpellCostChange::Reduce { .. })
+                && chosen_permanents(t)
+        })
+}
+
+/// CR 115.1, 601.2c: a cost change's chosen-target scope names permanents.
+fn chosen_permanents(scope: &Scope) -> bool {
+    matches!(scope, Scope::Matching { member: None, zone, filter }
+        if zone.is_battlefield() && declaration_pred_valid(filter))
+}
+
+/// CR 122.1: a cost change's multiplier or a static condition that counts
+/// counters of all kinds on its source is rejected with its own reason until
+/// that count is reviewed; one named kind is read as before.
+pub(crate) fn counts_all_counter_kinds(
+    multiplier: Option<&Amount>,
+    condition: Option<&Cond>,
+) -> bool {
+    fn amount(a: &Amount) -> bool {
+        matches!(a, Amount::CountersOn { counter: None, .. })
+    }
+    fn cond(c: &Cond) -> bool {
+        match c {
+            Cond::Compare { left, right, .. } => amount(left) || amount(right),
+            Cond::Not { condition } => cond(condition),
+            Cond::All { conditions } => conditions.iter().any(cond),
+            _ => false,
+        }
+    }
+    multiplier.is_some_and(amount) || condition.is_some_and(cond)
+}
+
+pub(super) fn validate_spell_or_player_rule(
+    rule: &StaticRule,
+    functioning_zone: crate::FunctioningZone,
+    condition: Option<&Cond>,
+    definition: &crate::Definition,
+    on_battlefield: bool,
+) -> bool {
+    let kind = definition.characteristics.kind;
+    let on_stack = kind != CardKind::Land && functioning_zone == crate::FunctioningZone::Stack;
+    // CR 601.2f: a spell's keywords are not read; its other
+    // values are the spell's as it is proposed or on the stack.
+    let spell_scope = |s: &Scope| {
+        s.attachment().is_none()
+            && action_scope_valid(s, definition)
+            && s.filter().is_none_or(|p| {
+                !super::super::events::any_atom(&p, &|atom| {
+                    matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. })
+                })
+            })
+    };
+    match rule {
+        StaticRule::CantBeCountered { affects } => {
+            spell_scope(affects)
+                && match affects {
+                    Scope::Source => on_stack,
+                    _ => on_battlefield,
+                }
+        }
+        StaticRule::RestrictStackActions => on_stack && condition.is_none(),
+        StaticRule::SpellCost {
+            affects,
+            caster,
+            change,
+            multiplier,
+            targets,
+            cast_from,
+            cast_if,
+        } => {
+            let mana = change.mana();
+            // CR 601.2c, 601.2f: only the spell's own reduction
+            // waits on its targets, read as permanents.
+            targets.as_ref().is_none_or(|t| {
+                *affects == Scope::Source
+                    && matches!(change, SpellCostChange::Reduce { .. })
+                    && condition.is_none()
+                    && chosen_permanents(t)
+            }) && !change.floored()
+                // CR 118.7b-c: a colored-only reduction names colored
+                // symbols and no generic or {C}.
+                && (!change.colored_only()
+                    || (mana.generic == Quantity::zero()
+                        && !mana.colored.is_empty()
+                        && !mana.colored.contains(&crate::Color::C)))
+                // CR 601.2a, 601.2f: a cast qualifier reads other spells
+                // as they are cast; `cast_if` is checked by shape above.
+                && ((cast_from.is_none() && cast_if.is_none())
+                    || (*affects != Scope::Source && targets.is_none()))
+                && cast_from.is_none_or(CastOrigin::admitted)
+                && spell_scope(affects)
+                && player_is_bound(caster)
+                && !mana.generic.is_negative()
+                && multiplier.as_ref().is_none_or(|m| {
+                    // A repeated change names no {C}, as the
+                    // activation and attack admissions require.
+                    !mana.colored.contains(&crate::Color::C)
+                        && (matches!(m, Amount::SpellTargets { .. })
+                            || (cost_amount(m) && !m.as_fixed().is_some_and(Quantity::is_negative)))
+                })
+                && match affects {
+                    Scope::Source => on_stack,
+                    _ => on_battlefield,
+                }
+        }
+        StaticRule::MaximumHandSize { player, change } => {
+            on_battlefield
+                && player_is_bound(player)
+                && !matches!(change, HandSizeChange::Set { size } if size.is_negative())
+        }
+        StaticRule::AdditionalLandPlays { player, allowance } => {
+            on_battlefield
+                && player_is_bound(player)
+                && !matches!(allowance, Allowance::Additional { count } if *count <= Quantity::zero())
+        }
+        // The turn walk reads a skip only before a draw step.
+        StaticRule::SkipStep { player, step } => {
+            on_battlefield && player_is_bound(player) && *step == BeginningStep::Draw
+        }
+        // CR 603.2d: permanents' triggered abilities, counted
+        // where they trigger.
+        StaticRule::AdditionalTriggers {
+            affects,
+            cause,
+            count,
+        } => {
+            on_battlefield
+                && *count > 0
+                && matches!(
+                    affects,
+                    Scope::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        member: None,
+                        ..
+                    }
+                )
+                && affects.attachment().is_none()
+                && scope_valid(affects, definition, Layer::Ability)
+                && super::super::events::check_additional_trigger_cause(cause).is_ok()
+        }
+        StaticRule::RevealAsDrawn => {
+            functioning_zone == crate::FunctioningZone::Hand && condition.is_none()
+        }
+        StaticRule::LinkedExileLook => on_battlefield && condition.is_none(),
+        StaticRule::LookPermission { player, audience } => {
+            on_battlefield
+                && condition.is_none()
+                && (*player == PlayerExpr::static_controller()
+                    || (*audience == LookAudience::AllPlayers && *player == PlayerExpr::EachPlayer))
+        }
+        StaticRule::PlayPermission {
+            zone: PlayZone::OwnLibraryTop,
+            affects: affects @ Scope::Matching { .. },
+            action: PlayAction::Cast | PlayAction::Play,
+            use_limit: None,
+            cost: None,
+        } => on_battlefield && spell_scope(affects),
+        // CR 118.9, 702.34a: a card's own permission may carry an
+        // alternative or added cost; a granted one only the
+        // flashback "equal to that card's mana cost".
+        StaticRule::PlayPermission {
+            zone,
+            affects,
+            action,
+            use_limit,
+            cost,
+        } => {
+            *zone == PlayZone::OwnGraveyard
+                // CR 116.2a: lands are played only under an
+                // unlimited, uncosted permission over a scope.
+                && (*action == PlayAction::Cast
+                    || matches!(affects, Scope::Matching { .. })
+                        && use_limit.is_none()
+                        && cost.is_none())
+                && use_limit.is_none_or(|limit| limit.maximum > 0)
+                && cost.as_ref().is_none_or(PermissionCost::valid)
+                && match affects {
+                    Scope::Source => {
+                        functioning_zone == crate::FunctioningZone::Graveyard && use_limit.is_none()
+                    }
+                    Scope::Matching { .. } => {
+                        on_battlefield
+                            && definition.layout == crate::FaceLayout::Single
+                            && spell_scope(affects)
+                            && cost
+                                .as_ref()
+                                .is_none_or(|cost| use_limit.is_none() && cost.own_mana_flashback())
+                    }
+                }
+        }
+        StaticRule::CastAsThoughFlash { affects, caster } => {
+            on_battlefield
+                && matches!(affects, Scope::Matching { .. })
+                && spell_scope(affects)
+                && player_is_bound(caster)
+        }
+        StaticRule::ActivationProhibition(ActivationProhibition { affects, .. }) => {
+            on_battlefield && action_scope_valid(affects, definition)
+        }
+        // CR 601.2f, 118.7: a reduction of generic mana; a floor
+        // keeps one mana of a cost that had any. Colored-only is a
+        // spell cost's alone.
+        StaticRule::ActivationCost {
+            affects,
+            activator,
+            change:
+                SpellCostChange::Reduce {
+                    mana,
+                    colored_only: false,
+                    ..
+                },
+            keyword,
+            abilities,
+            targets,
+        } => {
+            on_battlefield
+                && condition.is_none()
+                && action_scope_valid(affects, definition)
+                // "[Keyword] abilities you activate" names no
+                // permanent; any other scope names permanents.
+                && match affects {
+                    Scope::Matching {
+                        filter,
+                        member: None,
+                        zone: ZoneExpr::Anywhere,
+                    } => keyword.is_some() && filter.0.is_empty(),
+                    scope => scope.zone().is_none_or(ZoneExpr::is_battlefield),
+                }
+                // CR 605.1a: mana abilities can't target. Only
+                // the source is admitted; no producer names a
+                // wider scope.
+                && match targets {
+                    None => true,
+                    Some(Scope::Source) => *abilities == ActivationBan::NonMana,
+                    Some(_) => false,
+                }
+                && player_is_bound(activator)
+                && mana.colored.is_empty()
+                && mana.generic > Quantity::zero()
+        }
+        StaticRule::ActivationCost { .. } => false,
+        StaticRule::PlayerRestriction(PlayerRestriction { player, action }) => {
+            on_battlefield && player_is_bound(player) && action.admitted()
+        }
+        StaticRule::PlayerKeywords { player, keywords } => {
+            on_battlefield
+                && player_is_bound(player)
+                && !keywords.is_empty()
+                && keywords.iter().all(|keyword| {
+                    matches!(keyword, KeywordAbility::Hexproof | KeywordAbility::Shroud)
+                })
+        }
+        StaticRule::SpellAbility(grant) => {
+            on_battlefield && condition.is_none() && grant.admitted()
+        }
+        _ => unreachable!("non-spell/player rule passed to validate_spell_or_player_rule"),
+    }
+}

@@ -178,10 +178,11 @@ impl RulesTxn {
         task: Task,
         what: &SetExpr,
         action: PlayAction,
+        cost: Option<&kir::PermissionCost>,
         until: &Until,
         block: u32,
     ) -> Result<(), String> {
-        grant_play(self, task, what, action, until, block)
+        grant_play(self, task, what, action, cost, until, block)
     }
 
     /// CR 611.2a-c, 613.1, 400.7: the continuous effect a step inside an
@@ -779,6 +780,15 @@ pub(in crate::engine::kir) fn denoted_players_in_frame(
                     .owner,
             ]
         }
+        PlayerExpr::OwnerOf {
+            object: Ref::EventObject { role },
+        } => {
+            let binding = txn.entry(frame.stack_id)?.kind.event_binding()?;
+            let Some(owner) = binding.owner(*role) else {
+                return Ok(Resolved::Absent(AbsentReason::NoEventMember));
+            };
+            vec![owner]
+        }
         PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object } => {
             let owner = matches!(player, PlayerExpr::OwnerOf { .. });
             if let Ref::Target { slot } = object {
@@ -918,7 +928,7 @@ pub(super) fn measured_object(
             .cloned()
             .map(Some)
             .ok_or_else(|| "missing paid cost result".into()),
-        Ref::EventObject { role } => Ok(entry.kind.event_binding()?.measured_object(txn, *role)),
+        Ref::EventObject { role } => entry.kind.event_binding()?.measured_object(txn, *role),
         // CR 608.2h: "If the effect requires information from a specific
         // object, including the source of the ability itself, the effect
         // uses the current information of that object if it's in the
@@ -1041,7 +1051,7 @@ fn evaluated_object(
                 None => return Ok(Resolved::Absent(AbsentReason::NotChosen)),
             }
         }
-        Ref::EventObject { role } => match entry.kind.event_binding()?.live_object(txn, *role) {
+        Ref::EventObject { role } => match entry.kind.event_binding()?.live_object(txn, *role)? {
             Some(object) => object,
             None => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
         },
@@ -1094,7 +1104,7 @@ fn evaluated_objects(
         SetExpr::Pool { .. } => txn.control_objects(task, set)?,
         // CR 607.2a, 113.7a: the invocation's source, even one gone since
         // it was activated, names the incarnation whose cards it reads.
-        SetExpr::LinkedExile {} => super::movement::linked_members(txn)?,
+        SetExpr::LinkedExile { .. } => super::movement::linked_members(txn)?,
         // CR 608.2b: an unchosen or illegal member is simply not acted on.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(txn.kernel_root()?, slots)?,
         SetExpr::EventMembers { role } => {
@@ -1152,6 +1162,7 @@ fn grant_play(
     task: Task,
     what: &SetExpr,
     action: PlayAction,
+    cost: Option<&kir::PermissionCost>,
     until: &Until,
     block: u32,
 ) -> Result<(), String> {
@@ -1164,7 +1175,9 @@ fn grant_play(
         _ => PlayZone::OwnGraveyard,
     };
     let (mut objects, filter) = match what {
-        SetExpr::Matching { filter, .. } => (vec![], Some(filter.clone())),
+        // CR 611.2c: a rules change stays live, a granted ability captures
+        // its recipients just like a targeted grant.
+        SetExpr::Matching { filter, .. } if cost.is_none() => (vec![], Some(filter.clone())),
         _ => (
             match txn.evaluated_objects(&task, what)? {
                 Resolved::Present(objects) => objects,
@@ -1185,6 +1198,7 @@ fn grant_play(
             zone,
             objects,
             filter,
+            cost: cost.cloned(),
             action,
         },
         until,
@@ -1231,10 +1245,10 @@ fn nested_continuous_kind(
             }
         })
     });
-    // CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]". The
-    // checker admits creature-type additions alone only from amass's bound
-    // Army (`check/modify.rs`), so a member that already has every added
-    // subtype gets no effect.
+    // CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]" (amass's
+    // bound Army): a member that already has every added subtype gets no
+    // effect. A "[type] in addition" setter (CR 205.1b) shares this shape but
+    // is never optional (`kir::optional_feasible`).
     let additions: Option<Vec<&String>> = changes
         .iter()
         .map(|change| match change {
@@ -1478,9 +1492,15 @@ fn live_result(
             // still that same object; a moved member is its successor in
             // the expected zone, a milled card in the zone its own move
             // reached (CR 701.17c).
-            .filter_map(|member| match member.destination {
-                None => Some((member.prior, None)),
-                Some(at) => member.successor.map(|id| (id, Some(at))),
+            .flat_map(|member| {
+                let still = member.destination.is_none();
+                let moved = member
+                    .arrivals()
+                    .map(|part| (part.successor, Some(part.destination)));
+                still
+                    .then_some((member.prior, None))
+                    .into_iter()
+                    .chain(moved)
             })
             .filter(|(id, reached)| {
                 txn.current(*id).is_ok_and(|object| {
@@ -2131,10 +2151,11 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     if let Evaluated::GrantPlay {
         what,
         action,
+        cost,
         until,
     } = operands
     {
-        return txn.grant_play(task, what, action, until, block);
+        return txn.grant_play(task, what, action, cost, until, block);
     }
     if let Evaluated::TapStatus { what, tap } = operands {
         let objects = match txn.evaluated_objects(&task, what)? {
@@ -2417,6 +2438,7 @@ fn battlefield_result(txn: &RulesTxn, targets: &[ObjectId]) -> Result<StepResult
     };
     for &object in targets {
         result.objects.push(ResultObject {
+            components: Vec::new(),
             prior: object,
             successor: None,
             controller_before: txn.current(object)?.controller,

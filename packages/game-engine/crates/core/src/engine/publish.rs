@@ -13,6 +13,7 @@
 use super::*;
 
 pub mod handles;
+mod paid_costs;
 mod reads;
 pub(in crate::engine) use reads::{AmountRead, ObjectRead, PaymentReads, StackBound};
 pub(in crate::engine) mod table_events;
@@ -20,6 +21,7 @@ pub(in crate::engine) use handles::HandleId;
 pub type StoredObjectHandle = HandleId<b'o'>;
 pub mod permitted_history;
 mod reuse;
+mod static_rows;
 pub mod stored_history;
 pub mod visibility;
 
@@ -52,9 +54,10 @@ impl RulesTxn {
     fn assert_matches_complete_publication(
         &self,
         reference: RulesTxn,
+        previous: Option<&Published>,
         published: &Result<(), String>,
     ) {
-        assert_matches_complete_publication(self, reference, published)
+        assert_matches_complete_publication(self, reference, previous, published)
     }
 }
 
@@ -71,11 +74,11 @@ fn refresh_visibility(_txn: &mut RulesTxn) -> Result<(), String> {
         }
     };
     #[cfg(debug_assertions)]
-    let reference = check_projection.then(|| _txn.complete_publication());
+    let reference = check_projection.then(|| (_txn.complete_publication(), _txn.published.clone()));
     let published = _txn.publish();
     #[cfg(debug_assertions)]
-    if let Some(reference) = reference {
-        _txn.assert_matches_complete_publication(reference, &published);
+    if let Some((reference, previous)) = reference {
+        _txn.assert_matches_complete_publication(reference, previous.as_deref(), &published);
     }
     published
 }
@@ -107,6 +110,7 @@ fn complete_publication(txn: &RulesTxn) -> RulesTxn {
 fn assert_matches_complete_publication(
     txn: &RulesTxn,
     mut reference: RulesTxn,
+    previous: Option<&Published>,
     published: &Result<(), String>,
 ) {
     // The reference publishes nothing incrementally and builds each view
@@ -162,5 +166,17 @@ fn assert_matches_complete_publication(
                 .map_or(0, |view| view.standalone_retention_charge()),
             "last view retention charge differs from the complete projection for viewer {v}"
         );
+        if let Some(prev_view) = previous.and_then(|p| p.last_view_for(v))
+            && let Some(curr_view) = incremental.last_view.as_ref()
+            && !prev_view.shares_data(curr_view)
+        {
+            let mut synced = prev_view.to_public();
+            curr_view.sync_public_view(prev_view, &mut synced);
+            assert_eq!(
+                synced,
+                curr_view.to_public(),
+                "incremental sync_public_view differs from full projection for viewer {v}"
+            );
+        }
     }
 }

@@ -13,13 +13,17 @@ impl TriggerInstance<'_> {
                 if emblem.owner != self.controller {
                     return Err("snapshot emblem trigger invariant".into());
                 }
+                // CR 603.8: an emblem's state trigger is never admitted.
+                let Some(pattern) = definition.condition.event() else {
+                    return Err("snapshot emblem state trigger".into());
+                };
                 validate_trigger_pattern(
                     txn,
                     None,
                     self.controller.into(),
                     None,
                     definition,
-                    definition.condition.pattern(),
+                    pattern,
                     (self.witness, &self.binding.handle_roles()),
                 )?;
             }
@@ -321,10 +325,16 @@ fn validate_trigger_source(
     fact: &ObjectBefore,
     handles: &[publish::StoredObjectHandle],
 ) -> Result<(), String> {
+    if let EffectiveTriggerAbility::Gained { gained: origin } = ability
+        && key != Some(origin.key)
+    {
+        return Err("snapshot gained trigger origin invariant".into());
+    }
     let intrinsic = match ability {
-        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
-            Some(txn.effective_trigger(key, ability)?)
-        }
+        EffectiveTriggerAbility::Gained { .. }
+        | EffectiveTriggerAbility::FaceDown { .. }
+        | EffectiveTriggerAbility::Intrinsic { .. }
+        | EffectiveTriggerAbility::Granted { .. } => Some(txn.effective_trigger(key, ability)?),
         EffectiveTriggerAbility::Followup { .. } => None,
         EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. } => {
             return Err("object source on a rule or emblem trigger".into());
@@ -349,7 +359,10 @@ fn validate_trigger_source(
             // CR 113.6m, 702.29c: a discard of this card, or an effect
             // moving it out of its graveyard, triggers from that graveyard,
             // under its owner's control (CR 108.4a, 603.3a).
-            let graveyard = definition.condition.pattern().discards_source()
+            let graveyard = definition
+                .condition
+                .event()
+                .is_some_and(EventPattern::discards_source)
                 || definition.moves_own_graveyard_card();
             // CR 702.62a: an exile ability triggers there, under its owner.
             let exile = definition.functioning_zone == FunctioningZone::Exile;
@@ -364,7 +377,11 @@ fn validate_trigger_source(
                 (FunctioningZone::Exile, Zone::Exile)
             } else if hand {
                 (FunctioningZone::Hand, Zone::Hand { owner: fact.owner })
-            } else if definition.condition.pattern().casts_source() {
+            } else if definition
+                .condition
+                .event()
+                .is_some_and(EventPattern::casts_source)
+            {
                 (FunctioningZone::Stack, Zone::Stack)
             } else {
                 (FunctioningZone::Battlefield, Zone::Battlefield)
@@ -523,7 +540,7 @@ fn valid_cast_facts(txn: &RulesTxn, cast: &CastOccurrence) -> Result<bool, Strin
             .rules
             .tokens
             .get(&cast.spell.object.card)
-            .is_none_or(|t| t.form() == tokens::IdentityForm::CardCopy)
+            .is_none_or(|t| matches!(t.form(), tokens::IdentityForm::CardCopy | tokens::IdentityForm::PrepareCopy))
         && !cast.spell.characteristics.has_type(CardKind::Land)
         && txn
             .state
@@ -574,18 +591,25 @@ fn validate_trigger_witness(
             _ => return Err("snapshot entry X trigger without its entry".into()),
         }
     }
+    // CR 603.8: a state trigger has no event to witness, and an event
+    // trigger never carries a state witness.
+    let Some(event) = definition.condition.event() else {
+        return if matches!(witness, TriggerEventWitness::State)
+            && handle_roles.is_empty()
+            && death_controller.is_none()
+        {
+            Ok(())
+        } else {
+            Err("snapshot state trigger witness invariant".into())
+        };
+    };
     // CR 607.2d: the source's linked chosen type as it was when the event
     // triggered the ability.
     let linked = source_facts
         .and_then(|facts| facts.entry_selection.as_ref())
         .and_then(|selection| selection.chosen_type())
-        .map(|chosen| {
-            definition
-                .condition
-                .pattern()
-                .with_source_choice(Some(&chosen))
-        });
-    let pattern = linked.as_ref().unwrap_or(definition.condition.pattern());
+        .map(|chosen| event.with_source_choice(Some(&chosen)));
+    let pattern = linked.as_ref().unwrap_or(event);
     validate_trigger_pattern(
         txn,
         Some(source),
@@ -639,10 +663,14 @@ fn validate_trigger_branch(
     ),
 ) -> Result<(), String> {
     let controller = players.you;
-    // CR 500.1: no turn ends while the ability waits or is on the stack,
-    // so "during your turn" still names the current active player.
-    if definition.condition.your_turn() && txn.state.rules.active != Some(controller) {
-        return Err("snapshot your-turn trigger outside its controller's turn".into());
+    // CR 500.1: no turn ends while the ability waits or is on the stack, so
+    // its window still names the current turn. It reads the turn's owner,
+    // not the active player, who may have left since (CR 800.4j).
+    let owner = txn.state.rules.turn_owner;
+    if let Some(window) = definition.condition.turn()
+        && (window == mtg_contracts::TurnWindow::Controller) != (owner == controller)
+    {
+        return Err("snapshot turn-window trigger outside its window".into());
     }
     // The accepted-input journal authenticates the historical attachment;
     // an observer can move to another creature before its ability resolves,
@@ -688,6 +716,8 @@ fn validate_trigger_branch(
         return Err("snapshot X/death LKI binding invariant".into());
     }
     let valid = match witness {
+        // CR 603.8: an event pattern is never matched by a state witness.
+        TriggerEventWitness::State => false,
         TriggerEventWitness::Grouped { player, members } => {
             txn.valid_grouped_match(source, players, definition, pattern, *player, members)?
         }
@@ -1472,9 +1502,14 @@ fn validate_trigger_branch(
             member,
             change: m,
             card,
+            part,
         } => {
             if let Some(facts) = card {
                 txn.validate_fact_identity(facts)?;
+            }
+            let arrival = witness.arrival();
+            if part.is_some() && arrival.is_none() {
+                return Err("snapshot trigger names no part of its move".into());
             }
             let subject = if witness.enters() {
                 m.successor
@@ -1516,15 +1551,19 @@ fn validate_trigger_branch(
                         not_from,
                         to,
                     } => {
+                        let Some(arrival) = &arrival else {
+                            return Err("snapshot trigger names no moved card".into());
+                        };
                         let moved = if pattern.looks_back() {
-                            m.previous
+                            arrival.previous
                         } else {
-                            m.successor
+                            arrival.successor
                         };
                         witness.involves_graveyard()
                             && cast_zone_holds(*from, *not_from, m.from, controller)
                             && to.is_none_or(|to| {
-                                history_query::zone_matches(to, Some(m.destination), controller)
+                                let reached = Some(arrival.destination);
+                                history_query::zone_matches(to, reached, controller)
                             })
                             && match card {
                                 Some(facts) => {
@@ -1607,6 +1646,10 @@ fn check_trigger_occurrence(
     ability: EffectiveTriggerAbility,
 ) -> Option<CheckedOccurrence> {
     let valid = match (event, witness) {
+        // CR 603.8: a state trigger names the incarnation it triggered from.
+        (TriggerOccurrenceId::State(id), TriggerEventWitness::State) => {
+            source == Some(id.state_source)
+        }
         (TriggerOccurrenceId::Random(RandomOccurrenceId { outcome }), TriggerEventWitness::CoinFlip { player, won, .. }) =>
             random_outcomes::matches_flip(txn, *outcome, *player, *won),
         (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
@@ -1799,14 +1842,20 @@ fn validate_trigger_occurrence<'a>(
 ) -> Result<(), String> {
     // CR 603.2d, 106.6a: only a printed or granted ability of a permanent
     // triggers an additional time, and never on a target or mana-spent
-    // occurrence. `repeat` is otherwise bounded only by the statics.
+    // occurrence; a state trigger has no event to repeat (CR 603.8).
+    // `repeat` is otherwise bounded only by the statics.
     if repeat > 0
         && (!matches!(
             ability,
-            EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
+            EffectiveTriggerAbility::Gained { .. }
+                | EffectiveTriggerAbility::FaceDown { .. }
+                | EffectiveTriggerAbility::Intrinsic { .. }
+                | EffectiveTriggerAbility::Granted { .. }
         ) || matches!(
             event,
-            TriggerOccurrenceId::Target(_) | TriggerOccurrenceId::ManaSpent(_)
+            TriggerOccurrenceId::Target(_)
+                | TriggerOccurrenceId::ManaSpent(_)
+                | TriggerOccurrenceId::State(_)
         ))
     {
         return Err("snapshot additional trigger outside a permanent's event".into());
@@ -1848,11 +1897,11 @@ fn validate_trigger_occurrence<'a>(
     let group_source = match (source, witness) {
         (Some(_), TriggerEventWitness::Grouped { members, .. })
             if matches!(
-                txn.effective_trigger(key, ability)?.condition.pattern(),
-                EventPattern::Grouped {
+                txn.effective_trigger(key, ability)?.condition.event(),
+                Some(EventPattern::Grouped {
                     by: kir::EventGroupBy::Source,
                     ..
-                }
+                })
             ) =>
         {
             members
@@ -1893,7 +1942,7 @@ fn validate_trigger_occurrence<'a>(
                 .iter()
                 .map(|member| WitnessMember::Actual(member.id.clone())),
         )
-        .any(|member| !seen.insert_committed(event, source, ability, member, repeat))
+        .any(|member| !seen.insert_committed(event, (source, key), ability, member, repeat))
     {
         return Err("snapshot duplicate committed trigger member".into());
     }
@@ -2460,6 +2509,15 @@ fn effective_trigger(
     ability: EffectiveTriggerAbility,
 ) -> Result<std::borrow::Cow<'_, mtg_contracts::TriggeredAbility>, String> {
     match ability {
+        EffectiveTriggerAbility::Gained { gained: origin } => {
+            origin.triggered(txn).map(std::borrow::Cow::Borrowed)
+        }
+        EffectiveTriggerAbility::FaceDown { origin, index } => {
+            if key.is_some() {
+                return Err("face-down trigger with a printed key".into());
+            }
+            origin.trigger(txn, index).map(std::borrow::Cow::Borrowed)
+        }
         EffectiveTriggerAbility::Intrinsic { index } => txn
             .face_definition(key.ok_or("intrinsic trigger without its values key")?)?
             .triggered

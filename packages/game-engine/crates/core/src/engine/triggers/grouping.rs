@@ -37,22 +37,28 @@ pub(super) fn move_witness(
             not_from,
             to,
         },
-        TriggerEventWitness::ZoneChange { member, change, .. },
-    ) = (pattern, witness)
+        TriggerEventWitness::ZoneChange {
+            member,
+            change,
+            part,
+            ..
+        },
+        Some(arrival),
+    ) = (pattern, witness, witness.arrival())
     else {
         return Ok(None);
     };
     if !cast_zone_holds(*from, *not_from, change.from, players.you)
         || to.is_some_and(|zone| {
-            !history_query::zone_matches(zone, Some(change.destination), players.you)
+            !history_query::zone_matches(zone, Some(arrival.destination), players.you)
         })
     {
         return Ok(None);
     }
     let moved = if pattern.looks_back() {
-        change.previous
+        arrival.previous
     } else {
-        change.successor
+        arrival.successor
     };
     let card = if object.reads_characteristics() {
         if !observers.current(moved).is_ok_and(|c| {
@@ -76,6 +82,7 @@ pub(super) fn move_witness(
         member: member.clone(),
         change: change.clone(),
         card,
+        part: *part,
     }))
 }
 
@@ -331,10 +338,16 @@ fn grouped_primitive(
 ) -> Result<Option<TriggerEventWitness>, String> {
     match pattern {
         EventPattern::Moves { .. } => {
-            let Some(witness) = RulesTxn::actual_witness(member) else {
+            let Some(whole) = RulesTxn::actual_witness(member) else {
                 return Ok(None);
             };
-            move_witness(txn, pattern, &witness, players, identity)
+            for witness in [whole.clone()].into_iter().chain(whole.parts()) {
+                let matched = move_witness(txn, pattern, &witness, players, identity)?;
+                if matched.is_some() {
+                    return Ok(matched);
+                }
+            }
+            Ok(None)
         }
         EventPattern::Enters {
             object: pred,
@@ -423,11 +436,11 @@ fn settled_damage_source(
 }
 fn frozen_event_fact<'a>(txn: &RulesTxn, facts: &'a ObjectBefore) -> Frozen<'a> {
     Frozen {
-        name: None,
+        names: None,
         facts,
-        token: txn.state.rules.tokens.contains_key(&facts.object.card),
+        token: txn.is_token_card(facts.components()),
         live: txn.is_live(facts.controller),
-        commander: txn.state.rules.commanders.owner(facts.object.card),
+        commander: txn.commander_of(facts.components()),
     }
 }
 
@@ -442,8 +455,8 @@ enum MemberKey {
 fn member_key(witness: &TriggerEventWitness) -> Option<MemberKey> {
     match witness {
         TriggerEventWitness::Entered { entrant, .. } => Some(MemberKey::Entrant(entrant.object)),
-        TriggerEventWitness::ZoneChange { change, .. } => {
-            Some(MemberKey::Entrant(change.successor))
+        TriggerEventWitness::ZoneChange { change, part, .. } => {
+            Some(MemberKey::Entrant(part.unwrap_or(change.successor)))
         }
         TriggerEventWitness::TokenEntered { object } => Some(MemberKey::Entrant(*object)),
         TriggerEventWitness::DamageDealt {

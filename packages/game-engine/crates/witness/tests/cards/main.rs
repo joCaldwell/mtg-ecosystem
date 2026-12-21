@@ -1,7 +1,6 @@
 mod ability_loss;
 mod activation_bans;
 mod activation_costs;
-mod actuals;
 mod added_phases;
 mod additional_triggers;
 mod all_graveyards;
@@ -9,6 +8,7 @@ mod antecedents;
 mod artifact_lands;
 mod attachments;
 mod attack_costs;
+mod board_start;
 mod card_movement;
 mod cast_prohibitions;
 mod changeling;
@@ -72,6 +72,7 @@ mod player_activation_bans;
 mod player_condition_bindings;
 mod player_counts;
 mod player_rules;
+mod preparation;
 mod removal_wipes;
 mod repeat_process;
 mod replacement_prevention;
@@ -127,7 +128,16 @@ fn checked_decision_labels(
     };
     let seen = observe(game);
     let decision = seen.decision.as_ref().unwrap();
-    assert_eq!(decision.shape, choice.shape);
+    // The seat's shape names the payment anchor by handle; the rest matches.
+    fn unanchored<S: Space>(shape: Shape<S>) -> Shape {
+        shape
+            .map_anchor(|_| Ok::<_, ()>(PaymentAnchor::Declaration))
+            .unwrap()
+    }
+    assert_eq!(
+        unanchored(decision.shape.clone()),
+        unanchored(choice.shape.clone())
+    );
     assert_eq!(decision.candidates.len(), choice.candidates.len());
     assert_eq!(
         seen.decision_context.as_ref().unwrap().candidates.len(),

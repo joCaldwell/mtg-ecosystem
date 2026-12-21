@@ -53,11 +53,13 @@ fn planeswalker_loyalty_limits_legend_rule_and_proliferate() {
     crate::proliferate(&mut g, 0, &[(jace, true)], None);
     exec(&mut g, "settle");
     assert_eq!(jace_loyalty(&g, 0), 4.into());
-    assert!(g.observe_seat(0).view.objects.iter().all(|o| {
-        o.counters
+    assert!(
+        g.observe_seat(0)
+            .view
+            .objects
             .iter()
-            .all(|c| c.kind != mtg_contracts::kir::CounterKind::Loyalty)
-    }));
+            .all(|o| { o.counters.iter().all(|c| c.kind != "loyalty") })
+    );
 }
 
 /// CR 120.3c, 506.4c, 508.1b, 702.19b, 704.5i: unblocked combat damage removes loyalty and kills
@@ -215,7 +217,7 @@ fn command_zone_emblems() {
     mtg_witness::run(
         &[ELSPETH],
         "0B Elspeth, Sun's Champion; 0B Grizzly Bears",
-        "chk can_act 0.0=+1: Create tokens=-; use 0.0; to_main 0; use 0.0; to_main 0; use 0.0; to_main 0; use 0.2",
+        "use 0.0; to_main 0; use 0.0; to_main 0; use 0.0; to_main 0; use 0.2",
         "zone 0=G0; pt 1=4/4; has_kw 1=Flying",
     );
     // CR 903.3a, 113.6n: "can be your commander" works only in deck

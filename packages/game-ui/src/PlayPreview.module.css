@@ -16,15 +16,13 @@
    bar (32), which pointing still reaches through it. */
 .preview[data-above] { z-index: 33; }
 /* One frame: the face, then its counters and marks in a strip under the image.
-   Its edge is the card's edge: one stroke round the face and strip, at the
-   printed card's corner radius (4.75% of the face's width), so the face fills the
-   frame with no ring and its corners stay concentric with the stroke. */
+   No edge of its own: the shadow lifts it, and the printed card's corner
+   radius (4.75% of the face's width) clips face and strip together. */
 .frame {
-  --game-preview-r: calc((var(--game-preview-w, 20rem) - 2px) * .0475 + 1px);
+  --game-preview-r: calc(var(--game-preview-w, 20rem) * .0475);
   inline-size: var(--game-preview-w, 20rem);
   overflow: hidden;
   border-radius: var(--game-preview-r);
-  border: 1px solid var(--game-card-edge);
   background: var(--game-dialog);
   box-shadow: 0 1.25rem 3rem rgb(0 0 0 / .7);
 }
@@ -37,7 +35,7 @@
 .lines[data-beside] {
   position: absolute;
   box-sizing: border-box;
-  border: 1px solid var(--game-card-edge);
+  border: 1px solid transparent;
   border-radius: .75rem;
   background: var(--game-dialog);
   box-shadow: 0 1.25rem 3rem rgb(0 0 0 / .7);
@@ -48,11 +46,10 @@
   position: relative;
   inline-size: 100%;
   aspect-ratio: 488 / 680;
-  /* Concentric inside the stroke; rounded above a strip too, since a print
-     carries its own corners. */
-  border-radius: calc(var(--game-preview-r) - 1px);
+  /* Rounded above a strip too, since a print carries its own corners. */
+  border-radius: var(--game-preview-r);
 }
-/* The frame draws the edge, so the face draws none of its own. */
+/* The preview shows no card edge. */
 .card > .face { font-size: .875rem; }
 .card > .face::after { content: none; }
 /* The whole rules text, fitted to the face (PlayPreview fitText): no fade
@@ -71,27 +68,31 @@
     repeating-linear-gradient(45deg, #2a2016 0 6px, #241b12 6px 12px);
   border: 4px solid #120d08;
 }
-/* "Face-down" over the top of the face, clear of the 2/2 in the lower right. */
+/* "Face-down" over the top of the face, clear of any power/toughness in the lower right. */
 .downMark {
   position: absolute;
   inset-block-start: 11%;
   inset-inline-start: 50%;
   translate: -50% 0;
   padding: .25rem .625rem;
-  border-radius: 999px;
+  border-radius: .875rem;
   background: rgb(10 10 10 / .9);
-  border: 1px solid rgb(255 255 255 / .3);
+  border: 1px solid transparent;
   box-shadow: 0 2px 8px rgb(0 0 0 / .6);
   font-weight: 650;
   font-size: .8125rem;
-  white-space: nowrap;
+  text-align: center;
+  inline-size: max-content;
+  max-inline-size: 88%;
 }
+/* Its type line face down, under the word. */
+.downMark > small { display: block; font-weight: 500; font-size: .75rem; color: var(--game-muted, #b0b0b0); }
 .state {
   display: flex;
   flex-wrap: wrap;
   gap: .25rem;
   padding: .4375rem .5rem;
-  border-block-start: 1px solid rgb(255 255 255 / .1);
+  border-block-start: 1px solid transparent;
 }
 .facts {
   --game-mana-size: 1em;
@@ -100,7 +101,7 @@
   margin: 0;
   padding: .375rem .625rem;
   list-style: none;
-  border-block-start: 1px solid rgb(255 255 255 / .1);
+  border-block-start: 1px solid transparent;
   font-size: .75rem;
 }
 /* What choosing the card does now: each offered action on its own line,
@@ -111,7 +112,7 @@
   margin: 0;
   padding: .375rem .625rem;
   list-style: none;
-  border-block-start: 1px solid rgb(255 255 255 / .1);
+  border-block-start: 1px solid transparent;
   font-size: .75rem;
   font-weight: 600;
   --game-mana-size: 1em;
@@ -157,7 +158,7 @@
   gap: .25rem;
   margin: 0;
   padding: .4375rem .5rem;
-  border-block-start: 1px solid rgb(255 255 255 / .1);
+  border-block-start: 1px solid transparent;
   pointer-events: auto;
 }
 /* Over the previewed card, its chips would take the pointer from it. */
@@ -175,4 +176,4 @@
   cursor: default;
 }
 .chip[data-active] { border-color: var(--game-accent, #f2efe6); background: rgb(242 239 230 / .18); color: var(--game-text, #f5f5f5); }
-.effects { padding: .25rem .625rem .375rem; border-block-start: 1px solid rgb(255 255 255 / .1); }
+.effects { padding: .25rem .625rem .375rem; border-block-start: 1px solid transparent; }

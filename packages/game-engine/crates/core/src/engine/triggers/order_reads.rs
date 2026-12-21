@@ -108,14 +108,16 @@ impl TriggerReads {
                 .filter_map(|object| object.project(txn, viewer))
                 .collect();
             read.sort_unstable();
-            reads.extend(
-                read.into_iter()
-                    .map(|(object, gone)| TriggerEventRead::Object {
-                        role,
-                        object: O::from(object),
-                        gone,
-                    }),
-            );
+            reads.extend(read.into_iter().map(|(object, gone)| {
+                let (role_key, label, saw) = mtg_view::event_object_role_display(role);
+                TriggerEventRead::Object {
+                    role: role_key,
+                    label,
+                    saw,
+                    object: O::from(object),
+                    gone,
+                }
+            }));
         }
         for (&role, &player) in &self.players {
             if role != EventPlayerRole::ControllerOfEventObject
@@ -124,7 +126,12 @@ impl TriggerReads {
                     .as_ref()
                     .is_some_and(|object| object.known(viewer))
             {
-                reads.push(TriggerEventRead::Player { role, player });
+                let (role_key, label) = mtg_view::event_player_role_display(role);
+                reads.push(TriggerEventRead::Player {
+                    role: role_key,
+                    label,
+                    player,
+                });
             }
         }
         if let Some(amount) = self.amount.as_ref().and_then(|read| read.project(viewer)) {
@@ -190,7 +197,9 @@ impl OrderReads {
             Ok(())
         };
         match ability {
-            EffectiveTriggerAbility::Intrinsic { .. }
+            EffectiveTriggerAbility::Gained { .. }
+            | EffectiveTriggerAbility::FaceDown { .. }
+            | EffectiveTriggerAbility::Intrinsic { .. }
             | EffectiveTriggerAbility::Granted { .. }
             | EffectiveTriggerAbility::Emblem { .. } => {
                 let definition = txn.effective_trigger(key, ability)?;

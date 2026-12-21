@@ -1,0 +1,351 @@
+use super::costs::{fixed_sacrifice, hybrid_symbol};
+use super::programs::{modal_shape, program, validate_program};
+use super::{attachment_source, cell};
+use crate::*;
+
+fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
+    // CR 702.6a: only the Equip keyword imposes sorcery timing and
+    // the controlled creature target on this use of Attach.
+    if a.keyword == Some(ActivationKeyword::Equip)
+        && !(a.functioning_zone == FunctioningZone::Battlefield
+            && a.modal.is_none()
+            && d.characteristics.subtypes == ["Equipment"]
+            && (a.cost.mana_only().is_some() || fixed_sacrifice(&a.cost.0))
+            && a.program.timing == SpellTiming::MainPhase
+            && matches!(a.program.targets.as_slice(), [t]
+                if !t.announcement.optional && t.domain == TargetDomain::ControlledBattlefieldPermanent
+                    && t.filter.as_ref().is_some_and(equip_filter))
+            && matches!(
+                a.program.instructions.as_slice(),
+                [Instruction::Kernel {
+                    node: kir::Node::Do(kir::Verb::Attach {
+                        what: kir::Ref::Source,
+                        to: kir::Ref::Target { slot: 0 }
+                    }),
+                    ..
+                }]
+            ))
+    {
+        return cell("activated", "equip");
+    }
+    Ok(())
+}
+
+fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
+    // CR 601.2f, 602.2b: a computed life locks with a battlefield stack
+    // ability's total; a keyword or zone activation has no such lock.
+    if let Some(amount) = a.cost.computed_life() {
+        if let Err(reason) = computed_life_cost(amount) {
+            return cell("cost", format!("computed_life:{reason}"));
+        }
+        if a.keyword.is_some() || a.functioning_zone != FunctioningZone::Battlefield {
+            return cell("cost", "computed_life:keyword_or_zone");
+        }
+    }
+    if !a.cost.validate_terms(a.functioning_zone, false)
+        || a.cost
+            .has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
+            && (a.announces_x()
+                || !a.hybrid_mana.is_empty()
+                || !a.cost_changes.is_empty()
+                || a.modal.is_some()
+                || a.restriction.is_some()
+                || a.keyword.is_some())
+    {
+        return cell(
+            "cost",
+            a.cost
+                .competing_counter_cost()
+                .unwrap_or("activation_terms"),
+        );
+    }
+    if a.cost.chosen_counter_removal().is_some()
+        && (a.cost.has_source_object_cost(ChosenCostAction::Sacrifice)
+            || a.cost
+                .chosen()
+                .is_some_and(|cost| cost.action == ChosenCostAction::Sacrifice))
+    {
+        return cell("cost", "competing_cost_result");
+    }
+    if a.cost.loyalty().is_some()
+        && (d.characteristics.kind != CardKind::Planeswalker
+            || a.program.timing != SpellTiming::MainPhase)
+    {
+        return cell("cost", "loyalty");
+    }
+    if a.cost.loyalty().is_none() && a.programs().any(kir::immediate_mana_program) {
+        return cell("activated", "mana_production_requires_immediate_resolution");
+    }
+    // CR 601.2f, 602.2b: an ability's own cost change applies to the mana
+    // its mana window pays.
+    if a.cost_changes.iter().any(|change| {
+        kir::counts_all_counter_kinds(change.multiplier.as_ref(), change.condition.as_ref())
+    }) {
+        return cell("activated", "all_kinds_counter_count");
+    }
+    if !a.cost_changes.is_empty()
+        && (a.cost.mana().is_none()
+            || !a
+                .cost_changes
+                .iter()
+                .all(kir::activation_cost_change_supported))
+    {
+        return cell("activated", "cost_change");
+    }
+    // CR 107.3a, 107.4e-f, 602.2b: a battlefield ability's X and hybrid or
+    // Phyrexian symbols are announced before its targets and paid in its
+    // mana window; a modal ability or another zone has no announcement. An
+    // X of chosen objects is announced the same way (CR 601.2b).
+    if (a.announces_x() || !a.hybrid_mana.is_empty())
+        && (a.functioning_zone != FunctioningZone::Battlefield || a.modal.is_some())
+    {
+        return cell("activated", "announced_mana");
+    }
+    if (a.x_mana > 0 || !a.hybrid_mana.is_empty())
+        && (a.cost.energy().is_some()
+            || a.cost.mana().is_none()
+            || !a.hybrid_mana.iter().all(hybrid_symbol)
+            // CR 119.4, 601.2h: a Phyrexian life payment beside a printed
+            // "Pay N life" would need one combined life check.
+            || (a.hybrid_mana
+                .iter()
+                .any(|s| s.colors.contains(&HybridPayment::PayTwoLife))
+                && a.cost.life().is_some()))
+    {
+        return cell("activated", "announced_mana");
+    }
+    Ok(())
+}
+
+fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
+    // CR 702.122a: the keyword alone makes an activation a crew ability.
+    let crew = a.keyword == Some(crate::ActivationKeyword::Crew);
+    let total_power = a
+        .cost
+        .chosen()
+        .is_some_and(|cost| cost.minimum_power.is_some());
+    // CR 208.3, 702.122a: the vehicle becomes an artifact creature with
+    // its printed power and toughness.
+    let animates = |changes: &[kir::Change]| {
+        changes.iter().any(
+            |c| matches!(c, kir::Change::AddTypes { kinds } if kinds.contains(&CardKind::Creature)),
+        )
+    };
+    let statless_animation = a.programs().any(|program| {
+        program.instructions.iter().any(|i| {
+            matches!(i, Instruction::Kernel {
+            node: kir::Node::Do(kir::Verb::Continuous { changes, .. }), ..
+        } if animates(changes)
+            && !changes.iter().any(|c| matches!(c, kir::Change::SetPowerToughness { power: Some(_), .. })))
+        })
+    });
+    // The payment of a total-power cost is settled alone.
+    if total_power && a.cost.0.len() != 1 {
+        return cell("activated", "total_power_beside_another_cost");
+    }
+    if crew && !total_power
+        || a.keyword == Some(crate::ActivationKeyword::Saddle)
+        || crew != statless_animation
+        || crew
+            && (d.characteristics.subtypes != ["Vehicle"]
+                || a.modal.is_some()
+                || a.restriction.is_some()
+                || a.program.timing != SpellTiming::Instant
+                || !a.program.targets.is_empty()
+                || !matches!(a.program.instructions.as_slice(), [Instruction::Kernel {
+            node: kir::Node::Do(kir::Verb::Continuous { changes, until: kir::Until::EndOfTurn, .. }), ..
+        }] if !changes.iter().any(|c| c.grants_unquoted() || matches!(c, kir::Change::Colors { .. }))))
+    {
+        return cell("activated", "crew_shape");
+    }
+    Ok(())
+}
+
+/// Handles off-battlefield activations that validate and return early
+/// (exile-from-graveyard, unearth/own-zone move, hand discard).
+fn try_off_battlefield_activation(
+    d: &Definition,
+    a: &ActivatedAbility,
+) -> Option<Result<(), String>> {
+    if a.cost
+        .has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
+    {
+        if a.restriction.is_some() || a.cost.0.len() != 2 || a.cost.mana().is_none() {
+            return Some(cell("activated", "off_battlefield_cost"));
+        }
+        return Some(validate_program(
+            &[],
+            &a.program,
+            Context::Activated,
+            a.functioning_zone,
+            None,
+            false,
+            false,
+            false,
+            d.characteristics.kind == CardKind::Creature,
+            false,
+            false,
+            false,
+            false,
+        ));
+    }
+    // CR 113.6m, 110.4, 400.4a: a graveyard ability paying one fixed mana or energy
+    // cost, or a hand ability moving its own card, moves that card; only a
+    // permanent card enters the battlefield (CR 702.84a's unearth among them).
+    let moves_own_card = a.moves_own_zone_card();
+    if moves_own_card
+        || a.functioning_zone == FunctioningZone::Graveyard && a.cost.mana_only().is_some()
+    {
+        let to_battlefield =
+            a.program
+                .instructions
+                .iter()
+                .any(|Instruction::Kernel { node, .. }| {
+                    node.any_verb(&mut |verb| {
+                        matches!(
+                            verb,
+                            kir::Verb::Move {
+                                to: kir::Destination::Battlefield { .. },
+                                ..
+                            }
+                        )
+                    })
+                });
+        if !moves_own_card
+            || (to_battlefield
+                && !matches!(
+                    d.characteristics.kind,
+                    CardKind::Land
+                        | CardKind::Creature
+                        | CardKind::Artifact
+                        | CardKind::Enchantment
+                        | CardKind::Planeswalker
+                ))
+            || a.cost.mana_only().is_some_and(|cost| {
+                cost.generic.is_negative()
+                    || cost.colored.contains(&Color::C)
+                    || (cost.generic == Quantity::zero() && cost.colored.is_empty())
+            })
+        {
+            return Some(cell("activated", "unearth"));
+        }
+        return Some(program(
+            &a.program,
+            Context::Activated,
+            a.functioning_zone,
+            None,
+            false,
+        ));
+    }
+    // CR 702.29a/e, 602.2a: cycling and typecycling use fixed mana and the
+    // exact hand card, then draw one or search, reveal and shuffle.
+    if a.program
+        .instructions
+        .iter()
+        .any(Instruction::is_entry_effect_move)
+    {
+        return Some(cell(
+            "activated",
+            "entry_effect_move_requires_graveyard_source",
+        ));
+    }
+    if a.functioning_zone == FunctioningZone::Hand && hand_discard_activation(a) {
+        return Some(program(
+            &a.program,
+            Context::Activated,
+            a.functioning_zone,
+            None,
+            false,
+        ));
+    }
+    None
+}
+
+pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
+    check_equip_activation(d, a)?;
+    check_activation_costs(d, a)?;
+    check_crew_activation(d, a)?;
+    // CR 602.2b, 700.2: a modal activation is a battlefield ability whose
+    // every selection is checked below as its own program.
+    if let Some(modal) = &a.modal {
+        if a.functioning_zone != FunctioningZone::Battlefield {
+            return cell("modal", "activation_source");
+        }
+        modal_shape(&a.program, modal, Context::Activated)?;
+    }
+    if let Some(result) = try_off_battlefield_activation(d, a) {
+        return result;
+    }
+    // CR 113.6, 602.2a: any other hand ability (CR 702.49a's ninjutsu among
+    // them) is checked as a permanent's is, from its hand source.
+    if a.functioning_zone != FunctioningZone::Hand
+        && (a.functioning_zone != FunctioningZone::Battlefield
+            || !matches!(
+                d.characteristics.kind,
+                CardKind::Creature
+                    | CardKind::Artifact
+                    | CardKind::Enchantment
+                    | CardKind::Land
+                    | CardKind::Planeswalker
+            ))
+    {
+        return cell("activated", "source");
+    }
+    if let Some(r) = &a.restriction
+        && (r.window.is_none() && r.each_turn_limit().is_none() && r.condition.is_none()
+            || r.once_each_turn && r.times_each_turn.is_some()
+            || r.times_each_turn.is_some_and(|n| n < 2)
+            || r.window.is_some() && a.program.timing == SpellTiming::MainPhase
+            || r.condition.as_ref().is_some_and(|c| {
+                kir::check_cond(kir::CondSite::Activation { source: true }, c).is_err()
+            }))
+    {
+        return cell("activated", "restriction");
+    }
+    for p in a.programs() {
+        if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
+            attachment_source(d, p)?;
+            validate_program(
+                d.spell
+                    .as_ref()
+                    .map_or(&[], |spell| &spell.optional_additional_costs),
+                p,
+                Context::Activated,
+                a.functioning_zone,
+                None,
+                a.announces_x(),
+                a.modal.is_some(),
+                super::super::activation_cost_object(a),
+                false,
+                a.cost.chosen_counter_removal().is_some(),
+                a.only_in_combat(),
+                kir::statics::entry_choice(d, false),
+                false,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// CR 702.6c: additional equip restrictions apply only while targeting.
+fn equip_filter(filter: &PermanentFilter) -> bool {
+    filter.requires_creature()
+        && filter.non_types.is_empty()
+        && filter.non_colors.is_empty()
+        && !filter.opponent
+        && !filter.tapped
+        && filter.power.is_none()
+        && filter
+            .predicate
+            .as_ref()
+            .is_none_or(|pred| match pred.0.as_slice() {
+                [kir::Atom::Legendary]
+                | [
+                    kir::Atom::CommanderOf {
+                        player: kir::PlayerExpr::EachPlayer,
+                    },
+                ] => true,
+                [kir::Atom::Subtype { subtype }] => kir::is_creature_subtype(subtype),
+                _ => false,
+            })
+}

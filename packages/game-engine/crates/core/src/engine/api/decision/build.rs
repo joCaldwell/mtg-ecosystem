@@ -8,7 +8,7 @@ impl RulesTxn {
         player: PlayerId,
         reason: Reason<Rules>,
         candidates: Vec<Candidate<Rules>>,
-        shape: Shape,
+        shape: Shape<Rules>,
     ) -> Decision<Rules> {
         decision(self, player, reason, candidates, shape)
     }
@@ -21,8 +21,8 @@ impl RulesTxn {
         player: PlayerId,
         reason: &Reason<Rules>,
         candidates: Vec<Candidate<Rules>>,
-        shape: Shape,
-    ) -> (Vec<Candidate<Rules>>, Shape) {
+        shape: Shape<Rules>,
+    ) -> (Vec<Candidate<Rules>>, Shape<Rules>) {
         public_candidate_order(self, player, reason, candidates, shape)
     }
 
@@ -101,13 +101,13 @@ impl RulesTxn {
     pub(in crate::engine) fn payment_decision(
         &self,
         player: PlayerId,
+        anchor: Option<PaymentAnchor<Rules>>,
         cost: ManaCost,
         life: Option<Quantity>,
         source: Option<ObjectId>,
         produce: bool,
-        use_on: payments::ManaUse,
     ) -> Result<Decision<Rules>, String> {
-        payment_decision(self, player, cost, life, source, produce, use_on)
+        payment_decision(self, player, anchor, cost, life, source, produce)
     }
 
     #[inline]
@@ -137,7 +137,7 @@ fn decision(
     player: PlayerId,
     reason: Reason<Rules>,
     candidates: Vec<Candidate<Rules>>,
-    shape: Shape,
+    shape: Shape<Rules>,
 ) -> Decision<Rules> {
     let (candidates, shape) = txn.public_candidate_order(player, &reason, candidates, shape);
     Decision {
@@ -156,8 +156,8 @@ fn public_candidate_order(
     player: PlayerId,
     reason: &Reason<Rules>,
     mut candidates: Vec<Candidate<Rules>>,
-    shape: Shape,
-) -> (Vec<Candidate<Rules>>, Shape) {
+    shape: Shape<Rules>,
+) -> (Vec<Candidate<Rules>>, Shape<Rules>) {
     let object = |c: &Candidate<Rules>| match c {
         Candidate::Object { object } => Some(*object),
         _ => None,
@@ -390,6 +390,7 @@ fn public_candidate_order(
             }
         }
         Shape::Pay {
+            anchor,
             cost,
             life,
             pool,
@@ -413,6 +414,7 @@ fn public_candidate_order(
                 pick.candidate = m(&pick.candidate);
             }
             Shape::Pay {
+                anchor,
                 cost,
                 life,
                 pool,
@@ -553,13 +555,39 @@ fn beginning_candidates(
     let summary = txn.static_summary();
     let has_external_play_permissions =
         summary.unresolved || summary.play_permissions || !txn.state.rules.effects.is_empty();
+    let has_granted_abilities =
+        summary.unresolved || summary.grant_ability || !txn.state.rules.effects.is_empty();
+    let has_type_changes =
+        summary.unresolved || summary.layer_type || !txn.state.rules.effects.is_empty();
+    let has_copy_effects = !txn.state.rules.copy_effects().is_empty();
+    let has_tokens = !txn.state.rules.tokens.is_empty();
     let visible = &txn.state.knowledge.visibility[player.0 as usize]
         .handles
         .entries;
     for &id in visible.values() {
         // Visibility retains handles for known earlier incarnations.
-        let Ok(obj) = txn.current(id) else { continue };
-        if !txn.visible_to(player, obj) {
+        let Some(obj) = txn.current_opt(id) else {
+            continue;
+        };
+        if !priority {
+            if !obj.present_on_battlefield() || obj.controller != player {
+                continue;
+            }
+        } else {
+            let relevant = match obj.zone {
+                Zone::Battlefield => obj.phased_out.is_none() && obj.controller == player,
+                Zone::Hand { owner }
+                | Zone::Command { owner }
+                | Zone::Graveyard { owner }
+                | Zone::Library { owner } => owner == player,
+                Zone::Exile => true,
+                Zone::Stack => false,
+            };
+            if !relevant {
+                continue;
+            }
+        }
+        if matches!(obj.zone, Zone::Library { .. }) && !txn.visible_to(player, obj) {
             continue;
         }
         let hand = obj.zone == (Zone::Hand { owner: player });
@@ -568,11 +596,24 @@ fn beginning_candidates(
         // CR 712.8b-c, 712.9: evaluate each candidate using its chosen
         // face, including when the front and back have different types.
         let graveyard = obj.zone == (Zone::Graveyard { owner: player });
-        let exile = obj.zone == Zone::Exile && txn.card_owner(id.card) == Some(player);
+        // CR 723.3c: only prepare copies can be cast from exile by a
+        // different player after control of the prepared permanent changes.
+        let exile = obj.zone == Zone::Exile
+            && (txn.card_owner(id.card) == Some(player)
+                || (has_tokens
+                    && txn
+                        .state
+                        .rules
+                        .tokens
+                        .get(&id.card)
+                        .and_then(tokens::TokenIdentity::prepare_source)
+                        .is_some()));
         let library_top = obj.zone == (Zone::Library { owner: player })
             && txn.top_library_card(player) == Some(id.card);
+        let mut cached_root = None;
         if priority && (hand || command || graveyard || exile || library_top) {
             let root = txn.card_definition(id.card)?;
+            cached_root = Some(root);
             let check_graveyard_grants = graveyard
                 && (has_external_play_permissions
                     || root.static_abilities.iter().any(|a| {
@@ -586,33 +627,54 @@ fn beginning_candidates(
                             )
                     }));
             for face in root.faces() {
-                if land_play && txn.playable_land_face(player, id.card, face)? {
-                    actions.push(match face {
-                        CardFace::Front => Action::PlayLand { object: id },
-                        CardFace::Back => Action::PlayLandBackFace { object: id },
-                    });
+                let face_def = root.face(face);
+                if land_play
+                    && face_def.is_some_and(|f| f.characteristics.has_type(CardKind::Land))
+                    && txn.playable_land_face(player, id.card, face)?
+                {
+                    actions.extend(Action::play_land(id, face));
                 }
-                if txn.can_propose_priority_spell(player, id.card, face, false)? {
-                    actions.push(match face {
-                        CardFace::Front => Action::Cast { card: id },
-                        CardFace::Back => Action::CastBackFace { card: id },
-                    });
+                if face_def.is_some_and(|f| f.spell.is_some())
+                    && txn.can_propose_priority_spell(player, id.card, face, false)?
+                {
+                    actions.push(Action::cast(id, face));
                 }
                 if check_graveyard_grants {
                     for source in txn.graveyard_cast_choices(player, obj, face)? {
                         actions.push(Action::CastGranted {
                             card: id,
-                            face,
+                            face: face.into(),
                             source,
                         });
                     }
                 }
             }
+            // CR 702.102a: a split card with fuse, also fused from hand.
+            if hand
+                && root.fused.is_some()
+                && txn.can_propose_priority_spell(player, id.card, CardFace::Fused, false)?
+            {
+                actions.push(Action::cast(id, CardFace::Fused));
+            }
             // CR 702.37a: a card with morph may also be cast face down.
             if (hand || command || library_top)
+                && root.face_down.is_some()
                 && txn.can_propose_priority_spell(player, id.card, CardFace::Front, true)?
             {
                 actions.push(Action::CastFaceDown { card: id });
+            }
+            // CR 116.2b, 702.143a: the exile-from-hand special action.
+            if hand
+                && root.hand_exile.is_some()
+                && txn
+                    .validate_special_action(
+                        face_down::SpecialActionKind::ExileFromHand,
+                        player,
+                        id,
+                    )
+                    .is_ok()
+            {
+                actions.push(Action::ExileFromHand { card: id });
             }
         }
         // CR 116.2b, 702.37e, 701.40b: the turn-face-up special action, once
@@ -625,20 +687,69 @@ fn beginning_candidates(
                 }
             }
         }
-        // CR 116.2b, 702.143a: the exile-from-hand special action.
-        if priority
-            && hand
-            && txn
-                .validate_special_action(face_down::SpecialActionKind::ExileFromHand, player, id)
-                .is_ok()
-        {
-            actions.push(Action::ExileFromHand { card: id });
+        let mut may_be_room = has_copy_effects || obj.copy.is_some();
+        let copiable_def =
+            if controlled || (priority && (hand || graveyard) && obj.exiled_face_down.is_none()) {
+                if obj.face_down.is_none()
+                    && obj.copy.is_none()
+                    && obj.face() == CardFace::Front
+                    && !has_copy_effects
+                {
+                    let def = match cached_root {
+                        Some(root) => root,
+                        None => txn.card_definition(id.card)?,
+                    };
+                    if def.room.is_some() {
+                        may_be_room = true;
+                        if obj.zone == Zone::Battlefield {
+                            Some(txn.copiable_definition(id)?)
+                        } else {
+                            Some(def)
+                        }
+                    } else {
+                        Some(def)
+                    }
+                } else {
+                    may_be_room = true;
+                    Some(txn.copiable_definition(id)?)
+                }
+            } else {
+                None
+            };
+        // CR 709.5e, 116.2m: unlock each locked half of a Room.
+        if priority && controlled && may_be_room && rooms::is_room(txn, id)? {
+            for half in [
+                mtg_contracts::kir::SplitHalf::Left,
+                mtg_contracts::kir::SplitHalf::Right,
+            ] {
+                let kind = face_down::SpecialActionKind::Unlock { half };
+                if txn.validate_special_action(kind, player, id).is_ok() {
+                    actions.push(Action::UnlockDoor {
+                        permanent: id,
+                        half: half.into(),
+                    });
+                }
+            }
         }
-        if controlled && txn.validate_mana_activation(player, id).is_ok() {
+        if controlled
+            && (has_granted_abilities
+                || has_type_changes
+                || copiable_def.is_none_or(|d| {
+                    (!obj.tapped || d.mana_abilities.iter().any(|m| !m.taps_source()))
+                        && (!d.mana_abilities.is_empty()
+                            || d.characteristics.has_type(CardKind::Land))
+                }))
+            && txn.validate_mana_activation(player, id).is_ok()
+        {
             actions.push(Action::ActivateMana { object: id });
         }
         if priority && (controlled || hand || graveyard) && obj.exiled_face_down.is_none() {
-            for (index, _) in txn.copiable_definition(id)?.activated.iter().enumerate() {
+            for (index, _) in copiable_def
+                .expect("computed above")
+                .activated
+                .iter()
+                .enumerate()
+            {
                 let ability = ActivatedAbilityIdentity::Printed {
                     index: u32::try_from(index).map_err(|_| "activated ability index limit")?,
                 };
@@ -650,20 +761,26 @@ fn beginning_candidates(
                 }
             }
             // CR 707.9a: abilities copy exceptions added to its values.
-            for index in 0..txn.gained_abilities(obj).len() {
-                let ability = ActivatedAbilityIdentity::Gained {
-                    index: u32::try_from(index).map_err(|_| "gained ability index limit")?,
-                };
-                if txn.validate_activation(player, id, ability).is_ok() {
-                    actions.push(Action::ActivateAbility {
-                        object: id,
-                        ability,
-                    });
+            if has_copy_effects || has_tokens || obj.copy.is_some() {
+                for (index, key) in txn.gained_abilities(obj).iter().enumerate() {
+                    match key.resolve(txn)? {
+                        copiable_identity::Gained::Triggered(_) => continue,
+                        copiable_identity::Gained::Activated(_) => {}
+                    }
+                    let ability = ActivatedAbilityIdentity::Gained {
+                        index: u32::try_from(index).map_err(|_| "gained ability index limit")?,
+                    };
+                    if txn.validate_activation(player, id, ability).is_ok() {
+                        actions.push(Action::ActivateAbility {
+                            object: id,
+                            ability,
+                        });
+                    }
                 }
             }
         }
         // CR 113.10a, 602.1: abilities a static grants this permanent.
-        if priority && controlled {
+        if priority && controlled && has_granted_abilities {
             let mut grants = txn.granted_activated_abilities(id)?;
             ability_layers::order_grant_offers(txn, &mut grants, |(grant, _)| {
                 let handle = grant
@@ -696,15 +813,17 @@ fn priority_decision(txn: &RulesTxn, player: PlayerId) -> Result<Decision<Rules>
         1,
     ))
 }
+#[allow(clippy::too_many_arguments)]
 fn payment_decision(
     txn: &RulesTxn,
     player: PlayerId,
+    anchor: Option<PaymentAnchor<Rules>>,
     cost: ManaCost,
     life: Option<Quantity>,
     source: Option<ObjectId>,
     produce: bool,
-    use_on: payments::ManaUse,
 ) -> Result<Decision<Rules>, String> {
+    let use_on = payments::payment_use(txn)?;
     let pool = txn.mana_payment_pool(player, use_on.clone())?;
     let (reason, step, candidates) = if produce {
         let mut candidates = txn.beginning_candidates(player, false)?;
@@ -795,6 +914,7 @@ fn payment_decision(
         reason,
         candidates,
         Shape::Pay {
+            anchor,
             cost,
             life,
             pool,
@@ -810,7 +930,8 @@ fn plain_mana_source(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     Ok(!txn.is_permanent_mana(object)?
         && !txn.characteristics(object)?.has_type(CardKind::Creature)
         && definition.activated.is_empty()
-        && definition.triggered.is_empty())
+        && definition.triggered.is_empty()
+        && txn.gained_abilities(txn.current(object)?).is_empty())
 }
 fn hybrid_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;

@@ -99,8 +99,17 @@ pub(super) fn lower(
     // their own library, can be played this way here.
     let you = PlayerExpr::you(cx.context);
     let own_library = cx.result_from.is_some_and(|index| {
-        matches!(cx.program.instructions[index].verb(),
-            Some(Verb::ExileLibraryTop { player, .. }) if *player == you)
+        match cx.program.instructions[index].verb() {
+            Some(Verb::ExileLibraryTop { player, .. }) => *player == you,
+            // A pick is only ever from your own library (`selection`).
+            Some(Verb::Move {
+                what: SetExpr::Revealed { var, .. },
+                to: Destination::Exile { .. },
+            }) => crate::references::prefix_picks()
+                .iter()
+                .any(|pick| pick.chosen == Some(*var)),
+            _ => false,
+        }
     });
     if !own_library {
         return Err(operand("play_permission_subject", "not_own_library"));
@@ -114,6 +123,7 @@ pub(super) fn lower(
     Ok(cx.act(Verb::GrantPlay {
         what: set,
         action,
+        cost: None,
         until,
     }))
 }
@@ -185,6 +195,7 @@ fn from_graveyard(
     Ok(cx.act(Verb::GrantPlay {
         what,
         action,
+        cost: None,
         until,
     }))
 }

@@ -63,6 +63,8 @@ impl CompletedAction {
     }
 }
 
+mod move_draft;
+mod movement;
 mod occurrence;
 
 /// CR 400.6, 616.1: the same member and prior state are used in validation
@@ -83,6 +85,8 @@ pub(super) struct MoveContext<'a> {
     pub(super) face_up: Option<mtg_view::FaceUpRoute>,
     /// CR 701.9a, 702.35a: this move is a discard.
     pub(super) discard: bool,
+    /// CR 731.3b: the player whose instruction, cost or action moves it.
+    pub(super) player: Option<PlayerId>,
 }
 
 impl MoveContext<'_> {
@@ -124,6 +128,7 @@ impl MoveContext<'_> {
             hand_exile,
             face_up,
             discard: false,
+            player: cause.player(),
         }
     }
 }
@@ -239,6 +244,38 @@ pub enum BatchCause {
     Fixture,
 }
 impl BatchCause {
+    /// The player who takes the action, if one does.
+    fn player(&self) -> Option<PlayerId> {
+        match self {
+            Self::AbilityActivation { player, .. }
+            | Self::LandPlay { player, .. }
+            | Self::DrawStep { player }
+            | Self::InstructionDraw { player, .. }
+            | Self::ManaActivation { player, .. }
+            | Self::Casting { player, .. }
+            | Self::Payment { player, .. }
+            | Self::CastReversal { player, .. }
+            | Self::Instruction { player, .. }
+            | Self::SpellCompletion { player, .. }
+            | Self::SpecialAction { player, .. }
+            | Self::PreventionFollowUp { player, .. }
+            | Self::RevealAsDrawn { player, .. } => Some(*player),
+            Self::TriggeredMana { controller, .. } => Some(*controller),
+            Self::Setup
+            | Self::CommanderReturn
+            | Self::LinkedReturn
+            | Self::Combat
+            | Self::Cleanup
+            | Self::StateBased
+            | Self::DeathtouchCheck
+            | Self::TurnProgression
+            | Self::UntapStep
+            | Self::PrecombatMainLore
+            | Self::Departure { .. }
+            | Self::ControlReconciliation
+            | Self::Fixture => None,
+        }
+    }
     fn rules(&self) -> Vec<String> {
         let rules: &[&str] = match self {
             Self::Setup => &[
@@ -305,6 +342,9 @@ pub struct ObjectBefore {
     /// CR 734.1: `Object::copy_ends` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_ends: Option<CopyEnd>,
+    /// CR 731.2: `Object::merged` as last known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<ObjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyword_timestamp: Option<u64>,
     /// `Object::keyword_rank` as last known.
@@ -374,6 +414,18 @@ pub struct ObjectBefore {
     pub characteristics: Characteristics,
 }
 impl ObjectBefore {
+    /// CR 608.2h, 709.5: the copiable values these facts last had, a
+    /// battlefield Room's lock state included.
+    pub(crate) fn view(&self) -> CopiableView<'_> {
+        CopiableView::Fact {
+            source: self.object,
+            transforms: self.transforms,
+            face_down: self.face_down,
+            copy: self.copy.as_ref(),
+            lock: (self.zone == Zone::Battlefield)
+                .then(|| rooms::LockState::of(&self.designations)),
+        }
+    }
     pub(super) fn counter_balance(
         &self,
         kind: Option<&mtg_contracts::kir::CounterKind>,
@@ -403,6 +455,7 @@ impl ObjectBefore {
             face_down,
             copy,
             copy_ends,
+            merged,
             keyword_timestamp,
             keyword_rank,
             battlefield_entry_turn,
@@ -455,6 +508,7 @@ impl ObjectBefore {
             face_down,
             copy,
             copy_ends,
+            merged,
             marked_damage,
             deathtouch_damage,
             exile_on_leave,
@@ -572,7 +626,7 @@ pub struct OccurrenceId {
 #[serde(deny_unknown_fields)]
 pub struct OccurrenceResult {
     pub id: OccurrenceId,
-    pub before: PreEventFacts,
+    pub before: Shared<PreEventFacts>,
     pub proposed: ProposedEvent,
     pub actual: EventFacts,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -607,7 +661,7 @@ pub struct CommittedBatch {
     pub cause: BatchCause,
     pub rules: Vec<String>,
     pub group: EventGroup,
-    pub before: PreEventFacts,
+    pub before: Shared<PreEventFacts>,
     pub occurrences: Vec<OccurrenceResult>,
 }
 impl CommittedBatch {
@@ -658,8 +712,8 @@ pub(super) struct EntryOverride<'a> {
     pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
     /// CR 508.4: the entrant enters attacking.
     pub(super) attacking: Option<EntryAttack>,
-    /// CR 701.40a: the entrant is manifested, entering face down.
-    pub(super) manifested: bool,
+    /// CR 708.3: apply face-down values before entry.
+    pub(super) face_down: Option<FaceDown>,
     /// CR 406.3: a card exiled face down, and who may look at it.
     pub(super) exiled_face_down: Option<FaceDownExile>,
 }
@@ -716,6 +770,8 @@ pub(in crate::engine) enum BatchAuthority<'a> {
     ResolveManaProduction,
     ActivateMana(Option<&'a ManaActivationReceipt>),
     DesignateObjects,
+    /// CR 709.5e: the unlock special action designates the door it paid for.
+    Unlock,
     TransferCounters,
     PlaceCounters,
     PlaceMainPhaseLore,
@@ -793,6 +849,7 @@ fn changes_control_inputs(event: &ProposedEvent) -> bool {
             | ProposedEvent::PutOnTopOwnerLibrary { .. }
             | ProposedEvent::Attach { .. }
             | ProposedEvent::ChangeFace { .. }
+            | ProposedEvent::Mutate { .. }
             | ProposedEvent::ReverseManaActivation { .. }
             | ProposedEvent::CleanupEffects
             | ProposedEvent::PhaseOut { .. }
@@ -1007,6 +1064,14 @@ fn access(
         | ProposedEvent::DesignateObject { object, .. }
         | ProposedEvent::ChangeFace { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
+            (keys.clone(), keys)
+        }
+        ProposedEvent::Mutate { object, spell, .. } => {
+            let keys = BTreeSet::from([
+                FactKey::Object(object.card),
+                FactKey::Object(spell.card),
+                FactKey::Effects,
+            ]);
             (keys.clone(), keys)
         }
         // CR 702.26d, f, g: every member of the closure changes status, and

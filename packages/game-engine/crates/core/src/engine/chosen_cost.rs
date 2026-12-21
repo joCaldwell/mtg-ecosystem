@@ -5,12 +5,12 @@ use super::*;
 use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
 use activation_payment::PaymentBinding;
 use mtg_contracts::LifeAmount;
-use mtg_contracts::kir::{Amount, Atom, CounterKind, Pred, ValueKind};
+use mtg_contracts::kir::{Amount, Atom, CounterKind, Pred};
 
 mod ceiling;
 pub(super) mod contribution;
 mod mana;
-pub(super) use ceiling::mana_ceiling;
+pub(super) use ceiling::{bound_short, mana_ceiling};
 pub(super) use mana::{ChosenFunding, FundingVerdict};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,11 +20,33 @@ pub(in crate::engine) struct PaidObject {
     outcome: CostOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attack: Option<PaidAttack>,
+    /// CR 400.2, 400.7: each seat's handle issued before the payment.
+    #[serde(default, skip_serializing_if = "no_handles")]
+    pub(in crate::engine) handles: [Option<publish::StoredObjectHandle>; 4],
+    /// CR 701.20a, 708.2: the name the payment made public, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) name: Option<String>,
+}
+fn no_handles(handles: &[Option<publish::StoredObjectHandle>; 4]) -> bool {
+    handles.iter().all(Option::is_none)
 }
 impl PaidObject {
+    /// The payment fact alone: the stack entry keeps its display handles and name.
+    pub(in crate::engine) fn without_display(self) -> Self {
+        Self {
+            handles: Default::default(),
+            name: None,
+            ..self
+        }
+    }
     #[inline]
     pub(in crate::engine) fn is_revealed(&self) -> bool {
         self.outcome == CostOutcome::Revealed
+    }
+    /// CR 400.2: paid from a hand, where only some seats knew the card.
+    #[inline]
+    pub(in crate::engine) fn hidden_origin(&self) -> bool {
+        matches!(self.before.zone, Zone::Hand { .. })
     }
 }
 
@@ -73,6 +95,7 @@ impl RulesTxn {
     ) -> Result<Option<CostTerm>, String> {
         invocation_counter_term(self, entry)
     }
+
     #[inline]
     pub(super) fn chosen_cost_frame(cast: Casting) -> Frame {
         chosen_cost_frame(cast)
@@ -93,6 +116,7 @@ impl RulesTxn {
     ) -> Option<&ActivationCost<Amount>> {
         stack_cost_terms(self, entry)
     }
+
     /// CR 107.3a, 601.2b, 602.2b: the most objects an X count can take now.
     #[inline]
     pub(super) fn object_x_limit(&self, entry: &StackInstance) -> Result<Option<Quantity>, String> {
@@ -204,11 +228,12 @@ impl RulesTxn {
     #[inline]
     pub(super) fn record_chosen_payment(
         &mut self,
+        before: &RulesTxn,
         occurrences: Vec<OccurrenceResult>,
         tap_facts: Vec<ObjectBefore>,
         attacks: &[(ObjectId, PaidAttack)],
     ) -> Result<(), String> {
-        record_chosen_payment(self, occurrences, tap_facts, attacks)
+        record_chosen_payment(self, before, occurrences, tap_facts, attacks)
     }
 
     /// CR 506.4: each selected attacking creature's record before payment.
@@ -293,6 +318,16 @@ impl RulesTxn {
         valid_copied_payment(self, program, caster, paid)
     }
 
+    /// CR 601.2h: the objects `entry`'s chosen term paid and its action;
+    /// a reserved source tap is the source's own term.
+    #[inline]
+    pub(super) fn chosen_paid_objects<'e>(
+        &self,
+        entry: &'e StackInstance,
+    ) -> Result<Option<(ChosenCostAction, &'e [PaidObject])>, String> {
+        chosen_paid_objects(self, entry)
+    }
+
     #[inline]
     pub(super) fn paid_object_cost(
         &self,
@@ -310,6 +345,21 @@ impl RulesTxn {
     ) -> Result<(), String> {
         validate_paid_object(self, player, paid, action)
     }
+}
+
+#[inline]
+fn chosen_paid_objects<'e>(
+    txn: &RulesTxn,
+    entry: &'e StackInstance,
+) -> Result<Option<(ChosenCostAction, &'e [PaidObject])>, String> {
+    let Some(cost) = txn.paid_object_cost(entry)? else {
+        return Ok(None);
+    };
+    let reserved = entry.copy_of.is_none() && txn.chosen_tap_reservation(entry);
+    Ok(entry
+        .chosen_payment
+        .get(usize::from(reserved)..)
+        .map(|paid| (cost.action, paid)))
 }
 
 fn counter_cost_recipient(
@@ -760,7 +810,7 @@ fn counter_cost_request(
             txn.pick(
                 player,
                 Reason::ChooseValue {
-                    kind: ValueKind::CounterKind,
+                    kind: mtg_view::ChooseValueKind::CounterKind,
                 },
                 candidates,
                 1,
@@ -976,6 +1026,7 @@ fn paid_cost_attack(txn: &RulesTxn, entry: &StackInstance) -> Option<AttackDefen
 }
 fn record_chosen_payment(
     txn: &mut RulesTxn,
+    pre: &RulesTxn,
     occurrences: Vec<OccurrenceResult>,
     mut tap_facts: Vec<ObjectBefore>,
     attacks: &[(ObjectId, PaidAttack)],
@@ -1018,6 +1069,13 @@ fn record_chosen_payment(
                 ),
                 _ => return Err("unexpected chosen-object payment outcome"),
             };
+            let after = match &outcome {
+                CostOutcome::Moved(movement) => Some(movement.successor),
+                CostOutcome::Revealed => None,
+                CostOutcome::Tapped { .. } => Some(id),
+            };
+            let name = payment_receipt::public_name(pre, txn, id, after)
+                .map_err(|_| "unreadable chosen-object payment")?;
             // CR 406.3, 701.20a: reserve aliases before binding reads.
             // A sacrifice or return redirected to exile is still paid
             // with the old permanent, never with its successor.
@@ -1029,14 +1087,21 @@ fn record_chosen_payment(
                         ..
                     },
                     CostOutcome::Moved(movement),
-                ) if movement.destination == Zone::Exile => visible.push(movement.successor),
+                ) if movement.destination == Zone::Exile => visible.extend(movement.landed()),
                 _ => {}
             }
             let before = tap_facts
                 .iter()
                 .position(|facts| facts.object == id)
                 .map(|index| tap_facts.swap_remove(index))
-                .or_else(|| event.before.objects.into_iter().find(|o| o.object == id))
+                .or_else(|| {
+                    event
+                        .before
+                        .objects
+                        .iter()
+                        .find(|o| o.object == id)
+                        .cloned()
+                })
                 .ok_or("missing chosen-object payment facts")?;
             let attack = attacks
                 .iter()
@@ -1046,6 +1111,8 @@ fn record_chosen_payment(
                 before,
                 outcome,
                 attack,
+                handles: pre.issued_object_handles(id),
+                name,
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -1056,7 +1123,7 @@ fn record_chosen_payment(
         .chosen_payment = paid;
     // The reveal must already be recorded for visible_to. Reserve in
     // public order so an unordered cost cannot disclose selection order.
-    for object in actuals::unordered_visibility_order(txn, visible.into_iter()) {
+    for object in actuals::unordered_visibility_order(txn, visible.into_iter())? {
         for seat in 0..4 {
             let viewer = PlayerId(seat);
             if txn
@@ -1069,31 +1136,6 @@ fn record_chosen_payment(
     }
     Ok(())
 }
-/// CR 601.2h: the announced return subjects, excluding a reserved source
-/// tap. A replacement may have changed any of the actual destinations.
-pub(super) fn returned_permanents(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-) -> Result<BTreeSet<ObjectId>, String> {
-    let mut returned = BTreeSet::new();
-    if !entry.chosen_payment.is_empty()
-        && txn
-            .invocation_chosen_cost(entry)?
-            .is_some_and(|cost| cost.action == ReturnToHand)
-    {
-        returned.extend(entry.chosen_payment.iter().filter_map(|paid| {
-            matches!(paid.outcome, CostOutcome::Moved(_)).then_some(paid.before.object)
-        }));
-    }
-    if txn
-        .stack_cost_terms(entry)
-        .is_some_and(|cost| cost.has_source_object_cost(ReturnToHand))
-    {
-        returned.insert(entry.source_id()?);
-    }
-    Ok(returned)
-}
-
 fn cost_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
     let rules = &txn.state.rules;
     rules.stack.iter().chain(rules.detached.values()).any(|e| {
@@ -1196,7 +1238,7 @@ fn mark_chosen_cost_untapped(txn: &mut RulesTxn, object: ObjectId) {
         for receipt in rules
             .stack
             .iter_mut()
-            .chain(rules.detached.values_mut())
+            .chain(rules.cold.detached.values_mut())
             .flat_map(|e| &mut e.chosen_payment)
         {
             if receipt.before.object == object
@@ -1386,13 +1428,9 @@ fn validate_paid_objects(
             continue;
         }
         let facts = super::triggers::Frozen {
-            name: None,
+            names: None,
             facts: &object.before,
-            token: txn
-                .state
-                .rules
-                .tokens
-                .contains_key(&object.before.object.card),
+            token: txn.is_token_card(object.before.components()),
             commander: None,
             live: true,
         };
@@ -1440,6 +1478,11 @@ fn validate_paid_object(
         return Err("snapshot phased-out chosen-object payment".into());
     }
     txn.validate_fact_identity(&paid.before)?;
+    // CR 400.2: every seat knew a public object; a hand card only its lookers.
+    if !paid.hidden_origin() && paid.handles.iter().any(Option::is_none) {
+        return Err("snapshot chosen-object payment handle invariant".into());
+    }
+    txn.check_issued_object_handles(id, &paid.handles)?;
     let valid = match (&paid.outcome, action) {
         (CostOutcome::Tapped { later_untapped, .. }, Tap) => {
             paid.before.zone == Zone::Battlefield
@@ -1458,7 +1501,7 @@ fn validate_paid_object(
                         o.id.incarnation > id.incarnation
                             || o.id == id && o.zone == paid.before.zone
                     }
-                    None => !txn.is_live(player),
+                    None => txn.is_rowless(id),
                 }
         }
         (CostOutcome::Moved(movement), Discard | Exile { .. } | ReturnToHand | Sacrifice) => {
@@ -1501,7 +1544,8 @@ fn validate_paid_object(
                 && replacement::paid_move_destination(txn, &paid.before, movement, to)?
                 && movement.successor.card == id.card
                 && id.incarnation.checked_add(1) == Some(movement.successor.incarnation)
-                && match live {
+                // CR 731.3: a commander among its cards may have gone alone.
+                && match live.filter(|_| movement.components.is_empty()) {
                     Some(o) => {
                         o.id.incarnation > movement.successor.incarnation
                             || (o.id == movement.successor && o.zone == movement.destination)
@@ -1511,8 +1555,8 @@ fn validate_paid_object(
                     // sacrificed or returned token ceases to exist (CR 111.7).
                     None => {
                         !txn.is_live(player)
-                            || matches!(action, Sacrifice | ReturnToHand)
-                                && txn.state.rules.tokens.contains_key(&id.card)
+                            || !movement.components.is_empty()
+                            || matches!(action, Sacrifice | ReturnToHand) && txn.is_rowless(id)
                     }
                 }
         }

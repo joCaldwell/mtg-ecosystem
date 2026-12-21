@@ -199,7 +199,7 @@ fn inspected_cards(
                 .objects
                 .values()
                 .filter(|object| object.zone == Zone::Hand { owner: player });
-            let cards = actuals::unordered_visibility_order(txn, hand.map(|object| object.id));
+            let cards = actuals::unordered_visibility_order(txn, hand.map(|object| object.id))?;
             Ok(Some((viewer, cards, vec![], None)))
         }
         // CR 701.20a: cards an enclosing inspection bound, still where it
@@ -244,7 +244,7 @@ fn until_filter<'a>(
             let facts = entry
                 .kind
                 .event_binding()?
-                .measured_object(txn, role)
+                .measured_object(txn, role)?
                 .ok_or("missing comparison subject")?;
             Some(triggers::SharedValues::measured(
                 txn,

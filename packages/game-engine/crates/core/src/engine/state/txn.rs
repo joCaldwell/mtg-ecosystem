@@ -35,7 +35,7 @@ impl Deref for Game {
 impl std::ops::DerefMut for Game {
     fn deref_mut(&mut self) -> &mut RulesTxn {
         self.committed.published = None;
-        self.committed.priority_cache = Arc::default();
+        self.committed.priority_cache.take();
         #[cfg(debug_assertions)]
         {
             self.committed_valid = None;
@@ -62,12 +62,29 @@ impl Game {
     /// state-digest comparison, skipping the debug complete-projection check.
     #[cfg(any(test, feature = "testkit"))]
     pub(crate) fn for_verified_replay(prepared: Prepared, mode: TraceMode) -> Self {
-        let mut game = Self::with_trace(prepared, mode);
+        Self::for_verified_replay_shared(Arc::new(prepared), mode)
+    }
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn for_verified_replay_shared(prepared: Arc<Prepared>, mode: TraceMode) -> Self {
+        let mut txn = RulesTxn::new_shared(prepared);
+        txn.trace = TraceEvidence::new(mode);
+        let mut game = Self::from_initial(txn);
         #[cfg(debug_assertions)]
         {
             game.committed.skip_projection_check = true;
         }
         game
+    }
+    #[cfg(feature = "testkit")]
+    pub(crate) fn is_committed_valid(&self) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            self.committed_valid == Some(true)
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            false
+        }
     }
     /// Committed cast reversals since admission or snapshot restore. This
     /// executor diagnostic is independent of the trace mode and rule state.
@@ -109,10 +126,12 @@ impl Game {
     }
 
     pub fn fork(&self) -> Self {
-        let mut forked = self.committed.fork();
+        let forked = self.committed.fork();
         // Committed state is identical, so a warm priority decision can be
         // reused by `check_player_response` before any mutation runs.
-        forked.priority_cache = self.committed.priority_cache.clone();
+        if let Some(cached) = self.committed.priority_cache.get() {
+            let _ = forked.priority_cache.set(Arc::clone(cached));
+        }
         Self {
             committed: forked,
             #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
@@ -123,7 +142,7 @@ impl Game {
     /// state and stops at a fault, typed when a capacity was exhausted.
     pub(in crate::engine) fn enter_fault(&mut self, error: RuleError) -> Advance {
         self.committed.published = None;
-        self.committed.priority_cache = Arc::default();
+        self.committed.priority_cache.take();
         #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
         {
             self.committed_valid = None;
@@ -135,7 +154,7 @@ impl Game {
             reason: reason.clone(),
         };
         self.committed.state_token = crate::engine::next_identity_token();
-        self.committed.priority_cache = Arc::default();
+        self.committed.priority_cache.take();
         Advance::Fault(reason)
     }
 }
@@ -163,6 +182,7 @@ fn commit_staged_state(txn: &mut RulesTxn, mut staged: RulesTxn) {
     if let (Some(out), Some(suffix)) = (&mut txn.table_events, &mut staged.table_events) {
         out.pending.append(&mut suffix.pending);
         out.controls.append(&mut suffix.controls);
+        out.prepare_copies.append(&mut suffix.prepare_copies);
     }
     txn.state = staged.state;
     txn.card_index = staged.card_index;
@@ -283,7 +303,7 @@ impl Game {
                     self.committed_valid = valid_before.then_some(true);
                 }
                 self.committed.state_token = crate::engine::next_identity_token();
-                self.committed.priority_cache = Arc::default();
+                self.committed.priority_cache.take();
                 Ok(value)
             }
             Err(error) => {
@@ -337,14 +357,14 @@ fn pre_event(txn: &RulesTxn) -> PreEvent {
         // A capture answers queries only; it never issues a receipt.
         executor: txn.executor,
         state_token: txn.state_token,
-        priority_cache: Default::default(),
+        priority_cache: std::sync::OnceLock::new(),
         in_rule_step: false,
         published: None,
         table_events: None,
         actual_journal: None,
         prospective_entry: None,
         step_first_batch: None,
-        replacement_answers: Arc::new([]),
+        replacement_answers: None,
         replacement_request: None,
         quantity_log: vec![],
         #[cfg(all(debug_assertions, any(test, feature = "testkit")))]

@@ -618,7 +618,10 @@ pub async fn run(root: &Path) -> Result<(), String> {
         catalog: registry.match_path(&binding.id)?.join("catalog.json"),
         config: Some(registry.match_path(&binding.id)?.join("config.json")),
         automation: crate::policy::Automation {
-            seats: [false, true, true, true],
+            seats: {
+                use crate::policy::SeatMode::{Bot, Person};
+                [Person, Bot, Bot, Bot]
+            },
             pace: std::time::Duration::from_millis(
                 std::env::var("MULTIVERSE_BOT_PACE_MS")
                     .ok()
@@ -634,7 +637,6 @@ pub async fn run(root: &Path) -> Result<(), String> {
         .ok_or("missing native auth")?;
     let manifest = crate::protocol::PublicManifest::with_catalog_sha256(
         binding.id.clone(),
-        item.catalog,
         item.metadata.catalog_sha256.clone(),
         &item.config,
     )?;
@@ -660,6 +662,7 @@ pub async fn run(root: &Path) -> Result<(), String> {
     let host = crate::http::Host::new(vec![crate::http::HostedMatch::new(
         auth,
         manifest,
+        item.catalog,
         broker.clone(),
     )?])?;
     let router = host.clone().router_at(address)?;

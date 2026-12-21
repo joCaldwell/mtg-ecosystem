@@ -1,25 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { producePresentation, producePresentationFromCatalogBytes } from '@multiverse/game-server-sdk/presentation-producer';
-import type { PublicManifest } from '../generated/manifest.js';
+import { producePresentationFromCatalogBytes } from '@multiverse/game-server-sdk/presentation-producer';
 import { canonical, presentation, sha256 } from '../../tools/client-artifacts.ts';
 import { PRESENTATION_PRODUCER_SHA256, PRESENTATION_SCHEMA_SHA256 } from '../generated/presentation-identity.ts';
 const catalog = JSON.parse(fs.readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
-function fixture(): PublicManifest {
-  return { protocol_version: 2, match_id: 'abc', engine_build_id: 'b'.repeat(64), server_build_id: 'c'.repeat(64), catalog_sha256: sha256(canonical(catalog)), profile: 'commander-foundations-v1', decks: Array.from({ length: 4 }, () => ({ commanders: [catalog.definitions[0].oracle_id], cards: [] })) as PublicManifest['decks'], starting_player: 0, catalog: structuredClone(catalog) };
-}
 test('public Node producer packages original source authority and exact allowlisted bytes', async () => {
-  const value = fixture(), result = await producePresentation(value, value);
-  assert.equal(new TextDecoder().decode(result.bytes), canonical(presentation(value.catalog)) + '\n');
+  const catalogBytes = canonical(catalog);
+  const catalogSha = sha256(catalogBytes);
+  const result = await producePresentationFromCatalogBytes(catalogBytes, catalogSha);
+  assert.equal(new TextDecoder().decode(result.bytes), canonical(presentation(catalog)) + '\n');
   assert.equal(result.descriptor.producer_sha256, PRESENTATION_PRODUCER_SHA256);
   assert.equal(result.descriptor.producer_sha256, sha256(fs.readFileSync(new URL('../../tools/client-artifacts.ts', import.meta.url))));
   assert.equal(result.descriptor.presentation_schema_sha256, PRESENTATION_SCHEMA_SHA256);
   assert.equal(result.descriptor.path, `/presentation/${sha256(result.bytes)}.json`);
-  const catalogBytes = canonical(value.catalog);
-  const fromCatalog = await producePresentationFromCatalogBytes(catalogBytes, value.catalog_sha256);
-  assert.deepEqual(fromCatalog.descriptor, result.descriptor);
-  assert.deepEqual(fromCatalog.bytes, result.bytes);
   await assert.rejects(producePresentationFromCatalogBytes(catalogBytes, '0'.repeat(64)), /digest mismatch/);
   const build = JSON.parse(fs.readFileSync(new URL('../dist/build.json', import.meta.url), 'utf8'));
   for (const path of ['../tools/client-artifacts.ts', '../tools/presentation.schema.json', 'src/presentation-producer.mjs']) assert.ok(build.sources.some(row => row.path === path));

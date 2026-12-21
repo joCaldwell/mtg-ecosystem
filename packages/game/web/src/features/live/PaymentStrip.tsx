@@ -1,6 +1,6 @@
 import { PlayManaChips, PlayCostPip, PlayManaText, spokenMana, type PlayCard, TableAction, TableActions, type PlayManaColor, type PlayManaPool } from '@multiverse/game-ui';
 import { costText, costWithTaps, hybridToken, type PayShape, type PaymentProgress, type Production } from '../../decisions/payment.ts';
-import type { View } from '../../presentation/live-play.ts';
+import type { View } from '../../presentation/live-printings.ts';
 import styles from './PaymentStrip.module.css';
 
 /** Core's progress on the staged plan; null until its first answer. */
@@ -43,10 +43,9 @@ interface StackCostProps extends CostProps {
 /** CR 601.2f, 602.2b: a locked change keeps its full amount even when
  * the final cost hits a floor. Only spells have printed mana symbols. */
 function StackPaymentCost({ entry, view, cardAt, makers, ...cost }: StackCostProps) {
-  const changes = entry?.cost_changes?.map(({ source, gone, change }) => {
-    const amount = 'reduce' in change ? `−${costText(change.reduce.mana)}` : `+${costText(change.increase.mana)}`;
+  const changes = entry?.cost_changes?.map(({ source, gone, label }) => {
     const name = source ? makers?.get(source) ?? (gone ? undefined : cardAt(source)?.face.name) : undefined;
-    return `${amount} from ${name ?? (gone ? 'former source' : 'source')}`;
+    return `${label} from ${name ?? (gone ? 'former source' : 'source')}`;
   }) ?? [];
   const spell = entry?.spell ? entry : undefined;
   return <PaymentCost {...cost} spell={spell} changes={changes} tax={BigInt(entry?.tax ?? 0)}
@@ -63,10 +62,12 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   changes?: readonly string[];
 }) {
   const total = BigInt(shape.cost.generic);
-  const choices = spell?.hybrid_colors ?? [];
-  const life = choices.filter(c => c === 'pay_two_life').length * 2;
-  const hasChosenCosts = !!spell?.selected_additional_costs?.length;
-  const symbols = printed?.match(/[^{}]+(?=})/g) ?? (base ? [
+  // The life this payment will still take, as core counts it (CR 119.4).
+  const life = shape.life && shape.life !== '0' ? shape.life : null;
+  // CR 118.9d: the route replaces all printed symbols, including X and hybrid.
+  const route = spell?.base_cost;
+  const manaText = route ? costText(route) : printed;
+  const symbols = manaText?.match(/[^{}]+(?=})/g) ?? (!route && base ? [
     ...Array.from({ length: base.mana_cost_x ?? 0 }, () => 'X'),
     ...(base.mana_cost.generic === '0' ? [] : [base.mana_cost.generic]),
     ...base.mana_cost.colored, ...(base.hybrid_mana ?? []).map(hybridToken),
@@ -76,7 +77,9 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   // Taps pay the generic due, tax included, the base pip first.
   const all = total + full.generic, taxDue = tax < all ? tax : all, generic = all - taxDue, baseTaps = full.generic < generic ? full.generic : generic;
   const tapText = [...full.colored.filter(c => c.at === null).map(c => `{${c.color}}`), full.generic > 0n && `{${full.generic}}`].filter(Boolean).join(', ');
-  const showPrinted = symbols.length > 0 && (choices.length > 0 || !!base?.mana_cost_x || changes.length > 0 || !!spell?.flashback || hasChosenCosts);
+  // Core lists a chosen alternative cost (evoke) as a chosen cost too: it is the route itself unless the mana differs.
+  const hasChosenCosts = !!spell?.selected_additional_costs?.length && !(route && generic === BigInt(route.generic) && full.colored.length === route.colored.length);
+  const showPrinted = symbols.length > 0 && (!!spell?.hybrid_colors?.length || !route && !!base?.mana_cost_x || changes.length > 0 || hasChosenCosts);
   const remaining = paid && [due(paid) > 0n && `{${due(paid)}}`, ...paid.remaining.colored.map(c => `{${c}}`), paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
   // Spoken, never the braces: "3 generic, black, −2 generic from Price of Fame, 1 generic, black".
   const description = spokenMana([showPrinted && symbols.map(s => `{${s}}`).join(''), ...changes, costText(shape.cost), tax > 0n && `includes ${tax} tax`, tapText && `${tapText} tapped`,
@@ -89,7 +92,7 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
     {full.colored.map(({ color, at }, i) => <PlayCostPip key={i} symbol={color}
       fill={at === null || committed?.colored[at] ? [{ color, percent: 100 }] : []}
       dotted={at !== null && !committed?.colored[at] && !!projected?.colored[at]} />)}
-    {life > 0 && <span>+{life} life</span>}
+    {life && <span className={styles.life}>· {life} life</span>}
     {tax > 0n && <><span className={styles.tax}>+{String(tax)} tax</span>{genericPip(taxDue, generic - baseTaps, committed, projected, full.generic - baseTaps)}</>}
   </span>;
 }
