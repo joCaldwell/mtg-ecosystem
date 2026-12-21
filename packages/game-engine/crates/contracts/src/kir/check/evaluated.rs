@@ -169,7 +169,7 @@ impl Walk<'_, '_> {
                 && self
                     .env
                     .event
-                    .is_some_and(|e| matches!(e.pattern(), EventPattern::Attacks { .. })) =>
+                    .is_some_and(|e| matches!(e, EventPattern::Attacks { .. })) =>
             {
                 if let Some(at) = terms
                     .0

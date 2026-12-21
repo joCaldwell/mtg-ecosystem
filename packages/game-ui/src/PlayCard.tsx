@@ -33,14 +33,16 @@ export function useTextFace(image?: string | null) {
 }
 
 /** Prioritise the hand and preview over the board and defer offscreen grid cards. */
-export function PlayFaceView({ face, textOnly = false, className, priority = 'auto', onFail }: {
+/** `onText`: whether the art's text stands in, told as that changes. */
+export function PlayFaceView({ face, textOnly = false, className, priority = 'auto', onFail, onText }: {
   face: PlayFace; textOnly?: boolean; className?: string | undefined; priority?: ArtPriority; onFail?: ((src: string) => void) | undefined;
+  onText?: ((text: boolean) => void) | undefined;
 }) {
   const { renderText } = usePlay();
   const text = <span className={styles.text} data-face-text="">{renderText ? renderText(face) : <DefaultText face={face} />}</span>;
   const cls = `${styles.face} ${className ?? ''}`;
   // Over art, the indicator sits where the print has one, at the type line.
-  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls} priority={priority} onFail={onFail}>{text}
+  return !textOnly && face.image ? <ArtFace key={face.image} src={face.image} className={cls} priority={priority} onFail={onFail} onText={onText}>{text}
     {face.colors?.length ? <PlayColorIndicator colors={face.colors} className={styles.artIndicator} hidden /> : null}</ArtFace>
     : <span className={cls}>{text}</span>;
 }
@@ -55,7 +57,7 @@ type ArtPhase = 'wait' | 'text' | 'art' | 'failed';
  * answers "busy" in bursts. */
 export const ART_RETRY_MS = [1000, 3000, 8000];
 
-function ArtFace({ src, className, children, priority, onFail }: { src: string; className: string; children: ReactNode; priority: ArtPriority; onFail?: ((src: string) => void) | undefined }) {
+function ArtFace({ src, className, children, priority, onFail, onText }: { src: string; className: string; children: ReactNode; priority: ArtPriority; onFail?: ((src: string) => void) | undefined; onText?: ((text: boolean) => void) | undefined }) {
   const [phase, setPhase] = useState<ArtPhase>('wait');
   const [attempt, setAttempt] = useState(0);
   const [refused, setRefused] = useState(false);
@@ -77,6 +79,7 @@ function ArtFace({ src, className, children, priority, onFail }: { src: string; 
     return () => clearTimeout(timer);
   }, [refused, attempt]);
   useEffect(() => { if (phase === 'failed') onFail?.(src); }, [phase, src, onFail]);
+  useEffect(() => onText?.(phase === 'text' || phase === 'failed'), [phase, onText]);
   function loaded() {
     // Decoded before shown, so the art never paints as a blank frame; art
     // that cannot decode falls back to the text.

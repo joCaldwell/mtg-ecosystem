@@ -248,7 +248,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                     && !own
                         .face(object.id.face)
                         .and_then(battlefield_entry::own_entry_copy)
-                        .is_some_and(|rule| {
+                        .is_some_and(|(_, rule)| {
                             matches!(
                                 rule,
                                 StaticEffect::EnterAsCopy {

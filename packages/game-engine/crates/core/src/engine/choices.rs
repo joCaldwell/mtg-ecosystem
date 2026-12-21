@@ -7,16 +7,15 @@ use mtg_contracts::kir::{Cond, CondSite, HistoryQuery, check_cond, check_trigger
 /// CR 603.4: the audited intervening clause of a triggered ability, as the
 /// condition it reads.
 pub(super) fn intervening(definition: &TriggeredAbility) -> Result<Option<Cond>, String> {
-    definition
-        .condition
-        .intervening_if()
-        .map(|condition| {
-            let site = CondSite::Trigger {
-                pattern: definition.condition.pattern(),
-            };
-            check_cond(site, condition).map(|()| condition.clone())
-        })
-        .transpose()
+    // CR 603.8: a state trigger has no event and no intervening "if".
+    let (Some(condition), Some(pattern)) = (
+        definition.condition.intervening_if(),
+        definition.condition.event(),
+    ) else {
+        return Ok(None);
+    };
+    check_cond(CondSite::Trigger { pattern }, condition)
+        .map(|()| Some(condition.clone()))
         .map_err(|e| format!("unaudited intervening condition: {e}"))
 }
 
@@ -26,10 +25,12 @@ pub(super) fn intervening(definition: &TriggeredAbility) -> Result<Option<Cond>,
 /// ability resolves. Otherwise it is the first of an intervening "if"'s two
 /// reads. The executes tier admits at most one of them.
 pub(super) fn match_condition(definition: &TriggeredAbility) -> Result<Option<Cond>, String> {
-    let Some(condition) = definition.condition.match_if() else {
+    let (Some(condition), Some(pattern)) = (
+        definition.condition.match_if(),
+        definition.condition.event(),
+    ) else {
         return intervening(definition);
     };
-    let pattern = definition.condition.pattern();
     if definition.condition.intervening_if().is_some()
         || HistoryQuery::compared(condition).is_none()
             && check_trigger_gate(pattern, condition).is_err()
@@ -284,7 +285,8 @@ fn trigger_condition(
     key: Option<copiable_identity::ValuesKey>,
 ) -> Result<Option<Cond>, String> {
     match ability {
-        EffectiveTriggerAbility::Intrinsic { .. }
+        EffectiveTriggerAbility::Gained { .. }
+        | EffectiveTriggerAbility::Intrinsic { .. }
         | EffectiveTriggerAbility::Granted { .. }
         | EffectiveTriggerAbility::Emblem { .. } => {
             intervening(&*txn.effective_trigger(key, ability)?)
@@ -298,7 +300,8 @@ fn trigger_match_condition(
     key: Option<copiable_identity::ValuesKey>,
 ) -> Result<Option<Cond>, String> {
     match ability {
-        EffectiveTriggerAbility::Intrinsic { .. }
+        EffectiveTriggerAbility::Gained { .. }
+        | EffectiveTriggerAbility::Intrinsic { .. }
         | EffectiveTriggerAbility::Granted { .. }
         | EffectiveTriggerAbility::Emblem { .. } => {
             match_condition(&*txn.effective_trigger(key, ability)?)

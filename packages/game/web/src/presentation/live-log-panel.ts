@@ -53,18 +53,18 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
   const printed = printedCards(metadata, tokens);
   const tones = seatTones(view);
   const seat = (player: number) => (player === view.viewer ? 0 : tones.get(player) ?? 0);
-  const card = (object: VisibleObject, first = new Map<string, string>()): PlayLogCard => {
-    const face = faceOf(object, printed, images);
+  const card = (object: VisibleObject, first = new Map<string, string>(), half?: 'left' | 'right'): PlayLogCard => {
+    const face = faceOf(object, printed, images), door = half && object.oracle_id ? printedFaces(printed, images, object.oracle_id)[half === 'left' ? 0 : 1]?.name : undefined;
     // A token's size and types, as `first` logged it, tell it from its namesakes.
     const key = object.token && !object.face_down ? first.get(object.handle) ?? JSON.stringify([cardKey(object), face.stats, face.typeLine]) : cardKey(object);
     first.set(object.handle, key);
     return {
       key,
-      name: face.name, image: face.image, preview: () => ({ id: `log:${object.handle}`, face }),
+      name: door ?? face.name, image: face.image, preview: () => ({ id: `log:${object.handle}`, face }),
     };
   };
   const named = (oracle_id: string) => oracleCard(printed, images, oracle_id);
-  const part = (p: LogPart, first?: Map<string, string>): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object, first) : 'word' in p ? { word: p.word, seat: seat(p.player) }
+  const part = (p: LogPart, first?: Map<string, string>): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object, first, p.half) : 'word' in p ? { word: p.word, seat: seat(p.player) }
     : 'more' in p ? ` and ${p.count + p.rest} more` : named(p.oracle_id));
   /** A line under another opens its long list in place. */
   const openPart = (p: LogPart, first: Map<string, string>): PlayLogPart[] => (typeof p === 'object' && 'more' in p

@@ -318,9 +318,11 @@ pub(super) fn lower_become(
                 {
                     exceptions.push(CopyException::ThisAbility {});
                 }
-                change => exceptions.extend(crate::rules::statics::copy_change(change, &|code| {
-                    step("become", &format!("copy_exception:{code}"))
-                })?),
+                change => {
+                    exceptions.extend(crate::rules::statics::copy_change(change, None, &|code| {
+                        step("become", &format!("copy_exception:{code}"))
+                    })?)
+                }
             }
         }
         let of = super::tokens::copied_permanent(cx, original, "become", false)?;

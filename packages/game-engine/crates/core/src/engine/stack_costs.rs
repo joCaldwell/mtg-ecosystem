@@ -315,6 +315,10 @@ fn activated_condition(
         ActivatedAbilityIdentity::Granted { grant } => {
             ability_layers::granted_activated(txn.face_definition(defining)?, grant)?
         }
+        ActivatedAbilityIdentity::Exception {
+            static_index,
+            exception_index,
+        } => copiable_identity::exception_activation(txn, defining, static_index, exception_index)?,
         ActivatedAbilityIdentity::Gained { .. } => {
             return Err("a gained ability's condition is read as printed".into());
         }

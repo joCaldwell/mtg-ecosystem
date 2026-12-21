@@ -55,9 +55,10 @@ pub(crate) fn static_interference(
                 let interferes = match change {
                     Change::GrantAbility { ability } => match ability {
                         // CR 613.1f: a tap can change which recipients qualify.
-                        GrantedAbility::Triggered(ability) => {
-                            mana_tap(ability.condition.pattern(), &mut charge)?
-                        }
+                        GrantedAbility::Triggered(ability) => match ability.condition.event() {
+                            Some(event) => mana_tap(event, &mut charge)?,
+                            None => false,
+                        },
                         GrantedAbility::Mana(mana) => {
                             reaches_source
                                 || matches!(

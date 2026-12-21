@@ -561,10 +561,14 @@ def compiler_step_table_sites(sources):
         'compiler/src/compose/steps.rs': (r'\bfn (?:predefined_tokens|claims|lower)\s*\(',),
     }
     sites = []
-    for path, checks in patterns.items():
-        code = sources.get(path, '')
+    for path, code in sorted(sources.items()):
+        if re.search(r'(?:^|[/_])tests(?:\.rs$|/)', path):
+            continue
+        owner = module_owner(path, patterns)
+        if owner is None:
+            continue
         sites.extend(f'{path}:{code.count(chr(10), 0, match.start()) + 1}'
-                     for check in checks for match in re.finditer(check, code, re.M))
+                     for check in patterns[owner] for match in re.finditer(check, code, re.M))
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
@@ -628,9 +632,11 @@ def compiler_trigger_dispatch_sites(sources, strings):
 
 
 def compiler_declared_clause_sites(sources):
+    owners = ('compiler/src/compose.rs', 'compiler/src/compose/steps.rs')
     sites = []
-    for path in ('compiler/src/compose.rs', 'compiler/src/compose/steps.rs'):
-        code = sources.get(path, '')
+    for path, code in sorted(sources.items()):
+        if re.search(r'(?:^|[/_])tests(?:\.rs$|/)', path) or module_owner(path, owners) is None:
+            continue
         sites.extend(f'{path}:{code.count(chr(10), 0, match.start()) + 1}'
                      for match in re.finditer(r'\b(?:declared_sacrifice_result|declared_shuffle)\b', code))
     return {'count': len(sites), 'sites': sorted(sites)}
@@ -705,10 +711,14 @@ def compiler_raw_resolution_readers(sources):
         lowerer: (r'\bfn\s+\w+[^{]*?\bValue\b[^{]*\{',),
     }
     sites = []
-    for path, checks in patterns.items():
-        code = sources.get(path, '')
+    for path, code in sorted(sources.items()):
+        if re.search(r'(?:^|[/_])tests(?:\.rs$|/)', path):
+            continue
+        owner = module_owner(path, patterns)
+        if owner is None:
+            continue
         sites.extend(f'{path}:{code.count(chr(10), 0, match.start()) + 1}'
-                     for check in checks for match in re.finditer(check, code))
+                     for check in patterns[owner] for match in re.finditer(check, code))
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
@@ -767,7 +777,7 @@ def compiler_raw_printed_clause_sites(sources, strings):
                          if offset < len(source) and literal.search(source[max(0, offset - 60):offset]))
             sites.extend(f'{path}:{source.count(chr(10), 0, match.start()) + 1} {kind}'
                          for kind, pattern in checks.items() for match in re.finditer(pattern, source))
-        elif path == compose:
+        elif module_owner(path, (compose,)) == compose and not re.search(r'(?:^|[/_])tests(?:\.rs$|/)', path):
             raw_read = r'\b(?:numbers_printed|bind_evaluated_choosers)\s*\([^;\n]*\braw\.get\(\)|\bruns\(ast\.chars\(\)\)'
             sites.extend(f'{path}:{source.count(chr(10), 0, match.start()) + 1} serialized carrier'
                          for match in re.finditer(raw_read, source))
@@ -842,21 +852,35 @@ def compiler_raw_library_shape_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def module_owner(file, keys):
+    """Return the key in `keys` whose Rust module contains `file`: the file itself,
+    else the nearest parent module (`x.rs` or `x/mod.rs` owns `x/**`), else None."""
+    if file in keys:
+        return file
+    parts = file.split('/')
+    for depth in range(len(parts) - 1, 0, -1):
+        parent = '/'.join(parts[:depth])
+        for key in (f'{parent}.rs', f'{parent}/mod.rs'):
+            if key in keys:
+                return key
+    return None
+
+
 def compiler_raw_operand_retirement_sites(sources):
     """Count the archived operand reads and raw spend adapter in this slice."""
-    paths = (
-        'compose.rs', 'compose/printed.rs', 'compose/turn_facts.rs',
-        'rules/activations.rs', 'rules/procedures.rs', 'rules/verbs/mod.rs',
-        'rules/verbs/tokens.rs',
-    )
+    json_files = ('rules/activations.rs', 'rules/procedures.rs', 'rules/verbs/tokens.rs')
+    paths = ('compose.rs', 'compose/printed.rs', 'compose/turn_facts.rs', 'rules/verbs/mod.rs', *json_files)
     sites = []
-    for file in paths:
-        path = f'compiler/src/{file}'
-        source = sources.get(path, '')
+    for path, source in sources.items():
+        if not path.startswith('compiler/src/'):
+            continue
+        file = module_owner(path.removeprefix('compiler/src/'), paths)
+        if file is None or 'test' in Path(path).name:
+            continue
         tests = re.search(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', source)
         production = source[:tests.start()] if tests else source
         raw = r'\barchived\s*\(|\blower_spend_restriction\b'
-        if file in ('rules/activations.rs', 'rules/procedures.rs', 'rules/verbs/tokens.rs'):
+        if file in json_files:
             raw += r'|\bjson\s*!\s*[(\[{]'
         sites.extend(f'{path}:{production.count(chr(10), 0, match.start()) + 1}'
                      for match in re.finditer(raw, production))
@@ -886,7 +910,8 @@ def compiler_sentence_carrier_sites(sources):
         code, _, _ = rust_source(source)
         tests = re.search(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', code)
         production = code[:tests.start()] if tests else code
-        pattern = '|'.join((mirror, patterns[file])) if file in patterns else mirror
+        owner = module_owner(file, patterns)
+        pattern = '|'.join((mirror, patterns[owner])) if owner else mirror
         sites.extend(f'{path}:{production.count(chr(10), 0, match.start()) + 1}'
                      for match in re.finditer(pattern, production))
     return {'count': len(sites), 'sites': sorted(sites)}
@@ -912,10 +937,11 @@ def compiler_block_header_sites(sources, strings):
         tests = re.search(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', code)
         production = code[:tests.start()] if tests else code
         pattern = r'\bSourceActivationRestriction\b'
-        if file in patterns:
-            pattern += '|' + patterns[file]
+        owner = module_owner(file, patterns)
+        if owner:
+            pattern += '|' + patterns[owner]
         offsets = [match.start() for match in re.finditer(pattern, production)]
-        if file == 'compose.rs':
+        if owner == 'compose.rs':
             offsets.extend(offset for offset, value in strings.get(path, ())
                            if offset < len(production)
                            and value in ('"grouping"', '"occurrence"', '"during"')
@@ -934,12 +960,16 @@ def compiler_raw_static_carrier_sites(sources):
         ),
     }
     sites = []
-    for path, pattern in patterns.items():
-        code = sources.get(path, '')
+    for path, code in sorted(sources.items()):
+        if re.search(r'(?:^|[/_])tests(?:\.rs$|/)', path):
+            continue
+        owner = module_owner(path, patterns)
+        if owner is None:
+            continue
         tests = re.search(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', code)
         production = code[:tests.start()] if tests else code
         sites.extend(f'{path}:{production.count(chr(10), 0, match.start()) + 1}'
-                     for match in re.finditer(pattern, production))
+                     for match in re.finditer(patterns[owner], production))
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
@@ -1057,18 +1087,21 @@ def compiler_raw_control_peel_sites(sources, strings):
     fields. Typed fields, printed account checks, and tests are outside the
     control lowerer's raw route.
     """
-    path = 'compiler/src/compose/control.rs'
-    code = sources.get(path, '')
-    end = re.search(r'#\[cfg\(test\)\]', code)
-    production = code[:end.start()] if end else code
     access = re.compile(r'(?:[\w)\]]\[|\.(?:get|get_mut|remove|contains_key|insert)\()\s*$')
-    sites = [f'{path}:{code.count(chr(10), 0, offset) + 1}'
-             for offset, _ in strings.get(path, ())
-             if offset < len(production) and access.search(code[max(0, offset - 60):offset])]
     loop_remove = re.compile(r'\bfor\s+([a-zA-Z_]\w*)\s+in\s+\[[^\]]*\]\s*\{'
                              r'[^{}]*?(\.remove\(\s*\1\s*\))')
-    sites.extend(f'{path}:{code.count(chr(10), 0, match.start(2)) + 1}'
-                 for match in loop_remove.finditer(production))
+    sites = []
+    for path, code in sorted(sources.items()):
+        if (re.search(r'(?:^|[/_])tests(?:\.rs$|/)', path)
+                or module_owner(path, ('compiler/src/compose/control.rs',)) is None):
+            continue
+        end = re.search(r'#\[cfg\(test\)\]', code)
+        production = code[:end.start()] if end else code
+        sites.extend(f'{path}:{code.count(chr(10), 0, offset) + 1}'
+                     for offset, _ in strings.get(path, ())
+                     if offset < len(production) and access.search(code[max(0, offset - 60):offset]))
+        sites.extend(f'{path}:{code.count(chr(10), 0, match.start(2)) + 1}'
+                     for match in loop_remove.finditer(production))
     for name, source in sources.items():
         if not name.startswith('compiler/src/') or re.search(r'(?:^|[/_])tests(?:\.rs$|/)', name):
             continue
@@ -1090,10 +1123,12 @@ def compiler_raw_source_proof_sites(sources, strings):
     own. The archive integrity checks (the `null_field` scan and
     `printed_lines`' line/aggregate equality) stay raw and are outside.
     """
+    owners = ('compiler/src/compose.rs', 'compiler/src/compose/keywords.rs',
+              'compiler/src/compose/control.rs')
     sites = []
-    for path in ('compiler/src/compose.rs', 'compiler/src/compose/keywords.rs',
-                 'compiler/src/compose/control.rs'):
-        code = sources.get(path, '')
+    for path, code in sorted(sources.items()):
+        if re.search(r'(?:^|[/_])tests(?:\.rs$|/)', path) or module_owner(path, owners) is None:
+            continue
         outside = []
         for gate in re.finditer(r'#\[cfg\(test\)\]', code):
             brace, semi = code.find('{', gate.end()), code.find(';', gate.end())
@@ -1267,10 +1302,12 @@ def compiler_raw_trigger_sites(sources, strings):
     sites = [line(path, code, offset) for offset, _ in strings.get(path, ())
              if offset < len(production) and access.search(code[max(0, offset - 60):offset])]
     sites.extend(line(path, code, match.start()) for match in shapes.finditer(production))
-    control = 'compiler/src/compose/control.rs'
-    adapter = sources.get(control, '')
-    sites.extend(line(control, adapter, match.start())
-                 for match in re.finditer(r'\bfn\s+comparison\s*\(\s*\w+\s*:\s*&(?:serde_json::)?Value\b', adapter))
+    for control, adapter in sorted(sources.items()):
+        if (re.search(r'(?:^|[/_])tests(?:\.rs$|/)', control)
+                or module_owner(control, ('compiler/src/compose/control.rs',)) is None):
+            continue
+        sites.extend(line(control, adapter, match.start())
+                     for match in re.finditer(r'\bfn\s+comparison\s*\(\s*\w+\s*:\s*&(?:serde_json::)?Value\b', adapter))
     for name, source in sources.items():
         if not name.startswith('compiler/src/') or re.search(r'(?:^|[/_])tests(?:\.rs$|/)', name):
             continue

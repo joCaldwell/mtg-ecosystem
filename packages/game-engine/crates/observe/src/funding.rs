@@ -110,7 +110,13 @@ pub(super) fn funding(
                     ..
                 } => match obj.gained_abilities.get(*index as usize) {
                     Some(gained) if gained.face.is_front() => {
-                        (gained.oracle_id.as_str(), gained.index)
+                        match gained.location {
+                            mtg_view::GainedAbilityLocation::Printed { index } => {
+                                (gained.oracle_id.as_str(), index)
+                            }
+                            // The exact decision prices a quoted activation.
+                            mtg_view::GainedAbilityLocation::Exception { .. } => return 2,
+                        }
                     }
                     _ => return 2,
                 },

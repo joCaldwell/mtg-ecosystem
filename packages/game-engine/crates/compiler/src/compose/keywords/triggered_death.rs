@@ -177,8 +177,5 @@ pub(super) fn lower_death_trigger(
         }
         _ => return Ok(None),
     };
-    let mut ability = trigger_on(pattern, program);
-    let TriggerCondition::Event { intervening_if, .. } = &mut ability.condition;
-    *intervening_if = intervening;
-    Ok(Some(ability))
+    Ok(Some(trigger_on_if(pattern, intervening, program)))
 }

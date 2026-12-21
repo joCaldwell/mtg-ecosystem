@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 
 const pkgDir = fileURLToPath(new URL("../", import.meta.url));
 const tsc = join(pkgDir, "node_modules", "typescript", "bin", "tsc");
+const noCache = process.env.MTG_ENGINE_GATE_NO_CACHE === "1";
+const typecheckOnly = process.argv.includes("--typecheck");
 
 function run(label, cmd, args) {
   return new Promise((resolve) => {
@@ -16,10 +18,12 @@ function run(label, cmd, args) {
   });
 }
 
-const results = await Promise.all([
-  run("tsc", process.execPath, [tsc, "--noEmit"]),
-  run("test", process.execPath, ["--test", "test/**/*.test.ts"]),
-]);
+const tscArgs = noCache ? [tsc, "--noEmit", "--incremental", "false"] : [tsc, "--noEmit"];
+const steps = [run("tsc", process.execPath, tscArgs)];
+if (!typecheckOnly) {
+  steps.push(run("test", process.execPath, ["--test", "test/**/*.test.ts"]));
+}
+const results = await Promise.all(steps);
 
 let failed = false;
 for (const r of results) {

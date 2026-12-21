@@ -95,7 +95,7 @@ export function useLiveAdapter({
         return [...here.map((option): PlayMenuItem => {
           const picked = state.picks[option.slot]?.includes(option.index) ?? false;
           return { id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : {}),
-            ...(option.detail && option.detail !== option.object ? { title: option.detail } : {}), disabled: !takes([option]), onSelect: () => take([option]) };
+            ...(option.detail ? { title: option.detail } : {}), disabled: !takes([option]), onSelect: () => take([option]) };
         }), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
           (key) => printed.get(key.oracle)?.name ?? sourceName(cardAt(id)?.face.name) ?? 'Ability', (mutes) => onRulesChange({ ...rules, mutes })) : []];
       }

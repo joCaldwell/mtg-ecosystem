@@ -290,10 +290,12 @@ $.projection.battlefield{}.copy {changes,gained,key,kind}
 $.projection.battlefield{}.copy.changes[] {add,exception}
 $.projection.battlefield{}.copy.changes[].add[]: string
 $.projection.battlefield{}.copy.changes[].exception: string
-$.projection.battlefield{}.copy.gained[] {index,key}
-$.projection.battlefield{}.copy.gained[].index: number
+$.projection.battlefield{}.copy.gained[] {key,location}
 $.projection.battlefield{}.copy.gained[].key {card}
 $.projection.battlefield{}.copy.gained[].key.card: string
+$.projection.battlefield{}.copy.gained[].location {index,kind}
+$.projection.battlefield{}.copy.gained[].location.index: number
+$.projection.battlefield{}.copy.gained[].location.kind: string
 $.projection.battlefield{}.copy.key {card,face}
 $.projection.battlefield{}.copy.key.card: string
 $.projection.battlefield{}.copy.key.face: string

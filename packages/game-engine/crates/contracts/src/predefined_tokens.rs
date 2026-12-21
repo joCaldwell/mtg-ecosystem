@@ -646,6 +646,18 @@ impl PredefinedToken {
         Self::row(recipe).map(|row| row.kind)
     }
 
+    /// CR 111.3, 111.10, 707.2: identify a recipe by its copiable
+    /// values, independent of the token's identity and display labels.
+    pub fn of_definition(definition: &Definition) -> Option<Self> {
+        ROWS.iter()
+            .find(|row| {
+                row.recipe.abilities.matches(definition)
+                    && row.recipe.token_name() == definition.name
+                    && row.recipe.characteristics() == definition.characteristics
+            })
+            .map(|row| row.kind)
+    }
+
     fn row(recipe: &TokenRecipe) -> Option<&'static Row> {
         ROWS.iter().find(|row| row.recipe.made_unlabelled(recipe))
     }

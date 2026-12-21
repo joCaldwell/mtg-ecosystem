@@ -150,6 +150,9 @@ fn visible_trigger_ability<
     viewer: PlayerId,
 ) -> Result<VisibleTriggerAbility<O, E>, String> {
     Ok(match ability {
+        EffectiveTriggerAbility::Gained { gained: origin } => VisibleTriggerAbility::Gained {
+            ability: origin.visible(txn)?,
+        },
         EffectiveTriggerAbility::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
         // CR 113.7a: the grantor as announced when it triggered; it may
         // have left since.
@@ -337,6 +340,13 @@ pub(in crate::engine::publish) fn stack_identity<
                             )?,
                         }
                     }
+                    ActivatedAbilityIdentity::Exception {
+                        static_index,
+                        exception_index,
+                    } => ActivatedAbilityIdentity::Exception {
+                        static_index: *static_index,
+                        exception_index: *exception_index,
+                    },
                     ActivatedAbilityIdentity::Gained { .. } => {
                         return Err("a stack item holds a gained ability".into());
                     }

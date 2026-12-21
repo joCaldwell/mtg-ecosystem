@@ -130,17 +130,25 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
 }
 
 /** The queue with a step's beats after it. A seat whose published hand
- * changed by more or less than the step's beats land (a move into or out of
- * a hidden hand the viewer saw neither side of) shows its new size at once:
- * no hand landing queued before or in the step holds it. */
+ * changed by more or less than the step's beats land (a cast from a hidden
+ * hand, or a move the viewer saw neither side of) lands the rest with the
+ * step's beats, gains with its first and losses with its last (so a count
+ * never dips below what it held), else with the last beat queued before the
+ * step: never before the beats ahead of it have played. The viewer's own
+ * hand shows its cards at once, so its count does too. */
 export function enqueue(queue: readonly StackBeat[], before: View, after: View, beats: readonly StackBeat[]): StackBeat[] {
-  const resized = after.players.filter((p) => {
-    const was = before.players.find((q) => q.player === p.player);
-    const sum = beats.reduce((n, b) => n + b.lands.reduce((m, l) => m + (l.kind === 'hand' && l.player === p.player ? l.delta : 0), 0), 0);
-    return !was || p.hand_count - was.hand_count !== sum;
-  }).map((p) => p.player);
   const all = [...queue, ...beats];
-  return resized.length ? all.map((b) => ({ ...b, lands: b.lands.filter((l) => l.kind !== 'hand' || !resized.includes(l.player)) })) : all;
+  if (!all.length) return all;
+  const rest = after.players.flatMap((p): Extract<BeatLanding, { kind: 'hand' }>[] => {
+    if (p.player === after.viewer) return [];
+    const sum = beats.reduce((n, b) => n + b.lands.reduce((m, l) => m + (l.kind === 'hand' && l.player === p.player ? l.delta : 0), 0), 0);
+    const delta = p.hand_count - (before.players.find((q) => q.player === p.player)?.hand_count ?? p.hand_count - sum) - sum;
+    return delta ? [{ kind: 'hand', player: p.player, delta }] : [];
+  });
+  const add = (at: number, lands: BeatLanding[]) => { if (lands.length) all[at] = { ...all[at]!, lands: [...all[at]!.lands, ...lands] }; };
+  add(beats.length ? queue.length : all.length - 1, rest.filter((l) => l.delta > 0));
+  add(all.length - 1, rest.filter((l) => l.delta < 0));
+  return all;
 }
 
 /** Life and hand size a seat's queued landings have still to change. */

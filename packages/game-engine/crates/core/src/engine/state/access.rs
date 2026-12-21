@@ -39,6 +39,11 @@ pub struct CardIndex {
 pub(in crate::engine) struct CardIndexData {
     pub(in crate::engine) definitions: Box<[u32]>,
     pub(in crate::engine) owners: Box<[Option<PlayerId>]>,
+    /// CR 603.8: some card of the game prints a state trigger on a face (its
+    /// definition's capabilities, which admission proves equal to its
+    /// requirements). Only a printed ability is one, and every copy takes a
+    /// card's values, so without one no object ever has a state trigger.
+    pub(in crate::engine) state_triggers: bool,
 }
 
 impl RulesTxn {
@@ -216,11 +221,21 @@ fn card_index(catalog: &Catalog, cards: &Arc<BTreeMap<CardId, Card>>) -> CardInd
                 .unwrap_or(u32::MAX)
         });
     }
+    let state_triggers = cards.values().any(|physical| {
+        catalog
+            .definition_by_oracle_id(&physical.oracle_id)
+            .is_some_and(|definition| {
+                definition
+                    .capabilities
+                    .contains(&mtg_contracts::Capability::StateTriggerV1)
+            })
+    });
     CardIndex {
         cards: cards.clone(),
         data: Arc::new(CardIndexData {
             definitions: definitions.into_boxed_slice(),
             owners: owners.into_boxed_slice(),
+            state_triggers,
         }),
     }
 }
@@ -308,7 +323,9 @@ fn program_face(txn: &RulesTxn, stack: &StackInstance) -> Option<copiable_identi
             EffectiveTriggerAbility::Followup { creator, cursor } => txn
                 .resolution_trigger_key(ResolutionTriggerKey { creator, cursor })
                 .ok(),
-            EffectiveTriggerAbility::Intrinsic { .. } => stack.program_key().ok(),
+            EffectiveTriggerAbility::Gained { .. } | EffectiveTriggerAbility::Intrinsic { .. } => {
+                stack.program_key().ok()
+            }
         },
         StackKind::Activated { .. } => stack.program_key().ok(),
     }
@@ -343,6 +360,13 @@ pub(in crate::engine) fn ability_program<'a>(
                     creator: *creator,
                     cursor: *cursor,
                 })?),
+            EffectiveTriggerAbility::Gained { gained: origin } => {
+                if origin.key != source {
+                    return Err("gained trigger program key mismatch".to_string().into());
+                }
+                let a = origin.triggered(txn)?;
+                selected(&a.program, a.modal.as_ref(), mask)
+            }
             EffectiveTriggerAbility::Intrinsic { index } => {
                 let ability = txn
                     .face_definition(source)?

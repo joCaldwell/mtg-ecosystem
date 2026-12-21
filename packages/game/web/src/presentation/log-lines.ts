@@ -9,10 +9,11 @@ export type VisibleObject = View['objects'][number];
 export type Card = VisibleObject | { readonly oracle_id: string };
 export const seen = (card: Card): card is VisibleObject => 'handle' in card;
 
-/** Words, a card as the line's view showed it, a card the view names by
+/** Words, a card as the line's view showed it (a Room's door by its printed
+ * half, CR 709.5), a card the view names by
  * Oracle identity alone (a card revealed from another player's hand), a word
  * in a player's colour, or the rest of a long list, `rest` unnamed ones past it. */
-export type LogPart = string | { readonly object: VisibleObject } | { readonly oracle_id: string } | { readonly word: string; readonly player: number }
+export type LogPart = string | { readonly object: VisibleObject; readonly half?: 'left' | 'right' } | { readonly oracle_id: string } | { readonly word: string; readonly player: number }
   | { readonly more: readonly LogPart[]; readonly count: number; readonly rest: number };
 /** What a line says happened, for its resolution's digest and lists (live-log-details). */
 export interface Did {
@@ -123,9 +124,9 @@ export const both = (a: Did, b: Did): Did => ({ ...a,
   ...(a.n !== undefined && b.n !== undefined ? { n: a.n + b.n } : {}) });
 const COUNT = /^ ×(\d+)$/;
 const MERGEABLE = new Set(['key', 'turn', 'player', 'parts', 'lights', 'adds', 'on', 'copies', 'did']);
-/** A line's words with each card as a slot and any count dropped. */
+/** A line's words with each card as a slot (a Room's door by its half) and any count dropped. */
 export const shape = (parts: readonly LogPart[]) => JSON.stringify(parts.flatMap((p): unknown[] => typeof p === 'string' ? (COUNT.test(p) ? [] : [p.replace(/^ were /, ' was ').replace(/ each to $/, ' to ')])
-  : 'object' in p || 'oracle_id' in p ? [0] : 'more' in p ? [p.count] : [p]));
+  : 'object' in p ? [p.half ?? 0] : 'oracle_id' in p ? [0] : 'more' in p ? [p.count] : [p]));
 /** A line's only card, when it names exactly one and carries no more than handles. */
 function soleCard(entry: LogEntry): { readonly at: number; readonly object: VisibleObject } | null {
   // A prevented hit reads alone, as its details do.

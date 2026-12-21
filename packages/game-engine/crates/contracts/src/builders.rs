@@ -366,7 +366,7 @@ impl TriggeredAbility {
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
-                your_turn: false,
+                turn: None,
             },
             program,
         }
@@ -410,7 +410,7 @@ impl TriggeredAbility {
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
-                your_turn: false,
+                turn: None,
             },
             program,
         }
@@ -570,7 +570,7 @@ impl TriggeredAbility {
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
-                your_turn: false,
+                turn: None,
             },
             program,
         }
@@ -734,7 +734,10 @@ impl TriggeredAbility {
             intervening_if,
             match_if,
             ..
-        } = &self.condition;
+        } = &self.condition
+        else {
+            return false;
+        };
         self.functioning_zone == FunctioningZone::Graveyard
             && pattern.functioning_zone() == Some(FunctioningZone::Battlefield)
             && !pattern.looks_back()

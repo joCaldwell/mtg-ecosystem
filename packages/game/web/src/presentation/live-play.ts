@@ -231,9 +231,9 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
       exiler ? `Exiled by ${faceOf(exiler, printed, images).name}` : null,
       linked ? `Exiled: ${linked.join(', ')}` : null,
-      // CR 707.9a: the index identifies an activated ability, not a line
-      // in Oracle text. Name its printed source without guessing its text.
-      ...(object.gained_abilities ?? []).map(({ oracle_id, face }) => {
+      // CR 707.9a: show the engine's quote. A retained printed activation has only its source.
+      ...(object.gained_abilities ?? []).map(({ oracle_id, face, location, text }) => {
+        if (location.kind === 'exception') return text ?? 'Gained an ability';
         const source = printed.cards.get(oracle_id)?.faces.find((f) => f.face_index === (face === 'back' ? 1 : 0));
         return source ? `Gained an activated ability from ${source.name}` : 'Gained an activated ability';
       }),

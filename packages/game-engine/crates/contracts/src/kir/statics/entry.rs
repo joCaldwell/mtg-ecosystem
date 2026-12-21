@@ -242,9 +242,21 @@ pub(super) fn validate_entry(
             ..
         } if on_battlefield
             && declaration_pred_valid(choices)
-            && exceptions.iter().all(CopyException::valid_change)
             && counters.iter().all(EntryCopyCounter::valid) =>
         {
+            for exception in exceptions {
+                match exception {
+                    CopyException::Ability { ability } => match &**ability {
+                        GrantedAbility::Mana(_) => return invalid("enter-as-copy:mana"),
+                        GrantedAbility::Activated(a)
+                            if granted_activated_supported(&Scope::Source, a) => {}
+                        GrantedAbility::Triggered(a) if granted_triggered_supported(None, a) => {}
+                        _ => return invalid("enter-as-copy:ability"),
+                    },
+                    change if change.valid_change() => {}
+                    _ => return invalid("enter-as-copy:change"),
+                }
+            }
             Ok(())
         }
         StaticEffect::EnterAsCopy { .. } => invalid("enter-as-copy"),

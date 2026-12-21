@@ -190,7 +190,11 @@ impl RulesTxn {
 
     /// CR 701.21a: whether `player` can sacrifice `object` now.
     #[inline]
-    fn sacrificeable(&self, player: PlayerId, object: ObjectId) -> bool {
+    pub(in crate::engine::kir::control) fn sacrificeable(
+        &self,
+        player: PlayerId,
+        object: ObjectId,
+    ) -> bool {
         sacrificeable(self, player, object)
     }
 

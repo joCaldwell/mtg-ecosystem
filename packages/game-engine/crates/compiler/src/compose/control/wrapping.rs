@@ -140,10 +140,17 @@ impl Site<'_> {
                 // CR 608.2d, 118.12: the payer decides; a separately printed
                 // chooser, and the reading sentence's decider, name the same
                 // player.
-                let payer = self.player(&format!("{path}/who"))?;
-                let decided_by = match step {
-                    PaymentStep::Pay(pay) => pay.decided_by.as_deref(),
-                    PaymentStep::Sacrifice(sacrifice) => sacrifice.decided_by.as_deref(),
+                use mtg_contracts::{ChosenCostAction, ObjectCost};
+                let (payer, decided_by) = match step {
+                    PaymentStep::Pay(pay) => (
+                        self.player(&format!("{path}/who"))?,
+                        pay.decided_by.as_deref(),
+                    ),
+                    PaymentStep::Sacrifice(sacrifice) => (
+                        self.player(&format!("{path}/who"))?,
+                        sacrifice.decided_by.as_deref(),
+                    ),
+                    PaymentStep::Exile => (PlayerExpr::you(self.context), None),
                 };
                 if decided_by.is_some() && self.player(&format!("{path}/decidedBy"))? != payer {
                     return reject("payment_shape");
@@ -175,6 +182,27 @@ impl Site<'_> {
                             }),
                         )?
                     }
+                    PaymentStep::Sacrifice(_) | PaymentStep::Exile
+                        if step.required()
+                            && *outcome == Outcome::Performed
+                            && matches!(
+                                super::super::turn_facts::reference(
+                                    self.resolution.block_refs(self.index)?,
+                                    &format!("{path}/what")
+                                ),
+                                Some(ResolvedRef::Source(_))
+                            ) =>
+                    {
+                        let action = if matches!(step, PaymentStep::Exile) {
+                            ChosenCostAction::EXILE_FROM_BATTLEFIELD
+                        } else {
+                            ChosenCostAction::Sacrifice
+                        };
+                        ResolutionCost::Object {
+                            cost: ObjectCost::Source { action },
+                        }
+                    }
+                    PaymentStep::Exile => return reject("payment:exile_not_battlefield_source"),
                     PaymentStep::Sacrifice(sacrifice) => sentence_payment(
                         &[ast::Cost::Sacrifice(Box::new(ast::CostSacrifice {
                             what: sacrifice.what.clone(),

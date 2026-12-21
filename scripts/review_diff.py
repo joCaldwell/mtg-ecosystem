@@ -39,6 +39,7 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
+import blocker_labels
 from inputs import current_archive
 from rework_sweep_guardrails import SINGLE_PRODUCER_ENUMS, binder_guardrails, guardrails
 
@@ -385,6 +386,7 @@ def compile_outputs(sim, tier_scan, archive, out):
                 pool.submit(run_to, [sim, 'catalog', 'build-ir', archive, '--out', out / 'bulk'], out / 'bulk-build.json')]
         for job in jobs:
             job.result()
+    blocker_labels.label_coverage(out / 'coverage')
     run_to([tier_scan, out / 'bulk/catalog.json'], out / 'tiers.json')
 
 

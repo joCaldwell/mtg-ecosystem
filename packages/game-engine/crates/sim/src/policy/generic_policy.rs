@@ -163,6 +163,8 @@ fn visible_event_player(
             pattern: kir::EventPattern::Cast { caster, .. },
             ..
         } if caster.is_you() => Some(entry.controller),
+        // CR 603.8: a state trigger has no event and so no event player.
+        TriggerCondition::State { .. } => None,
         // A public stack row does not identify the caster of an arbitrary
         // spell that caused a trigger.
         _ => None,
@@ -460,7 +462,8 @@ impl Strategy<'_> {
                     (source.unwrap_or(grantor), program)
                 }
                 // An emblem's public label does not identify a card program.
-                VisibleTriggerAbility::Emblem { .. }
+                VisibleTriggerAbility::Gained { .. }
+                | VisibleTriggerAbility::Emblem { .. }
                 | VisibleTriggerAbility::Followup {}
                 | VisibleTriggerAbility::Rule { .. } => return None,
             }
@@ -2659,7 +2662,7 @@ impl Strategy<'_> {
                 || d.triggered.iter().any(|t| {
                     // A creature dying, other than the host of an Aura
                     // or Equipment.
-                    matches!(t.condition.pattern(), kir::EventPattern::Dies { object }
+                    matches!(t.condition.event(), Some(kir::EventPattern::Dies { object })
                         if !object.is_ref(kir::Ref::AttachedTo))
                 })
         };

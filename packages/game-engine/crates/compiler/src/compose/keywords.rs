@@ -93,6 +93,15 @@ fn target(domain: TargetDomain, filter: Option<PermanentFilter>) -> TargetSpec {
 }
 
 fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility {
+    trigger_on_if(pattern, None, program)
+}
+
+/// [`trigger_on`] with an intervening "if" (CR 603.4).
+fn trigger_on_if(
+    pattern: EventPattern,
+    intervening: Option<kir::Cond>,
+    program: SpellProgram,
+) -> TriggeredAbility {
     TriggeredAbility {
         chapter: None,
         modal: None,
@@ -101,14 +110,7 @@ fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility 
         } else {
             FunctioningZone::Battlefield
         },
-        condition: TriggerCondition::Event {
-            pattern,
-            intervening_if: None,
-            match_if: None,
-            once_each_turn: false,
-            action_once_each_turn: false,
-            your_turn: false,
-        },
+        condition: TriggerCondition::on_if(pattern, intervening),
         program,
     }
 }

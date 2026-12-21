@@ -764,32 +764,69 @@ struct PossibleAbilityLoss<'a> {
     printed: BTreeSet<&'a str>,
 }
 
-fn token_abilities(object: &VisibleObject) -> Option<&'static PrintedAbilities> {
-    Some(object.token.as_ref()?.mana_template?.printed_abilities())
+/// CR 111.3, 707.2, 709.4–5: interference scans need an upper bound
+/// on printed text. A source needs a single proved set of mana abilities.
+#[derive(Clone, Copy)]
+enum ObjectRows<'a> {
+    Template(&'static PrintedAbilities),
+    Active(&'a Definition),
+    Both(&'a Definition, &'a Definition),
 }
 
-fn non_token_definition<'a>(
-    catalog: &'a Catalog,
-    object: &VisibleObject,
-) -> Option<&'a Definition> {
-    if object.token.is_some() {
-        return None;
+struct AbilityRows<'a> {
+    mana: &'a [ManaAbility],
+    statics: &'a [mtg_contracts::StaticAbility],
+    triggered: &'a [mtg_contracts::TriggeredAbility],
+}
+
+impl<'a> ObjectRows<'a> {
+    fn possible(self) -> impl Iterator<Item = AbilityRows<'a>> {
+        let face = |d: &'a Definition| AbilityRows {
+            mana: &d.mana_abilities,
+            statics: &d.static_abilities,
+            triggered: &d.triggered,
+        };
+        let (first, second) = match self {
+            Self::Template(t) => (
+                AbilityRows {
+                    mana: &t.mana_abilities,
+                    statics: &t.static_abilities,
+                    triggered: &t.triggered,
+                },
+                None,
+            ),
+            Self::Active(d) => (face(d), None),
+            Self::Both(front, back) => (face(front), Some(face(back))),
+        };
+        std::iter::once(first).chain(second)
     }
-    catalog.definition_by_oracle_id(object.values_oracle_id())
+
+    fn active(self) -> Option<&'a Definition> {
+        match self {
+            Self::Active(face) => Some(face),
+            _ => None,
+        }
+    }
+
+    fn mana(self) -> Option<&'a [ManaAbility]> {
+        match self {
+            Self::Template(t) => Some(&t.mana_abilities),
+            Self::Active(d) => Some(&d.mana_abilities),
+            Self::Both(..) => None,
+        }
+    }
 }
 
 fn printed_mana<'a>(
     object: &VisibleObject,
-    definition: Option<&'a Definition>,
+    rows: Option<ObjectRows<'a>>,
     loss: &PossibleAbilityLoss<'_>,
 ) -> &'a [ManaAbility] {
-    if let Some(abilities) = token_abilities(object) {
-        &abilities.mana_abilities
-    } else if loss.printed_is_proved(object) {
-        definition.map_or(&[], |definition| definition.mana_abilities.as_slice())
-    } else {
-        &[]
-    }
+    // The template already proves active printed text. Copies of cards
+    // need the same CR 613.1f proof as the cards themselves.
+    rows.filter(|r| matches!(r, ObjectRows::Template(_)) || loss.printed_is_proved(object))
+        .and_then(ObjectRows::mana)
+        .unwrap_or_default()
 }
 
 impl PossibleAbilityLoss<'_> {
@@ -834,75 +871,63 @@ fn possible_ability_loss<'a>(
     }
     let mut unknown_scanned_controllers = [false; 4];
     for holder in board().filter(|object| !object.face_down) {
-        let template = token_abilities(holder);
-        let (active, roots) = if template.is_some() {
-            (None, &[][..])
+        let rows = object_rows(catalog, holder);
+        // Without a face proof, keep every checked possibility.
+        let roots = if rows.is_some() {
+            &[][..]
+        } else if let Some(root) = catalog.definition_by_oracle_id(holder.values_oracle_id()) {
+            std::slice::from_ref(root)
         } else {
-            let oracle = holder.values_oracle_id();
-            let root = if oracle.is_empty() {
-                None
-            } else {
-                catalog.definition_by_oracle_id(oracle)
-            };
-            let active = root.and_then(|root| active_face_for_root(root, holder));
-            let roots = if active.is_some() {
-                &[][..]
-            } else if let Some(root) = root {
-                std::slice::from_ref(root)
-            } else {
-                let seat = usize::from(holder.controller.0);
-                if holder.attached_to.is_none()
-                    && seat < 4
-                    && std::mem::replace(&mut unknown_scanned_controllers[seat], true)
-                {
-                    // Same controller + no attachment: only Scope::Source could differ.
-                    // Check if any catalog static has Scope::Source removal for this holder.
-                    for definition in definition_faces(catalog.definitions.as_slice()) {
-                        for ability in &definition.static_abilities {
-                            if ability.functioning_zone != FunctioningZone::Battlefield {
-                                continue;
-                            }
-                            let StaticEffect::Continuous {
-                                affects: Scope::Source,
-                                changes,
-                                ..
-                            } = &ability.effect
-                            else {
-                                continue;
-                            };
-                            if changes
-                                .iter()
-                                .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
-                            {
-                                loss.all.insert(holder.handle.0.as_str());
-                            } else if changes.iter().any(|c| {
-                                matches!(
-                                    c,
-                                    Change::Subtypes {
-                                        op: ChangeOp::Set,
-                                        family: SubtypeFamily::Land,
-                                        ..
-                                    }
-                                )
-                            }) {
-                                loss.printed.insert(holder.handle.0.as_str());
-                            }
+            let seat = usize::from(holder.controller.0);
+            if holder.attached_to.is_none()
+                && seat < 4
+                && std::mem::replace(&mut unknown_scanned_controllers[seat], true)
+            {
+                // Same controller + no attachment: only Scope::Source could differ.
+                // Check if any catalog static has Scope::Source removal for this holder.
+                for definition in definition_faces(catalog.definitions.as_slice()) {
+                    for ability in &definition.static_abilities {
+                        if ability.functioning_zone != FunctioningZone::Battlefield {
+                            continue;
+                        }
+                        let StaticEffect::Continuous {
+                            affects: Scope::Source,
+                            changes,
+                            ..
+                        } = &ability.effect
+                        else {
+                            continue;
+                        };
+                        if changes
+                            .iter()
+                            .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
+                        {
+                            loss.all.insert(holder.handle.0.as_str());
+                        } else if changes.iter().any(|c| {
+                            matches!(
+                                c,
+                                Change::Subtypes {
+                                    op: ChangeOp::Set,
+                                    family: SubtypeFamily::Land,
+                                    ..
+                                }
+                            )
+                        }) {
+                            loss.printed.insert(holder.handle.0.as_str());
                         }
                     }
-                    continue;
                 }
-                catalog.definitions.as_slice()
-            };
-            (active, roots)
+                continue;
+            }
+            catalog.definitions.as_slice()
         };
-        // Without an active-face proof, keep every checked possibility.
-        let checked_faces = active
+        let checked = rows
             .into_iter()
-            .chain(definition_faces(roots))
-            .filter(|_| template.is_none())
-            .map(|definition| definition.static_abilities.as_slice());
-        let template_text = template.map(|abilities| abilities.static_abilities.as_slice());
-        for abilities in template_text.into_iter().chain(checked_faces) {
+            .flat_map(ObjectRows::possible)
+            .map(|r| r.statics);
+        for abilities in
+            checked.chain(definition_faces(roots).map(|d| d.static_abilities.as_slice()))
+        {
             for ability in abilities {
                 if ability.functioning_zone != FunctioningZone::Battlefield {
                     continue;
@@ -968,29 +993,31 @@ fn possible_ability_loss<'a>(
 
 /// CR 708.2, 709.3, 712.6, 716.4: only the proved face contributes text.
 fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a Definition> {
+    object_rows(catalog, object)?.active()
+}
+
+fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<ObjectRows<'a>> {
     if object.face_down {
         return None;
     }
-    let oracle = object.values_oracle_id();
-    if oracle.is_empty() {
-        return None;
+    if let Some(token) = &object.token {
+        if let Some(template) = token.mana_template {
+            return Some(ObjectRows::Template(template.printed_abilities()));
+        }
+        object.copied_oracle_id.as_ref()?;
     }
-    let root = catalog.definition_by_oracle_id(oracle)?;
-    active_face_for_root(root, object)
-}
-
-fn active_face_for_root<'a>(
-    root: &'a Definition,
-    object: &VisibleObject,
-) -> Option<&'a Definition> {
+    let root = catalog.definition_by_oracle_id(object.values_oracle_id())?;
     match (&object.faces, &root.back_face) {
-        (None, None) if root.layout == FaceLayout::Single => Some(root),
+        (None, None) if root.layout == FaceLayout::Single => Some(ObjectRows::Active(root)),
         (Some(faces), Some(back))
             if root.layout == faces.layout
                 && root.name == faces.front_name
                 && back.name == faces.back_name =>
         {
-            root.face(faces.active_face?)
+            match faces.active_face {
+                Some(face) => root.face(face).map(ObjectRows::Active),
+                None => Some(ObjectRows::Both(root, back)),
+            }
         }
         _ => None,
     }
@@ -1015,14 +1042,13 @@ fn could_produce_table(
     let mut reads = vec![];
     let loss = possible_ability_loss(catalog, view);
     for (index, o) in view.objects.iter().enumerate() {
-        let definition = non_token_definition(catalog, o);
-        if definition.is_none() && token_abilities(o).is_none() {
+        let Some(rows) = object_rows(catalog, o) else {
             continue;
-        }
+        };
         let Some(c) = o
             .characteristics
             .as_ref()
-            .or(definition.map(|d| &d.characteristics))
+            .or(rows.active().map(|d| &d.characteristics))
         else {
             continue;
         };
@@ -1037,7 +1063,7 @@ fn could_produce_table(
             .collect();
         // CR 106.7, 113.10a: granted abilities are abilities the land has.
         let granted = granted_mana(o).map(|(_, a)| a);
-        for ability in printed_mana(o, definition, &loss).iter().chain(granted) {
+        for ability in printed_mana(o, Some(rows), &loss).iter().chain(granted) {
             if let Some(colors) = ability.production.counter_removal_colors() {
                 // CR 106.7: the hypothetical type ignores the chosen cost.
                 types.extend(colors.colors());
@@ -1218,15 +1244,8 @@ fn stable_departures(catalog: &Catalog, view: &PermittedView) -> bool {
                         StaticEffect::Continuous { .. } | StaticEffect::DefinePowerToughness { .. }
                     )
                 };
-                if let Some(abilities) = token_abilities(object) {
-                    abilities.static_abilities.iter().all(keeps_stable)
-                } else {
-                    non_token_definition(catalog, object).is_some_and(|definition| {
-                        definition_faces(std::slice::from_ref(definition))
-                            .flat_map(|face| &face.static_abilities)
-                            .all(keeps_stable)
-                    })
-                }
+                object_rows(catalog, object)
+                    .is_some_and(|rows| rows.possible().flat_map(|r| r.statics).all(keeps_stable))
             })
 }
 
@@ -1342,15 +1361,11 @@ fn plan_quote(
         {
             continue;
         }
-        let d = match (non_token_definition(catalog, o), &o.token) {
-            (Some(definition), _) => Some(definition),
-            (None, Some(token))
-                if token.mana_template.is_some() || !o.granted_abilities.is_empty() =>
-            {
-                None
-            }
-            _ => continue,
-        };
+        let rows = object_rows(catalog, o);
+        if rows.is_none() && o.granted_abilities.is_empty() {
+            continue;
+        }
+        let d = rows.and_then(ObjectRows::active);
         let Some(c) = o.characteristics.as_ref().or(d.map(|d| &d.characteristics)) else {
             continue;
         };
@@ -1364,7 +1379,7 @@ fn plan_quote(
             .filter(|p| !p.restrictions.contains(&PlayerAction::LoseLife))
             .map(|p| p.life.clone())
             .unwrap_or_default();
-        let printed = printed_mana(o, d, &loss)
+        let printed = printed_mana(o, rows, &loss)
             .iter()
             .enumerate()
             .map(|(index, a)| {

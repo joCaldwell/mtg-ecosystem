@@ -6,6 +6,7 @@ mod invariants;
 mod order_reads;
 pub(in crate::engine) use order_reads::TriggerReads;
 mod placement;
+mod state_triggers;
 mod witness;
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
 use history_query::{HistoryFact, HistoryId};
@@ -122,7 +123,7 @@ impl TriggerInstance<'_> {
         self.binding.validate(
             txn,
             self.witness,
-            definition.as_ref().map(|row| row.condition.pattern()),
+            definition.as_ref().and_then(|row| row.condition.event()),
             PlayerView {
                 you: self.controller,
                 enchanted_player,
@@ -160,6 +161,14 @@ pub enum TriggerOccurrenceId {
     Activation(ActivationOccurrenceId),
     /// CR 705.2: the identity allocated to the settled random instruction.
     Random(RandomOccurrenceId),
+    /// CR 603.8: a state trigger names its source incarnation, so one
+    /// instance per ability and incarnation is pending or on the stack.
+    State(StateOccurrenceId),
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StateOccurrenceId {
+    pub state_source: ObjectId,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -454,6 +463,24 @@ fn spent_on(txn: &RulesTxn, spell: &Pred, cast: &CastOccurrence, you: PlayerId) 
             &identity,
         ),
     })
+}
+
+/// CR 102.1, 102.3, 500.1: an event occurring now is in an event trigger's
+/// turn window for `controller`, by the active player. With no active player
+/// (CR 800.4j) no window holds: a player who has left is no one's opponent.
+fn in_turn_window(
+    txn: &RulesTxn,
+    window: Option<mtg_contracts::TurnWindow>,
+    controller: PlayerId,
+) -> bool {
+    let active = txn.state.rules.active;
+    match window {
+        None => true,
+        Some(mtg_contracts::TurnWindow::Controller) => active == Some(controller),
+        Some(mtg_contracts::TurnWindow::Opponent) => {
+            active.is_some_and(|p| p != controller && txn.is_live(p))
+        }
+    }
 }
 
 /// CR 603.7e: the producer a unit's delayed trigger names.
@@ -1044,6 +1071,9 @@ pub enum TriggerEventWitness {
         controller_at_match: PlayerId,
         member: EventId,
     },
+    /// CR 603.8: a state trigger has no event; its condition held for its
+    /// source when the game checked.
+    State,
     /// CR 705.2: only a called flip supplies this witness.
     CoinFlip {
         player: PlayerId,
@@ -1391,7 +1421,8 @@ impl TriggerEventWitness {
             | Self::AbilityActivated { .. }
             | Self::CardDrawn { .. }
             | Self::ResolutionPaid { .. }
-            | Self::ResolutionPerformed { .. } => None,
+            | Self::ResolutionPerformed { .. }
+            | Self::State => None,
         }
     }
     fn binding_evidence<'a>(
@@ -2271,7 +2302,7 @@ pub fn damage_matches(
     match_source: Option<&ObjectBefore>,
 ) -> bool {
     let identity = |r: &Ref| (*r == Ref::Source).then_some(source);
-    condition.pattern().alternatives().any(|pattern| {
+    condition.event_alternatives().any(|pattern| {
         let appearance = match_source.map(|facts| Frozen {
             names: None,
             facts,
@@ -2294,7 +2325,7 @@ pub fn damage_matches(
 /// CR 603.10a: a trigger on an opponent's creature dying freezes that
 /// creature's last controller with the invocation.
 pub(crate) fn binds_death_controller(ability: &TriggeredAbility) -> bool {
-    *ability.condition.pattern() == EventPattern::opponent_creature_dies()
+    ability.condition.event() == Some(&EventPattern::opponent_creature_dies())
 }
 
 /// A resolving modifier can name a public object from the event (CR 603.10).
@@ -2375,6 +2406,10 @@ fn entry_witness(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EffectiveTriggerAbility {
+    /// CR 707.9a: a quoted trigger belongs to the copy.
+    Gained {
+        gained: AbilityKey,
+    },
     Intrinsic {
         index: u32,
     },
@@ -2406,7 +2441,8 @@ impl EffectiveTriggerAbility {
     pub(in crate::engine) fn granted(self) -> Option<ability_layers::GrantKey> {
         match self {
             Self::Granted { grant, .. } => Some(grant),
-            Self::Intrinsic { .. }
+            Self::Gained { .. }
+            | Self::Intrinsic { .. }
             | Self::Followup { .. }
             | Self::Rule { .. }
             | Self::Emblem { .. } => None,

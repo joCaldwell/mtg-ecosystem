@@ -160,7 +160,9 @@ impl Walk<'_, '_> {
                 }
                 // CR 607.2d: the linked answer reads as one subtype atom (or
                 // none) before the core reads the hidden card.
-                if self.env.linked_type {
+                if self.scan {
+                    Ok(())
+                } else if self.env.linked_type {
                     Self::library_card_filter(&filter.with_source_choice(None))
                 } else {
                     Self::library_card_filter(filter)
@@ -206,7 +208,7 @@ impl Walk<'_, '_> {
                     None => {}
                     Some(ZoneExpr::Graveyard { of }) => {
                         self.player(of)?;
-                        if !of.is_you() && self.player_target(of)?.is_none() {
+                        if !self.scan && !of.is_you() && self.player_target(of)?.is_none() {
                             return unaudited("result destination owner");
                         }
                     }
@@ -272,7 +274,7 @@ impl Walk<'_, '_> {
         if self
             .env
             .event
-            .is_some_and(|event| event.pattern().supplies_battlefield_members(role))
+            .is_some_and(|event| event.supplies_battlefield_members(role))
         {
             Ok(())
         } else {

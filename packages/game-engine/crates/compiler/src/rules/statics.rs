@@ -10,6 +10,7 @@ use kir::{
 mod cda;
 mod combat;
 mod conditions;
+pub(crate) use conditions::state_trigger_condition;
 mod costs;
 mod entry;
 mod entry_copy;
@@ -354,7 +355,7 @@ pub(crate) fn lower_static(
         S::KeywordActivationLimit(_) => return Err(gap("keyword-activation-limit")),
         S::Group(_) => return Err(gap("group")),
         S::AsCascade(_) => return Err(gap("as-cascade")),
-        S::EntryCopy(x) => ability(Battlefield, entry_copy(x)?),
+        S::EntryCopy(x) => ability(Battlefield, entry_copy(x, site)?),
         S::SkipTime(x) => step_skip(x)?,
         S::LevelBand(_) => return Err(gap("level-band")),
         S::StationBand(_) => return Err(gap("station-band")),

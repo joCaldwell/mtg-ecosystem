@@ -216,6 +216,11 @@ fn event_whiles(text: &str) -> usize {
         .count()
 }
 
+/// CR 603.8: a state trigger prints its condition as its "When" header.
+fn state_when(text: &str, state: bool) -> usize {
+    usize::from(state && text.trim_start().starts_with("when "))
+}
+
 /// The printed words of `text` (already [`rules_text`]).
 fn printed(text: &str, statics: bool) -> Counts {
     // Phrases inside one clause: "rounded up, to you" is not "up to".
@@ -715,6 +720,8 @@ pub(super) fn choices_printed(
             .iter()
             .any(|field| field == "/trigger" || field.starts_with("/trigger/"))
     };
+    let state = matches!(ability, ast::Ability::Triggered(block)
+        if matches!(*block.trigger, ast::Trigger::State(_)));
     let mut expected = printed(&text, statics);
     for (index, (fields, start, end)) in segments.iter().enumerate() {
         if event_span(fields)
@@ -725,7 +732,8 @@ pub(super) fn choices_printed(
             let piece = line
                 .get(*start..*end)
                 .ok_or_else(|| invalid("resolution.spans", "segment outside the block"))?;
-            expected.condition += event_whiles(&rules_text(piece));
+            let piece = rules_text(piece);
+            expected.condition += event_whiles(&piece) + state_when(&piece, state);
         }
     }
     if expected != found {
@@ -803,7 +811,7 @@ pub(super) fn choices_printed(
         }
         let mut expected = printed(&text, statics);
         if event_span(fields) {
-            expected.condition += event_whiles(&text);
+            expected.condition += event_whiles(&text) + state_when(&text, state);
         }
         if expected != found {
             return Err(disagrees());

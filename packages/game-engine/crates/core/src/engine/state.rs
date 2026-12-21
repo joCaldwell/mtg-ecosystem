@@ -150,6 +150,11 @@ impl RulesState {
     pub(in crate::engine) fn static_summary_cache(&self) -> &std::sync::OnceLock<StaticSummary> {
         &self.layers.static_summary
     }
+    pub(in crate::engine) fn state_trigger_source_cache(
+        &self,
+    ) -> &std::sync::OnceLock<Arc<[ObjectId]>> {
+        &self.layers.state_trigger_sources
+    }
     pub(in crate::engine) fn min_token_id(&self) -> u32 {
         *self.layers.min_token_id.get_or_init(|| {
             self.tables
@@ -227,6 +232,8 @@ pub(in crate::engine) struct StaticSummary {
 pub struct LayerCache {
     static_sources: std::sync::OnceLock<Arc<[CardId]>>,
     static_summary: std::sync::OnceLock<StaticSummary>,
+    /// CR 603.8: the battlefield objects whose values print a state trigger.
+    state_trigger_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     min_token_id: std::sync::OnceLock<u32>,
     types: std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>>,
     copies:

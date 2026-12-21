@@ -198,7 +198,10 @@ export function useLiveAutopilot({
   const removeRule = (key: TriggerKey) => onRulesChange?.({ ...rules, every: dropRule(rules.every, key), game: dropRule(rules.game, key) });
   // Taking a yield passes this decision now, even at a forced stop (the
   // valve, Ctrl, Full control, cleanup); only later forced stops interrupt it.
+  // The name each object yield was taken under, for the passed list once the object has gone.
+  const yieldNames = useRef(new Map<string, string>());
   const takeYield = (y: PriorityYield) => {
+    if (y.kind === 'object') yieldNames.current.set(y.id, y.name);
     const next = addYield(yields, { ...y, at: asked?.token ?? null });
     setYields(next);
     if (!asked || passKey !== requestKey || command.phase !== 'ready') return;
@@ -231,6 +234,7 @@ export function useLiveAutopilot({
     pilotStatus, verdict, askState, passIndex, step, forcing, passing, skipping,
     topEntry, topId, topCard, topSource, passes, stackIds, stackKeys, ruleName,
     warn, dialog, keepMana, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, takeYield, offers, canYield,
+    yieldName: (id: string) => yieldNames.current.get(id),
   };
 }
 

@@ -676,7 +676,11 @@ fn beginning_candidates(
                 }
             }
             // CR 707.9a: abilities copy exceptions added to its values.
-            for index in 0..txn.gained_abilities(obj).len() {
+            for (index, key) in txn.gained_abilities(obj).iter().enumerate() {
+                match key.resolve(txn)? {
+                    copiable_identity::Gained::Triggered(_) => continue,
+                    copiable_identity::Gained::Activated(_) => {}
+                }
                 let ability = ActivatedAbilityIdentity::Gained {
                     index: u32::try_from(index).map_err(|_| "gained ability index limit")?,
                 };
@@ -836,7 +840,8 @@ fn plain_mana_source(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     Ok(!txn.is_permanent_mana(object)?
         && !txn.characteristics(object)?.has_type(CardKind::Creature)
         && definition.activated.is_empty()
-        && definition.triggered.is_empty())
+        && definition.triggered.is_empty()
+        && txn.gained_abilities(txn.current(object)?).is_empty())
 }
 fn hybrid_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;

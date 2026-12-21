@@ -11,7 +11,8 @@ impl PendingTrigger {
             | TriggerOccurrenceId::Copy(_)
             | TriggerOccurrenceId::ManaSpent(_)
             | TriggerOccurrenceId::Activation(_)
-            | TriggerOccurrenceId::Random(_) => {}
+            | TriggerOccurrenceId::Random(_)
+            | TriggerOccurrenceId::State(_) => {}
         }
         self.witness.visit_occurrences(visit);
     }
@@ -55,6 +56,7 @@ impl TriggerEventWitness {
             | Self::LandPlayed { member, .. }
             | Self::ZoneChange { member, .. } => visit(&mut member.occurrence),
             Self::Entered { .. }
+            | Self::State
             | Self::DamageDealt { .. }
             | Self::CreatureAttacked { .. }
             | Self::AttackDeclared { .. }
@@ -240,6 +242,15 @@ fn collect_pass(
     let summary = observers.static_summary();
     let may_have_granted_triggers =
         summary.unresolved || summary.grant_ability || !observers.state.rules.effects.is_empty();
+    // CR 707.9a: a copy can trigger even when its base face cannot.
+    let no_triggers = |object: &Object| -> Result<bool, String> {
+        Ok(!may_have_granted_triggers
+            && observers
+                .copiable_definition(object.id)?
+                .triggered
+                .is_empty()
+            && observers.gained_abilities(object).is_empty())
+    };
     for holder in objects.chain(emblems) {
         let (object, you, abilities) = match holder {
             // CR 113.6m, 702.29c: a card in a graveyard observes through its
@@ -261,12 +272,7 @@ fn collect_pass(
                     // CR 702.62a, 108.4a: a face-up exiled card observes
                     // through its exile abilities under its owner.
                     Zone::Exile if object.exiled_face_down.is_none() => {
-                        if !may_have_granted_triggers
-                            && observers
-                                .copiable_definition(object.id)?
-                                .triggered
-                                .is_empty()
-                        {
+                        if no_triggers(object)? {
                             continue;
                         }
                         observers
@@ -282,13 +288,7 @@ fn collect_pass(
                         owner
                     }
                     _ if object.present_on_battlefield() || Some(object.id) == cast_source => {
-                        if !may_have_granted_triggers
-                            && object.zone != Zone::Stack
-                            && observers
-                                .copiable_definition(object.id)?
-                                .triggered
-                                .is_empty()
-                        {
+                        if object.zone != Zone::Stack && no_triggers(object)? {
                             continue;
                         }
                         object.controller
@@ -327,7 +327,7 @@ fn collect_pass(
             .and_then(|object| object.entry_selection.as_ref())
             .and_then(|selection| selection.chosen_type());
         for (ability, definition) in abilities {
-            for pattern in definition.condition.pattern().alternatives() {
+            for pattern in definition.condition.event_alternatives() {
                 if pattern.casts_source() != object.is_some_and(|object| object.zone == Zone::Stack)
                     || split.is_some_and(|back| pattern.looks_back() != back)
                 {
@@ -399,8 +399,8 @@ fn collect_pass(
                 if matches
                     && !action_taken
                     && use_key.is_none_or(|key| !txn.state.rules.trigger_uses.contains(&key))
-                    // CR 102.1, 500.1: "during your turn".
-                    && (!definition.condition.your_turn() || txn.state.rules.active == Some(you))
+                    // CR 102.1, 500.1: "during your turn" or an opponent's.
+                    && super::in_turn_window(txn, definition.condition.turn(), you)
                     && match object {
                         Some(object) => matches!(
                             (definition.functioning_zone, object.zone),
@@ -558,7 +558,7 @@ fn collect_pass(
                     // first of an intervening "if"'s two reads.
                     let mut binding = EventBinding::from_witness(
                         &matched_witness,
-                        Some(definition.condition.pattern()),
+                        definition.condition.event(),
                         event_objects,
                         after,
                         &[],
@@ -1213,7 +1213,9 @@ fn additional_triggers<'a>(
         || !object.present_on_battlefield()
         || !matches!(
             ability,
-            EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
+            EffectiveTriggerAbility::Gained { .. }
+                | EffectiveTriggerAbility::Intrinsic { .. }
+                | EffectiveTriggerAbility::Granted { .. }
         )
         || matches!(
             event,

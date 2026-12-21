@@ -145,7 +145,9 @@ impl Definition {
     /// contains `{X}`. Only printed triggers are checked against this
     /// definition (CR 107.3j).
     pub(crate) fn trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
-        let pattern = ability.condition.pattern();
+        let Some(pattern) = ability.condition.event() else {
+            return false;
+        };
         self.entry_trigger_reads_x(ability)
             || (self.cost_announces_x()
                 && ability.functioning_zone == FunctioningZone::Stack
@@ -159,7 +161,7 @@ impl Definition {
     pub fn entry_trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
         self.cost_announces_x()
             && ability.functioning_zone == FunctioningZone::Battlefield
-            && *ability.condition.pattern() == kir::EventPattern::self_enters()
+            && ability.condition.event() == Some(&kir::EventPattern::self_enters())
     }
 
     pub fn can_cast_from_graveyard(&self) -> bool {
@@ -358,17 +360,23 @@ impl Definition {
     /// CR 113.10a: the quoted abilities this face's statics grant, in
     /// static and change order.
     fn static_granted(&self) -> impl Iterator<Item = &kir::GrantedAbility> {
-        self.static_abilities
-            .iter()
-            .filter_map(|s| match &s.effect {
-                kir::StaticEffect::Continuous { changes, .. } => Some(changes),
-                _ => None,
-            })
-            .flatten()
-            .filter_map(|change| match change {
-                kir::Change::GrantAbility { ability } => Some(ability),
-                _ => None,
-            })
+        self.static_abilities.iter().flat_map(|s| {
+            let (changes, exceptions): (&[_], &[_]) = match &s.effect {
+                kir::StaticEffect::Continuous { changes, .. } => (changes, &[]),
+                kir::StaticEffect::EnterAsCopy { exceptions, .. } => (&[], exceptions),
+                _ => (&[], &[]),
+            };
+            changes
+                .iter()
+                .filter_map(|change| match change {
+                    kir::Change::GrantAbility { ability } => Some(ability),
+                    _ => None,
+                })
+                .chain(exceptions.iter().filter_map(|exception| match exception {
+                    kir::CopyException::Ability { ability } => Some(ability.as_ref()),
+                    _ => None,
+                }))
+        })
     }
 
     /// CR 113.10a: the activated abilities this face grants in quotes, by

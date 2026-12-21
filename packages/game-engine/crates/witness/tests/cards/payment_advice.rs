@@ -151,3 +151,66 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
         [(true, false), (false, true)]
     );
 }
+
+/// CR 701.36a, 707.2, 709.5: a populated Soldier or a Room with one
+/// unlocked door leaves the next spell's mana plan available.
+#[test]
+fn payment_advice_after_populate_or_unlock() {
+    for (cards, board, steps) in [
+        (
+            &[
+                record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+                record!(witness_only "04046ae4-5c51-434b-930c-f3b1d348bf4b"),
+            ][..],
+            "any; 0H Raise the Alarm; 0H Rootborn Defenses; 0H Grizzly Bears; 0B Plains*5; 0B Forest*2",
+            "play 0 pay=3,4; cast 1; pay 5,6,7; choice; pickc T0; settle_stack; chk tok 0=3; recover; cast 2",
+        ),
+        (
+            &[record!(witness_only "b9ac4856-5cdb-479f-b0f5-7fa0b232a5ff")][..],
+            "any; 0H Bottomless Pool; 0H Grizzly Bears; 0B Island*5; 0B Forest*2",
+            "cast_back 0; pay 2..=6; settle_stack; chk zone 0=B; cast 1",
+        ),
+    ] {
+        let mut g = setup(cards, board);
+        exec(&mut g, steps);
+        let view = read(&mut g, 0);
+        assert!(
+            matches!(advice(&g, &view), Some(PaymentAdvice::Plan { .. })),
+            "{board}"
+        );
+    }
+}
+
+/// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own payment.
+#[test]
+fn mana_hints_for_filter_lands_and_ward() {
+    use mtg_core::ManaHint;
+    let filter = &[
+        record!(witness_only "61b85077-64aa-4bcc-890d-2d88da9543c0"),
+        record!(witness_only "20faefbd-059c-4aae-81e3-31683bf9f7bf"),
+    ][..];
+    let ward = &[record!("b68cf4e6-205e-40b6-b28b-f4b7d8af7017")][..];
+    let alone = "any; 0H Jaddi Offshoot; 0B Wooded Bastion";
+    let funded = format!("{alone}; 0B Forest");
+    for (cards, board, steps, short) in [
+        (filter, alone, "cast 0", true),
+        (filter, &funded, "cast 0", false),
+        (
+            ward,
+            "any; 0H Unsummon; 0B Island; 1B Tomakul Honor Guard",
+            "cast 0; t 2; pay 1; choice; opt y",
+            true,
+        ),
+    ] {
+        let mut g = setup(cards, board);
+        exec(&mut g, steps);
+        let d = read(&mut g, 0).decision.unwrap();
+        assert!(matches!(d.shape, Shape::Pay { .. }));
+        assert_eq!(
+            d.mana_hint,
+            short.then_some(ManaHint::Insufficient),
+            "{board}"
+        );
+        assert_recoverable((&g).into());
+    }
+}

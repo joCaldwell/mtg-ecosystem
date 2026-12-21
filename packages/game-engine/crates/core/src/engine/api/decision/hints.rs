@@ -1,6 +1,7 @@
 //! Viewer-only hints. An announcement is still legal before its payment
 //! is known (CR 601.2). An unknown source or quote leaves the card alone.
 use super::*;
+use chosen_cost::bound_short;
 
 // An upper bound: a flexible source counts toward every colour it offers.
 // Overlap (including a creature also making mana) can only hide a hint.
@@ -33,52 +34,43 @@ fn short(
     bound_short(cost, (total.saturating_add(taps.len()), colors), grave)
 }
 
-// CR 601.2h, 602.2b: compare the quote with the most the player could
-// produce. A surplus in one colour cannot cover another colour's deficit.
-fn bound_short(
-    cost: &ManaCost,
-    (total, mut colors): (usize, [usize; 6]),
-    grave: usize,
-) -> Option<bool> {
-    let generic = cost.generic.to_usize()?.saturating_sub(grave);
-    Some(
-        generic.saturating_add(cost.colored.len()) > total
-            || cost.colored.iter().any(|c| {
-                let n = &mut colors[*c as usize];
-                if *n == 0 {
-                    return true;
-                }
-                *n -= 1;
-                false
-            }),
-    )
-}
-
 pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
     let player = d.player;
-    let spell = match (&d.reason, &txn.state.rules.frame) {
-        (Reason::Mana { source: None }, Frame::Mana { cast }) if cast.origin.is_spell() => {
-            let entry = txn.top().ok()?;
-            let def = txn.stack_definition(entry).ok()?;
+    if let Shape::Pay { cost, .. } = &d.shape {
+        // CR 605.3a, 608.2g: the payment belongs to the player asked,
+        // even during resolution. Only a spell can use its tap keywords or delve.
+        let insufficient = if let (Reason::Mana { source: None }, Frame::Mana { cast }) =
+            (&d.reason, &txn.state.rules.frame)
+            && cast.origin.is_spell()
+        {
             if txn.delve_decision(cast).ok()?.is_some() {
                 return Some(ManaHint::Delve);
             }
-            let Shape::Pay { cost, .. } = &d.shape else {
-                return None;
-            };
-            Some((def, payments::spell_tap_keywords(txn, entry).ok()?, cost))
-        }
+            let entry = txn.top().ok()?;
+            let def = txn.stack_definition(entry).ok()?;
+            let keywords = payments::spell_tap_keywords(txn, entry).ok()?;
+            short(
+                txn,
+                player,
+                def,
+                keywords,
+                cost,
+                chosen_cost::mana_ceiling(txn, player)?.all,
+            )?
+        } else {
+            bound_short(cost, chosen_cost::mana_ceiling(txn, player)?.all, 0)?
+        };
+        return insufficient.then_some(ManaHint::Insufficient);
+    }
+    match (&d.reason, &txn.state.rules.frame) {
         (Reason::ManaCostChoices, Frame::HybridCost { cast }) => {
             return cost_outcomes(txn, d, cast);
         }
-        (Reason::Priority, _) => None,
+        (Reason::Priority, _) => {}
         _ => return None,
-    };
+    }
     let ceiling = chosen_cost::mana_ceiling(txn, player)?;
     let mana = ceiling.all;
-    if let Some((def, keywords, cost)) = spell {
-        return short(txn, player, def, keywords, cost, mana)?.then_some(ManaHint::Insufficient);
-    }
     let candidates: Vec<_> = d
         .candidates
         .iter()

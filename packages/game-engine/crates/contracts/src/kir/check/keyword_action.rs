@@ -119,7 +119,7 @@ impl Walk<'_, '_> {
                     || self
                         .env
                         .event
-                        .is_some_and(|event| event.pattern().supplies_battlefield_object(*role))
+                        .is_some_and(|event| event.supplies_battlefield_object(*role))
             }
             _ => false,
         };
@@ -156,7 +156,7 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         let kind = match participant {
             Ref::Controller { .. } => RefKind::Player,
-            Ref::Target { slot: 0 } if self.env.targets.len() == 1 => RefKind::Object,
+            Ref::Target { slot: 0 } if self.scan || self.env.targets.len() == 1 => RefKind::Object,
             _ => return unaudited("manifest dread participant"),
         };
         if self.action.is_some() {

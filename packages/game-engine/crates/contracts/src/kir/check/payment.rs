@@ -18,10 +18,9 @@ impl Walk<'_, '_> {
             }
             PlayerExpr::Is { .. } => Ok(()),
             // CR 702.21a: the targeting spell or ability has one controller.
-            // The read scan has no event environment and grants no admission.
             PlayerExpr::ControllerOf {
                 object: Ref::EventStackObject,
-            } if payment && (self.scan || self.targeting_event()) => Ok(()),
+            } if payment && self.targeting_event() => Ok(()),
             _ => unaudited("optional choice on behalf of another player"),
         }
     }
@@ -70,6 +69,17 @@ impl Walk<'_, '_> {
         in_control: bool,
     ) -> Result<(), KirError> {
         self.control_player(payer, true)?;
+        // A scan has no target list or event to judge the decider against.
+        // Both ordinary and counter payments read the payer, any variable
+        // price and the child. Reflexive children keep their own event scope.
+        if self.scan {
+            match payment {
+                ResolutionCost::Mana { cost } => self.amount(&cost.generic)?,
+                ResolutionCost::PayLife { amount } => self.amount(amount)?,
+                _ => {}
+            }
+            return self.control_body(body, true);
+        }
         // CR 603.12: "When you do" after this payment is its
         // reflexive trigger, created by the decision to pay.
         let reflexive = match node {
@@ -143,6 +153,33 @@ impl Walk<'_, '_> {
             self.bound.pop();
             return result;
         }
+        if let ResolutionCost::Object {
+            cost: ObjectCost::Source { action },
+        } = payment
+        {
+            // CR 400.7, 603.10a: a self-death trigger functions on the
+            // battlefield but its "it" would name the graveyard successor.
+            if self.env.source_zone != FunctioningZone::Battlefield
+                || !matches!(self.env.context, Context::Triggered | Context::Activated)
+                || self.env.event.is_some_and(|event| {
+                    event.alternatives().any(|e| {
+                        e.looks_back() && e.object().is_some_and(|p| p.is_ref(Ref::Source))
+                    })
+                })
+            {
+                return unaudited("payment:source_not_on_battlefield");
+            }
+            if !matches!(node, Node::IfPays { required: true, .. })
+                || !payer.is_you()
+                || !matches!(
+                    *action,
+                    ChosenCostAction::Sacrifice | ChosenCostAction::EXILE_FROM_BATTLEFIELD
+                )
+            {
+                return unaudited("unsupported source payment");
+            }
+            return self.control_body(body, true);
+        }
         if matches!(node, Node::IfPays { required: true, .. })
             && !matches!(
                 payment,
@@ -193,7 +230,7 @@ impl Walk<'_, '_> {
             _ => return unaudited("unsupported resolution payment"),
         }
         match reflexive {
-            Some(Node::Reflexive { program, .. }) if !self.scan => {
+            Some(Node::Reflexive { program, .. }) => {
                 let children = resolution_trigger_instructions(program)?;
                 // CR 603.12, 608.2h: a sacrifice payment is the
                 // body's event; its sacrificed permanent is that
@@ -206,10 +243,10 @@ impl Walk<'_, '_> {
                                 filter,
                                 ..
                             }),
-                    } => Some(TriggerCondition::on(EventPattern::Sacrifices {
+                    } => Some(EventPattern::Sacrifices {
                         player: payer.clone(),
                         object: filter.clone(),
-                    })),
+                    }),
                     _ => None,
                 };
                 self.resolution_trigger_children(

@@ -8,9 +8,9 @@
   },
   "scripts": {
     "dev": "node ../game-server/sdk/scripts/build.mjs && vite --host 127.0.0.1",
-    "build": "node scripts/prepare-fixtures.mjs && vite build",
+    "build": "node scripts/build-web.mjs",
     "prepare:fixtures": "node scripts/prepare-fixtures.mjs",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "typecheck": "node scripts/run-check.mjs --typecheck",
     "check:boundaries": "node scripts/check-boundaries.ts && node ../game-ui/scripts/check-boundaries.mjs",
     "test": "node ../game-server/sdk/scripts/build.mjs && node --test tests/*.test.ts test/*.test.ts",
     "test:browser": "node ../game-server/sdk/scripts/build.mjs && playwright test",

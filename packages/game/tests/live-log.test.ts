@@ -19,7 +19,8 @@ type Player = View['players'][number];
 type Zone = VisibleObject['zone'];
 const base = opening.resume.state.observation.view as unknown as View;
 const NAMES: Record<string, string> = { alpha: 'Alpha', bravo: 'Bravo', land: 'Plain Land', bolt: 'Zap', bear: 'Bear', elf: 'Elf', relic: 'Relic' };
-const metadata = { cards: Object.entries(NAMES).map(([oracle_id, name]) => ({ oracle_id, faces: [{ face_index: 0, name, image_url: null, mana_cost: null, type_line: null, oracle_text: null }] })) } as unknown as PresentationArtifact;
+const faces = (...names: string[]) => names.map((name, face_index) => ({ face_index, name, image_url: null, mana_cost: null, type_line: null, oracle_text: null }));
+const metadata = { cards: [...Object.entries(NAMES).map(([oracle_id, name]) => ({ oracle_id, faces: faces(name) })), { oracle_id: 'room', faces: faces('Glass Door', 'Yard Door') }] } as unknown as PresentationArtifact;
 const KIND: Record<string, string> = { alpha: 'creature', bravo: 'creature', land: 'land', bolt: 'instant', bear: 'creature', relic: 'artifact' };
 
 const hand = (owner = 0): Zone => ({ zone: 'hand', owner });
@@ -227,12 +228,10 @@ test('a seat chip reads its hand size and life from before each beat until that 
   const chip = { id: seatHandle(1), life: 37, counters: [handBadge('7')] };
   const read = (landed: boolean, queue = beats) => { const seat = heldSeat(chip, owedBy(queue, landed)); return [seat.life, seat.counters[0]!.value]; };
   assert.deepEqual([read(false), read(true), read(true, beats.slice(1)), read(false, [])], [[40, '5'], [40, '8'], [37, '7'], [37, '7']]);
-  // A draw whose hidden put-backs were not published (another seat's Brainstorm) holds nothing.
-  const drawn = (n: number, m: number) => [{ view: view({ players: sized(n) }), stack: [] }, { view: view({ players: sized(m) }), stack: [] }] as const;
-  const hidden = enqueue([], drawn(0, 1)[0].view, drawn(0, 1)[1].view, stepBeats('8', ...drawn(0, 1), [{ kind: 'drawn', player: 1, count: '3' }]));
-  assert.deepEqual(read(false, hidden), [37, '7']);
-  // A later step with no beat (a cast from that hand) reads its size at once: the draws queued before it hold nothing.
-  assert.equal(heldSeat({ ...chip, counters: [handBadge('0')] }, owedBy(enqueue(beats, drawn(7, 0)[0].view, drawn(7, 0)[1].view, []), false)).counters[0]!.value, '0');
+  // A later step with no beat (a cast from that hidden hand) lands once the beats queued before it have.
+  const cast = enqueue(beats, view({ players: sized(7) }), view({ players: sized(6) }), []);
+  const held = (landed: boolean, queue = cast) => heldSeat({ ...chip, counters: [handBadge('6')] }, owedBy(queue, landed)).counters[0]!.value;
+  assert.deepEqual([held(false), held(true), held(true, cast.slice(1))], ['5', '8', '6']);
 });
 test('a trigger the host and bots pass in one page arrives and resolves at speed before the viewer\'s next decision', () => {
   const trigger = { id: 'k9', seat: seatHandle(0), onStack: {} } as unknown as PlayCard;
@@ -476,6 +475,13 @@ test('one resolution\'s like moves from hidden zones read in APNAP order, its pu
   const [full, wiped] = steps({ ...a, objects: [...a.objects, ...gems] }, { ...a, stack: [] });
   assert.deepEqual(lines(observeLog(null, 'match', [full!, { ...wiped!, events: [by('resolution'), ...gems.map((t) => ({ kind: 'moved' as const, from: field, to: yard(t.owner), previous: t.handle })),
     ended('k', { destination: null })] }])), ['Seat 2: [Relic] ability resolved · 3 artifacts went to the graveyard', "  Seat 3's [Gem] ×2 went to the graveyard", '  [Gem] went to the graveyard']);
+});
+test("core's designations: goaded, monstrous, and a Room's door by its printed half (CR 701.15a, 701.37a, 709.5e)", () => {
+  const objects = [card('b1', 'bear', field, 1), card('b2', 'bear', field, 1), card('a1', 'alpha', field), card('r1', 'room', field)];
+  const [p, q] = steps(view({ objects }), view({ objects }));
+  const designated = (object: string, designation: unknown) => ({ kind: 'object_designated', player: 0, object, designation }) as Event;
+  assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [designated('b1', 'goaded'), designated('b2', 'goaded'), designated('a1', 'monstrous'), designated('r1', { unlocked: { half: 'right' } })] }])),
+    ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door]']);
 });
 const exile: Zone = { zone: 'exile' };
 test('face-down cards pair by a shared identity, or as a face-down spell resolving', () => {

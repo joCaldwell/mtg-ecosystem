@@ -274,7 +274,7 @@ impl VerbDesc for Counters {
                         && walk
                             .env
                             .event
-                            .is_some_and(|event| event.pattern().supplies_battlefield_object(*role))
+                            .is_some_and(|event| event.supplies_battlefield_object(*role))
                 }
                 _ => false,
             } && match from {
@@ -410,15 +410,18 @@ impl Walk<'_, '_> {
     /// CR 400.7d, 702.51c: only the spell itself, or its permanent's own
     /// entry, reads what was tapped to pay for that spell.
     fn tapped_for(&self) -> Result<(), KirError> {
+        if self.scan {
+            return Ok(());
+        }
         let own = match self.env.context {
             Context::Spell => true,
             Context::Triggered => self
                 .env
                 .event
-                .is_some_and(|event| *event.pattern() == EventPattern::self_enters()),
+                .is_some_and(|event| *event == EventPattern::self_enters()),
             Context::Activated => false,
         };
-        if self.scan || own && !self.nested_trigger {
+        if own && !self.nested_trigger {
             Ok(())
         } else {
             scope("permanents tapped for another object's cost")

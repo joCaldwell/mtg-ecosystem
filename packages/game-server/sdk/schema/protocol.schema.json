@@ -531,7 +531,7 @@
       "type": "object"
     },
     "ActivatedAbilityIdentity": {
-      "description": "CR 602.1, 602.2: the activated ability an action activates or a stack\nitem came from: an index into its source's printed activated abilities,\nan activated ability a battlefield static or a resolved effect grants\nit, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a),\nor one its copiable values gained from a copy exception, an index into\n`VisibleObject::gained_abilities` (CR 707.9a). A gained ability is part\nof the copiable values (layer 1), not a grant (layer 6); only an action\nnames one, and its stack item names the printed ability it is.",
+      "description": "CR 602.1, 602.2: the activated ability an action activates or a stack\nitem came from: an index into its source's printed activated abilities,\nan activated ability a battlefield static or a resolved effect grants\nit, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a),\nor one its copiable values gained from a copy exception, an index into\n`VisibleObject::gained_abilities` (CR 707.9a). A gained ability is part\nof the copiable values (layer 1), not a grant (layer 6); only an action\nnames one, and its stack item names the defining activation or exception.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -587,6 +587,34 @@
           "required": [
             "ability",
             "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 113.7a: the stack retains the quote's position on its defining face.",
+          "properties": {
+            "ability": {
+              "const": "exception",
+              "type": "string"
+            },
+            "exception_index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "static_index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "ability",
+            "static_index",
+            "exception_index"
           ],
           "type": "object"
         }
@@ -4978,6 +5006,11 @@
           "type": "string"
         },
         {
+          "const": "state_trigger_v1",
+          "description": "CR 603.8: a state trigger.",
+          "type": "string"
+        },
+        {
           "const": "trigger_turn_history_v1",
           "description": "CR 603.2: a turn ordinal or \"triggers only once each turn\", read from\nthe public per-turn ledger.",
           "type": "string"
@@ -7291,6 +7324,24 @@
           },
           "required": [
             "exception"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 707.9a: a quoted ability added as the copy enters.",
+          "properties": {
+            "ability": {
+              "$ref": "#/$defs/GrantedAbility"
+            },
+            "exception": {
+              "const": "ability",
+              "type": "string"
+            }
+          },
+          "required": [
+            "exception",
+            "ability"
           ],
           "type": "object"
         },
@@ -11606,6 +11657,58 @@
         }
       ]
     },
+    "GainedAbilityLocation": {
+      "description": "CR 707.9a: where a copy-gained ability is defined on its face.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "printed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "exception_index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "exception",
+              "type": "string"
+            },
+            "static_index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "static_index",
+            "exception_index"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Gate": {
       "additionalProperties": false,
       "properties": {
@@ -11643,7 +11746,7 @@
       "type": "object"
     },
     "GrantedAbility": {
-      "description": "A quoted ability a layer-6 effect grants (CR 113.10, 613.1f).",
+      "description": "A quoted ability granted by a continuous or copy effect (CR 113.10, 613.1f, 707.9a).",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -24330,7 +24433,7 @@
       ]
     },
     "TriggerCondition": {
-      "description": "CR 603.2: an ordinary triggered ability's event, and the intervening\n\"if\" it checks when the event occurs and again as it resolves (CR 603.4).\n[`kir::check_event`] admits the pattern and [`kir::check_cond`] at the\ntrigger site the condition.",
+      "description": "CR 603.2, 603.8: an ordinary triggered ability's event, and the intervening\n\"if\" it checks when the event occurs and again as it resolves (CR 603.4).\n[`kir::check_event`] admits the pattern and [`kir::check_cond`] at the\ntrigger site the condition.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -24370,9 +24473,16 @@
                 "pattern": {
                   "$ref": "#/$defs/EventPattern"
                 },
-                "your_turn": {
-                  "description": "\"[Event] during your turn\": the event occurs while the ability's\ncontroller is the active player (CR 102.1, 500.1).",
-                  "type": "boolean"
+                "turn": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/TurnWindow"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "\"[Event] during your turn\" or \"during each opponent's turn\": whose\nturn the event occurs in, read as it occurs (CR 102.1, 500.1)."
                 }
               },
               "required": [
@@ -24383,6 +24493,28 @@
           },
           "required": [
             "event"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 603.8: a state trigger. It triggers whenever the game state\nmatches `condition`, read at [`kir::CondSite::Rule`] for the source,\nand not again while an instance of it from the same source\nincarnation is pending or on the stack.",
+          "properties": {
+            "state": {
+              "additionalProperties": false,
+              "properties": {
+                "condition": {
+                  "$ref": "#/$defs/CondOutbound"
+                }
+              },
+              "required": [
+                "condition"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "state"
           ],
           "type": "object"
         }
@@ -24839,6 +24971,14 @@
         "only_your_turn"
       ],
       "type": "object"
+    },
+    "TurnWindow": {
+      "description": "CR 102.1, 102.3, 500.1: the turn an event trigger's event must occur in,\nby its active player: the ability's controller, or an opponent of them.",
+      "enum": [
+        "controller",
+        "opponent"
+      ],
+      "type": "string"
     },
     "UntapStepRule": {
       "description": "CR 502.3: \"effects can keep one or more of a player's permanents from\nuntapping\". Read once as the step builds its set, from current control\nand characteristics.",
@@ -28574,24 +28714,27 @@
     },
     "VisibleGainedAbility": {
       "additionalProperties": false,
-      "description": "CR 707.9a: an activated ability a copy exception added to copiable\nvalues: the printed ability `index` of the card `oracle_id`'s `face`.",
+      "description": "CR 707.9a: a copy-gained ability and the quoted text, when present.",
       "properties": {
         "face": {
           "$ref": "#/$defs/CardFace"
         },
-        "index": {
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
+        "location": {
+          "$ref": "#/$defs/GainedAbilityLocation"
         },
         "oracle_id": {
           "type": "string"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "oracle_id",
-        "index"
+        "location"
       ],
       "type": "object"
     },
@@ -30122,6 +30265,35 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 709.5e, 701.15a, 701.37a: the player who gave the designation\ncan differ from the permanent's controller.",
+          "properties": {
+            "designation": {
+              "$ref": "#/$defs/ObjectDesignation"
+            },
+            "kind": {
+              "const": "object_designated",
+              "type": "string"
+            },
+            "object": {
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "object",
+            "designation"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "counter": {
               "$ref": "#/$defs/CounterKind"
@@ -30668,13 +30840,13 @@
               "$ref": "#/$defs/PredefinedToken"
             }
           ],
-          "description": "Identifies the checked predefined template (CR 111.10) when the token's whole\nrecipe is the template's, all active printed abilities equal it, including\ncosts and output, and it prints a mana ability. Omitted means unproved. This identifies\nabilities. Read the object row for usability and use the existing token\nidentity for display."
+          "description": "CR 111.10, 707.2: the token's copiable values match this whole\npredefined recipe, including its active printed mana abilities,\ncosts and output. Omitted means unproved. Read the object row\nfor usability and the token identity for display."
         },
         "name": {
           "type": "string"
         },
         "quiet": {
-          "description": "CR 111.3, 111.10, 613.1f: a face-up battlefield recipe token\nwhose printed abilities still match and have no static or triggered\nrows. Keywords are separate (`keywords`), as are granted abilities.\nAbsence gives no proof.",
+          "description": "CR 111.3, 613.1f, 707.2: the face-up battlefield token has\nactive recipe text with no static or triggered abilities, including\nwhen it copied that text. Keywords and grants are separate.\nAbsence gives no proof.",
           "type": "boolean"
         }
       },
@@ -30687,6 +30859,23 @@
     "VisibleTriggerAbility": {
       "description": "Public origin uses only already captured public/historical handles.",
       "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ability": {
+              "$ref": "#/$defs/VisibleGainedAbility"
+            },
+            "origin": {
+              "const": "gained",
+              "type": "string"
+            }
+          },
+          "required": [
+            "origin",
+            "ability"
+          ],
+          "type": "object"
+        },
         {
           "additionalProperties": false,
           "properties": {

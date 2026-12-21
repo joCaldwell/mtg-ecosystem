@@ -115,7 +115,10 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
     for monarch in [true, false] {
         let mut heroes = mtg_witness::lower(HEROES);
         let mtg_contracts::TriggerCondition::Event { match_if, .. } =
-            &mut heroes.triggered[0].condition;
+            &mut heroes.triggered[0].condition
+        else {
+            unreachable!("Heroes in a Half Shell prints an event trigger")
+        };
         *match_if = Some(mtg_contracts::kir::Cond::Designated {
             players: mtg_contracts::kir::PlayerExpr::you(mtg_contracts::kir::Context::Triggered),
             designation: mtg_contracts::kir::PlayerDesignation::Monarch,
