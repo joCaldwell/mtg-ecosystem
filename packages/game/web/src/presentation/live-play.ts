@@ -1,5 +1,5 @@
 import type { SeatResume } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, foretoldMark, handBadge, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, faceDownAbilityMarks, foretoldMark, handBadge, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
@@ -283,6 +283,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       ...(doors ? { doors } : {}),
       counters: counters(object),
       marks: [
+        ...faceDownAbilityMarks(object.face_down_abilities),
         ...(object.designations?.monstrous ? [{ key: 'monstrous', short: 'Monstrous', label: 'Monstrous' }] : []),
         ...(object.designations?.ring_bearer ? [RING_BEARER] : []),
         // CR 717.2b: absent is level 1, which the printed card already shows.

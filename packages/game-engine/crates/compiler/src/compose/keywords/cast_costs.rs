@@ -416,7 +416,7 @@ pub(in crate::compose) fn mode_cost_instance(
     }))
 }
 
-/// CR 702.37a-b: "Morph [cost]" or "Megamorph [cost]" with one fixed mana
+/// CR 702.37a-b, 702.168a,e: morph, megamorph or disguise with one fixed mana
 /// cost. Nonmana morph costs (reveal, discard, life, return, sacrifice)
 /// reject under `keyword:{name}:cost`.
 pub(in crate::compose) fn face_down(
@@ -424,6 +424,10 @@ pub(in crate::compose) fn face_down(
     text: &str,
 ) -> Result<FaceDownCast, Failure> {
     let (kind, name) = match keyword.keyword.as_str() {
+        "disguise" if text.contains("{X}") => {
+            return Err(unsupported("keyword", "keyword:disguise:x"));
+        }
+        "disguise" => (FaceDownKind::Disguise, "Disguise"),
         "morph" => (FaceDownKind::Morph, "Morph"),
         "megamorph" => (FaceDownKind::Megamorph, "Megamorph"),
         other => return Err(unsupported("keyword", format!("keyword:{other}"))),

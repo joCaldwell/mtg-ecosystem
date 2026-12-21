@@ -118,6 +118,11 @@ pub enum Atom {
     Tapped,
     #[serde(deserialize_with = "no_operands")]
     Untapped,
+    /// CR 110.5, 708.2: status of the permanent, independent of its copiable values.
+    #[serde(deserialize_with = "no_operands")]
+    FaceUp,
+    #[serde(deserialize_with = "no_operands")]
+    FaceDown,
     /// CR 506.4: an attacking creature; with `defender`, one attacking a
     /// player or planeswalker that passes the test (CR 506.2, 508.1b). A
     /// creature whose planeswalker was removed from combat attacks no one

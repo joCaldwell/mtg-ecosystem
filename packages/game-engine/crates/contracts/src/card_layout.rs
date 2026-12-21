@@ -128,7 +128,7 @@ impl FaceLayout {
     }
 }
 
-/// The printed keyword that lets a card be cast face down (CR 702.37a-b).
+/// The printed keyword that lets a card be cast face down (CR 702.37a-b, 702.168a).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -139,6 +139,8 @@ pub enum FaceDownKind {
     /// CR 702.37b: "Megamorph [cost]"; a +1/+1 counter as it is turned face
     /// up for that cost.
     Megamorph,
+    /// CR 702.168a: the face-down values include ward {2}.
+    Disguise,
 }
 
 /// CR 702.143c, 716.3d: the designation of a card exiled with a permission

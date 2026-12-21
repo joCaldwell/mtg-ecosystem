@@ -163,6 +163,9 @@ pub trait ObjectFacts {
     fn designated(&self, _designation: ObjectDesignation) -> Tri {
         Tri::Unknown
     }
+    fn face_down(&self) -> Tri {
+        Tri::Unknown
+    }
     fn tapped(&self) -> Tri {
         Tri::Unknown
     }
@@ -567,6 +570,10 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         }),
         Atom::ClassLevel { cmp, level } => base.level_matches(*cmp, *level),
         Atom::Designated { designation } => object.try_designated(*designation)?,
+        // CR 110.5d: neither status applies to a card or spell.
+        Atom::FaceUp | Atom::FaceDown if base.zone() != Zone::Battlefield => Tri::No,
+        Atom::FaceDown => base.face_down(),
+        Atom::FaceUp => base.face_down().negate(),
         Atom::Tapped => base.tapped(),
         Atom::Untapped => base.tapped().negate(),
         Atom::Attacking { defender } => attacking_matches(base.attacked(), defender.as_ref(), you),
@@ -925,6 +932,9 @@ impl ObjectFacts for VisibleObject {
     fn designated(&self, designation: ObjectDesignation) -> Tri {
         self.designations.has(designation).into()
     }
+    fn face_down(&self) -> Tri {
+        self.face_down.into()
+    }
     fn tapped(&self) -> Tri {
         self.tapped.into()
     }
@@ -1036,6 +1046,9 @@ impl ObjectFacts for InView<'_> {
     }
     fn tapped(&self) -> Tri {
         self.tapped.into()
+    }
+    fn face_down(&self) -> Tri {
+        self.object.face_down.into()
     }
     fn is_token(&self) -> Tri {
         self.object.is_token()

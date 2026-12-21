@@ -904,8 +904,8 @@ fn entry_choice(txn: &RulesTxn, object: ObjectId) -> Result<Option<EntryChoice>,
         .filter(|current| current.id.incarnation == object.incarnation)
         .ok_or("missing prospective entry object")?;
     let face_down = current.face_down.filter(|_| current.zone == Zone::Stack);
-    let definition = if face_down.is_some() {
-        face_down::face_down_definition()
+    let definition = if let Some(origin) = face_down {
+        origin.definition(txn)?
     } else {
         txn.proposal_definition(object, false)?
     };
