@@ -541,6 +541,45 @@ fn needs_commit(shape: &Shape, pairing: bool, library: bool) -> bool {
     }
 }
 
+/// The longest question asked in full; a longer one moves to the detail.
+const PROMPT_LIMIT: usize = 36;
+
+/// What a payment pays for, in the words its action was offered with. A mana
+/// ability used inside a payment keeps the outer action's title; the other
+/// payments (an attack, a block, a resolution) have none.
+fn payment_title(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<String> {
+    let root = txn.underlying_mana_frame(frame).ok()?;
+    let action = if let Frame::SpecialAction { payment } = root {
+        use face_down::SpecialActionKind;
+        let object = txn.handle_for(viewer, payment.object).ok()?;
+        match payment.kind {
+            SpecialActionKind::TurnFaceUp { route } => Action::TurnFaceUp { object, route },
+            SpecialActionKind::ExileFromHand => Action::ExileFromHand { card: object },
+            SpecialActionKind::Unlock { half } => Action::UnlockDoor {
+                permanent: object,
+                half: half.into(),
+            },
+        }
+    } else {
+        let entry = txn.entry(root.announcement()?.stack_id).ok()?;
+        if !entry.kind.is_spell() {
+            let ability = txn.entry_activated(entry).ok()?;
+            let context = entry_context(txn, viewer, entry);
+            let holder = || source_name(txn, viewer, &context);
+            return Some(activation(ability, holder, context.source.as_ref()));
+        }
+        let spell = entry.source?;
+        let card = txn.handle_for(viewer, spell).ok()?;
+        if txn.is_face_down(spell) {
+            Action::CastFaceDown { card }
+        } else {
+            Action::Cast { card }
+        }
+    };
+    let offer = Candidate::Action { action };
+    Some(txn.candidate_label(viewer, &offer, None).text)
+}
+
 pub(super) fn describe(
     txn: &RulesTxn,
     d: &Decision<Viewer>,
@@ -630,14 +669,14 @@ pub(super) fn describe(
             }
             ("Opening hand", "Use an opening hand action?".into())
         }
-        CommanderReturn {
-            object,
-            destination,
-            ..
-        } => {
-            name = object
-                .as_ref()
-                .map(|o| object_candidate_text(txn, viewer, o, false));
+        CommanderReturn { destination, .. } => {
+            // CR 903.3, 731.3: the card, which may leave as part of a pile.
+            name = rules.and_then(|d| match d.reason {
+                CommanderReturn { designation, .. } => {
+                    Some(txn.physical_definition(designation).ok()?.name.clone())
+                }
+                _ => None,
+            });
             for (c, l) in d.candidates.iter().zip(&mut ctx.candidates) {
                 if matches!(
                     c,
@@ -976,6 +1015,7 @@ pub(super) fn describe(
                     label.text = title(&label.text);
                 }
             }
+            let merging = offers::merging(txn, viewer, frame);
             let prompt = match kind {
                 ChooseValueKind::CounterKind => "Choose a counter kind",
                 ChooseValueKind::CreatureType => "Choose a creature type",
@@ -990,11 +1030,14 @@ pub(super) fn describe(
                     ctx.detail = Some("The other pile goes to the graveyard.".into());
                     "Choose the pile that goes to hand"
                 }
-                ChooseValueKind::Instruction if offers::merging(frame) => {
-                    commit = Some("Merge");
-                    "Merge on top of the creature or under it?"
-                }
-                ChooseValueKind::Instruction => "Choose an outcome",
+                ChooseValueKind::Instruction => match &merging {
+                    Some(prompt) => {
+                        commit = Some("Merge");
+                        ctx.detail = Some("Merge on top of the creature or under it?".into());
+                        prompt
+                    }
+                    None => "Choose an outcome",
+                },
                 ChooseValueKind::Vote => "Vote for an outcome",
             };
             ("Choice", prompt.into())
@@ -1005,6 +1048,9 @@ pub(super) fn describe(
                 && let Some(hit) = events::damage(txn, viewer, recipient, &mut ctx.candidates)
             {
                 prompt = hit;
+            }
+            if let Some(title) = offers::arranging(txn, viewer, frame) {
+                name = Some(title);
             }
             commit = Some(action);
             empty = Some("Don't copy");
@@ -1151,16 +1197,18 @@ pub(super) fn describe(
                 Frame::Mana { cast } if cast.origin.is_spell() => "Produce mana for this spell",
                 _ => "Fund this ability",
             };
+            name = payment_title(txn, viewer, frame).or(name);
             ("Payment", prompt.into())
         }
         SpendMana { .. } => {
             commit = Some("Pay");
+            name = payment_title(txn, viewer, frame).or(name);
             ("Payment", "Choose mana to spend".into())
         }
     };
 
     ctx.name = name.unwrap_or_else(|| heading.into());
-    ctx.prompt = if prompt.chars().count() <= 36 {
+    ctx.prompt = if prompt.chars().count() <= PROMPT_LIMIT {
         prompt
     } else {
         ctx.detail = Some(prompt);
@@ -1174,7 +1222,7 @@ pub(super) fn describe(
         }
         .into()
     };
-    debug_assert!(!ctx.prompt.is_empty() && ctx.prompt.chars().count() <= 36);
+    debug_assert!(!ctx.prompt.is_empty() && ctx.prompt.chars().count() <= PROMPT_LIMIT);
     ctx.direction = direction;
     if d.cancel {
         let root = txn.underlying_mana_frame(frame).ok();

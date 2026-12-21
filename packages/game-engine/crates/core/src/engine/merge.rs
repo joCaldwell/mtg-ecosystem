@@ -123,7 +123,7 @@ fn is_rowless(txn: &RulesTxn, id: ObjectId) -> bool {
 
 /// The spell `frame` resolves and the creature it merges with; none once
 /// that creature has left (CR 608.2b).
-fn merging(txn: &RulesTxn, frame: &Resolving) -> Result<Option<(ObjectId, ObjectId)>, String> {
+pub(super) fn merging(txn: &RulesTxn, frame: &Resolving) -> Result<Option<(ObjectId, ObjectId)>, String> {
     let entry = txn.entry(frame.stack_id)?;
     let program = txn.program_for(entry)?;
     if program.resolution != SpellResolution::Merge
