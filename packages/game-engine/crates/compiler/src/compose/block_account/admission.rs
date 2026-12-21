@@ -410,3 +410,286 @@ pub(super) fn pile_operand(
     }
     matches!(paths.effect(&split), Some(ast::Effect::SeparatePiles(_))).then_some((split, role))
 }
+
+/// A reveal or look whose cards are one whole hand.
+fn admitted_static(effect: &ast::StaticEffect) -> bool {
+    use ast::StaticEffect as S;
+    matches!(
+        effect,
+        S::CrewContribution(_)
+            | S::AdditionalLandPlays(_)
+            | S::AdditionalTriggers(_)
+            | S::AlternativeCost(_)
+            | S::AsEnters(_)
+            | S::BeginOnBattlefield(_)
+            | S::Cant(_)
+            | S::CastSpellAbilities(_)
+            | S::CdaPt(_)
+            | S::CdaTypes(_)
+            | S::CombatRule(_)
+            | S::Conditional(_)
+            | S::CommanderEligibility(_)
+            | S::Control(_)
+            | S::CostModification(_)
+            | S::EntersPrepared(_)
+            | S::EntersTapped(_)
+            | S::EntersWithCounters(_)
+            | S::EntryChoice(_)
+            | S::EntryCopy(_)
+            | S::Group(_)
+            | S::Modify(_)
+            | S::LevelBand(_)
+            | S::LookPermission(_)
+            | S::PlayRevealed(_)
+            | S::PlayPermission(_)
+            | S::PlayerAbilities(_)
+            | S::SkipTime(_)
+            | S::PlayerCombatRule(_)
+            | S::PlayerRule(_)
+            | S::PreventDamage(_)
+            | S::Reveal(_)
+            | S::RedirectDamage(_)
+            | S::Prohibit(_)
+            | S::Replacement(_)
+            | S::UntapStepSuppression(_)
+            | S::UntapDuringStep(_)
+            | S::UntapStepLimit(_)
+    )
+}
+
+fn admitted_trigger(trigger: &ast::Trigger) -> bool {
+    if matches!(trigger, ast::Trigger::TapsForMana(_)) {
+        return true;
+    }
+    use ast::Trigger as T;
+    match trigger {
+        T::Variant59(t) => t.trigger == ast::TriggerVariant59Trigger::RingTempts,
+        T::Variant51(t) => t.trigger == ast::TriggerVariant51Trigger::ChoosesRingBearer,
+        T::BecomesClassLevel(t) => {
+            matches!(&*t.what, ast::ObjectRef::This(this) if this.noun == "class")
+        }
+        T::BecomesStatus(t) => t.status == ast::TriggerBecomesStatusStatus::Monstrous,
+        T::Recipient(t) => t.trigger == ast::TriggerRecipientTrigger::Crews,
+        T::Variant34(t) => matches!(
+            t.trigger,
+            ast::TriggerVariant34Trigger::Explores | ast::TriggerVariant34Trigger::Connives
+        ),
+        T::Variant25(_) => true,
+        T::PutIntoZone(put) => super::super::events::leave_destination(put).is_some(),
+        T::Variant33(change) => {
+            matches!(change.trigger, ast::TriggerVariant33Trigger::TurnedFaceUp)
+        }
+        _ => matches!(
+            trigger,
+            T::AnyOf(_)
+                | T::Activate(_)
+                | T::EventGated(_)
+                | T::Attacks(_)
+                | T::AttacksAndIsntBlocked(_)
+                | T::BecomesBlocked(_)
+                | T::BecomesTarget(_)
+                | T::Blocks(_)
+                | T::Cast(_)
+                | T::Copy(_)
+                | T::CounterChange(_)
+                | T::CreatesToken(_)
+                | T::Cycle(_)
+                | T::DealsDamage(_)
+                | T::Dies(_)
+                | T::Discards(_)
+                | T::CoinFlip(_)
+                | T::Mills(_)
+                | T::Variant50(_)
+                | T::Draws(_)
+                | T::Enters(_)
+                | T::FirstEachTurn(_)
+                | T::GainsLife(_)
+                | T::IsAttacked(_)
+                | T::IsDealtDamage(_)
+                | T::Leaves(_)
+                | T::LeavesZone(_)
+                | T::PhaseInTurn(_)
+                | T::PlayerAttacks(_)
+                | T::YouAttack(_)
+                | T::Plays(_)
+                | T::PutIntoGraveyard(_)
+                | T::Sacrifices(_)
+                | T::Variant37(_)
+        ),
+    }
+}
+
+fn admitted_condition(condition: &ast::Condition) -> bool {
+    use ast::Condition as C;
+    if super::super::turn_facts::paid_cost_read(condition).is_some() {
+        return true;
+    }
+    // CR 601.2c, 601.2f: "if it targets [an object]" reads the announcing
+    // spell's or ability's own targets; only a cost change lowers it.
+    if matches!(condition, C::Targets(_)) {
+        return true;
+    }
+    matches!(
+        condition,
+        C::Attacked(_)
+            | C::CardsInHand(_)
+            | C::CastCount(_)
+            | C::CombatActionHistory(_)
+            | C::Compare(_)
+            | C::Conditions(_)
+            | C::Control(_)
+            | C::ControlCount(_)
+            | C::ControlsSubset(_)
+            | C::Count(_)
+            | C::DamageHistory(_)
+            | C::RingTempted(_)
+            | C::RingBearerChoice(_)
+            | C::Designation(_)
+            | C::IsFilter(_)
+            | C::Kicked(_)
+            | C::LifeChange(_)
+            | C::LifeTotal(_)
+            | C::ManaSpentToCast(_)
+            | C::Not(_)
+            | C::NotYourTurn(_)
+            | C::OpponentCount(_)
+            | C::Pays(_)
+            | C::PlayerActionHistory(_)
+            | C::PrecedingAction(_)
+            | C::Remains(_)
+            | C::Status(_)
+            | C::TurnOf(_)
+            | C::VoteResult(_)
+            | C::Variant28(_)
+            | C::WasCast(_)
+            | C::YouDo(_)
+            | C::YouDont(_)
+            | C::IsDefendingPlayer(_)
+            | C::YourTurn(_)
+            | C::ZoneChangeHistory(_)
+    )
+}
+
+fn admitted_cost(cost: &ast::Cost) -> bool {
+    use ast::Cost as C;
+    matches!(
+        cost,
+        C::Discard(_)
+            | C::Return(_)
+            | C::Blight(_)
+            | C::Exile(_)
+            | C::Mana(_)
+            | C::Energy(_)
+            | C::PayLife(_)
+            | C::PutCounters(_)
+            | C::RemoveCounters(_)
+            | C::Reveal(_)
+            | C::Sacrifice(_)
+            | C::TapObjects(_)
+            | C::TapSelf(_)
+    )
+}
+
+fn admitted_amount(amount: &ast::Amount) -> bool {
+    use ast::Amount as A;
+    matches!(
+        amount,
+        A::Attribute(_)
+            | A::AttributeExtremum(_)
+            | A::AttributeSum(_)
+            | A::CastCount(_)
+            | A::Chosen(_)
+            | A::CommanderColorIdentityCount(_)
+            | A::Count(_)
+            | A::CounterCount(_)
+            | A::Devotion(_)
+            | A::DiceResult(_)
+            | A::DistinctCount(_)
+            | A::Fixed(_)
+            | A::Half(_)
+            | A::KickerCount(_)
+            | A::LifeChange(_)
+            | A::LifeTotal(_)
+            | A::ManaSpent(_)
+            | A::ManaSymbols(_)
+            | A::Minus(_)
+            | A::OpponentCount(_)
+            | A::PerPlayerExtremum(_)
+            | A::PlayerActionCount(_)
+            | A::PlayerCount(_)
+            | A::Plus(_)
+            | A::Product(_)
+            | A::ReplacementEventQuantity(_)
+            | A::StartingLifeTotal(_)
+            | A::ThatMuch(_)
+            | A::Twice(_)
+            | A::Variant(_)
+            | A::VoteCount(_)
+            | A::X(_)
+            | A::TargetCount(_)
+    )
+}
+
+fn admitted_duration(duration: &ast::Duration) -> bool {
+    use ast::Duration as D;
+    matches!(
+        duration,
+        D::RestOfGame(_)
+            | D::AsLongAs(_)
+            | D::EndOfTurn(_)
+            | D::EndOfCombat(_)
+            | D::ThisTurn(_)
+            | D::YourNextTurn(_)
+    )
+}
+
+/// CR 702: a keyword printing the account reads is its name, costs,
+/// restriction, amount, bindings and protection or enchant filters; its
+/// other printings (an alternative cost's additional costs, a prototype,
+/// a gift, a companion condition, a pairing, craft materials, variable
+/// constraints, an enchanted player) decline. Cost modifications decline
+/// in the walk, with their keyword's position.
+fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
+    let ast::KeywordInstance {
+        keyword: _,
+        cost: _,
+        cost_modifications: _,
+        restriction: _,
+        amount: _,
+        bindings: _,
+        from: _,
+        filter: _,
+        variable_constraints,
+        materials,
+        companion,
+        paired_with,
+        enchant_player,
+        prototype,
+        additional_costs,
+        gift,
+    } = keyword;
+    for (field, printed) in [
+        ("additional-costs", additional_costs.is_some()),
+        ("companion", companion.is_some()),
+        (
+            "enchant-player:attachment-host",
+            enchant_player.is_some_and(|host| {
+                host != ast::KeywordInstanceEnchantPlayer::Player || keyword.keyword != "enchant"
+            }),
+        ),
+        ("gift", gift.is_some()),
+        ("materials", materials.is_some()),
+        // CR 702.124j: a pairing names a card, not an object.
+        (
+            "paired-with",
+            paired_with.is_some() && keyword.keyword != "partner with",
+        ),
+        ("prototype", prototype.is_some()),
+        ("variable-constraints", variable_constraints.is_some()),
+    ] {
+        if printed {
+            return Err(Decline(format!("keyword:{field}")));
+        }
+    }
+    Ok(())
+}
