@@ -177,7 +177,7 @@ impl Walk<'_, '_> {
                         return unaudited("face-down entry modifiers");
                     }
                     match entry.listing.as_deref() {
-                        Some(listing) if successor => listing.check()?,
+                        Some(listing) if successor && !entry.ward => listing.check()?,
                         None if !self.manifested.is_empty() => {}
                         _ => return unaudited("face-down entry"),
                     }
@@ -252,7 +252,7 @@ impl Walk<'_, '_> {
         // CR 701.40a: a member with no listing must belong to the
         // manifesting player's audited prefix.
         if let Destination::Battlefield {
-            face_down: Some(FaceDownEntry { listing: None }),
+            face_down: Some(FaceDownEntry { listing: None, .. }),
             controller,
             ..
         } = to

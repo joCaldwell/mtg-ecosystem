@@ -1042,8 +1042,9 @@ fn apply_occurrence_leaf(
                                 == FaceDownKind::Megamorph
                         }
                         Some(mtg_view::FaceUpRoute::ManaCost)
-                            if prior.face_down == Some(FaceDown::Manifested)
-                                && definition.characteristics.has_type(CardKind::Creature) =>
+                            if prior.face_down.is_some_and(|origin| {
+                                origin.mana_turn_up(&definition.characteristics)
+                            }) =>
                         {
                             false
                         }

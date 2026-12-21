@@ -402,6 +402,21 @@ test("the service enforces what each intent means, whatever the client sends", (
   t.act({ type: "move", ids: [ring], zone: "battlefield", intent: "resolve" });
   assert.equal(spells(), before + 2);
 });
+test("an Adventure resolves into exile as its creature, on an adventure until it leaves; its copy only goes (CR 716.3d)", () => {
+  const t = table(["id-bonecrusher"]);
+  const giant = find(t, "hand", "id-bonecrusher");
+  t.act({ type: "edit", id: giant, face: 1 });
+  t.act({ type: "move", ids: [giant], zone: "stack", intent: "cast" });
+  t.act({ type: "copy", id: giant });
+  assert.throws(() => t.act({ type: "move", ids: [giant], zone: "graveyard", intent: "resolve" }), /exile/);
+  t.act({ type: "move", ids: [...ids(t).stack], zone: "exile", intent: "resolve" });
+  const saved = reload(t).frame;
+  assert.deepEqual([saved.zones.stack, saved.zones.exile, saved.objects[giant]!.on_adventure, saved.objects[giant]!.face], [[], [giant], true, 0]);
+  t.act({ type: "move", ids: [giant], zone: "stack", intent: "cast" });
+  assert.equal(reload(t).frame.objects[giant]!.on_adventure, undefined);
+  t.act({ type: "move", ids: [giant], zone: "exile" });
+  assert.equal(reload(t).frame.objects[giant]!.on_adventure, undefined, "put into exile, it is on no adventure");
+});
 test("a token copy enters untapped with no counters, damage or block (CR 707.2)", () => {
   const t = table(["id-squadron-hawk"], 1);
   const [ring, hawk] = field(t, "id-solring", "id-squadron-hawk");

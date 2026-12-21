@@ -154,15 +154,20 @@ fn tap_observed(txn: &RulesTxn) -> Result<bool, String> {
             continue;
         }
         for held in txn.object_triggered_abilities(object.id)? {
-            if held.definition.condition.event_alternatives().any(|pattern| {
-                matches!(
-                    pattern,
-                    EventPattern::BecomesTapped {
-                        activator: None,
-                        ..
-                    }
-                )
-            }) {
+            if held
+                .definition
+                .condition
+                .event_alternatives()
+                .any(|pattern| {
+                    matches!(
+                        pattern,
+                        EventPattern::BecomesTapped {
+                            activator: None,
+                            ..
+                        }
+                    )
+                })
+            {
                 return Ok(true);
             }
         }
@@ -967,7 +972,10 @@ fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Resu
             };
             let binding = txn.followup_event_binding(&witness)?;
             txn.enqueue_trigger(
-                (EffectiveTriggerAbility::Intrinsic { index: ability }, Some(key)),
+                (
+                    EffectiveTriggerAbility::Intrinsic { index: ability },
+                    Some(key),
+                ),
                 cast.caster.into(),
                 Some(facts),
                 None,

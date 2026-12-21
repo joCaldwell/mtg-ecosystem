@@ -59,6 +59,11 @@ impl From<DoorHalf> for mtg_contracts::kir::SplitHalf {
     }
 }
 
+/// Public text from a current ability, independent of any printed card or action key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(transparent)]
+pub struct VisibleAbilityLine(pub String);
+
 /// CR 602.5, 605.1a: activated abilities forbidden on a permanent.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,

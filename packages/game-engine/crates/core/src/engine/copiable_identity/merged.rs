@@ -525,15 +525,27 @@ impl CopiableValues<'_, '_> {
     /// CR 113.7a, 702.140e: the values that printed ability `index` of
     /// `list`, and its index there; a merged permanent's are its component's.
     pub(crate) fn origin(&self, list: AbilityList, index: u32) -> Result<(ValuesKey, u32), String> {
-        let Some(merged) = self.merged else {
-            return Ok((self.key()?, index));
-        };
-        match merged.origin(list, index) {
-            Some((ComponentValues::Printed(key), index)) => Ok((key, index)),
-            Some((ComponentValues::FaceDown(_), _)) => {
+        match self.component(list, index)? {
+            (ComponentValues::Printed(key), index) => Ok((key, index)),
+            (ComponentValues::FaceDown(_), _) => {
                 Err("face-down characteristics have no values key".into())
             }
-            None => Err("merged permanent has no such ability".into()),
+        }
+    }
+
+    /// The component values that print ability `index` of `list`, face-down
+    /// ones included, and its index there. Values nothing merged with are
+    /// their own only component, and need a key.
+    pub(crate) fn component(
+        &self,
+        list: AbilityList,
+        index: u32,
+    ) -> Result<(ComponentValues, u32), String> {
+        match self.merged {
+            None => Ok((ComponentValues::Printed(self.key()?), index)),
+            Some(merged) => merged
+                .origin(list, index)
+                .ok_or_else(|| "merged permanent has no such ability".into()),
         }
     }
 }

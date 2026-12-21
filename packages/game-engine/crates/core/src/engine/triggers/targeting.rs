@@ -358,9 +358,11 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             return Err("snapshot target announcement witness invariant".into());
         }
         txn.validate_fact_identity(&draft.source)?;
-        if !matches!(draft.ability, EffectiveTriggerAbility::Gained { .. })
-            && !txn.fact_has_values(&draft.source, draft.key)?
-        {
+        if !match draft.ability {
+            EffectiveTriggerAbility::FaceDown { .. } => draft.key.is_none(),
+            EffectiveTriggerAbility::Gained { gained } => draft.key == Some(gained.key),
+            _ => txn.fact_has_values(&draft.source, draft.key)?,
+        } {
             return Err("snapshot target announcement values invariant".into());
         }
         // CR 113.7a, 113.10a: exactly a granted draft records its grantor,

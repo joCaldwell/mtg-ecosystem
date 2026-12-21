@@ -1,4 +1,4 @@
-//! Face-down spells and permanents: casting with morph or megamorph and the
+//! Face-down spells and permanents: casting with morph, megamorph or disguise and the
 //! turn-face-up special action (CR 702.37, 708, 116.2b).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
@@ -79,6 +79,18 @@ pub(crate) fn face_down_definition() -> &'static Definition {
     &FACE_DOWN
 }
 
+// CR 701.58a, 702.168b: the ward is copiable (CR 708.2).
+static WARDED: LazyLock<Definition> = LazyLock::new(|| Definition {
+    triggered: vec![mtg_contracts::TriggeredAbility::ward(
+        mtg_contracts::kir::ResolutionCost::mana(ManaCost {
+            generic: 2.into(),
+            colored: vec![],
+        }),
+        0,
+    )],
+    ..FACE_DOWN.clone()
+});
+
 // CR 708.2: intern only listings in checked programs of this game's
 // cards. Scenario and catalog identity pin their order on recovery.
 // A copy may outlive both the producer and the face-down permanent.
@@ -106,6 +118,7 @@ fn listings(txn: &RulesTxn) -> &[Definition] {
                             face_down:
                                 Some(FaceDownEntry {
                                     listing: Some(listing),
+                                    ward: false,
                                 }),
                             ..
                         },
@@ -147,7 +160,11 @@ pub(super) fn entry_origin(
     entry: &mtg_contracts::kir::FaceDownEntry,
 ) -> Result<FaceDown, String> {
     let Some(listing) = &entry.listing else {
-        return Ok(FaceDown::Manifested);
+        return Ok(if entry.ward {
+            FaceDown::Cloaked
+        } else {
+            FaceDown::Manifested
+        });
     };
     let characteristics = listed_characteristics(listing);
     listings(txn)
@@ -158,9 +175,133 @@ pub(super) fn entry_origin(
         .ok_or_else(|| "face-down entry has no compiled listing".into())
 }
 
+pub(super) const WARD_LABEL: &str = "Ward {2}";
+
 impl FaceDown {
+    /// CR 113.7a: the frozen ability survives both turn-up and departure.
+    pub(super) fn trigger(
+        self,
+        txn: &RulesTxn,
+        index: u32,
+    ) -> Result<&mtg_contracts::TriggeredAbility, String> {
+        self.definition(txn)?
+            .triggered
+            .get(index as usize)
+            .ok_or_else(|| "invalid face-down trigger".into())
+    }
+
+    /// The face-down values that give `live` its triggered ability `index`,
+    /// and its index among them; none for one a card or token prints.
+    /// CR 707.2-3: follow token copies through their saved original values,
+    /// and a merged permanent to the ability's component (CR 702.140e).
+    pub(super) fn ability_origin(
+        txn: &RulesTxn,
+        live: &Object,
+        mut index: u32,
+    ) -> Result<Option<(Self, u32)>, String> {
+        use copiable_identity::{AbilityList, ComponentValues, CopiableView};
+        let mut card = live.id.card;
+        let mut down = live.face_down;
+        let mut copy = txn.effective_copy(live);
+        let mut view = CopiableView::Live(live.id);
+        for _ in 0..=txn.state.rules.tokens.len() {
+            if let Some(origin) = Self::values(down, copy) {
+                return Ok(Some((origin, index)));
+            }
+            match copy {
+                Some(CopiedValues::Card { key, .. }) => card = key.card(),
+                Some(CopiedValues::Merged { .. }) => {
+                    let values = txn.copiable_values(view)?;
+                    match values.component(AbilityList::Triggered, index)? {
+                        (ComponentValues::FaceDown(origin), index) => {
+                            return Ok(Some((origin, index)));
+                        }
+                        (ComponentValues::Printed(key), at) => (card, index) = (key.card(), at),
+                    }
+                }
+                _ => {}
+            }
+            let Some(token) = txn.state.rules.tokens.get(&card) else {
+                return Ok(None);
+            };
+            let original = match &token.spec {
+                tokens::TokenTemplate::TokenCopy {
+                    original,
+                    original_face_down,
+                    original_copy,
+                    ..
+                } => {
+                    down = *original_face_down;
+                    copy = original_copy.as_ref();
+                    *original
+                }
+                // CR 707.10: the copy is face up but has the spell's copiable values.
+                tokens::TokenTemplate::SpellCopy {
+                    original,
+                    original_face_down,
+                    ..
+                } => {
+                    down = Self::cast(txn, original.card, *original_face_down)?;
+                    copy = None;
+                    *original
+                }
+                _ => return Ok(None),
+            };
+            if original.card >= card {
+                return Err("unordered token copy provenance".into());
+            }
+            card = original.card;
+            view = CopiableView::Fact {
+                source: original,
+                transforms: 0,
+                face_down: down,
+                copy,
+                lock: None,
+            };
+        }
+        Err("cyclic token copy provenance".into())
+    }
+
+    /// Whether face-down values give `live` any triggered ability.
+    pub(super) fn gives_abilities(txn: &RulesTxn, live: &Object) -> Result<bool, String> {
+        for index in 0..txn.copiable_definition(live.id)?.triggered.len() {
+            let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
+            if Self::ability_origin(txn, live, index)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// CR 708.4: proposals, quotes and the stack all use the printed permission.
+    pub(super) fn cast(txn: &RulesTxn, card: CardId, down: bool) -> Result<Option<Self>, String> {
+        if !down {
+            return Ok(None);
+        }
+        let permission = txn
+            .physical_definition(card)?
+            .face_down
+            .as_ref()
+            .ok_or("missing face-down cast permission")?;
+        Ok(Some(match permission.kind {
+            FaceDownKind::Morph | FaceDownKind::Megamorph => Self::Cast,
+            FaceDownKind::Disguise => Self::Disguised,
+        }))
+    }
+
+    /// CR 701.40b, 701.58b: independent of any printed turn-up permission.
+    pub(super) fn mana_turn_up(self, front: &Characteristics) -> bool {
+        match self {
+            Self::Cloaked | Self::Manifested => {
+                front.has_type(CardKind::Creature) && !front.has_type(CardKind::Land)
+            }
+            Self::Cast | Self::Disguised | Self::Listed(_) => false,
+        }
+    }
+
     pub(super) fn definition(self, txn: &RulesTxn) -> Result<&Definition, String> {
         match self {
+            Self::Cloaked | Self::Disguised => Ok(&WARDED),
             Self::Cast | Self::Manifested => Ok(face_down_definition()),
             Self::Listed(i) => listings(txn)
                 .get(i as usize)
@@ -411,12 +552,11 @@ fn special_action_cost(
             }
             match route {
                 // CR 702.37e, 702.168d: its face-up characteristics have
-                // morph or megamorph after every ability change (CR 613.1f).
+                // a printed cost after every ability change (CR 613.1f).
                 FaceUpRoute::Morph => {
-                    let morph = definition
-                        .face_down
-                        .as_ref()
-                        .ok_or("a face-down permanent without a morph cost cannot turn face up")?;
+                    let morph = definition.face_down.as_ref().ok_or(
+                        "a face-down permanent without a printed cost cannot turn face up",
+                    )?;
                     let mut face_up = txn.fork();
                     face_up
                         .rules_mut()
@@ -425,20 +565,18 @@ fn special_action_cost(
                         .ok_or("missing face-down object")?
                         .face_down = None;
                     if face_up.printed_abilities_lost(object)? {
-                        return Err("its face-up permanent would have no morph ability".into());
+                        return Err("its face-up permanent would have no turn-up ability".into());
                     }
                     Ok(morph.cost.clone())
                 }
-                // CR 701.40b, 107.3g: a manifested creature card's mana cost,
+                // CR 701.40b, 701.58b, 107.3g: a manifested or cloaked creature card's mana cost,
                 // each X zero.
                 FaceUpRoute::ManaCost => {
                     let front = &definition.characteristics;
-                    if o.face_down != Some(FaceDown::Manifested)
-                        || !front.has_type(CardKind::Creature)
-                        || front.has_type(CardKind::Land)
-                    {
+                    if !o.face_down.is_some_and(|origin| origin.mana_turn_up(front)) {
                         return Err(
-                            "only a manifested creature card turns up for its mana cost".into()
+                            "only a manifested or cloaked creature card turns up for its mana cost"
+                                .into(),
                         );
                     }
                     Ok(front.mana_cost.clone())

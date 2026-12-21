@@ -11,6 +11,7 @@ const BLOODGHAST: &str = record!("e97f9c2b-b41e-4f36-9245-77c0ac125647");
 const SCOURGE: &str = record!("32972d7a-c7c6-437c-8e7c-6c7d56b130e4");
 const LIER: &str = record!("f224db3d-cdd2-43f2-b625-4b861efa6449");
 const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+const NOTE: &str = record!("49c0aac5-d650-4ada-a194-3bf77f104bc1");
 const HEMOPHAGE: &str = record!("46bfdcec-7cdc-413e-aa77-ed98b64f147b");
 const DEMONIC_EMBRACE: &str = record!("d185c829-ef12-403a-a071-7520a0293d4a");
 
@@ -41,6 +42,14 @@ fn alternative_cost_and_graveyard_scenarios() {
             "any; 0H Dreamtail Heron; 0B Grizzly Bears; 0B Island*4; 1H Unsummon; 1B Island; libs Island*4",
             "cast 0; add_cost mutate; t 1; pay 2..=5; pass; cast 6; t 1; pay 7; settle_order",
             "zone 1=H0; zone 0=B; pt 0=3/4; kw 0=Flying; hand 0=1",
+        ),
+        (
+            // CR 702.140e, 731.2e: covered by a face-up card, a cloaked creature keeps its ward.
+            "mutate over a cloaked creature keeps its ward",
+            &[NOTE, HERON],
+            "any; 0B Ransom Note; 0L Grizzly Bears; 0H Dreamtail Heron; 0B Island*6; 1H Unsummon; 1B Island; libs Island*4",
+            "act 0; mode 0; pay 3,4; settle; chk face_down 1=y; cast 2; add_cost mutate; t 1; pay 5..=8; choice; inst 0; settle_order; pass; cast 9; t 1; pay 10; req; chk stack=2; choice; restore; opt n; settle",
+            "zone 9=G1; zone 1=B; face_down 1=n; pt 1=3/4; kw 1=Flying",
         ),
         (
             "evoke decline reverses when short on mana",

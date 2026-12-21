@@ -599,7 +599,7 @@ fn player_expr_reads_board(expr: &mtg_contracts::kir::PlayerExpr) -> bool {
 pub(in crate::engine) fn pred_reads_board(pred: &mtg_contracts::kir::Pred) -> bool {
     use mtg_contracts::kir::{Atom, Ref};
     pred.0.iter().any(|atom| match atom {
-        Atom::SharesValue { .. } | Atom::History { .. } => true,
+        Atom::FaceUp | Atom::FaceDown | Atom::SharesValue { .. } | Atom::History { .. } => true,
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => value.as_fixed().is_none(),
@@ -1046,10 +1046,19 @@ fn object_triggered_abilities(
             {
                 continue;
             }
-            let (key, index) = values.origin(copiable_identity::AbilityList::Triggered, index)?;
+            let (ability, key) = match FaceDown::ability_origin(txn, txn.current(object)?, index)? {
+                Some((origin, index)) => {
+                    (EffectiveTriggerAbility::FaceDown { origin, index }, None)
+                }
+                None => {
+                    let (key, index) =
+                        values.origin(copiable_identity::AbilityList::Triggered, index)?;
+                    (EffectiveTriggerAbility::Intrinsic { index }, Some(key))
+                }
+            };
             abilities.push(HeldTrigger {
-                ability: EffectiveTriggerAbility::Intrinsic { index },
-                key: Some(key),
+                ability,
+                key,
                 definition,
             });
         }

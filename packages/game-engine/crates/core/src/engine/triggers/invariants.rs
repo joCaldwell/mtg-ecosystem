@@ -332,6 +332,7 @@ fn validate_trigger_source(
     }
     let intrinsic = match ability {
         EffectiveTriggerAbility::Gained { .. }
+        | EffectiveTriggerAbility::FaceDown { .. }
         | EffectiveTriggerAbility::Intrinsic { .. }
         | EffectiveTriggerAbility::Granted { .. } => Some(txn.effective_trigger(key, ability)?),
         EffectiveTriggerAbility::Followup { .. } => None,
@@ -1847,6 +1848,7 @@ fn validate_trigger_occurrence<'a>(
         && (!matches!(
             ability,
             EffectiveTriggerAbility::Gained { .. }
+                | EffectiveTriggerAbility::FaceDown { .. }
                 | EffectiveTriggerAbility::Intrinsic { .. }
                 | EffectiveTriggerAbility::Granted { .. }
         ) || matches!(
@@ -2509,6 +2511,12 @@ fn effective_trigger(
     match ability {
         EffectiveTriggerAbility::Gained { gained: origin } => {
             origin.triggered(txn).map(std::borrow::Cow::Borrowed)
+        }
+        EffectiveTriggerAbility::FaceDown { origin, index } => {
+            if key.is_some() {
+                return Err("face-down trigger with a printed key".into());
+            }
+            origin.trigger(txn, index).map(std::borrow::Cow::Borrowed)
         }
         EffectiveTriggerAbility::Intrinsic { index } => txn
             .face_definition(key.ok_or("intrinsic trigger without its values key")?)?

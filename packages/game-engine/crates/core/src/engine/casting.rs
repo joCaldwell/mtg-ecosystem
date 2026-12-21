@@ -837,7 +837,7 @@ fn proposal_values<'a>(
         completion_costs: None,
         id: ObjectId { face, ..object.id },
         controller: player,
-        face_down: face_down.then_some(FaceDown::Cast),
+        face_down: FaceDown::cast(txn, object.id.card, face_down)?,
         ..object.clone()
     };
     txn.proposal_characteristics(&spell, printed)
@@ -873,7 +873,7 @@ fn face_down_announcement(
     }
     let play_permission = if matches!(object.zone, Zone::Library { .. }) {
         let proposal = Object {
-            face_down: Some(FaceDown::Cast),
+            face_down: FaceDown::cast(txn, card, true)?,
             ..object.clone()
         };
         Some(
@@ -885,7 +885,7 @@ fn face_down_announcement(
     } else {
         None
     };
-    let face_down = face_down::face_down_definition();
+    let face_down = txn.proposal_definition(object.id, true)?;
     let program = face_down
         .spell
         .as_ref()
@@ -1180,7 +1180,7 @@ fn quote_face_down_cast_cost(
         .objects
         .get_mut(&object.card)
         .ok_or("missing face-down quote card")?
-        .face_down = Some(FaceDown::Cast);
+        .face_down = FaceDown::cast(txn, object.card, true)?;
     fork.casting_cost(
         proposal.original_object,
         viewer,

@@ -140,6 +140,9 @@ export function addYield(yields: readonly PriorityYield[], y: PriorityYield): re
   return [...yields.filter((other) => other.kind !== y.kind || (y.kind === 'object' && other.kind === 'object' && other.id !== y.id)), y];
 }
 
+/** The yields in force and the turn under Full control. */
+export interface HeldPasses { readonly yields: readonly PriorityYield[]; readonly fullTurn: number | null }
+
 /** A yield as the host's autopilot holds it: names left out. */
 export function hostYield({ at, ...y }: PriorityYield): NonNullable<PassStops['yields']>[number] {
   const until = y.kind === 'object' ? { kind: y.kind, id: y.id, covers: [...y.covers] }

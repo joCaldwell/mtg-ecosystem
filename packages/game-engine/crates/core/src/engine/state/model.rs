@@ -273,12 +273,16 @@ impl StackInstance {
 }
 /// CR 708.2a: how a face-down spell or permanent came to be face down,
 /// which decides how it may be turned face up.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FaceDown {
-    /// CR 702.37c, 702.168a: cast face down for a printed face-down cost,
+    /// CR 702.37c: cast face down for a printed face-down cost,
     /// or resolved from such a spell.
     Cast,
+    /// CR 702.168b: cast with disguise.
+    Disguised,
+    /// CR 701.58a: cloaked by an effect.
+    Cloaked,
     /// CR 701.40a: manifested from a library; turned face up for its mana
     /// cost if it is a creature card (CR 701.40b) or for a printed
     /// face-down cost (CR 701.40c).

@@ -167,7 +167,7 @@ pub(super) fn battlefield_target_atom(
         | Atom::Color { .. }
         | Atom::NotColor { .. }
         | Atom::Designated {..} | Atom::Tapped
-        | Atom::Untapped
+        | Atom::Untapped | Atom::FaceUp | Atom::FaceDown
         | Atom::Attacking { .. } | Atom::Unblocked
         | Atom::Blocking
         | Atom::Token

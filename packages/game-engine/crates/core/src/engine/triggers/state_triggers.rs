@@ -41,7 +41,11 @@ fn state_trigger_sources(txn: &RulesTxn) -> Arc<[ObjectId]> {
 
 /// CR 603.8: a state trigger doesn't trigger again while its earlier
 /// instance from this incarnation waits to be put on the stack or is on it.
-fn instance_exists(txn: &RulesTxn, source: ObjectId, held: &ability_layers::HeldTrigger<'_>) -> bool {
+fn instance_exists(
+    txn: &RulesTxn,
+    source: ObjectId,
+    held: &ability_layers::HeldTrigger<'_>,
+) -> bool {
     let event = TriggerOccurrenceId::State(StateOccurrenceId {
         state_source: source,
     });

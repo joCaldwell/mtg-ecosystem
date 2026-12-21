@@ -7,10 +7,10 @@ export function connectionLabel(snapshot: ReadSnapshot): string {
     case 'owning': return 'Acquiring seat ownership';
     case 'blocked': return 'Seat open in another tab';
     case 'locks-unavailable': return 'Browser ownership unavailable';
-    case 'authenticating': return 'Verifying table identity';
+    case 'authenticating': return snapshot.retry > 0 ? 'Reconnecting' : 'Verifying table identity';
     case 'pending': return 'Waiting for a committed view';
     case 'ready': return `Connected, Seat ${(snapshot.binding?.viewer ?? 0) + 1}`;
-    case 'retrying': return `Reconnecting, attempt ${snapshot.retry} of 4`;
+    case 'retrying': return snapshot.read ? 'Reconnecting' : `Reconnecting, attempt ${snapshot.retry} of 4`;
     case 'rate-limited': return 'Rate limit or possible contention';
     case 'unavailable': return 'Host temporarily unavailable';
     case 'disconnected': return 'Connection lost';
@@ -30,7 +30,7 @@ export function connectionDetail(snapshot: ReadSnapshot): string {
     case 'rate-limited': return 'Automatic retries stopped. This may be rate limiting or another client using the seat; it does not establish which client owns it. Resolve the cause before reimporting.';
     case 'unavailable': return 'The host is unavailable and automatic reads have stopped. The retained view may be stale. Reimport when the host is ready.';
     case 'disconnected': return 'Automatic retries stopped. The retained view may be stale. Check the local host and reimport to reconnect.';
-    case 'retrying': return `${snapshot.failure === 'rate-limited' ? 'The host reported HTTP 429.' : snapshot.failure === 'unavailable' ? 'The host reported HTTP 503.' : 'The network request failed.'} Retained observations may be stale; no action is sent.`;
+    case 'retrying': return `${snapshot.failure === 'rate-limited' ? 'The host reported HTTP 429.' : snapshot.failure === 'unavailable' ? 'The host is unavailable.' : 'The network request failed.'} Retained observations may be stale; no action is sent.`;
     case 'pending': return 'The host has no committed observation for this seat yet. The session will keep reading.';
     case 'ended': return 'The host published a rules outcome. Read polling has stopped and this tab released ownership.';
     case 'ready': return snapshot.command.phase === 'disabled' ? 'Read-only session. No choices or automatic moves are submitted.' : 'Only explicit opening-hand confirmations can send a choice. Later decisions are unavailable.';

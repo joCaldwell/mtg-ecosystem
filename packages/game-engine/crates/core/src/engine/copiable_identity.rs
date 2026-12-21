@@ -6,7 +6,7 @@
 mod merged;
 use super::*;
 pub(in crate::engine) use merged::MergedPool;
-pub(crate) use merged::{AbilityList, MergedDefinition};
+pub(crate) use merged::{AbilityList, ComponentValues, MergedDefinition};
 use mtg_contracts::ClauseAt;
 use mtg_contracts::kir::{Change, CopyException, GrantedAbility, Supertype};
 
@@ -1098,11 +1098,7 @@ fn fact_has_values(
     })
 }
 
-fn static_origin(
-    txn: &RulesTxn,
-    object: ObjectId,
-    index: u32,
-) -> Result<(ValuesKey, u32), String> {
+fn static_origin(txn: &RulesTxn, object: ObjectId, index: u32) -> Result<(ValuesKey, u32), String> {
     txn.copiable_values(CopiableView::Live(object))?
         .origin(AbilityList::Statics, index)
 }
@@ -1276,6 +1272,22 @@ fn copiable_values<'txn: 'c, 'c>(
         ),
         CopiableView::Stack(entry) => {
             let source = entry.source_id()?;
+            if let StackKind::Triggered {
+                ability: EffectiveTriggerAbility::FaceDown { origin, .. },
+                ..
+            } = entry.kind
+            {
+                return Ok(CopiableValues {
+                    copied_face: false,
+                    definition: origin.definition(txn)?,
+                    face: CardFace::Front,
+                    card: None,
+                    key: None,
+                    changes: &[],
+                    lock: None,
+                    merged: None,
+                });
+            }
             if !entry.kind.is_spell() {
                 // CR 113.7a: an ability is read from the face it came from.
                 let key = entry.program_key()?;
@@ -1293,7 +1305,7 @@ fn copiable_values<'txn: 'c, 'c>(
             (
                 source.card,
                 entry.program_face(),
-                txn.is_face_down(source).then_some(FaceDown::Cast),
+                FaceDown::cast(txn, source.card, txn.is_face_down(source))?,
                 false,
                 None,
                 None,
@@ -1305,7 +1317,7 @@ fn copiable_values<'txn: 'c, 'c>(
         } => (
             original.card,
             original.face,
-            face_down.then_some(FaceDown::Cast),
+            FaceDown::cast(txn, original.card, face_down)?,
             false,
             None,
             None,

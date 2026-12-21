@@ -8190,6 +8190,10 @@
       ],
       "type": "object"
     },
+    "VisibleAbilityLine": {
+      "description": "Public text from a current ability, independent of any printed card or action key.",
+      "type": "string"
+    },
     "VisibleActivationBan": {
       "description": "CR 602.5, 605.1a: activated abilities forbidden on a permanent.",
       "enum": [
@@ -9688,6 +9692,13 @@
         },
         "face_down": {
           "type": "boolean"
+        },
+        "face_down_abilities": {
+          "description": "CR 708.2, 613.1f: current abilities from face-down values, including copies.",
+          "items": {
+            "$ref": "#/$defs/VisibleAbilityLine"
+          },
+          "type": "array"
         },
         "faces": {
           "anyOf": [

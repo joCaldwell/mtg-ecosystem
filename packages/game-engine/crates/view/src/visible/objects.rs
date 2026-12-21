@@ -169,6 +169,9 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub attachments: Vec<H>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<String>,
+    /// CR 708.2, 613.1f: current abilities from face-down values, including copies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub face_down_abilities: Vec<VisibleAbilityLine>,
     /// CR 702.16a: non-color protection abilities on face-up battlefield objects (display text).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub protection_qualities: Vec<String>,
@@ -306,6 +309,7 @@ impl<H, E> VisibleObject<H, E> {
             attached_player: self.attached_player,
             attachments: self.attachments.into_iter().map(&mut convert).collect(),
             keywords: self.keywords,
+            face_down_abilities: self.face_down_abilities,
             protection_qualities: self.protection_qualities,
             keyword_changes: self.keyword_changes,
             granted_abilities: self
@@ -356,6 +360,7 @@ impl<H, E> VisibleObject<H, E> {
             attached_player: self.attached_player,
             attachments: self.attachments.iter().map(&mut convert).collect(),
             keywords: self.keywords.clone(),
+            face_down_abilities: self.face_down_abilities.clone(),
             protection_qualities: self.protection_qualities.clone(),
             keyword_changes: self.keyword_changes.clone(),
             granted_abilities: self

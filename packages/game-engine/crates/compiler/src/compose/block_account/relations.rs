@@ -110,11 +110,13 @@ pub(super) fn keyword_cost(keyword: &str) -> KeywordCost {
         // 702.94a: the owner casting a madness or miracle card).
         "buyback" | "dash" | "entwine" | "escalate" | "escape" | "evoke" | "flashback"
         | "foretell" | "kicker" | "madness" | "miracle" | "multikicker" | "mutate" | "overload"
-        | "spectacle" | "squad" | "disturb" => KeywordCost::Payer(ControllerRole::ProspectiveCaster),
+        | "spectacle" | "squad" | "disturb" => {
+            KeywordCost::Payer(ControllerRole::ProspectiveCaster)
+        }
         // CR 116.2c, 702.37c: turning a face-down permanent up is the
         // special-action player's.
         // CR 702.62a: suspend's exile cost too.
-        "megamorph" | "morph" | "suspend" => {
+        "disguise" | "megamorph" | "morph" | "suspend" => {
             KeywordCost::Payer(ControllerRole::SpecialActionPlayer)
         }
         // CR 702.21a: ward's cost is paid by the player whose spell or

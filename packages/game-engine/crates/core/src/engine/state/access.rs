@@ -301,6 +301,17 @@ fn program_for<'a>(
     stack: &'a StackInstance,
 ) -> Result<&'a SpellProgram, RuleError> {
     if let StackKind::Triggered {
+        ability: EffectiveTriggerAbility::FaceDown { origin, index },
+        ..
+    } = stack.kind
+    {
+        if stack.source_key.is_some() {
+            return Err("face-down program with a printed key".into());
+        }
+        let ability = origin.trigger(txn, index)?;
+        return selected(&ability.program, ability.modal.as_ref(), stack.mode_mask);
+    }
+    if let StackKind::Triggered {
         ability: EffectiveTriggerAbility::Rule { ability },
         ..
     } = &stack.kind
@@ -338,7 +349,9 @@ fn program_face(txn: &RulesTxn, stack: &StackInstance) -> Option<copiable_identi
         StackKind::Spell => None,
         StackKind::Triggered { ability, .. } if ability.emblem_origin(txn).is_some() => None,
         StackKind::Triggered { ability, .. } => match ability {
-            EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. } => None,
+            EffectiveTriggerAbility::FaceDown { .. }
+            | EffectiveTriggerAbility::Rule { .. }
+            | EffectiveTriggerAbility::Emblem { .. } => None,
             EffectiveTriggerAbility::Granted { key, .. } => Some(key),
             EffectiveTriggerAbility::Followup { creator, cursor } => txn
                 .resolution_trigger_key(ResolutionTriggerKey { creator, cursor })
@@ -386,6 +399,9 @@ pub(in crate::engine) fn ability_program<'a>(
                 }
                 let a = origin.triggered(txn)?;
                 selected(&a.program, a.modal.as_ref(), mask)
+            }
+            EffectiveTriggerAbility::FaceDown { .. } => {
+                Err("face-down ability cannot have a printed program key".into())
             }
             EffectiveTriggerAbility::Intrinsic { index } => {
                 let ability = txn
