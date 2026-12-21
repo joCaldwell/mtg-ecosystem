@@ -234,9 +234,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   }, []);
 
   // The selection is what the shown side can act on: the shared zones and its
-  // own cards, never a hand or pile of a seat no longer shown.
+  // own cards, never a hand or pile of a seat no longer shown, nor a card merged under another.
   const selectedIds = c.ui.selected.filter((id) =>
-    !!f.objects[id] && (f.objects[id]!.owner === side || f.zones.battlefield.includes(id) || f.zones.stack.includes(id)));
+    !!f.objects[id] && !f.zones.battlefield.some((top) => f.objects[top]!.covered?.includes(id)) && (f.objects[id]!.owner === side || f.zones.battlefield.includes(id) || f.zones.stack.includes(id)));
   const selected = useMemo(() => new Set(selectedIds), [selectedIds.join(" ")]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinned = c.ui.pinned && f.objects[c.ui.pinned] ? c.ui.pinned : null;
   const looking = scry !== null;

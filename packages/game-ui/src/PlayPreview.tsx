@@ -99,11 +99,12 @@ function placeBeside(lines: HTMLElement, { left, top, width, floor, bounds, card
     lines.toggleAttribute('data-over', clear === undefined);
     return { clear: clear !== undefined, fits: tall <= low - high };
   };
-  // Wider only when that spares the card or the lines need it.
   const narrow = Math.min(PREVIEW_W, room), first = at(narrow);
   if (first.clear) return;
-  const second = at(Math.min(PREVIEW_W * 2, room));
-  if (first.fits && !second.clear) at(narrow);
+  // Wider only when that spares the card or the lines need it, else as slim as the space between the card and the face.
+  const wide = Math.min(PREVIEW_W * 2, room), between = (before >= after ? left - card.right : card.left - left - width) - 2 * gap;
+  if (at(wide).clear || (between >= PREVIEW_W / 2 && between < narrow && at(between).clear)) return;
+  at(first.fits ? narrow : wide);
 }
 
 /** A large, readable view of the hovered or focused card, placed by PlayTable

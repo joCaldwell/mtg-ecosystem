@@ -209,14 +209,14 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
   const attackLabel = (attack: View['combat'][number]) => attack.defender_removed ? `Attacking ${name(attack.defender)}'s planeswalker, which has left`
     : attack.planeswalker ? `Attacking ${faceOf(byHandle.get(attack.planeswalker), printed, images).name} (${name(attack.defender)})`
       : `Attacking ${name(attack.defender)}`;
-  /** A card beneath the one a merged permanent shows. It adds its abilities (CR 702.140e) unless
-   * the permanent is face down (CR 613.2b); core leaves out what this viewer may not see of it. */
+  /** A card beneath the one a merged permanent shows, with the abilities it adds (CR 702.140e);
+   * core leaves out what this viewer may not see of it. */
   const under = (object: VisibleObject, { oracle_id, name: called, face_down, text }: NonNullable<VisibleObject['merged']>[number]): PlayCovered => {
     const card = printed.cards.get(oracle_id)?.faces.find((f) => f.name === called);
     const face = { name: called ?? 'Token', image: card?.image_url ? images(card.image_url, 'battlefield') : null, manaCost: card?.mana_cost ?? null, typeLine: card?.type_line ?? null, text: card?.oracle_text ?? text ?? null };
     const tag = oracle_id && view.commanders.some((c) => c.oracle_id === oracle_id && c.history.owner === object.owner) ? { tag: 'Commander' } : {};
     if (face_down) return { face: EXILED_FACE_DOWN, faceDown: true, ...(called ? { hiddenFace: face, ...tag } : {}) };
-    return { face, ...tag, ...(object.face_down || !text ? {} : { rules: text.split('\n') }) };
+    return { face, ...tag, ...(text ? { rules: text.split('\n') } : {}) };
   };
   const card = (object: VisibleObject): PlayCard => {
     const attack = attacks.get(object.handle);
