@@ -305,21 +305,18 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             }
         }
     }
-    // CR 605.3a,c: exclude every alternative using this same tap or
-    // sacrifice. Other priced sources may fund it, even cyclically here:
-    // the ceiling deliberately makes no assumptions about activation order.
     let mut funds_mana = vec![false; rules.len()];
     let mut outputs = vec![];
     for (id, taps, group, best) in groups {
-        // CR 605.3a,c: exclude every alternative using this same tap or
-        // sacrifice. Other priced sources may fund it, even cyclically here:
-        // the ceiling deliberately makes no assumptions about activation order.
         if !rules.is_empty() && !group.priced.is_empty() {
             let use_on = txn.activation_mana_use(id, None);
             for (funds, rule) in funds_mana.iter_mut().zip(&rules) {
                 *funds |= use_on.as_ref().map_or(true, |use_on| use_on.permits(rule));
             }
         }
+        // CR 605.3a,c: exclude every alternative using this same tap or
+        // sacrifice. Other priced sources may fund it, even cyclically here:
+        // the ceiling deliberately makes no assumptions about activation order.
         outputs.push((id, taps, group.best(Some(without(optimistic, best)))?));
     }
     let mut ceiling = ManaCeiling {

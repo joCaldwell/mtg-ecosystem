@@ -166,9 +166,9 @@ fn cast_short(
         return None;
     }
     let printed = &def.characteristics;
-    let values = casting::proposal_values(txn, object, face, face_down, player, printed).ok()?;
+    let values = || casting::proposal_values(txn, object, face, face_down, player, printed);
     let blocked = |program: &SpellProgram| {
-        txn.spell_proposal_obstacle(program, player, &values, card)
+        txn.spell_proposal_obstacle(program, player, &*values().ok()?, card)
             .ok()
             .map(|obstacle| obstacle.is_some())
     };
@@ -197,7 +197,7 @@ fn cast_short(
     let mana = ceiling
         .for_use(|| {
             Ok(payments::ManaUse::Spell {
-                spell: values.clone().into_owned(),
+                spell: values()?.into_owned(),
                 x_cost: def.announces_x(),
             })
         })
