@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cachePrune, digest, engineCheckPlans, measuredCommand, nativeEnvironment, nativeLock, parseCheckArguments, pinnedRust, runCheckPhases, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
-import { changedPaths, runFastGate } from "./check-engine-fast-gate.ts";
+import { changedPaths, runFastCheck, runFastGate } from "./check-engine-fast-gate.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { mode, planOnly, help } = parseCheckArguments(process.argv.slice(2));
@@ -38,7 +38,9 @@ try {
     try {
       const result = mode === "gate"
         ? await runFastGate({ ...options, lockFd }, changedPaths(root))
-        : await runCheckPhases(phases, { ...options, lockFd });
+        : mode === "check"
+          ? await runFastCheck({ ...options, lockFd })
+          : await runCheckPhases(phases, { ...options, lockFd });
       record({ kind: "phases-complete", mode, code: result.code, completed: result.completed, failed: result.failed });
       process.exitCode = result.code;
       // Pass or fail, prune under the held lock; it never changes the exit status.

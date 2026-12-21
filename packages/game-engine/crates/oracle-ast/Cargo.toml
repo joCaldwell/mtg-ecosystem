@@ -10,7 +10,11 @@ publish.workspace = true
 # compiler edits never recompile the generated serde code.
 [dependencies]
 serde.workspace = true
+serde_core.workspace = true
 serde_json.workspace = true
+
+[build-dependencies]
+syn.workspace = true
 
 [lints]
 workspace = true

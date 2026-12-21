@@ -27,13 +27,23 @@ mtg-view = { path = "packages/game-engine/crates/view" }
 mtg-observe = { path = "packages/game-engine/crates/observe" }
 mtg-sim = { path = "packages/game-engine/crates/sim" }
 
-serde = { version = "1.0", features = ["derive"] }
+serde = { version = "1.0", features = ["derive", "alloc"] }
+# Feature-unification pins: these already-transitive crates otherwise gain
+# extra features under `--workspace` (from `axum`, `jsonschema`, `numpy`, `pyo3`),
+# causing `-p <crate>` builds, `production-check`, doc-tests and `scenario-capture`
+# to recompile a second copy of the engine. Pinning their unified feature sets
+# keeps one compiled copy across every Cargo selection.
+serde_core = { version = "1.0", features = ["alloc", "result", "std"] }
 # float_roundtrip unifies serde_json with the host's jsonschema feature set, so
 # every selection (one crate or the workspace) shares one compiled copy.
 serde_json = { version = "1.0", features = ["raw_value", "float_roundtrip"] }
 schemars = "=1.2.3"
 num-bigint = "0.4"
+num-integer = { version = "0.1", features = ["i128", "std"] }
 num-traits = "0.2"
+regex-automata = { version = "0.4", features = ["dfa-search", "perf"] }
+memchr = { version = "2.8", features = ["alloc", "std"] }
+syn = { version = "3.0.9", features = ["full", "extra-traits", "visit-mut"] }
 sha2 = "0.10"
 mtg-contracts = { path = "packages/game-engine/crates/contracts" }
 mtg-de = { path = "packages/game-engine/crates/de" }

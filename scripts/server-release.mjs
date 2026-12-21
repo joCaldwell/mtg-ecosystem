@@ -71,12 +71,38 @@ const SDK_INPUT_PATHS = [
   'packages/game-server/tools/client-artifacts.ts', 'packages/game-server/tools/presentation.schema.json',
 ];
 
-const filterReleaseTree = listing => listing.split('\n').filter(line => {
+const CAPTURE_CRATES = new Set(['de', 'oracle-ast', 'contracts', 'compiler', 'view', 'observe', 'core', 'witness']);
+const isTestOnlySource = file => file.split('/').some(part => {
+  const stem = part.endsWith('.rs') ? part.slice(0, -3) : part;
+  return stem === 'tests' || stem.endsWith('_tests');
+});
+
+export const filterReleaseTree = listing => listing.split('\n').filter(line => {
   const file = line.split('\t')[1];
   if (!file) return false;
   if (file.startsWith('packages/game-engine/crates/witness/') || file.startsWith('packages/game-engine/crates/core-tests/')) return false;
   if (file.startsWith('packages/game-engine/crates/') && /\/(tests|examples|benches)\//.test(file)) return false;
   return true;
+}).join('\n');
+
+// Exact compile inputs of `mtg-witness --bin scenario-capture`: excludes
+// packages/game-server, crates outside its normal dep closure (sim, env,
+// build-id, core-tests), test/example/bench sources, and witness-only card
+// fixtures that compiler/build.rs skips.
+export const filterCaptureTree = listing => listing.split('\n').filter(line => {
+  const file = line.split('\t')[1];
+  if (!file) return false;
+  if (file === 'Cargo.toml' || file === 'Cargo.lock' || file === 'rust-toolchain.toml') return true;
+  if (file.startsWith('packages/game-engine/tests/fixtures/')) {
+    return !file.startsWith('packages/game-engine/tests/fixtures/witness-only/cards/');
+  }
+  if (file.startsWith('packages/game-engine/crates/')) {
+    const crate = file.slice('packages/game-engine/crates/'.length).split('/', 1)[0];
+    if (!CAPTURE_CRATES.has(crate)) return false;
+    if (/\/(tests|examples|benches)\//.test(file) || isTestOnlySource(file)) return false;
+    return true;
+  }
+  return false;
 }).join('\n');
 
 const checkout = async root => ({
@@ -139,12 +165,17 @@ const releaseAssets = async tag => {
   if (![ASSET, PLAYABLE, 'SHA256SUMS'].every(name => names.has(name))) throw new Error(`GitHub release ${tag} is missing assets; delete it and ship again`);
 };
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-  scenario: { type: 'string' }, commit: { type: 'string' }, out: { type: 'string' }, 'unpack-to': { type: 'string' },
-  'dry-run': { type: 'boolean' }, 'skip-witness': { type: 'boolean' },
-} });
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const { values, positionals } = isMain
+  ? parseArgs({ allowPositionals: true, options: {
+    scenario: { type: 'string' }, commit: { type: 'string' }, out: { type: 'string' }, 'unpack-to': { type: 'string' },
+    'dry-run': { type: 'boolean' }, 'skip-witness': { type: 'boolean' },
+  } })
+  : { values: {}, positionals: [] };
 const command = positionals[0];
-if (positionals.length !== 1 || !['build', 'publish', 'ship', 'fill', 'frames'].includes(command)) throw new Error('Usage: server-release.mjs build|publish|ship|fill|frames (see the header)');
+if (isMain && (positionals.length !== 1 || !['build', 'publish', 'ship', 'fill', 'frames'].includes(command))) {
+  throw new Error('Usage: server-release.mjs build|publish|ship|fill|frames (see the header)');
+}
 
 /** The pinned Node archive from the input store, downloading it once. */
 function nodeArchive(scratch) {
@@ -321,6 +352,7 @@ function pruneCache(dir, limit = 5) {
 }
 
 const BIN_CACHE = join(BUILD_ROOT, 'bin-cache');
+const CAPTURE_CACHE = join(BUILD_ROOT, 'capture-cache');
 const RELEASE_BINS = ['mtg-server', 'mtg-sim'];
 const CAPTURE = 'scenario-capture';
 const BINARY_PROFILE = 'release-opt2-lto-off-strip-v2';
@@ -328,13 +360,17 @@ const key = input => sha256(input).slice(0, 24);
 const engineTree = commit => textAsync('git', ['-C', repo, 'ls-tree', '-r', commit, '--', ...ENGINE_INPUT_PATHS]);
 const releaseKey = (compiler, tree) => key(`${compiler}\n${BINARY_PROFILE}\n${filterReleaseTree(tree)}`);
 
-// Preserve the release cache key. A witness-only change replaces just the
-// capture variant. The unfiltered tree includes the pinned fixture records.
-function binaryPaths(compiler, tree) {
+// Release binaries and scenario-capture live in independent content-addressed
+// caches: server/sim/test-only changes never invalidate a cached capture binary.
+export function binaryPaths(compiler, tree) {
   const engineKey = releaseKey(compiler, tree);
-  const dir = join(BIN_CACHE, engineKey);
-  const captureKey = key(`${engineKey}\n${BINARY_PROFILE}\n${tree}`);
-  return { engineKey, dir, capture: join(dir, 'captures', captureKey) };
+  const captureKey = key(`${compiler}\n${BINARY_PROFILE}\n${filterCaptureTree(tree)}`);
+  return {
+    engineKey,
+    captureKey,
+    dir: join(BIN_CACHE, engineKey),
+    capture: join(CAPTURE_CACHE, captureKey),
+  };
 }
 
 function manifest(dir) {
@@ -376,7 +412,7 @@ async function buildBinaries(commit, source, { fill = false, logFile } = {}) {
     engineTree(commit),
   ]);
   const catalogKey = releaseKey(compiler, catalogTree);
-  const { engineKey, dir, capture } = binaryPaths(compiler, tree);
+  const { engineKey, captureKey, dir, capture } = binaryPaths(compiler, tree);
   const target = join(BUILD_ROOT, 'target');
   const env = {
     ...process.env,
@@ -395,7 +431,9 @@ async function buildBinaries(commit, source, { fill = false, logFile } = {}) {
     const hit = receipt?.compiler === compiler
       && bins.every(bin => verified(directory, bin, receipt.hashes?.[bin]));
     if (!hit) {
-      const args = bins.flatMap(bin => ['-p', bin === CAPTURE ? 'mtg-witness' : bin, '--bin', bin]);
+      const args = bins.flatMap(bin => bin === CAPTURE
+        ? ['-p', 'mtg-witness', '--features', 'scenario-capture', '--bin', bin]
+        : ['-p', bin, '--bin', bin]);
       await loggedRun(logFile, 'sh', ['scripts/engine-env.sh', 'cargo', 'build', '--locked', '--release', ...args], { cwd: source, env });
       install(directory, compiler, target, bins);
     }
@@ -407,9 +445,9 @@ async function buildBinaries(commit, source, { fill = false, logFile } = {}) {
   const engineCacheHit = await ensure(dir, fill || !catalogCached ? RELEASE_BINS : ['mtg-server']);
   // Never unify the witness crate's testkit features with a release build.
   const captureCacheHit = fill && await ensure(capture, [CAPTURE]);
-  if (fill) pruneCache(join(dir, 'captures'));
+  if (fill) pruneCache(CAPTURE_CACHE);
   pruneCache(BIN_CACHE);
-  return { engineKey, catalogKey, engineCacheHit, captureCacheHit };
+  return { engineKey, captureKey, catalogKey, engineCacheHit, captureCacheHit };
 }
 
 const scenarioCommit = () => text('git', ['-C', repo, 'rev-parse', '--verify', '--end-of-options', `${values.commit ?? 'origin/main'}^{commit}`]);
@@ -1060,4 +1098,4 @@ async function ship() {
   say(`shipped in ${(timings.total / 1000).toFixed(1)}s; running servers update automatically (${tag})`);
 }
 
-await ({ build, publish, ship, fill, frames })[command]();
+if (isMain) await ({ build, publish, ship, fill, frames })[command]();
