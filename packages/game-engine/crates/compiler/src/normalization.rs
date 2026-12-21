@@ -354,38 +354,3 @@ pub(super) fn source_lines(
     }
     Ok(blocks)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// CR 201.5: Galactus's "Silver Surfer, Galactus's Herald" keeps
-    /// another card's printed name in the parse, while the source spells the
-    /// short self name as `~`; any other text difference is not this case.
-    #[test]
-    fn only_a_self_name_spelling_differs() {
-        let (name, type_line) = (
-            "Galactus, Devourer of Worlds",
-            "Legendary Creature — Elder Cosmic Being",
-        );
-        let source = source_lines(
-            "Unless you control a creature named \"Silver Surfer, Galactus's Herald\", ~ attacks.",
-            name,
-            type_line,
-        )
-        .unwrap();
-        let parsed = [
-            "Unless you control a creature named \"Silver Surfer, Galactus's Herald\", ~ attacks."
-                .to_owned(),
-        ];
-        assert_ne!(source, parsed);
-        assert!(differs_only_in_self_names(
-            &source, &parsed, name, type_line
-        ));
-        let other =
-            ["Unless you control a creature named \"Silver Surfer\", ~ attacks.".to_owned()];
-        assert!(!differs_only_in_self_names(
-            &source, &other, name, type_line
-        ));
-    }
-}

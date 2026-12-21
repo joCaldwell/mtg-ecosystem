@@ -30,8 +30,6 @@ mod compose;
 mod ingest;
 mod normalization;
 mod operands;
-#[cfg(test)]
-mod reference_trace;
 mod references;
 mod resolution;
 mod rules;

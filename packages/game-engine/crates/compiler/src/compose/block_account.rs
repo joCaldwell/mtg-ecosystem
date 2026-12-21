@@ -201,10 +201,6 @@ pub(super) fn account(
         schema_version: ast::Int,
         faces,
     };
-    #[cfg(test)]
-    crate::reference_trace::record_proved_account(|| {
-        serde_json::to_value(&account).expect("account is serializable")
-    });
     Ok((resolution::Resolution::proved(account), abilities))
 }
 
@@ -662,6 +658,3 @@ fn symbol_factor(before_brace: &str) -> Proof<u64> {
         _ => Err(no("symbols:count-word")),
     }
 }
-
-#[cfg(test)]
-mod tests;

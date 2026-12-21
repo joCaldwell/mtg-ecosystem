@@ -1,4 +1,4 @@
-use crate::support::{finish_pay, gy, hand, lib, pick, pick_flag, q};
+use crate::support::{finish_pay, gy, hand, lib, pick, q};
 use mtg_core::testkit::*;
 use std::{collections::BTreeMap, sync::Arc};
 

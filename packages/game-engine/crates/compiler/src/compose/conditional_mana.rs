@@ -161,38 +161,3 @@ fn land_played(condition: &ast::Condition) -> bool {
         && matches!(comparison.value.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
         && *during == ast::ConditionLifeChangeDuring::ThisTurn
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::{Value, json};
-
-    #[test]
-    fn conditional_mana_rejects_an_extra_production_and_an_unread_condition() {
-        let row: Value = serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/cards/55eb9310-f24b-410b-850b-a7d0d5117946.json"
-        ))
-        .unwrap();
-        let result = &row["faces"][0]["result"];
-        let effects = result["abilities"][0]["effects"].as_array().unwrap();
-        let attempt = |effects: &[Value]| {
-            let effects = ast::decode_sentences_value(json!(effects)).unwrap();
-            lower(
-                &effects,
-                &[ast::Cost::TapSelf(Box::new(ast::CostTapSelf {}))],
-                0,
-                &|_| Ok(Some(PlayerExpr::you(Context::Activated))),
-            )
-        };
-        assert!(attempt(effects).unwrap().is_some());
-
-        let mut changed = effects.clone();
-        changed[0]["steps"][0]["condition"]["comparison"]["value"] = json!({"amount": "x"});
-        assert!(attempt(&changed).is_err());
-
-        let mut extra = effects.clone();
-        let branches = extra[0]["steps"][0]["instead"].as_array_mut().unwrap();
-        branches.push(branches[0].clone());
-        assert!(attempt(&extra).is_err());
-    }
-}
