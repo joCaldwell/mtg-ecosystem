@@ -19,7 +19,8 @@ type Player = View['players'][number];
 type Zone = VisibleObject['zone'];
 const base = opening.resume.state.observation.view as unknown as View;
 const NAMES: Record<string, string> = { alpha: 'Alpha', bravo: 'Bravo', land: 'Plain Land', bolt: 'Zap', bear: 'Bear', elf: 'Elf', relic: 'Relic' };
-const metadata = { cards: Object.entries(NAMES).map(([oracle_id, name]) => ({ oracle_id, faces: [{ face_index: 0, name, image_url: null, mana_cost: null, type_line: null, oracle_text: null }] })) } as unknown as PresentationArtifact;
+const faces = (...names: string[]) => names.map((name, face_index) => ({ face_index, name, image_url: null, mana_cost: null, type_line: null, oracle_text: null }));
+const metadata = { cards: [...Object.entries(NAMES).map(([oracle_id, name]) => ({ oracle_id, faces: faces(name) })), { oracle_id: 'room', faces: faces('Glass Door', 'Yard Door') }] } as unknown as PresentationArtifact;
 const KIND: Record<string, string> = { alpha: 'creature', bravo: 'creature', land: 'land', bolt: 'instant', bear: 'creature', relic: 'artifact' };
 
 const hand = (owner = 0): Zone => ({ zone: 'hand', owner });
@@ -474,6 +475,13 @@ test('one resolution\'s like moves from hidden zones read in APNAP order, its pu
   const [full, wiped] = steps({ ...a, objects: [...a.objects, ...gems] }, { ...a, stack: [] });
   assert.deepEqual(lines(observeLog(null, 'match', [full!, { ...wiped!, events: [by('resolution'), ...gems.map((t) => ({ kind: 'moved' as const, from: field, to: yard(t.owner), previous: t.handle })),
     ended('k', { destination: null })] }])), ['Seat 2: [Relic] ability resolved · 3 artifacts went to the graveyard', "  Seat 3's [Gem] ×2 went to the graveyard", '  [Gem] went to the graveyard']);
+});
+test("core's designations: goaded, monstrous, and a Room's door by its printed half (CR 701.15a, 701.37a, 709.5e)", () => {
+  const objects = [card('b1', 'bear', field, 1), card('b2', 'bear', field, 1), card('a1', 'alpha', field), card('r1', 'room', field)];
+  const [p, q] = steps(view({ objects }), view({ objects }));
+  const designated = (object: string, designation: unknown) => ({ kind: 'object_designated', player: 0, object, designation }) as Event;
+  assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [designated('b1', 'goaded'), designated('b2', 'goaded'), designated('a1', 'monstrous'), designated('r1', { unlocked: { half: 'right' } })] }])),
+    ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door]']);
 });
 const exile: Zone = { zone: 'exile' };
 test('face-down cards pair by a shared identity, or as a face-down spell resolving', () => {

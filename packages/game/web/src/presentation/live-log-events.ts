@@ -195,6 +195,23 @@ export function keyworded(lines: Lines, before: View, view: View, was: ReadonlyM
   }
 }
 
+/** Each designation core publishes, at its event: a goad (CR 701.15a), a
+ * monstrosity (CR 701.37a) or a Room's door by its printed half (CR 709.5e).
+ * Core sends none for a Ring-bearer or a prepared permanent: their tempt and
+ * prepare-copy lines name them. */
+export function designated(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    const object = e.kind === 'object_designated' ? now.get(e.object) ?? was.get(e.object) : undefined;
+    if (e.kind !== 'object_designated' || !object) continue;
+    lines.at = i;
+    const { designation: d } = e;
+    if (d === 'goaded') lines.group(e.player, 'Goaded', object);
+    else if (d === 'monstrous') lines.group(e.player, ' became monstrous', object, { subject: true });
+    else if (typeof d === 'object') lines.add(e.player, ['Unlocked ', { object, half: d.unlocked.half }]);
+  }
+  lines.at = undefined;
+}
+
 /** Cards separated into piles and the pile chosen (CR 700.3), at core's
  * events: each pile by name to a seat shown it, else by its size. */
 export function piled(lines: Lines, events: readonly VisibleTableEvent[]): void {
