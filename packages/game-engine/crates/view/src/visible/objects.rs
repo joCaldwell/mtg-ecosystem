@@ -243,6 +243,11 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     /// this viewer is not shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copied_oracle_id: Option<String>,
+    /// CR 731.2: every card and token a merged permanent is, topmost first;
+    /// empty for any other object. This row's own identity (`oracle_id`,
+    /// `names`, `token`) is the topmost one's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<VisibleComponent>,
     pub owner: PlayerId,
     pub controller: PlayerId,
     pub zone: Zone,
@@ -325,6 +330,7 @@ impl<H, E> VisibleObject<H, E> {
             handle: convert(self.handle),
             oracle_id: self.oracle_id,
             copied_oracle_id: self.copied_oracle_id,
+            merged: self.merged,
             owner: self.owner,
             controller: self.controller,
             zone: self.zone,
@@ -374,6 +380,7 @@ impl<H, E> VisibleObject<H, E> {
             handle: convert(&self.handle),
             oracle_id: self.oracle_id.clone(),
             copied_oracle_id: self.copied_oracle_id.clone(),
+            merged: self.merged.clone(),
             owner: self.owner,
             controller: self.controller,
             zone: self.zone,

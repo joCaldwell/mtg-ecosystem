@@ -191,16 +191,12 @@ pub(super) fn project_or_reuse_stored_object(
         .cards
         .get(&object.id.card)
         .ok_or("missing object definition")?;
+    let shown = object_core::shown_oracle_id(txn, object)?;
     let core = cached_object_core(txn, object, Some(index), Some(cores))?;
     let row = &old.0.value;
     let turn_number = txn.state.rules.turn.number;
     let identified = txn.object_identity_visible(viewer, object);
-    let expected_oracle_id: &str = match txn.state.rules.tokens.get(&object.id.card) {
-        _ if !identified => "",
-        None => physical.oracle_id.as_str(),
-        Some(copy) if !copy.is_token(object) => copy.spec.copied_oracle_id().unwrap_or_default(),
-        Some(_) => "",
-    };
+    let expected_oracle_id = if identified { shown } else { "" };
     let fast_fields_match =
         row.owner == physical.owner
             && row.controller == object.controller
@@ -222,6 +218,7 @@ pub(super) fn project_or_reuse_stored_object(
             && row.attached_player == object.attached_to.and_then(AttachmentHost::player)
             && row.exile_permission == visible_exile_permission(object)
             && row.oracle_id == expected_oracle_id
+            && row.merged == object_core::visible_components(txn, viewer, object)?
             && row.counters.len() == object.counters.len()
             && row.counters.iter().zip(&object.counters).all(|(a, b)| {
                 a.kind == mtg_view::counter_kind_label(&b.kind) && a.count == b.count
@@ -354,6 +351,7 @@ fn project_exiled_face_down<H, E>(
             String::new()
         },
         copied_oracle_id: None,
+        merged: vec![],
         handle: handle(object.id)?,
         owner: physical.owner,
         controller: object.controller,
@@ -523,6 +521,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         // CR 708.2a: the printed card a copy shows goes with identity, like
         // `oracle_id` and `faces`.
         copied_oracle_id: copied_oracle_id.filter(|_| identified),
+        merged: object_core::visible_components(txn, viewer, object)?,
         gained_abilities: gained.into_iter().filter(|_| identified).collect(),
         copy_exceptions: copy_exceptions.filter(|_| identified),
         mana_ability_used,
@@ -544,18 +543,10 @@ fn project_visible_object<H: Clone + Ord, E>(
         marked_damage: object.marked_damage.clone(),
         attack_ready: object.attack_ready,
         handle: handle(object.id)?,
-        // CR 707.2, 111.13: a copy of a spell is not a token until it becomes
-        // a permanent, so while `token` is unpublished its row names the
-        // printed card whose values it has; none for a copy of a face-down
-        // spell (CR 708.2). Where `token` is published it alone names the
-        // copied card, and a token's own made-up id is never published.
-        oracle_id: match txn.state.rules.tokens.get(&object.id.card) {
-            _ if !identified => String::new(),
-            None => physical.oracle_id.clone(),
-            Some(copy) if !copy.is_token(object) => {
-                copy.spec.copied_oracle_id().unwrap_or_default().to_owned()
-            }
-            Some(_) => String::new(),
+        oracle_id: if identified {
+            object_core::shown_oracle_id(txn, object)?.to_owned()
+        } else {
+            String::new()
         },
         owner: physical.owner,
         controller: object.controller,

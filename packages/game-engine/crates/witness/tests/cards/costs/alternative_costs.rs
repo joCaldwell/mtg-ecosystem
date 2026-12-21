@@ -10,6 +10,8 @@ const MARDU_SCOUT: &str = record!("c18ab011-c5e0-4174-b623-d89e4d745ce6");
 const BLOODGHAST: &str = record!("e97f9c2b-b41e-4f36-9245-77c0ac125647");
 const SCOURGE: &str = record!("32972d7a-c7c6-437c-8e7c-6c7d56b130e4");
 const LIER: &str = record!("f224db3d-cdd2-43f2-b625-4b861efa6449");
+const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+const HEMOPHAGE: &str = record!("46bfdcec-7cdc-413e-aa77-ed98b64f147b");
 const DEMONIC_EMBRACE: &str = record!("d185c829-ef12-403a-a071-7520a0293d4a");
 
 #[test]
@@ -21,6 +23,24 @@ fn alternative_cost_and_graveyard_scenarios() {
             "0H Mulldrifter; 0B Island*3",
             "cast 0; chk offer_cost=evoke=2+U; add_cost evoke; req; restore; chk cost=2+U; pay 1..=3; settle_order",
             "hand 0=2; zone 0=G0",
+        ),
+        (
+            "a commander mutates twice into one permanent and leaves as three cards",
+            &[HERON, HEMOPHAGE],
+            "any; 0H Dreamtail Heron; 0H Insatiable Hemophage; 0H Unsummon; 0B! Isamaru, Hound of Konda; 0B Island*5; 0B Swamp*3; libs Island*5",
+            "cast 0; add_cost mutate; t 3; pay 4..=7; choice; restore; inst 0; settle_order; \
+             chk pt 3=3/4; chk kw 3=Flying; chk hand 0=3; \
+             cast 1; add_cost mutate; t 3; pay 9..=11; choice; inst 1; settle_order; \
+             chk pt 3=3/4; chk kw 3=Deathtouch,Flying; chk hand 0=3; chk life 0=42; chk life 1=38; chk life 2=38; chk life 3=38; \
+             cast 2; t 3; pay 8; choice; restore; flag cmd; settle",
+            "zone 3=C0; zone 0=H0; zone 1=H0; hand 0=4",
+        ),
+        (
+            "a mutating spell whose target left enters as a creature",
+            &[HERON],
+            "any; 0H Dreamtail Heron; 0B Grizzly Bears; 0B Island*4; 1H Unsummon; 1B Island; libs Island*4",
+            "cast 0; add_cost mutate; t 1; pay 2..=5; pass; cast 6; t 1; pay 7; settle_order",
+            "zone 1=H0; zone 0=B; pt 0=3/4; kw 0=Flying; hand 0=1",
         ),
         (
             "evoke decline reverses when short on mana",

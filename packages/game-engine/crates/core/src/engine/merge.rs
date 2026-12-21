@@ -9,6 +9,11 @@ impl Object {
         components(&self.id, &self.merged)
     }
 
+    /// CR 731.2a, 731.2d: the component whose identity this permanent shows.
+    pub(crate) fn top(&self) -> ObjectId {
+        self.components()[0]
+    }
+
     /// CR 731.2e: the component that is face down, on top or covered.
     pub(super) fn face_down_component(&self) -> Option<ObjectId> {
         let covered = self.copy.as_ref().is_some_and(CopiedValues::is_covered);
