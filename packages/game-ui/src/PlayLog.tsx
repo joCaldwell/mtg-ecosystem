@@ -1,8 +1,8 @@
-import { useState, type PointerEvent } from 'react';
+import { useState, type PointerEvent, type ReactNode } from 'react';
 import { usePlay } from './play-context.ts';
 import type { PlayCard } from './play-model.ts';
 import {
-  PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelDigest, PlayPanelFeed, PlayPanelGroup, PlayPanelLine, PlayPanelRow, PlayPanelRun, PlayPanelSeat,
+  PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelDigest, PlayPanelDigestMark, PlayPanelFeed, PlayPanelGroup, PlayPanelLine, PlayPanelRow, PlayPanelRun, PlayPanelSeat,
   PlayPanelSummary, PlayPanelWords, seatTone, type PlayPanelNames,
 } from './PlayPanel.tsx';
 import { foldLines, isLogCard } from './log-fold.ts';
@@ -101,16 +101,19 @@ function Thumb({ card, seat, onError }: { card: PlayLogCard; seat: number; onErr
 }
 
 /** Brackets, counts and punctuation that read with the chip beside them: an
- * opener before it, a count (" ×2"), closers and stops after it. A chip is one
- * box the line may break around; plain text never breaks inside "(name)". The
- * two sets share no character, so one string's glued head and tail never overlap. */
-const OPENS = /[([{]+$/u, CLOSES = /^(?: ×\d+)?[)\]},.;:!?]*/u;
+ * opener before it, a count (" ×2"), closers, stops and a "·" separator after
+ * it. A chip is one box the line may break around, even beside a no-break
+ * space; plain text never breaks inside "(name)". The two sets share no
+ * character, so one string's glued head and tail never overlap. */
+const OPENS = /[([{]+$/u, CLOSES = /^(?: ×\d+)?[)\]},.;:!?]*(?:\u00a0·)?/u;
 const glued = (part: PlayLogPart | undefined, by: RegExp) => (typeof part === 'string' ? part.match(by)?.[0] ?? '' : '');
 
 /** Every card a line names is a chip, which never wraps away from the
- * brackets, count and stops around it ("(Lier)", "Bears ×2,"). */
-function Words({ parts, names }: { parts: readonly PlayLogPart[]; names: PlayPanelNames | null }) {
+ * brackets, count and stops around it ("(Lier)", "Bears ×2,"), nor from the
+ * `tail` after the line's last chip. */
+function Words({ parts, names, tail }: { parts: readonly PlayLogPart[]; names: PlayPanelNames | null; tail?: ReactNode }) {
   const [all, setAll] = useState(false);
+  const last = parts.length - 1, chipLast = isLogCard(parts[last]);
   return <>{parts.map((part, i) => {
     if (typeof part === 'string') {
       const text = part.slice(isLogCard(parts[i - 1]) ? glued(part, CLOSES).length : 0, part.length - (isLogCard(parts[i + 1]) ? glued(part, OPENS).length : 0));
@@ -121,9 +124,9 @@ function Words({ parts, names }: { parts: readonly PlayLogPart[]; names: PlayPan
       return all ? <span key={i} ref={land} tabIndex={-1} className={styles.shown}><Words parts={part.more} names={names} /></span>
         : <button key={i} type="button" className={styles.more} aria-label={`Show ${part.count} more`} onClick={() => setAll(true)}>+{part.count}</button>;
     }
-    const open = glued(parts[i - 1], OPENS), close = glued(parts[i + 1], CLOSES);
-    return open || close ? <span key={i} className={styles.keep} data-open={open || undefined} data-stop={/^[)\]},.;:!?]/u.test(close) || undefined}>{open}<Card card={part} />{close}</span> : <Card key={i} card={part} />;
-  })}</>;
+    const open = glued(parts[i - 1], OPENS), close = glued(parts[i + 1], CLOSES), end = i === last ? tail : null;
+    return open || close || end ? <span key={i} className={styles.keep} data-open={open || undefined} data-stop={/^[)\]},.;:!?]/u.test(close) || undefined}>{open}<Card card={part} />{close}{end}</span> : <Card key={i} card={part} />;
+  })}{!chipLast && tail}</>;
 }
 
 function Line({ line, names, light, folds }: { line: PlayLogLine; names: PlayPanelNames | null; light: Light; folds: Folds }) {
@@ -131,7 +134,7 @@ function Line({ line, names, light, folds }: { line: PlayLogLine; names: PlayPan
   const lit = light && line.lights ? { onPointerEnter: () => light(line), onPointerLeave: () => light(null) } : {};
   return <PlayPanelLine {...lit} open={open} onToggle={() => folds.toggle(line.key, !open)}
     details={line.details && (() => <Details lines={line.details!} names={names} light={light} lit={line} />)}>
-    <Words parts={line.parts} names={names} />
+    <Words parts={line.parts} names={names} tail={line.digest && <PlayPanelDigestMark />} />
     {line.digest && <PlayPanelDigest><PlayPanelWords text={line.digest} names={names} /></PlayPanelDigest>}
   </PlayPanelLine>;
 }
