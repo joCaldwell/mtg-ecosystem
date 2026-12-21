@@ -336,7 +336,22 @@ pub enum SpellCostChange {
         /// than one mana." Generic only; admitted on an activation static.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         floor: bool,
+        /// CR 118.7b-c, 601.2f: "This effect reduces only the amount of
+        /// colored mana you pay": an unmatched colored symbol reduces
+        /// nothing. Colored symbols only; admitted on a spell cost static.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        colored_only: bool,
     },
+}
+
+/// CR 601.2a: the zone a spell is cast from, "your" zones read for the
+/// static's controller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CastOrigin {
+    From { zone: HistoryZone },
+    /// "From anywhere other than [zone]".
+    NotFrom { zone: HistoryZone },
 }
 
 impl SpellCostChange {
@@ -354,6 +369,54 @@ impl SpellCostChange {
     fn floored(&self) -> bool {
         matches!(self, Self::Reduce { floor: true, .. })
     }
+
+    /// CR 118.7b-c, 601.2f: a reduction of colored mana only.
+    pub fn colored_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Reduce {
+                colored_only: true,
+                ..
+            }
+        )
+    }
+}
+
+impl CastOrigin {
+    /// CR 601.2a: a zone a spell can be cast from.
+    fn admitted(self) -> bool {
+        let (Self::From { zone } | Self::NotFrom { zone }) = self;
+        !matches!(zone, HistoryZone::Any | HistoryZone::Battlefield)
+    }
+}
+
+/// CR 601.2f: "the Nth [spell] you cast each turn" is admitted only as its
+/// caster's casts this turn that the affects filter matches numbering N-1
+/// (N from 1 to 4, as trigger ordinals), the caster the static's controller.
+pub(super) fn ordinal_cast_if(cast_if: &Cond, affects: &Scope, caster: &PlayerExpr) -> bool {
+    let Scope::Matching {
+        filter,
+        member: None,
+        ..
+    } = affects
+    else {
+        return false;
+    };
+    let Some((query, Cmp::Exactly, earlier)) = HistoryQuery::compared(cast_if) else {
+        return false;
+    };
+    *caster == PlayerExpr::static_controller()
+        && (0..=3).any(|n| *earlier == Quantity::from(n))
+        && *query
+            == HistoryQuery::casts(
+                HistoryWindow::Turn,
+                HistoryPlayer::Controller,
+                HistoryCast {
+                    spell: filter.clone(),
+                    ..HistoryCast::default()
+                },
+            )
+        && query.static_read()
 }
 
 /// CR 601.2f: a cost change's count is read once, as the total cost is
@@ -401,6 +464,7 @@ pub(crate) fn cost_amount(amount: &Amount) -> bool {
 pub fn activation_cost_change_supported(change: &crate::ActivationCostChange) -> bool {
     let mana = change.change.mana();
     !change.change.floored()
+        && !change.change.colored_only()
         && !mana.generic.is_negative()
         && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
         && !mana.colored.contains(&Color::C)
@@ -481,6 +545,8 @@ pub(super) fn validate_spell_or_player_rule(
             change,
             multiplier,
             targets,
+            cast_from,
+            cast_if,
         } => {
             let mana = change.mana();
             // CR 601.2c, 601.2f: only the spell's own reduction
@@ -491,6 +557,17 @@ pub(super) fn validate_spell_or_player_rule(
                     && condition.is_none()
                     && chosen_permanents(t)
             }) && !change.floored()
+                // CR 118.7b-c: a colored-only reduction names colored
+                // symbols and no generic or {C}.
+                && (!change.colored_only()
+                    || (mana.generic == Quantity::zero()
+                        && !mana.colored.is_empty()
+                        && !mana.colored.contains(&crate::Color::C)))
+                // CR 601.2a, 601.2f: a cast qualifier reads other spells
+                // as they are cast; `cast_if` is checked by shape above.
+                && ((cast_from.is_none() && cast_if.is_none())
+                    || (*affects != Scope::Source && targets.is_none()))
+                && cast_from.is_none_or(CastOrigin::admitted)
                 && spell_scope(affects)
                 && player_is_bound(caster)
                 && !mana.generic.is_negative()
@@ -601,11 +678,17 @@ pub(super) fn validate_spell_or_player_rule(
             on_battlefield && action_scope_valid(affects, definition)
         }
         // CR 601.2f, 118.7: a reduction of generic mana; a floor
-        // keeps one mana of a cost that had any.
+        // keeps one mana of a cost that had any. Colored-only is a
+        // spell cost's alone.
         StaticRule::ActivationCost {
             affects,
             activator,
-            change: SpellCostChange::Reduce { mana, .. },
+            change:
+                SpellCostChange::Reduce {
+                    mana,
+                    colored_only: false,
+                    ..
+                },
             keyword,
             abilities,
             targets,
