@@ -176,6 +176,13 @@ impl Walker<'_> {
                 self.refer(path.to_owned(), source());
                 names_source = true;
             }
+            // CR 101.4, 608.2c: "those creatures", "that card" or "the rest"
+            // ("all other [pool]") of the choice just made.
+            Reference::Object(
+                ObjectRef::It(_) | ObjectRef::That(_) | ObjectRef::Them(_) | ObjectRef::Rest(_),
+            ) if let Some((choice, role)) = object_choice::choice_read(self.paths, path) => {
+                self.refer(path.to_owned(), step_result(choice, role));
+            }
             Reference::Object(ObjectRef::It(_) | ObjectRef::That(_) | ObjectRef::Them(_))
             | Reference::EntryObject => {
                 let (it, one, description) = match reference {
@@ -246,17 +253,6 @@ impl Walker<'_> {
                 if let Some((split, role)) = admission::pile_operand(self.paths, path) =>
             {
                 self.refer(path.to_owned(), step_result(split, role));
-            }
-            // CR 101.4, 608.2c: "the rest" ("all other [pool]") of a
-            // kept set chosen for each player.
-            Reference::Object(ObjectRef::Rest(_))
-                if let Some(choice) =
-                    step_of(path).and_then(|step| kept_choice_of(self.paths, step)) =>
-            {
-                self.refer(
-                    path.to_owned(),
-                    step_result(choice, StepResultRole::Remainder),
-                );
             }
             // CR 608.2c: "the rest" are the objects of the one group a
             // selection was drawn from that the selection left, as the

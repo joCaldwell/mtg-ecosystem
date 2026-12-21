@@ -24,6 +24,7 @@ use mtg_contracts::kir::{
 };
 mod evaluated;
 pub(super) use evaluated::denoted_players_in_frame;
+pub(in crate::engine) use queries::places_own_choice;
 mod procedure;
 use super::capacities::REPEAT_LIMIT;
 use evaluated::{StepDecisions, StepProgress, StepResults};
