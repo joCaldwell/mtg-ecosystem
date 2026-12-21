@@ -415,7 +415,7 @@ pub enum CounterSelection {
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ObjectDesignation {
     /// CR 723.3a: a marker on a permanent with a prepare spell.
     Prepared,

@@ -718,6 +718,7 @@ fn triggered_combat_and_printed_keywords() {
             kind,
             additional_types: &[],
             subtypes: &[],
+            door: None,
         });
         assert!(keywords::triggered(h, &k, 0).is_ok() == ok);
     }

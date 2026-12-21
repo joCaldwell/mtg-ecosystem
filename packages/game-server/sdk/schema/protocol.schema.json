@@ -4640,6 +4640,28 @@
             "const": "ring_bearer",
             "description": "CR 701.54a: held only while control lasts.",
             "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 709.5c: an unlocked door of a Room.",
+            "properties": {
+              "unlocked": {
+                "additionalProperties": false,
+                "properties": {
+                  "half": {
+                    "$ref": "#/definitions/SplitHalf"
+                  }
+                },
+                "required": [
+                  "half"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "unlocked"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -5603,6 +5625,14 @@
           "name",
           "creature_type",
           "color"
+        ],
+        "type": "string"
+      },
+      "SplitHalf": {
+        "description": "CR 709.5: one half of a split card (a Room's door).",
+        "enum": [
+          "left",
+          "right"
         ],
         "type": "string"
       },
@@ -11762,6 +11792,17 @@
             "description": "CR 702.81a: this instant or sorcery may also be cast from its owner's\ngraveyard by discarding a land card as an additional cost.",
             "type": "boolean"
           },
+          "room": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/RoomStates"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 709.5, 709.5c: a Room's battlefield values with neither or both\nhalves unlocked; one unlocked half is this root or `back_face`. Only\na split root with a shared type line owns it, and\n[`Definition::faces`] never offers it."
+          },
           "source_labels": {
             "anyOf": [
               {
@@ -16004,6 +16045,28 @@
             "const": "ring_bearer",
             "description": "CR 701.54a: held only while control lasts.",
             "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 709.5c: an unlocked door of a Room.",
+            "properties": {
+              "unlocked": {
+                "additionalProperties": false,
+                "properties": {
+                  "half": {
+                    "$ref": "#/definitions/SplitHalf"
+                  }
+                },
+                "required": [
+                  "half"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "unlocked"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -17542,6 +17605,33 @@
         ],
         "type": "object"
       },
+      "RoomStates": {
+        "additionalProperties": false,
+        "description": "CR 709.5: the two synthesized lock states of a Room on the battlefield.",
+        "properties": {
+          "locked": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/Definition"
+              }
+            ],
+            "description": "Neither half unlocked: the shared type line only; no name, mana cost,\ncolour or rules text (CR 201.2a, 202.3a)."
+          },
+          "unlocked": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/Definition"
+              }
+            ],
+            "description": "Both halves unlocked: the combined characteristics, the left half's\nabilities before the right half's (CR 709.4)."
+          }
+        },
+        "required": [
+          "locked",
+          "unlocked"
+        ],
+        "type": "object"
+      },
       "Scope": {
         "oneOf": [
           {
@@ -18284,6 +18374,14 @@
         "enum": [
           "instant",
           "main_phase"
+        ],
+        "type": "string"
+      },
+      "SplitHalf": {
+        "description": "CR 709.5: one half of a split card (a Room's door).",
+        "enum": [
+          "left",
+          "right"
         ],
         "type": "string"
       },
@@ -24973,6 +25071,28 @@
             "const": "ring_bearer",
             "description": "CR 701.54a: held only while control lasts.",
             "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 709.5c: an unlocked door of a Room.",
+            "properties": {
+              "unlocked": {
+                "additionalProperties": false,
+                "properties": {
+                  "half": {
+                    "$ref": "#/definitions/SplitHalf"
+                  }
+                },
+                "required": [
+                  "half"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "unlocked"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -26151,6 +26271,14 @@
         ],
         "type": "string"
       },
+      "SplitHalf": {
+        "description": "CR 709.5: one half of a split card (a Room's door).",
+        "enum": [
+          "left",
+          "right"
+        ],
+        "type": "string"
+      },
       "StagedPayment": {
         "additionalProperties": false,
         "properties": {
@@ -26850,6 +26978,28 @@
             "required": [
               "action",
               "card"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 709.5e, 116.2m: unlock a locked half of this Room.",
+            "properties": {
+              "action": {
+                "const": "unlock_door",
+                "type": "string"
+              },
+              "half": {
+                "$ref": "#/definitions/SplitHalf"
+              },
+              "permanent": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "permanent",
+              "half"
             ],
             "type": "object"
           },
@@ -38196,6 +38346,28 @@
             "const": "ring_bearer",
             "description": "CR 701.54a: held only while control lasts.",
             "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 709.5c: an unlocked door of a Room.",
+            "properties": {
+              "unlocked": {
+                "additionalProperties": false,
+                "properties": {
+                  "half": {
+                    "$ref": "#/definitions/SplitHalf"
+                  }
+                },
+                "required": [
+                  "half"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "unlocked"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -38231,6 +38403,13 @@
           },
           "ring_bearer": {
             "type": "boolean"
+          },
+          "unlocked": {
+            "description": "CR 709.5c: the Room's unlocked doors, sorted.",
+            "items": {
+              "$ref": "#/definitions/SplitHalf"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -42634,6 +42813,14 @@
         "enum": [
           "instant",
           "main_phase"
+        ],
+        "type": "string"
+      },
+      "SplitHalf": {
+        "description": "CR 709.5: one half of a split card (a Room's door).",
+        "enum": [
+          "left",
+          "right"
         ],
         "type": "string"
       },
@@ -49898,6 +50085,28 @@
             "required": [
               "action",
               "card"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 709.5e, 116.2m: unlock a locked half of this Room.",
+            "properties": {
+              "action": {
+                "const": "unlock_door",
+                "type": "string"
+              },
+              "half": {
+                "$ref": "#/definitions/SplitHalf"
+              },
+              "permanent": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "permanent",
+              "half"
             ],
             "type": "object"
           },
@@ -61252,6 +61461,28 @@
             "const": "ring_bearer",
             "description": "CR 701.54a: held only while control lasts.",
             "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 709.5c: an unlocked door of a Room.",
+            "properties": {
+              "unlocked": {
+                "additionalProperties": false,
+                "properties": {
+                  "half": {
+                    "$ref": "#/definitions/SplitHalf"
+                  }
+                },
+                "required": [
+                  "half"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "unlocked"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -61287,6 +61518,13 @@
           },
           "ring_bearer": {
             "type": "boolean"
+          },
+          "unlocked": {
+            "description": "CR 709.5c: the Room's unlocked doors, sorted.",
+            "items": {
+              "$ref": "#/definitions/SplitHalf"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -65751,6 +65989,14 @@
         "enum": [
           "instant",
           "main_phase"
+        ],
+        "type": "string"
+      },
+      "SplitHalf": {
+        "description": "CR 709.5: one half of a split card (a Room's door).",
+        "enum": [
+          "left",
+          "right"
         ],
         "type": "string"
       },
