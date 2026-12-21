@@ -58,7 +58,7 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
 .summary { display: block; text-overflow: ellipsis; color: var(--game-faint); }
 
 /* The open group lies on the panel itself, no tile (Plate: no boxes inside
-   boxes); a hairline closes it. Its heading stays where the folded row was;
+   boxes); space closes it. Its heading stays where the folded row was;
    only the rows below move, a 1rem step down. */
 .group[data-open] {
   margin-block-end: 15px;
@@ -100,6 +100,8 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
 .lines ol:not(.details) > li { margin-inline: 4px; padding-block: 3px; padding-inline: 4px; border-radius: 8px; background: rgb(255 255 255 / .045); }
 .lines .run ol:not(.details) > li { margin-inline: 0; }
 .lines ol:not(.details) > li > .line { padding-inline-start: 4px; }
+/* One that opens keeps the same text edge: its button brings the inset. */
+.lines ol:not(.details) > li.parent { padding-inline: 0; }
 /* A line that opens: the button fills the row, its text on the same edge and
    its chevron in the turn rows' column. */
 .lines li.parent { padding: 0; }

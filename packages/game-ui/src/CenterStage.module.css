@@ -37,7 +37,6 @@
 .title { margin-block-start: auto; }
 .stage > .row { margin-block-end: auto; }
 .item { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1em; }
-/* A hairline between the first row and the next. */
 .place { color: #b9bbb6; font-size: .92em; font-variant-numeric: tabular-nums; }
 .item[data-lower] .place { color: #f6c789; }
 .card {
@@ -117,8 +116,8 @@
 .stage[data-stacked][data-wide] .item .card[data-text] { inline-size: var(--game-stage-words); block-size: calc(var(--game-stage-card) * 1.396); aspect-ratio: auto; }
 .note { display: flex; flex-direction: column; align-items: center; gap: .1em; inline-size: var(--game-stage-words); margin-block-start: -.4em; color: #b9bbb6; font-size: .9em; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
 .line { color: #e4e5e0; }
-/* Grouped rows (two piles): side by side, each titled with its count, a
-   hairline between them; an empty one keeps a card's dashed room. A click
+/* Grouped rows (two piles): side by side, each titled with its count and
+   set apart by a wider gap; an empty one keeps a card's dashed room. A click
    moves a card across, so it points rather than zooms. */
 .stage[data-grouped] { --game-stage-room: calc(86cqw - var(--game-stage-gap)); }
 /* n cards share the room less one gap; the groups' wider gap takes it back. */
