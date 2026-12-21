@@ -1196,7 +1196,14 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         {
             !transformed_back && txn.valid_stack_play_permission(entry)?
         } else {
-            entry.controller == owner
+            // CR 108.3, 601.3: a resolved permission names exiled cards of
+            // any owner; `valid_stack_play_permission` checks this is one.
+            let granted_exile = entry.cast_from == Zone::Exile
+                && matches!(
+                    entry.play_permission,
+                    Some(casting::PlayPermissionId::Resolved(_))
+                );
+            (entry.controller == owner || granted_exile)
                 && (!transformed_back || matches!(entry.cast_from, Zone::Graveyard { .. }))
                 && match entry.cast_from {
                     Zone::Hand { owner: from } => from == owner,

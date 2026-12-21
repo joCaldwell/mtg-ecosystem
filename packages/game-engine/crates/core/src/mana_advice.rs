@@ -13,7 +13,7 @@ use mtg_contracts::{
 };
 use mtg_view::{
     GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId, TapPick,
-    TapSymbol, VisibleEffectKind, VisibleObject, Zone,
+    VisibleEffectKind, VisibleObject, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -89,7 +89,7 @@ struct Source<'a> {
     /// CR 106.6, 702.51a, 702.126a: credit only the outer purchase.
     scoped: bool,
     /// Object candidate for a tap payment, sharing the mana source's used bit.
-    payer: Option<(u32, mtg_contracts::kir::TapKeyword)>,
+    payer: Option<TapPick>,
     stable_after_departure: bool,
     /// A live offer whose fixed mana counts an object the plan may sacrifice:
     /// its activation must come before that departure. `plan_quote` recounts.
@@ -692,19 +692,8 @@ impl Planner<'_> {
                 &mut self.pool
             };
             add_mana(pool, &made);
-            if let Some((candidate, via)) = source.payer {
-                let symbol = match symbols {
-                    [Color::C] => TapSymbol::Generic,
-                    [color] => TapSymbol::Color(*color),
-                    _ => return None,
-                };
-                self.taps.push(TapPick {
-                    candidate,
-                    pay: Some(mtg_view::TapPay {
-                        via: via.into(),
-                        symbol,
-                    }),
-                });
+            if let Some(tap) = &source.payer {
+                self.taps.push(tap.clone());
                 continue;
             }
             self.flows.push(Flow {

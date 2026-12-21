@@ -103,7 +103,7 @@ pub(super) struct SpellAnnouncement {
     face: CardFace,
     /// CR 702.37c: cast face down using its morph ability.
     face_down: bool,
-    play_permission: Option<PlayPermissionId>,
+    pub(super) play_permission: Option<PlayPermissionId>,
 }
 
 /// CR 608.2g: a spell an effect casts while `owner` resolves. It returns to
@@ -135,7 +135,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn priority_spell_announcement(
+    pub(super) fn priority_spell_announcement(
         &self,
         player: PlayerId,
         card: CardId,
@@ -430,6 +430,14 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn permission_spend(
+        &self,
+        permission: Option<&PlayPermissionId>,
+    ) -> Option<mtg_contracts::kir::SpendAs> {
+        permission_spend(self, permission)
+    }
+
+    #[inline]
     pub(super) fn graveyard_route_terms<'d>(
         &'d self,
         definition: &'d Definition,
@@ -473,9 +481,10 @@ impl RulesTxn {
         player: PlayerId,
         kind: &ResolvedEffectKind,
         printed_cost: Option<&PermissionCost>,
+        printed_spend: Option<mtg_contracts::kir::SpendAs>,
         live: bool,
     ) -> bool {
-        valid_play_scope(self, what, player, kind, printed_cost, live)
+        valid_play_scope(self, what, player, kind, printed_cost, printed_spend, live)
     }
 
     /// CR 400.7, 601.2a: validate the authority that named the card's
@@ -675,11 +684,14 @@ fn priority_spell_with_grant(
         return Err(RuleError::illegal("card cannot be cast as that face"));
     }
     let play_permission = match grant {
+        // CR 609.4b: of several permissions that cost the same, the caster
+        // uses the one whose mana spending is widest; the first of equals.
         GrantChoice::Printed if object.zone == Zone::Exile => txn
             .play_permissions(player, object, face, false)?
             .into_iter()
-            .find(|(_, limit)| limit.is_none())
-            .map(|(id, _)| id),
+            .rev()
+            .filter_map(|(id, limit)| limit.is_none().then_some(id))
+            .max_by_key(|id| txn.permission_spend(Some(id))),
         GrantChoice::Printed => None,
         GrantChoice::Unlimited | GrantChoice::Limited(_) => {
             let wanted = match grant {
@@ -715,8 +727,12 @@ fn priority_spell_with_grant(
                     || transformed_cast))
             || (matches!(object.zone, Zone::Exile | Zone::Library { .. })
                 && play_permission.is_some()))
+        // CR 108.3, 601.3: a resolved permission names its exiled cards
+        // whoever owns them; every other cast here is of the player's own.
         || (txn.state.rules.cards[&card].owner != player
-            && play_permission != Some(PlayPermissionId::Prepare))
+            && play_permission != Some(PlayPermissionId::Prepare)
+            && !(object.zone == Zone::Exile
+                && matches!(play_permission, Some(PlayPermissionId::Resolved(_)))))
         || definition.spell.is_none()
         || !permission_mana_payable(txn, play_permission.as_ref(), definition)
     {
@@ -1591,8 +1607,14 @@ fn play_permission_matches(
         return Ok(false);
     };
     let origin = match permission.origin {
+        // CR 108.3: a resolved permission names exact exiled cards, whoever
+        // owns them. Every other permission is for its player's own cards.
         PlayOrigin::Zone(zone) => {
-            object.zone == RulesTxn::play_origin(zone, player) && owner == player
+            object.zone == RulesTxn::play_origin(zone, player)
+                && (owner == player
+                    || (zone == PlayZone::Exile
+                        && matches!(permission.id, PlayPermissionId::Resolved(_))
+                        && matches!(permission.scope, PlayScope::Exact(_))))
         }
         // CR 608.2g: the resolving instruction named these exact cards,
         // wherever it found them, in any player's zone.
@@ -1679,6 +1701,7 @@ fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermission<'_>> {
         filter,
         action,
         cost,
+        spend: _,
     } = &effect.kind
     else {
         return None;
@@ -1775,10 +1798,10 @@ fn play_permissions(
     }
     let library_top = object.zone == (Zone::Library { owner: player })
         && txn.top_library_card(player) == Some(object.id.card);
-    if (!library_top
+    // An exiled card can be anybody's (`play_permission_matches`).
+    if !library_top
         && object.zone != (Zone::Graveyard { owner: player })
-        && object.zone != Zone::Exile)
-        || txn.card_owner(object.id.card) != Some(player)
+        && object.zone != Zone::Exile
     {
         return Ok(matches);
     }
@@ -1906,6 +1929,21 @@ fn permission_cost<'a>(
         _ => None,
     }
 }
+/// CR 609.4b, 118.14: how freely mana pays for a spell cast under this
+/// permission.
+fn permission_spend(
+    txn: &RulesTxn,
+    permission: Option<&PlayPermissionId>,
+) -> Option<mtg_contracts::kir::SpendAs> {
+    let Some(PlayPermissionId::Resolved(id)) = permission else {
+        return None;
+    };
+    let effects = &txn.state.rules.effects;
+    match effects.iter().find(|effect| effect.id == *id)?.kind {
+        ResolvedEffectKind::PlayPermission { spend, .. } => spend,
+        _ => None,
+    }
+}
 /// CR 601.2f-h: the nonmana terms of a graveyard cast: the printed route's,
 /// or those of the permission it is cast under.
 fn graveyard_route_terms<'d>(
@@ -1983,6 +2021,7 @@ fn valid_play_scope(
     player: PlayerId,
     kind: &ResolvedEffectKind,
     printed_cost: Option<&PermissionCost>,
+    printed_spend: Option<mtg_contracts::kir::SpendAs>,
     live: bool,
 ) -> bool {
     let ResolvedEffectKind::PlayPermission {
@@ -1990,12 +2029,13 @@ fn valid_play_scope(
         objects,
         filter,
         cost,
+        spend,
         ..
     } = kind
     else {
         return false;
     };
-    if cost.as_ref() != printed_cost {
+    if cost.as_ref() != printed_cost || *spend != printed_spend {
         return false;
     }
     let zone = *zone;
@@ -2032,22 +2072,24 @@ fn valid_play_scope(
         && filter.is_none()
         && objects.windows(2).all(|pair| pair[0] < pair[1])
         && objects.iter().all(|id| {
-            let valid_incarnation = if !live && cost.is_none() {
+            let owner = txn.state.rules.cards.get(&id.card).map(|card| card.owner);
+            let exile = zone == PlayZone::Exile;
+            let valid_incarnation = if !live && cost.is_none() && !exile {
                 true
             } else {
-                txn.state.rules.objects.get(&id.card).is_some_and(|object| {
-                    (!live && id.incarnation < object.id.incarnation)
-                        || (object.id == *id && object.zone == RulesTxn::play_origin(zone, player))
-                })
+                match txn.state.rules.objects.get(&id.card) {
+                    Some(object) => {
+                        (!live && id.incarnation < object.id.incarnation)
+                            || (object.id == *id
+                                && object.zone == RulesTxn::play_origin(zone, player))
+                    }
+                    // CR 800.4a: the card left the game with its owner.
+                    None => exile && !live && owner.is_some_and(|owner| !txn.is_live(owner)),
+                }
             };
             valid_incarnation
                 && !txn.state.rules.tokens.contains_key(&id.card)
-                && txn
-                    .state
-                    .rules
-                    .cards
-                    .get(&id.card)
-                    .is_some_and(|card| card.owner == player)
+                && owner.is_some_and(|owner| exile || owner == player)
         })
 }
 fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {

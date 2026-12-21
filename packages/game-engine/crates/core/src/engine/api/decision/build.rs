@@ -392,6 +392,7 @@ fn public_candidate_order(
         Shape::Pay {
             anchor,
             cost,
+            tap_cost,
             life,
             pool,
             step:
@@ -416,6 +417,7 @@ fn public_candidate_order(
             Shape::Pay {
                 anchor,
                 cost,
+                tap_cost,
                 life,
                 pool,
                 step: PayStep::Produce {
@@ -596,10 +598,11 @@ fn beginning_candidates(
         // CR 712.8b-c, 712.9: evaluate each candidate using its chosen
         // face, including when the front and back have different types.
         let graveyard = obj.zone == (Zone::Graveyard { owner: player });
-        // CR 723.3c: only prepare copies can be cast from exile by a
-        // different player after control of the prepared permanent changes.
+        // CR 723.3c, 611.2a: only a prepare copy or a resolved permission
+        // lets a player use an exiled card another player owns.
         let exile = obj.zone == Zone::Exile
             && (txn.card_owner(id.card) == Some(player)
+                || !txn.state.rules.effects.is_empty()
                 || (has_tokens
                     && txn
                         .state
@@ -825,6 +828,7 @@ fn payment_decision(
 ) -> Result<Decision<Rules>, String> {
     let use_on = payments::payment_use(txn)?;
     let pool = txn.mana_payment_pool(player, use_on.clone())?;
+    let mut tap_cost = None;
     let (reason, step, candidates) = if produce {
         let mut candidates = txn.beginning_candidates(player, false)?;
         let mut plain = true;
@@ -851,7 +855,11 @@ fn payment_decision(
             && cast.origin.is_spell()
         {
             let staged = cast.tap_payment.as_deref().unwrap_or_default();
-            let eligible = txn.tap_payment_candidates(txn.top()?)?;
+            let entry = txn.top()?;
+            let eligible = txn.tap_payment_candidates(entry)?;
+            // CR 609.4b, 702.51a: only mana is spent as though of another
+            // kind, so taps still pay the symbols the spell owes.
+            tap_cost = Some(txn.mana_owed(entry, cast)?).filter(|owed| *owed != cost);
             // Use local indices until the full-cost domains have excluded
             // impossible payers. Each staged object still gets just one row.
             for (candidate, (_, pays)) in eligible.iter().enumerate() {
@@ -870,7 +878,7 @@ fn payment_decision(
                     pay: Some(pay),
                 });
             }
-            TapPayer::retain_payable(&mut tap_payers, &cost, &tapped)?;
+            TapPayer::retain_payable(&mut tap_payers, tap_cost.as_ref().unwrap_or(&cost), &tapped)?;
             tap_payers.retain(|p| !p.pays.is_empty());
             let mut indices = vec![None; eligible.len()];
             let mut candidate = |index: u32| {
@@ -916,6 +924,7 @@ fn payment_decision(
         Shape::Pay {
             anchor,
             cost,
+            tap_cost,
             life,
             pool,
             step,
