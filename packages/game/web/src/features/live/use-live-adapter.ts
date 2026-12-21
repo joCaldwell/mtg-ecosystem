@@ -3,7 +3,8 @@ import type { PlayAdapter, PlayCard, PlayMenuItem, PlayMenuTarget, PlayPlace } f
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
 import { cardOffers, playOffers, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
-import type { LiveTableModel, PrintedSource, View } from '../../presentation/live-play.ts';
+import type { LiveTableModel } from '../../presentation/live-play.ts';
+import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import { muteItems } from './ability-mutes.ts';
 import { moveBefore, pairCandidate, pairChoose, sourceName, type BrowseState, type DraftState, type DraftStep, type Move, type TableRules } from './live-table-model.ts';

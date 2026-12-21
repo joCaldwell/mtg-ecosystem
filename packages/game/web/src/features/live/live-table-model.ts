@@ -4,7 +4,8 @@ import type { AbilityMute, PassRule } from '../../decisions/priority-stops.ts';
 import { admitsTablePick, seatHandle, targetSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
-import type { LiveTableModel, View } from '../../presentation/live-play.ts';
+import type { LiveTableModel } from '../../presentation/live-play.ts';
+import type { View } from '../../presentation/live-printings.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { pickMarks } from './choosing.ts';
 

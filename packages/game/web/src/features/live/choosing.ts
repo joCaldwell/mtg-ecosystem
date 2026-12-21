@@ -1,6 +1,6 @@
 import type { PlayBadge } from '@multiverse/game-ui';
 import { seatHandle } from '../../decisions/table-choice.ts';
-import type { View } from '../../presentation/live-play.ts';
+import type { View } from '../../presentation/live-printings.ts';
 
 /* A choice under way as core shows it to every seat (`view.choosing`): who
  * the table waits on, the picks announced so far and the earlier answers to a

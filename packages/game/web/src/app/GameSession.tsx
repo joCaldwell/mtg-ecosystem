@@ -3,7 +3,7 @@ import { browserCommandSession, browserReadSession, PROTOCOL_SCHEMA_SHA256, type
 import type { ReadSnapshot } from '../session/controller.ts';
 import { keepFinal, type FinalGame } from '../session/effects/final-game.ts';
 import { LiveSessionTable } from './LiveSessionTable.tsx';
-import { ownOriginImages } from '../presentation/live-play.ts';
+import { ownOriginImages } from '../presentation/live-printings.ts';
 import { TableBar } from '@multiverse/game-ui';
 import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
 

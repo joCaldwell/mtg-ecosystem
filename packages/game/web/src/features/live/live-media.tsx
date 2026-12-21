@@ -1,5 +1,5 @@
 import { PlayImg, type PlayCard } from '@multiverse/game-ui';
-import { decisionImage, type PrintedSource } from '../../presentation/live-play.ts';
+import { decisionImage, type PrintedSource } from '../../presentation/live-printings.ts';
 import styles from './LivePlayTable.module.css';
 
 /** A card thumbnail inside a bar button, menu or notice. */

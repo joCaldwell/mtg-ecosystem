@@ -5,7 +5,8 @@ import { stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decis
 import type { AutoPayRun, paymentSources } from '../../decisions/payment.ts';
 import { askedPrompt, detailNote, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import type { TablePairing } from '../../decisions/table-pairing.ts';
-import type { LiveTableModel, View } from '../../presentation/live-play.ts';
+import type { LiveTableModel } from '../../presentation/live-play.ts';
+import type { View } from '../../presentation/live-printings.ts';
 import { NO_CARDS, sourceName, type BrowseState } from './live-table-model.ts';
 import styles from './LivePlayTable.module.css';
 

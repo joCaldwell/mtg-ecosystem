@@ -1,6 +1,6 @@
 import { PlayManaChips, PlayCostPip, PlayManaText, spokenMana, type PlayCard, TableAction, TableActions, type PlayManaColor, type PlayManaPool } from '@multiverse/game-ui';
 import { costText, costWithTaps, hybridToken, type PayShape, type PaymentProgress, type Production } from '../../decisions/payment.ts';
-import type { View } from '../../presentation/live-play.ts';
+import type { View } from '../../presentation/live-printings.ts';
 import styles from './PaymentStrip.module.css';
 
 /** Core's progress on the staged plan; null until its first answer. */

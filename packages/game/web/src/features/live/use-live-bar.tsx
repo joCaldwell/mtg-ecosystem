@@ -4,7 +4,8 @@ import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.
 import type { PilotPass } from '../../decisions/payment.ts';
 import { DECLARE_LABELS, pausedLabel, sameKey, stepName, toggleStop, yieldLabel, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { offeredPass, seatHandle } from '../../decisions/table-choice.ts';
-import { decisionImage, type LiveTableModel, type PrintedSource, type TokenNamed, type View } from '../../presentation/live-play.ts';
+import type { LiveTableModel } from '../../presentation/live-play.ts';
+import { decisionImage, type PrintedSource, type TokenNamed, type View } from '../../presentation/live-printings.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { othersChoice, waitingTitle } from './choosing.ts';

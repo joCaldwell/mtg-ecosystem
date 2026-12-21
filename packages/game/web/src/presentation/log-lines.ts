@@ -1,5 +1,6 @@
 import type { PlayLogCounts } from '@multiverse/game-ui';
-import { keywordText, type View } from './live-play.ts';
+import { keywordText } from './live-faces.ts';
+import type { View } from './live-printings.ts';
 
 /* A live log line and the words its modules share (live-log, live-log-details). */
 

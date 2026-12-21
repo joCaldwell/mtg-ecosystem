@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from 'react';
 import { PlayManaSymbol, PlayManaText, TableAction, TableActionHeading, TableActionNote, TableActionStepper, type PlayManaColor } from '@multiverse/game-ui';
 import { completeDecision, decisionSurface, draftValue, emptyDraft, initialDraft, setDraftValue, toggleDraft, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type LocalControl, type LocalDraft, type Option, type QuantityField } from '../../decisions/controls.ts';
-import { COLOR_WORDS } from '../../presentation/live-play.ts';
+import { COLOR_WORDS } from '../../presentation/live-faces.ts';
 
 type Answer = DecisionCompletion['response'];
 

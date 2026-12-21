@@ -1,6 +1,6 @@
 import type { PlayManaColor, PlayManaPool } from '@multiverse/game-ui';
 import { nounPhrase, type EffectNames } from './live-effects.ts';
-import type { View } from './live-play.ts';
+import type { View } from './live-printings.ts';
 
 type Player = View['players'][number];
 type Unit = NonNullable<Player['restricted_mana']>[number];
