@@ -723,7 +723,7 @@ fn a_loaded_board_exports_as_it_was_sent() {
     };
     bears.counters = vec![("+1/+1".into(), 2.into()), ("trample".into(), 1.into())];
     (bears.damage, bears.ring_bearer) = (1.into(), true);
-    bears.goaded_by = vec![PlayerId(3)];
+    dreadmaw.goaded_by = vec![PlayerId(3)];
     boots.attached_to = host("0");
     (dreadmaw.ready, dreadmaw.entered_this_turn) = (false, true);
     aura.attached_to = host("2");
