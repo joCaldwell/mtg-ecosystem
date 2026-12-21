@@ -476,6 +476,8 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
             ast::TriggerVariant34Trigger::Explores | ast::TriggerVariant34Trigger::Connives
         ),
         T::Variant25(_) => true,
+        // CR 603.8: a state trigger reads only its condition.
+        T::State(_) => trigger.first_unread_field(&["condition"]).is_none(),
         T::PutIntoZone(put) => super::super::events::leave_destination(put).is_some(),
         T::Variant33(change) => {
             matches!(change.trigger, ast::TriggerVariant33Trigger::TurnedFaceUp)

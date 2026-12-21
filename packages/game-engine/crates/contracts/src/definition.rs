@@ -145,7 +145,9 @@ impl Definition {
     /// contains `{X}`. Only printed triggers are checked against this
     /// definition (CR 107.3j).
     pub(crate) fn trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
-        let pattern = ability.condition.pattern();
+        let Some(pattern) = ability.condition.event() else {
+            return false;
+        };
         self.entry_trigger_reads_x(ability)
             || (self.cost_announces_x()
                 && ability.functioning_zone == FunctioningZone::Stack
@@ -159,7 +161,7 @@ impl Definition {
     pub fn entry_trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
         self.cost_announces_x()
             && ability.functioning_zone == FunctioningZone::Battlefield
-            && *ability.condition.pattern() == kir::EventPattern::self_enters()
+            && ability.condition.event() == Some(&kir::EventPattern::self_enters())
     }
 
     pub fn can_cast_from_graveyard(&self) -> bool {

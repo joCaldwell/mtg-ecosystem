@@ -279,7 +279,7 @@ fn control_env<'a>(
     context: Context,
     source_zone: FunctioningZone,
     targets: &'a [TargetSpec],
-    event: Option<&'a TriggerCondition>,
+    event: Option<&'a kir::EventPattern>,
 ) -> kir::Env<'a> {
     kir::Env {
         // Definition admission decides it, as for X.

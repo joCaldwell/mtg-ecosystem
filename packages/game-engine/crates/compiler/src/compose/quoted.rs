@@ -352,7 +352,10 @@ fn quoted_trigger(
         )
     };
     let mut lowered = lower(&peeled.sentences)?;
-    let pattern = lowered.condition.pattern();
+    // CR 603.8: a state trigger is only ever printed.
+    let Some(pattern) = lowered.condition.event() else {
+        return Err(reject("state"));
+    };
     if lowered.functioning_zone != FunctioningZone::Battlefield
         || pattern
             .alternatives()
@@ -393,7 +396,7 @@ fn quoted_trigger(
         Context::Triggered,
         lowered.functioning_zone,
         &lowered.program.targets,
-        Some(&lowered.condition),
+        lowered.condition.event(),
     );
     env.granted = true;
     control::admitted(&peeled, &lowered.program.instructions, &env)?;

@@ -119,7 +119,7 @@ impl Walk<'_, '_> {
                     || self
                         .env
                         .event
-                        .is_some_and(|event| event.pattern().supplies_battlefield_object(*role))
+                        .is_some_and(|event| event.supplies_battlefield_object(*role))
             }
             _ => false,
         };

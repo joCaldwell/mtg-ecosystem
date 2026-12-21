@@ -2319,8 +2319,8 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                             .triggered
                             .get(index as usize)
                             .ok_or("missing reflexive event source")?;
-                        match origin.condition.pattern() {
-                            EventPattern::Dies { object }
+                        match origin.condition.event() {
+                            Some(EventPattern::Dies { object })
                                 if object.0.contains(&Atom::Is {
                                     object: Ref::Source,
                                 }) =>
@@ -2330,7 +2330,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                         == Some(movement.previous.incarnation)
                                     && matches!(movement.from, Zone::Graveyard { .. })
                             }
-                            EventPattern::Enters { object, .. }
+                            Some(EventPattern::Enters { object, .. })
                                 if object.0.contains(&Atom::Is {
                                     object: Ref::Source,
                                 }) =>
@@ -2338,7 +2338,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                 movement.previous == row.card_source()?
                                     && movement.from == Zone::Battlefield
                             }
-                            _ => true,
+                            // CR 603.8: a state trigger supplies no successor.
+                            None => false,
+                            Some(_) => true,
                         }
                     }
                     _ => true,

@@ -734,7 +734,10 @@ impl TriggeredAbility {
             intervening_if,
             match_if,
             ..
-        } = &self.condition;
+        } = &self.condition
+        else {
+            return false;
+        };
         self.functioning_zone == FunctioningZone::Graveyard
             && pattern.functioning_zone() == Some(FunctioningZone::Battlefield)
             && !pattern.looks_back()

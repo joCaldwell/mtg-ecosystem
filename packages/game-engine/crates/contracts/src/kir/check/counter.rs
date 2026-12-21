@@ -136,10 +136,7 @@ impl Walk<'_, '_> {
             // here. Operand checking proves the cost announces it.
             value
                 if value.is_announced_x()
-                    && self
-                        .env
-                        .event
-                        .is_some_and(|event| event.pattern().casts_source()) =>
+                    && self.env.event.is_some_and(|event| event.casts_source()) =>
             {
                 Ok(())
             }

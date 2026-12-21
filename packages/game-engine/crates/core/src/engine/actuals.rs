@@ -2165,6 +2165,9 @@ fn publish_actuals(
         events.settled(before, cause, occurrences, &actuals);
     }
     txn.collect_triggers(before, occurrences, &actuals, trigger_order)?;
+    // CR 603.8: a state trigger checks after every settled batch, even one
+    // in the middle of a resolution.
+    txn.collect_state_triggers()?;
     txn.collect_linked_returns();
     // 5. Bounded procedures and the resolving counter step bind the
     // members from this publication.

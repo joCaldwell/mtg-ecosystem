@@ -104,6 +104,15 @@ pub(super) fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
     crate::compose::condition::lower(&site, "", value)
 }
 
+/// CR 603.8: a state trigger's condition, read as a battlefield static
+/// rule's is ([`condition`]) and admitted at that rule site.
+pub(crate) fn state_trigger_condition(value: &ast::Condition) -> Result<Cond, Failure> {
+    let cond = condition(value)?;
+    kir::check_cond(kir::CondSite::Rule { source: true }, &cond)
+        .map_err(|error| gap(&format!("state_trigger:{error}")))?;
+    Ok(cond)
+}
+
 /// "This creature", "this enchantment" or a node the account resolved to
 /// the source.
 pub(super) fn names_source_subject(what: &ast::ObjectRef) -> bool {

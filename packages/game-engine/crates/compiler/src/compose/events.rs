@@ -1546,6 +1546,15 @@ fn event_alternative(first: EventPattern, second: EventPattern) -> EventPattern 
     }
 }
 
+/// CR 603.8: the body of a state trigger, which names no event and so no
+/// [`pattern`]; `None` for every event trigger.
+pub(super) fn state(trigger: &ast::Trigger) -> Option<&ast::TriggerState> {
+    match trigger {
+        ast::Trigger::State(state) => Some(state),
+        _ => None,
+    }
+}
+
 /// CR 113.6, 113.6k: the zones the alternatives of `trigger` function from,
 /// in printed order. "When you cast this spell and whenever this creature
 /// attacks" functions on the stack for the first event and on the battlefield
