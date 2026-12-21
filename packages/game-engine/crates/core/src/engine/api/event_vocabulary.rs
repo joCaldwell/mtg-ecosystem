@@ -312,6 +312,19 @@ pub struct MoveOutcome {
     pub destination: Zone,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redirect: Option<ZoneRedirect>,
+    /// CR 731.3: every object a merged permanent became as it left, itself
+    /// included, first on top; empty for any other object.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<ComponentMove>,
+}
+
+/// CR 731.3: one of the objects a merged permanent was, and what it became.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentMove {
+    pub previous: ObjectId,
+    pub successor: ObjectId,
+    pub destination: Zone,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

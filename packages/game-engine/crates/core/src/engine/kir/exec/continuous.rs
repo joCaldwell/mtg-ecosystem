@@ -242,7 +242,7 @@ fn continuous_kind(
         } => entry
             .kind
             .event_binding()?
-            .live_object(txn, *role)
+            .live_object(txn, *role)?
             .into_iter()
             .collect(),
         SetExpr::One {

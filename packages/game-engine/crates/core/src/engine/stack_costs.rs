@@ -1096,7 +1096,7 @@ fn validate_source_exile(
                 && (source.incarnation.checked_add(1) != Some(live.id.incarnation)
                     || live.zone == Zone::Exile)
         }
-        None => !txn.is_live(fact.owner) || rules.tokens.contains_key(&source.card),
+        None => txn.is_rowless(source),
     };
     if !paid || !departed || (terms.taps_source() && !fact.tapped) {
         return Err("snapshot battlefield exile payment invariant".into());

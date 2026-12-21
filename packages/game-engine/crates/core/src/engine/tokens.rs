@@ -653,8 +653,9 @@ fn allocated_capacity_count(txn: &RulesTxn) -> usize {
         txn.state
             .rules
             .objects
-            .keys()
-            .filter(|id| txn.state.rules.tokens.contains_key(id))
+            .values()
+            .flat_map(Object::components)
+            .filter(|id| txn.state.rules.tokens.contains_key(&id.card))
             .count()
     }
 }

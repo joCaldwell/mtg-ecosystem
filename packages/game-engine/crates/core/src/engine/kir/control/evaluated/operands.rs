@@ -1042,7 +1042,7 @@ fn evaluated_object(
                 None => return Ok(Resolved::Absent(AbsentReason::NotChosen)),
             }
         }
-        Ref::EventObject { role } => match entry.kind.event_binding()?.live_object(txn, *role) {
+        Ref::EventObject { role } => match entry.kind.event_binding()?.live_object(txn, *role)? {
             Some(object) => object,
             None => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
         },
@@ -1483,9 +1483,15 @@ fn live_result(
             // still that same object; a moved member is its successor in
             // the expected zone, a milled card in the zone its own move
             // reached (CR 701.17c).
-            .filter_map(|member| match member.destination {
-                None => Some((member.prior, None)),
-                Some(at) => member.successor.map(|id| (id, Some(at))),
+            .flat_map(|member| {
+                let still = member.destination.is_none();
+                let moved = member
+                    .arrivals()
+                    .map(|part| (part.successor, Some(part.destination)));
+                still
+                    .then_some((member.prior, None))
+                    .into_iter()
+                    .chain(moved)
             })
             .filter(|(id, reached)| {
                 txn.current(*id).is_ok_and(|object| {
@@ -2423,6 +2429,7 @@ fn battlefield_result(txn: &RulesTxn, targets: &[ObjectId]) -> Result<StepResult
     };
     for &object in targets {
         result.objects.push(ResultObject {
+            components: Vec::new(),
             prior: object,
             successor: None,
             controller_before: txn.current(object)?.controller,

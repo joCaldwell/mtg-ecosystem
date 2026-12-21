@@ -911,10 +911,12 @@ fn committed_counter_changes(
         }
     } else {
         for (member, movement) in outcome.moves().enumerate() {
-            if (movement.from != Zone::Battlefield && movement.destination == Zone::Battlefield)
-                || movement.destination == Zone::Exile
-            {
-                entry(member, movement.successor)?;
+            for part in movement.arrivals() {
+                if (movement.from != Zone::Battlefield && part.destination == Zone::Battlefield)
+                    || part.destination == Zone::Exile
+                {
+                    entry(member, part.successor)?;
+                }
             }
         }
     }
@@ -1410,8 +1412,9 @@ fn counter_placement_route(
         // CR 702.62a, 108.4a: the action or instruction puts the
         // counters on the new exiled object, which has no controller.
         if let Some(movement) = occurrence.actual.moves().nth(entry.member as usize)
-            && movement.destination == Zone::Exile
-            && movement.successor == object
+            && movement
+                .arrivals()
+                .any(|part| part.destination == Zone::Exile && part.successor == object)
             && let BatchCause::Instruction { player, .. } | BatchCause::SpecialAction { player, .. } =
                 cause
             && change.placed_by == [*player]
@@ -1821,7 +1824,7 @@ fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruc
         cursor,
         source_block,
         source,
-        successor: movement.successor,
+        successors: movement.landed().collect(),
     })
 }
 // CR 401.2, 402.3, 404.2, 406.3: the identities that become public in
@@ -1919,9 +1922,19 @@ fn graveyard_arrivals<'a>(
     before: &RulesTxn,
     movements: impl Iterator<Item = &'a MoveOutcome>,
 ) -> Result<Vec<ObjectId>, String> {
-    let arrivals = movements.filter_map(|movement| {
-        let Zone::Graveyard { .. } = movement.destination else {
-            return None;
+    // CR 731.3b: a merged permanent's cards keep the order their owner chose,
+    // so they take one place among the others. A pile's top is last.
+    let mut piles: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
+    let mut slots = Vec::new();
+    for movement in movements {
+        let mut pile: Vec<_> = movement
+            .arrivals()
+            .filter(|part| matches!(part.destination, Zone::Graveyard { .. }))
+            .map(|part| part.successor)
+            .collect();
+        pile.reverse();
+        let Some(first) = pile.first().copied() else {
+            continue;
         };
         // The ordered public zones can distinguish otherwise identical
         // predecessors. Cards in a hidden zone have no shared position.
@@ -1940,9 +1953,13 @@ fn graveyard_arrivals<'a>(
                 .map(|slot| (1, slot)),
             _ => None,
         };
-        Some((movement.successor, position))
-    });
-    unordered_visibility_order_with(txn, arrivals)
+        piles.insert(first, pile);
+        slots.push((first, position));
+    }
+    Ok(unordered_visibility_order_with(txn, slots.into_iter())?
+        .into_iter()
+        .flat_map(|first| piles.remove(&first).unwrap_or_default())
+        .collect())
 }
 
 fn publish_actuals(
@@ -2100,21 +2117,20 @@ fn publish_actuals(
             ..
         }) = member.facet(FacetKind::Damage)
             && let DamageRecipient::Player { player } = hit.recipient
-            && txn
-                .state
-                .rules
-                .commanders
-                .history(hit.source.object.card)
-                .is_some()
         {
             // CR 903.10a tracks the physical commander through zone,
-            // face and controller changes.
-            txn.rules_mut().commanders.record_damage(
-                hit.source.object.card,
-                player,
-                true,
-                &hit.amount,
-            )?;
+            // face and controller changes; CR 903.3c: a merged permanent is
+            // each of its commanders.
+            for component in hit.source.components() {
+                if txn.state.rules.commanders.history(component.card).is_some() {
+                    txn.rules_mut().commanders.record_damage(
+                        component.card,
+                        player,
+                        true,
+                        &hit.amount,
+                    )?;
+                }
+            }
         }
         if let Some(Facet::Mill { player, count }) = member.facet(FacetKind::Mill) {
             txn.remember_library_action(*player, OwnKnowledgeAction::Milled { count: *count })?;

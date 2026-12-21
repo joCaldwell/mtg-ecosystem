@@ -1501,9 +1501,14 @@ fn validate_trigger_branch(
             member,
             change: m,
             card,
+            part,
         } => {
             if let Some(facts) = card {
                 txn.validate_fact_identity(facts)?;
+            }
+            let arrival = witness.arrival();
+            if part.is_some() && arrival.is_none() {
+                return Err("snapshot trigger names no part of its move".into());
             }
             let subject = if witness.enters() {
                 m.successor
@@ -1545,15 +1550,19 @@ fn validate_trigger_branch(
                         not_from,
                         to,
                     } => {
+                        let Some(arrival) = &arrival else {
+                            return Err("snapshot trigger names no moved card".into());
+                        };
                         let moved = if pattern.looks_back() {
-                            m.previous
+                            arrival.previous
                         } else {
-                            m.successor
+                            arrival.successor
                         };
                         witness.involves_graveyard()
                             && cast_zone_holds(*from, *not_from, m.from, controller)
                             && to.is_none_or(|to| {
-                                history_query::zone_matches(to, Some(m.destination), controller)
+                                let reached = Some(arrival.destination);
+                                history_query::zone_matches(to, reached, controller)
                             })
                             && match card {
                                 Some(facts) => {

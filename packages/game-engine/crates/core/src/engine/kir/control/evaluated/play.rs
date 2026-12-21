@@ -398,6 +398,7 @@ fn finish_plays(txn: &mut RulesTxn, task: &Task) -> Result<(), String> {
         // second incarnation (CR 400.7h).
         let object = txn.entry(*spell)?.source_id()?;
         result.objects.push(ResultObject {
+            components: Vec::new(),
             prior: object,
             successor: None,
             controller_before: play.chooser,

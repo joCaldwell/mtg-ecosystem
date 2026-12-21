@@ -138,8 +138,9 @@ enum Capture {
     Exiled { exiled: Vec<ObjectId> },
     /// CR 603.7c: a legal announced target's incarnation at registration.
     Watched { watched: ObjectId },
-    /// CR 603.7c: the original battlefield incarnation in the creator's event.
-    EventObject { event_object: ObjectId },
+    /// CR 603.7c, 731.3c: the original incarnations in the creator's event,
+    /// several only for what a merged permanent became.
+    EventObject { event_objects: Vec<ObjectId> },
     /// CR 603.7c, 608.2h: a legal stack target's facts as its creator's frame
     /// recorded them at registration; the body reads only its controller.
     Departed { facts: Box<removal::TargetFacts> },
@@ -152,7 +153,7 @@ impl Capture {
             Self::Created { created } => created.as_slice(),
             Self::Exiled { exiled } => exiled.as_slice(),
             Self::Watched { watched } => std::slice::from_ref(watched),
-            Self::EventObject { event_object } => std::slice::from_ref(event_object),
+            Self::EventObject { event_objects } => event_objects.as_slice(),
             Self::Departed { .. } => &[],
         }
     }
@@ -1161,13 +1162,15 @@ fn execute_delayed_trigger(
             txn.register_resolution_trigger(&frame, Some(Capture::Departed { facts }))?;
         }
     } else if let Some(role) = capture_event_object {
-        let event_object = txn
+        let event_objects = txn
             .entry(frame.stack_id)?
             .kind
             .event_binding()?
-            .captured_object_at_match(role)
-            .ok_or("missing delayed capture event object")?;
-        txn.register_resolution_trigger(&frame, Some(Capture::EventObject { event_object }))?;
+            .captured_objects_at_match(role);
+        if event_objects.is_empty() {
+            return Err("missing delayed capture event object".into());
+        }
+        txn.register_resolution_trigger(&frame, Some(Capture::EventObject { event_objects }))?;
     } else if let Some(producer) = capture_from {
         let outcome = frame
             .outcomes
@@ -1263,7 +1266,7 @@ fn execute_delayed_trigger(
 fn exiled_members(outcome: &InstructionOutcome, out: &mut Vec<ObjectId>) {
     let mut push = |movement: &MoveOutcome| {
         if movement.from == Zone::Battlefield && movement.destination == Zone::Exile {
-            out.push(movement.successor);
+            out.extend(movement.landed());
         }
     };
     match outcome {
@@ -1311,7 +1314,7 @@ fn recorded_exile(
         {
             return Err("invalid committed exile origin".into());
         }
-        found.push(receipt.successor);
+        found.extend_from_slice(&receipt.successors);
     }
     Ok(found)
 }
@@ -1782,21 +1785,25 @@ fn validate_event_capture(
     row: &ResolutionTrigger,
     role: EventObjectRole,
 ) -> Result<(), String> {
-    let Some(Capture::EventObject { event_object }) = row.capture else {
+    let Some(Capture::EventObject { event_objects }) = &row.capture else {
         return Err("delayed trigger is missing its event object capture".into());
     };
     // The creator's binding is available on the stack or while detached.
     // After its release, accepted-input replay proves the registration.
-    if matches!(&row.origin,Origin::Emblem(invocation) if invocation.event_binding()?.captured_object_at_match(role) != Some(event_object))
-        || !txn.state.rules.cards.contains_key(&event_object.card)
-        || !valid_capture_incarnation(txn, event_object)
+    if matches!(&row.origin,Origin::Emblem(invocation) if invocation.event_binding()?.captured_objects_at_match(role) != *event_objects)
+        || event_objects.is_empty()
+        || event_objects.iter().any(|object| {
+            !txn.state.rules.cards.contains_key(&object.card)
+                || !valid_capture_incarnation(txn, *object)
+        })
         || txn.entry(creator).is_ok_and(|entry| {
             entry
                 .kind
                 .event_binding()
                 .ok()
-                .and_then(|binding| binding.captured_object_at_match(role))
-                != Some(event_object)
+                .map(|binding| binding.captured_objects_at_match(role))
+                .as_ref()
+                != Some(event_objects)
         })
     {
         return Err("delayed event object capture invariant".into());

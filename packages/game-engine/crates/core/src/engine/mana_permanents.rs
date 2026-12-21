@@ -374,6 +374,8 @@ impl ManaActivationReceipt {
     fn keeps_payment(&self, ability: &ManaAbility) -> bool {
         ability.costs.life().is_some()
             || !ability.riders.is_empty()
+            // CR 731.3a: its cards were put in an order.
+            || self.sacrificed && !self.source.merged.is_empty()
             || self
                 .chosen_sacrifice
                 .as_ref()

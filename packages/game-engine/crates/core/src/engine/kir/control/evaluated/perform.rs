@@ -759,6 +759,7 @@ pub(super) fn perform_tokens(
         result
             .objects
             .extend(creation.objects.iter().copied().map(|object| ResultObject {
+                components: Vec::new(),
                 prior: object,
                 successor: None,
                 controller_before: creation.controller,
@@ -881,6 +882,7 @@ pub(super) fn perform_card_copies(
                 txn.new_zone_object(id, controller, Zone::Exile, None, None, &Default::default());
             txn.rules_mut().objects.insert(card, object);
             result.objects.push(ResultObject {
+                components: Vec::new(),
                 prior: id,
                 successor: None,
                 controller_before: controller,
@@ -1297,6 +1299,7 @@ fn complete_evaluated_damage(
             DamageRecipient::Permanent { object } => {
                 if !result.objects.iter().any(|o| o.prior == object) {
                     result.objects.push(ResultObject {
+                        components: Vec::new(),
                         prior: object,
                         successor: None,
                         controller_before: txn.current(object)?.controller,
@@ -1704,6 +1707,7 @@ fn finish_kernel_counters<'a>(
         };
         if projects_objects && !result.objects.iter().any(|o| o.prior == object) {
             result.objects.push(ResultObject {
+                components: Vec::new(),
                 prior: object,
                 successor: None,
                 controller_before: controller,

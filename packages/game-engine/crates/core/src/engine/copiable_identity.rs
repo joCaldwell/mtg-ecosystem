@@ -359,6 +359,16 @@ impl CopiedValues {
         }
     }
 
+    /// CR 731.2e: whether a face-up object merged over a face-down one.
+    pub(crate) fn is_covered(&self) -> bool {
+        match self {
+            Self::Merged { host, covered, .. } => {
+                covered.is_some() || host.as_deref().is_some_and(Self::is_covered)
+            }
+            _ => false,
+        }
+    }
+
     /// Check saved characteristics and all origin locations on restore.
     pub(crate) fn valid(&self, txn: &RulesTxn) -> bool {
         self.changes().iter().all(CopyException::valid_change)
@@ -735,7 +745,6 @@ impl RulesTxn {
 
     /// CR 707.2: `copy`, the copy effect of the permanent `view` reads, as
     /// a copy of it keeps it once that permanent is gone.
-    #[inline]
     #[inline]
     pub(in crate::engine) fn frozen_copy(
         &self,

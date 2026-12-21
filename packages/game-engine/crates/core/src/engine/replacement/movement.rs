@@ -16,6 +16,9 @@ pub struct MoveOffer {
     pub applied: Vec<MoveReplacementKey>,
     pub commander_declined: bool,
     pub commander_consent: bool,
+    /// CR 903.9c: the merged permanent's component the consent is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<ObjectId>,
     pub candidates: Vec<MoveCandidate>,
 }
 
@@ -43,6 +46,7 @@ impl MoveOffer {
             applied: vec![],
             commander_declined: false,
             commander_consent: false,
+            component: None,
             candidates: vec![],
         }
     }
@@ -90,31 +94,68 @@ pub(in crate::engine) fn settle_move(
     context: MoveContext<'_>,
     entrant: Option<&Object>,
 ) -> Result<Option<ZoneRedirect>, RuleError> {
-    let subject = txn.current(object)?;
-    let owner = txn.state.rules.cards[&object.card].owner;
+    settle_subject(txn, txn.current(object)?, original, context, entrant)
+}
+
+/// `subject` is the row that moves, or a merged permanent's without some of
+/// its components.
+pub(super) fn settle_subject(
+    txn: &RulesTxn,
+    subject: &Object,
+    original: Zone,
+    context: MoveContext<'_>,
+    entrant: Option<&Object>,
+) -> Result<Option<ZoneRedirect>, RuleError> {
+    let owner = txn.state.rules.cards[&subject.id.card].owner;
     let controller = if matches!(subject.zone, Zone::Stack | Zone::Battlefield) {
         subject.controller
     } else {
         owner
     };
-    let address = if let Some((batch, path)) = context.occurrence {
-        Some(MoveAddress {
-            batch_offset: batch
-                .checked_sub(txn.step_first_batch.unwrap_or(batch))
-                .ok_or("move proposal predates its rule step")?,
-            path: path.to_vec(),
-        })
-    } else {
-        None
-    };
     settle_proposal(
-        MoveOffer::new(address, context.member, original),
+        MoveOffer::new(address(txn, context)?, context.member, original),
         owner,
         controller,
         entrant,
         |proposed, entrant| move_candidates(txn, subject, owner, proposed, entrant, context),
         |chooser, offer| txn.replacement_answer(request(txn, chooser, subject, offer)),
     )
+}
+
+fn address(txn: &RulesTxn, context: MoveContext<'_>) -> Result<Option<MoveAddress>, String> {
+    let Some((batch, path)) = context.occurrence else {
+        return Ok(None);
+    };
+    Ok(Some(MoveAddress {
+        batch_offset: batch
+            .checked_sub(txn.step_first_batch.unwrap_or(batch))
+            .ok_or("move proposal predates its rule step")?,
+        path: path.to_vec(),
+    }))
+}
+
+/// CR 903.9b-c: whether `component`'s owner puts that commander, one of the
+/// objects `permanent` was, into the command zone instead of `proposed`.
+pub(super) fn commander_consent(
+    txn: &RulesTxn,
+    permanent: &Object,
+    component: ObjectId,
+    (original, proposed): (Zone, Zone),
+    context: MoveContext<'_>,
+) -> Result<bool, RuleError> {
+    let owner = txn.state.rules.cards[&component.card].owner;
+    let mut offer = MoveOffer::new(address(txn, context)?, context.member, original);
+    offer.proposed = proposed;
+    offer.component = Some(component);
+    offer.commander_consent = true;
+    offer.candidates = vec![MoveCandidate {
+        key: MoveReplacementKey::Commander,
+        destination: Zone::Command { owner },
+    }];
+    match txn.replacement_answer(request(txn, owner, permanent, offer))? {
+        ReplacementAnswer::Move { key } => Ok(key.is_some()),
+        _ => Err("expected a commander replacement answer".into()),
+    }
 }
 
 #[derive(Default)]
@@ -395,12 +436,14 @@ fn move_candidates(
     {
         add(MoveReplacementKey::Finality, Zone::Exile);
     }
-    if txn
-        .state
-        .rules
-        .commanders
-        .history(subject.id.card)
-        .is_some()
+    // CR 903.9c: a merged permanent's commander is asked about on its own.
+    if subject.merged.is_empty()
+        && txn
+            .state
+            .rules
+            .commanders
+            .history(subject.id.card)
+            .is_some()
         && matches!(destination, Zone::Hand { owner: p } | Zone::Library { owner: p } if p == owner)
     {
         add(MoveReplacementKey::Commander, Zone::Command { owner });
@@ -409,7 +452,11 @@ fn move_candidates(
         if matches!(&effect.kind, ResolvedEffectKind::MoveReplacement { .. })
             && subject.zone == Zone::Battlefield
             && matches!(destination, Zone::Graveyard { .. })
-            && move_subject_matches(txn, effect, &txn.object_before(subject.id)?, destination)?
+            && {
+                let mut before = txn.object_before(subject.id)?;
+                before.merged.clone_from(&subject.merged);
+                move_subject_matches(txn, effect, &before, destination)?
+            }
         {
             add(
                 MoveReplacementKey::Resolved { effect: effect.id },
@@ -447,7 +494,11 @@ fn printed_moves(
             .filter(|source| external && source.id != subject.id),
     );
     let token = txn.state.rules.tokens.get(&subject.id.card);
-    let is_token = token.is_some_and(|token| token.is_token(subject));
+    let is_token = if subject.zone == Zone::Battlefield {
+        txn.is_token_card(subject.components())
+    } else {
+        token.is_some_and(|token| token.is_token(subject))
+    };
     for source in sources {
         // CR 614.12, 708.3: the entrant's own rules are those it would
         // have on the battlefield; a face-down draft has none.
@@ -469,7 +520,9 @@ fn printed_moves(
                     filter,
                     member: None,
                     zone: ZoneExpr::Battlefield,
-                } if source.present_on_battlefield() && (token.is_none() || is_token) => {
+                } if source.present_on_battlefield()
+                    && (token.is_none() || is_token || subject.zone == Zone::Battlefield) =>
+                {
                     matches_subject(
                         filter,
                         &MoveSubjectFacts::Live {
@@ -643,7 +696,7 @@ pub(in crate::engine) fn paid_move_destination(
         } if matches!(proposed, Zone::Graveyard { .. })
             && (*source != before.object || before.zone == Zone::Battlefield) =>
         {
-            let token = txn.state.rules.tokens.contains_key(&before.object.card);
+            let token = txn.is_token_card(before.components());
             matches_subject(
                 filter,
                 &MoveSubjectFacts::Before { before, token },

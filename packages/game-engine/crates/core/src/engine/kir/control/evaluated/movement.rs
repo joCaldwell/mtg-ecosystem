@@ -447,16 +447,19 @@ fn move_members(
     }
     if let SetExpr::One {
         object:
-            object @ Ref::EventObject {
-                role: mtg_contracts::kir::EventObjectRole::ZoneChangeSuccessor,
+            Ref::EventObject {
+                role: role @ mtg_contracts::kir::EventObjectRole::ZoneChangeSuccessor,
             },
     } = what
     {
-        return Ok(match txn.evaluated_object(task, object)? {
-            Resolved::Present(id) if txn.move_event_successor_present(id) => {
-                Resolved::Present(vec![id])
-            }
-            _ => Resolved::Absent(AbsentReason::NoEventMember),
+        // CR 731.3c: a merged permanent's cards all move.
+        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        let mut found = entry.kind.event_binding()?.live_objects(txn, *role);
+        found.retain(|id| txn.move_event_successor_present(*id));
+        return Ok(if found.is_empty() {
+            Resolved::Absent(AbsentReason::NoEventMember)
+        } else {
+            Resolved::Present(found)
         });
     }
     if exiled_source_move(txn, task, what)? {
@@ -1156,10 +1159,12 @@ fn commit_moves(
         // remembered, and the successor is the one that reached the hand.
         // A replacement choice replays this step with its answers, so the
         // rule reads only the final settlement.
-        if task.publicly_reveals(movement.previous)
-            && let Zone::Hand { owner } = movement.destination
-        {
-            rules_txn.remember_revealed_hand(owner, &[movement.successor])?;
+        if task.publicly_reveals(movement.previous) {
+            for part in movement.arrivals() {
+                if let Zone::Hand { owner } = part.destination {
+                    rules_txn.remember_revealed_hand(owner, &[part.successor])?;
+                }
+            }
         }
         // CR 608.2c: the actual result after replacement: an object
         // that went elsewhere was not moved "this way".
@@ -1167,12 +1172,14 @@ fn commit_moves(
             continue;
         }
         if let Some(source) = linked_source {
-            rules_txn.link_exile_return(
-                source,
-                movement.successor,
-                actual.id.occurrence.clone(),
-                matches!(to, Destination::ExileLinkedToSource { .. }),
-            );
+            for successor in movement.landed() {
+                rules_txn.link_exile_return(
+                    source,
+                    successor,
+                    actual.id.occurrence.clone(),
+                    matches!(to, Destination::ExileLinkedToSource { .. }),
+                );
+            }
         }
         if !result.events.contains(&actual.id.occurrence) {
             result.events.push(actual.id.occurrence.clone());
@@ -1529,7 +1536,8 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
             result
                 .objects
                 .iter()
-                .any(|member| member.successor == Some(*object))
+                .flat_map(ResultObject::arrivals)
+                .any(|arrival| arrival.successor == *object)
         }),
         SetExpr::Revealed { var, .. } => matches!(task.bindings.get(var),
                 Some(Binding::Inspected { cards, .. }) if cards.contains(object)),
@@ -1537,12 +1545,13 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         // CR 400.7e: the card the event object became, and only it.
         SetExpr::One {
             object:
-                successor @ Ref::EventObject {
-                    role: mtg_contracts::kir::EventObjectRole::ZoneChangeSuccessor,
+                Ref::EventObject {
+                    role: role @ mtg_contracts::kir::EventObjectRole::ZoneChangeSuccessor,
                 },
-        } => {
-            matches!(txn.evaluated_object(task, successor), Ok(Resolved::Present(id)) if id == *object)
-        }
+        } => entry
+            .kind
+            .event_binding()
+            .is_ok_and(|binding| binding.live_objects(txn, *role).contains(object)),
         _ => true,
     };
     if objects.is_empty()

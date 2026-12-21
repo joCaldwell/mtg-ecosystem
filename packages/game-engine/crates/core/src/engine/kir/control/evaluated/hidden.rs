@@ -20,6 +20,7 @@ impl StepResult {
             destination: Some(movement.destination),
             public_card,
             last_known,
+            components: movement.components.clone(),
         });
         if !self.players.contains(&player) {
             self.players.push(player);
@@ -295,19 +296,29 @@ fn result_cards(
         });
     }
     let mut matching = vec![];
-    for member in &result.objects {
-        if any_graveyard && !matches!(member.destination, Some(Zone::Graveyard { .. }))
-            || destination.is_some() && member.destination != destination
+    // CR 731.3a: a merged permanent counts once as the permanent it was, and
+    // otherwise as each card it became.
+    let parts = result.objects.iter().flat_map(|member| {
+        let permanent = (member.last_known.as_ref())
+            .filter(|facts| read_last_known && facts.zone == Zone::Battlefield);
+        let own = (member.prior, member.successor, member.destination);
+        let whole = member.components.is_empty() || permanent.is_some();
+        let cards = member.components.iter().filter(move |_| !whole);
+        whole
+            .then_some(own)
+            .into_iter()
+            .chain(cards.map(|part| (part.previous, Some(part.successor), Some(part.destination))))
+            .map(move |part| (member, permanent, part))
+    });
+    for (member, permanent, (prior, successor, reached)) in parts {
+        if any_graveyard && !matches!(reached, Some(Zone::Graveyard { .. }))
+            || destination.is_some() && reached != destination
         {
             continue;
         }
         if filter.0.is_empty() {
-            matching.push(member.prior);
-        } else if let Some(facts) = member
-            .last_known
-            .as_ref()
-            .filter(|facts| read_last_known && facts.zone == Zone::Battlefield)
-        {
+            matching.push(prior);
+        } else if let Some(facts) = permanent {
             // CR 608.2h: a permanent that left the battlefield is read as it
             // last existed there, under its last-known controller, never as
             // the card it became (Kaya's Wrath with a stolen creature).
@@ -316,10 +327,10 @@ fn result_cards(
                 .is_none_or(|players| players.contains(&facts.controller))
                 && txn.damage_fact_matches(&printed, you, None, facts)
             {
-                matching.push(member.successor.ok_or("missing result card successor")?);
+                matching.push(successor.ok_or("missing result card successor")?);
             }
         } else if let Some(facts) = &member.public_card {
-            let object = member.successor.ok_or("missing result card successor")?;
+            let object = successor.ok_or("missing result card successor")?;
             // A successor now in a hidden zone is read only through
             // its recorded last-known public facts.
             let current = txn
@@ -328,6 +339,10 @@ fn result_cards(
                 .filter(|current| !hidden_zone(current.zone))
                 .map(|_| txn.object_before(object))
                 .transpose()?;
+            if current.is_none() && !member.components.is_empty() {
+                // Only the permanent's facts are recorded, not each card's.
+                return Err("a merged permanent's card read in a hidden zone".into());
+            }
             let facts = current.as_ref().unwrap_or(facts);
             // CR 108.4a: a card that isn't a permanent is controlled by
             // its owner, so a discarded card by the player who discarded it.

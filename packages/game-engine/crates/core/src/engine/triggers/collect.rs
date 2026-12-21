@@ -199,6 +199,7 @@ fn actual_witness(actual: &Actual) -> Option<TriggerEventWitness> {
             member: actual.id.clone(),
             change: change.clone(),
             card: None,
+            part: None,
         }),
         Some(Facet::LeftGame {
             object,
@@ -589,7 +590,13 @@ fn collect_triggers(
         }
         // Creation, entry and movement match their facets, never the
         // outcome or batch cause.
-        witnesses.extend(members.iter().filter_map(RulesTxn::actual_witness));
+        // CR 731.3: a merged permanent leaves once, and each of its cards is
+        // put into a graveyard.
+        for whole in members.iter().filter_map(RulesTxn::actual_witness) {
+            let parts = whole.parts();
+            witnesses.push(whole);
+            witnesses.extend(parts.into_iter().filter(|w| w.involves_graveyard()));
+        }
         // CR 709.5h: a Room entering with a door unlocked unlocks it then;
         // phasing in is no move and unlocks nothing.
         for member in members {

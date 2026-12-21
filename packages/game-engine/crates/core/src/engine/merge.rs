@@ -9,12 +9,28 @@ impl Object {
     pub(crate) fn components(&self) -> &[ObjectId] {
         components(&self.id, &self.merged)
     }
+
+    /// CR 731.2e: the component that is face down, on top or covered.
+    pub(super) fn face_down_component(&self) -> Option<ObjectId> {
+        let covered = self.copy.as_ref().is_some_and(CopiedValues::is_covered);
+        (self.face_down.is_some() || covered).then_some(self.id)
+    }
 }
 
 impl ObjectBefore {
     /// CR 731.2: every object this permanent was, topmost first.
     pub(crate) fn components(&self) -> &[ObjectId] {
         components(&self.object, &self.merged)
+    }
+}
+
+impl history_query::HistoryAppearance {
+    /// CR 731.2: every object this was; none for an unsampled one.
+    pub(crate) fn components(&self) -> &[ObjectId] {
+        match &self.object {
+            Some(object) => components(object, &self.merged),
+            None => &[],
+        }
     }
 }
 
@@ -38,6 +54,14 @@ impl RulesTxn {
     #[inline]
     pub(crate) fn commander_of(&self, components: &[ObjectId]) -> Option<PlayerId> {
         commander_of(self, components)
+    }
+
+    /// Whether `id`'s card rightly has no row of its own: a token or copy
+    /// that ceased to exist, a card whose owner left, or one that has since
+    /// become part of a merged permanent (CR 731.2).
+    #[inline]
+    pub(super) fn is_rowless(&self, id: ObjectId) -> bool {
+        is_rowless(self, id)
     }
 
     #[inline]
@@ -67,6 +91,17 @@ fn is_token_card(txn: &RulesTxn, components: &[ObjectId]) -> bool {
 fn commander_of(txn: &RulesTxn, components: &[ObjectId]) -> Option<PlayerId> {
     let commanders = &txn.state.rules.commanders;
     components.iter().find_map(|id| commanders.owner(id.card))
+}
+
+fn is_rowless(txn: &RulesTxn, id: ObjectId) -> bool {
+    let rules = &txn.state.rules;
+    !rules.objects.contains_key(&id.card)
+        && (rules.tokens.contains_key(&id.card)
+            || (rules.cards.get(&id.card)).is_some_and(|card| !txn.is_live(card.owner))
+            || rules.objects.values().any(|row| {
+                (row.merged.iter())
+                    .any(|part| part.card == id.card && part.incarnation > id.incarnation)
+            }))
 }
 
 /// The spell `frame` resolves and the creature it merges with; none once

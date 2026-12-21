@@ -405,7 +405,7 @@ fn mana_receipt_tap_matches(
             let facts = super::triggers::Frozen {
                 names: None,
                 facts: before,
-                token: txn.state.rules.tokens.contains_key(&tap.object.card),
+                token: txn.is_token_card(before.components()),
                 commander: None,
                 live: true,
             };

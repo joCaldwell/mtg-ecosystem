@@ -64,6 +64,7 @@ impl CompletedAction {
 }
 
 mod move_draft;
+mod movement;
 mod occurrence;
 
 /// CR 400.6, 616.1: the same member and prior state are used in validation
@@ -84,6 +85,8 @@ pub(super) struct MoveContext<'a> {
     pub(super) face_up: Option<mtg_view::FaceUpRoute>,
     /// CR 701.9a, 702.35a: this move is a discard.
     pub(super) discard: bool,
+    /// CR 731.3b: the player whose instruction, cost or action moves it.
+    pub(super) player: Option<PlayerId>,
 }
 
 impl MoveContext<'_> {
@@ -125,6 +128,7 @@ impl MoveContext<'_> {
             hand_exile,
             face_up,
             discard: false,
+            player: cause.player(),
         }
     }
 }
@@ -240,6 +244,38 @@ pub enum BatchCause {
     Fixture,
 }
 impl BatchCause {
+    /// The player who takes the action, if one does.
+    fn player(&self) -> Option<PlayerId> {
+        match self {
+            Self::AbilityActivation { player, .. }
+            | Self::LandPlay { player, .. }
+            | Self::DrawStep { player }
+            | Self::InstructionDraw { player, .. }
+            | Self::ManaActivation { player, .. }
+            | Self::Casting { player, .. }
+            | Self::Payment { player, .. }
+            | Self::CastReversal { player, .. }
+            | Self::Instruction { player, .. }
+            | Self::SpellCompletion { player, .. }
+            | Self::SpecialAction { player, .. }
+            | Self::PreventionFollowUp { player, .. }
+            | Self::RevealAsDrawn { player, .. } => Some(*player),
+            Self::TriggeredMana { controller, .. } => Some(*controller),
+            Self::Setup
+            | Self::CommanderReturn
+            | Self::LinkedReturn
+            | Self::Combat
+            | Self::Cleanup
+            | Self::StateBased
+            | Self::DeathtouchCheck
+            | Self::TurnProgression
+            | Self::UntapStep
+            | Self::PrecombatMainLore
+            | Self::Departure { .. }
+            | Self::ControlReconciliation
+            | Self::Fixture => None,
+        }
+    }
     fn rules(&self) -> Vec<String> {
         let rules: &[&str] = match self {
             Self::Setup => &[

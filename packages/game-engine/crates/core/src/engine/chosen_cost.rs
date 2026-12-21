@@ -1087,7 +1087,7 @@ fn record_chosen_payment(
                         ..
                     },
                     CostOutcome::Moved(movement),
-                ) if movement.destination == Zone::Exile => visible.push(movement.successor),
+                ) if movement.destination == Zone::Exile => visible.extend(movement.landed()),
                 _ => {}
             }
             let before = tap_facts
@@ -1423,11 +1423,7 @@ fn validate_paid_objects(
         let facts = super::triggers::Frozen {
             names: None,
             facts: &object.before,
-            token: txn
-                .state
-                .rules
-                .tokens
-                .contains_key(&object.before.object.card),
+            token: txn.is_token_card(object.before.components()),
             commander: None,
             live: true,
         };
@@ -1498,7 +1494,7 @@ fn validate_paid_object(
                         o.id.incarnation > id.incarnation
                             || o.id == id && o.zone == paid.before.zone
                     }
-                    None => !txn.is_live(player),
+                    None => txn.is_rowless(id),
                 }
         }
         (CostOutcome::Moved(movement), Discard | Exile { .. } | ReturnToHand | Sacrifice) => {
@@ -1541,7 +1537,8 @@ fn validate_paid_object(
                 && replacement::paid_move_destination(txn, &paid.before, movement, to)?
                 && movement.successor.card == id.card
                 && id.incarnation.checked_add(1) == Some(movement.successor.incarnation)
-                && match live {
+                // CR 731.3: a commander among its cards may have gone alone.
+                && match live.filter(|_| movement.components.is_empty()) {
                     Some(o) => {
                         o.id.incarnation > movement.successor.incarnation
                             || (o.id == movement.successor && o.zone == movement.destination)
@@ -1551,8 +1548,8 @@ fn validate_paid_object(
                     // sacrificed or returned token ceases to exist (CR 111.7).
                     None => {
                         !txn.is_live(player)
-                            || matches!(action, Sacrifice | ReturnToHand)
-                                && txn.state.rules.tokens.contains_key(&id.card)
+                            || !movement.components.is_empty()
+                            || matches!(action, Sacrifice | ReturnToHand) && txn.is_rowless(id)
                     }
                 }
         }

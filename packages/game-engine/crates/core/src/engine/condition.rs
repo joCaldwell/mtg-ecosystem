@@ -828,7 +828,7 @@ impl Walk<'_, '_, '_> {
                     let facts = triggers::Frozen {
                         names: None,
                         facts: read.last_known,
-                        token: txn.state.rules.tokens.contains_key(&read.source.card),
+                        token: txn.is_token_card(read.last_known.components()),
                         commander: None,
                         live: false,
                     };
@@ -970,7 +970,7 @@ impl Walk<'_, '_, '_> {
                                 let facts = triggers::Frozen {
                                     names: None,
                                     facts,
-                                    token: txn.state.rules.tokens.contains_key(&id.card),
+                                    token: txn.is_token_card(facts.components()),
                                     commander: None,
                                     live: false,
                                 };

@@ -459,7 +459,10 @@ fn begin_departure(
     let revealed: Vec<ObjectId> = removed
         .iter()
         .copied()
-        .filter(|o| txn.is_face_down(*o))
+        .filter(|o| {
+            let covered = |o: &Object| o.face_down_component().is_some();
+            txn.is_face_down(*o) || txn.current(*o).is_ok_and(covered)
+        })
         .collect();
     if !revealed.is_empty() {
         for viewer in 0..txn.state.knowledge.visibility.len() {
