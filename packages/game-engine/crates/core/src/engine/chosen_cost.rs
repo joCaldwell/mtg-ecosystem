@@ -10,7 +10,7 @@ use mtg_contracts::kir::{Amount, Atom, CounterKind, Pred};
 mod ceiling;
 pub(super) mod contribution;
 mod mana;
-pub(super) use ceiling::{ManaCeiling, bound_short, mana_ceiling};
+pub(super) use ceiling::{Bound, ManaCeiling, bound_short, mana_ceiling};
 pub(super) use mana::{ChosenFunding, FundingVerdict};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -118,6 +118,10 @@ pub(super) fn tapped_for(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<Set
 /// "attached to it" names the permanent the account resolved the pronoun
 /// to, read as the set is. Any other set lowers unchanged.
 pub(super) fn board_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+    // CR 608.2c: "those creatures" of an enclosing choice.
+    if let Some(chosen) = crate::operands::chosen_objects(what) {
+        return Ok(chosen);
+    }
     let filter = match what {
         ast::ObjectRef::All(set) => Some(&set.filter),
         ast::ObjectRef::Each(set) => Some(&set.filter),

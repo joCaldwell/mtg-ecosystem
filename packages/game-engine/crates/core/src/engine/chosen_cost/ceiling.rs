@@ -9,7 +9,81 @@ use mtg_contracts::kir::{Amount, Ref, SetExpr, ZoneExpr};
 use payments::ManaUse;
 use std::{cell::RefCell, rc::Rc};
 
-type Bound = (usize, [usize; 6]);
+/// The most mana that could pay for the symbols of each set of the six
+/// kinds (CR 106.1), indexed by the set's bit mask; the full set's entry
+/// also bounds the whole cost. A source counts once in a set, however many
+/// of its kinds it offers, so kinds that rely on one source are seen to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) struct Bound([usize; 1 << 6]);
+
+impl Default for Bound {
+    fn default() -> Self {
+        Self([0; 1 << 6])
+    }
+}
+
+/// The set of every kind.
+const FULL: usize = (1 << 6) - 1;
+
+fn set_of(colors: &[Color]) -> usize {
+    (colors.iter()).fold(0, |set, &color| set | 1 << color as usize)
+}
+
+impl Bound {
+    /// `n` mana, each of any one of `colors`.
+    fn any_of(colors: &[Color], n: usize) -> Self {
+        let offered = set_of(colors);
+        Self(std::array::from_fn(|set| {
+            n * usize::from(set & offered != 0)
+        }))
+    }
+
+    /// Exactly `symbols`, `n` times over.
+    fn fixed(symbols: &[Color], n: usize) -> Option<Self> {
+        let mut bound = Self::default();
+        for &color in symbols {
+            bound.add(Self::any_of(&[color], n))?;
+        }
+        Some(bound)
+    }
+
+    /// CR 702.51a, 702.126a: one tap that pays for a symbol of `colors` or
+    /// for generic mana.
+    pub(in crate::engine) fn tap(colors: &[Color]) -> Self {
+        let mut bound = Self::any_of(colors, 1);
+        bound.0[FULL] = 1;
+        bound
+    }
+
+    /// This output once `price` of the whole is spent on it. Only the total
+    /// is net: the input can be of other colours.
+    fn net_of(mut self, price: usize) -> Self {
+        self.0[FULL] = self.0[FULL].saturating_sub(price);
+        self
+    }
+
+    /// The larger of two alternatives, per set.
+    fn join(&mut self, other: Self) {
+        for (max, n) in self.0.iter_mut().zip(other.0) {
+            *max = (*max).max(n);
+        }
+    }
+
+    pub(in crate::engine) fn add(&mut self, other: Self) -> Option<()> {
+        for (sum, n) in self.0.iter_mut().zip(other.0) {
+            *sum = sum.checked_add(n)?;
+        }
+        Some(())
+    }
+
+    /// This sum without `part`, which was added to it.
+    fn without(mut self, part: Self) -> Self {
+        for (sum, n) in self.0.iter_mut().zip(part.0) {
+            *sum -= n;
+        }
+        self
+    }
+}
 
 /// CR 106.6: what each source could add, kept apart by the rule on where
 /// its mana may be spent, so each purchase counts only what it may use.
@@ -72,7 +146,7 @@ impl ManaCeiling {
         };
         for &(rule, output) in &self.restricted_pool {
             if permitted[rule] {
-                add(&mut supply.all, output)?;
+                supply.all.add(output)?;
             }
         }
         for (id, taps, outputs) in &self.groups {
@@ -94,7 +168,7 @@ impl Supply {
         if taps {
             self.taps.insert(id, output);
         }
-        add(&mut self.all, output)
+        self.all.add(output)
     }
 
     // CR 602.2b, 601.2h: a source tapped for an ability's cost can't also
@@ -102,36 +176,26 @@ impl Supply {
     pub(in crate::engine) fn reserving(&self, source: ObjectId) -> Bound {
         self.taps
             .get(&source)
-            .map_or(self.all, |&tap| without(self.all, tap))
+            .map_or(self.all, |&tap| self.all.without(tap))
     }
-}
-
-fn without(mut all: Bound, (total, colors): Bound) -> Bound {
-    all.0 -= total;
-    for (available, n) in all.1.iter_mut().zip(colors) {
-        *available -= n;
-    }
-    all
 }
 
 // CR 601.2h, 602.2b: compare the quote with the most the player could
-// produce. A surplus in one colour cannot cover another colour's deficit.
+// produce. The symbols of every set of the cost's colours need that many
+// mana of those colours: a surplus outside the set cannot cover them.
 pub(in crate::engine) fn bound_short(
     cost: &ManaCost,
-    (total, mut colors): Bound,
+    available: Bound,
     grave: usize,
 ) -> Option<bool> {
     let generic = cost.generic.to_usize()?.saturating_sub(grave);
+    let needed = Bound::fixed(&cost.colored, 1)?;
+    let colors = set_of(&cost.colored);
     Some(
-        generic.saturating_add(cost.colored.len()) > total
-            || cost.colored.iter().any(|c| {
-                let n = &mut colors[*c as usize];
-                if *n == 0 {
-                    return true;
-                }
-                *n -= 1;
-                false
-            }),
+        generic.saturating_add(cost.colored.len()) > available.0[FULL]
+            || (1..=FULL)
+                .filter(|set| set & !colors == 0)
+                .any(|set| needed.0[set] > available.0[set]),
     )
 }
 
@@ -149,14 +213,14 @@ impl Outputs {
             Some(rule) => self.restricted.entry(rule).or_default(),
             None => &mut self.unrestricted,
         };
-        join(bound, output);
+        bound.join(output);
     }
 
     fn best(&self, permitted: impl Fn(usize) -> bool) -> Bound {
         let mut best = self.unrestricted;
         for (&rule, &output) in &self.restricted {
             if permitted(rule) {
-                join(&mut best, output);
+                best.join(output);
             }
         }
         best
@@ -196,15 +260,15 @@ fn rule_index(rules: &mut Vec<ManaUnitRule>, rule: ManaUnitRule) -> usize {
         })
 }
 
-/// The most each colour and all sources together could add. A source
-/// counts its best tapping ability plus its best that only sacrifices it,
-/// whatever condition, rider or extra cost those have. A flexible ability
-/// counts toward every colour it could make. Restricted pool units and
-/// abilities (CR 106.6) stay apart by rule for [`ManaCeiling::for_use`];
-/// every purchase shares this one production scan. A cost that
-/// moves counters (CR 122.1) is counted too, at its best output; then no
-/// count or static that reads counters is trusted. `None` (no hint) when
-/// production could rise during the payment or isn't bounded.
+/// The most each set of colours and all sources together could add. A
+/// source counts its best tapping ability plus its best that only
+/// sacrifices it, whatever condition, rider or extra cost those have. A
+/// flexible ability counts toward every set with a colour it could make.
+/// Restricted pool units and abilities (CR 106.6) stay apart by rule for
+/// [`ManaCeiling::for_use`]; every purchase shares this one production
+/// scan. A cost that moves counters (CR 122.1) is counted too, at its best
+/// output; then no count or static that reads counters is trusted. `None`
+/// (no hint) when production could rise during the payment or isn't bounded.
 pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Option<ManaCeiling> {
     let mut sources = vec![];
     for object in txn
@@ -224,15 +288,15 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     let mut pool = Bound::default();
     for (&color, amount) in &account.mana {
         let n = amount.to_usize()?;
-        add(&mut pool, (n, unit(color, n)))?;
+        pool.add(Bound::any_of(&[color], n))?;
     }
     let mut optimistic = pool;
     let mut rules = vec![];
     let mut restricted_pool = vec![];
     for unit_in_pool in &account.restricted_mana {
         let n = unit_in_pool.amount.to_usize()?;
-        let output = (n, unit(unit_in_pool.color, n));
-        add(&mut optimistic, output)?;
+        let output = Bound::any_of(&[unit_in_pool.color], n);
+        optimistic.add(output)?;
         let rule = rule_index(&mut rules, unit_in_pool.restriction.clone());
         restricted_pool.push((rule, output));
     }
@@ -251,7 +315,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             .into_iter()
             .filter(|_| tappable)
         {
-            tap.free.include((1, unit(color, 1)), None);
+            tap.free.include(Bound::any_of(&[color], 1), None);
         }
         for (slot, ability) in abilities {
             let taps_source = ability.taps_source();
@@ -292,15 +356,13 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
                 }
                 let price = costs::locked_activation_total(price, lock.as_ref()).ok()?;
                 let amount = price.generic.to_usize()?.checked_add(price.colored.len())?;
-                group
-                    .priced
-                    .push((price, (output.0.saturating_sub(amount), output.1), rule));
+                group.priced.push((price, output.net_of(amount), rule));
             }
         }
         for (taps, group) in [(true, tap), (false, sacrifice)] {
             let best = group.best(None)?.best(|_| true);
             if best != Bound::default() {
-                add(&mut optimistic, best)?;
+                optimistic.add(best)?;
                 groups.push((id, taps, group, best));
             }
         }
@@ -317,7 +379,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
         // CR 605.3a,c: exclude every alternative using this same tap or
         // sacrifice. Other priced sources may fund it, even cyclically here:
         // the ceiling deliberately makes no assumptions about activation order.
-        outputs.push((id, taps, group.best(Some(without(optimistic, best)))?));
+        outputs.push((id, taps, group.best(Some(optimistic.without(best)))?));
     }
     let mut ceiling = ManaCeiling {
         pool,
@@ -350,13 +412,6 @@ fn production_bound(
                 .to_usize()
         }
     };
-    let each = |colors: &[Color], n: usize| {
-        let mut bound = (n * usize::from(!colors.is_empty()), [0; 6]);
-        for &color in colors {
-            bound.1[color as usize] = n;
-        }
-        bound
-    };
     // An unlisted choice may be any colour.
     let any = |colors: &[Color]| {
         if colors.is_empty() {
@@ -366,25 +421,23 @@ fn production_bound(
         }
     };
     Some(match production {
-        ManaProduction::Fixed { symbols } => tally(symbols)?,
+        ManaProduction::Fixed { symbols } => Bound::fixed(symbols, 1)?,
         ManaProduction::Bundles { options } => {
-            let mut bound = (0, [0; 6]);
+            let mut bound = Bound::default();
             for option in options {
-                join(&mut bound, tally(option)?);
+                bound.join(Bound::fixed(option, 1)?);
             }
             bound
         }
-        ManaProduction::Repeated { symbols, count: n } => {
-            let n = count(n)?;
-            let (total, colors) = tally(symbols)?;
-            (total.checked_mul(n)?, colors.map(|c| c * n))
+        ManaProduction::Repeated { symbols, count: n } => Bound::fixed(symbols, count(n)?)?,
+        ManaProduction::Combination { colors, count: n } => Bound::any_of(&any(colors), count(n)?),
+        ManaProduction::Choose { colors, amount, .. } => {
+            Bound::any_of(&any(colors), count(amount)?)
         }
-        ManaProduction::Combination { colors, count: n } => each(&any(colors), count(n)?),
-        ManaProduction::Choose { colors, amount, .. } => each(&any(colors), count(amount)?),
-        ManaProduction::AnyColor | ManaProduction::SourceChosenColor => each(&WUBRG, 1),
+        ManaProduction::AnyColor | ManaProduction::SourceChosenColor => Bound::any_of(&WUBRG, 1),
         // CR 903.4f, 106.7: no colours, no mana.
         ManaProduction::CommanderColor | ManaProduction::LandsCouldProduce { .. } => {
-            each(&txn.mana_colors(player, production, Some(source)).ok()?, 1)
+            Bound::any_of(&txn.mana_colors(player, production, Some(source)).ok()?, 1)
         }
         // One mana of each colour in the set (CAP-272 resolves it from the
         // full state); an unreadable set gives no hint.
@@ -396,14 +449,14 @@ fn production_bound(
             {
                 return None;
             }
-            tally(&txn.mana_colors(player, production, Some(source)).ok()?)?
+            Bound::fixed(&txn.mana_colors(player, production, Some(source)).ok()?, 1)?
         }
         // CR 700.5: one colour, as many as the devotion to it.
         ManaProduction::ChooseDevotion {} => {
-            let mut bound = (0, [0; 6]);
+            let mut bound = Bound::default();
             for color in WUBRG {
                 let n = txn.devotion(player, &[color]).ok()?.to_usize()?;
-                join(&mut bound, (n, unit(color, n)));
+                bound.join(Bound::any_of(&[color], n));
             }
             bound
         }
@@ -413,10 +466,7 @@ fn production_bound(
             ..
         } => {
             let mut bound = production_bound(txn, player, source, original, board)?;
-            join(
-                &mut bound,
-                production_bound(txn, player, source, replacement, board)?,
-            );
+            bound.join(production_bound(txn, player, source, replacement, board)?);
             bound
         }
         ManaProduction::EventProducedType {} => return None,
@@ -444,33 +494,3 @@ fn lowers_only(amount: &Amount, board: BoardReads) -> Option<()> {
 }
 
 const WUBRG: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
-
-fn unit(color: Color, n: usize) -> [usize; 6] {
-    let mut colors = [0; 6];
-    colors[color as usize] = n;
-    colors
-}
-
-fn tally(symbols: &[Color]) -> Option<Bound> {
-    let mut bound = (0, [0; 6]);
-    for &color in symbols {
-        add(&mut bound, (1, unit(color, 1)))?;
-    }
-    Some(bound)
-}
-
-/// The larger of two alternatives, per total and per colour.
-fn join(bound: &mut Bound, other: Bound) {
-    bound.0 = bound.0.max(other.0);
-    for (max, n) in bound.1.iter_mut().zip(other.1) {
-        *max = (*max).max(n);
-    }
-}
-
-fn add(bound: &mut Bound, other: Bound) -> Option<()> {
-    bound.0 = bound.0.checked_add(other.0)?;
-    for (sum, n) in bound.1.iter_mut().zip(other.1) {
-        *sum = sum.checked_add(n)?;
-    }
-    Some(())
-}

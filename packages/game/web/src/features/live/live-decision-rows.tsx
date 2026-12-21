@@ -88,6 +88,8 @@ export interface Row {
   readonly about?: string | null | undefined;
   /** What the choice does, under the prompt. */
   readonly note?: string | null;
+  /** The note changes as the armed slot does: it wraps at one width, so the bar keeps its own. */
+  readonly steadyNote?: boolean;
   readonly alert?: string | null;
   readonly options: readonly RowOption[];
   readonly commits: readonly RowAction[];
@@ -467,7 +469,14 @@ export function useDecisionRow({
 
   // While a "you may" goes round, what the players before answered reads
   // beside the question, and to those who wait under its source's name.
-  const row: Row | null = ownRow ? answers && !ownRow.progress && !stage.browsed ? { ...ownRow, progress: answers } : ownRow
+  // CR 700.2, 707.10: the mode the old target being replaced belongs to, as core words it.
+  // With every slot filled and none armed, the one filled last keeps its line.
+  const filled = () => Math.max(0, state.picks.findIndex((picks, slot) => String(picks) !== String(state.past.at(-1)?.picks[slot])));
+  const mode = asked && explanation?.slots?.[state.armed ?? tableSlotOrder(asked, state.picks)[0] ?? filled()]?.mode;
+  const manyModes = (explanation?.slots?.filter((slot) => slot.mode).length ?? 0) > 1;
+  const shownRow = ownRow && mode && !stage.browsed
+    ? { ...ownRow, note: mode, steadyNote: manyModes } : ownRow;
+  const row: Row | null = shownRow ? answers && !shownRow.progress && !stage.browsed ? { ...shownRow, progress: answers } : shownRow
     : answers && !request && over === null ? { name: sourceName(autopilot.topCard?.face.name) ?? 'Choosing', progress: answers, prompt: waitingTitle(view, chipNames), options: [], commits: [], busy: false } : null;
 
   return { row, refusal, stepNote };

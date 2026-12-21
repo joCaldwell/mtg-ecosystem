@@ -2,7 +2,7 @@ import type { PaidAction } from '@multiverse/game-server-sdk';
 import { commanderTaxMark } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayFace, PlayStackInfo, PlayStackTarget, PlayZone } from '@multiverse/game-ui';
 import { COLOR_WORDS, faceOf } from './live-faces.ts';
-import { anonymousTrigger, artOf, departedToken, namedApart, seatHandle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
+import { anonymousTrigger, artOf, departedToken, namedApart, seatHandle, sourceOracle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
 
 type CostChoiceAction = NonNullable<NonNullable<View['stack'][number]['bound']>['action']>;
 
@@ -283,8 +283,9 @@ function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, 
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const object = handle ? byHandle.get(handle) : undefined;
-  if (object && !namedApart(object, source?.oracle_id)) return faceOf(object, printed, (url) => images(url, 'stack'));
-  const faces = source?.oracle_id ? printed.cards.get(source.oracle_id)?.faces : undefined;
+  const oracle = sourceOracle(source);
+  if (object && !namedApart(object, oracle)) return faceOf(object, printed, (url) => images(url, 'stack'));
+  const faces = oracle ? printed.cards.get(oracle)?.faces : undefined;
   const first = faces?.[0];
   if (!faces || !first) return source ? departedToken(source, printed.tokens, images) : null;
   return { name: faces.map((f) => f.name).join(' // '), image: first.image_url ? images(first.image_url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
