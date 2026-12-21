@@ -17,19 +17,6 @@
 }
 .seat:is([data-show], [data-candidate]) { cursor: pointer; }
 .seat:hover:not([data-target], [data-lit]) { background-color: rgb(255 255 255 / .045); }
-/* A hairline between neighbouring frameless chips, centred in the gap; it
-   steps aside next to any chip that draws its own surface. */
-.seat + .seat::before {
-  content: '';
-  position: absolute;
-  inset-inline-start: calc(-.1875rem - .5px);
-  inset-block: 1rem;
-  inline-size: 1px;
-  background: rgb(255 255 255 / .08);
-}
-.seat[data-break]::before,
-.seat:is([data-target], [data-lit], :hover)::before,
-.seat:is([data-target], [data-lit], :hover) + .seat::before { opacity: 0; }
 /* The turn's player: a soft amber glow rising from the band's edge. */
 .seat[aria-current] { background-image: radial-gradient(ellipse at 50% 106%, #dc651c47, transparent 69%); }
 /* The shown board's seat: a thin line of its colour along the top over a
@@ -236,7 +223,7 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
   inline-size: 1.25rem;
   block-size: 1.25rem;
   padding: 0;
-  border: 1px solid #b8953a;
+  border: 1px solid transparent;
   border-radius: 999px;
   background: rgb(184 149 58 / .16);
   color: #f5d77a;
@@ -342,8 +329,7 @@ button.designation:disabled { cursor: default; }
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: rgb(255 255 255 / .055);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .28);
+  background: rgb(255 255 255 / .09);
   color: var(--game-text);
   font: 650 .71875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   white-space: nowrap;

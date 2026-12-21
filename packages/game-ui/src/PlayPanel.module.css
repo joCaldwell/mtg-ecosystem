@@ -58,12 +58,12 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
 .summary { display: block; text-overflow: ellipsis; color: var(--game-faint); }
 
 /* The open group lies on the panel itself, no tile (Plate: no boxes inside
-   boxes); a hairline closes it. Its heading stays where the folded row was;
+   boxes); space closes it. Its heading stays where the folded row was;
    only the rows below move, a 1rem step down. */
 .group[data-open] {
   margin-block-end: 15px;
   padding-block-end: 8px;
-  border-block-end: 1px solid var(--game-line);
+  border-block-end: 1px solid transparent;
 }
 .group[data-open]:last-child { border-block-end: 0; }
 .group[data-open]:last-child { margin-block-end: 0; }
@@ -83,7 +83,7 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
 /* A group inside an open group (a player's turn in a round): rows on the
    round's tile, only the round's heading sticks, the open one a shade up. */
 .lines .group { margin-inline: 4px; }
-.lines .group[data-open] { margin-block-end: 4px; border-block-end: 0; }
+.lines .group[data-open] { margin-block-end: 12px; border-block-end: 0; }
 .lines .group[data-open]:last-child { margin-block-end: 0; }
 .lines .head { position: static; }
 .lines .group[data-open] .head { background: transparent; }
@@ -95,6 +95,13 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
   color: var(--game-soft);
   line-height: var(--game-panel-line);
 }
+/* Each entry lies on its own faint tile, so a wrapped one never reads as two. */
+.lines ol:not(.details) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.lines ol:not(.details) > li { margin-inline: 4px; padding-block: 3px; padding-inline: 4px; border-radius: 8px; background: rgb(255 255 255 / .045); }
+.lines .run ol:not(.details) > li { margin-inline: 0; }
+.lines ol:not(.details) > li > .line { padding-inline-start: 4px; }
+/* One that opens keeps the same text edge: its button brings the inset. */
+.lines ol:not(.details) > li.parent { padding-inline: 0; }
 /* A line that opens: the button fills the row, its text on the same edge and
    its chevron in the turn rows' column. */
 .lines li.parent { padding: 0; }
