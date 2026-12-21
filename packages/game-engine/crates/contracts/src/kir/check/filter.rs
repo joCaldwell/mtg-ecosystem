@@ -88,8 +88,9 @@ pub(in crate::kir) fn hidden_card_filter(filter: &Pred) -> bool {
 }
 
 /// Whether a filter reads its source object: names it, compares with its
-/// power or toughness, or reads the choice it made on entry. Emblems and resolved rules without a card
-/// source cannot evaluate these atoms, even inside alternatives.
+/// power or toughness, or reads the choice it made on entry. Emblems and
+/// resolved rules without a card source cannot evaluate these atoms, even
+/// inside alternatives.
 pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
         Atom::Is { .. }

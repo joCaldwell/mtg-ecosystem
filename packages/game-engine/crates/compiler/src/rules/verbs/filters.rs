@@ -78,9 +78,8 @@ pub(super) fn measured_object(
 }
 
 /// CR 608.2h: the printed filter's comparisons with a number the step
-/// reads as it is performed; `copy` (a clone
-/// of `printed`) loses them. Amounts lower from `printed`, whose nodes the
-/// referent account knows.
+/// reads as it is performed; `copy` (a clone of `printed`) loses them.
+/// Amounts lower from `printed`, whose nodes the referent account knows.
 pub(super) fn measured_properties(
     cx: &mut StepCx<'_>,
     printed: &ast::ObjectFilter,
