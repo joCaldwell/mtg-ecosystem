@@ -144,7 +144,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const gone = ended || view?.players.some((p) => p.player === view.viewer && p.status === 'left');
   let draft = captured;
   if ((!snapshot.binding || gone) && captured) { draft = null; setCaptured(null); }
-  else if (currentContext && request && JSON.stringify(currentContext) !== JSON.stringify(captured?.context)) {
+  else if (!gone && currentContext && request && JSON.stringify(currentContext) !== JSON.stringify(captured?.context)) {
     draft = { context: currentContext, request, explanation: observation?.decision_context ?? null }; setCaptured(draft);
   }
   const openingEnabled = interactive && currentContext !== null && JSON.stringify(currentContext) === JSON.stringify(draft?.context);

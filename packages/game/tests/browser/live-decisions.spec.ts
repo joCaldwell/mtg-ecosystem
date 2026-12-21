@@ -306,6 +306,7 @@ test('a seat that leaves mid-payment drops the payment', async ({ page }) => {
   proof.release();
   await page.getByRole('button', { name: 'Pay', exact: true }).first().click();
   await expect(page.getByRole('button', { name: 'Pay', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Library, / }).first()).toBeVisible();
 });
 
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
