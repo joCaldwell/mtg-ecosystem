@@ -465,7 +465,6 @@ fn spent_on(txn: &RulesTxn, spell: &Pred, cast: &CastOccurrence, you: PlayerId) 
     })
 }
 
-/// CR 603.7e: the producer a unit's delayed trigger names.
 /// CR 102.1, 102.3, 500.1: an event occurring now is in an event trigger's
 /// turn window for `controller`, by the active player. With no active player
 /// (CR 800.4j) no window holds: a player who has left is no one's opponent.
@@ -484,6 +483,7 @@ fn in_turn_window(
     }
 }
 
+/// CR 603.7e: the producer a unit's delayed trigger names.
 pub(crate) fn mana_origin(object: ObjectId) -> mtg_contracts::ManaOrigin {
     mtg_contracts::ManaOrigin {
         card: object.card.0,
