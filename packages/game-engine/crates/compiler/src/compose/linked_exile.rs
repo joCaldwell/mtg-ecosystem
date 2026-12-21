@@ -22,9 +22,10 @@ pub(crate) struct Links {
 }
 
 /// CR 607.2a, 607.1: a face whose abilities read the cards "exiled with"
-/// it links them to its one exiling triggered or activated ability. A read
-/// with no such single producer, or beside an until-leaves exile (CR
-/// 610.3), is refused by name. `None` when no block reads a link.
+/// it links them to its one exiling triggered, activated or chapter
+/// ability (CR 715.2). A read with no such single producer, or beside an
+/// until-leaves exile (CR 610.3), is refused by name. `None` when no block
+/// reads a link.
 pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
     let mut readers = vec![];
     let mut producers = vec![];
@@ -59,7 +60,9 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
             || exiles
                 && matches!(
                     block,
-                    ast::Ability::Triggered(_) | ast::Ability::Activated(_)
+                    ast::Ability::Triggered(_)
+                        | ast::Ability::Activated(_)
+                        | ast::Ability::Chapter(_)
                 )
         {
             producers.push(index);
@@ -107,41 +110,94 @@ fn reads(blocks: &[ast::Ability], index: usize) -> bool {
     reads
 }
 
-/// CR 607.2a: the producer's one exile, of announced permanents or of cards
-/// its controller chooses from their hand, is linked to its source.
+/// CR 607.2a: every exile the producer itself performs, anywhere in its
+/// program, is linked to its source. A producer with an exile that cannot
+/// be linked (counters, the library top, a delayed or reflexive trigger's,
+/// CR 603.7, 603.12) or that would exile the source itself is refused, since
+/// a reader would then miss or misread its cards.
 pub(crate) fn mark_producer(instructions: &mut [Instruction]) -> Result<(), Failure> {
-    let reject = || unsupported("compose.block", "linked-exile:producer");
-    let [Instruction::Kernel { node, .. }] = instructions else {
-        return Err(reject());
-    };
-    let node = match node {
-        kir::Node::Optional { node, .. } => node.as_mut(),
-        node => node,
-    };
+    let mut marked = false;
+    for Instruction::Kernel { node, .. } in instructions.iter_mut() {
+        mark(node, &mut marked)?;
+    }
+    if marked { Ok(()) } else { Err(rejected()) }
+}
+
+fn rejected() -> Failure {
+    unsupported("compose.block", "linked-exile:producer")
+}
+
+fn mark(node: &mut kir::Node, marked: &mut bool) -> Result<(), Failure> {
     match node {
-        kir::Node::Do(
-            kir::Verb::Move {
-                what:
-                    kir::SetExpr::One {
-                        object: kir::Ref::Target { .. },
-                    }
-                    | kir::SetExpr::Targets { .. },
-                to,
+        kir::Node::Do(verb) => mark_verb(verb, marked),
+        kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => {
+            if node.any_along(
+                kir::Edges::ALL,
+                &mut |node| matches!(node, kir::Node::Do(verb) if exiles(verb)),
+            ) {
+                return Err(rejected());
             }
-            | kir::Verb::Search {
-                search:
-                    kir::SearchSpec {
-                        from: kir::SelectionZone::Hand,
-                        to,
-                        ..
-                    },
-                ..
-            },
-        ) if matches!(&*to, kir::Destination::Exile { counters } if counters.is_empty()) => {
-            *to = kir::Destination::ExileLinkedToSource { face_down: false };
             Ok(())
         }
-        _ => Err(reject()),
+        node => node.try_children_mut(kir::Edges::RESOLUTION, &mut |child| mark(child, marked)),
+    }
+}
+
+fn mark_verb(verb: &mut kir::Verb, marked: &mut bool) -> Result<(), Failure> {
+    let exiling = exiles(verb);
+    let to = match verb {
+        // CR 607.2a: a reader of a source that exiled itself would read
+        // that source's own card.
+        kir::Verb::Move { what, .. } if exiling && moves_source(what) => {
+            return Err(rejected());
+        }
+        kir::Verb::Move { to, .. }
+        | kir::Verb::Search {
+            search: kir::SearchSpec { to, .. },
+            ..
+        } => to,
+        _ if exiling => return Err(rejected()),
+        _ => return Ok(()),
+    };
+    match to {
+        kir::Destination::Exile { counters } if counters.is_empty() => {
+            *to = kir::Destination::ExileLinkedToSource { face_down: false };
+            *marked = true;
+        }
+        kir::Destination::ExileLinkedToSource { .. } => *marked = true,
+        kir::Destination::Exile { .. } | kir::Destination::ExileUntilSourceLeaves => {
+            return Err(rejected());
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The verb puts cards into exile.
+fn exiles(verb: &kir::Verb) -> bool {
+    match verb {
+        kir::Verb::Move { to, .. }
+        | kir::Verb::Search {
+            search: kir::SearchSpec { to, .. },
+            ..
+        } => {
+            matches!(
+                to,
+                kir::Destination::Exile { .. }
+                    | kir::Destination::ExileLinkedToSource { .. }
+                    | kir::Destination::ExileUntilSourceLeaves
+            )
+        }
+        kir::Verb::ExileLibraryTop { .. } => true,
+        _ => false,
+    }
+}
+
+fn moves_source(what: &kir::SetExpr) -> bool {
+    match what {
+        kir::SetExpr::One { object } => *object == kir::Ref::Source,
+        kir::SetExpr::Union { parts } => parts.iter().any(moves_source),
+        _ => false,
     }
 }
 

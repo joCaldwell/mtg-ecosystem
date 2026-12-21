@@ -22,6 +22,9 @@ const BATS: &str = record!("0636b6c3-0662-420a-b30d-f0a14e7c512d");
 const ENDREK: &str = record!("47a0079f-3544-45bc-a32a-bd93844c8c43");
 const THRULL_CHAMPION: &str = record!("728f0a3f-722d-4936-ade8-31883499f56d");
 const VIPER: &str = record!("8957f7c2-040c-4048-9f21-efa7c97682b7");
+const SCULLER: &str = record!("51b55057-8b14-4277-894b-4813b4f7eb39");
+const PRINCESS: &str = record!("70d52457-1867-482c-ba7a-1f7dacc4514f");
+const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 
 #[test]
 fn trigger_vocabulary_monarch_linked_exile_amass_and_gy_permissions() {
@@ -53,6 +56,20 @@ fn trigger_vocabulary_monarch_linked_exile_amass_and_gy_permissions() {
             "any; 0H Oblivion Ring; 1B Grizzly Bears; 0H Naturalize; 0B Forest; 0B Plains*3; 0B Forest; libs Island*6",
             "cast 0; pay 4,5,6; choice; pickc 1; play 2 t=0 pay=3,7 check",
             "zone 1=E",
+        ),
+        (
+            "tidehollow sculler exiles the chosen card and returns it when it leaves (CR 607.2a)",
+            &[SCULLER, MURDER],
+            "any; 0H Tidehollow Sculler; 0H Murder; 1H Grizzly Bears; 1H Island; 0B Plains; 0B Swamp*4; libs Island*6",
+            "cast 0; pay 4,5; choice; pickp 1; choice; pickc 2; settle; chk zone 2=E; play 1 t=0 pay=6,7,8 check",
+            "zone 0=G0; zone 2=H1",
+        ),
+        (
+            "the princess takes flight: chapter I exiles, chapter III returns it to its owner (CR 715.2)",
+            &[PRINCESS],
+            "0H The Princess Takes Flight; 1B Grizzly Bears; 0B Plains*3; libs Island*6",
+            "cast 0; pay 2,3,4; choice; pickc 1; settle; chk zone 1=E; to_main 0; settle; to_main 0; settle",
+            "zone 1=B; ctrl 1=1; zone 0=G0",
         ),
         (
             "ugin's labyrinth imprints for {C}{C} and returns the imprinted card",

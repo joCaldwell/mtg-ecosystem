@@ -208,7 +208,8 @@ impl Walk<'_, '_> {
 
     /// CR 110.2a, 608.2f: every member of `set` enters in one event, each
     /// under its owner's control. The set is the captured cards, matching
-    /// cards of the graveyards, or an earlier step's exiled cards.
+    /// cards of the graveyards, an earlier step's exiled cards, or the cards
+    /// linked to the source (CR 607.2a).
     pub(super) fn owner_return(
         &mut self,
         var: u32,
@@ -226,7 +227,8 @@ impl Walk<'_, '_> {
                 SetExpr::LiveResult {
                     zone: ResultZone::Exile,
                     ..
-                } => {}
+                }
+                | SetExpr::LinkedExile {} => {}
                 _ => return unaudited("owner return set"),
             }
         }
@@ -239,6 +241,11 @@ impl Walk<'_, '_> {
     }
 
     fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
+        // CR 607.2a: a triggered or activated ability's face-up linked exile
+        // moves the same cards as its plain exile; the link only records them.
+        if let Some(plain) = self.linked_as_plain(to) {
+            return self.audit_move(what, &plain);
+        }
         if let Destination::Battlefield { attacking, .. } = to {
             self.audit_attack_entry(attacking.as_ref())?;
         }
@@ -502,13 +509,9 @@ impl Walk<'_, '_> {
                 }
                 Ok(Tiers::EXECUTES)
             }
-            // CR 607.2a, 610.3, 608.2f: the group's battlefield targets are
-            // exiled as one event, each linked to the source as one target
-            // would be.
-            (
-                SetExpr::Targets { slots },
-                Destination::ExileLinkedToSource { .. } | Destination::ExileUntilSourceLeaves,
-            ) => {
+            // CR 610.3, 608.2f: the group's battlefield targets are exiled as
+            // one event, each until the source leaves as one target would be.
+            (SetExpr::Targets { slots }, Destination::ExileUntilSourceLeaves) => {
                 self.battlefield_target_set(slots)?;
                 slots.iter().try_fold(Tiers::EXECUTES, |tiers, slot| {
                     Ok(tiers.meet(self.audit_target_move(*slot, to)?))
@@ -642,8 +645,8 @@ impl Walk<'_, '_> {
                 Destination::OwnerLibraryBottomRandom,
             ) => Ok(Tiers::EXECUTES),
             // CR 607.2a, 406.3: an ability exiles cards an enclosing
-            // inspection shows, linked to its source, face up or face down.
-            (SetExpr::Revealed { .. }, Destination::ExileLinkedToSource { .. })
+            // inspection shows face down, linked to its source.
+            (SetExpr::Revealed { .. }, Destination::ExileLinkedToSource { face_down: true })
                 if matches!(self.env.context, Context::Triggered | Context::Activated) =>
             {
                 Ok(Tiers::EXECUTES)
@@ -786,6 +789,14 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// CR 607.2a: the plain exile a triggered or activated ability's
+    /// face-up linked exile is admitted as. `None` for any other move.
+    pub(super) fn linked_as_plain(&self, to: &Destination) -> Option<Destination> {
+        (*to == Destination::ExileLinkedToSource { face_down: false }
+            && matches!(self.env.context, Context::Triggered | Context::Activated))
+        .then(|| Destination::Exile { counters: vec![] })
+    }
+
     /// CR 108.3, 608.2h: the owner of a target off the stack, or the
     /// controller of a target whose frame records it, names one player.
     fn target_relation_player(&self, of: &PlayerExpr) -> Result<bool, KirError> {
@@ -855,23 +866,17 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
-            // CR 607.2a: an activated ability's exile is linked to its source;
-            // an until-leaves exile stays trigger-only (CR 610.3a-b).
+            // CR 610.3a-b: an until-leaves exile stays trigger-only.
             (
-                Destination::ExileLinkedToSource { .. },
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
-            ) if self.env.context == Context::Activated => Ok(Tiers::EXECUTES),
-            (
-                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource { .. },
+                Destination::ExileUntilSourceLeaves,
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
             ) if self.env.context == Context::Triggered
                 && self.env.event.is_some_and(|e| {
                     // CR 610.3b, 715.2b: a counter threshold on the source
                     // also identifies the battlefield incarnation to watch.
                     *e == EventPattern::self_enters()
-                        || (*to == Destination::ExileUntilSourceLeaves
-                            && matches!(e, EventPattern::CounterThreshold { object, .. }
-                                if *object == Pred::source()))
+                        || matches!(e, EventPattern::CounterThreshold { object, .. }
+                                if *object == Pred::source())
                 }) =>
             {
                 Ok(Tiers::EXECUTES)
