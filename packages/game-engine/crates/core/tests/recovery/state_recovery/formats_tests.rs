@@ -247,7 +247,7 @@ fn capture_shape_fingerprint_is_pinned_to_capture_version() {
         .find(|p| p.get("object").is_some())
         .unwrap();
     let handle = participant["object"].as_str().unwrap().to_owned();
-    participant["copy"] = json!({"kind":"face_down"});
+    participant["copy"] = json!({"kind":"face_down", "origin":FaceDown::Listed(0)});
     projection["graveyard_grants"] = json!({"0": {"timestamp": 1, "rank": 2}});
     projection["battlefield"][handle]["copy"] = json!({
         "kind":"card", "key":{"card":"origin","face":"back"},
@@ -1847,8 +1847,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let tok_rows = json!([
         ["100000", null, {"original": orig, "stack_id": 42, "original_face_down": true}],
         ["100001", o42, mtg_contracts::PredefinedToken::Treasure.recipe()],
-        ["100002", null, {"original": orig, "original_face_down": true}],
-        ["100003", null, {"original": orig, "original_face_down": false, "copied_oracle_id": p}],
+        ["100002", null, {"original": orig, "original_face_down": FaceDown::Listed(0)}],
+        ["100003", null, {"original": orig, "copied_oracle_id": p}],
         ["100004", null, {"original": orig, "stack_id": 43, "original_face_down": false, "copied_oracle_id": p}]
     ]);
     let mut tv = snap(copy0);
