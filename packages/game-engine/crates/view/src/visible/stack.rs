@@ -442,6 +442,10 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     /// permitted this viewer when it was put on the stack.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub event_reads: Vec<TriggerEventRead<H, O>>,
+    /// CR 118.9, 601.2f: mana before additions and changes, when different
+    /// from the proposed spell's mana cost or when cast face down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_cost: Option<ManaCost>,
     /// CR 601.2f, 602.2b: changes to the spell or activation in lock order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cost_changes: Vec<VisibleCostChange<O>>,
@@ -518,6 +522,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
                 .into_iter()
                 .map(|read| read.map_handles(&mut convert))
                 .collect(),
+            base_cost: self.base_cost,
             cost_changes: self
                 .cost_changes
                 .into_iter()

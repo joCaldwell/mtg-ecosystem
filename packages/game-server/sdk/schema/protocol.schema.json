@@ -13974,6 +13974,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
+          "description": "The priority candidates this player provably can't pay for, by index:\ncasts, activations, and the special actions that cost mana (unlock a\ndoor, turn face up, foretell, suspend).",
           "properties": {
             "candidates": {
               "items": {
@@ -29779,6 +29780,17 @@
               "type": "null"
             }
           ]
+        },
+        "base_cost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManaCost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 118.9, 601.2f: mana before additions and changes, when different\nfrom the proposed spell's mana cost or when cast face down."
         },
         "bound": {
           "anyOf": [
