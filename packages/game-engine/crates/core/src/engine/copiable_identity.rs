@@ -922,7 +922,9 @@ fn token_creator_oracle_id<'t>(
                     let (Some(origin), Some(recipe)) =
                         (&token.origin, token.spec.creation_recipe())
                     else {
-                        return Ok(None);
+                        let board = txn.prepared.loaded_board();
+                        let loaded = board.and_then(|board| board.token(token.source.card));
+                        return Ok(loaded.and_then(|loaded| loaded.maker.clone()));
                     };
                     // CR 113.10a: a granted ability's key is its grantor's or
                     // holder's, whose printed programs do not hold the granted

@@ -1,8 +1,7 @@
 //! Starting a Commander game from a board set up by hand.
-//! CR 302.6, 508.1a, 613.7, 702.30a, 704.3, 903.8.
+//! CR 111.3-111.4, 302.6, 508.1a, 613.7, 702.30a, 704.3, 903.8.
 use mtg_core::testkit::*;
 use mtg_witness::{catalog, check, exec, record};
-use std::collections::BTreeSet;
 
 const SWIFTFOOT_BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
 const MOGG_WAR_MARSHAL: &str = record!("7b8f4879-578e-40e4-863a-41d0c32c6bdd");
@@ -12,6 +11,10 @@ const MIND_CONTROL: &str = record!("5912546a-acc2-448c-b042-64bdac5ec129");
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
 const DARK_IMPOSTOR: &str = record!(witness_only "96e25887-e556-423a-8a69-0cd148216f6a");
 const PAINTERS_SERVANT: &str = record!("baf93873-35e6-4bf2-bdcc-78a5206422fb");
+const SPIKED_CORRIDOR: &str = record!("e49b902f-a556-4dab-8928-93caf0a3f609");
+const FLESH_CARVER: &str = record!("8fcaaf1c-c99b-4f28-bf95-7115a11e803d");
+const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
+const ESSENCE_WARDEN: &str = record!("6ca2a89e-7032-4864-b4e9-66f3178f90ab");
 
 /// A builder's cards as a host sends them, each handle the card's own index:
 /// ready permanents, 40 life, turn 6 of seat 2.
@@ -105,19 +108,38 @@ fn host(card: &str) -> Option<BoardHost> {
     Some(BoardHost::Permanent(BoardHandle(card.into())))
 }
 
-/// Admit `board` with the cards of `from` it names.
-fn admit(from: &Catalog, board: &BoardStart) -> Result<Prepared, BoardAdmissionError> {
-    let seats = [0, 1, 2, 3].map(|seat| player(&mut board.clone(), seat).clone());
-    let mut named: BTreeSet<String> = (seats.iter())
-        .flat_map(|p| [&p.hand, &p.library, &p.graveyard, &p.exile, &p.command])
-        .flat_map(|cards| cards.iter().map(|card| card.oracle_id.clone()))
-        .collect();
-    named.extend(board.battlefield.iter().filter_map(|p| match &p.kind {
-        BoardPermanentKind::Card { oracle_id } => Some(oracle_id.clone()),
-        _ => None,
+/// Give `board` a creature token like its first permanent, and say its id.
+fn add_token(
+    board: &mut BoardStart,
+    (name, color): (&str, Color),
+    size: Option<i64>,
+    text: &str,
+    makers: &[&str],
+) -> u32 {
+    let is_token = |p: &&BoardPermanent| matches!(p.kind, BoardPermanentKind::Token(_));
+    let nth = board.battlefield.iter().filter(is_token).count();
+    let mut token = board.battlefield[0].clone();
+    token.handle = BoardHandle(format!("token {nth}"));
+    token.kind = BoardPermanentKind::Token(Box::new(BoardToken {
+        name: name.into(),
+        legendary: false,
+        snow: false,
+        types: vec![CardKind::Creature],
+        subtypes: vec![name.into()],
+        colors: vec![color],
+        power: size.map(Quantity::from),
+        toughness: size.map(Quantity::from),
+        keywords: None,
+        text: Some(text.into()),
+        makers: makers.iter().map(|id| (*id).into()).collect(),
     }));
-    let mut cards = from.clone();
-    cards.definitions.retain(|d| named.contains(&d.oracle_id));
+    board.battlefield.push(token);
+    (1 << 31) + u32::try_from(nth).unwrap()
+}
+
+/// Admit `board` with the cards of `from` it needs.
+fn admit(from: &Catalog, board: &BoardStart) -> Result<Prepared, BoardAdmissionError> {
+    let cards = board_catalog(from, board).unwrap();
     Prepared::admit_board(cards, board.clone(), [7; 32])
 }
 
@@ -265,8 +287,83 @@ fn a_stolen_creature_waits_to_attack_and_goes_home() {
 }
 
 #[test]
+fn tokens_load_with_what_their_facts_say_and_nothing_enters() {
+    const DIES: &str = "When this token dies, it deals 1 damage to any target.";
+    let cards = catalog(&[
+        SPIKED_CORRIDOR,
+        FLESH_CARVER,
+        RAPACIOUS_DRAGON,
+        ESSENCE_WARDEN,
+    ]);
+    let [corridor, carver, dragon] =
+        ["Spiked Corridor", "Flesh Carver", "Rapacious Dragon"].map(|name| oracle_id(&cards, name));
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(2, "Essence Warden")
+            .battlefield_n(2, "Mountain", 3)
+            .hand(2, "Spiked Corridor")
+            .hand(2, "Lightning Bolt")
+            .libraries("Island", 1),
+    );
+    player(&mut board, 2).mana.insert(Color::R, 1.into());
+    let red_devil = ("Devil", Color::R);
+    let [devil, _] = [(); 2].map(|()| add_token(&mut board, red_devil, Some(1), DIES, &[corridor]));
+    let spirit = add_token(&mut board, ("Spirit", Color::W), Some(1), "Flying", &[]);
+    let horror = add_token(&mut board, ("Horror", Color::B), Some(3), "", &[carver]);
+    let loaded = board.battlefield.last_mut().unwrap();
+    loaded.tapped = true;
+    loaded.damage = 1.into();
+    loaded.counters = vec![("+1/+1".into(), 1.into())];
+    let text = "{T}, Sacrifice this token: Add one mana of any color.";
+    let treasure = add_token(&mut board, ("Treasure", Color::R), None, text, &[dragon]);
+    let BoardPermanentKind::Token(facts) = &mut board.battlefield.last_mut().unwrap().kind else {
+        panic!()
+    };
+    (facts.types, facts.colors) = (vec![CardKind::Artifact], vec![]);
+
+    let mut g = start(&cards, &board);
+    check(
+        &g,
+        &format!(
+            "stack=0; triggers=0; life 2=40; tok 2=5; kw {spirit}=Flying; pt {spirit}=1/1; pt {horror}=4/4; tap {horror}=y; dmg {horror}=1; ctr {horror}:+1/+1=1"
+        ),
+    );
+    g.checked_recoverable();
+    let mut saved: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    let token = &mut saved["state"]["tokens"][horror.to_string()];
+    token["definition"]["characteristics"]["power"] = "9".into();
+    token["spec"]["power"]["value"] = "9".into();
+    saved["state_sha256"] = digest(&saved["state"]).unwrap().into();
+    let forged = Game::restore(g.prepared.as_ref().clone(), &saved.to_string());
+    assert!(forged.is_err());
+    let [room, bolt] = ["Spiked Corridor", "Lightning Bolt"].map(|n| id(&g, &cards, 2, n));
+    exec(
+        &mut g,
+        &format!(
+            "play {bolt} t={devil} prio; to_choice; t p0; settle_stack; chk life 0=39; chk zone {devil}=gone"
+        ),
+    );
+    // The Treasure and three Mountains pay; only these Devils enter.
+    exec(&mut g, &format!("mana {treasure}; col R"));
+    g.play_spell(room).to_priority();
+    exec(&mut g, "settle_stack");
+    check(
+        &g,
+        &format!("zone {treasure}=gone; tok 2:Devil Token=4; life 2=43"),
+    );
+    let seen = g.observe_seat(0).view.objects;
+    let made_by = |maker: &str| {
+        let creators = seen.iter().filter_map(|row| row.token.as_ref());
+        let named = creators.filter(|t| t.creator_oracle_id.as_deref() == Some(maker));
+        named.count()
+    };
+    assert_eq!((made_by(corridor), made_by(carver)), (4, 1));
+    g.checked_recoverable();
+}
+
+#[test]
 fn every_fault_is_listed_then_what_the_first_check_would_do() {
-    let cards = catalog(&[DARK_IMPOSTOR, PAINTERS_SERVANT]);
+    let cards = catalog(&[DARK_IMPOSTOR, PAINTERS_SERVANT, SPIKED_CORRIDOR]);
     let sound = sent(
         Board::from_catalog(cards.clone(), "board")
             .battlefield(0, "Grizzly Bears")
@@ -288,6 +385,11 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     };
 
     let mut board = sound.clone();
+    let devil = ("Devil", Color::R);
+    let text = "Flying\nWhen this token dies, it deals 1 damage to any target.";
+    let maker = [oracle_id(&cards, "Spiked Corridor")];
+    add_token(&mut board, devil, Some(1), text, &maker);
+    add_token(&mut board, devil, None, "", &[]);
     board.step = TurnStep::Upkeep;
     let fact = UnexplainedFact::Initiative;
     player(&mut board, 0).exile[0].counters = vec![("loyalty".into(), 1.into())];
@@ -317,6 +419,8 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
             (card("1"), BoardRefusalCode::RemembersChoice),
             (card("2"), BoardRefusalCode::RemembersExiledCard),
             (card("3"), BoardRefusalCode::StatusNotAllowed),
+            (card("token 0"), BoardRefusalCode::TokenNotLoaded),
+            (card("token 1"), BoardRefusalCode::TokenSizeUnknown),
         ])
     );
 
