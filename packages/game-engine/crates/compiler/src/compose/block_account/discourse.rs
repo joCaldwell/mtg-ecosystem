@@ -59,7 +59,10 @@
 //!    group's member only within its own instruction. A mention or anaphor
 //!    the printed evidence does not locate rejects as `ref:unplaced`.
 
+mod position;
+
 use super::*;
+use position::{acts_on, instruction, next_sentence, order, sentence_of};
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Named {
@@ -1983,63 +1986,6 @@ fn push(candidates: &mut Vec<Referent>, candidate: Referent) {
         }
         None => candidates.push(candidate),
     }
-}
-
-/// A mention's printed position: the trigger and costs, then the
-/// instructions by their list indices, a condition before its
-/// instructions.
-fn order(at: &str) -> (bool, Vec<usize>) {
-    (
-        at.starts_with("/effects/"),
-        at.split('/').filter_map(|key| key.parse().ok()).collect(),
-    )
-}
-
-/// The innermost instruction at `p`: a step, a member step, a step of a
-/// trigger an instruction creates, a step of the several a replacement
-/// replaces, or the instruction it performs "instead".
-fn instruction(p: &str) -> Option<&str> {
-    let mut end = step_of(p)?.len();
-    loop {
-        let rest = &p[end..];
-        if let Some(inner) = step_of(rest) {
-            end += inner.len();
-        } else if let Some((_, after)) = rest.strip_prefix("/instead/").and_then(index) {
-            end = p.len() - after.len();
-        } else if let Some((_, member)) = rest
-            .strip_prefix("/original/sequence/")
-            .and_then(index)
-            .and_then(|(_, sentence)| index(sentence.strip_prefix("/steps/")?))
-        {
-            end = p.len() - member.len();
-        } else {
-            return Some(&p[..end]);
-        }
-    }
-}
-
-/// A field of the innermost instruction itself (of the original event a
-/// replacement modifies), or the object its damage recipient names.
-fn acts_on(p: &str) -> bool {
-    let Some(step) = instruction(p) else {
-        return false;
-    };
-    let rest = &p[step.len()..];
-    let rest = rest.strip_prefix("/original").unwrap_or(rest);
-    rest == "/to/ref" || rest.strip_prefix('/').is_some_and(letters)
-}
-
-/// CR 700.2: a path's sentence, within its mode.
-fn sentence_of(p: &str) -> String {
-    let (option, rest) = mode_split(p);
-    option.to_owned() + &rest.split('/').take(3).collect::<Vec<_>>().join("/")
-}
-
-/// The sentence after `p`'s.
-fn next_sentence(p: &str) -> Option<String> {
-    let sentence = sentence_of(p);
-    let (head, n) = sentence.rsplit_once('/')?;
-    Some(format!("{head}/{}", n.parse::<usize>().ok()? + 1))
 }
 
 /// Agreement facts gathered across the candidates (stage 2).
