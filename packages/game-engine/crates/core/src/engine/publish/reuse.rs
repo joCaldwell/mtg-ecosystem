@@ -230,8 +230,11 @@ impl Published {
             && Arc::ptr_eq(tokens, &was.tokens)
             && *emblems == was.emblems
             // Rows show whether an object entered this turn; the step and the
-            // land count are refreshed by the reuse path.
+            // land count are refreshed by the reuse path, except that kept mana
+            // empties at Cleanup (CR 514.2) and changes `VisiblePlayer::emptying_mana`.
             && turn.number == was.turn.number
+            && ((turn.step == TurnStep::Cleanup) == (was.turn.step == TurnStep::Cleanup)
+                || players.iter().all(|p| p.kept_mana.is_empty()))
             && *active == was.active
             && *turn_owner == was.turn_owner
             && *monarch == was.monarch

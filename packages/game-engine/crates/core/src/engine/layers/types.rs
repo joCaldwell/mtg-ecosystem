@@ -265,6 +265,11 @@ pub(in crate::engine) struct GlobalTypes {
     /// Without one, an object off the battlefield has its copiable values.
     pub(in crate::engine) zoned: bool,
 }
+impl GlobalTypes {
+    pub(in crate::engine) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
 
 /// CR 109.2a-b, 611.3a: whether a static scope's zone reaches `object`. A
 /// card exiled face down has no characteristics to change (CR 406.3a).

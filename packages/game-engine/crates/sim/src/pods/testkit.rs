@@ -3,7 +3,7 @@
 //! small witness board proves per PR what the slow-tier Krenko mirror proves
 //! with full games. Engine build identity excludes this module.
 use super::*;
-use crate::play::OutcomeClass;
+use crate::play::{OutcomeClass, observe};
 use mtg_core::RuleFault;
 
 /// A Develop game driven to its typed resource truncation with live Stream

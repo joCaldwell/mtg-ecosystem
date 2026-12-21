@@ -220,13 +220,37 @@ fn has_self_dynamic_pt_static(txn: &RulesTxn, object: &Object) -> bool {
 }
 fn static_source_index(txn: &RulesTxn) -> &[CardId] {
     txn.state.rules.static_source_cache().get_or_init(|| {
-        txn.state
+        let mut sources: Vec<CardId> = txn
+            .state
             .rules
-            .objects
+            .battlefield_cards()
             .iter()
-            .filter(|(_, object)| txn.indexed_static_source(object))
-            .map(|(card, _)| card)
-            .collect()
+            .copied()
+            .filter(|card| {
+                txn.state
+                    .rules
+                    .objects
+                    .get(card)
+                    .is_some_and(|object| txn.indexed_static_source(object))
+            })
+            .collect();
+        let mut has_grave = false;
+        for gy in txn.state.rules.graveyards.iter() {
+            for id in gy {
+                if let Some(object) = txn.state.rules.objects.get(&id.card)
+                    && object.id == *id
+                    && txn.indexed_static_source(object)
+                {
+                    sources.push(id.card);
+                    has_grave = true;
+                }
+            }
+        }
+        if has_grave {
+            sources.sort_unstable();
+            sources.dedup();
+        }
+        sources.into()
     })
 }
 fn projection_index(txn: &RulesTxn) -> ProjectionIndex {

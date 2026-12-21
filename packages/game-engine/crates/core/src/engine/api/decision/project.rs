@@ -11,6 +11,14 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn viewer_decision_without_hints(
+        &self,
+        viewer: PlayerId,
+    ) -> Result<Option<Decision<Viewer>>, String> {
+        viewer_decision_without_hints(self, viewer)
+    }
+
+    #[inline]
     fn viewer_reason(
         &self,
         viewer: PlayerId,
@@ -30,6 +38,19 @@ impl RulesTxn {
 }
 
 fn viewer_decision(txn: &RulesTxn, viewer: PlayerId) -> Result<Option<Decision<Viewer>>, String> {
+    viewer_decision_inner(txn, viewer, true)
+}
+fn viewer_decision_without_hints(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+) -> Result<Option<Decision<Viewer>>, String> {
+    viewer_decision_inner(txn, viewer, false)
+}
+fn viewer_decision_inner(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    include_hints: bool,
+) -> Result<Option<Decision<Viewer>>, String> {
     let knowledge = txn
         .state
         .knowledge
@@ -42,7 +63,11 @@ fn viewer_decision(txn: &RulesTxn, viewer: PlayerId) -> Result<Option<Decision<V
     let Some(decision) = txn.decision_for(viewer)? else {
         return Ok(None);
     };
-    let mana_hint = super::hints::mana_hint(txn, &decision);
+    let mana_hint = if include_hints {
+        super::hints::mana_hint(txn, &decision)
+    } else {
+        None
+    };
     let reason = txn.viewer_reason(viewer, decision.reason)?;
     let candidates = decision
         .candidates

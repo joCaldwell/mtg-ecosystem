@@ -5,11 +5,11 @@
 use mtg_contracts::Catalog;
 use mtg_core::{
     Advance, Budget, DynamicPodTemplate, Game, MatchConfig, MatchProfile, PlayerId, Prepared,
-    QueryValue, TraceMode,
+    PublicViewCache, QueryValue, TraceMode,
 };
 use mtg_sim::{
     SIM_BUILD,
-    play::{DECISION_LIMIT, TURN_LIMIT, WORK_LIMIT, complete, observe, seed_for},
+    play::{DECISION_LIMIT, TURN_LIMIT, WORK_LIMIT, complete, observe_cached, seed_for},
     pods::{QUANTUM, bulk_input},
     policy::{Policy, Strategy},
 };
@@ -90,6 +90,7 @@ fn run_game(
     let prepared = timed(&mut stats.admit_ns, || source.prepare(seed_index))?;
     let mut game = Game::with_trace(prepared, TraceMode::Off);
     let mut strategy = Strategy::new(source.catalog(), Policy::Develop, [0; 4]);
+    let mut view_cache = PublicViewCache::default();
     let mut work = 0usize;
     let mut query_calls = 0usize;
     loop {
@@ -135,7 +136,14 @@ fn run_game(
             }
         }
         let obs = timed(&mut stats.observe_ns, || {
-            observe(&game, player, QUANTUM, &mut work, &mut query_calls)
+            observe_cached(
+                &game,
+                player,
+                QUANTUM,
+                &mut work,
+                &mut query_calls,
+                &mut view_cache,
+            )
         })?;
         let response = timed(&mut stats.policy_ns, || {
             strategy.choose_with_game(&obs, &game)
