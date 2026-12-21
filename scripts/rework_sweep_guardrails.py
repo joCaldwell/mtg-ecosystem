@@ -1582,11 +1582,15 @@ def guardrails(crates):
     dispatch = re.search(r'\bfn execute_kernel\s*\(', kernel)
     if dispatch is None:
         raise ValueError(f'routing ladder dispatcher execute_kernel is missing in {kernel_path}')
-    contracts_path = 'contracts/src/lib.rs'
-    contracts = sources.get(contracts_path, '')
-    instruction = re.search(r'\bimpl Instruction\s*\{', contracts)
-    if instruction is None:
-        raise ValueError(f'routing ladder recognizer declaration impl Instruction is missing in {contracts_path}')
+    # Every `impl Instruction` block in the contracts crate declares recognizers.
+    instruction_bodies = [
+        body(code, match.start())
+        for path, code in sorted(sources.items())
+        if path.startswith('contracts/src/')
+        for match in re.finditer(r'\bimpl Instruction\s*\{', code)
+    ]
+    if not instruction_bodies:
+        raise ValueError('routing ladder recognizer declaration impl Instruction is missing in contracts/src/')
 
     routes = []
     # A pair is one distinct downstream executor reached directly by the
@@ -1595,7 +1599,7 @@ def guardrails(crates):
     dispatch_body = body(kernel, dispatch.end())
     callees = set(re.findall(r'\bself\s*\.\s*(execute_\w+)\(', dispatch_body))
     recognizers = set(re.findall(r'\bfn (\w+)\(&self\)\s*->\s*(?:Option<|bool\b)',
-                                 body(contracts, instruction.start())))
+                                 '\n'.join(instruction_bodies)))
     for name, code in sources.items():
         if not name.startswith('core/src/engine/'):
             continue
