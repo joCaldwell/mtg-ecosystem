@@ -30093,6 +30093,35 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 723.3c: the controller of a prepared permanent creates its copy in exile.",
+          "properties": {
+            "creator": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "prepare_copy_created",
+              "type": "string"
+            },
+            "object": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "creator",
+            "object",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "counter": {
               "$ref": "#/$defs/CounterKind"

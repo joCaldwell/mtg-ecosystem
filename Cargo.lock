@@ -669,6 +669,7 @@ dependencies = [
  "mtg-contracts",
  "mtg-oracle-ast",
  "regex",
+ "regex-automata",
  "rustix",
  "serde",
  "serde_json",
@@ -680,13 +681,17 @@ dependencies = [
 name = "mtg-contracts"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "mtg-de",
  "num-bigint",
+ "num-integer",
  "num-traits",
  "schemars",
  "serde",
+ "serde_core",
  "serde_json",
  "sha2",
+ "syn 3.0.9",
 ]
 
 [[package]]
@@ -752,7 +757,9 @@ name = "mtg-oracle-ast"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_core",
  "serde_json",
+ "syn 3.0.9",
 ]
 
 [[package]]

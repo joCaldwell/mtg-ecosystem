@@ -1,14 +1,20 @@
 // Rust schema is the sole DTO authority. Pinned generator API:
 // https://github.com/bcherny/json-schema-to-typescript#api
-import { compile } from 'json-schema-to-typescript';
-import ts from 'typescript';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { standalone, validationOptions } from './standalone.mjs';
-import { parseProtocolSchema, schemaSha256, trackedSchema } from './protocol-schema.mjs';
 
+if (!isMainThread) {
+  parentPort.postMessage(await standalone(workerData));
+} else {
+const [{ compile }, { default: ts }, { parseProtocolSchema, schemaSha256, trackedSchema }] = await Promise.all([
+  import('json-schema-to-typescript'),
+  import('typescript'),
+  import('./protocol-schema.mjs'),
+]);
 const sdk = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.resolve(process.env.MTG_SERVER_OUTPUT ?? path.join(sdk, 'generated'));
 // One input: the tracked Rust export (scripts/refresh-schema.mjs writes it).
@@ -65,6 +71,13 @@ const protocolDocument = {
   additionalProperties: false,
   $defs: protocol.$defs,
 };
+// Run Ajv standalone codegen + esbuild in a worker thread while compiling TS declarations on the main thread.
+const validatorsPromise = new Promise((resolve, reject) => {
+  const worker = new Worker(new URL(import.meta.url), { workerData: { protocol, bootstrap, presentation } });
+  worker.once('message', value => { worker.terminate().catch(() => {}); resolve(value); });
+  worker.once('error', reject);
+  worker.once('exit', code => { if (code !== 0) reject(new Error(`standalone worker exited with code ${code}`)); });
+});
 const files = [];
 for (const [filename, title, schema, options] of [
   ['protocol-types.d.ts', 'ProtocolRoots', protocolDocument, generatorOptions],
@@ -92,7 +105,7 @@ for (const [filename, title, schema, options] of [
 const routeSource = `/* Generated from Rust protocol::ROUTES; do not edit. */\nexport const ROUTES = ${JSON.stringify(routes, null, 2)} as const;\n`;
 fs.writeFileSync(path.join(pending, 'routes.ts'), routeSource);
 files.push({ path: 'routes.ts', sha256: createHash('sha256').update(routeSource).digest('hex') });
-const validators = await standalone({ protocol, bootstrap, presentation });
+const validators = await validatorsPromise;
 for (const [filename, content] of [
   ['validators.js', validators.source], ['validators.d.ts', validators.declaration],
   ['protocol.ts', `/* Generated from Rust; do not edit. */\nexport const PROTOCOL_VERSION = ${protocol.protocol_version} as const;\nexport const PROTOCOL_SCHEMA_SHA256 = '${schemaSha256(bytes)}' as const;\n`],
@@ -121,3 +134,4 @@ for (const filename of ['protocol.schema.json', ...files.map(file => file.path),
 }
 console.log(JSON.stringify({ status: 'generated', declarations: files.length, schema_bytes: bytes.length }));
 } finally { fs.rmSync(pending, { recursive: true, force: true }); }
+}

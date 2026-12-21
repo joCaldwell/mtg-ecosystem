@@ -2409,6 +2409,12 @@ pub enum VisibleTableEvent {
         creator: PlayerId,
         object: ObjectHandle,
     },
+    /// CR 723.3c: the controller of a prepared permanent creates its copy in exile.
+    PrepareCopyCreated {
+        creator: PlayerId,
+        object: ObjectHandle,
+        source: ObjectHandle,
+    },
     CountersChanged {
         holder: PlayerTargetEntity,
         counter: mtg_contracts::kir::CounterKind,

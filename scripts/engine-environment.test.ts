@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { inspectEngine } from "./engine-doctor.ts";
+import { binaryPaths } from "./server-release.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 function fixture(t: { after: (fn: () => void) => void }) {
@@ -194,4 +195,31 @@ test("launcher rejects a mismatched Node pin without executing the command", t =
   assert.equal(result.status, 1);
   assert.match(result.stderr, /require Node 0.0.1/);
   assert.equal(result.stdout, "");
+});
+
+test("server-release capture cache key ignores non-capture paths and tracks capture inputs", () => {
+  const compiler = "rustc 1.99.0 (test)";
+  const row = (hash: string, file: string) => `100644 blob ${hash}\t${file}`;
+  const base = [
+    row("1", "Cargo.toml"),
+    row("2", "packages/game-engine/crates/core/src/lib.rs"),
+    row("3", "packages/game-engine/crates/witness/bin/scenario-capture.rs"),
+    row("4", "packages/game-engine/crates/witness/tests/cards/a.rs"),
+    row("5", "packages/game-engine/crates/sim/src/lib.rs"),
+    row("6", "packages/game-server/src/main.rs"),
+    row("7", "packages/game-engine/tests/fixtures/cards/a.json"),
+    row("8", "packages/game-engine/tests/fixtures/witness-only/cards/b.json"),
+  ];
+  const orig = binaryPaths(compiler, base.join("\n"));
+  // Mutating server, sim, witness tests and witness-only card fixtures keeps captureKey identical.
+  const unrelated = base.map(line => /game-server|crates\/sim|witness\/tests|witness-only\/cards/.test(line) ? line.replace("blob ", "blob x") : line);
+  const afterUnrelated = binaryPaths(compiler, unrelated.join("\n"));
+  assert.notEqual(afterUnrelated.engineKey, orig.engineKey);
+  assert.equal(afterUnrelated.captureKey, orig.captureKey);
+  assert.equal(afterUnrelated.capture, orig.capture);
+  // Mutating any capture input invalidates captureKey.
+  for (const target of ["crates/core/src/lib.rs", "scenario-capture.rs", "fixtures/cards/a.json"]) {
+    const mutated = base.map(line => line.includes(target) ? line.replace("blob ", "blob y") : line);
+    assert.notEqual(binaryPaths(compiler, mutated.join("\n")).captureKey, orig.captureKey, target);
+  }
 });

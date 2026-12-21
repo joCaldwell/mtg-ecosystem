@@ -1,5 +1,6 @@
 //! CR 723.2b, 723.3a,c and 601.2i.
-use mtg_witness::{record, run_cases};
+use mtg_core::testkit::*;
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 #[test]
 fn preparation() {
@@ -12,13 +13,6 @@ fn preparation() {
             "prepared 0=y; prepared T1=y; prepared T3=y; exile=3; zone T0=gone",
         ),
         (
-            "a creature that enters prepared gets its castable exile copy as it enters",
-            &[record!("1bf505a7-292e-4642-83b6-8ff41ebe5d51")],
-            "any; 0H Blazing Firesinger; 0B Mountain*3",
-            "cast 0; pay 1..=3; settle; chk prepared 0=y; chk zone T0=E; chk can_cast T0=y; recover",
-            "prepared 0=y; zone T0=E; exile=1",
-        ),
-        (
             "leaving ends both the exile copy and its cast offer",
             &[record!("09b7ea91-2620-4c45-af3c-60bbeab89966")],
             "any; 1>0B Eiganjo Dynastorian; 0B Grizzly Bears; 0H Unsummon; 0B Island",
@@ -26,4 +20,24 @@ fn preparation() {
             "zone 0=H1; zone T0=gone; exile=0; reason=0:Priority; offer_count=1",
         ),
     ]);
+
+    let mut g = setup(
+        &[record!("1bf505a7-292e-4642-83b6-8ff41ebe5d51")],
+        "any; 0H Blazing Firesinger; 0B Mountain*3",
+    );
+    exec(&mut g, "cast 0; pay 1..=3");
+    let seats = g.capture_table_events(|g| exec(g, "settle"));
+    check(&g, "prepared 0=y; zone T0=E; can_cast T0=y; exile=1");
+    g.checked_recoverable();
+    for (seat, events) in seats.iter().enumerate() {
+        use VisibleTableEvent as E;
+        let view = g.observe_seat(seat as u8).view;
+        let copy = view.objects.iter().find(|o| o.zone == Zone::Exile).unwrap();
+        assert!(matches!(events.as_slice(), [
+            E::Resolving { .. },
+            E::Departed { handle, successor: Some(id), .. },
+            E::Batch { cause: VisibleBatchCause::Resolution { stack } },
+            E::PrepareCopyCreated { creator: PlayerId(0), object, source }
+        ] if handle == stack && id == source && *object == copy.handle));
+    }
 }

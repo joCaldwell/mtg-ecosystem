@@ -109,6 +109,7 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
         if (e.from.zone === 'hand') land({ kind: 'hand', player: e.from.owner, delta: -1 });
         if (e.to.zone === 'hand') land({ kind: 'hand', player: e.to.owner, delta: 1 });
         break;
+      case 'prepare_copy_created': break; // CR 723.3c: created in exile.
       case 'token_created': land({ kind: 'appear', id: e.object, creator: e.creator }); break;
       case 'counters_changed': land({ kind: 'counter', object: e.holder.entity === 'object' ? e.holder.object : null,
         player: e.holder.entity === 'player' ? e.holder.player : null, delta: quantity(e.current) - quantity(e.previous), counter: e.counter }); break;
