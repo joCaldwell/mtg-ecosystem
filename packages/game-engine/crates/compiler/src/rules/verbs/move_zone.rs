@@ -778,6 +778,7 @@ fn lower_listing(listing: &ast::FaceDownCharacteristics) -> Result<kir::FaceDown
             .transpose()
     };
     Ok(kir::FaceDownEntry {
+        ward: false,
         listing: Some(Box::new(kir::FaceDownListing {
             types: types
                 .iter()

@@ -250,15 +250,16 @@ def kir_variant_inventory(sources):
 def single_producer_kir_variants(sources, groups):
     """Report source construction sites, excluding Rust patterns and test modules.
 
-    This is a source inventory. It does not follow aliases, macro expansion or
-    calls to builders in other crates.
+    Count compiler sources and shared IR constructors in contracts/src/builders.rs.
+    This source inventory does not follow aliases, macro expansion or calls.
     """
     constructors = defaultdict(list)
     variants = {enum: set(groups.get(enum, ())) for enum in SINGLE_PRODUCER_ENUMS}
     pattern = re.compile(r'\b(' + '|'.join(SINGLE_PRODUCER_ENUMS) + r')::([A-Z]\w*)\b')
     delimiters = re.compile(r'\blet\b|\bmatches!|=>|(?<![=!<>])=(?!=)|[;{}()[\],]')
     for path, code in sources.items():
-        if (not path.startswith('compiler/src/') or '/tests/' in path
+        if ((not path.startswith('compiler/src/') and path != 'contracts/src/builders.rs')
+                or '/tests/' in path
                 or path.endswith(('/tests.rs', '_tests.rs'))):
             continue
         test_modules = re.finditer(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', code)

@@ -218,6 +218,8 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         | Atom::NotBasic
         | Atom::Legendary
         | Atom::NotLegendary
+        | Atom::FaceUp
+        | Atom::FaceDown
         | Atom::ManaCostX {}
         | Atom::Named { .. }
         | Atom::NotNamed { .. }

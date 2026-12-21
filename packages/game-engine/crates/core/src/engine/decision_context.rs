@@ -158,6 +158,9 @@ fn trigger_source_label(
         return txn.emblem_line(&grant, index).ok().map(Cow::Borrowed);
     }
     let (key, index, is_static) = match ability {
+        EffectiveTriggerAbility::FaceDown { .. } => {
+            return Some(Cow::Borrowed(face_down::WARD_LABEL));
+        }
         EffectiveTriggerAbility::Rule { ability } => return Some(Cow::Borrowed(ability.label())),
         EffectiveTriggerAbility::Emblem { .. } => return None,
         EffectiveTriggerAbility::Gained { gained: origin } => {
@@ -511,6 +514,19 @@ fn stack_description(
         return emblem_description(txn, grant, index);
     }
     let (kind, ability) = match entry.kind {
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::FaceDown { index, .. },
+            ref source_handles,
+            ..
+        } => {
+            return Some(DecisionSource {
+                kind: DecisionSourceKind::Triggered,
+                oracle_id: String::new(),
+                object: Some(source_handles.get(usize::from(viewer.0))?.into()),
+                ability: Some(index),
+                text: face_down::WARD_LABEL.into(),
+            });
+        }
         StackKind::Spell => (DecisionSourceKind::Spell, None),
         StackKind::Activated {
             ability:
@@ -828,6 +844,11 @@ fn trigger_candidate_source(
     }
     let source = trigger.source?;
     let (oracle_id, object, ability) = match trigger.ability {
+        EffectiveTriggerAbility::FaceDown { index, .. } => (
+            String::new(),
+            trigger.source_handles.get(usize::from(viewer.0))?.into(),
+            Some(index),
+        ),
         EffectiveTriggerAbility::Rule { .. } => return None,
         ability => {
             // CR 603.7d: a spell's followup names that spell, which
@@ -887,6 +908,10 @@ fn stack_candidate_label(
         .and_then(|id| identified_candidate_object(txn, viewer, id));
     let source = object.and_then(|_| txn.stack_description(viewer, entry));
     let text = match kind {
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::FaceDown { .. },
+            ..
+        } => face_down::WARD_LABEL.into(),
         StackKind::Spell if entry.source.is_some_and(|id| txn.is_face_down(id)) => {
             "Face-down spell".into()
         }
@@ -1217,7 +1242,18 @@ fn candidate_label(
             Action::TurnFaceUp { object, route } => {
                 source = describe(object, DecisionSourceKind::Spell, None);
                 match route {
-                    FaceUpRoute::Morph => "Turn up for morph",
+                    FaceUpRoute::Morph => match txn
+                        .resolve_handle(viewer, object)
+                        .ok()
+                        .and_then(|id| txn.physical_definition(id.card).ok())
+                        .and_then(|d| d.face_down.as_ref())
+                        .map(|ability| ability.kind)
+                    {
+                        Some(FaceDownKind::Morph) => "Turn up for morph",
+                        Some(FaceDownKind::Megamorph) => "Turn up for megamorph",
+                        Some(FaceDownKind::Disguise) => "Turn up for disguise",
+                        None => "Turn face up",
+                    },
                     FaceUpRoute::ManaCost => "Turn up for mana",
                 }
                 .into()

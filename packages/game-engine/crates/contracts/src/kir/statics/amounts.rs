@@ -39,6 +39,8 @@ pub(super) fn layered_predicate(
         }
         | Atom::Tapped
         | Atom::Untapped
+        | Atom::FaceUp
+        | Atom::FaceDown
         | Atom::Attacking { .. }
         | Atom::Unblocked
         | Atom::Blocking
@@ -179,7 +181,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
                 | ObjectDesignation::RingBearer,
         }
         | Atom::Tapped
-        | Atom::Untapped
+        | Atom::Untapped | Atom::FaceUp | Atom::FaceDown
         | Atom::Token
         | Atom::NotToken => battlefield,
         Atom::ManaValue { value, .. } => value.as_fixed().is_some(),

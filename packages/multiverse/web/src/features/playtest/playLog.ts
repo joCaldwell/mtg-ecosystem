@@ -164,7 +164,7 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "top-revealed": return [entry.on ? "Started playing with the top card revealed" : "Stopped revealing the top card"];
     case "land": return line("Played ");
     case "cast": return line("Cast ", entry.from && entry.from !== "hand" ? from : "");
-    case "resolve": return entry.name ? line(`Resolved ${ability(entry.name)} of `) : line("Resolved ", entry.to === "graveyard" ? " into the graveyard" : "");
+    case "resolve": return entry.name ? line(`Resolved ${ability(entry.name)} of `) : line("Resolved ", entry.to === "graveyard" ? " into the graveyard" : entry.to === "exile" ? " into exile" : "");
     case "ability": return entry.on ? (entry.from ? line(`Copied ${ability(entry.name)} of `) : entry.name === "triggered" ? line("", " triggered") : line("Activated an ability of "))
       : line(`Removed ${ability(entry.name)} of `, " from the stack");
     case "move":

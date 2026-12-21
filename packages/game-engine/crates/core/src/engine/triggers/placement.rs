@@ -188,6 +188,7 @@ fn trigger_order_player(txn: &RulesTxn) -> Option<PlayerId> {
     let alike = matches!(
         first.ability,
         EffectiveTriggerAbility::Gained { .. }
+            | EffectiveTriggerAbility::FaceDown { .. }
             | EffectiveTriggerAbility::Intrinsic { .. }
             | EffectiveTriggerAbility::Granted { .. }
     ) && rest
@@ -340,7 +341,7 @@ fn action_allowance(
     player: PlayerId,
 ) -> Result<Option<ActionUse>, String> {
     match ability {
-        // CR 708.2: face-down values have no key and no abilities.
+        // Only printed triggers can carry a per-turn action limit.
         EffectiveTriggerAbility::Intrinsic { index } if key.is_some() => {
             if !txn
                 .effective_trigger(key, ability)?
@@ -360,6 +361,7 @@ fn action_allowance(
         // limit is rejected before it is granted, and the witness refuses
         // any other limited trigger.
         EffectiveTriggerAbility::Gained { .. }
+        | EffectiveTriggerAbility::FaceDown { .. }
         | EffectiveTriggerAbility::Intrinsic { .. }
         | EffectiveTriggerAbility::Granted { .. }
         | EffectiveTriggerAbility::Emblem { .. }
@@ -414,6 +416,7 @@ fn enqueue_trigger(
         // delayed trigger carried as a printed ability (CR 106.6a). The
         // player who controlled the mana ability controls it (CR 603.7e).
         EffectiveTriggerAbility::Gained { .. }
+        | EffectiveTriggerAbility::FaceDown { .. }
         | EffectiveTriggerAbility::Intrinsic { .. }
         | EffectiveTriggerAbility::Granted { .. } => {
             !matches!(occurrence, TriggerOccurrenceId::ManaSpent(_))
@@ -434,6 +437,7 @@ fn enqueue_trigger(
     txn.rules_mut().next_trigger_id += 1;
     let source = source_facts.as_ref().map(|fact| fact.object);
     let source_key = match (&source_facts, ability) {
+        (Some(_), EffectiveTriggerAbility::FaceDown { .. }) => None,
         (Some(_), EffectiveTriggerAbility::Gained { gained: origin }) => Some(origin.key),
         (Some(fact), _) => txn.fact_key(fact)?,
         (None, _) => None,
@@ -717,6 +721,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                 )?;
                 let targeted = match trigger.ability {
                     EffectiveTriggerAbility::Gained { .. }
+                    | EffectiveTriggerAbility::FaceDown { .. }
                     | EffectiveTriggerAbility::Intrinsic { .. }
                     | EffectiveTriggerAbility::Granted { .. }
                     | EffectiveTriggerAbility::Emblem { .. } => {
@@ -740,6 +745,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                         txn.resolution_trigger_transforms(ResolutionTriggerKey { creator, cursor })?
                     }
                     EffectiveTriggerAbility::Gained { .. }
+                    | EffectiveTriggerAbility::FaceDown { .. }
                     | EffectiveTriggerAbility::Intrinsic { .. }
                     | EffectiveTriggerAbility::Granted { .. } => {
                         txn.current(trigger.source_id()?).map_or_else(

@@ -113,6 +113,8 @@ pub(super) fn compute_dirty_cards(
     dirty
 }
 
+// Current keywords and face-down abilities share the object core, effect dirty
+// set and layer epoch (including turn-up, ability loss and copy changes).
 // Dependencies of project_visible_object, its derived characteristics and
 // ability restrictions: physical definitions, emblems, global effects,
 // finished state, player live status, linked exile, and for board-dependent
