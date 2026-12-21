@@ -218,13 +218,24 @@ pub(super) fn board_interference(
     counters_move: bool,
 ) -> Result<Option<BoardReads>, String> {
     use crate::engine::ResolvedChange;
-    use crate::query::production::{damage_moves_counters, mana_reads_pt, static_interference};
+    use crate::query::production::{
+        Holder, damage_moves_counters, mana_reads_pt, static_interference,
+    };
     use effects::ResolvedEffectKind;
     use mtg_contracts::{
         ManaReplacementCondition,
         kir::{Change, GrantedAbility, StaticEffect, Until},
     };
 
+    let static_reads = |effect: &StaticEffect, board: &mut BoardReads| {
+        board.counters_move |= damage_moves_counters(effect);
+        if let StaticEffect::Continuous { changes, .. } = effect {
+            board.reads_pt |= changes.iter().any(|change| {
+                matches!(change, Change::GrantAbility { ability: GrantedAbility::Mana(mana) }
+                    if mana_reads_pt(mana))
+            });
+        }
+    };
     let mut board = BoardReads {
         counters_move,
         haste_matters: true,
@@ -287,20 +298,30 @@ pub(super) fn board_interference(
         }
         board.reads_pt |= abilities.iter().any(|ability| mana_reads_pt(ability));
         for effect in txn.static_abilities_in(object, FunctioningZone::Battlefield)? {
-            board.counters_move |= damage_moves_counters(effect);
-            if let StaticEffect::Continuous { changes, .. } = effect {
-                board.reads_pt |= changes.iter().any(|change| {
-                    matches!(change, Change::GrantAbility { ability: GrantedAbility::Mana(mana) }
-                        if mana_reads_pt(mana))
-                });
-            }
+            static_reads(effect, &mut board);
         }
         battlefield.push((object, definition, abilities));
+    }
+    // CR 114.4: an emblem's abilities function in the command zone.
+    let emblems = (txn.state.rules.emblems.iter())
+        .map(|emblem| txn.emblem_abilities(emblem))
+        .collect::<Result<Vec<_>, _>>()?;
+    for ability in emblems.iter().flat_map(|(_, statics)| *statics) {
+        static_reads(&ability.effect, &mut board);
     }
     if may_end
         .into_iter()
         .any(|change| ending_interferes(change, board))
     {
+        return Ok(None);
+    }
+    if emblems.iter().any(|(triggered, statics)| {
+        (triggered.iter()).any(|ability| ability.immediate_mana_output().is_some())
+            || statics.iter().any(|ability| {
+                static_interference(&ability.effect, Holder::Stays, board, |_| Some(()))
+                    .unwrap_or(true)
+            })
+    }) {
         return Ok(None);
     }
     let mut reads_battlefield = false;
@@ -314,7 +335,7 @@ pub(super) fn board_interference(
                 .static_abilities_in(object, FunctioningZone::Battlefield)?
                 .any(|effect| {
                     // Every source may be a producer in the unbounded ceiling.
-                    static_interference(effect, true, board, |_| Some(())).unwrap_or(true)
+                    static_interference(effect, Holder::Bound, board, |_| Some(())).unwrap_or(true)
                 })
         {
             return Ok(None);

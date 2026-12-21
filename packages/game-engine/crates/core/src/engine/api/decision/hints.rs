@@ -1,7 +1,7 @@
 //! Viewer-only hints. An announcement is still legal before its payment
 //! is known (CR 601.2). An unknown source or quote leaves the card alone.
 use super::*;
-use chosen_cost::bound_short;
+use chosen_cost::{Bound, bound_short};
 use face_down::SpecialActionKind;
 
 // An upper bound: a flexible source counts toward every colour it offers.
@@ -12,15 +12,17 @@ fn short(
     def: &Definition,
     keywords: payments::TapKeywords,
     cost: &ManaCost,
-    (total, mut colors): (usize, [usize; 6]),
+    mut available: Bound,
 ) -> Option<bool> {
     let taps = payments::tap_candidates_for(txn, player, keywords).ok()?;
     for (_, pays) in &taps {
-        for pay in pays {
-            if let TapSymbol::Color(color) = pay.symbol {
-                colors[color as usize] = colors[color as usize].saturating_add(1);
-            }
-        }
+        let colors: Vec<_> = (pays.iter())
+            .filter_map(|pay| match pay.symbol {
+                TapSymbol::Color(color) => Some(color),
+                TapSymbol::Generic => None,
+            })
+            .collect();
+        available.add(Bound::tap(&colors))?;
     }
     let grave = if def.delve {
         txn.state
@@ -32,7 +34,7 @@ fn short(
     } else {
         0
     };
-    bound_short(cost, (total.saturating_add(taps.len()), colors), grave)
+    bound_short(cost, available, grave)
 }
 
 pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
