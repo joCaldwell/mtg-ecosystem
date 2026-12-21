@@ -60,6 +60,12 @@ impl RulesTxn {
         commander_of(self, components)
     }
 
+    /// CR 903.3c, 903.10a: every commander card among `components`.
+    #[inline]
+    pub(super) fn commander_cards(&self, components: &[ObjectId]) -> Vec<CardId> {
+        commander_cards(self, components)
+    }
+
     /// Whether `id`'s card rightly has no row of its own: a token or copy
     /// that ceased to exist, a card whose owner left, or one that has since
     /// become part of a merged permanent (CR 731.2).
@@ -95,6 +101,13 @@ fn is_token_card(txn: &RulesTxn, components: &[ObjectId]) -> bool {
 fn commander_of(txn: &RulesTxn, components: &[ObjectId]) -> Option<PlayerId> {
     let commanders = &txn.state.rules.commanders;
     components.iter().find_map(|id| commanders.owner(id.card))
+}
+fn commander_cards(txn: &RulesTxn, components: &[ObjectId]) -> Vec<CardId> {
+    let commanders = &txn.state.rules.commanders;
+    let cards = components.iter().map(|id| id.card);
+    cards
+        .filter(|&card| commanders.history(card).is_some())
+        .collect()
 }
 
 fn is_rowless(txn: &RulesTxn, id: ObjectId) -> bool {

@@ -2121,15 +2121,10 @@ fn publish_actuals(
             // CR 903.10a tracks the physical commander through zone,
             // face and controller changes; CR 903.3c: a merged permanent is
             // each of its commanders.
-            for component in hit.source.components() {
-                if txn.state.rules.commanders.history(component.card).is_some() {
-                    txn.rules_mut().commanders.record_damage(
-                        component.card,
-                        player,
-                        true,
-                        &hit.amount,
-                    )?;
-                }
+            for card in txn.commander_cards(hit.source.components()) {
+                txn.rules_mut()
+                    .commanders
+                    .record_damage(card, player, true, &hit.amount)?;
             }
         }
         if let Some(Facet::Mill { player, count }) = member.facet(FacetKind::Mill) {

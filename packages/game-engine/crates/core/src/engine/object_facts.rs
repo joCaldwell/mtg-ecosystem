@@ -263,13 +263,7 @@ impl ObjectFacts for BeforeFacts<'_> {
         Some(self.fact.owner)
     }
     fn commander_owner(&self) -> Option<Option<PlayerId>> {
-        Some(
-            self.game
-                .state
-                .rules
-                .commanders
-                .owner(self.fact.object.card),
-        )
+        Some(self.game.commander_of(self.fact.components()))
     }
     fn controller(&self) -> PlayerId {
         self.fact.controller
@@ -290,12 +284,7 @@ impl ObjectFacts for BeforeFacts<'_> {
         self.fact.tapped.into()
     }
     fn is_token(&self) -> Tri {
-        self.game
-            .state
-            .rules
-            .tokens
-            .contains_key(&self.fact.object.card)
-            .into()
+        self.game.is_token_card(self.fact.components()).into()
     }
     fn names(&self) -> Option<Vec<&str>> {
         self.game.fact_names(self.fact).ok()

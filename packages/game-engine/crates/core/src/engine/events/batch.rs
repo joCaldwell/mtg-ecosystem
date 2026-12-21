@@ -514,15 +514,8 @@ fn facts(
                         match d.recipient {
                             DamageRecipient::Player { player } => {
                                 players.insert(player);
-                                if txn
-                                    .state
-                                    .rules
-                                    .commanders
-                                    .history(d.source.object.card)
-                                    .is_some()
-                                {
-                                    commander_damage.insert((d.source.object.card, player));
-                                }
+                                let cards = txn.commander_cards(d.source.components());
+                                commander_damage.extend(cards.into_iter().map(|c| (c, player)));
                             }
                             DamageRecipient::Permanent { object } => {
                                 if txn.current(object).is_ok() {
