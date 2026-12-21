@@ -181,6 +181,16 @@ impl RulesTxn {
         strand_indirect_members(self, host)
     }
 
+    /// CR 702.26i: whether `object`, phased out directly, will phase in
+    /// unattached because its host has gone.
+    pub(super) fn lost_host(&self, object: &Object) -> bool {
+        matches!(object.phased_out, Some(PhaseReturn::Direct { .. }))
+            && object.attached_to.is_some_and(|host| match host {
+                AttachmentHost::Object(host) => self.zone(host) != Some(Zone::Battlefield),
+                AttachmentHost::Player { player } => !self.is_live(player),
+            })
+    }
+
     #[inline]
     pub(super) fn apply_phase_out(&mut self, objects: &[ObjectId]) -> Result<EventFacts, String> {
         apply_phase_out(self, objects)
@@ -350,12 +360,7 @@ fn phase_in_for_next_untap(
     }
     let ids = schedule.phase_in_at_untap(txn, previous_owner)?;
     for id in &ids {
-        let object = txn.current(*id)?;
-        let lost_host = matches!(object.phased_out, Some(PhaseReturn::Direct { .. }))
-            && object.attached_to.is_some_and(|host| match host {
-                AttachmentHost::Object(host) => txn.zone(host) != Some(Zone::Battlefield),
-                AttachmentHost::Player { player } => !txn.is_live(player),
-            });
+        let lost_host = txn.lost_host(txn.current(*id)?);
         let returning = txn.rules_mut().objects.get_mut(&id.card).unwrap();
         returning.phased_out = None;
         if lost_host {

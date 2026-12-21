@@ -532,7 +532,12 @@ impl Export<'_> {
         if *default_controller != owner && self.returns_elsewhere(object, owner)? {
             self.drop_fact(at, own_id, DropKind::LastingEffect);
         }
+        // CR 800.4m: it lasts until that player's turn would have begun.
+        if goaders.iter().any(|goader| !txn.is_live(*goader)) {
+            self.drop_fact(At::Card(handle.clone()), None, DropKind::TemporaryEffect);
+        }
         let attached_to = match attached_to {
+            Some(_) if txn.lost_host(object) => None,
             None => None,
             Some(AttachmentHost::Player { player }) => Some(BoardHost::Player(*player)),
             Some(AttachmentHost::Object(host)) => match self.row(*host) {

@@ -4,6 +4,7 @@ use BoardRefusalCode::*;
 use mtg_core::testkit::*;
 use mtg_witness::{catalog, check, exec, record};
 
+const REALITY_RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
 const SWIFTFOOT_BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
 const MOGG_WAR_MARSHAL: &str = record!("7b8f4879-578e-40e4-863a-41d0c32c6bdd");
 const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
@@ -862,6 +863,43 @@ fn an_export_names_what_it_leaves_out() {
     }
     assert!(loaded.observe_seat(0).view.emblems.is_empty());
     exec(&mut loaded, "to End; settle_stack; chk tok 2=1");
+}
+
+/// CR 702.26i, 800.4m: Boots that phased out alone outlast their host, and a
+/// goad its player.
+#[test]
+fn what_outlasts_its_host_or_its_player_exports() {
+    let cards = catalog(&[SWIFTFOOT_BOOTS, REALITY_RIPPLE]);
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(2, "Swiftfoot Boots")
+            .battlefield(2, "Grizzly Bears")
+            .battlefield(2, "Colossal Dreadmaw")
+            .hand(2, "Reality Ripple")
+            .hand(2, "Murder")
+            .libraries("Island", 3),
+    );
+    board.battlefield[0].attached_to = host("1");
+    board.battlefield[2].goaded_by = vec![PlayerId(3)];
+    player(&mut board, 2).mana = [(Color::U, 2.into()), (Color::B, 3.into())].into();
+    let mut g = start(&cards, &board);
+    let [boots, bears, ripple, murder] = [
+        "Swiftfoot Boots",
+        "Grizzly Bears",
+        "Reality Ripple",
+        "Murder",
+    ]
+    .map(|name| id(&g, &cards, 2, name));
+    let script = format!(
+        "cast {ripple}; t {boots}; finish; settle_stack; cast {murder}; t {bears}; finish; settle_stack; concede 3; req"
+    );
+    exec(&mut g, &script);
+    let out = exported(&g);
+    let goad = dropped(card("2"), None, DropKind::TemporaryEffect);
+    assert_eq!(out.dropped, [goad]);
+    let boots = &out.board.battlefield[0];
+    assert_eq!((boots.phased_out, &boots.attached_to), (true, &None));
+    assert_eq!(exported(&start(&cards, &out.board)).board, out.board);
 }
 
 /// CR 614.12a, 708.8: turned face up, a manifested card was never asked.
