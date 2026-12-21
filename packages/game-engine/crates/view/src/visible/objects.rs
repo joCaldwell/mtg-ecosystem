@@ -405,17 +405,16 @@ pub struct VisibleEmblem {
 pub struct VisibleToken {
     pub name: String,
     pub keywords: Vec<KeywordAbility>,
-    /// CR 111.3, 111.10, 613.1f: a face-up battlefield recipe token
-    /// whose printed abilities still match and have no static or triggered
-    /// rows. Keywords are separate (`keywords`), as are granted abilities.
+    /// CR 111.3, 613.1f, 707.2: the face-up battlefield token has
+    /// active recipe text with no static or triggered abilities, including
+    /// when it copied that text. Keywords and grants are separate.
     /// Absence gives no proof.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
-    /// Identifies the checked predefined template (CR 111.10) when the token's whole
-    /// recipe is the template's, all active printed abilities equal it, including
-    /// costs and output, and it prints a mana ability. Omitted means unproved. This identifies
-    /// abilities. Read the object row for usability and use the existing token
-    /// identity for display.
+    /// CR 111.10, 707.2: the token's copiable values match this whole
+    /// predefined recipe, including its active printed mana abilities,
+    /// costs and output. Omitted means unproved. Read the object row
+    /// for usability and the token identity for display.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "mtg_contracts::PredefinedToken")]
     pub mana_template: Option<mtg_contracts::PredefinedToken>,

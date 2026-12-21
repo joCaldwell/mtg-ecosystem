@@ -10,10 +10,10 @@ pub(in crate::kir::tiers) fn program(
     p: &SpellProgram,
     context: Context,
     source_zone: FunctioningZone,
-    event: Option<&TriggerCondition>,
+    event: Option<&kir::EventPattern>,
     announced_x: bool,
 ) -> Result<(), String> {
-    let in_combat = event.is_some_and(TriggerCondition::only_in_combat);
+    let in_combat = event.is_some_and(kir::EventPattern::only_in_combat);
     validate_program(
         &[],
         p,
@@ -127,7 +127,7 @@ pub(super) fn validate_program(
     p: &SpellProgram,
     context: Context,
     source_zone: FunctioningZone,
-    event: Option<&TriggerCondition>,
+    event: Option<&kir::EventPattern>,
     announced_x: bool,
     modal: bool,
     single_cost_object: bool,

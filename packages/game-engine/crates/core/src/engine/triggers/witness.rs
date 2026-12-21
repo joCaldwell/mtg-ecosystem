@@ -11,7 +11,8 @@ impl PendingTrigger {
             | TriggerOccurrenceId::Copy(_)
             | TriggerOccurrenceId::ManaSpent(_)
             | TriggerOccurrenceId::Activation(_)
-            | TriggerOccurrenceId::Random(_) => {}
+            | TriggerOccurrenceId::Random(_)
+            | TriggerOccurrenceId::State(_) => {}
         }
         self.witness.visit_occurrences(visit);
     }
@@ -55,6 +56,7 @@ impl TriggerEventWitness {
             | Self::LandPlayed { member, .. }
             | Self::ZoneChange { member, .. } => visit(&mut member.occurrence),
             Self::Entered { .. }
+            | Self::State
             | Self::DamageDealt { .. }
             | Self::CreatureAttacked { .. }
             | Self::AttackDeclared { .. }
@@ -325,7 +327,7 @@ fn collect_pass(
             .and_then(|object| object.entry_selection.as_ref())
             .and_then(|selection| selection.chosen_type());
         for (ability, definition) in abilities {
-            for pattern in definition.condition.pattern().alternatives() {
+            for pattern in definition.condition.event_alternatives() {
                 if pattern.casts_source() != object.is_some_and(|object| object.zone == Zone::Stack)
                     || split.is_some_and(|back| pattern.looks_back() != back)
                 {
@@ -397,8 +399,8 @@ fn collect_pass(
                 if matches
                     && !action_taken
                     && use_key.is_none_or(|key| !txn.state.rules.trigger_uses.contains(&key))
-                    // CR 102.1, 500.1: "during your turn".
-                    && (!definition.condition.your_turn() || txn.state.rules.active == Some(you))
+                    // CR 102.1, 500.1: "during your turn" or an opponent's.
+                    && super::in_turn_window(txn, definition.condition.turn(), you)
                     && match object {
                         Some(object) => matches!(
                             (definition.functioning_zone, object.zone),
@@ -556,7 +558,7 @@ fn collect_pass(
                     // first of an intervening "if"'s two reads.
                     let mut binding = EventBinding::from_witness(
                         &matched_witness,
-                        Some(definition.condition.pattern()),
+                        definition.condition.event(),
                         event_objects,
                         after,
                         &[],

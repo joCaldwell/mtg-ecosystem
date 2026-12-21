@@ -470,7 +470,7 @@ impl ActivatedAbility {
     }
 }
 
-/// CR 603.2: an ordinary triggered ability's event, and the intervening
+/// CR 603.2, 603.8: an ordinary triggered ability's event, and the intervening
 /// "if" it checks when the event occurs and again as it resolves (CR 603.4).
 /// [`kir::check_event`] admits the pattern and [`kir::check_cond`] at the
 /// trigger site the condition.
@@ -496,67 +496,112 @@ pub enum TriggerCondition {
         /// this turn; taking it spends the allowance.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         action_once_each_turn: bool,
-        /// "[Event] during your turn": the event occurs while the ability's
-        /// controller is the active player (CR 102.1, 500.1).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        your_turn: bool,
+        /// "[Event] during your turn" or "during each opponent's turn": whose
+        /// turn the event occurs in, read as it occurs (CR 102.1, 500.1).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<TurnWindow>,
     },
+    /// CR 603.8: a state trigger. It triggers whenever the game state
+    /// matches `condition`, read at [`kir::CondSite::Rule`] for the source,
+    /// and not again while an instance of it from the same source
+    /// incarnation is pending or on the stack.
+    State { condition: kir::Cond },
+}
+
+/// CR 102.1, 102.3, 500.1: the turn an event trigger's event must occur in,
+/// by its active player: the ability's controller, or an opponent of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnWindow {
+    Controller,
+    Opponent,
 }
 
 impl TriggerCondition {
     /// An event with no intervening condition.
     pub fn on(pattern: kir::EventPattern) -> Self {
+        Self::on_if(pattern, None)
+    }
+
+    /// CR 603.4: an event with an optional intervening "if".
+    pub fn on_if(pattern: kir::EventPattern, intervening_if: Option<kir::Cond>) -> Self {
         Self::Event {
             pattern,
-            intervening_if: None,
+            intervening_if,
             match_if: None,
             once_each_turn: false,
             action_once_each_turn: false,
-            your_turn: false,
+            turn: None,
         }
     }
 
-    pub fn your_turn(&self) -> bool {
+    /// The turn window of an event trigger, if it prints one.
+    pub fn turn(&self) -> Option<TurnWindow> {
         match self {
-            Self::Event { your_turn, .. } => *your_turn,
+            Self::Event { turn, .. } => *turn,
+            Self::State { .. } => None,
         }
     }
 
     pub fn once_each_turn(&self) -> bool {
-        match self {
-            Self::Event { once_each_turn, .. } => *once_each_turn,
-        }
+        matches!(
+            self,
+            Self::Event {
+                once_each_turn: true,
+                ..
+            }
+        )
     }
 
     pub fn action_once_each_turn(&self) -> bool {
-        match self {
+        matches!(
+            self,
             Self::Event {
-                action_once_each_turn,
+                action_once_each_turn: true,
                 ..
-            } => *action_once_each_turn,
+            }
+        )
+    }
+
+    /// CR 603.2: the triggering event; `None` for a state trigger (CR 603.8).
+    pub fn event(&self) -> Option<&kir::EventPattern> {
+        match self {
+            Self::Event { pattern, .. } => Some(pattern),
+            Self::State { .. } => None,
         }
     }
 
-    pub fn pattern(&self) -> &kir::EventPattern {
+    /// CR 603.8: the state a state trigger watches.
+    pub fn state(&self) -> Option<&kir::Cond> {
         match self {
-            Self::Event { pattern, .. } => pattern,
+            Self::Event { .. } => None,
+            Self::State { condition } => Some(condition),
         }
+    }
+
+    /// The event's alternatives; none for a state trigger (CR 603.8).
+    pub fn event_alternatives(&self) -> impl Iterator<Item = &kir::EventPattern> {
+        self.event()
+            .into_iter()
+            .flat_map(kir::EventPattern::alternatives)
     }
 
     /// CR 506.1: the ability triggers only during a combat phase.
     pub fn only_in_combat(&self) -> bool {
-        self.pattern().only_in_combat()
+        self.event().is_some_and(kir::EventPattern::only_in_combat)
     }
 
     pub fn intervening_if(&self) -> Option<&kir::Cond> {
         match self {
             Self::Event { intervening_if, .. } => intervening_if.as_ref(),
+            Self::State { .. } => None,
         }
     }
 
     pub fn match_if(&self) -> Option<&kir::Cond> {
         match self {
             Self::Event { match_if, .. } => match_if.as_ref(),
+            Self::State { .. } => None,
         }
     }
 
@@ -569,7 +614,8 @@ impl TriggerCondition {
 
     /// Stable reporting vocabulary, independent of the serde representation.
     pub fn reporting_key(&self) -> &'static str {
-        self.pattern().reporting_key()
+        self.event()
+            .map_or("state", kir::EventPattern::reporting_key)
     }
 }
 
@@ -595,7 +641,10 @@ impl TriggeredAbility {
     /// CR 605.1b: an untargeted trigger of a mana ability that could add mana
     /// is itself a mana ability. The admitted immediate program is one output.
     pub fn immediate_mana_output(&self) -> Option<(&PlayerExpr, &ManaProduction)> {
-        if !self.condition.pattern().taps_for_mana()
+        if !self
+            .condition
+            .event()
+            .is_some_and(kir::EventPattern::taps_for_mana)
             || self.condition.intervening_if().is_some()
             || self.modal.is_some()
             || !self.program.targets.is_empty()

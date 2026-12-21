@@ -9,6 +9,8 @@
   "compilerOptions": {
     "allowImportingTsExtensions": true,
     "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "generated/tsc-server.tsbuildinfo",
     "types": [
       "node"
     ],

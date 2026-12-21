@@ -157,7 +157,7 @@ fn grouped_entry_spanning_simultaneous_occurrences_restores() {
         .iter_mut()
         .find(|d| d.name == "Essence Warden")
         .unwrap();
-    let pat = Box::new(def.triggered[0].condition.pattern().clone());
+    let pat = Box::new(def.triggered[0].condition.event().unwrap().clone());
     let grp = EventPattern::Grouped {
         pattern: pat,
         by: EventGroupBy::Event,

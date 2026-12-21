@@ -549,7 +549,7 @@ fn validate_optional_target(p: &SpellProgram) -> Result<(), String> {
 fn validate_target_domain_and_filter(
     p: &SpellProgram,
     t: &TargetSpec,
-    event: Option<&TriggerCondition>,
+    event: Option<&kir::EventPattern>,
     linked_type: bool,
 ) -> Result<(), String> {
     if let TargetDomain::Stack {
@@ -660,7 +660,7 @@ pub(super) fn validate_target_bindings(
     p: &SpellProgram,
     context: Option<Context>,
     modal: bool,
-    event: Option<&TriggerCondition>,
+    event: Option<&kir::EventPattern>,
     linked_type: bool,
 ) -> Result<(), String> {
     if p.targets

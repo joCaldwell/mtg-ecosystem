@@ -151,3 +151,32 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
         [(true, false), (false, true)]
     );
 }
+
+/// CR 701.36a, 707.2, 709.5: a populated Soldier or a Room with one
+/// unlocked door leaves the next spell's mana plan available.
+#[test]
+fn payment_advice_after_populate_or_unlock() {
+    for (cards, board, steps) in [
+        (
+            &[
+                record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+                record!(witness_only "04046ae4-5c51-434b-930c-f3b1d348bf4b"),
+            ][..],
+            "any; 0H Raise the Alarm; 0H Rootborn Defenses; 0H Grizzly Bears; 0B Plains*5; 0B Forest*2",
+            "play 0 pay=3,4; cast 1; pay 5,6,7; choice; pickc T0; settle_stack; chk tok 0=3; recover; cast 2",
+        ),
+        (
+            &[record!(witness_only "b9ac4856-5cdb-479f-b0f5-7fa0b232a5ff")][..],
+            "any; 0H Bottomless Pool; 0H Grizzly Bears; 0B Island*5; 0B Forest*2",
+            "cast_back 0; pay 2..=6; settle_stack; chk zone 0=B; cast 1",
+        ),
+    ] {
+        let mut g = setup(cards, board);
+        exec(&mut g, steps);
+        let view = read(&mut g, 0);
+        assert!(
+            matches!(advice(&g, &view), Some(PaymentAdvice::Plan { .. })),
+            "{board}"
+        );
+    }
+}

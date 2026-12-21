@@ -255,7 +255,8 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
 fn unlocked_doors(d: &Definition) -> BTreeSet<kir::SplitHalf> {
     d.triggered
         .iter()
-        .flat_map(|ability| ability.condition.pattern().alternatives())
+        .filter_map(|ability| ability.condition.event())
+        .flat_map(kir::EventPattern::alternatives)
         .filter_map(|pattern| match pattern {
             kir::EventPattern::BecomesStatus {
                 status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Unlocked { half }),

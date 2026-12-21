@@ -309,7 +309,7 @@ pub(super) fn check_alternative_costs(d: &Definition) -> Result<(), String> {
         .triggered
         .iter()
         .filter(|t| {
-            *t.condition.pattern() == kir::EventPattern::self_enters() && matches!(
+            t.condition.event() == Some(&kir::EventPattern::self_enters()) && matches!(
                 t.condition.intervening_if(),
                 Some(condition) if kir::HistoryQuery::compared(condition).is_some_and(|(query, _, _)| query.paid_identity() == Some(crate::EVOKE_COST))
             )

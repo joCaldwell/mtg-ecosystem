@@ -2118,6 +2118,11 @@ fn stabilization_wave_with_legends(
     {
         return Ok(());
     }
+    // CR 603.8: with the state-based actions settled, the game checks its
+    // state triggers before any trigger is put on the stack.
+    if occurrences.is_empty() && losses.is_empty() {
+        txn.collect_state_triggers()?;
+    }
     if occurrences.is_empty()
         && losses.is_empty()
         && txn.begin_trigger_placement(txn.saved_frame(parent)?.clone(), cleanup, changed)?

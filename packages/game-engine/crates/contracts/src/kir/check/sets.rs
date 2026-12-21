@@ -274,7 +274,7 @@ impl Walk<'_, '_> {
         if self
             .env
             .event
-            .is_some_and(|event| event.pattern().supplies_battlefield_members(role))
+            .is_some_and(|event| event.supplies_battlefield_members(role))
         {
             Ok(())
         } else {

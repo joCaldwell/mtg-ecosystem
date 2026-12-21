@@ -210,6 +210,8 @@ pub enum Capability {
     InterveningIfV1,
     /// CR 603.2: an admitted event pattern outside the reviewed event rows.
     EventTriggerV1,
+    /// CR 603.8: a state trigger.
+    StateTriggerV1,
     /// CR 603.2: a turn ordinal or "triggers only once each turn", read from
     /// the public per-turn ledger.
     TriggerTurnHistoryV1,

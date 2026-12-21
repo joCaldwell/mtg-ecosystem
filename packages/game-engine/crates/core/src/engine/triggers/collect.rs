@@ -154,7 +154,7 @@ fn tap_observed(txn: &RulesTxn) -> Result<bool, String> {
             continue;
         }
         for (_, ability) in txn.object_triggered_abilities(object.id)? {
-            if ability.condition.pattern().alternatives().any(|pattern| {
+            if ability.condition.event_alternatives().any(|pattern| {
                 matches!(
                     pattern,
                     EventPattern::BecomesTapped {
@@ -184,8 +184,7 @@ fn source_status_witness(
             .any(|(_, ability)| {
                 ability
                     .condition
-                    .pattern()
-                    .alternatives()
+                    .event_alternatives()
                     .any(|pattern| matches!(pattern, EventPattern::BecomesStatus {status:expected,..} if *expected==status))
             }))
     .then_some(TriggerEventWitness::BecameStatus {status,
@@ -931,7 +930,7 @@ fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Resu
             .get(ability as usize)
             .cloned()
             .ok_or("missing mana-spent trigger")?;
-        let EventPattern::ManaSpent { spell } = definition.condition.pattern() else {
+        let Some(EventPattern::ManaSpent { spell }) = definition.condition.event() else {
             return Err("mana-spent trigger pattern invariant".into());
         };
         let mut cast = cast.clone();

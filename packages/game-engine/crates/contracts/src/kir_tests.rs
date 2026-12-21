@@ -45,7 +45,7 @@ fn spell(targets: &[TargetSpec]) -> Env<'_> {
         chosen_counter_removal: false,
     }
 }
-fn trig<'a>(targets: &'a [TargetSpec], event: Option<&'a TriggerCondition>) -> Env<'a> {
+fn trig<'a>(targets: &'a [TargetSpec], event: Option<&'a EventPattern>) -> Env<'a> {
     let mut e = spell(targets);
     (e.context, e.source_zone, e.event) = (Context::Triggered, FZ::Battlefield, event);
     e
@@ -298,7 +298,9 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
     let ct = target(TargetDomain::BattlefieldPermanent, true);
     // Granted triggers have no printed index to record a once-per-turn use.
     let mut a = mtg_contracts::TriggeredAbility::suspend_upkeep(0);
-    let TriggerCondition::Event { once_each_turn, .. } = &mut a.condition;
+    let TriggerCondition::Event { once_each_turn, .. } = &mut a.condition else {
+        panic!("suspend upkeep is an event trigger");
+    };
     *once_each_turn = true;
     let limited = Node::Seq(vec![
         k(r#"{"do":{"verb":"move","what":$T0,"to":{"to":"exile"}}}"#),
@@ -353,9 +355,9 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
 "#,
         &ab,
     );
-    let atk = TriggerCondition::on(EventPattern::AttacksUnblocked {
+    let atk = EventPattern::AttacksUnblocked {
         attacker: Pred::source(),
-    });
+    };
     let combat = Env {
         event: Some(&atk),
         in_combat: atk.only_in_combat(),
@@ -545,9 +547,9 @@ err|open|{"cond":"all","conditions":[]}
         &ab,
     );
 
-    let enters = TriggerCondition::on(EventPattern::self_enters());
+    let enters = EventPattern::self_enters();
     // CR 903.8: an event's spell has a command-zone cast count only where the event supplies it.
-    let spent = TriggerCondition::on(k(r#"{"event":"mana_spent","spell":[]}"#));
+    let spent: EventPattern = k(r#"{"event":"mana_spent","spell":[]}"#);
     let gain = Node::Do(Verb::GainLife {
         player: PlayerExpr::you(Context::Triggered),
         amount: HistoryQuery::event_command_casts().amount(),

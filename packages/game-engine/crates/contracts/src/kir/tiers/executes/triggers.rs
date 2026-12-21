@@ -6,7 +6,10 @@ use crate::*;
 /// The event row: an admitted event pattern and intervening condition
 /// (CR 603.2, 603.4) on a battlefield permanent's triggered ability.
 pub(super) fn triggered_mana_body(a: &TriggeredAbility) -> Result<(), String> {
-    if a.condition.pattern().taps_for_mana() {
+    if a.condition
+        .event()
+        .is_some_and(kir::EventPattern::taps_for_mana)
+    {
         if a.programs().any(|p| !p.targets.is_empty()) {
             return cell("trigger", "mana-production:targets");
         }
@@ -95,8 +98,37 @@ fn action_allowance(a: &TriggeredAbility) -> Result<(), &'static str> {
 }
 
 pub(super) fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
+    match (a.condition.event(), a.condition.state()) {
+        (Some(pattern), _) => event_trigger(d, a, pattern)?,
+        (None, Some(state)) => state_trigger(d, a, state)?,
+        (None, None) => return cell("trigger", "condition"),
+    }
+    triggered_program(d, a)
+}
+
+/// CR 603.8: a state trigger of a permanent. Its state reads as a rule of
+/// the source does, and its program runs with no triggering event.
+fn state_trigger(d: &Definition, a: &TriggeredAbility, state: &kir::Cond) -> Result<(), String> {
+    if a.functioning_zone != FunctioningZone::Battlefield
+        || matches!(
+            d.characteristics.kind,
+            CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker
+        )
+        || a.chapter.is_some()
+    {
+        return cell("trigger", "state:source");
+    }
+    kir::check_cond(kir::CondSite::Rule { source: true }, state)
+        .map_err(|e| format!("cell:trigger:state:{e}"))
+}
+
+/// CR 603.2, 603.4: an event trigger's pattern, gates and functioning zone.
+fn event_trigger(
+    d: &Definition,
+    a: &TriggeredAbility,
+    pattern: &kir::EventPattern,
+) -> Result<(), String> {
     let kind = d.characteristics.kind;
-    let pattern = a.condition.pattern();
     let key = a.condition.reporting_key();
     kir::check_event(
         pattern,
@@ -113,7 +145,7 @@ pub(super) fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), Stri
                 object, counter: kir::CounterKind::Lore, threshold, increasing: true,
             } if *object == kir::Pred::source() && *threshold == chapter && chapter > 0)
             || a.condition.once_each_turn()
-            || a.condition.your_turn()
+            || a.condition.turn().is_some()
             || a.condition.intervening_if().is_some())
     {
         return cell("trigger", "saga_chapter:source_or_restriction");
@@ -215,6 +247,11 @@ pub(super) fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), Stri
     if a.functioning_zone != zone || !source_kind {
         return cell("trigger", format!("{key}:source"));
     }
+    Ok(())
+}
+
+/// The program of a checked trigger, against its event or none (CR 603.8).
+fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     triggered_mana_body(a)?;
     if let Some(modal) = &a.modal {
         modal_shape(&a.program, modal, true)?;
@@ -237,7 +274,7 @@ pub(super) fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), Stri
                 p,
                 Context::Triggered,
                 a.functioning_zone,
-                Some(&a.condition),
+                a.condition.event(),
                 d.trigger_reads_x(a),
                 false,
                 false,
@@ -335,13 +372,16 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
         .filter(|condition| reads_linked(condition))
         .count();
     for ability in &d.triggered {
-        if let kir::EventPattern::BecomesTapped { object, .. } = ability.condition.pattern()
+        if let Some(kir::EventPattern::BecomesTapped { object, .. }) = ability.condition.event()
             && object.0.iter().any(kir::Atom::shares_linked_name)
         {
             linked_reads += 1;
         }
-        if ability.condition.pattern().casts_source()
-            && (ability.condition.once_each_turn() || ability.condition.your_turn())
+        if ability
+            .condition
+            .event()
+            .is_some_and(kir::EventPattern::casts_source)
+            && (ability.condition.once_each_turn() || ability.condition.turn().is_some())
         {
             return cell("trigger", "self-cast-announcement");
         }
