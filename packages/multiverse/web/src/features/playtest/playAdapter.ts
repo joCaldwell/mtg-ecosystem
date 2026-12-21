@@ -5,7 +5,7 @@ import { damageBadge } from "@multiverse/game-ui/badges";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
   COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, commanderTax, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, opponentsOf,
-  playerState, publicNames, seatId, seatName, seatOf,
+  playerState, publicNames, seatId, seatName, seatOf, shownFaces,
   type CounterKind, type PlayerCounterKey,
 } from "./playModel.ts";
 
@@ -40,6 +40,29 @@ export function printedModes(text: string | null | undefined, ability?: string):
   if (at < 0) return { modes: [], again: false };
   const under = lines.slice(at + 1), end = under.findIndex((line) => !mode.test(line));
   return { modes: (end < 0 ? under : under.slice(0, end)).map((line) => line.replace(/^[•+] /, "").replace(/\.$/, "")), again: /same mode more than once/.test(lines[at]!) };
+}
+/** Keywords that add a cost to a spell: Buyback, Kicker, Multikicker, Entwine,
+ * Offering, Replicate, Conspire, Retrace, Escalate, Jump-start, Casualty,
+ * Squad, Bargain, Gift, Offspring and Teamwork (CR 702.27a, 702.33, 702.42a,
+ * 702.48a, 702.56a, 702.78a, 702.81a, 702.120a, 702.133a, 702.153a, 702.157a,
+ * 702.166a, 702.174a, 702.175a, 702.194a). Spree's and Tiered's go with their modes. */
+const COST_KEYWORD = /^((?:Sticker k|K)icker|Multikicker|Buyback|Entwine|Replicate|Conspire|Retrace|Escalate|Jump-start|Casualty|Squad|Bargain|Gift an?|Offspring|Teamwork|[A-Z]\w+ offering)\b(?! costs\b| — Whenever\b)/;
+const ADDITIONAL = /^(?:[^—]+ — )?As an additional cost to cast this spell, (?:you may )?/;
+/** The additional costs printed on a face (CR 118.8), as printed, and which
+ * may be paid several times. A display hint only: any other is the player's
+ * own words. */
+export function printedCosts(text: string | null | undefined): { cost: string; again: boolean }[] {
+  const costs = plainLines(text).flatMap((line) => {
+    if (ADDITIONAL.test(line)) {
+      const cost = line.replace(ADDITIONAL, "").split(/\.(?: |$)/)[0]!;
+      return [{ cost: cost[0]!.toUpperCase() + cost.slice(1), again: /any number of times/.test(cost) }];
+    }
+    if (!COST_KEYWORD.test(line)) return [];
+    // "Kicker {A} and/or {B}" is two kickers (CR 702.33b).
+    const [first, second] = line.replace(/\.$/, "").split(" and/or ");
+    return [first!, ...(second ? [`Kicker ${second}`] : [])].map((cost) => ({ cost, again: /^(Multikicker|Replicate|Squad|Escalate)\b/.test(cost) }));
+  });
+  return costs.filter(({ cost }, i) => costs.findIndex((other) => other.cost === cost) === i);
 }
 type ManaColor = PlayManaChoice["mana"][number];
 const MANA: readonly ManaColor[] = ["W", "U", "B", "R", "G", "C"];
@@ -282,11 +305,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       return field.length ? { type: "tap", ids: field, tapped: !field.every((id) => lf.objects[id].tapped) } : null;
     });
   }
-  /** Turns every multi-face target to its next face, as one step. A
-   * face-down permanent has no face to turn to until it is turned up. */
+  /** Turns every multi-face target to its next face, as one step. A fused
+   * spell shows both halves already; a face-down permanent has no face to turn to until it is turned up. */
   function flip(ids: readonly string[]) {
     later((lf, latest) => {
-      const edits = ids.filter((id) => lf.objects[id] && !(lf.objects[id].face_down && lf.zones.battlefield.includes(id))).flatMap((id) => {
+      const edits = ids.filter((id) => lf.objects[id] && !lf.objects[id].fused && !(lf.objects[id].face_down && lf.zones.battlefield.includes(id))).flatMap((id) => {
         const obj = lf.objects[id], faces = latest.session.cards[obj.oracle_id].faces.length;
         return faces > 1 ? [{ type: "edit" as const, id, face: (obj.face + 1) % faces }] : [];
       });
@@ -362,7 +385,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     // nonland without a mana ability) waits under More.
     const more: PlayMenuItem[] = [];
     const printedText = (id: string) => { const c = s.cards[f.objects[id].oracle_id]; return [c?.oracle_text, ...(c?.faces ?? []).map((x) => x.oracle_text)].join("\n"); };
-    const flipItem = (): PlayMenuItem | null => single && card && card.faces.length > 1 && !(single.face_down && zone === "battlefield")
+    const flipItem = (): PlayMenuItem | null => single && card && card.faces.length > 1 && !single.fused && !(single.face_down && zone === "battlefield")
       ? { id: "flip", label: `Turn to ${faceOf(card, (single.face + 1) % card.faces.length).name}`, hint: "F", onSelect: () => flip([single.id]) }
       : null;
     if (single && zone === "hand" && opening?.stage === "choosing") {
@@ -375,7 +398,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const ability = single?.ability;
     if (single && ability) return [
       { id: "resolve", label: "Resolve", onSelect: () => resolve(ids) },
-      ...targetItems(single.id), ...modeItems(single),
+      ...targetItems(single.id), ...choiceItems(single),
       { id: "copy-ability", label: "Copy", onSelect: () => act({ type: "ability", source: single.id, kind: ability.kind, text: ability.text }) },
       { id: "remove-ability", label: "Remove from the stack", tone: "cut", separated: true, onSelect: () => moveTo(ids, "graveyard") },
     ];
@@ -405,7 +428,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (zone === "stack") items.push({ id: "resolve", label: into.size === 1 ? `Resolve to ${[...into][0]}` : "Resolve",
       onSelect: () => resolve(ids) });
     if (zone === "stack") items.push({ id: "counter", label: "Counter to graveyard", onSelect: () => moveTo(ids, "graveyard") });
-    if (single && zone === "stack") items.push(...targetItems(single.id), ...modeItems(single),
+    if (single && zone === "stack") items.push(...targetItems(single.id), ...choiceItems(single),
       { id: "copy-spell", label: "Copy", onSelect: () => act({ type: "copy", id: single.id }) });
     if (onField) {
       // One home for counter editing: the table's stepper panel.
@@ -444,6 +467,16 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       (prepared || ids.some((id) => /\bprepared?\b/i.test(printedText(id))) ? items : more).push({ id: "prepared", label: prepared ? "Clear Prepared" : "Prepared",
         onSelect: () => act({ type: "prepared", ids, prepared: !prepared }) });
     }
+    // CR 701.15, 701.37: recorded by hand, never enforced.
+    if (onField && (players.length > 1 || objs.some((o) => o.goaded))) (ids.some(looksCreature) ? items : more).push({ id: "goaded", label: "Goaded by",
+      items: players.map(({ seat, name: who }) => ({ id: `goaded-${seat}`, label: who, keepOpen: true, detail: objs.every((o) => o.goaded?.includes(seat)) ? "Goaded" : undefined,
+        onSelect: () => later((lf) => {
+          const field = ids.filter((id) => lf.zones.battlefield.includes(id));
+          return field.length ? { type: "goad", ids: field, by: seat, goaded: !field.every((id) => lf.objects[id]!.goaded?.includes(seat)) } : null;
+        }) })) });
+    const monstrous = objs.every((o) => o.monstrous);
+    if (onField && objs.every((o) => o.monstrous || (!o.face_down && /\b(monstrosity|monstrous)\b/i.test(faceOf(s.cards[o.oracle_id], o.face).oracle_text ?? ""))))
+      items.push({ id: "monstrous", label: monstrous ? "Clear Monstrous" : "Monstrous", onSelect: () => act({ type: "monstrous", ids, monstrous: !monstrous }) });
     const flipping = flipItem();
     if (flipping) items.push(flipping);
     if (onField) items.push({ id: "face-down", label: objs.every((o) => o.face_down) ? "Turn face up" : "Turn face down", hint: "Shift+F",
@@ -456,23 +489,30 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (onField) {
       const attacking = objs.some((o) => o.attacking !== null);
       const targets = players.filter(({ seat }) => objs.every((o) => o.controller !== seat));
-      // Ordering only, no restriction: players, each opponent's permanents
-      // in seat order, then the attackers' own side's under one submenu.
+      // Ordering only, no restriction: players, then what a creature may
+      // attack by its shown face (CR 508.1b): opponents' planeswalkers and every
+      // battle, whose protector the table does not know (CR 310.9b). Any other
+      // permanent waits under its side's submenu.
       const permanents = f.zones.battlefield.filter((id) => !ids.includes(id));
       const own = (id: string) => objs.some((o) => o.controller === f.objects[id].controller);
-      const at = (id: string, i: number, own: boolean): PlayMenuItem => {
+      const at = (id: string, i: number, bare = false): PlayMenuItem => {
         const seat = f.objects[id].controller;
         const marked = ids.every((a) => attacksAt(a, seat, id));
-        return { id: `attack-${id}`, separated: i === 0, label: own ? name(id) : `${name(id)} (${seatName(view, seat)})`,
+        return { id: `attack-${id}`, separated: i === 0 && !bare, label: bare ? name(id) : `${name(id)} (${seatName(view, seat)})`,
           detail: marked ? "Attacking" : undefined, disabled: marked, onSelect: () => attack(ids, seat, id) };
       };
-      const mine = permanents.filter(own);
+      const is = (id: string, type: RegExp) => !f.objects[id].face_down && type.test(faceOf(s.cards[f.objects[id].oracle_id], f.objects[id].face).type_line ?? "");
+      const bySeat = players.flatMap(({ seat }) => permanents.filter((id) => f.objects[id].controller === seat));
+      const battles = bySeat.filter((id) => is(id, /\bBattle\b/)), rest = bySeat.filter((id) => !battles.includes(id));
+      const walkers = rest.filter((id) => !own(id) && is(id, /\bPlaneswalker\b/));
+      const others = rest.filter((id) => !own(id) && !walkers.includes(id)), mine = rest.filter(own);
       if (targets.length || permanents.length || attacking) items.push({ id: "attack", label: "Attack", items: [
         ...targets.map(({ seat, name: who }): PlayMenuItem => ({ id: `attack-${seat}`, label: who,
           detail: ids.every((id) => attacksAt(id, seat)) ? "Attacking" : undefined,
           disabled: ids.every((id) => attacksAt(id, seat)), onSelect: () => attack(ids, seat) })),
-        ...players.flatMap(({ seat }) => permanents.filter((id) => !own(id) && f.objects[id].controller === seat).map((id, i) => at(id, i, false))),
-        ...(mine.length ? [{ id: "attack-own", label: "Your permanents", separated: true, items: mine.map((id) => at(id, 1, true)) }] : []),
+        ...[...walkers, ...battles].map((id, i) => at(id, i)),
+        ...(others.length ? [{ id: "attack-others", label: "Other permanents", separated: true, items: others.map((id) => at(id, 1)) }] : []),
+        ...(mine.length ? [{ id: "attack-own", label: "Your permanents", separated: !others.length, items: mine.map((id) => at(id, 1, true)) }] : []),
         ...(attacking ? [{ id: "attack-none", label: "Remove from combat", separated: true, onSelect: () => attack(ids, null) }] : []),
       ] });
       // Blocks are marked per attacker: each toggles in or out of the first card's blocks.
@@ -483,8 +523,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
           onSelect: () => block(ids, blocks.includes(id) ? blocks.filter((a) => a !== id) : [...blocks, id]) })),
         ...(objs.some((o) => o.blocking) ? [{ id: "block-none", label: "Stop blocking", separated: true, onSelect: () => block(ids, null) }] : []),
       ] });
-      const others = players.filter(({ seat }) => seat !== side && objs.some((o) => o.controller !== seat));
-      if (others.length && host.pick) items.push({ id: "control", label: "Give control to…", onSelect: () => host.pick!({ kind: "control", ids }) });
+      const takers = players.filter(({ seat }) => seat !== side && objs.some((o) => o.controller !== seat));
+      if (takers.length && host.pick) items.push({ id: "control", label: "Give control to…", onSelect: () => host.pick!({ kind: "control", ids }) });
       if (objs.some((o) => o.controller !== side)) items.push({ id: "take-control", label: "Take control", onSelect: () => giveControl(ids, side) });
     }
     if (onField && single) {
@@ -568,8 +608,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   /** The printed modes of a stack object, each click choosing one or taking it
    * back; one that may repeat is added again, and Clear starts over. */
   function modeItems(obj: Frame["objects"][string]): PlayMenuItem[] {
-    if (obj.face_down) return [];
-    const { modes, again } = printedModes(faceOf(s.cards[obj.oracle_id], obj.face).oracle_text, obj.ability?.text), chosen = obj.modes ?? [];
+    const { modes, again } = printedModes(shownFaces(s.cards[obj.oracle_id], obj).face.text, obj.ability?.text), chosen = obj.modes ?? [];
     if (!modes.length) return [];
     // As printed, however they were picked (CR 700.2, 608.2c).
     const choose = (next: (now: readonly string[]) => string[]) => later((frame) => frame.zones.stack.includes(obj.id)
@@ -582,6 +621,44 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       }),
       ...(chosen.length ? [{ id: "mode-clear", label: "Clear modes", separated: true, onSelect: () => choose(() => []) }] : []),
     ] }];
+  }
+  /** What the player records as chosen while casting or activating (CR
+   * 601.2b): modes, X, additional costs and both halves of a split card with
+   * fuse (CR 702.102). Printed text decides which rows show, nothing more. */
+  function choiceItems(obj: Frame["objects"][string]): PlayMenuItem[] {
+    if (obj.face_down) return [];
+    const { face } = shownFaces(s.cards[obj.oracle_id], obj), text = plainLines(obj.ability?.text ?? face.text).join("\n");
+    const { id, ability } = obj, halves = s.cards[obj.oracle_id]!.faces;
+    const items = modeItems(obj);
+    if (obj.x !== undefined || /\bX\b/.test(`${ability ? "" : face.manaCost ?? ""}\n${text}`)) items.push({ id: "x", label: "X", detail: obj.x === undefined ? undefined : String(obj.x),
+      input: { placeholder: "Value of X", initial: obj.x === undefined ? "" : String(obj.x), submitLabel: "Set", number: true, clears: true,
+        onSubmit: (value) => {
+          const x = value ? Math.min(Number(value), 1000000) : null;
+          if (x !== (obj.x ?? null) && (x === null || (Number.isInteger(x) && x >= 0))) act({ type: "x", id, x });
+        } } });
+    if (ability?.kind !== "triggered") items.push(costItems(obj, ability ? [] : printedCosts(face.text)));
+    if (obj.fused || (!ability && halves.length === 2 && halves.some((half) => /^Fuse\b/m.test(half.oracle_text ?? ""))))
+      items.push({ id: "fused", label: obj.fused ? `Cast only ${faceOf(s.cards[obj.oracle_id], obj.face).name}` : "Cast both halves", onSelect: () => act({ type: "fused", id, fused: !obj.fused }) });
+    return items;
+  }
+  /** The printed additional costs, then any other recorded: a click pays one
+   * or takes it back, one payable several times is paid again. */
+  function costItems({ id, costs: paid = [] }: Frame["objects"][string], printed: { cost: string; again: boolean }[]): PlayMenuItem {
+    const rank = (cost: string) => { const at = printed.findIndex((p) => p.cost === cost); return at < 0 ? printed.length : at; };
+    const pay = (next: (now: readonly string[]) => string[]) => later((frame) => frame.zones.stack.includes(id)
+      ? { type: "costs", id, costs: next(frame.objects[id]!.costs ?? []).sort((a, b) => rank(a) - rank(b)).slice(0, 100) } : null);
+    const own = [...new Set(paid)].filter((cost) => rank(cost) === printed.length).map((cost) => ({ cost, again: false }));
+    return { id: "costs", label: "Extra costs", items: [
+      ...[...printed, ...own].map(({ cost, again }, i): PlayMenuItem => {
+        const times = paid.filter((c) => c === cost).length;
+        // Taking back a typed cost removes its row, and with it the focus.
+        return { id: `cost-${i}`, label: cost, keepOpen: i < printed.length, detail: times > 1 ? `Paid ×${times}` : times ? "Paid" : undefined,
+          onSelect: () => pay((now) => !again && now.includes(cost) ? now.filter((c) => c !== cost) : [...now, cost]) };
+      }),
+      ...(paid.length ? [{ id: "cost-clear", label: "Clear extra costs", separated: true, onSelect: () => pay(() => []) }] : []),
+      { id: "cost-other", label: "Other", separated: printed.length + paid.length > 0, input: { placeholder: "What was paid", submitLabel: "Add",
+        onSubmit: (value) => pay((now) => [...now, value.slice(0, 500)]) } },
+    ] };
   }
   type Target = NonNullable<Frame["objects"][string]["targets"]>[number];
   /** A table handle as a target: a seat in the game, a permanent, another
