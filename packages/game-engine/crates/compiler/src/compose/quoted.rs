@@ -1,0 +1,518 @@
+use super::*;
+
+/// Where a static's quoted abilities lower: the static's block, its
+/// installed tree and printed line, and the block's variable ids.
+pub(super) struct QuotedSite<'a> {
+    pub(super) card: &'a Card<'a>,
+    pub(super) resolution: &'a resolution::Resolution,
+    pub(super) block: usize,
+    pub(super) tree: &'a ast::Ability,
+    /// The static's printed (pre-canonical) typed block.
+    pub(super) typed: &'a ast::Ability,
+    pub(super) line: &'a SourceLine,
+    pub(super) vars: &'a VarIds,
+}
+
+/// CR 113.10a: a quoted ability a static grants, lowered inside the quoted
+/// frame (`references::quoted`): its source is the object that has it, and
+/// the card's name in it is the grantor (CR 201.5a).
+/// - A mana ability (CR 605.1a) is a complete mana ability with no
+///   activation instructions or restriction; its "you" and its tap cost name
+///   the recipient, so no card-specific source predicate applies.
+/// - Any other activated ability (CR 602.1) lowers as a printed activation
+///   does, checked against its own quoted text. Sorcery timing is its one
+///   admitted restriction (CR 602.5d); one that needs use rows or a
+///   condition rejects by name.
+///
+/// Any other quoted form rejects by name.
+pub(super) fn quoted_ability(
+    ability: &ast::Ability,
+    site: &QuotedSite<'_>,
+) -> Result<QuotedAbility, Failure> {
+    crate::references::quoted(|| quoted_frame(ability, site))
+}
+
+thread_local! {
+    /// CR 113.10a, 611.2c: the block's resolving quoted grants, lowered at
+    /// the block's site ([`ResolvingQuotes::install`]), by their typed
+    /// ability. A lowerer may read a registered copy of a step
+    /// (`references::Copied`), so a quote is found by value, not address.
+    static RESOLVING: std::cell::RefCell<Vec<(ast::Ability, Result<QuotedAbility, Failure>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// CR 111.3-111.4: the printed text of each quote of the one token the
+    /// block creates ([`clauses::TokenQuotes`]), set and dropped with
+    /// `RESOLVING`.
+    static TOKEN_QUOTES: std::cell::RefCell<Option<clauses::TokenQuotes>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The labels of a token recipe whose quoted abilities are `grants`.
+pub(crate) fn token_labels(grants: &[ast::GainedAbility]) -> Option<SourceLabels> {
+    TOKEN_QUOTES.with(|quotes| clauses::token_labels(quotes.borrow().as_ref()?, grants))
+}
+
+/// The block's resolving quoted grants while it lowers; dropped with it.
+pub(super) struct ResolvingQuotes;
+
+pub(super) fn quoted_abilities(
+    grants: &[ast::GainedAbility],
+) -> impl Iterator<Item = &ast::Ability> {
+    grants.iter().filter_map(|grant| match grant {
+        ast::GainedAbility::Quoted(quoted) => Some(&*quoted.ability),
+        _ => None,
+    })
+}
+
+impl ResolvingQuotes {
+    /// Lowers each quoted ability a resolving "gains" or "becomes … with"
+    /// step of the block grants, or a token it creates has (CR 111.3), innermost first, so a
+    /// quote's own resolving grants are lowered before it. Two equal quotes
+    /// in one block are refused by name: a copy could not tell which one it
+    /// reads.
+    pub(super) fn install(site: &QuotedSite<'_>) -> Self {
+        let mut quotes = vec![];
+        site.tree.visit_steps(|_, effect| {
+            let grants = match effect {
+                ast::Effect::GainAbilities(e) => &e.abilities,
+                ast::Effect::GetEmblem(e) => &e.abilities,
+                ast::Effect::ModifyCharacteristics(e) => {
+                    use ast::ResolvingCharacteristicModifier as M;
+                    for m in &e.modifiers {
+                        if let M::Abilities(m) = m {
+                            quotes.extend(quoted_abilities(&m.abilities));
+                        }
+                    }
+                    return;
+                }
+                ast::Effect::CreateToken(e) => match &*e.token {
+                    ast::TokenSpec::SpecifiedTokenSpec(spec) => match &spec.abilities {
+                        Some(abilities) => abilities,
+                        None => return,
+                    },
+                    _ => return,
+                },
+                _ => return,
+            };
+            quotes.extend(quoted_abilities(grants));
+        });
+        RESOLVING.with(|lowered| lowered.borrow_mut().clear());
+        for ability in quotes.into_iter().rev() {
+            let repeated = RESOLVING.with(|lowered| {
+                let mut lowered = lowered.borrow_mut();
+                let found = lowered.iter_mut().find(|(quote, _)| quote == ability);
+                found.map(|(_, result)| {
+                    *result = Err(unsupported(
+                        "effects.steps",
+                        "verb:gain-abilities:quoted:repeated",
+                    ));
+                })
+            });
+            if repeated.is_none() {
+                let quote = resolving_quote(ability, site);
+                RESOLVING.with(|lowered| lowered.borrow_mut().push((ability.clone(), quote)));
+            }
+        }
+        TOKEN_QUOTES.with(|quotes| *quotes.borrow_mut() = clauses::token_quotes(site));
+        Self
+    }
+}
+
+impl Drop for ResolvingQuotes {
+    fn drop(&mut self) {
+        RESOLVING.with(|lowered| lowered.borrow_mut().clear());
+        TOKEN_QUOTES.with(|quotes| *quotes.borrow_mut() = None);
+    }
+}
+
+/// CR 113.10a, 611.2c: a quoted ability a resolving step grants lowers as
+/// a static's does, in the resolving quoted frame. A grant or emblem
+/// refuses a lowered mana ability by name; a token keeps it (CR 111.3,
+/// 605.1a).
+fn resolving_quote(
+    ability: &ast::Ability,
+    site: &QuotedSite<'_>,
+) -> Result<QuotedAbility, Failure> {
+    crate::references::resolving_quoted(|| quoted_frame(ability, site))
+}
+
+/// CR 114.4, 111.3, 113.6: a quoted static ability, which an emblem's or a
+/// token's creation admits; it lowers as a printed static does, a
+/// characteristic-defining power and toughness included (CR 604.3a). A
+/// quote inside it, or a keyword it grants that is a triggered or
+/// activated ability, is refused by name.
+fn quoted_static(
+    ability: &ast::AbilityStatic,
+    site: &QuotedSite<'_>,
+) -> Result<Vec<mtg_contracts::StaticAbility>, Failure> {
+    let ast::AbilityStatic {
+        ability_word: None,
+        effect,
+    } = ability
+    else {
+        return Err(unsupported("static", "static:quoted:ability-word"));
+    };
+    if let Some(cda) = crate::rules::characteristic_pt(effect) {
+        return cda.map(|cda| vec![cda]);
+    }
+    let quoted = |_: &ast::Ability| Err(unsupported("static", "static:quoted:nested-quote"));
+    let keyword = |grant: &ast::GainedAbility, affects: &kir::Scope| match granted_keyword(
+        grant,
+        affects,
+        site.block as u32,
+        site,
+    )? {
+        None => Ok(None),
+        Some(_) => Err(unsupported("static", "static:quoted:keyword-ability")),
+    };
+    let cause = |trigger: &ast::Trigger| match events::pattern(site.card, trigger)? {
+        (event, None) => Ok(event),
+        (_, Some(_)) => Err(unsupported(
+            "static",
+            "static:additional-triggers:gated-cause",
+        )),
+    };
+    lower_static(
+        effect,
+        &StaticSite {
+            quoted: &quoted,
+            keyword: &keyword,
+            block: site.block as u32,
+            cause: &cause,
+        },
+    )
+}
+
+/// The lowered quoted ability a resolving step of the block grants.
+pub(crate) fn resolving_quoted(ability: &ast::Ability) -> Result<QuotedAbility, Failure> {
+    RESOLVING
+        .with(|lowered| {
+            let lowered = lowered.borrow();
+            let found = lowered.iter().find(|(quote, _)| quote == ability);
+            found.map(|(_, result)| result.clone())
+        })
+        .unwrap_or_else(|| {
+            Err(unsupported(
+                "effects.steps",
+                "verb:gain-abilities:quoted:unlowered",
+            ))
+        })
+}
+
+fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedAbility, Failure> {
+    let quoted = || unsupported("static", "static:modifier:grant:quoted");
+    if let ast::Ability::Static(ability) = ability {
+        return quoted_static(ability, site).map(QuotedAbility::Static);
+    }
+    if let ast::Ability::Triggered(triggered) = ability {
+        return quoted_trigger(triggered, ability, site).map(QuotedAbility::Triggered);
+    }
+    let immediate = is_mana_activation(ability)?;
+    let ast::Ability::Activated(activated) = ability else {
+        return Err(quoted());
+    };
+    let ast::AbilityActivated {
+        restriction,
+        ability_word: None,
+        costs,
+        effects,
+        cost_modifications: None,
+        variable_constraints: None,
+        variable_definitions: None,
+        payment_restriction: None,
+        keyword: None,
+        permission: None,
+    } = activated.as_ref()
+    else {
+        return Err(quoted());
+    };
+    if modal::declared(effects) {
+        return Err(quoted());
+    }
+    let peeled = control::peel(effects)?;
+    if !peeled.is_plain() {
+        return Err(quoted());
+    }
+    if immediate {
+        if restriction.is_some() {
+            return Err(quoted());
+        }
+        let mana = lower_mana_ability(costs, &peeled.sentences, None, site.block, None)?
+            .ok_or_else(quoted)?;
+        return Ok(QuotedAbility::Mana(mana));
+    }
+    let restricted = || unsupported("static", "static:modifier:grant:quoted:restriction");
+    let (timing, restriction) =
+        activation_restrictions::lower(restriction.as_deref(), &|_| Err(restricted()))?;
+    if restriction.is_some() {
+        return Err(restricted());
+    }
+    let path = quoted_path(ability, site)?;
+    let printed = quoted_costs(path, site, costs)?;
+    let lowered = activation(
+        costs,
+        &peeled.sentences,
+        timing,
+        site.block,
+        printed,
+        site.vars,
+    )?;
+    site.resolution
+        .quoted_target_slots(site.block, path, ability, &lowered.program.targets)?;
+    let ability = lowered;
+    let mut env = control_env(
+        Context::Activated,
+        ability.functioning_zone,
+        &ability.program.targets,
+        None,
+    );
+    env.granted = true;
+    control::admitted(&peeled, &ability.program.instructions, &env)?;
+    Ok(QuotedAbility::Activated(ability))
+}
+
+/// CR 113.10a, 603.1: a quoted triggered ability lowers as a printed
+/// trigger does, at its path in the static's account, and functions on the
+/// battlefield. What the holder's own trigger cannot represent rejects by
+/// name:
+/// - an ability word, an intervening "if" (CR 603.4), a limit (its use row
+///   is keyed by printed index), a modal body, or a turn window or ordinal;
+/// - an event naming the card (the grantor, CR 201.5a) or its attachment:
+///   the trigger's source is the holder, so neither reads the grantor;
+/// - an event that does not function on the battlefield (a cast of the
+///   source, mana spent).
+fn quoted_trigger(
+    triggered: &ast::AbilityTriggered,
+    ability: &ast::Ability,
+    site: &QuotedSite<'_>,
+) -> Result<TriggeredAbility, Failure> {
+    let reject = |what: &str| {
+        unsupported(
+            "static",
+            format!("static:modifier:grant:quoted:trigger:{what}"),
+        )
+    };
+    let ast::AbilityTriggered {
+        ability_word,
+        condition,
+        trigger: event,
+        effects,
+        limit,
+        variable_constraints,
+        action_limit,
+    } = triggered;
+    if ability_word.is_some() {
+        return Err(reject("ability_word"));
+    }
+    if condition.is_some() {
+        return Err(reject("intervening_if"));
+    }
+    if limit.is_some() {
+        return Err(reject("limit"));
+    }
+    if variable_constraints.is_some() || action_limit.is_some() {
+        return Err(reject("fields"));
+    }
+    if modal::declared(effects) {
+        return Err(reject("modal"));
+    }
+    let taken = event.clone().take_modifiers(false);
+    if taken.during.is_some() || taken.occurrence.is_some() {
+        return Err(reject("event_modifier"));
+    }
+    let path = quoted_path(ability, site)?;
+    let mut named = None;
+    ability.visit_operands(|at, node| {
+        if !(at == "/trigger" || at.starts_with("/trigger/")) {
+            return;
+        }
+        match node {
+            ast::AbilityNode::Object(ast::ObjectRef::SelfObject(_)) => {
+                named.get_or_insert("grantor_subject");
+            }
+            ast::AbilityNode::Object(ast::ObjectRef::Variant29(_)) => {
+                named.get_or_insert("attachment");
+            }
+            _ => {}
+        }
+    });
+    if let Some(what) = named {
+        return Err(reject(what));
+    }
+    let peeled = control::peel_at(effects, path)?;
+    let modifiers = ast::TriggerModifiers::default();
+    let lower = |sentences: &[ast::Sentence]| {
+        trigger(
+            site.card,
+            (event, None),
+            &modifiers,
+            sentences,
+            None,
+            site.block,
+            site.vars,
+        )
+    };
+    let mut lowered = lower(&peeled.sentences)?;
+    let pattern = lowered.condition.pattern();
+    if lowered.functioning_zone != FunctioningZone::Battlefield
+        || pattern
+            .alternatives()
+            .any(|event| matches!(event, EventPattern::ManaSpent { .. }))
+    {
+        return Err(reject("functioning_zone"));
+    }
+    // CR 303.4: the holder is never the Aura, so an event reading the
+    // source's attachment checks as a non-attachment source's would.
+    if mtg_contracts::kir::check_event(pattern, false, false).is_err()
+        || pattern.alternatives().any(|event| {
+            event
+                .object()
+                .is_some_and(|pred| pred.is_ref(Ref::AttachedTo))
+        })
+    {
+        return Err(reject("attachment"));
+    }
+    let control_site = control::Site {
+        resolution: site.resolution,
+        index: site.block,
+        typed: site.typed,
+        context: Context::Triggered,
+        optional_placement: None,
+        vars: site.vars,
+        trigger: None,
+    };
+    control::apply(
+        &peeled,
+        &control_site,
+        (&mut lowered.program.instructions, &lowered.program.targets),
+        0,
+        |prefix| Ok(lower(prefix)?.program.instructions),
+    )?;
+    site.resolution
+        .quoted_target_slots(site.block, path, ability, &lowered.program.targets)?;
+    let mut env = control_env(
+        Context::Triggered,
+        lowered.functioning_zone,
+        &lowered.program.targets,
+        Some(&lowered.condition),
+    );
+    env.granted = true;
+    control::admitted(&peeled, &lowered.program.instructions, &env)?;
+    // CR 603.7c, 603.12: a granted creator makes only a delayed trigger
+    // that captures nothing or its own tokens.
+    if mtg_contracts::kir::granted_creator_refused(&lowered.program) {
+        return Err(reject("delayed"));
+    }
+    Ok(lowered)
+}
+
+/// CR 113.10, 702.1: a keyword a static grants that is a triggered or
+/// activated ability, lowered as its printed instance is ([`keywords::granted`]) for
+/// the recipients `affects` names, and spelled in the static's own line
+/// where the grant starts. A keyword that is also a marker keyword
+/// (flanking, CR 702.25a) keeps the marker's lowering.
+pub(super) fn granted_keyword(
+    grant: &ast::GainedAbility,
+    affects: &kir::Scope,
+    label: u32,
+    site: &QuotedSite<'_>,
+) -> Result<Option<kir::GrantedAbility>, Failure> {
+    let ast::GainedAbility::Keyword(g) = grant else {
+        return Ok(None);
+    };
+    if g.keyword.keyword == mtg_contracts::SQUAD_COST {
+        return Err(unsupported("keyword", "keyword:squad:external-grant"));
+    }
+    let ast::GainedAbilityKeyword {
+        keyword,
+        protection_attachment_exception: None,
+        cost_definition: None,
+    } = &**g
+    else {
+        return Ok(None);
+    };
+    let marker = KeywordAbility::deserialize(serde::de::value::StrDeserializer::<
+        serde::de::value::Error,
+    >::new(&keyword.keyword));
+    if marker.is_ok() {
+        return Ok(None);
+    }
+    let holder = keywords::Holder::recipients(affects, site.card);
+    let Some((ability, spelling)) = keywords::granted(holder, keyword, label)? else {
+        return Ok(None);
+    };
+    let unlocated = || unsupported("static", "static:modifier:grant:keyword:unlocated");
+    let paths = crate::resolution::AbilityPaths::operands(site.tree);
+    let start = site
+        .line
+        .node_starts
+        .iter()
+        .find(|(path, _)| {
+            matches!(paths.node(path), Some(ast::AbilityNode::GainedAbility(found))
+                if std::ptr::eq(found, grant))
+        })
+        .and_then(|(_, start)| *start)
+        .ok_or_else(unlocated)?;
+    let rest = site.line.text.get(start..).ok_or_else(unlocated)?;
+    let spelled = rest
+        .get(..spelling.len())
+        .is_some_and(|printed| printed.eq_ignore_ascii_case(&spelling))
+        && rest[spelling.len()..]
+            .chars()
+            .next()
+            .is_none_or(|next| matches!(next, ' ' | ',' | '.'));
+    if !spelled {
+        return Err(unsupported(
+            "static",
+            format!("static:modifier:grant:keyword:{}:printed", keyword.keyword),
+        ));
+    }
+    Ok(Some(ability))
+}
+
+fn quoted_unlocated() -> Failure {
+    unsupported("static", "static:modifier:grant:quoted:unlocated")
+}
+
+/// The path of a quoted ability in the static's installed tree.
+pub(super) fn quoted_path<'a>(
+    ability: &ast::Ability,
+    site: &QuotedSite<'a>,
+) -> Result<&'a str, Failure> {
+    let paths = crate::resolution::AbilityPaths::new(site.tree);
+    site.line
+        .node_starts
+        .keys()
+        .find(|path| {
+            paths
+                .ability(path)
+                .is_some_and(|found| std::ptr::eq(found, ability))
+        })
+        .map(String::as_str)
+        .ok_or_else(quoted_unlocated)
+}
+
+/// CR 113.10a, 602.1a: scope cost evidence to the quoted ability's path
+/// and measure its spans from the first byte inside the quotation marks.
+fn quoted_costs<'a>(
+    path: &'a str,
+    site: &QuotedSite<'a>,
+    original: &'a [ast::Cost],
+) -> Result<costs::PrintedCosts<'a>, Failure> {
+    let unlocated = quoted_unlocated;
+    let start = site
+        .line
+        .node_starts
+        .get(path)
+        .copied()
+        .flatten()
+        .ok_or_else(unlocated)?;
+    let rest = site.line.text.get(start..).ok_or_else(unlocated)?;
+    let rest = rest.strip_prefix('"').unwrap_or(rest);
+    Ok(costs::PrintedCosts {
+        text: &rest[..rest.find('"').ok_or_else(unlocated)?],
+        line: site.line,
+        original,
+        path,
+        offset: site.line.text.len() - rest.len(),
+    })
+}
