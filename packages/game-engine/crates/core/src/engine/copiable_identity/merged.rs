@@ -381,6 +381,12 @@ fn build(
     Ok(built)
 }
 
+/// A merged permanent's cards, topmost first, and the copy it entered as.
+type Components<'a> = (
+    std::collections::VecDeque<(CardId, CardFace)>,
+    Option<&'a CopiedValues>,
+);
+
 impl CopiedValues {
     /// CR 613.2a, 731.2a: the values of a permanent that had `copy` (its own
     /// while `None`) and `gained` just before `component` merged with it.
@@ -480,10 +486,7 @@ impl CopiedValues {
         copy: Option<&Self>,
         host: (CardId, CardFace),
         merges: usize,
-    ) -> Option<(
-        std::collections::VecDeque<(CardId, CardFace)>,
-        Option<&Self>,
-    )> {
+    ) -> Option<Components<'_>> {
         let Some(merges) = merges.checked_sub(1) else {
             return Some(([host].into(), copy));
         };
