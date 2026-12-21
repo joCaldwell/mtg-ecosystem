@@ -341,8 +341,10 @@ fn unused_seats_are_skipped_until_the_one_opponent_loses() {
     });
     g.checked_recoverable();
     // CR 104.2a.
-    g.pass_until(|g, _| g.turn().number == 8);
-    exec(&mut g, &format!("atk {dreadmaw}->0; to PostcombatMain"));
+    exec(
+        &mut g,
+        &format!("to_turn 2; atk {dreadmaw}->0; to PostcombatMain"),
+    );
     let (end, winner) = (Driver::settle(&mut g, u64::MAX), PlayerId(2));
     assert_eq!(end, Advance::Finished { winner });
 }
@@ -410,10 +412,8 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     let bad = |at| (at, BoardRefusalCode::BadReference);
     let alone = (BoardSubject::Board, BoardRefusalCode::NoOpponent);
     let [a, b, c] = ["0", "1", "2"].map(|n| bad(card(n)));
-    assert_eq!(
-        refused(&board),
-        list(vec![bad(BoardSubject::Board), alone, a, b, c])
-    );
+    let rows = vec![bad(BoardSubject::Board), alone, a, b, c];
+    assert_eq!(refused(&board), list(rows));
 
     for (back_face, face_down) in [(true, None), (false, Some(BoardFaceDown::Disguise))] {
         let mut board = sound.clone();
