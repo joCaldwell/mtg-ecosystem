@@ -93,6 +93,15 @@ pub(super) fn lower_keywords_block(
             definition.alternative_cost = Some(keywords::overload(one, label, text)?);
             return Ok(());
         }
+        [one] if one.keyword == mtg_contracts::MUTATE_COST => {
+            if definition.characteristics.kind != CardKind::Creature
+                || definition.alternative_cost.is_some()
+            {
+                return Err(unsupported("keyword", "keyword:mutate:source"));
+            }
+            definition.alternative_cost = Some(keywords::mutate(one, label, text)?);
+            return Ok(());
+        }
         [one]
             if matches!(
                 one.keyword.as_str(),

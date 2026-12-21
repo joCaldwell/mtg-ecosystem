@@ -608,7 +608,7 @@ fn announce_ability(
     // borrowed one is printed on the card `defining` names (CR 607.2a).
     let grantor = match stacked.granted() {
         Some(grant) => Some(Box::new(actions::GrantorRecord {
-            key: ability_layers::grant_face_key(txn, *grant)?,
+            key: ability_layers::grant_origin(txn, *grant)?.0,
             grantor: ability_layers::capture_grant(txn, *grant)?,
         })),
         None => None,
@@ -635,10 +635,10 @@ fn announce_ability(
     // CR 602.2a, 113.7a: the activated values, fixed as it is put on the
     // stack (CR 701.27g): a face-down holder has none (CR 708.2a), and a
     // granted ability runs its grantor's (CR 113.10a); a gained or borrowed
-    // ability's are the face it is printed on (CR 607.2a, 707.9a).
-    let source_key = match (ability, stacked) {
-        (ActivatedAbilityIdentity::Printed { .. }, _)
-        | (_, ActivatedAbilityIdentity::Granted { .. }) => txn.fact_key(&source_facts)?,
+    // ability's are the face it is printed on (CR 607.2a, 707.9a), and a
+    // merged holder's those of its own component (CR 702.140e).
+    let source_key = match stacked {
+        ActivatedAbilityIdentity::Granted { .. } => txn.fact_key(&source_facts)?,
         _ => Some(defining),
     };
     let entry = StackInstance {
@@ -1099,7 +1099,7 @@ fn validate_source_exile(
                 && (source.incarnation.checked_add(1) != Some(live.id.incarnation)
                     || live.zone == Zone::Exile)
         }
-        None => !txn.is_live(fact.owner) || rules.tokens.contains_key(&source.card),
+        None => txn.is_rowless(source),
     };
     if !paid || !departed || (terms.taps_source() && !fact.tapped) {
         return Err("snapshot battlefield exile payment invariant".into());

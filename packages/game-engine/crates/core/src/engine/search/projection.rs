@@ -159,6 +159,7 @@ impl ProjectedAppearance {
             transforms: 0,
             face_down: None,
             copy: install_copy(self.copy.as_ref(), objects)?,
+            merged: Vec::new(),
             characteristics: self.characteristics.clone(),
         }))
     }
@@ -597,6 +598,8 @@ fn project_sampled_world(
             || object.deathtouch_damage
             // CR 514.2: a temporary copy also needs its cleanup transition.
             || object.copy_ends.is_some()
+            // CR 731.2: its other cards have no row of their own to sample.
+            || !object.merged.is_empty()
         {
             return Err(history_rejection(format!(
                 "observation.view.objects[{i}].state"

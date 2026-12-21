@@ -9,6 +9,9 @@ pub enum Amount {
     CostPayments {
         identity: String,
     },
+    /// CR 702.140d: how many mutating creature spells merged with this
+    /// source, last known once it leaves.
+    Mutations {},
     History {
         query: Box<HistoryQuery>,
     },
@@ -292,7 +295,7 @@ impl Amount {
         };
         match self {
             Self::Fixed { .. } => true,
-            Self::CostPayments { .. } => trigger,
+            Self::CostPayments { .. } | Self::Mutations {} => trigger,
             Self::CountersOn { object: o, .. }
             | Self::StatOf { object: o, .. }
             | Self::SignedStatOf { object: o, .. } => object(o),
@@ -320,6 +323,7 @@ impl Amount {
             | Self::CountersOn { .. }
             | Self::BlockersOf { .. }
             | Self::CostPayments { .. }
+            | Self::Mutations {}
             | Self::History { .. }
             | Self::CountPlayers { .. } => true,
             Self::Times { of, .. } => of.is_resolution_count(),
