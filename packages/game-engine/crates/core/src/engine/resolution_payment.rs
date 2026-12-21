@@ -396,7 +396,10 @@ fn resolution_payment_cancellable(
         return Err("missing kernel payment parent".into());
     };
     Ok(payment.stage != ResolutionPaymentStage::Offer
-        && !matches!(txn.node_at(task)?.0, mtg_contracts::kir::Node::IfPays { required: true, .. }))
+        && !matches!(
+            txn.node_at(task)?.0,
+            mtg_contracts::kir::Node::IfPays { required: true, .. }
+        ))
 }
 fn abandon_resolution_payment(
     txn: &mut RulesTxn,
