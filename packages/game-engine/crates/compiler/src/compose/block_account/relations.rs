@@ -47,9 +47,7 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         ("to" | "controller", "owner") => Relation::MovedOwner,
         ("control", "opponent")
         | ("owner", "an-opponent")
-        | ("during" | "whose", "each-opponent") => {
-            Relation::Derived(PlayerRelation::Opponents)
-        }
+        | ("during" | "whose", "each-opponent") => Relation::Derived(PlayerRelation::Opponents),
         ("control", "not-you") => Relation::Derived(PlayerRelation::OtherPlayers),
         ("owner", "their") => Relation::Their,
         ("control" | "owner", "that-player") => Relation::ThatPlayer,

@@ -161,7 +161,9 @@ pub(super) fn trigger(
             "event trigger lowered without its event",
         ));
     };
-    if let (Some(TurnWindow::Opponent), EventPattern::StepBegins { active, .. }) = (turn, &mut *pattern) {
+    if let (Some(TurnWindow::Opponent), EventPattern::StepBegins { active, .. }) =
+        (turn, &mut *pattern)
+    {
         if *active != PlayerExpr::EachPlayer {
             return Err(unsupported("compose.block", "trigger:window:during:step"));
         }
