@@ -351,7 +351,10 @@ impl RulesTxn {
     /// CR 734.1: an abandoned special action reverses its mana activations
     /// where they can be reversed, and the player keeps priority.
     #[inline]
-    fn abandon_special_action(&mut self, payment: &SpecialPayment) -> Result<(), String> {
+    pub(super) fn abandon_special_action(
+        &mut self,
+        payment: &SpecialPayment,
+    ) -> Result<(), String> {
         abandon_special_action(self, payment)
     }
 

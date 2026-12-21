@@ -128,6 +128,20 @@ fn core_cost_mechanics_table() {
             "life 1=38; tap 4=n",
         ),
         (
+            "CR 734.1: Cancel after choosing X declines Flameblast Dragon's payment",
+            &[FLAMEBLAST_DRAGON],
+            "0B Flameblast Dragon; 0B Plains",
+            "atk 0->1; t p1; choice; opt y; num 1; mana 1; cancel; req",
+            "reason=0:Priority; life 1=40; tap 1=n; mana 0=-; stack=0",
+        ),
+        (
+            "CR 734.1: Cancel reverses a Locker Room unlock; the door stays locked",
+            &[record!(witness_only "b9ac4856-5cdb-479f-b0f5-7fa0b232a5ff")],
+            "0B Bottomless Pool; 0B Plains",
+            "unlock_right 0; mana 1; cancel; req; chk reason=0:Priority; chk tap 1=n; unlock_right 0; cancel",
+            "reason=0:Priority; tap 1=n; mana 0=-",
+        ),
+        (
             "whispers of the muse buyback returns to hand when paid",
             &[WHISPERS],
             "0H Whispers of the Muse; 0B Island*6; libs Island*2",
