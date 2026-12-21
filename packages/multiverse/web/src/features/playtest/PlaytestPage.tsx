@@ -4,7 +4,7 @@ import { href } from "../../app/routes.ts";
 import { useReportFocus } from "../../app/useReportFocus.ts";
 import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
-import { Button, ErrorPanel, Icon, Loading, Page } from "../../ui/index.ts";
+import { Button, ButtonLink, ErrorPanel, Icon, Loading, Page } from "../../ui/index.ts";
 import { BarShell, Identity } from "./PlaytestBar.tsx";
 import { PlaytestTable } from "./PlaytestTable.tsx";
 import { usePlaytest } from "./usePlaytest.ts";
@@ -34,7 +34,10 @@ function Playtest({ deckId }: { deckId: number }) {
   if (!deck.data)
     return (
       <Page>
-        <ErrorPanel heading="h1" title="Couldn't load this deck" onRetry={deck.reload}>{deck.error}</ErrorPanel>
+        <ErrorPanel heading="h1" title="Couldn't load this deck" action={<>
+          <ButtonLink size="sm" variant="ghost" href={href({ page: "decks" })}>Back to My decks</ButtonLink>
+          <Button size="sm" icon={<Icon name="retry" />} onClick={deck.reload}>Try again</Button>
+        </>}>{deck.error}</ErrorPanel>
       </Page>
     );
   const state = deck.data.state;

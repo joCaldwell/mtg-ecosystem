@@ -29,6 +29,7 @@ pub mod mana_spend;
 mod power_filtered_removal;
 pub mod predefined_tokens;
 mod quantity;
+mod remembered;
 mod requirements;
 mod spell;
 mod strict_io;
@@ -83,6 +84,7 @@ pub use kir::StaticEffect;
 pub use mana_spend::{ManaOrigin, ManaSpendEffect, ManaSpendPermit, ManaUnitRule, RestrictedMana};
 pub use predefined_tokens::{PredefinedToken, PrintedAbilities, TokenRecipe};
 pub use quantity::Quantity;
+pub use remembered::RememberedFact;
 pub(crate) use spell::modal_programs;
 pub use spell::{
     BUYBACK_COST, ConditionalModeCount, DASH_COST, DISTURB_COST, ESCAPE_COST, EVOKE_COST,
