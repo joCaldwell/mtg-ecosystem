@@ -3,7 +3,7 @@ import type { PlayCard } from '@multiverse/game-ui';
 import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
 import { departedCandidate, faceOf } from '../presentation/live-faces.ts';
-import { livePlayModel } from '../presentation/live-play.ts';
+import { livePlayModel, liveStackCards } from '../presentation/live-play.ts';
 import { departedToken, printedCards, printedSources, textOnlyImages, type CardImages, type TokenNamed } from '../presentation/live-printings.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { galleryDisplay, GameSurface, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
@@ -173,32 +173,29 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images, tokens) : null, [snapshot.read, snapshot.metadata, images, tokens]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
   const tokenSource = useCallback((named: TokenNamed) => departedToken(named, tokens, images), [tokens, images]);
+  const prints = useMemo(() => printedCards(snapshot.metadata, tokens), [snapshot.metadata, tokens]);
   // Each committed view's stack zone, once per view, for the resolution beats.
-  const stacks = useMemo(() => new WeakMap<TrailStep, readonly PlayCard[] | null>(), [snapshot.metadata, images, tokens]);
-  const read = snapshot.read;
-  const stackAt = useCallback((step: TrailStep) => {
-    if (!read) return null;
-    if (!stacks.has(step)) {
-      let cards: readonly PlayCard[] | null = null;
-      try { cards = livePlayModel({ ...read, next: step.cursor, state: { status: 'available', observation: step.observation } }, snapshot.metadata, images, tokens)?.stack?.cards ?? null; } catch { /* snaps */ }
-      stacks.set(step, cards);
-    }
-    return stacks.get(step)!;
-  }, [read, snapshot.metadata, images, tokens, stacks]);
+  const stackAt = useMemo(() => {
+    const stacks = new WeakMap<TrailStep, readonly PlayCard[] | null>();
+    return (step: TrailStep) => {
+      if (!stacks.has(step)) {
+        let cards: readonly PlayCard[] | null = null;
+        try { cards = liveStackCards(step.observation.view, step.cursor, prints, images); } catch { /* snaps */ }
+        stacks.set(step, cards);
+      }
+      return stacks.get(step)!;
+    };
+  }, [prints, images]);
   const beats = useMemo(() => ({ trail: snapshot.trail, stackAt, speed, onSpeedChange: (next: typeof speed) => { setSpeed(next); saveResolutionSpeed(account, next); } }),
     [snapshot.trail, stackAt, speed, account]);
   const shownReveal = revealFeed?.scope === coinScope ? revealFeed.queue[0] : undefined;
   const reveal = useMemo(() => {
     if (!shownReveal) return undefined;
-    const prints = printedCards(snapshot.metadata, tokens);
     const { id, player, looked, from, cards, source } = shownReveal;
     return { id, player, looked, zone: ZONE_NAMES[from], source: source && faceOf(source, prints, images).name, cards: cards.map((oracle) => oracleCard(prints, images, oracle)) };
   },
-    [shownReveal, snapshot.metadata, tokens, images]);
-  const departed = useMemo(() => {
-    const prints = printedCards(snapshot.metadata, tokens);
-    return (handle: string, oracle?: string | null, name?: string) => departedCandidate(prints, images, handle, oracle, name);
-  }, [snapshot.metadata, tokens, images]);
+    [shownReveal, prints, images]);
+  const departed = useCallback((handle: string, oracle?: string | null, name?: string) => departedCandidate(prints, images, handle, oracle, name), [prints, images]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
     [coin, snapshot.metadata, images]);
   const connected = interactive && snapshot.connection === 'ready';
