@@ -21,7 +21,7 @@ function classify(error: unknown): FailureKind {
   if (error instanceof HttpError) {
     if (error.status === 401 || error.status === 403) return 'unauthorized';
     if (error.status === 429) return 'rate-limited';
-    if (error.status === 503) return 'unavailable';
+    if ([502, 503, 504].includes(error.status)) return 'unavailable';
     return 'incompatible';
   }
   if (error instanceof ProtocolError) return 'incompatible';

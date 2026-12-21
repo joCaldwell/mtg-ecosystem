@@ -76,6 +76,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
   #listeners = new Set<() => void>();
   #run: Run | null = null;
   #joinIntent = 0;
+  #over = false;
   constructor(effects: SessionEffects<Input>) { this.#effects = effects; }
   getSnapshot = (): ReadSnapshot => this.#snapshot;
   subscribe = (listener: () => void): (() => void) => { this.#listeners.add(listener); return () => this.#listeners.delete(listener); };
@@ -132,6 +133,8 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
   };
   retryCommand = async (): Promise<void> => { await this.#run?.commands?.reconcile(true); };
   cancelQueuedCommand = async (): Promise<void> => { await this.#run?.commands?.cancelQueued(); };
+  /** The host says this game will not run again: an outage is no longer waited out. */
+  gameOver = (): void => { this.#over = true; };
   stop = (): void => { this.#joinIntent++; if (this.#run) this.#finish(this.#run); this.#publish(empty()); };
   /** Every import creates a fresh authorization/generation. A stale cleanup or
    * late transport completion has no authority over a replacement session. */
@@ -237,8 +240,10 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
           if (kind === 'rate-limited') rateLimitFailures += 1;
           const attempt = Math.max(consecutiveFailures, kind === 'rate-limited' ? rateLimitFailures : 0);
           // A table already open waits an outage out, however long: the seat is
-          // still its own. Opening one, and rate limits, stop for the player.
-          if (attempt > 4 && (kind === 'rate-limited' || !this.#snapshot.read)) throw error;
+          // still its own. Rate limits, opening a table and a game that is over
+          // stop for the player.
+          const waits = this.#snapshot.read && !this.#over;
+          if (waits ? rateLimitFailures > 4 : attempt > 4) throw error;
           this.#update({ connection: 'retrying', retry: attempt, failure: kind });
           const hint = kind === 'rate-limited' ? transport.retryAfter?.() ?? 0 : 0;
           const cooldown = Number.isFinite(hint) ? Math.min(MAX_READ_RETRY_MS, Math.max(0, hint)) : 0;

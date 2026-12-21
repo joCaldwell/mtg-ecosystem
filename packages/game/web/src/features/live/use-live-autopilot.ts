@@ -78,7 +78,10 @@ export function useLiveAutopilot({
     window.setTimeout(() => setResend((n) => n + 1), 2000);
   };
   const exchanges = useRef<{ tail: Promise<unknown>; seq: number; read: AbortController | null; sent: Map<string, number> }>(
-    { tail: Promise.resolve(), seq: 0, read: null, sent: new Map() });
+    { tail: Promise.resolve(), seq: 0, read: null, sent: new Map((held?.yields ?? []).map((y) => [canonical(hostYield(y)), 0])) });
+  // Yields kept from before a reload may have ended since, in another tab:
+  // the host's first status says which hold, before any stops are sent.
+  const [unchecked, setUnchecked] = useState(!!pilot && !!held?.yields.length);
   const exchange = (ask: AutopilotAsk): Promise<AutopilotResult | null> => {
     if (!pilot) return Promise.resolve(null);
     const q = exchanges.current, seq = ++q.seq, control = new AbortController();
@@ -88,6 +91,10 @@ export function useLiveAutopilot({
     const run = q.tail.then(() => control.signal.aborted ? null : pilot(ask, control.signal)).catch(() => null);
     q.tail = run;
     return run.then((result) => {
+      if (!control.signal.aborted) {
+        if (unchecked && !result) setYields([]);
+        setUnchecked(false);
+      }
       if (result?.status) {
         const status = result.status, held = new Set(status.yields.map(canonical));
         setPilotNow((was) => was && was.seq > seq ? was : { seq, status });
@@ -234,7 +241,7 @@ export function useLiveAutopilot({
   const canYield = passIndex !== null && !passing;
 
   return {
-    yields, setYields, ruleList, full, fullTurn, setFullTurn, hostStops, hostKey, hostSent, resend, stopsFailed, exchange,
+    yields, setYields, ruleList, full, fullTurn, setFullTurn, unchecked, hostStops, hostKey, hostSent, resend, stopsFailed, exchange,
     pilotStatus, verdict, askState, passIndex, step, forcing, passing, skipping,
     topEntry, topId, topCard, topSource, passes, stackIds, stackKeys, ruleName,
     warn, dialog, keepMana, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, takeYield, offers, canYield,
@@ -247,8 +254,8 @@ export type LiveAutopilot = ReturnType<typeof useLiveAutopilot>;
 /** Pushes updated stops to the host once any auto-pay run ends. */
 export function useSyncHostStops(pilot: Pilot | undefined, autopilot: LiveAutopilot, running: boolean) {
   useEffect(() => {
-    if (!pilot || running || autopilot.hostSent.current === autopilot.hostKey) return;
+    if (!pilot || running || autopilot.unchecked || autopilot.hostSent.current === autopilot.hostKey) return;
     autopilot.hostSent.current = autopilot.hostKey;
     void autopilot.exchange({ stops: autopilot.hostStops }).then((result) => { if (!result) autopilot.stopsFailed(autopilot.hostKey); });
-  }, [autopilot.hostKey, running, autopilot.resend]);
+  }, [autopilot.hostKey, running, autopilot.unchecked, autopilot.resend]);
 }

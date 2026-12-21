@@ -89,7 +89,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   if (account && coinScope && kept.current?.scope !== coinScope) kept.current = { scope: coinScope, log: takeLog(coinScope), passes: takePasses(coinScope) };
   useEffect(() => { if (coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const latestLog = useRef(log);
-  latestLog.current = account && log?.scope === coinScope ? log : null;
+  // Set once shown: a kept log that cannot be drawn is not kept again.
+  useEffect(() => { latestLog.current = account && log?.scope === coinScope ? log : null; });
   useEffect(() => {
     const save = () => { if (latestLog.current) keepLog(latestLog.current); };
     addEventListener('pagehide', save);
@@ -211,7 +212,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const notes = [
     // Only a connection problem shows on a table: the brief re-verify after
     // each choice ('authenticating', 'pending') would blink on every move.
-    over === null && TROUBLE.has(snapshot.connection) && <TableActionNote key="connection" className={styles.note}><b>{connectionLabel(snapshot)}</b>{waiting.canRetry && emptyActions}</TableActionNote>,
+    over === null && (snapshot.retry > 0 || TROUBLE.has(snapshot.connection)) && <TableActionNote key="connection" className={styles.note}><b>{connectionLabel(snapshot)}</b>{waiting.canRetry && emptyActions}</TableActionNote>,
     // A refused choice shows on the table itself, in its bar's prompt.
     snapshot.command.phase !== 'ready' && commandMessage(snapshot.command, connected, true) !== null && <CommandStatus key="command" table command={snapshot.command} connected={connected} onRetry={onRetry} />,
   ].filter(Boolean);
