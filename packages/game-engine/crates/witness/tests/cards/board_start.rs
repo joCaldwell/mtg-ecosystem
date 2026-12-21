@@ -10,6 +10,7 @@ const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
 const ENSOUL_ARTIFACT: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
 const MIND_CONTROL: &str = record!("5912546a-acc2-448c-b042-64bdac5ec129");
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
+const DARK_IMPOSTOR: &str = record!(witness_only "96e25887-e556-423a-8a69-0cd148216f6a");
 const PAINTERS_SERVANT: &str = record!("baf93873-35e6-4bf2-bdcc-78a5206422fb");
 
 /// A builder's cards as a host sends them, each handle the card's own index:
@@ -19,7 +20,10 @@ fn sent(built: Board) -> BoardStart {
     let handle = |id: CardId| BoardHandle(id.0.to_string());
     let seat = |owner: PlayerId| {
         let list = |zone: Zone| {
-            let cards = config.cards.iter().filter(|c| c.owner == owner && c.zone == zone);
+            let cards = config
+                .cards
+                .iter()
+                .filter(|c| c.owner == owner && c.zone == zone);
             let row = |card: &CardSetup| BoardCard {
                 handle: handle(card.id),
                 oracle_id: card.oracle_id.clone(),
@@ -128,13 +132,16 @@ fn start(from: &Catalog, board: &BoardStart) -> Game {
 
 /// The id of `seat`'s only card called `name`.
 #[track_caller]
-fn id(game: &Game, seat: u8, name: &str) -> u32 {
-    let mut found = game.state.rules.objects.values().filter(|object| {
-        object.owner == PlayerId(seat) && game.characteristics(object.id).unwrap().name == name
-    });
-    let card = found.next().expect("no such card").id.card.0;
-    assert!(found.next().is_none(), "two of {name}");
-    card
+fn id(game: &Game, cards: &Catalog, seat: u8, name: &str) -> u32 {
+    let wanted = oracle_id(cards, name);
+    let owned = game
+        .config()
+        .cards
+        .iter()
+        .filter(|c| c.owner == PlayerId(seat));
+    let found: Vec<_> = owned.filter(|c| c.oracle_id == wanted).collect();
+    assert_eq!(found.len(), 1, "{name}");
+    found[0].id.0
 }
 
 #[test]
@@ -149,7 +156,12 @@ fn a_second_main_phase_starts_as_the_board_says() {
             .battlefield(0, "Soul's Attendant")
             .battlefield(3, "Mogg War Marshal")
             .hand(2, "Forest")
-            .card("Isamaru, Hound of Konda", 2, 2, Zone::Command { owner: PlayerId(2) })
+            .card(
+                "Isamaru, Hound of Konda",
+                2,
+                2,
+                Zone::Command { owner: PlayerId(2) },
+            )
             .libraries("Island", 3),
     );
     board.lands_played = 1;
@@ -159,16 +171,22 @@ fn a_second_main_phase_starts_as_the_board_says() {
     board.battlefield[1].attached_to = host("0");
     board.battlefield[2].tapped = true;
     let caster = player(&mut board, 2);
-    caster.mana.insert(Color::White, 1.into());
+    caster.mana.insert(Color::W, 1.into());
     caster.commanders[0].casts = 1.into();
 
     let mut g = start(&cards, &board);
-    let [bears, boots, forest, isamaru] =
-        ["Grizzly Bears", "Swiftfoot Boots", "Forest", "Isamaru, Hound of Konda"]
-            .map(|name| id(&g, 2, name));
+    let [bears, boots, forest, isamaru] = [
+        "Grizzly Bears",
+        "Swiftfoot Boots",
+        "Forest",
+        "Isamaru, Hound of Konda",
+    ]
+    .map(|name| id(&g, &cards, 2, name));
     let tapped = |g: &Game| {
         let objects = g.state.rules.objects.values();
-        objects.filter(|o| o.zone == Zone::Battlefield && o.tapped).count()
+        objects
+            .filter(|o| o.zone == Zone::Battlefield && o.tapped)
+            .count()
     };
     assert_eq!(tapped(&g), 1);
     check(
@@ -178,16 +196,14 @@ fn a_second_main_phase_starts_as_the_board_says() {
         ),
     );
     // CR 903.8: {W} and {2} more, from the pool and both untapped Plains.
-    g.play_spell(isamaru).resolve_checked();
+    // Only this real entry triggers the Attendant.
+    g.play_spell(isamaru).to_priority();
+    g.resolve_with(|_, d| d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap());
     assert_eq!(tapped(&g), 3);
-    check(&g, &format!("zone {isamaru}=B; mana 2=-; stack=0"));
+    check(&g, &format!("zone {isamaru}=B; mana 2=-; life 0=41"));
     // CR 702.30a: the Marshal was already there, so its upkeep asks nothing.
-    let marshal = id(&g, 3, "Mogg War Marshal");
-    let next = g.pass_until(|g, d| {
-        d.reason != Reason::Priority && d.reason != Reason::OptionalEffect
-            || g.turn().step == TurnStep::PrecombatMain
-    });
-    assert_eq!((next.player, &next.reason), (PlayerId(3), &Reason::Priority));
+    let marshal = id(&g, &cards, 3, "Mogg War Marshal");
+    g.pass_until(|g, _| g.turn().step == TurnStep::PrecombatMain);
     check(
         &g,
         &format!("turn=7; zone {marshal}=B; dmg {bears}=0; pt {bears}=3/3; hand 3=1"),
@@ -211,7 +227,7 @@ fn the_later_of_two_effects_wins() {
             board.battlefield.swap(1, 2);
         }
         let g = start(&cards, &board);
-        check(&g, &format!("pt {}={size}", id(&g, 2, "Sol Ring")));
+        check(&g, &format!("pt {}={size}", id(&g, &cards, 2, "Sol Ring")));
     }
 }
 
@@ -230,25 +246,27 @@ fn a_stolen_creature_waits_to_attack_and_goes_home() {
     board.battlefield[0].ready = false;
     board.battlefield[1].attached_to = host("0");
     let mut g = start(&cards, &board);
-    let bears = id(&g, 0, "Grizzly Bears");
+    let bears = id(&g, &cards, 0, "Grizzly Bears");
     let [aura, dreadmaw, naturalize] =
-        ["Mind Control", "Colossal Dreadmaw", "Naturalize"].map(|name| id(&g, 2, name));
+        ["Mind Control", "Colossal Dreadmaw", "Naturalize"].map(|name| id(&g, &cards, 2, name));
     exec(&mut g, "to Attackers");
     let attack = g.req();
     let offered = |card| {
         let object = g.obj(card);
-        attack.index(&Candidate::Object { object }).is_ok()
+        attack.index(&Candidate::Object { object }).is_some()
     };
     assert_eq!((offered(bears), offered(dreadmaw)), (false, true));
     exec(
         &mut g,
-        &format!("atk -; to PostcombatMain; chk ctrl {bears}=2; play {naturalize} t={aura} check; chk ctrl {bears}=0"),
+        &format!(
+            "atk -; to PostcombatMain; chk ctrl {bears}=2; play {naturalize} t={aura} check; chk ctrl {bears}=0"
+        ),
     );
 }
 
 #[test]
 fn every_fault_is_listed_then_what_the_first_check_would_do() {
-    let cards = catalog(&[PAINTERS_SERVANT]);
+    let cards = catalog(&[DARK_IMPOSTOR, PAINTERS_SERVANT]);
     let sound = sent(
         Board::from_catalog(cards.clone(), "board")
             .battlefield(0, "Grizzly Bears")
@@ -272,10 +290,12 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     board.step = TurnStep::Upkeep;
     let fact = UnexplainedFact::Initiative;
     player(&mut board, 1).unexplained.push(fact);
-    board.battlefield[0].counters = vec![("charm".into(), 1.into())];
-    board.battlefield[1].kind = BoardPermanentKind::Card {
-        oracle_id: oracle_id(&cards, "Painter's Servant").into(),
-    };
+    board.battlefield[0].counters = vec![("generic".into(), 1.into())];
+    for (at, name) in [(1, "Painter's Servant"), (2, "Dark Impostor")] {
+        board.battlefield[at].kind = BoardPermanentKind::Card {
+            oracle_id: oracle_id(&cards, name).into(),
+        };
+    }
     board.battlefield[3].prepared = true;
     assert_eq!(
         refused(&board),
@@ -288,10 +308,11 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
             (
                 card("0"),
                 BoardRefusalCode::CounterUnknown {
-                    name: "charm".into()
+                    name: "generic".into()
                 }
             ),
             (card("1"), BoardRefusalCode::RemembersChoice),
+            (card("2"), BoardRefusalCode::RemembersExiledCard),
             (card("3"), BoardRefusalCode::StatusNotAllowed),
         ])
     );

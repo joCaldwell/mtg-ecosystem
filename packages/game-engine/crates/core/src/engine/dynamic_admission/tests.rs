@@ -469,3 +469,43 @@ fn hosted_pod_seats_a_partner_pair() {
     ));
     assert_eq!(pod.physical_config().commanders.len(), 5);
 }
+
+#[test]
+fn a_board_is_inspected_against_the_compiled_archive() {
+    let art = foundations_artifact();
+    let known = &art.catalog().catalog().definitions[0].oracle_id;
+    let unknown = "00000000-0000-4000-8000-000000000000";
+    let none = serde_json::json!([]);
+    let zero = Quantity::zero();
+    let board = |top: &str| -> BoardStart {
+        let seat = serde_json::json!({"playing": {
+            "life": Quantity::from(40), "starting_life": Quantity::from(40),
+            "poison": zero, "energy": zero, "mana": {}, "citys_blessing": false,
+            "ring_temptations": zero, "commanders": none, "hand": none,
+            "library": [], "graveyard": none, "exile": none, "command": none, "unexplained": none,
+        }});
+        let mut seats = vec![seat; 4];
+        for (n, seat) in seats.iter_mut().enumerate() {
+            seat["playing"]["library"] = serde_json::json!([{
+                "handle": format!("top {n}"), "oracle_id": if n == 1 { top } else { known },
+                "counters": none, "exiled": null, "unexplained": none,
+            }]);
+        }
+        serde_json::from_value(serde_json::json!({
+            "seats": seats, "active": 0, "turn": 1, "step": TurnStep::PrecombatMain,
+            "lands_played": 0, "monarch": null, "battlefield": none, "unexplained": none,
+        }))
+        .unwrap()
+    };
+    assert_eq!(inspect_board(&art, &board(known)), Ok(vec![]));
+    let refusal = BoardRefusal {
+        at: BoardSubject::Card(BoardHandle("top 1".into())),
+        code: BoardRefusalCode::CardNotSupported {
+            issue: serde_json::from_value(serde_json::json!({
+                "code": CardGapCode::ArchiveMissing,
+            }))
+            .unwrap(),
+        },
+    };
+    assert_eq!(inspect_board(&art, &board(unknown)), Ok(vec![refusal]));
+}

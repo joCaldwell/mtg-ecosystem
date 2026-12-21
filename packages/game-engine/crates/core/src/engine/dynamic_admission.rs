@@ -102,7 +102,9 @@ pub enum DeckGapCode {
     UnsupportedCompanion,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum CardGapCode {
     InvalidOracleId,
@@ -685,7 +687,8 @@ impl<'a> DynamicPodTemplate<'a> {
     ) -> Result<Self, DynamicAdmissionError> {
         let catalog = artifact.catalog().catalog();
         let decks = decks.each_ref().map(|rows| NormalizedDeck::new(rows));
-        let selected = (decks.iter().flat_map(|deck| &deck.cards)).map(|row| row.oracle_id.as_str());
+        let selected =
+            (decks.iter().flat_map(|deck| &deck.cards)).map(|row| row.oracle_id.as_str());
         let projection = project_catalog(catalog, selected.collect()).map_err(unavailable)?;
         Ok(Self {
             decks,

@@ -95,8 +95,7 @@ impl Prepared {
             return Err(invalid("a definition is not one of the board's".into()));
         }
         let catalog_digest = digest(&catalog).map_err(invalid)?;
-        let prepared =
-            prepare(Arc::new(catalog), catalog_digest, board, seed).map_err(internal)?;
+        let prepared = prepare(Arc::new(catalog), catalog_digest, board, seed).map_err(internal)?;
         admit(inspect::opening(&prepared).map_err(internal)?)?;
         Ok(prepared)
     }

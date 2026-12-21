@@ -49,12 +49,7 @@ impl Refusals {
     }
 
     /// The card's definition, or why it has none that executes.
-    fn definition<'a>(
-        &mut self,
-        at: &At,
-        id: &str,
-        lookup: &Lookup<'a>,
-    ) -> Option<&'a Definition> {
+    fn definition<'a>(&mut self, at: &At, id: &str, lookup: &Lookup<'a>) -> Option<&'a Definition> {
         let found = lookup(id).and_then(|definition| match copy_capacity_gap(definition) {
             Some(issue) => Err(issue),
             None => Ok(definition),
@@ -139,7 +134,11 @@ fn player_facts(
         .filter(|(owner, ..)| *owner == seat)
         .map(|(_, handle, _)| handle)
         .collect();
-    out.unless(owned.len() <= capacities::OWNED_LIMIT, at, Code::TooManyCards);
+    out.unless(
+        owned.len() <= capacities::OWNED_LIMIT,
+        at,
+        Code::TooManyCards,
+    );
     out.unexplained(at, &player.unexplained);
 
     out.unless(
@@ -258,10 +257,7 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
     // CR 304.4, 307.4.
     out.unless(
         permanent.back_face
-            || !matches!(
-                characteristics.kind,
-                CardKind::Instant | CardKind::Sorcery
-            ),
+            || !matches!(characteristics.kind, CardKind::Instant | CardKind::Sorcery),
         at,
         Code::ZoneNotAllowed,
     );
@@ -340,7 +336,10 @@ pub(super) fn opening(prepared: &Prepared) -> Result<Vec<BoardRefusal>, String> 
     }
     let found = combat::find_state_based_actions(&txn)?;
     for group in found.legends {
-        let mut group = group.into_iter().map(handle).collect::<Result<Vec<_>, _>>()?;
+        let mut group = group
+            .into_iter()
+            .map(handle)
+            .collect::<Result<Vec<_>, _>>()?;
         let first = group.remove(0);
         out.add(&At::Card(first), Code::SameLegend { with: group });
     }

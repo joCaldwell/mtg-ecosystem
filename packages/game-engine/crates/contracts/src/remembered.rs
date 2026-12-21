@@ -128,7 +128,13 @@ fn collect_linked(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
             "to",
             &Destination::ExileLinkedToSource { face_down: false },
         )
-        || has_form(value, "set", &SetExpr::LinkedExile {})
+        || has_form(
+            value,
+            "set",
+            &SetExpr::LinkedExile {
+                filter: Pred::default(),
+            },
+        )
         || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
         || has_form(value, "rule", &StaticRule::LinkedExileLook)
     {
