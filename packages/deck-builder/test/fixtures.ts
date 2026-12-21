@@ -51,6 +51,16 @@ export const FIXTURES: ScryfallCard[] = [
     ],
   },
   {
+    oracle_id: "id-bonecrusher", name: "Bonecrusher Giant // Stomp", cmc: 3, type_line: "Creature — Giant // Instant — Adventure",
+    color_identity: ["R"], layout: "adventure", legalities: { commander: "legal" },
+    card_faces: [
+      { name: "Bonecrusher Giant", mana_cost: "{2}{R}", type_line: "Creature — Giant",
+        oracle_text: "Whenever this creature becomes the target of a spell, this creature deals 2 damage to that spell's controller.", power: "4", toughness: "3", colors: ["R"] },
+      { name: "Stomp", mana_cost: "{1}{R}", type_line: "Instant — Adventure",
+        oracle_text: "Damage can't be prevented this turn. Stomp deals 2 damage to any target.", colors: ["R"] },
+    ],
+  },
+  {
     oracle_id: "id-counterspell", name: "Counterspell", mana_cost: "{U}{U}", cmc: 2,
     type_line: "Instant", oracle_text: "Counter target spell.",
     colors: ["U"], color_identity: ["U"], layout: "normal", legalities: { commander: "legal" },

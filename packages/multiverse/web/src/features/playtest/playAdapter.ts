@@ -66,7 +66,7 @@ type Move = Extract<PlaytestAction, { type: "move" }>;
 export type MoveIntent = NonNullable<Move["intent"]>;
 type Route = Omit<Move, "type" | "ids">;
 /** How a card enters play: a land is played; an instant or sorcery is cast
- * onto the stack and later resolves to the graveyard (CR 608.2n); any other
+ * onto the stack and later resolves off it; any other
  * card is a permanent spell. Read from the face it shows. */
 type CardKind = "land" | "spell" | "permanent";
 export type DayNight = "neither" | "day" | "night";
@@ -155,6 +155,12 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const obj = f.objects[id], type = faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "";
     return /\bLand\b/.test(type) ? "land" : /\b(Instant|Sorcery)\b/.test(type) ? "spell" : "permanent";
   };
+  /** Where the face a spell shows sends it as it resolves (deck-builder
+   * `resolvesTo`): an Adventure into exile (CR 716.3d), any other instant or
+   * sorcery into its owner's graveyard (CR 608.2n), the rest onto the
+   * battlefield (CR 608.3). */
+  const resolvesInto = (id: string) => kindOf(id) !== "spell" ? "battlefield"
+    : /\bAdventure\b/.test(faceOf(s.cards[f.objects[id].oracle_id], f.objects[id].face).type_line ?? "") ? "exile" : "graveyard";
   const order = TABLE_ZONES.flatMap((zone) => f.zones[zone]);
   const inTableOrder = (ids: readonly string[]) => ids.filter(exists).sort((a, b) => order.indexOf(a) - order.indexOf(b));
   const companion = hasCompanion(view, side);
@@ -245,11 +251,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       return kind === "spell" ? { zone: "stack", intent: "cast" } : { zone: "battlefield", intent: "cast" };
     });
   }
-  /** A spell on the stack resolves: an instant or sorcery to its owner's
-   * graveyard (CR 608.2n), a permanent spell onto the battlefield (CR 608.3). */
+  /** A spell on the stack resolves where the face it shows sends it; an
+   * ability is only gone. */
   function resolve(ids: readonly string[]) {
     routed(ids, (id) => zoneOf(id) !== "stack" ? null
-      : { zone: f.objects[id].ability || kindOf(id) === "spell" ? "graveyard" : "battlefield", intent: "resolve" });
+      : { zone: f.objects[id].ability ? "graveyard" : resolvesInto(id), intent: "resolve" });
   }
   /** What a drag means: a permanent spell off the stack onto the
    * battlefield is a resolve (one dragged to the graveyard may have been
@@ -395,7 +401,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (zone === "hand") (ids.every((id) => /\bForetell\b/.test(printedText(id))) ? items : more).push({ id: "foretell", label: "Foretell",
         onSelect: () => moveTo(ids, "exile", undefined, undefined, "foretell") });
     }
-    if (zone === "stack") items.push({ id: "resolve", label: kinds.size === 1 && kinds.has("spell") ? "Resolve to graveyard" : kinds.has("spell") ? "Resolve" : "Resolve to battlefield",
+    const into = new Set(zone === "stack" ? ids.map(resolvesInto) : []);
+    if (zone === "stack") items.push({ id: "resolve", label: into.size === 1 ? `Resolve to ${[...into][0]}` : "Resolve",
       onSelect: () => resolve(ids) });
     if (zone === "stack") items.push({ id: "counter", label: "Counter to graveyard", onSelect: () => moveTo(ids, "graveyard") });
     if (single && zone === "stack") items.push(...targetItems(single.id), ...modeItems(single),

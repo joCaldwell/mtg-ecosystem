@@ -77,6 +77,9 @@ export interface TableObject {
    * exiled face down from the hand, to be cast on a later turn (CR 702.143a).
    * Absent unless it is in exile so. */
   foretold?: { turn: number; seat: number };
+  /** Its Adventure resolved and exiled it, so its other half may be played
+   * from there (CR 716.3d). Absent unless it is in exile, face up, so. */
+  on_adventure?: true;
   /** Phased out by hand: treated as though it does not exist until phased
    * back in (CR 702.26b). Absent unless phased out. */
   phased_out?: true;
@@ -828,10 +831,12 @@ function move(
     // zone. Putting a commander onto the battlefield is not a cast.
     if (cast && obj.role === "commander" && source === "command" && (zone === "stack" || zone === "battlefield"))
       obj.cast_count++;
-    // Exile turns a face-down card up as it leaves; it is foretold no more.
+    // Exile turns a face-down card up as it leaves; it is foretold and on an
+    // adventure no more.
     if (source === "exile" && zone !== "exile") {
       obj.face_down = false;
       delete obj.foretold;
+      delete obj.on_adventure;
     }
     if (source === "battlefield" && zone !== "battlefield") {
       // A face-down permanent leaving the battlefield is revealed (CR 708.9).
@@ -859,7 +864,10 @@ function move(
       const opening = openingOf(frame, obj.owner);
       if (opening?.bottom.includes(id)) opening.bottom = opening.bottom.filter((picked) => picked !== id);
     }
-    if (faceDown) obj.face_down = true;
+    if (faceDown) {
+      obj.face_down = true;
+      delete obj.on_adventure;
+    }
     if (foretold !== undefined) obj.foretold = foretold;
     if (row) obj.row = row;
     // A face-down permanent is a 2/2 creature (CR 708.2a): its lane follows.
@@ -1097,6 +1105,13 @@ function privateMove(f: Frame, id: string, to: Zone, faceDown: boolean): boolean
 }
 const isLand = (face: CardFace) => /\bLand\b/.test(face.type_line ?? "");
 const isInstantOrSorcery = (face: CardFace) => /\b(Instant|Sorcery)\b/.test(face.type_line ?? "");
+/** Where a spell showing this face goes as it resolves: an Adventure into
+ * exile (CR 716.3d), any other instant or sorcery into its owner's graveyard
+ * (CR 608.2n), a permanent spell onto the battlefield (CR 608.3). */
+function resolvesTo(face: CardFace): "exile" | "graveyard" | "battlefield" {
+  if (!isInstantOrSorcery(face)) return "battlefield";
+  return /\bAdventure\b/.test(face.type_line ?? "") ? "exile" : "graveyard";
+}
 /** Log entries for a move, before it happens. Reordering within a zone other
  * than the library and changing battlefield lanes are not logged. The intent
  * names the kind: a land played from the hand (CR 305.1), a spell cast, a
@@ -1149,12 +1164,12 @@ function moveEntries(
       throw new ServiceError("A card is foretold from the hand into exile");
     if (intent === "resolve" && from !== "stack")
       throw new ServiceError("Only a spell on the stack resolves");
-    // An instant or sorcery resolves into its owner's graveyard (CR 608.2n);
-    // a permanent spell onto the battlefield (CR 608.3).
-    if (intent === "resolve" && zone !== (isInstantOrSorcery(face) ? "graveyard" : "battlefield"))
-      throw new ServiceError(isInstantOrSorcery(face)
-        ? "An instant or sorcery resolves into the graveyard"
-        : "A permanent spell resolves onto the battlefield");
+    if (intent === "resolve" && zone !== resolvesTo(face))
+      throw new ServiceError({
+        exile: "An Adventure resolves into exile",
+        graveyard: "An instant or sorcery resolves into the graveyard",
+        battlefield: "A permanent spell resolves onto the battlefield",
+      }[resolvesTo(face)]);
     if (from === zone && zone !== "library") continue;
     const hidden = privateMove(f, id, zone, faceDown);
     // The move is its controller's, who knows a private card: off the
@@ -1410,6 +1425,10 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const faceDown = !!action.face_down || foretell;
       log.push(...moveEntries(session, action.ids, action.zone, action.index, intent, faceDown));
       move(f, action.ids, action.zone, action.index, action.row, intent === "cast", faceDown, foretell ? { turn: f.turn, seat: f.active } : undefined);
+      // A resolved Adventure is its card again (CR 716.4), and on an
+      // adventure; a copy has ceased to exist.
+      if (intent === "resolve" && action.zone === "exile")
+        for (const id of action.ids) if (f.objects[id]) Object.assign(f.objects[id], { face: 0, ...(faceDown ? {} : { on_adventure: true }) });
       break;
     }
     case "tap":
@@ -1922,6 +1941,7 @@ const objectSchema = z.object({
   face: z.number().int().min(0),
   face_down: z.boolean(),
   foretold: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0) }).optional(),
+  on_adventure: z.literal(true).optional(),
   phased_out: z.literal(true).optional(),
   prepared: z.literal(true).optional(),
   class_level: z.union([z.literal(2), z.literal(3)]).optional(),
