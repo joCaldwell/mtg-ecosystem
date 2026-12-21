@@ -91,6 +91,9 @@ struct Source<'a> {
     /// Object candidate for a tap payment, sharing the mana source's used bit.
     payer: Option<(u32, mtg_contracts::kir::TapKeyword)>,
     stable_after_departure: bool,
+    /// A live offer whose fixed mana counts an object the plan may sacrifice:
+    /// its activation must come before that departure. `plan_quote` recounts.
+    counts_departing: bool,
     /// A live option that removes counters from its source: used after every
     /// other source. `plan_quote` doesn't mark its own.
     removes_counters: bool,
@@ -117,6 +120,8 @@ struct Flow {
     made: BTreeMap<Color, Quantity>,
     /// It makes the same mana wherever the plan puts it.
     movable: bool,
+    sacrifices: bool,
+    counts_departing: bool,
 }
 struct Planner<'a> {
     energy: Quantity,
@@ -443,6 +448,41 @@ impl Planner<'_> {
         Some(self.follows(order, start, cost))
     }
 
+    /// CR 605.3b, 608.2h: a count is read as its mana ability resolves, so
+    /// each source that counts a departing object moves ahead of every other
+    /// sacrifice. False when no order tried still pays `cost`.
+    fn count_before_departures(
+        &mut self,
+        start: &BTreeMap<Color, Quantity>,
+        cost: &ManaCost,
+        work: &mut Work,
+    ) -> Option<bool> {
+        work.charge(self.flows.len())?;
+        let counts = |flow: &Flow| flow.counts_departing;
+        let Some(last) = self.flows.iter().rposition(counts) else {
+            return Some(true);
+        };
+        let early = &self.flows[..last];
+        if !early.iter().any(|flow| flow.sacrifices) {
+            return Some(true);
+        }
+        // Two that both count and depart would each shrink the other's count.
+        if (self.flows.iter())
+            .filter(|flow| flow.sacrifices && counts(flow))
+            .count()
+            > 1
+        {
+            return Some(false);
+        }
+        let mut order: Vec<_> = (0..self.flows.len()).collect();
+        order[..=last].sort_by_key(|&index| {
+            let flow = &self.flows[index];
+            (flow.sacrifices, !counts(flow))
+        });
+        work.charge(order.len())?;
+        Some(self.follows(order, start, cost))
+    }
+
     /// Whether activating the plan in `order` pays every source's cost and
     /// then `cost`; if so, the plan takes that order.
     fn follows(
@@ -674,6 +714,8 @@ impl Planner<'_> {
                     && !source.sacrifices
                     && !source.removes_counters
                     && tap_other.is_none(),
+                sacrifices: source.sacrifices,
+                counts_departing: source.counts_departing,
             });
             self.plan.push(PlannedMana {
                 source: source.handle.clone(),
@@ -1570,34 +1612,43 @@ fn plain_source_sacrifice(ability: &ManaAbility) -> bool {
 
 /// Whether an ability yields the same mana after another object departs:
 /// no condition, and no count or event read when it resolves. With
-/// `counters`, also after a counter leaves another permanent.
-fn departure_stable(ability: &ManaAbility, counters: bool) -> bool {
+/// `counters`, also after a counter leaves another permanent. `uncounted`
+/// says whether a departure may change a battlefield count that the caller
+/// doesn't recount: of a filter, or of devotion (`None`).
+fn departure_stable(
+    ability: &ManaAbility,
+    counters: bool,
+    uncounted: &impl Fn(Option<&Pred>) -> bool,
+) -> bool {
+    let stable = |count: &Amount| stable_count(count, counters, uncounted);
     ability.condition.is_none()
         && match &ability.production {
-            ManaProduction::Repeated { count, .. } => stable_count(count, counters),
+            ManaProduction::Repeated { count, .. } => stable(count),
             ManaProduction::Combination { count, .. } => {
-                count.as_fixed().is_some() || stable_count(count, counters)
+                count.as_fixed().is_some() || stable(count)
             }
             ManaProduction::LandsCouldProduce { .. }
             | ManaProduction::EachColorAmong { .. }
             | ManaProduction::EventProducedType {}
             | ManaProduction::Instead { .. } => false,
+            ManaProduction::ChooseDevotion {} => !uncounted(None),
             ManaProduction::Fixed { .. }
             | ManaProduction::Bundles { .. }
             | ManaProduction::AnyColor
             | ManaProduction::SourceChosenColor
-            | ManaProduction::CommanderColor
-            | ManaProduction::ChooseDevotion {} => true,
-            ManaProduction::Choose { amount, .. } => {
-                amount.as_fixed().is_some() || stable_count(amount, counters)
-            }
+            | ManaProduction::CommanderColor => true,
+            ManaProduction::Choose { amount, .. } => amount.as_fixed().is_some() || stable(amount),
         }
 }
 
-/// The planner recounts a battlefield set without the departed objects, but
-/// can't see a counter leave: CR 122.1a, such a set must not read counters
-/// or power.
-fn stable_count(count: &Amount, counters: bool) -> bool {
+/// A planner that recounts a battlefield set without the departed objects
+/// still can't see a counter leave: CR 122.1a, such a set must not read
+/// counters or power.
+fn stable_count(
+    count: &Amount,
+    counters: bool,
+    uncounted: &impl Fn(Option<&Pred>) -> bool,
+) -> bool {
     match count {
         Amount::Count {
             set:
@@ -1605,12 +1656,12 @@ fn stable_count(count: &Amount, counters: bool) -> bool {
                     zone: ZoneExpr::Battlefield,
                     filter,
                 },
-        } => !counters || query::production::tap_stable(filter, true),
+        } => (!counters || query::production::tap_stable(filter, true)) && !uncounted(Some(filter)),
         Amount::CountersOn {
             object: Ref::Source,
             ..
         } => true,
-        Amount::Times { of, .. } => stable_count(of, counters),
+        Amount::Times { of, .. } => stable_count(of, counters, uncounted),
         _ => false,
     }
 }
@@ -1725,7 +1776,7 @@ fn plan_quote(
             // Preserve only conditions and production we can read without
             // guessing its destination or recalculating active abilities.
             let stable_after_departure = matches!(identity, ManaAbilityIdentity::Printed { .. })
-                && departure_stable(ability, false);
+                && departure_stable(ability, false, &|_| false);
             let productions = match active_production(
                 view,
                 o.controller,
@@ -1784,6 +1835,7 @@ fn plan_quote(
                         taps: ability.taps_source(),
                         sacrifices,
                         stable_after_departure,
+                        counts_departing: false,
                         removes_counters: false,
                         stable_after_counters: false,
                         tap_other: ability.costs.chosen().cloned(),
@@ -1816,6 +1868,7 @@ fn plan_quote(
                     taps: true,
                     sacrifices: false,
                     stable_after_departure: true,
+                    counts_departing: false,
                     removes_counters: false,
                     stable_after_counters: true,
                     tap_other: None,
