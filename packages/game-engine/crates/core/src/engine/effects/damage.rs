@@ -927,7 +927,8 @@ fn apply_effect_event(
             // turn" ends; the copy it covered is in effect again.
             for object in txn.rules_mut().objects.values_mut() {
                 if let Some(CopyEnd { then }) = object.copy_ends.take() {
-                    object.copy = then;
+                    let merges = object.merged.len().saturating_sub(1);
+                    object.copy = CopiedValues::rebased(object.copy.take(), merges, then);
                 }
             }
             let previous = txn

@@ -306,6 +306,9 @@ pub struct ObjectBefore {
     /// CR 734.1: `Object::copy_ends` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_ends: Option<CopyEnd>,
+    /// CR 731.2: `Object::merged` as last known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<ObjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyword_timestamp: Option<u64>,
     /// `Object::keyword_rank` as last known.
@@ -416,6 +419,7 @@ impl ObjectBefore {
             face_down,
             copy,
             copy_ends,
+            merged,
             keyword_timestamp,
             keyword_rank,
             battlefield_entry_turn,
@@ -468,6 +472,7 @@ impl ObjectBefore {
             face_down,
             copy,
             copy_ends,
+            merged,
             marked_damage,
             deathtouch_damage,
             exile_on_leave,

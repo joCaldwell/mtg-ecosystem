@@ -88,6 +88,10 @@ pub struct RulesState {
     /// serving stale bytes if `cards` is replaced).
     #[serde(skip)]
     cards_canonical: CardsCanonicalCache,
+    /// Derived merged definitions, keyed by the values that make them, so
+    /// no write to the tables makes one stale.
+    #[serde(skip)]
+    merged: crate::engine::copiable_identity::MergedPool,
 }
 #[derive(Clone, Default)]
 struct CardsCanonicalCache(Arc<std::sync::OnceLock<CardsCanonical>>);
@@ -113,7 +117,11 @@ impl RulesState {
             tables: Shared::new(tables),
             layers: LayerCache::default(),
             cards_canonical: CardsCanonicalCache::default(),
+            merged: Default::default(),
         }
+    }
+    pub(in crate::engine) fn merged_pool(&self) -> &crate::engine::copiable_identity::MergedPool {
+        &self.merged
     }
     pub(in crate::engine) fn write_cards_canonical(
         &self,
@@ -205,7 +213,14 @@ impl RulesState {
                 Arc::new(
                     latest
                         .into_iter()
-                        .map(|(target, (_, values))| (target, values.clone()))
+                        .map(|(target, (at, values))| {
+                            let entered = (self.tables.objects.get(&target.card))
+                                .filter(|object| object.id == target)
+                                .and_then(|object| object.copy.as_ref());
+                            let values =
+                                crate::engine::CopiedValues::under_effect(entered, values, at);
+                            (target, values)
+                        })
                         .collect(),
                 )
             })
