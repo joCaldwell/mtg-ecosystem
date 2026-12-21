@@ -702,9 +702,9 @@ fn unpaused<'a>(stops: &'a PassStops, paused: &Paused) -> Option<&'a PassYield> 
     (stops.yields.iter()).find(|y| !paused.yields.contains(y))
 }
 
-/// Only passing, mana abilities, casts and activations marked short by
-/// core (`ManaHint::ShortCasts`, read as sent), or activations of abilities
-/// the seat muted are offered.
+/// Only passing, mana abilities, actions marked short by core
+/// (`ManaHint::ShortCasts`, read as sent), or activations of abilities the
+/// seat muted are offered.
 fn only_pass_offered(
     decision: &Decision<Viewer>,
     view: &PermittedView,

@@ -2,6 +2,7 @@
 //! is known (CR 601.2). An unknown source or quote leaves the card alone.
 use super::*;
 use chosen_cost::bound_short;
+use face_down::SpecialActionKind;
 
 // An upper bound: a flexible source counts toward every colour it offers.
 // Overlap (including a creature also making mana) can only hide a hint.
@@ -97,6 +98,23 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                     supply.all
                 };
                 return bound_short(&cost, available, 0)?.then_some(i as u32);
+            }
+            // CR 116.2b: the quote leaves out hybrid and Phyrexian symbols,
+            // so it can only be too low.
+            let special = match *action {
+                Action::TurnFaceUp { object, route } => {
+                    Some((SpecialActionKind::TurnFaceUp { route }, object))
+                }
+                Action::ExileFromHand { card } => Some((SpecialActionKind::ExileFromHand, card)),
+                Action::UnlockDoor { permanent, half } => {
+                    Some((SpecialActionKind::Unlock { half }, permanent))
+                }
+                _ => None,
+            };
+            if let Some((kind, object)) = special {
+                let cost = txn.special_action_cost(kind, player, object).ok()?;
+                let supply = ceiling.for_use(|| face_down::special_action_use(txn, kind, object));
+                return bound_short(&cost, supply.all, 0)?.then_some(i as u32);
             }
             let Action::Cast { card } = action else {
                 return None;

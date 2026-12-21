@@ -264,38 +264,50 @@ fn mana_hints_for_filter_lands_and_ward() {
     }
 }
 
-/// CR 106.6: only the Dragon can spend Haven's second red.
+/// CR 106.6, 116.2b: priority marks just the casts and special actions whose
+/// payment can't then be made. Haven's coloured mana is only for the Dragon.
 #[test]
-fn mana_hints_respect_spend_restrictions() {
+fn mana_hints_match_the_payment_that_follows() {
     use mtg_core::ManaHint;
-    let mut g = setup(
-        &[
-            record!(witness_only "acc9c16a-5e72-43bd-87e1-56a16aa892f5"),
-            record!(witness_only "526cd570-046e-402a-986c-f6ece68eec47"),
-            record!("bb04f927-0348-4a14-9e74-381f18083f6a"),
-        ],
-        "any; 0H Sweltering Suns; 0H Thunderbreak Regent; 0B Haven of the Spirit Dragon; 0B Mountain; 0B Forest*2",
-    );
-    let d = read(&mut g, 0).decision.unwrap();
-    let Some(ManaHint::ShortCasts { candidates }) = &d.mana_hint else {
-        panic!("expected short casts")
-    };
-    assert_eq!(
-        [0, 1].map(|i| {
-            let card = g.handle_for(d.player, g.obj(i)).unwrap();
-            candidates.contains(
-                &d.index(&Candidate::Action {
-                    action: Action::Cast { card },
-                })
-                .unwrap(),
-            )
-        }),
-        [true, false]
-    );
-    exec(&mut g, "cast 0");
-    assert_eq!(
-        read(&mut g, 0).decision.unwrap().mana_hint,
-        Some(ManaHint::Insufficient)
-    );
-    assert_recoverable((&g).into());
+    let cards = [
+        record!(witness_only "acc9c16a-5e72-43bd-87e1-56a16aa892f5"),
+        record!(witness_only "526cd570-046e-402a-986c-f6ece68eec47"),
+        record!("bb04f927-0348-4a14-9e74-381f18083f6a"),
+        record!("4122720b-cad9-4ebb-b458-be71411c21e3"),
+        record!("7a5dae5f-29ab-4996-b236-c754de8769bc"),
+    ];
+    let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
+    let suns = format!("0H Sweltering Suns; {haven}; 0B Forest*2");
+    let regent = format!("0H Thunderbreak Regent; {haven}; 0B Forest*2");
+    let morph = format!("0H Ainok Survivalist; 0B Mountain*3; {haven}");
+    let turned = format!("0H Ainok Survivalist; 0B Mountain*3; {haven}; 0B Forest");
+    let down = "cast_down 0; pay 1..=3; settle_stack";
+    for (board, steps, take, short) in [
+        (&*suns, "", "cast 0", true),
+        (&regent, "", "cast 0", false),
+        ("0B Glassworks; 0B Mountain*4", "", "unlock_right 0", true),
+        ("0B Glassworks; 0B Mountain*5", "", "unlock_right 0", false),
+        (&morph, down, "face_up 0", true),
+        (&turned, down, "face_up 0", false),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}"));
+        exec(&mut g, steps);
+        let d = read(&mut g, 0).decision.unwrap();
+        let card = g.handle_for(d.player, g.obj(0)).unwrap();
+        let offer = d.candidates.iter().position(|c| {
+            matches!(c, Candidate::Action {
+                action: Action::Cast { card: o }
+                    | Action::TurnFaceUp { object: o, .. }
+                    | Action::UnlockDoor { permanent: o, half: SplitHalf::Right }
+            } if *o == card)
+        });
+        let marked = matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })
+            if candidates.contains(&(offer.unwrap() as u32)));
+        assert_eq!(marked, short, "{board}");
+        exec(&mut g, take);
+        let hint = read(&mut g, 0).decision.unwrap().mana_hint;
+        let insufficient = short.then_some(ManaHint::Insufficient);
+        assert_eq!(hint, insufficient, "{board}");
+        assert_recoverable((&g).into());
+    }
 }
