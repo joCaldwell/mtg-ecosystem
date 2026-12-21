@@ -4746,6 +4746,7 @@ $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,entity_
 $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,entity_targets,handle,spell,targets}
 $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,handle,paid_costs,spell,targets}
 $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,handle,spell,targets}
+$.state.visibility[].last_view.stack[] {base_cost,cast_complete,controller,handle,selected_additional_costs,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,copy,entity_targets,handle,mode_mask,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,entity_targets,handle,mode_mask,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,entity_targets,handle,spell,targets}
@@ -4766,6 +4767,9 @@ $.state.visibility[].last_view.stack[].ability.oracle_id: string
 $.state.visibility[].last_view.stack[].ability.source {announced,current}
 $.state.visibility[].last_view.stack[].ability.source.announced: string
 $.state.visibility[].last_view.stack[].ability.source.current: string
+$.state.visibility[].last_view.stack[].base_cost {colored,generic}
+$.state.visibility[].last_view.stack[].base_cost.colored[]: string
+$.state.visibility[].last_view.stack[].base_cost.generic: string
 $.state.visibility[].last_view.stack[].bound {action,amount,objects}
 $.state.visibility[].last_view.stack[].bound.action: string
 $.state.visibility[].last_view.stack[].bound.amount: null
