@@ -658,7 +658,9 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   const rows = card.faces.map((f) => (f.oracle_text ?? '').split('\n').filter(Boolean));
   const shared = rows[0]!.filter((line) => rows.every((r) => r.includes(line)));
   const text = [...rows.flatMap((r) => r.filter((line) => !shared.includes(line))), ...shared].join('\n');
-  return { ...pair, face: { ...pair.face, name, text: exceptedText(text, object.copy_exceptions) } };
+  // Both halves' printed costs side by side, each half's symbols kept apart (CR 709.4b), never summed.
+  const manaCost = pair.face.manaCost === null ? null : card.faces.flatMap((f) => f.mana_cost ? [f.mana_cost] : []).join(' // ') || null;
+  return { ...pair, face: { ...pair.face, name, manaCost, text: exceptedText(text, object.copy_exceptions) } };
 }
 
 type CopyExceptions = VisibleObject['copy_exceptions'];
