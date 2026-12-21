@@ -6,7 +6,7 @@ Kind: Contract.
 
 - `commander-foundations-v1` hosts its reviewed 25-card pool.
 - `commander-dynamic` admits any Commander deck whose every card executes in the bulk catalog at `catalog/` under the install root (or `MULTIVERSE_CATALOG_DIR`). Its profile identity `catalog_sha256` is that catalog's `manifest.json` digest.
-- A `commander-dynamic` match's catalog is the attached bulk projection of its four admissible decks, checked whole at registry creation; the match, worker and seat catalog digests are that projection's.
+- A `commander-dynamic` match's catalog is the attached bulk projection of its four admissible decks, or of its board's cards, checked whole at registry creation; the match, worker and seat catalog digests are that projection's.
 - Hands and libraries are private to their permitted viewers.
 - Operational limits pause the game and never decide a rules outcome.
 
@@ -14,11 +14,13 @@ Kind: Contract.
 
 `mtg-server admit-client` reads at most 65,536 bytes of strict duplicate-aware JSON on stdin and checks pod/catalog admission of all four seat decks without mutating state. It answers per seat: `admitted` with the deck the game plays, or `rejected`; a `commander-dynamic` rejection carries `inspection` (Rust `DeckInspection`): deck issues and every failing card with its gap codes. A seat sent with `fill` (a bot's precon, `commander-dynamic` only) has each main-deck card that cannot execute replaced by a basic land of its commander's colour identity (Wastes if colourless).
 
+The same command answers `operation: "check_board"` for a hand-built board (Rust `BoardStart`, at most 768 KiB with its request, and 16 makers and 16 keywords a token; `commander-dynamic` only): `checked` with every `BoardRefusal`, none meaning it can start. Any other failure is `rejected`, never a refusal.
+
 `mtg-server playable` prints `{profile, catalog_sha256, oracle_ids}`: the Oracle IDs a `commander-dynamic` deck may hold.
 
 ## Product native lifecycle
 
-- `mtg-server lifecycle ROOT` starts/supervises a hosted match from one bounded strict binding line holding the four seat decks (seat 0 the human's). Its ready line names the match catalog digest the seats are bound to.
+- `mtg-server lifecycle ROOT` starts/supervises a hosted match from one bounded strict binding line holding its start: four seat decks or a board (seat 0 the human's). Its ready line names the match catalog digest the seats are bound to.
 - `mtg-server lifecycle-stop ROOT` advances the durable generation and stops the owner cleanly.
 - `mtg-server lifecycle-join ROOT` joins the worker owner.
 - `mtg-server lifecycle-profile PROFILE` reports exact executable pins and, for a reviewed profile, its pod configuration.
@@ -39,7 +41,7 @@ Kind: Contract.
 
 ## Automated seats
 
-- `mtg-server --worker DIR CATALOG ID AUTOMATION [CONFIG]`: `AUTOMATION` is `MODES@PACE_MS`, one mode per seat (`person`, `bot`, `passive`), e.g. `person,bot,bot,passive@0`. The lifecycle makes seats 1-3 bots; `MULTIVERSE_BOT_PACE_MS` (default 0, at most 10,000) spaces their answers.
+- `mtg-server --worker DIR CATALOG ID AUTOMATION [CONFIG]`: `AUTOMATION` is `MODES@PACE_MS`, one mode per seat (`person`, `bot`, `passive`), e.g. `person,bot,bot,passive@0`. The lifecycle makes a deck match's seats 1-3 bots and takes a board's from its binding's `opponents` (`bot` or `passive`); `MULTIVERSE_BOT_PACE_MS` (default 0, at most 10,000) spaces their answers.
 - The worker answers an automated seat's decision right after publishing it, inside the same broker step, up to 64 answers or 100 ms per step, so readers see a long bot turn between steps; no HTTP or process hop.
 - Seat boundary: a policy gets only that seat's permitted `Observation` (with its `Decision`) and returns an `Answer`. The worker submits it as that seat's `Decision` command (same decoder, revision check and core validation as a human), with `command_id` and policy seed derived from the public decision token. Answers are ordinary durable records, so recovery replays them and policies need not be deterministic.
 - Seam: [`policy::SeatPolicy`](../packages/game-server/src/policy.rs) `decide(PolicyInput{seat, observation, seed, deadline}) -> Answer`. `Scripted` is the default: plain heuristics over the seat's view (land, then the costliest affordable spell, then abilities on its own main phase; attacks, survivable or forced blocks; opponents first for targets), each priority action tried once a turn so a rewound cast never loops. A model plugs in through `Seats::with_policy(seat, policy, budget)`: in-process directly, or a blocking or out-of-process client through `Threaded`, which drops answers after the deadline. A late, invalid or failed answer falls back to `fallback` (pass priority, keep, commander to command zone, otherwise the minimum pick); if that fails too, the game pauses with `automation_failed`. Any resource pause or fault reports `consumers` as failed.

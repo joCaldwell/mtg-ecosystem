@@ -436,6 +436,29 @@ fn live_grant_definition(txn: &RulesTxn, grant: ability_layers::GrantKey) -> Opt
             .ok(),
     }
 }
+/// CR 113.10: the card that lends `object` its only mana ability. With
+/// several, the choice between them names each.
+fn lone_mana_lender<'txn>(
+    txn: &'txn RulesTxn,
+    viewer: PlayerId,
+    object: &ObjectHandle,
+) -> Option<&'txn str> {
+    let id = txn.resolve_handle(viewer, object).ok()?;
+    if txn.mana_ability_selection(id).ok()? {
+        return None;
+    }
+    match txn.current_mana_abilities(id).ok()?.as_slice() {
+        [
+            (
+                mana_permanents::ManaSlot::Granted(
+                    grant @ ability_layers::GrantKey::Borrowed { .. },
+                ),
+                _,
+            ),
+        ] => Some(&live_grant_definition(txn, *grant)?.name),
+        _ => None,
+    }
+}
 fn stack_ability_line<'txn>(
     txn: &'txn RulesTxn,
     entry: &StackInstance,
@@ -1304,7 +1327,10 @@ fn candidate_label(
             Action::ActivateMana { object } => {
                 // The source is described whole; its options name each ability.
                 source = describe(object, DecisionSourceKind::ManaAbility, None);
-                "Add mana".into()
+                match lone_mana_lender(txn, viewer, object) {
+                    Some(lender) => format!("Add mana ({lender})"),
+                    None => "Add mana".into(),
+                }
             }
         },
         Candidate::Object { object } => {

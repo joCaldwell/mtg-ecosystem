@@ -85,7 +85,7 @@ mod admission {
                     .map(|seat| matches!(seat, SeatAnswer::Admitted { .. }))
                     .collect(),
             ),
-            AdmissionResponse::Rejected { .. } => None,
+            _ => None,
         }
     }
     #[test]
@@ -532,7 +532,7 @@ mod broker {
         let host = Host::new(vec![
             HostedMatch::new(
                 credentials,
-                PublicManifest::new("a1".into(), &catalog, &config).unwrap(),
+                PublicManifest::new("a1".into(), &catalog, &config.into()).unwrap(),
                 catalog.clone(),
                 broker.clone(),
             )
@@ -1065,7 +1065,7 @@ mod lifecycle {
             server_build_id: mtg_server::SERVER_BUILD_ID.clone(),
             catalog_sha256: p.catalog_sha256.clone(),
             deck_sha256: "b".repeat(64),
-            decks: p.decks.clone(),
+            start: BindingStart::Decks(p.decks.clone()),
             human_origin: "http://127.0.0.1:8787".into(),
         }
     }
@@ -1082,7 +1082,10 @@ mod lifecycle {
         b.catalog_sha256.push('0');
         assert!(check(&b).is_err());
         let mut b = binding();
-        b.decks[3].cards[0].count = 0;
+        let BindingStart::Decks(decks) = &mut b.start else {
+            unreachable!()
+        };
+        decks[3].cards[0].count = 0;
         assert!(check(&b).is_err());
         let mut b = binding();
         b.id = "../bad".into();
@@ -2024,6 +2027,7 @@ mod worker {
     };
     use mtg_server::recent::Recent;
     use mtg_server::recovery_hashes::{AfterHashPool, BATCH_SIZE};
+    use mtg_server::start::MatchStart;
     use mtg_server::store::Head;
 
     use mtg_server::worker::*;
@@ -2318,6 +2322,117 @@ mod worker {
         drop(worker);
         let recovered = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
         assert_eq!(recovered.head, head);
+    }
+    #[test]
+    fn a_board_match_plays_on_and_recovers_and_a_refused_one_leaves_nothing() {
+        const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
+        const FOREST: &str = "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6";
+        // Bake into a Pie, which is on no seat's list.
+        const FOOD_MAKER: &str = "1b9ec782-0ba1-41f1-bc39-d3302494ecb3";
+        let seats = [0, 1, 2, 3].map(|seat| {
+            let cards = |zone: &str, n| -> Vec<_> {
+                let card = |i| {
+                    serde_json::json!({"handle": format!("{seat}{zone}{i}"), "oracle_id": FOREST,
+                        "counters": [], "unexplained": []})
+                };
+                (0..n).map(card).collect()
+            };
+            if seat == 3 {
+                return serde_json::json!("unused");
+            }
+            serde_json::json!({"playing": {
+                "life": "31", "starting_life": "40", "poison": "0", "energy": "0", "mana": {},
+                "citys_blessing": false, "ring_temptations": "0", "commanders": [],
+                "hand": cards("hand", 1), "library": cards("library", 9), "graveyard": [],
+                "exile": [], "command": [], "unexplained": []}})
+        });
+        let food = serde_json::json!({"token": {
+            "name": "Food", "legendary": false, "snow": false, "types": ["artifact"],
+            "subtypes": ["Food"], "colors": [], "power": null, "toughness": null, "keywords": null,
+            "text": "{2}, {T}, Sacrifice this token: You gain 3 life.", "makers": [FOOD_MAKER]}});
+        let board = |damage: &str| -> mtg_core::BoardStart {
+            let permanent = |handle: &str, kind, damage: &str, goaded_by: &[u8]| {
+                serde_json::json!({"handle": handle, "kind": kind, "owner": 1, "controller": 1,
+                    "entered_this_turn": false, "ready": true, "tapped": false, "damage": damage,
+                    "counters": [], "unlocked": [], "prepared": false, "monstrous": false,
+                    "goaded_by": goaded_by, "back_face": false, "phased_out": false,
+                    "ring_bearer": false, "unexplained": []})
+            };
+            let bears = serde_json::json!({"card": {"oracle_id": BEARS}});
+            serde_json::from_value(serde_json::json!({
+                "seats": seats, "active": 0, "turn": 6, "step": "precombat_main", "lands_played": 0,
+                "battlefield": [permanent("bears", bears, damage, &[2]),
+                    permanent("food", food.clone(), "0", &[])],
+                "unexplained": []}))
+            .unwrap()
+        };
+        let mut cards = catalog();
+        let composed =
+            include_str!("../../../game-engine/tests/fixtures/expected-composition-ir.json");
+        let composed = Catalog::read(composed).unwrap().definitions;
+        let maker = composed.into_iter().find(|d| d.oracle_id == FOOD_MAKER);
+        cards.definitions.extend(maker);
+        (cards.definitions).sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+        let cards = mtg_core::board_catalog(&cards, &board("1")).unwrap();
+        let board = |damage| {
+            let (board, seed) = (Box::new(board(damage)), [3; 32]);
+            MatchStart::Board { board, seed }
+        };
+        let temp = Temp::new();
+        // CR 704.5g: the first check would destroy it.
+        assert!(
+            Worker::create(&temp.pod(), cards.clone(), board("2"), "a1", Instant::now()).is_err()
+        );
+        assert_eq!(std::fs::read_dir(temp.pod()).unwrap().count(), 0);
+        let mut worker =
+            Worker::create(&temp.pod(), cards.clone(), board("1"), "a1", Instant::now()).unwrap();
+        settle(&mut worker);
+        let view = observe(&worker.game, 0).unwrap().view;
+        assert_eq!(
+            (view.turn.number, view.players[0].life.clone()),
+            (6, 31.into())
+        );
+        // Seat 0 plays its land, then taps it for mana.
+        for id in 1..=2 {
+            let (seat, offer) = decision(&worker);
+            let pass = mtg_core::Candidate::Action {
+                action: mtg_core::Action::Pass,
+            };
+            let act = (offer.candidates.iter()).position(|c| *c != pass).unwrap();
+            let answer = Answer::Pick {
+                picks: vec![vec![act as u32]],
+            };
+            let token = offer.id;
+            let body = CommandBody::Decision { token, answer };
+            let command = request(&worker, seat, id, body);
+            worker.submit(seat, command, now(&worker)).unwrap();
+            settle(&mut worker);
+        }
+        // CR 508.1d: the passive seat's goaded bears must attack seat 0. The turn
+        // after seat 2's is seat 0's, not the unused seat's.
+        worker.set_automation(super::seats("passive,passive,bot,bot"));
+        worker.step_budget = Duration::ZERO;
+        let turn = |worker: &Worker| observe(&worker.game, 0).unwrap().view.turn.number;
+        for _ in 0..1000 {
+            if turn(&worker) == 9 {
+                break;
+            }
+            worker.step(Instant::now(), Worker::advance).unwrap();
+        }
+        let view = observe(&worker.game, 0).unwrap().view;
+        assert_eq!(
+            (view.turn.number, view.turn_owner, &view.players[0].life),
+            (9, PlayerId(0), &29.into())
+        );
+        let (head, state) = (worker.head.clone(), worker.state_sha256().unwrap());
+        drop(worker);
+        let recovered = Worker::recover(&temp.pod(), cards, "a1", Instant::now()).unwrap();
+        assert_eq!(recovered.head, head);
+        assert_eq!(recovered.state_sha256().unwrap(), state);
+        let objects = observe(&recovered.game, 0).unwrap().view.objects;
+        let mut tokens = objects.iter().filter_map(|object| object.token.as_ref());
+        let food = tokens.next().unwrap();
+        assert_eq!(food.creator_oracle_id.as_deref(), Some(FOOD_MAKER));
     }
     #[test]
     fn rule_fault_pauses_at_the_last_good_boundary_and_replays() {
@@ -3338,7 +3453,7 @@ mod worker {
 mod registry {
     use mtg_contracts::{Catalog, canonical, digest};
     use mtg_core::MatchConfig;
-    use mtg_server::registry::*;
+    use mtg_server::{registry::*, start::MatchStart};
     use std::{
         fs::{self, OpenOptions},
         path::{Path, PathBuf},

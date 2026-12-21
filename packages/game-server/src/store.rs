@@ -17,6 +17,8 @@ use std::{
 };
 
 pub const MAX_RECORD_BYTES: usize = 131_072;
+/// The match's saved start and its identities.
+pub const MAX_BOOTSTRAP_BYTES: usize = crate::start::MAX_START_BYTES + MAX_RECORD_BYTES;
 /// One seat's full view. A four-player board near turn 140 is ~64 KiB
 /// (~420 bytes per object), so this leaves room for thousands of objects.
 pub const MAX_VIEW_BYTES: usize = 1024 * 1024;
@@ -830,7 +832,7 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
             return Err("durability pragmas did not take effect".into());
         }
         let bootstrap = canonical(&(1_u32, bootstrap, initial_sha256))?;
-        if bootstrap.len() > MAX_RECORD_BYTES {
+        if bootstrap.len() > MAX_BOOTSTRAP_BYTES {
             return Err("bootstrap exceeds bound".into());
         }
         let tx = connection

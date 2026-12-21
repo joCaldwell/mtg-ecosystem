@@ -233,6 +233,8 @@ type StackIdentity<H, O, E> = (
 #[derive(Default)]
 pub(in crate::engine) struct AbilitySource {
     pub(in crate::engine) oracle_id: Option<String>,
+    /// The source's own card, when the ability is another card's.
+    source_oracle_id: Option<String>,
     /// A token source's name, when `oracle_id` names no printed card.
     pub(in crate::engine) name: Option<String>,
     /// The creator of the token whose values gave `name`.
@@ -253,11 +255,7 @@ pub(in crate::engine) fn stack_ability_source(
             ability: EffectiveTriggerAbility::FaceDown { .. },
             ..
         } => {
-            return Ok(AbilitySource {
-                oracle_id: None,
-                name: None,
-                creator_oracle_id: None,
-            });
+            return Ok(AbilitySource::default());
         }
         // CR 113.7a, 707.9a: a printed ability names the card whose values
         // it was activated from, which a copy exception's ability is
@@ -281,8 +279,42 @@ pub(in crate::engine) fn stack_ability_source(
             None => None,
         },
         name: name.map(str::to_owned),
+        source_oracle_id: borrowing_oracle_id(txn, instance, source, &oracle_id)?,
         oracle_id: Some(oracle_id),
     })
+}
+
+/// CR 113.7a, 113.10, 608.2h: the card the source of a printed ability was
+/// last known as, when `ability` is another card's. A merged permanent is its
+/// topmost component, and has every component's abilities as its own
+/// (CR 702.140e, 731.2a).
+fn borrowing_oracle_id(
+    txn: &RulesTxn,
+    instance: &StackInstance,
+    source: ObjectId,
+    ability: &str,
+) -> Result<Option<String>, String> {
+    let (
+        StackKind::Activated {
+            ability: ActivatedAbilityIdentity::Printed { .. },
+            ..
+        },
+        Some(facts),
+    ) = (&instance.kind, &instance.source_facts)
+    else {
+        return Ok(None);
+    };
+    let values = txn.copiable_values(facts.view())?;
+    let key = instance.program_key()?;
+    let own = values.has_values(key) || facts.merged.iter().any(|part| part.card == key.card());
+    // CR 708.2: face-down values name no card. A source turned face down
+    // since it was activated keeps older facts, and is not named either.
+    if own || txn.is_face_down(source) {
+        return Ok(None);
+    }
+    Ok(txn
+        .copied_oracle_id(&values)?
+        .filter(|card| card != ability))
 }
 
 /// CR 602.2a, 603.3: the viewer's stack identity is available before targets and costs are chosen.
@@ -297,6 +329,7 @@ pub(in crate::engine::publish) fn stack_identity<
 ) -> Result<StackIdentity<H, O, E>, String> {
     let AbilitySource {
         oracle_id,
+        source_oracle_id,
         name: source_name,
         creator_oracle_id,
     } = stack_ability_source(txn, instance)?;
@@ -360,6 +393,7 @@ pub(in crate::engine::publish) fn stack_identity<
                         .ok(),
                 },
                 oracle_id: oracle_id.ok_or("this ability has no source")?,
+                source_oracle_id,
                 source_name,
                 creator_oracle_id,
                 // CR 113.7a: the grantor as announced; it may have left.

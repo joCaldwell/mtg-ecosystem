@@ -928,6 +928,10 @@ fn action_words(step: &Node) -> Option<Selection> {
         }
         Some(Search { search, .. }) => move_words(&search.to),
         Some(Discard { .. }) => ("Discard?", "Discard", "Skip discard"),
+        Some(Sacrifice {
+            what: SetExpr::One { .. },
+            ..
+        }) => ("Sacrifice it?", "Sacrifice", "Skip sacrifice"),
         Some(Sacrifice { .. }) => ("Sacrifice a permanent?", "Sacrifice", "Skip sacrifice"),
         Some(Untap { .. }) => ("Untap?", "Untap", "Leave tapped"),
         Some(Tap { .. }) => ("Tap?", "Tap", "Skip tapping"),
@@ -959,6 +963,7 @@ fn action_words(step: &Node) -> Option<Selection> {
         Some(Counter { .. }) => ("Counter it?", "Counter", "Skip counter"),
         Some(CopyCard { .. } | CopyStackObject { .. }) => ("Make a copy?", "Copy", "Don't copy"),
         Some(ChangeFace { .. }) => ("Change faces?", "Change face", "Keep this face"),
+        _ if step.proliferate_choice() => ("Proliferate?", "Proliferate", "Skip proliferate"),
         _ if matches!(
             step,
             Node::Choose {
@@ -1108,17 +1113,17 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
     Some(("Pay this cost?", words))
 }
 
-/// CR 109.5, 118.12: name a single alternative the chooser would perform.
-/// An opponent's decline may instead give the controller the effect.
-fn decline_action(choice: &Node, step: &Node) -> Option<String> {
+/// CR 109.5: whether `chooser` is the player who performs `step`.
+fn performed_by(chooser: &PlayerExpr, step: &Node) -> bool {
     use Verb::*;
-    let Node::Optional { chooser, .. } = choice else {
-        return None;
+    let verb = match step {
+        Node::Do(verb) => verb,
+        Node::Choose {
+            chooser: ChoiceBy::Decision { player },
+            ..
+        } => return player == chooser,
+        _ => return false,
     };
-    if !chooser.is_you() {
-        return None;
-    }
-    let verb = step.verb()?;
     match verb {
         Draw { player, .. }
         | Discard { player, .. }
@@ -1131,12 +1136,24 @@ fn decline_action(choice: &Node, step: &Node) -> Option<String> {
         | CreateTokens {
             controller: player, ..
         }
-        | CopyStackObject { copier: player, .. }
-            if player != chooser =>
-        {
-            return None;
-        }
-        _ => {}
+        | CopyStackObject { copier: player, .. } => player == chooser,
+        _ => chooser.is_you(),
+    }
+}
+
+/// CR 109.5, 118.12: name a single alternative the chooser would perform.
+/// An opponent's decline may instead give the controller the effect.
+fn decline_action(choice: &Node, step: &Node) -> Option<String> {
+    use Verb::*;
+    let Node::Optional { chooser, .. } = choice else {
+        return None;
+    };
+    if !chooser.is_you() {
+        return None;
+    }
+    let verb = step.verb()?;
+    if !performed_by(chooser, step) {
+        return None;
     }
     if let CreateTokens { parts, .. } = verb
         && let [part] = parts.as_slice()
@@ -1162,31 +1179,109 @@ pub(in crate::engine) fn answer_words(
     }
     let (words, no) = optional_words(txn, task, node);
     if accepted {
-        words.map(|(_, yes)| yes.into())
+        words.map(|(_, yes)| yes)
     } else {
         no
     }
+}
+
+/// The words an optional effect is offered with.
+struct StepWords {
+    prompt: String,
+    yes: String,
+    no: &'static str,
+    /// `no` declines more than the first step.
+    several: bool,
+}
+
+/// The steps of `node` in order, whatever sequences they are nested in.
+fn steps(node: &Node) -> Vec<&Node> {
+    match node {
+        Node::Seq(nested) => nested.iter().flat_map(steps).collect(),
+        _ => vec![node],
+    }
+}
+
+/// CR 608.2c-d: the words of an optional effect. Two steps that both have
+/// words are named together; more than two only say that declining skips them
+/// all. A step another player performs is never named as the chooser's.
+/// The shuffle that ends a search is part of it and is not named.
+fn step_words(node: &Node) -> Option<StepWords> {
+    let (prompt, yes, no) = optional_step(node).and_then(action_words)?;
+    let alone = |no, several| {
+        Some(StepWords {
+            prompt: prompt.into(),
+            yes: yes.into(),
+            no,
+            several,
+        })
+    };
+    let Node::Optional {
+        chooser,
+        node: body,
+        ..
+    } = node
+    else {
+        return alone(no, false);
+    };
+    let mut steps = steps(body);
+    steps.dedup_by(|next, prior| {
+        matches!(prior.verb(), Some(Verb::Search { .. }))
+            && matches!(next.verb(), Some(Verb::Shuffle { .. }))
+    });
+    let words: Vec<_> = steps.iter().filter_map(|step| action_words(step)).collect();
+    match words.as_slice() {
+        [_, _, _, ..] => alone("Skip all", true),
+        [_, (then, and, _)] if steps.len() == 2 => {
+            // "Have them lose life?" always speaks of another player.
+            let own = |step: &&Node| {
+                performed_by(chooser, step) && !matches!(step.verb(), Some(Verb::LoseLife { .. }))
+            };
+            if !steps.iter().all(own) {
+                return alone("Skip both", true);
+            }
+            Some(StepWords {
+                prompt: joined(prompt.trim_end_matches('?'), then.trim_end_matches('?')) + "?",
+                yes: joined(yes, and),
+                no: "Skip both",
+                several: true,
+            })
+        }
+        _ => alone(no, false),
+    }
+}
+
+/// "Draw a card and proliferate"; two steps with the same words say them once.
+fn joined(first: &str, then: &str) -> String {
+    if first == then {
+        return first.into();
+    }
+    let (initial, rest) = then.split_at(1);
+    format!("{first} and {}{rest}", initial.to_lowercase())
 }
 
 fn optional_words(
     txn: &RulesTxn,
     task: &kir::Task,
     node: &Node,
-) -> (Option<(&'static str, &'static str)>, Option<String>) {
+) -> (Option<(String, String)>, Option<String>) {
     let words = match node {
-        Node::Optional { chooser, up_to, .. } if chooser.is_group() || *up_to => Some((
-            if *up_to {
-                "Draw how many?"
+        Node::Optional { chooser, up_to, .. } if chooser.is_group() || *up_to => Some(StepWords {
+            prompt: if *up_to {
+                "Draw how many?".into()
             } else {
-                "Draw a card?"
+                "Draw a card?".into()
             },
-            "Draw",
-            "Skip draw",
-        )),
-        _ => optional_step(node).and_then(action_words),
+            yes: "Draw".into(),
+            no: "Skip draw",
+            several: false,
+        }),
+        _ => step_words(node),
     };
     let decline = task.on_decline(txn);
+    let several = words.as_ref().is_some_and(|words| words.several);
     let no = match (optional_step(node).and_then(Node::verb), decline) {
+        (_, None) if several => None,
         (Some(Verb::Move { what, .. }), None) => {
             super::decline::unmoved(txn, task, what).map(str::to_owned)
         }
@@ -1197,8 +1292,8 @@ fn optional_words(
         }
         _ => decline.and_then(|step| decline_action(node, step)),
     }
-    .or_else(|| words.map(|(_, _, no)| no.to_owned()));
-    (words.map(|(prompt, yes, _)| (prompt, yes)), no)
+    .or_else(|| words.as_ref().map(|words| words.no.to_owned()));
+    (words.map(|words| (words.prompt, words.yes)), no)
 }
 
 fn optional_step(node: &Node) -> Option<&Node> {
@@ -1218,7 +1313,11 @@ fn optional_step(node: &Node) -> Option<&Node> {
 // operand, never a host or another target of the same instruction.
 fn named_prompt(txn: &RulesTxn, viewer: PlayerId, node: &Node, prompt: &str) -> Option<String> {
     let stem = prompt.strip_suffix(" it?")?;
-    let verb = optional_step(node)?.verb()?;
+    let step = optional_step(node)?;
+    // Two joined steps may each mean another object.
+    let verb = step
+        .verb()
+        .filter(|_| action_words(step).is_some_and(|words| words.0 == prompt))?;
     let target_slot = |set: &SetExpr| match set {
         SetExpr::One {
             object: Ref::Target { slot },
@@ -1386,9 +1485,12 @@ pub(super) fn optional(
                 } else {
                     let (words, decline) = optional_words(txn, task, node);
                     if let (Some((prompt, yes)), Some(no)) = (words, &decline) {
-                        let prompt = named_prompt(txn, d.player, node, prompt)
-                            .unwrap_or_else(|| prompt.into());
-                        (prompt, yes.into(), no.clone())
+                        let prompt = if prompt.chars().count() > 36 {
+                            use_source(txn, d.player, ctx).0
+                        } else {
+                            named_prompt(txn, d.player, node, &prompt).unwrap_or(prompt)
+                        };
+                        (prompt, yes, no.clone())
                     } else {
                         let (prompt, yes, no) = payment_offer(task, node)
                             .unwrap_or_else(|| use_source(txn, d.player, ctx));

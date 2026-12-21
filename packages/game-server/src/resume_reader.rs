@@ -207,11 +207,14 @@ impl ReadSource {
 
 #[derive(serde::Deserialize)]
 struct BootstrapProfile {
-    config: BootstrapConfigProfile,
+    config: StartProfile,
 }
+/// A `MatchStart`, read only as far as its profile.
 #[derive(serde::Deserialize)]
-struct BootstrapConfigProfile {
-    profile: String,
+#[serde(rename_all = "snake_case")]
+enum StartProfile {
+    Decks { profile: String },
+    Board(serde::de::IgnoredAny),
 }
 
 impl CommittedReader {
@@ -234,10 +237,14 @@ impl CommittedReader {
                 let (version, parsed, _): (u32, BootstrapProfile, String) =
                     serde_json::from_str(bootstrap)
                         .map_err(|_| "reader bootstrap profile unavailable")?;
-                if version != 1 || parsed.config.profile.is_empty() {
+                let profile = match parsed.config {
+                    StartProfile::Decks { profile } => profile,
+                    StartProfile::Board(_) => mtg_core::BOARD_PROFILE.into(),
+                };
+                if version != 1 || profile.is_empty() {
                     return Err("reader bootstrap profile unavailable".into());
                 }
-                Ok(parsed.config.profile)
+                Ok(profile)
             },
         )
     }
@@ -273,7 +280,7 @@ impl CommittedReader {
         let bootstrap: String = tx
             .prepare_cached("SELECT CASE WHEN typeof(value)='text' AND length(CAST(value AS BLOB))<=?1 THEN value ELSE NULL END FROM metadata WHERE key='bootstrap'")
             .map_err(|_| "reader bootstrap unavailable")?
-            .query_row([store::MAX_RECORD_BYTES as i64], |r| r.get(0))
+            .query_row([store::MAX_BOOTSTRAP_BYTES as i64], |r| r.get(0))
             .map_err(|_| "reader bootstrap unavailable")?;
         if generation != self.source.descriptor.generation.to_string()
             || mtg_contracts::sha256(bootstrap.as_bytes())

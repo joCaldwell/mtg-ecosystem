@@ -106,12 +106,10 @@ format-1 sessions migrate or restart explicitly, never misread).
    owns stops (Standard; held Ctrl = full control) and trigger rules; host sees
    plain passes. `PlayLog` diffs seen views. Remaining: graveyard order (SDK-3),
    event list; Dice and Concede await client support.
-4. **Engine on/off (future goal).** Build a board by hand, then hand off to an
-   engine entry point that loads manual state. Two Forge-style verbs: *place*
-   (no triggers) and *cast* (through stack); edits only at priority boundaries;
-   manual-only facts (free P/T, custom counters) reject on import, never guessed.
-   Keep playtest objects engine-shaped: zone, owner, controller, tapped, face,
-   face-down, entered turn, attack target, counter kinds, attachments, commander.
+4. **Rules on from a board.** A board built by hand starts a new game with the
+   rules on; the playtest stays as it was. While rules are on nothing is placed or
+   cast by hand. Free-text counters load. Hand-set power/toughness and any other
+   fact the engine can't take are refused, all at once, never guessed.
 
 ## Working method
 
