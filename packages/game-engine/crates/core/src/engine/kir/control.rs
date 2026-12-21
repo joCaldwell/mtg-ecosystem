@@ -514,7 +514,7 @@ impl Task {
             Ref::EventObject { role } => entry
                 .kind
                 .event_binding()?
-                .measured_object(txn, *role)
+                .measured_object(txn, *role)?
                 .ok_or("missing action participant")?,
             Ref::Target { slot } => {
                 let Resolved::Present(target) = txn.evaluated_object(self, object)? else {

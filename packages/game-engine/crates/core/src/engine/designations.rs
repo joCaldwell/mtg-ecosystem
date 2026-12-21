@@ -337,7 +337,7 @@ fn collect_designation_trigger(
     };
     let binding = txn.followup_event_binding(&witness)?;
     txn.enqueue_trigger(
-        EffectiveTriggerAbility::Rule { ability },
+        (EffectiveTriggerAbility::Rule { ability }, None),
         monarch.into(),
         None,
         None,

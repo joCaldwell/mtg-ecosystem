@@ -10246,6 +10246,38 @@
       ],
       "type": "object"
     },
+    "VisibleComponent": {
+      "additionalProperties": false,
+      "description": "CR 731.2: one card or token of a merged permanent, as one viewer sees it.",
+      "properties": {
+        "face_down": {
+          "description": "CR 731.2e: it is face down, on top or covered.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Its printed or token name; absent where the viewer may not look.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "oracle_id": {
+          "description": "The printed card; empty for a token and for a face-down card this\nviewer may not look at (CR 708.5).",
+          "type": "string"
+        },
+        "text": {
+          "description": "CR 702.140e: the rules text its abilities have here, as its own or\ncopied values print it; absent for a component that gives none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "oracle_id"
+      ],
+      "type": "object"
+    },
     "VisibleCopyExceptions": {
       "additionalProperties": false,
       "description": "CR 707.9b: display summary of a copy's exceptions over `copied_oracle_id`.",
@@ -11326,6 +11358,13 @@
         },
         "marked_damage": {
           "$ref": "#/$defs/ExactQuantity"
+        },
+        "merged": {
+          "description": "CR 731.2: every card and token a merged permanent is, topmost first;\nempty for any other object. This row's own identity (`oracle_id`,\n`names`, `token`) is the topmost one's.",
+          "items": {
+            "$ref": "#/$defs/VisibleComponent"
+          },
+          "type": "array"
         },
         "names": {
           "description": "CR 201.2: the object's names, published with its identity. Empty for\na face-down object or a card exiled face down, which\nhave no name (CR 708.2a, 406.3a); absent when unpublished.",

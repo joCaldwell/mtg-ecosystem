@@ -905,6 +905,7 @@ fn sync_visible_object_in_place(
 ) {
     let VisibleObject {
         faces,
+        merged,
         face_down,
         exiled_by,
         exile_permission,
@@ -966,6 +967,9 @@ fn sync_visible_object_in_place(
     }
     if old.faces != *faces {
         target.faces.clone_from(faces);
+    }
+    if old.merged != *merged {
+        target.merged.clone_from(merged);
     }
     if old.exiled_by != *exiled_by {
         target.exiled_by = exiled_by.as_ref().map(ObjectHandle::from);

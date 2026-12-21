@@ -381,7 +381,9 @@ fn collect_pass(
         let chosen = object
             .and_then(|object| object.entry_selection.as_ref())
             .and_then(|selection| selection.chosen_type());
-        for (ability, definition) in abilities {
+        for held in abilities {
+            let (ability, definition) = (held.ability, held.definition);
+            let printed = || held.key.ok_or("printed trigger without its values key");
             for pattern in definition.condition.event_alternatives() {
                 if pattern.casts_source() != object.is_some_and(|object| object.zone == Zone::Stack)
                     || split.is_some_and(|back| pattern.looks_back() != back)
@@ -428,7 +430,7 @@ fn collect_pass(
                         (EffectiveTriggerAbility::Intrinsic { index }, Some(object)) => {
                             Ok(TriggerUse {
                                 source: object.id,
-                                key: observers.values_key(object.id)?,
+                                key: printed()?,
                                 ability: index,
                             })
                         }
@@ -445,7 +447,7 @@ fn collect_pass(
                         (EffectiveTriggerAbility::Intrinsic { index }, Some(object)) => {
                             live_txn.state.rules.action_uses.contains(&ActionUse {
                                 source: object.id,
-                                key: observers.values_key(object.id)?,
+                                key: printed()?,
                                 ability: index,
                                 player: you,
                             })
@@ -665,10 +667,7 @@ fn collect_pass(
                                 &TriggerInstance {
                                     ability,
                                     source: object.map(|object| object.id),
-                                    key: match &source_facts {
-                                        Some(facts) => observers.fact_key(facts)?,
-                                        None => None,
-                                    },
+                                    key: held.key,
                                     controller: you,
                                     source_facts: source_facts.as_ref(),
                                     witness: &matched_witness,
@@ -797,7 +796,7 @@ fn collect_pass(
                             *ordinal = index / times;
                         }
                         txn.enqueue_trigger(
-                            ability,
+                            (ability, held.key),
                             players,
                             source_facts,
                             grantor,

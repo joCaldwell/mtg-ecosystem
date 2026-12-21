@@ -182,16 +182,42 @@ pub(in crate::engine) fn grant_place(grant: GrantKey) -> (u8, u32, u32) {
 
 /// CR 113.7a, 113.10a: the values of the face a live grant reads: the
 /// static grantor's now, the face whose program created the effect, or the
-/// face a borrowed ability is printed on.
-pub(in crate::engine) fn grant_face_key(
+/// face a borrowed ability is printed on (CR 607.2a); and the grant as a record of it names it on that face, which is one
+/// component's of a merged grantor (CR 702.140e).
+pub(in crate::engine) fn grant_origin(
     txn: &RulesTxn,
     grant: GrantKey,
-) -> Result<copiable_identity::ValuesKey, String> {
-    match grant {
-        GrantKey::Static { grantor, .. } => txn.values_key(grantor),
-        GrantKey::Effect { effect, .. } => Ok(grant_effect(txn, effect)?.origin.face_key()),
-        GrantKey::Borrowed { member, .. } => Ok(copiable_identity::ValuesKey::of_card(member)),
-    }
+) -> Result<(copiable_identity::ValuesKey, GrantKey), String> {
+    Ok(match grant {
+        GrantKey::Static {
+            grantor,
+            static_ability,
+            change,
+        } => {
+            let (key, static_ability) = txn.static_origin(grantor, static_ability)?;
+            (
+                key,
+                GrantKey::Static {
+                    grantor,
+                    static_ability,
+                    change,
+                },
+            )
+        }
+        GrantKey::Effect { effect, .. } => (grant_effect(txn, effect)?.origin.face_key(), grant),
+        GrantKey::Borrowed { member, .. } => (copiable_identity::ValuesKey::of_card(member), grant),
+    })
+}
+
+/// A triggered ability an object or emblem has, as a trigger records it.
+pub(in crate::engine) struct HeldTrigger<'a> {
+    pub ability: EffectiveTriggerAbility,
+    /// CR 113.7a: the values the ability is read from: for a printed one
+    /// those of the merged component that prints it (CR 702.140e). A granted
+    /// one names its grantor's itself, and here the holder's; face-down and
+    /// merged holders and emblems have no one key.
+    pub key: Option<copiable_identity::ValuesKey>,
+    pub definition: &'a mtg_contracts::TriggeredAbility,
 }
 
 /// CR 113.7: the object that granted the live grant `grant`: a static's
@@ -449,7 +475,7 @@ impl RulesTxn {
     pub(in crate::engine) fn object_triggered_abilities(
         &self,
         object: ObjectId,
-    ) -> Result<Vec<(EffectiveTriggerAbility, &mtg_contracts::TriggeredAbility)>, String> {
+    ) -> Result<Vec<HeldTrigger<'_>>, String> {
         object_triggered_abilities(self, object)
     }
 
@@ -1013,7 +1039,7 @@ fn granted_activated_abilities(
 fn object_triggered_abilities(
     txn: &RulesTxn,
     object: ObjectId,
-) -> Result<Vec<(EffectiveTriggerAbility, &mtg_contracts::TriggeredAbility)>, String> {
+) -> Result<Vec<HeldTrigger<'_>>, String> {
     let mut abilities = vec![];
     let definition = txn.copiable_definition(object)?;
     if !definition.triggered.is_empty() && !txn.printed_abilities_lost(object)? {
@@ -1036,19 +1062,29 @@ fn object_triggered_abilities(
                     _ => None,
                 },
             );
-        let face_down = FaceDown::ability_origin(txn, txn.current(object)?)?;
-        for (index, ability) in definition.triggered.iter().enumerate() {
+        let values = txn.copiable_values(copiable_identity::CopiableView::Live(object))?;
+        for (index, definition) in definition.triggered.iter().enumerate() {
             let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
             if let Some(word) = anchor.and_then(|choice| choice.linked_word(index))
                 && chosen != Some(word)
             {
                 continue;
             }
-            let identity = match face_down {
-                Some(origin) => EffectiveTriggerAbility::FaceDown { origin, index },
-                None => EffectiveTriggerAbility::Intrinsic { index },
+            let (ability, key) = match FaceDown::ability_origin(txn, txn.current(object)?, index)? {
+                Some((origin, index)) => {
+                    (EffectiveTriggerAbility::FaceDown { origin, index }, None)
+                }
+                None => {
+                    let (key, index) =
+                        values.origin(copiable_identity::AbilityList::Triggered, index)?;
+                    (EffectiveTriggerAbility::Intrinsic { index }, Some(key))
+                }
             };
-            abilities.push((identity, ability));
+            abilities.push(HeldTrigger {
+                ability,
+                key,
+                definition,
+            });
         }
     }
     // CR 707.9a, 613.1a: copied abilities exist independently of layer-6 grants.
@@ -1056,33 +1092,51 @@ fn object_triggered_abilities(
         for &origin in txn.gained_abilities(holder) {
             match origin.resolve(txn)? {
                 copiable_identity::Gained::Activated(_) => {}
-                copiable_identity::Gained::Triggered(a) => {
+                copiable_identity::Gained::Triggered(definition) => {
                     if !txn.printed_abilities_lost(object)? {
-                        abilities.push((EffectiveTriggerAbility::Gained { gained: origin }, a));
+                        abilities.push(HeldTrigger {
+                            ability: EffectiveTriggerAbility::Gained { gained: origin },
+                            key: Some(origin.key),
+                            definition,
+                        });
                     }
                 }
             }
         }
     }
+    let mut granted = vec![];
     let summary = txn.static_summary();
     if summary.unresolved || summary.grant_ability || !txn.state.rules.effects.is_empty() {
         for (grant, ability) in txn.granted_abilities(object, None)? {
             if let GrantedRef::Triggered(ability) = ability {
-                let key = grant_face_key(txn, grant)?;
-                abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
+                granted.push((grant_origin(txn, grant)?, ability));
             }
         }
     }
     if txn.current(object).is_ok_and(|o| o.zone == Zone::Stack) {
         for (grant, ability) in spell_granted_triggers(txn, object)? {
-            let key = grant_face_key(txn, grant)?;
-            abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
+            granted.push((grant_origin(txn, grant)?, ability));
         }
         for grant in effect_granted_triggers(txn, object)? {
-            let key = grant_face_key(txn, grant)?;
+            let (key, grant) = grant_origin(txn, grant)?;
             let ability = granted_triggered(txn.face_definition(key)?, grant)?;
-            abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
+            granted.push(((key, grant), ability));
         }
+    }
+    if !granted.is_empty() {
+        let holder = txn
+            .copiable_values(copiable_identity::CopiableView::Live(object))?
+            .key()
+            .ok();
+        abilities.extend(
+            granted
+                .into_iter()
+                .map(|((key, grant), definition)| HeldTrigger {
+                    ability: EffectiveTriggerAbility::Granted { grant, key },
+                    key: holder,
+                    definition,
+                }),
+        );
     }
     Ok(abilities)
 }

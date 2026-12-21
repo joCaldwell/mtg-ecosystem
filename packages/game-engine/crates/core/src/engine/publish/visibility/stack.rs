@@ -79,14 +79,20 @@ fn visible_pending_trigger(
         EffectiveTriggerAbility::Rule { ability } => Some(ability.label().into()),
         _ => txn.trigger_source_label(trigger.source_key, trigger.ability, trigger.own_grant()),
     };
+    let kept = trigger.source_facts.as_ref();
     let oracle_id = trigger
         .source
         .filter(|_| !matches!(trigger.ability, EffectiveTriggerAbility::FaceDown { .. }))
-        .map(|source| txn.visible_ability_oracle_id(source))
+        .map(
+            |source| match component_oracle_id(txn, kept, trigger.source_key)? {
+                Some(oracle_id) => Ok(oracle_id),
+                None => txn.visible_ability_oracle_id(source).map(str::to_owned),
+            },
+        )
         .transpose()?;
-    let source_name = match (oracle_id, trigger.source) {
+    let source_name = match (&oracle_id, trigger.source) {
         (Some(oracle_id), Some(source)) => {
-            txn.visible_ability_source_name(oracle_id, source, trigger.source_facts.as_ref())?
+            txn.visible_ability_source_name(oracle_id, source, kept)?
         }
         _ => None,
     };
@@ -101,7 +107,7 @@ fn visible_pending_trigger(
             .ok_or("missing trigger handle")?
             .clone(),
         source,
-        oracle_id: oracle_id.map(str::to_owned),
+        oracle_id,
         source_name: source_name.map(str::to_owned),
         ability: txn.visible_trigger_ability(
             trigger.ability,
@@ -109,6 +115,18 @@ fn visible_pending_trigger(
             viewer,
         )?,
     })
+}
+/// CR 113.7a, 702.140e: the card that printed a merged permanent's ability;
+/// none for a source that `kept` never saw merged.
+fn component_oracle_id(
+    txn: &RulesTxn,
+    kept: Option<&ObjectBefore>,
+    key: Option<copiable_identity::ValuesKey>,
+) -> Result<Option<String>, String> {
+    match (kept, key) {
+        (Some(facts), Some(key)) if !facts.merged.is_empty() => txn.key_oracle_id(key),
+        _ => Ok(None),
+    }
 }
 /// CR 113.7a: a granted ability's grant as announced, with the handles its
 /// record kept: a static's grantor, or the granting effect. Either may be
@@ -228,6 +246,7 @@ pub(in crate::engine) fn stack_ability_source(
     let Some(source) = instance.source.filter(|_| !instance.kind.is_spell()) else {
         return Ok(AbilitySource::default());
     };
+    let kept = instance.source_facts.as_ref();
     let oracle_id = match instance.kind {
         // The announced object handle identifies the source even after CR 708.9.
         StackKind::Triggered {
@@ -249,9 +268,11 @@ pub(in crate::engine) fn stack_ability_source(
         } => txn
             .key_oracle_id(instance.program_key()?)?
             .unwrap_or_default(),
-        _ => txn.visible_ability_oracle_id(source)?.into(),
+        _ => match component_oracle_id(txn, kept, instance.source_key)? {
+            Some(oracle_id) => oracle_id,
+            None => txn.visible_ability_oracle_id(source)?.into(),
+        },
     };
-    let kept = instance.source_facts.as_ref();
     let name = txn.visible_ability_source_name(&oracle_id, source, kept)?;
     Ok(AbilitySource {
         // CR 708.2: only values that name a token name its creator.

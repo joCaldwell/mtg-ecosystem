@@ -106,6 +106,17 @@ impl Walk<'_, '_> {
                     kind("unlinked payment count")
                 }
             }
+            // CR 702.140d: only an ability of the merged permanent counts it.
+            Amount::Mutations {} => {
+                if self.scan
+                    || (self.env.context != Context::Spell
+                        && self.env.source_zone == FunctioningZone::Battlefield)
+                {
+                    Ok(())
+                } else {
+                    kind("mutation count without a permanent")
+                }
+            }
             // CR 601.2f: read only as a spell cost change's multiplier.
             Amount::SpellTargets { .. } => scope("a spell's target count is read only by its cost"),
             // CR 903.4f: read only as an activation's life cost.
@@ -378,6 +389,7 @@ impl Walk<'_, '_> {
                 ..
             }
             | Amount::CostPayments { .. }
+            | Amount::Mutations {}
             | Amount::History { .. } => Ok(()),
             // CR 102.3, 608.2h: the controller's live opponents.
             Amount::CountPlayers { players } if players.is_opponents_of_you() => Ok(()),

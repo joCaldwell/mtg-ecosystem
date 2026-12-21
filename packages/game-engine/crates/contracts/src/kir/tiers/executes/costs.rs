@@ -38,6 +38,7 @@ pub(super) fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                             crate::EVOKE_COST
                                 | crate::DASH_COST
                                 | crate::OVERLOAD_COST
+                                | crate::MUTATE_COST
                                 | crate::DISTURB_COST
                                 | crate::SPECTACLE_COST
                                 | crate::PRINTED_ALTERNATIVE_COST

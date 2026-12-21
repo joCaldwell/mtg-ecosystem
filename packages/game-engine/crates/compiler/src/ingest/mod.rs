@@ -266,7 +266,7 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
         return Err(invalid("source", "missing or mismatched card identity"));
     }
     let layout = match source.layout.as_str() {
-        "normal" | "saga" | "class" | "leveler" => FaceLayout::Single,
+        "normal" | "saga" | "class" | "leveler" | "mutate" => FaceLayout::Single,
         "modal_dfc" => FaceLayout::ModalDoubleFaced,
         "transform" => FaceLayout::Transforming,
         "adventure" => FaceLayout::Adventurer,

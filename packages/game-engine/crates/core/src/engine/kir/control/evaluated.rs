@@ -36,6 +36,25 @@ pub(super) struct ResultObject {
     /// CR 608.2h: the object as it last existed in the public zone it left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_known: Option<Box<ObjectBefore>>,
+    /// CR 731.3: each object a merged permanent became; empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    components: Vec<ComponentMove>,
+}
+
+impl ResultObject {
+    /// CR 731.3c: every new object this member became, with its zone.
+    fn arrivals(&self) -> impl Iterator<Item = ComponentMove> + '_ {
+        let own = self
+            .successor
+            .zip(self.destination)
+            .filter(|_| self.components.is_empty())
+            .map(|(successor, destination)| ComponentMove {
+                previous: self.prior,
+                successor,
+                destination,
+            });
+        own.into_iter().chain(self.components.iter().cloned())
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

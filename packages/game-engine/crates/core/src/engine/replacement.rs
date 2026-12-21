@@ -24,8 +24,10 @@ use mtg_contracts::kir::PlayerAction;
 use mtg_contracts::kir::{
     CounterKind, CounterRecipients, EntryChoiceSpec, QuantityEvent, ReplacementOrigin, StaticRule,
 };
+mod merged;
 mod movement;
 mod tokens;
+pub(super) use merged::settle_merged;
 pub use movement::MoveOffer;
 pub(super) use movement::{entry_rules, paid_move_destination, settle_move};
 pub(super) use tokens::{TokenRow, token_quantities};
@@ -171,18 +173,40 @@ pub enum ReplacementChoice {
     Destroy {
         offered: Vec<EffectKey>,
     },
+    /// CR 731.3a-b: the order in which `zone` takes the cards that were one
+    /// merged permanent.
+    Arrange {
+        cards: Vec<ObjectId>,
+        zone: Zone,
+    },
 }
 
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplacementAnswer {
-    Order { key: ReplacementKey },
-    Entry { selection: EntrySelection },
-    EntryCopy { original: Option<ObjectId> },
-    Move { key: Option<MoveReplacementKey> },
-    EntryQuestion { given: kir::EntryAnswer },
-    Destroy { effect: EffectKey },
+    Order {
+        key: ReplacementKey,
+    },
+    Entry {
+        selection: EntrySelection,
+    },
+    EntryCopy {
+        original: Option<ObjectId>,
+    },
+    Move {
+        key: Option<MoveReplacementKey>,
+    },
+    EntryQuestion {
+        given: kir::EntryAnswer,
+    },
+    Destroy {
+        effect: EffectKey,
+    },
+    /// First on top.
+    Arrange {
+        order: Vec<ObjectId>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -895,6 +919,10 @@ fn replacement_candidates(
                 choice: ReplacementOption::Destroy { effect },
             })
             .collect(),
+        ReplacementChoice::Arrange { cards, .. } => (0..cards.len())
+            .map(|index| u8::try_from(index).map(|index| Candidate::Instruction { index }))
+            .collect::<Result<_, _>>()
+            .map_err(|_| "too many merged cards")?,
     })
 }
 fn distinct_sources(offered: &[ReplacementKey]) -> Result<Vec<ObjectId>, String> {
@@ -921,8 +949,10 @@ fn replacement_order_request(
     if let ReplacementChoice::Move { offer } = &request.choice
         && offer.commander_consent
     {
+        let permanent = request.object().ok_or("missing commander subject")?;
         return Ok(Some(txn.commander_decision(
-            request.object().ok_or("missing commander subject")?,
+            permanent,
+            offer.component.unwrap_or(permanent).card,
             offer.proposed,
             commander_answers(order),
         )));
@@ -935,6 +965,15 @@ fn replacement_order_request(
         )));
     }
     let mut candidates = txn.replacement_candidates(request)?;
+    let affected = match request.holder {
+        TargetEntity::Player { .. } => Some(request.holder),
+        TargetEntity::Object { .. } => request.shown.map(|object| TargetEntity::Object { object }),
+    };
+    if matches!(request.choice, ReplacementChoice::Arrange { .. }) {
+        let count = candidates.len() as u32;
+        let reason = Reason::Replacement { affected };
+        return Ok(Some(txn.order(request.chooser, reason, candidates, count)));
+    }
     let allowed = (0..candidates.len() as u32).collect();
     // CR 707.5: "you may" lets the chooser pick no original.
     let min = match request.choice {
@@ -947,14 +986,7 @@ fn replacement_order_request(
     });
     Ok(Some(txn.decision(
         request.chooser,
-        Reason::Replacement {
-            affected: match request.holder {
-                TargetEntity::Player { .. } => Some(request.holder),
-                TargetEntity::Object { .. } => {
-                    request.shown.map(|object| TargetEntity::Object { object })
-                }
-            },
-        },
+        Reason::Replacement { affected },
         candidates,
         Shape::Pick {
             slots: vec![Slot {
@@ -981,9 +1013,15 @@ pub(super) fn commander_answers(order: &PendingOrder) -> Vec<(ObjectId, bool)> {
             };
             offer
                 .commander_consent
-                .then_some((answer.request.object()?, key.is_some()))
+                .then_some((offer.component.or(answer.request.object())?, key.is_some()))
         })
         .collect()
+}
+
+/// Whether `order` holds each of `cards` once.
+fn arranges(cards: &[ObjectId], order: &[ObjectId]) -> bool {
+    let set: BTreeSet<_> = order.iter().collect();
+    order.len() == cards.len() && set == cards.iter().collect()
 }
 
 fn order_answer(request: &OrderRequest, input: &PendingInput) -> Result<OrderAnswer, String> {
@@ -1004,6 +1042,22 @@ fn order_answer(request: &OrderRequest, input: &PendingInput) -> Result<OrderAns
         return Ok(OrderAnswer {
             request: request.clone(),
             chosen: ReplacementAnswer::EntryCopy { original },
+        });
+    }
+    if let ReplacementChoice::Arrange { cards, .. } = &request.choice {
+        let order = input.rows()?.into_iter().map(|row| match row {
+            Candidate::Instruction { index } => cards.get(usize::from(*index)).copied(),
+            _ => None,
+        });
+        let order: Vec<_> = order
+            .collect::<Option<_>>()
+            .ok_or("arranged card outside its offer")?;
+        if !arranges(cards, &order) {
+            return Err("invalid order of a merged permanent's cards".into());
+        }
+        return Ok(OrderAnswer {
+            request: request.clone(),
+            chosen: ReplacementAnswer::Arrange { order },
         });
     }
     let chosen = match (&request.choice, input.one()?) {
@@ -1158,7 +1212,8 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
                     ReplacementChoice::EntryCopy { .. },
                     ReplacementAnswer::EntryCopy { original },
                 ) => original.is_none_or(|object| txn.current(object).is_ok()),
-                (ReplacementChoice::Move { .. }, ReplacementAnswer::Move { .. }) => request
+                (ReplacementChoice::Move { .. }, ReplacementAnswer::Move { .. })
+                | (ReplacementChoice::Arrange { .. }, ReplacementAnswer::Arrange { .. }) => request
                     .object()
                     .is_some_and(|object| txn.current(object).is_ok()),
                 // CR 616.1: a replacement that left is offered no more. With
@@ -1308,6 +1363,12 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                 Some(object) => destruction::offer_is_live(txn, object, offered)?,
                 None => false,
             },
+            ReplacementChoice::Arrange { cards, .. } => request
+                .object()
+                .and_then(|object| txn.current(object).ok())
+                .is_some_and(|row| {
+                    cards.len() > 1 && cards.iter().all(|card| row.merged.contains(card))
+                }),
             _ => request.object().is_some(),
         };
         if !valid || requests.contains(&request) {
@@ -1405,6 +1466,9 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
             ) => RulesTxn::entry_answer_offered(question, answer),
             (ReplacementChoice::Destroy { offered }, ReplacementAnswer::Destroy { effect }) => {
                 offered.contains(effect)
+            }
+            (ReplacementChoice::Arrange { cards, .. }, ReplacementAnswer::Arrange { order }) => {
+                arranges(cards, order)
             }
             _ => false,
         };
