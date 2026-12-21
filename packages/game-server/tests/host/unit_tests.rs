@@ -2733,7 +2733,8 @@ mod worker {
             worker.clock(ClockControl::Pause, now(worker)).unwrap();
         };
         // A reader far behind a burst (bots finishing a game) still pages
-        // every entry from memory, across recovery too.
+        // every entry from memory; replaying records after the last snapshot
+        // (none here) rebuilds the same ring.
         burst(&mut worker, 600);
         let head = worker.host.viewer_cursors[0];
         let pages = |worker: &Worker| {
