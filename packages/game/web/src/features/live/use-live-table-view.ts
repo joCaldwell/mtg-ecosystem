@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import type { PlayAdapter, PlayCard, PlayReveal, PlayTableModel } from '@multiverse/game-ui';
+import { useMemo } from 'react';
+import type { PlayCard, PlayReveal, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import type { TablePairing } from '../../decisions/table-pairing.ts';
@@ -30,7 +30,6 @@ export interface LiveTableViewInput {
   /** The open pick is among permanents on the battlefield. */
   readonly boardPick: boolean;
   readonly picks: TableDraft;
-  readonly adapter: PlayAdapter;
   readonly move: Move | null;
   readonly payment: LivePayment;
   readonly acting: number | null;
@@ -48,7 +47,7 @@ export interface LiveTableViewInput {
  * beat-held seat stats and stack) plus coin/dice and reveal notices. */
 export function useLiveTableView({
   own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
-  request, asked, explanation, current, pick, pairing, boardPick, picks, adapter, move, payment,
+  request, asked, explanation, current, pick, pairing, boardPick, picks, move, payment,
   acting, passing, beat, ended, coin, coinSources, onCoinDone, reveal, onRevealDone,
 }: LiveTableViewInput) {
   const bottoming = asked?.reason.reason === 'bottom_opening';
@@ -57,26 +56,13 @@ export function useLiveTableView({
   // The card a choice is about, such as a land entering, rings as what the
   // viewer is answering; it is not a pick.
   const about = current ? explanation?.about ?? pick?.subject?.handle ?? null : null;
-  // Copies a pick numbered apart (Lethal Scheme's next creature to connive)
-  // stay apart through the viewer's later choices from the same source, so
-  // no pile regroups and reflows between the steps. Held as "source|handles".
-  const [apart, setApart] = useState('');
-  const asker = explanation?.source?.object ?? '';
-  const split = current && !about ? pick?.options.flatMap(({ ordinal, handle }) => {
-    const offer = ordinal && handle ? adapter.candidate?.(handle) : null;
-    return offer && !offer.quiet && !offer.grouped ? [handle!] : [];
-  }).join(' ') ?? '' : null;
-  const numbered = split == null ? null : split && asker ? `${asker}|${split}` : '';
-  const stays = current ? !!asker && apart.startsWith(`${asker}|`) : request?.player === view.viewer;
-  const nextApart = numbered ?? (stays ? apart : '');
-  if (nextApart !== apart) setApart(nextApart);
   // Creatures or artifacts picked to tap for a cost show tapped, pending, as staged lands do.
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
 
   const shown = useMemo(() => {
     const base: PlayTableModel = current && pairing && asked ? withPairs(fronted, pairing, asked, picks)
-      : about ? withCurrent(fronted, about, nextApart.slice(nextApart.indexOf('|') + 1))
+      : about ? withCurrent(fronted, about)
       : (() => {
         // Cards chosen for the bottom sit lower and dimmer, as in the playtester.
         const bottom = current && bottoming && pick ? new Set(picks.flat().flatMap((index) => pick.options.filter((o) => o.index === index).map((o) => o.handle))) : null;
@@ -84,7 +70,7 @@ export function useLiveTableView({
       })();
     const marked = withSlotMarks(base, { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
     return withTapped(withMove(marked, move), new Set([...payment.staged.map(p => p.plan.source), ...costTaps, ...payment.tapReserved.keys()]), payment.payment?.tapped ?? null);
-  }, [current, fronted, pairing, asked, picks, bottoming, pick, payment.tapKey, move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, apart]);
+  }, [current, fronted, pairing, asked, picks, bottoming, pick, payment.tapKey, move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request]);
 
   // The table waits on another seat: its chip says so.
   const table = useMemo(() => {

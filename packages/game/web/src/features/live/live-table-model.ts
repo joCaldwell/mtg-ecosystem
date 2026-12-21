@@ -196,7 +196,9 @@ export function withSlotMarks(table: PlayTableModel, { view, chipNames, tones, r
     if (!rows) return card;
     // Identical sources need separate badges even when normally piled.
     const split = rows.some((row) => row.key.startsWith('original-') || row.key === 'hit' || row.key === 'kept' || row.key === 'chosen');
-    return { ...card, ...(split ? { stackKey: null } : {}), marks: [...rows.map((row) => ({ ...row, choice: true })), ...(card.marks ?? [])] };
+    // Picks for different targets keep their own numbers; alike picks for one share a pile.
+    const stackKey = split || !card.stackKey ? null : JSON.stringify([card.stackKey, ...rows.map((row) => row.key)]);
+    return { ...card, stackKey, marks: [...rows.map((row) => ({ ...row, choice: true })), ...(card.marks ?? [])] };
   };
   const next = mapCards(table, marked);
   return table.stack ? { ...next, stack: { ...table.stack, cards: table.stack.cards.map(marked) } } : next;
@@ -226,11 +228,9 @@ export function withMove(model: PlayTableModel, move: Move | null): PlayTableMod
 }
 
 /** The table with card `id`, in hand or on the battlefield, shown as what
- * the viewer is answering, and the cards `apart` (handles, space-separated)
- * out of their piles. Display only. */
-export function withCurrent(model: PlayTableModel, id: string, apart: string): PlayTableModel {
-  const alone = new Set(apart.split(' '));
-  return mapCards(model, (card) => card.id === id ? { ...card, current: true, stackKey: null } : alone.has(card.id) ? { ...card, stackKey: null } : card);
+ * the viewer is answering, out of its pile. Display only. */
+export function withCurrent(model: PlayTableModel, id: string): PlayTableModel {
+  return mapCards(model, (card) => card.id === id ? { ...card, current: true, stackKey: null } : card);
 }
 
 /** Every card in play and in hand, opponents' included, through `card`. */

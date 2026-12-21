@@ -393,7 +393,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({
     own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
-    request, asked, explanation, current, pick, pairing, boardPick, picks: state.picks, adapter, move, payment,
+    request, asked, explanation, current, pick, pairing, boardPick, picks: state.picks, move, payment,
     acting: bar.acting, passing: autopilot.passing, beat, ended, coin, coinSources, onCoinDone, reveal, onRevealDone,
   });
 

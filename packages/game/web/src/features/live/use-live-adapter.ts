@@ -57,6 +57,8 @@ export function useLiveAdapter({
   move, browse, setBrowse, autopilot, payment, stage, form, stackMenu, printed, cardAt, rules, onRulesChange,
 }: LiveAdapterInput): PlayAdapter {
   const pileCards = model.pileCards;
+  // A target or sacrifice may turn on which copy can attack, so its pile parts there (CR 302.6).
+  const unready = useMemo(() => new Set(view.objects.flatMap((o) => o.controller === view.viewer && o.zone.zone === 'battlefield' && o.characteristics?.kind === 'creature' && !o.attack_ready ? [o.handle] : [])), [view]);
   const dropOn = (place: PlayPlace): string | null | undefined =>
     place.card ?? (place.zone === 'battlefield' ? (place.seat ? undefined : null) : place.zone.startsWith('seat:') ? place.zone : undefined);
   const dropPairs = (ids: readonly string[], handle: string | null) => declaring && asked ? dropTablePairs(asked, declaring, state.picks, ids, handle) : null;
@@ -193,7 +195,8 @@ export function useLiveAdapter({
       const actions = [...new Set(here.map((option) => option.action))];
       const action = verbs.length === 1 && actions.length === 1 ? actions[0] : undefined;
       return { label: places.length ? `${verb} ${places.join(', ')}` : verb, picked, ...(action ? { short: action } : {}),
-        ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet ? { quiet } : {}), ...(offers.length ? { offers: offers.map(({ label, mana }) => ({ label, quiet: mana })) } : {}) };
+        ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet ? { quiet } : {}), ...(!playing && unready.has(id) ? { unready: true } : {}),
+        ...(offers.length ? { offers: offers.map(({ label, mana }) => ({ label, quiet: mana })) } : {}) };
     },
     door: (id, half) => doorOption(id, half)?.label ?? null,
     openDoor: (id, half) => { const option = doorOption(id, half); if (option) take([option]); },
