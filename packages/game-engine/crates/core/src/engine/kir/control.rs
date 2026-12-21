@@ -24,6 +24,7 @@ use mtg_contracts::kir::{
 };
 mod evaluated;
 pub(super) use evaluated::denoted_players_in_frame;
+pub(in crate::engine) use queries::places_own_choice;
 mod procedure;
 use super::capacities::REPEAT_LIMIT;
 use evaluated::{StepDecisions, StepProgress, StepResults};
@@ -80,7 +81,8 @@ pub(in crate::engine) struct PublicChoice<'a> {
     pub chooser: PlayerId,
     pub member: PlayerId,
     pub picks: &'a [Pick],
-    pub fate: mtg_contracts::PickFate,
+    /// None when the instruction acts on what was picked.
+    pub fate: Option<mtg_contracts::PickFate>,
     pub answers: Vec<(PlayerId, bool)>,
 }
 
@@ -868,14 +870,14 @@ impl Task {
                 if *shown_to == Shown::All || *shown_to == Shown::Only(viewer))
         })
     }
-    pub(in crate::engine) fn public_choice(&self) -> Option<PublicChoice<'_>> {
+    pub(in crate::engine) fn public_choice(&self, node: &Node) -> Option<PublicChoice<'_>> {
         let (decider, remaining, picks, fate, answers) = match &self.stage {
             Stage::Step(StepProgress::Collect {
                 remaining,
                 chosen,
                 shown: Some(fate),
                 ..
-            }) => (None, remaining, chosen.as_slice(), *fate, vec![]),
+            }) => (None, remaining, chosen.as_slice(), Some(*fate), vec![]),
             Stage::Ask(AskKind::Each {
                 decider,
                 remaining,
@@ -886,14 +888,14 @@ impl Task {
                 *decider,
                 remaining,
                 picks.as_slice(),
-                mtg_contracts::PickFate::Kept,
+                node.keeps_chosen().then_some(mtg_contracts::PickFate::Kept),
                 answers.clone(),
             ),
             Stage::Ask(AskKind::OptionalDraws { remaining, choices }) => (
                 None,
                 remaining,
                 &[][..],
-                mtg_contracts::PickFate::Kept,
+                None,
                 choices
                     .iter()
                     .map(|(p, n)| (*p, draw_accepted(n)))

@@ -480,8 +480,10 @@ fn lower_sentence_steps<'a>(
             at = sentence.steps.len();
             continue;
         }
-        if try_lower_resolution_choice(&mut cx, s, sentence, at, sentences, reads(at..at + 2))? {
-            at += 2;
+        let taken =
+            try_lower_resolution_choice(&mut cx, s, sentence, at, sentences, reads(at..at + 2))?;
+        if taken > 0 {
+            at += taken;
             continue;
         }
         // CR 614.15: an alternative lowers as though its original never

@@ -223,6 +223,14 @@ pub(super) fn pilot_board_set(
     set: &ast::ObjectRef,
     relative_player: Option<&PlayerExpr>,
 ) -> Result<SetExpr, Failure> {
+    if let Some(set) =
+        crate::operands::picked_rest(set, false).or_else(|| crate::operands::chosen_objects(set))
+    {
+        return Ok(set);
+    }
+    if let Some(placed) = crate::operands::counters_put_set(set) {
+        return placed;
+    }
     let filter = match set {
         ast::ObjectRef::All(set) => &set.filter,
         ast::ObjectRef::Each(set) => &set.filter,

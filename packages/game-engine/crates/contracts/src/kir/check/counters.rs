@@ -206,6 +206,23 @@ impl VerbDesc for Counters {
                             filter,
                         },
                     ) if filter.only_creatures() => {}
+                    // CR 608.2c, 701.15a: "goad each creature that had
+                    // counters put on it this way" reads the placement.
+                    (
+                        ObjectDesignation::Goaded,
+                        SetExpr::Pool {
+                            pool:
+                                Ref::StepResult {
+                                    step,
+                                    role: StepRole::Objects,
+                                },
+                        },
+                    ) if walk
+                        .step_projection(*step, StepRole::Objects)?
+                        .placed_on
+                        .as_ref()
+                        .is_some_and(|on| walk.chosen_creatures(on)) => {}
+                    (ObjectDesignation::Goaded, on) if walk.chosen_creatures(on) => {}
                     _ => return unaudited("object designation scope"),
                 }
                 Ok(Tiers::EXECUTES)

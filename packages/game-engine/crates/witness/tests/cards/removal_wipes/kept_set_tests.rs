@@ -1,9 +1,17 @@
-//! A kept set chosen for each player in APNAP order, then the rest
-//! sacrificed in one event. CR 101.4, 101.4b, 701.21a.
+//! Objects chosen for each player in APNAP order, then the instruction
+//! performed once on them or on the rest. CR 101.4, 101.4b, 608.2c-d.
+use mtg_core::testkit::{Game, GameTestkit, assert_recoverable_pending};
 use mtg_witness::{check, exec, record, setup};
 
 const TRAGIC: &str = record!("8a29bd35-33ef-4317-9fe5-8aaff5d7d64d");
 const ARCHFIEND: &str = record!("af247e2f-b271-4f5b-ab98-4579d2c17c21");
+const DUNEBLAST: &str = record!("14104a52-c4e8-4755-8196-7fa5c5a35f36");
+const RECKONING: &str = record!("15d8b339-7520-43c9-b2dc-4a936357042b");
+const FELIDAR: &str = record!("43296f8b-58d9-446e-a538-1c4921552c41");
+const VALEFOR: &str = record!("67d29e56-9ca8-46bc-9ee0-20184e867ce4");
+const DREDGE: &str = record!("10e286b0-7245-4c30-a7a9-6d4a9c49b0a7");
+const ANT: &str = record!("abe377f8-35f0-4dea-a681-91d31a36815c");
+const PATRON: &str = record!("fb084141-cb80-479e-b5d4-114c1f31eb6c");
 
 /// Tragic Arrogance (ruling 2015-06-22): the Myr fills both the forced
 /// artifact slot and the chosen creature slot, but is kept only once.
@@ -36,4 +44,84 @@ fn archfiend_of_depravity_keeps_two_creatures() {
     check(&g, "prompt 1=Keep creatures for you; choosing 0=1,1,0");
     exec(&mut g, "chk offer_objs=1,2,3; pickc 1,3; settle");
     check(&g, "zone 1=B; zone 2=G1; zone 3=B");
+}
+
+/// The chosen objects or the rest: destroyed, returned, or put onto the
+/// battlefield together once every player has chosen.
+#[test]
+fn an_instruction_acts_on_the_chosen_objects_or_the_rest() {
+    for (card, board, steps) in [
+        // Up to one, chosen once by you: none, and everything is destroyed.
+        (
+            DUNEBLAST,
+            "0H Duneblast; 0B Plains*5; 0B Swamp; 0B Forest; 0B Grizzly Bears; 1B Grizzly Bears",
+            "play 0 pay=1..=7 prio; pass 4; req; chk prompt 0=Choose what to keep; chk offer_objs=8,9; \
+             pick -; settle; chk zone 8=G0; chk zone 9=G1; chk zone 7=B",
+        ),
+        // Each player keeps one of their own.
+        (
+            RECKONING,
+            "0H Divine Reckoning; 0B Plains*4; 0B Grizzly Bears*2; 1B Grizzly Bears*2",
+            "play 0 pay=1..=4 prio; pass 4; req; chk prompt 0=Keep a creature for you; pickc 5; req; \
+             chk choosing 0=1,1,1,k; pickc 8; settle; \
+             chk zone 5=B; chk zone 6=G0; chk zone 7=G1; chk zone 8=B",
+        ),
+        // Every creature tied for the greatest power is offered.
+        (
+            FELIDAR,
+            "0H Highcliff Felidar; 0B Plains*7; 1B Grizzly Bears*2; 1B Darksteel Myr; 2B Grizzly Bears*2",
+            "play 0 pay=1..=7 prio; to_choice; req; chk prompt 0=Choose a creature for Seat 2; \
+             chk offer_objs=8,9; pickc 8; req; chk choosing 1=0,2,1; pickc 12; settle; \
+             chk zone 8=G1; chk zone 9=B; chk zone 10=B; chk zone 11=B; chk zone 12=G2; chk zone 0=B",
+        ),
+        // Each opponent chooses among their own greatest mana values.
+        (
+            VALEFOR,
+            "0H Summon: Valefor; 0B Island*5; 1B Darksteel Myr*2; 1B Grizzly Bears; 2B Grizzly Bears",
+            "play 0 pay=1..=5 prio; to_choice; req; chk prompt 1=Choose a creature; chk offer_objs=6,7; \
+             pickc 7; settle; chk zone 6=B; chk zone 7=H1; chk zone 8=B; chk zone 9=H2",
+        ),
+        // A card in each opponent's graveyard, under your control.
+        (
+            DREDGE,
+            "0H Dredge the Mire; 0B Swamp*4; 0G Grizzly Bears; 1G Grizzly Bears*2; 1G Forest; 2G Grizzly Bears",
+            "play 0 pay=1..=4 prio; pass 4; req; chk prompt 1=Choose a creature card; chk offer_objs=6,7; \
+             pickc 7; settle; chk zone 5=G0; chk zone 6=G1; chk zone 7=B; chk ctrl 7=0; chk zone 9=B; \
+             chk ctrl 9=0",
+        ),
+    ] {
+        let mut g = setup(&[card], &format!("any; {board}"));
+        exec(&mut g, steps);
+    }
+}
+
+/// Agitator Ant: each player who puts counters on their creature is the one
+/// who puts them (CR 122.6), so another player's do not draw for Generous
+/// Patron, and only a creature that got counters is goaded.
+#[test]
+fn agitator_ant_goads_what_each_player_chose_to_grow() {
+    let mut g = setup(
+        &[ANT, PATRON],
+        "any; 0B Agitator Ant; 0B Generous Patron; 1B Grizzly Bears; 2B Grizzly Bears; 3B Grizzly Bears",
+    );
+    exec(&mut g, "to_choice; req; chk offer_objs=0,1; pick -; req");
+    check(&g, "prompt 1=Choose a creature; offer_objs=2");
+    exec(&mut g, "pickc 2; req; pick -; req");
+    assert_recoverable_pending(&g);
+    exec(&mut g, "pickc 4; settle_stack");
+    check(
+        &g,
+        "ctr 0:+1=0; ctr 2:+1=2; ctr 3:+1=0; ctr 4:+1=2; hand 0=0",
+    );
+    let goaded = |g: &Game, card| {
+        !g.current(g.obj(card))
+            .unwrap()
+            .designations
+            .goaders
+            .is_empty()
+    };
+    assert_eq!(
+        [0, 2, 3, 4].map(|card| goaded(&g, card)),
+        [false, true, false, true]
+    );
 }
