@@ -167,7 +167,8 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
   if (row?.spell && row.targets.length && departed.destination?.zone === 'battlefield') {
     const merged = before.objects.some((o) => o.handle === departed.successor);
     const alone = row.targets.every((t) => t.legal === false || !before.objects.some((o) => o.handle === t.current));
-    if (merged || alone) return { ...line, details: trimmed, digest: merged ? ['merged with ', ...aims] : [`entered as its own creature, its target was ${aimed.length ? 'illegal' : 'gone'}`] };
+    if (merged) return { ...line, details: trimmed, digest: ['merged with ', ...aims] };
+    if (alone) return { ...line, details: aimed.length ? trimmed : trimmed.filter((e) => e.key !== `${line.key}.t`), digest: [`entered as its own creature, its target was ${aimed.length ? 'illegal' : 'gone'}`] };
   }
   return { ...line, details: trimmed, digest: digest.length ? digest : aims.length ? ['targeted ', ...aims] : [`chose ${modes.join(', ')}`] };
 }
