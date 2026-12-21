@@ -1,13 +1,16 @@
 //! Advice for a committed payment offer, using only the seat's view and public definitions.
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::{Planner, Source, Work, active_face, definition_faces, departure_stable, object_rows};
+use super::{
+    AbilityRows, Planner, Source, Work, active_face, definition_faces, departure_stable,
+    object_rows,
+};
 use crate::query;
 use crate::query::production::{
-    BoardReads, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
+    BoardReads, Holder, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
     triggers_on_mana_tap,
 };
-use mtg_contracts::kir::{Change, GrantedAbility, Pred, StaticEffect, ZoneExpr};
+use mtg_contracts::kir::{Change, GrantedAbility, Pred, StaticEffect, Verb, ZoneExpr};
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, Color, CostCardZone, CostTerm, CounterPlacementSubject,
     Definition, FunctioningZone, ManaProduction, ObjectCost, Quantity,
@@ -289,7 +292,9 @@ fn plan(
     if limit == Limit::Plain {
         proved.retain(|source| !source.sacrifices && !source.harm && Some(source.handle) != own);
     }
-    let offered = offered_sources.keys().copied().collect();
+    let offered = (offered_sources.keys())
+        .map(|&handle| (handle, departing.iter().any(|o| o.handle.0 == *handle)))
+        .collect();
     if proved.is_empty() || counters && !proved.iter().any(|source| source.removes_counters) {
         return Some(None);
     }
@@ -723,26 +728,63 @@ fn source<'a>(
     Some(rows)
 }
 
+/// CR 114.3-114.4: the abilities each emblem may have: those of every emblem
+/// its creator's faces make. The Ring's never touch mana. `None` when the
+/// creator is unknown.
+fn emblem_rows<'a>(
+    catalog: &'a Catalog,
+    view: &PermittedView,
+    work: &mut Work,
+) -> Option<Vec<AbilityRows<'a>>> {
+    let mut rows = vec![];
+    for creator in view.emblems.iter().filter_map(|e| e.creator.as_deref()) {
+        let root = catalog.definition_by_oracle_id(creator)?;
+        let known = rows.len();
+        for face in definition_faces(std::slice::from_ref(root)) {
+            for (_, step) in face.grant_steps() {
+                work.charge(1)?;
+                if let Verb::CreateEmblem {
+                    triggered, statics, ..
+                } = step
+                {
+                    rows.push(AbilityRows {
+                        mana: &[],
+                        statics,
+                        triggered,
+                    });
+                }
+            }
+        }
+        if rows.len() == known {
+            return None;
+        }
+    }
+    Some(rows)
+}
+
+/// `offered` holds each offered source and whether an option sacrifices it.
 fn stable_production(
     catalog: &Catalog,
     view: &PermittedView,
-    offered: &BTreeSet<&String>,
+    offered: &BTreeMap<&String, bool>,
     counters: bool,
     work: &mut Work,
 ) -> Option<bool> {
-    // CR 114.4: card rows alone cannot prove that production is stable.
-    if !view.emblems.is_empty() {
-        return None;
-    }
-    let mut board = board_reads(catalog, view, work)?;
+    let emblems = emblem_rows(catalog, view, work)?;
+    let mut board = board_reads(catalog, view, &emblems, work)?;
     // CR 122.1: a counter may be a source's cost.
     board.counters_move |= counters;
     // CR 302.6: a creature that isn't offered can only become a source.
     board.haste_matters = view.objects.iter().any(|object| {
-        offered.contains(&object.handle.0)
+        offered.contains_key(&object.handle.0)
             && !object.attack_ready
             && (object.characteristics.as_ref()).is_none_or(|c| c.has_type(CardKind::Creature))
     });
+    for rows in &emblems {
+        if rows_interfere(rows, None, Holder::Stays, board, work)? {
+            return Some(false);
+        }
+    }
     for object in &view.objects {
         work.charge(1)?;
         if !relevant_zone(&object.zone)
@@ -754,27 +796,13 @@ fn stable_production(
         // CR 111.3, 708.2: skip printed rows only when they cannot affect production.
         // Grants below still apply independently of the token's recipe.
         if !object.face_down && !object.token.as_ref().is_some_and(|token| token.mana_quiet) {
+            let holder = match offered.get(&object.handle.0) {
+                Some(&leaves) => Holder::Source { leaves },
+                None => Holder::Stays,
+            };
             for rows in object_rows(catalog, object)?.possible() {
-                for ability in rows.statics {
-                    work.charge(1)?;
-                    if functions_in(ability.functioning_zone, &object.zone)
-                        && static_interference(
-                            &ability.effect,
-                            offered.contains(&object.handle.0),
-                            board,
-                            |steps| work.charge(steps),
-                        )?
-                    {
-                        return Some(false);
-                    }
-                }
-                for ability in rows.triggered {
-                    work.charge(1)?;
-                    if functions_in(ability.functioning_zone, &object.zone)
-                        && triggers_on_mana_tap(ability, |steps| work.charge(steps))?
-                    {
-                        return Some(false);
-                    }
+                if rows_interfere(&rows, Some(&object.zone), holder, board, work)? {
+                    return Some(false);
                 }
             }
         }
@@ -794,26 +822,52 @@ fn stable_production(
     Some(true)
 }
 
+/// Whether an ability of one holder can change production mid-payment. An
+/// emblem, whose every ability functions (CR 114.4), has no `zone`.
+fn rows_interfere(
+    rows: &AbilityRows<'_>,
+    zone: Option<&Zone>,
+    holder: Holder,
+    board: BoardReads,
+    work: &mut Work,
+) -> Option<bool> {
+    let functions = |functioning| zone.is_none_or(|zone| functions_in(functioning, zone));
+    for ability in rows.statics {
+        work.charge(1)?;
+        if functions(ability.functioning_zone)
+            && static_interference(&ability.effect, holder, board, |steps| work.charge(steps))?
+        {
+            return Some(true);
+        }
+    }
+    for ability in rows.triggered {
+        work.charge(1)?;
+        if functions(ability.functioning_zone)
+            && triggers_on_mana_tap(ability, |steps| work.charge(steps))?
+        {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 /// What the seat's view lets a payment change: whether any mana ability
 /// there reads power or toughness, and whether anything can put counters.
-fn board_reads(catalog: &Catalog, view: &PermittedView, work: &mut Work) -> Option<BoardReads> {
+fn board_reads(
+    catalog: &Catalog,
+    view: &PermittedView,
+    emblems: &[AbilityRows<'_>],
+    work: &mut Work,
+) -> Option<BoardReads> {
     let mut board = BoardReads::default();
+    for rows in emblems {
+        rows_read(rows, &mut board, work)?;
+    }
     for object in view.objects.iter().filter(|o| relevant_zone(&o.zone)) {
         work.charge(1)?;
         if !object.face_down && !object.token.as_ref().is_some_and(|token| token.mana_quiet) {
             for rows in object_rows(catalog, object)?.possible() {
-                board.reads_pt |= rows.mana.iter().any(mana_reads_pt);
-                for ability in rows.statics {
-                    work.charge(1)?;
-                    board.counters_move |= damage_moves_counters(&ability.effect);
-                    if let StaticEffect::Continuous { changes, .. } = &ability.effect {
-                        board.reads_pt |= changes.iter().any(|change| {
-                            matches!(change, Change::GrantAbility {
-                                ability: GrantedAbility::Mana(mana)
-                            } if mana_reads_pt(mana))
-                        });
-                    }
-                }
+                rows_read(&rows, &mut board, work)?;
             }
         }
         board.reads_pt |= object
@@ -828,6 +882,23 @@ fn board_reads(catalog: &Catalog, view: &PermittedView, work: &mut Work) -> Opti
         .iter()
         .any(|effect| effect.kind == VisibleEffectKind::PreventDamage);
     Some(board)
+}
+
+/// Adds what one holder's abilities read or can put counters with.
+fn rows_read(rows: &AbilityRows<'_>, board: &mut BoardReads, work: &mut Work) -> Option<()> {
+    board.reads_pt |= rows.mana.iter().any(mana_reads_pt);
+    for ability in rows.statics {
+        work.charge(1)?;
+        board.counters_move |= damage_moves_counters(&ability.effect);
+        if let StaticEffect::Continuous { changes, .. } = &ability.effect {
+            board.reads_pt |= changes.iter().any(|change| {
+                matches!(change, Change::GrantAbility {
+                    ability: GrantedAbility::Mana(mana)
+                } if mana_reads_pt(mana))
+            });
+        }
+    }
+    Some(())
 }
 
 fn relevant_zone(zone: &Zone) -> bool {
