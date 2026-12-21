@@ -390,6 +390,19 @@ export function stepProgress(request: Decision, progress: DecisionContext['progr
   return [`Round ${step}`, ...picked ? [/^\d+ of \d+$/.test(picked) ? `${picked} chosen` : picked] : []].join(' · ');
 }
 
+/** The context with each modal target slot named by the mode it belongs to
+ * (CR 601.2c, 700.2c), `modes` being the announced modes' printed lines; a
+ * mode with several slots keeps core's name after its own. */
+export function modeSlotNames(context: DecisionContext | null, request: Decision | null, modes: readonly string[] | undefined): DecisionContext | null {
+  if (!context?.slots || !modes?.length || request?.reason.reason !== 'targets' || request.shape.shape !== 'pick') return context;
+  const { specs } = request.reason;
+  const at = request.shape.slots.map(({ role }) => role.role === 'target' ? specs[role.spec]?.mode ?? null : null);
+  return { ...context, slots: context.slots.map((slot, i) => {
+    const mode = at[i], line = mode == null || slot.original ? null : modes[mode]?.replace(/\.$/, '');
+    return line ? { ...slot, name: at.filter((other) => other === mode).length > 1 ? `${line} · ${slot.name}` : line } : slot;
+  }) };
+}
+
 /** Each target slot of a pick with several (CR 601.2c), named by core, for the bar's slot buttons; null for fewer than two. */
 export function targetSlots(request: Decision, context: DecisionContext | null | undefined): { slot: number; name: string }[] | null {
   const slots = tableShape(request)?.slots.flatMap((slot, i) => slot.role.role === 'target' ? [{ slot: i, name: context?.slots?.[i]?.name ?? '' }] : []) ?? [];
