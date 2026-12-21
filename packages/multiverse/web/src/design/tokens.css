@@ -309,7 +309,6 @@
   --deck-mana-donut: 112px;
   --deck-curve-bar-height: 112px;
   --deck-curve-height: 152px;
-  --settings-column-w: 720px;
   /* Memories' filter row: the scope select's stable width, and the search's
      width before the row wraps. */
   --memories-scope-w: 280px;

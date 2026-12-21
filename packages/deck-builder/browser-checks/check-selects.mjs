@@ -174,10 +174,11 @@ try {
     assert.equal(await composer.inputValue(), 'Unsaved scope draft');
     await choose(session, combo('Scope'), 'all');
 
-    await page.goto(origin + '/settings'); await settle(page, watch);
+    await page.goto(origin + '/settings#connections'); await settle(page, watch);
     await choose(session, combo('Connection method'), 'codex');
     await page.getByLabel('Codex configuration', { exact: true }).waitFor();
     await choose(session, combo('Connection method'), 'claude-code');
+    await page.getByRole('link', { name: 'Prices', exact: true }).click();
     await choose(session, combo('Currency'), 'EUR');
     assert.equal(await value(combo('Store')), 'lowest');
     const priceSaved = (currency, store) => page.waitForResponse(response => response.url() === origin + '/api/settings' && response.ok()

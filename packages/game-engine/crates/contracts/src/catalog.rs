@@ -178,6 +178,32 @@ impl<'de> de::DeserializeSeed<'de> for UniqueJsonVisitor<'_> {
     }
 }
 
+/// Zero-copy JSON string key/value helper that borrows unescaped strings from
+/// `&str` inputs and falls back to `String` only for escaped keys or readers.
+struct BorrowedStr<'de>(std::borrow::Cow<'de, str>);
+
+impl<'de> Deserialize<'de> for BorrowedStr<'de> {
+    fn deserialize<D: de::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = BorrowedStr<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a JSON string")
+            }
+            fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(BorrowedStr(std::borrow::Cow::Borrowed(v)))
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(BorrowedStr(std::borrow::Cow::Owned(v.to_owned())))
+            }
+            fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(BorrowedStr(std::borrow::Cow::Owned(v)))
+            }
+        }
+        d.deserialize_str(Visitor)
+    }
+}
+
 impl<'de> de::Visitor<'de> for UniqueJsonVisitor<'_> {
     type Value = UniqueJson;
 
@@ -185,15 +211,31 @@ impl<'de> de::Visitor<'de> for UniqueJsonVisitor<'_> {
         f.write_str("JSON without duplicate object keys")
     }
     fn visit_map<M: de::MapAccess<'de>>(self, mut m: M) -> Result<UniqueJson, M::Error> {
-        let mut keys = BTreeSet::new();
+        const INLINE_CAP: usize = 16;
+        let mut small = Vec::<std::borrow::Cow<'de, str>>::new();
+        let mut large: Option<BTreeSet<std::borrow::Cow<'de, str>>> = None;
         let mut expected_build = self.0;
-        while let Some(k) = m.next_key::<String>()? {
-            let is_build = expected_build.is_some() && k == "build_id";
-            if !keys.insert(k) {
+        while let Some(BorrowedStr(k)) = m.next_key::<BorrowedStr<'de>>()? {
+            let is_build = expected_build.is_some() && k.as_ref() == "build_id";
+            let inserted = if let Some(set) = &mut large {
+                set.insert(k)
+            } else if small.iter().any(|existing| existing.as_ref() == k.as_ref()) {
+                false
+            } else if small.len() < INLINE_CAP {
+                small.push(k);
+                true
+            } else {
+                let mut set: BTreeSet<std::borrow::Cow<'de, str>> = small.drain(..).collect();
+                let ok = set.insert(k);
+                large = Some(set);
+                ok
+            };
+            if !inserted {
                 return Err(de::Error::custom("duplicate JSON key"));
             }
             if let Some(expected) = expected_build.filter(|_| is_build) {
-                if m.next_value::<String>()? != expected {
+                let BorrowedStr(actual) = m.next_value::<BorrowedStr<'de>>()?;
+                if actual.as_ref() != expected {
                     return Err(de::Error::custom("snapshot build identity mismatch"));
                 }
                 expected_build = None;

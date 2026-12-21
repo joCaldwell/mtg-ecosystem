@@ -16,17 +16,22 @@ impl SnapshotVerifier {
         }
     }
     #[cfg(any(test, feature = "testkit"))]
-    pub(crate) fn for_verified_replay(prepared: Prepared, mode: TraceMode) -> Self {
+    pub(crate) fn for_verified_replay_shared(prepared: Arc<Prepared>, mode: TraceMode) -> Self {
         Self {
-            replay: Game::for_verified_replay(prepared, mode),
+            replay: Game::for_verified_replay_shared(prepared, mode),
             digest: None,
         }
+    }
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn matches_prepared(&self, prepared: &Prepared) -> bool {
+        self.replay.prepared.catalog_digest == prepared.catalog_digest
+            && self.replay.prepared.profile_digest == prepared.profile_digest
     }
     pub fn verified_digest(&self) -> Option<&str> {
         self.digest.as_deref()
     }
     pub fn verify(&mut self, json: &str) -> Result<Game, String> {
-        let (game, digest) = Game::read_snapshot(self.replay.prepared.as_ref().clone(), json)?;
+        let (game, digest) = Game::read_snapshot_shared(Arc::clone(&self.replay.prepared), json)?;
         self.verify_game(game, digest)
     }
     /// Same proof cursor as verify(&str); errors never install decoded state or
@@ -36,7 +41,7 @@ impl SnapshotVerifier {
         source: &mut R,
     ) -> Result<Game, String> {
         let (game, digest) =
-            Game::read_snapshot_from_reader(self.replay.prepared.as_ref().clone(), source)?;
+            Game::read_snapshot_from_reader_shared(Arc::clone(&self.replay.prepared), source)?;
         self.verify_game(game, digest)
     }
     pub(crate) fn verify_game(&mut self, game: Game, digest: String) -> Result<Game, String> {

@@ -237,16 +237,31 @@ pub(crate) fn lower_archive_fixture(
 /// Reproduce a pinned R7 compiler witness, including records registered only for tests.
 #[cfg(any(test, feature = "frozen-witness"))]
 pub fn compile_frozen_witness(header: &str, raw: &str) -> CompileResult {
-    compile_result((|| {
-        let archive = accepted_manifest(header).map_err(|e| crate::invalid("manifest", e))?;
-        static WITNESSES: LazyLock<Result<Reviewed, String>> =
-            LazyLock::new(|| embedded_records("witness-only", (*REVIEWED).clone()?));
-        let pins = WITNESSES
-            .as_ref()
-            .map_err(|e| crate::invalid("manifest", e))?;
-        let verified = crate::ingest::verify_pinned_fixture(archive, raw, pins)?;
-        crate::compose::lower(archive, &verified)
-    })())
+    use std::{
+        collections::HashMap,
+        sync::{Arc, Mutex, OnceLock},
+    };
+    type Cache = Mutex<HashMap<(String, String), Arc<OnceLock<CompileResult>>>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let slot = {
+        let mut map = CACHE.get_or_init(Default::default).lock().unwrap();
+        map.entry((header.to_owned(), raw.to_owned()))
+            .or_insert_with(|| Arc::new(OnceLock::new()))
+            .clone()
+    };
+    slot.get_or_init(|| {
+        compile_result((|| {
+            let archive = accepted_manifest(header).map_err(|e| crate::invalid("manifest", e))?;
+            static WITNESSES: LazyLock<Result<Reviewed, String>> =
+                LazyLock::new(|| embedded_records("witness-only", (*REVIEWED).clone()?));
+            let pins = WITNESSES
+                .as_ref()
+                .map_err(|e| crate::invalid("manifest", e))?;
+            let verified = crate::ingest::verify_pinned_fixture(archive, raw, pins)?;
+            crate::compose::lower(archive, &verified)
+        })())
+    })
+    .clone()
 }
 
 fn compiled(
