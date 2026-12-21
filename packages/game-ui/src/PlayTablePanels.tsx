@@ -69,7 +69,7 @@ export function PlayTableDrawer({ root, asideRef, aside, opened, listed, listId,
       data-bare={!opened || opened.bare || undefined}
       // In play it ends with the felt, over the hand's shelf (as .handRow sizes it).
       style={fitHand !== null && !opening ? { '--game-felt-end': `calc(${fitHand}px * 1.396 + 1.75rem)` } as CSSProperties : undefined}>
-      {listed && <PlayStack id={listId} zone={listed} order={stackOrder} dots={stackDots} onPoint={setPointed} action={<>
+      {listed && <PlayStack id={listId} zone={listed} order={stackOrder} dots={stackDots} shares={!!opened} onPoint={setPointed} action={<>
         {stackAction}
         <button type="button" className={`${styles.close} ${styles.stackClose}`} aria-label="Close stack" onClick={closeList}><PlayIcon name="close" /></button>
       </>} />}
@@ -79,7 +79,7 @@ export function PlayTableDrawer({ root, asideRef, aside, opened, listed, listId,
       </header>}
       {opened && <div className={styles.drawerBody} data-fill={opened.fill || undefined}>{opened.content}</div>}
     </aside>}
-    {listed && <PlayStackArrows table={root} cards={listed.cards} pointed={pointed} />}
+    {listed && <PlayStackArrows table={root} source={asideRef} cards={listed.cards} shown={[listed.cards.at(-1)?.id, pointed]} />}
   </>;
 }
 

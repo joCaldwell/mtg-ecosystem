@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Consolidated playtest table-interaction regressions against a disposable
 // fixture server: counter badge & panel, drag from hand onto a crowded
-// battlefield, and library look count prompt / staging / Escape / Cancel / Done.
+// battlefield, library look count prompt / staging / Escape / Cancel / Done, and
+// the stack's button.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { expandView } from "../src/playtest/lean.ts";
@@ -194,8 +195,26 @@ try {
     assert.ok(tight.cards.length > 4 && tight.cards.every((c) => c.bottom <= tight.field.bottom + 1), "a land is cut off");
   }
 
+  // ---- 4. The stack: its button's preview lists and resolves it; its open section stays as it empties ----
+  {
+    const spells = nonLands().slice(0, 2);
+    for (const id of spells) await act({ type: "move", ids: [id], zone: "stack", intent: "cast" });
+    await openTable();
+    const stack = (count) => page.getByRole("button", { name: new RegExp(`^Stack, ${count}`) });
+    const preview = page.getByRole("group", { name: "On the stack" });
+    await stack("2 objects").hover();
+    await preview.waitFor();
+    assert.equal(await preview.getByRole("listitem").count(), 2);
+    await preview.getByRole("button", { name: "Resolve top" }).click();
+    await stack("1 object").click();
+    const section = page.getByRole("region", { name: /^Stack, / });
+    await section.getByRole("button", { name: "Resolve top" }).click();
+    await stack("empty").waitFor();
+    assert.ok(await section.getByText("Nothing on the stack").isVisible(), "the stack closed itself");
+  }
+
   assert.deepEqual(errors, []);
-  console.log("PASS: playtest table (counters, library look, crowded board, drops).");
+  console.log("PASS: playtest table (counters, library look, crowded board, drops, the stack).");
 } finally {
   await closeBrowser(browser);
 }
