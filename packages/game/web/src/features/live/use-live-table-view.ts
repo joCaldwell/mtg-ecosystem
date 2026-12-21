@@ -58,15 +58,16 @@ export function useLiveTableView({
   const about = current ? explanation?.about ?? pick?.subject?.handle ?? null : null;
   // The cards one source has asked about in turn (Lethal Scheme's creatures
   // conniving), as "source|handles": they stay out of the pile of those still
-  // to come, so no copy changes piles between the steps.
+  // to come, so an answered copy never rejoins them.
   const [answered, setAnswered] = useState('');
   const asker = explanation?.source?.object ?? '';
   const kept = (current ? asker && answered.startsWith(`${asker}|`) : request?.player === view.viewer) ? answered : '';
   const done = kept.slice(kept.indexOf('|') + 1).split(' ').filter(Boolean);
   const nextAnswered = current && asker && about && !done.includes(about) ? `${asker}|${[...done, about].join(' ')}` : kept;
   if (nextAnswered !== answered) setAnswered(nextAnswered);
-  // Which copy is picked can matter only while permanents are chosen, not while mana is paid.
-  const choosing = current && boardPick && asked?.reason.reason !== 'priority' && !payment.payment;
+  // Which copy is picked can matter only while permanents are chosen (a cost's
+  // sacrifice included), not for priority, mana or the order of triggers.
+  const choosing = current && boardPick && !pick?.ordered && !['priority', 'mana', 'mana_ability', 'mana_color'].includes(asked?.reason.reason ?? '');
   // Creatures or artifacts picked to tap for a cost show tapped, pending, as staged lands do.
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
