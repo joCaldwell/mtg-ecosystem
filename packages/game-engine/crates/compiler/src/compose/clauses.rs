@@ -129,6 +129,16 @@ fn grants<'a>(
                     change,
                 }))
             }
+            StaticEffect::EnterAsCopy { exceptions, .. } => {
+                for (index, exception) in exceptions.iter().enumerate() {
+                    if matches!(exception, kir::CopyException::Ability { .. }) {
+                        found.push(Some(ClauseAt::Static {
+                            static_ability,
+                            change: index as u32,
+                        }));
+                    }
+                }
+            }
             StaticEffect::Rule {
                 rule: StaticRule::SpellAbility(_),
                 ..

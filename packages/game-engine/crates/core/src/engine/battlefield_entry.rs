@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use events::EntryOverride;
-use mtg_contracts::kir::{Amount, CounterKind, Scope};
+use mtg_contracts::kir::{Amount, CopyException, CounterKind, Scope};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -451,11 +451,12 @@ pub(super) fn entry_definition<'a>(
 
 /// CR 707.5, 614.1c: the "enters as a copy" rule on `own`, the values a
 /// permanent has before it becomes a copy.
-pub(in crate::engine) fn own_entry_copy(own: &Definition) -> Option<&StaticEffect> {
+pub(in crate::engine) fn own_entry_copy(own: &Definition) -> Option<(usize, &StaticEffect)> {
     own.static_abilities
         .iter()
         .map(|ability| &ability.effect)
-        .find(|effect| matches!(effect, StaticEffect::EnterAsCopy { .. }))
+        .enumerate()
+        .find(|(_, effect)| matches!(effect, StaticEffect::EnterAsCopy { .. }))
 }
 
 fn enter_as_copy(
@@ -477,14 +478,17 @@ fn enter_as_copy(
     let mut applied_keys = std::collections::BTreeSet::new();
     let mut copying = None;
     let mut last = None;
-    while let Some(StaticEffect::EnterAsCopy {
-        choices,
-        optional,
-        exceptions,
-        counters: extra,
-        tapped,
-        duration,
-    }) = rule
+    while let Some((
+        static_index,
+        StaticEffect::EnterAsCopy {
+            choices,
+            optional,
+            exceptions,
+            counters: extra,
+            tapped,
+            duration,
+        },
+    )) = rule
         && !txn
             .prospective_entry(entrant, token)?
             .printed_abilities_lost
@@ -499,7 +503,35 @@ fn enter_as_copy(
         };
         // CR 707.9a-b: the exceptions are part of the copied values.
         let mut values = CopiedValues::of(txn, original)?;
-        values.change(exceptions);
+        for (index, exception) in exceptions.iter().enumerate() {
+            match exception {
+                CopyException::Ability { .. } => {
+                    // CR 614.12: bind the static before replacing this iteration's face.
+                    let key = match &entrant.copy {
+                        Some(CopiedValues::Card { key, .. }) => *key,
+                        Some(CopiedValues::FaceDown { .. }) => {
+                            return Err("face-down copy rule".into());
+                        }
+                        None => copiable_identity::ValuesKey::of_spell(entrant.id),
+                    };
+                    values.gain(AbilityKey {
+                        key,
+                        location: GainedAbilityLocation::Exception {
+                            static_index: static_index
+                                .try_into()
+                                .map_err(|_| "copy static index limit")?,
+                            exception_index: index
+                                .try_into()
+                                .map_err(|_| "copy exception index limit")?,
+                        },
+                    });
+                }
+                CopyException::ThisAbility {} => {
+                    return Err("entry copy cannot retain an activation".into());
+                }
+                change => values.change(std::slice::from_ref(change)),
+            }
+        }
         let key = match &values {
             CopiedValues::Card { key, .. } => Some(*key),
             CopiedValues::FaceDown { .. } => None,

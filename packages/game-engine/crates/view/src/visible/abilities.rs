@@ -37,7 +37,7 @@ impl<O, E> ManaAbilityIdentity<O, E> {
 /// or one its copiable values gained from a copy exception, an index into
 /// `VisibleObject::gained_abilities` (CR 707.9a). A gained ability is part
 /// of the copiable values (layer 1), not a grant (layer 6); only an action
-/// names one, and its stack item names the printed ability it is.
+/// names one, and its stack item names the defining activation or exception.
 #[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
@@ -46,9 +46,20 @@ impl<O, E> ManaAbilityIdentity<O, E> {
 #[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
 #[schemars(rename = "ActivatedAbilityIdentity")]
 pub enum ActivatedAbilityIdentity<O = ObjectHandle, E = EffectHandle> {
-    Printed { index: u32 },
-    Granted { grant: GrantedAbilityId<O, E> },
-    Gained { index: u32 },
+    Printed {
+        index: u32,
+    },
+    Granted {
+        grant: GrantedAbilityId<O, E>,
+    },
+    Gained {
+        index: u32,
+    },
+    /// CR 113.7a: the stack retains the quote's position on its defining face.
+    Exception {
+        static_index: u32,
+        exception_index: u32,
+    },
 }
 
 impl<O, E> ActivatedAbilityIdentity<O, E> {
@@ -56,14 +67,14 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
     pub fn printed_index(&self) -> Option<u32> {
         match self {
             Self::Printed { index } => Some(*index),
-            Self::Granted { .. } | Self::Gained { .. } => None,
+            Self::Granted { .. } | Self::Gained { .. } | Self::Exception { .. } => None,
         }
     }
     /// The grant this identity names.
     pub fn granted(&self) -> Option<&GrantedAbilityId<O, E>> {
         match self {
             Self::Granted { grant } => Some(grant),
-            Self::Printed { .. } | Self::Gained { .. } => None,
+            Self::Printed { .. } | Self::Gained { .. } | Self::Exception { .. } => None,
         }
     }
     pub fn map_handles<T, F>(
@@ -74,6 +85,13 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
         match self {
             Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
             Self::Gained { index } => ActivatedAbilityIdentity::Gained { index },
+            Self::Exception {
+                static_index,
+                exception_index,
+            } => ActivatedAbilityIdentity::Exception {
+                static_index,
+                exception_index,
+            },
             Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
                 grant: grant.map_handles(convert, effect),
             },
@@ -87,6 +105,13 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
         Ok(match self {
             Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
             Self::Gained { index } => ActivatedAbilityIdentity::Gained { index },
+            Self::Exception {
+                static_index,
+                exception_index,
+            } => ActivatedAbilityIdentity::Exception {
+                static_index,
+                exception_index,
+            },
             Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
                 grant: grant.try_map_handles(convert, effect)?,
             },

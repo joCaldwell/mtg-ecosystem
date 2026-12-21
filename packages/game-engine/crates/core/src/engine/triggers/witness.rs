@@ -240,6 +240,15 @@ fn collect_pass(
     let summary = observers.static_summary();
     let may_have_granted_triggers =
         summary.unresolved || summary.grant_ability || !observers.state.rules.effects.is_empty();
+    // CR 707.9a: a copy can trigger even when its base face cannot.
+    let no_triggers = |object: &Object| -> Result<bool, String> {
+        Ok(!may_have_granted_triggers
+            && observers
+                .copiable_definition(object.id)?
+                .triggered
+                .is_empty()
+            && observers.gained_abilities(object).is_empty())
+    };
     for holder in objects.chain(emblems) {
         let (object, you, abilities) = match holder {
             // CR 113.6m, 702.29c: a card in a graveyard observes through its
@@ -261,12 +270,7 @@ fn collect_pass(
                     // CR 702.62a, 108.4a: a face-up exiled card observes
                     // through its exile abilities under its owner.
                     Zone::Exile if object.exiled_face_down.is_none() => {
-                        if !may_have_granted_triggers
-                            && observers
-                                .copiable_definition(object.id)?
-                                .triggered
-                                .is_empty()
-                        {
+                        if no_triggers(object)? {
                             continue;
                         }
                         observers
@@ -282,13 +286,7 @@ fn collect_pass(
                         owner
                     }
                     _ if object.present_on_battlefield() || Some(object.id) == cast_source => {
-                        if !may_have_granted_triggers
-                            && object.zone != Zone::Stack
-                            && observers
-                                .copiable_definition(object.id)?
-                                .triggered
-                                .is_empty()
-                        {
+                        if object.zone != Zone::Stack && no_triggers(object)? {
                             continue;
                         }
                         object.controller
@@ -1213,7 +1211,9 @@ fn additional_triggers<'a>(
         || !object.present_on_battlefield()
         || !matches!(
             ability,
-            EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
+            EffectiveTriggerAbility::Gained { .. }
+                | EffectiveTriggerAbility::Intrinsic { .. }
+                | EffectiveTriggerAbility::Granted { .. }
         )
         || matches!(
             event,

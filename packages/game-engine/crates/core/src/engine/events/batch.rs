@@ -1667,9 +1667,9 @@ fn apply_leaf(
             // Grants and copy exceptions reach only battlefield
             // permanents, so such an ability never discards its source
             // from hand.
-            ActivatedAbilityIdentity::Granted { .. } | ActivatedAbilityIdentity::Gained { .. } => {
-                false
-            }
+            ActivatedAbilityIdentity::Granted { .. }
+            | ActivatedAbilityIdentity::Exception { .. }
+            | ActivatedAbilityIdentity::Gained { .. } => false,
         };
     }
     let quantities = std::mem::take(&mut txn.quantity_log);

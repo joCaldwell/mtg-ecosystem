@@ -531,7 +531,7 @@
       "type": "object"
     },
     "ActivatedAbilityIdentity": {
-      "description": "CR 602.1, 602.2: the activated ability an action activates or a stack\nitem came from: an index into its source's printed activated abilities,\nan activated ability a battlefield static or a resolved effect grants\nit, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a),\nor one its copiable values gained from a copy exception, an index into\n`VisibleObject::gained_abilities` (CR 707.9a). A gained ability is part\nof the copiable values (layer 1), not a grant (layer 6); only an action\nnames one, and its stack item names the printed ability it is.",
+      "description": "CR 602.1, 602.2: the activated ability an action activates or a stack\nitem came from: an index into its source's printed activated abilities,\nan activated ability a battlefield static or a resolved effect grants\nit, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a),\nor one its copiable values gained from a copy exception, an index into\n`VisibleObject::gained_abilities` (CR 707.9a). A gained ability is part\nof the copiable values (layer 1), not a grant (layer 6); only an action\nnames one, and its stack item names the defining activation or exception.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -587,6 +587,34 @@
           "required": [
             "ability",
             "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 113.7a: the stack retains the quote's position on its defining face.",
+          "properties": {
+            "ability": {
+              "const": "exception",
+              "type": "string"
+            },
+            "exception_index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "static_index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "ability",
+            "static_index",
+            "exception_index"
           ],
           "type": "object"
         }
@@ -7296,6 +7324,24 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 707.9a: a quoted ability added as the copy enters.",
+          "properties": {
+            "ability": {
+              "$ref": "#/$defs/GrantedAbility"
+            },
+            "exception": {
+              "const": "ability",
+              "type": "string"
+            }
+          },
+          "required": [
+            "exception",
+            "ability"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "CR 707.9b, 707.9d: the copy also has the card types in `add` (\"in\naddition to its other types\", so a type-defining ability is still\ncopied) and lacks the supertypes in `remove_supertypes`.",
           "properties": {
             "add": {
@@ -11606,6 +11652,58 @@
         }
       ]
     },
+    "GainedAbilityLocation": {
+      "description": "CR 707.9a: where a copy-gained ability is defined on its face.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "printed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "exception_index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "exception",
+              "type": "string"
+            },
+            "static_index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "static_index",
+            "exception_index"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Gate": {
       "additionalProperties": false,
       "properties": {
@@ -11643,7 +11741,7 @@
       "type": "object"
     },
     "GrantedAbility": {
-      "description": "A quoted ability a layer-6 effect grants (CR 113.10, 613.1f).",
+      "description": "A quoted ability granted by a continuous or copy effect (CR 113.10, 613.1f, 707.9a).",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -28574,24 +28672,27 @@
     },
     "VisibleGainedAbility": {
       "additionalProperties": false,
-      "description": "CR 707.9a: an activated ability a copy exception added to copiable\nvalues: the printed ability `index` of the card `oracle_id`'s `face`.",
+      "description": "CR 707.9a: a copy-gained ability and the quoted text, when present.",
       "properties": {
         "face": {
           "$ref": "#/$defs/CardFace"
         },
-        "index": {
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
+        "location": {
+          "$ref": "#/$defs/GainedAbilityLocation"
         },
         "oracle_id": {
           "type": "string"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "oracle_id",
-        "index"
+        "location"
       ],
       "type": "object"
     },
@@ -30687,6 +30788,23 @@
     "VisibleTriggerAbility": {
       "description": "Public origin uses only already captured public/historical handles.",
       "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ability": {
+              "$ref": "#/$defs/VisibleGainedAbility"
+            },
+            "origin": {
+              "const": "gained",
+              "type": "string"
+            }
+          },
+          "required": [
+            "origin",
+            "ability"
+          ],
+          "type": "object"
+        },
         {
           "additionalProperties": false,
           "properties": {

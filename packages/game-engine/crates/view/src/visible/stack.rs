@@ -50,6 +50,9 @@ impl<H, O, E> VisibleAbility<H, O, E> {
 #[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
 #[schemars(rename = "VisibleTriggerAbility")]
 pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
+    Gained {
+        ability: VisibleGainedAbility,
+    },
     Intrinsic {
         index: u32,
     },
@@ -82,6 +85,7 @@ impl<O, E> VisibleTriggerAbility<O, E> {
         effect: impl FnOnce(E) -> F,
     ) -> VisibleTriggerAbility<T, F> {
         match self {
+            Self::Gained { ability } => VisibleTriggerAbility::Gained { ability },
             Self::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
             Self::Granted {
                 grant:

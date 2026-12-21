@@ -5,7 +5,10 @@ use super::*;
 /// with its exceptions (CR 707.9, [`copy_change`]) modifying the copied
 /// values; entering tapped, the entry counters and an end-of-turn duration
 /// ride on the entry. Every other exception is refused by name.
-pub(super) fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
+pub(super) fn entry_copy(
+    x: &ast::StaticEffectEntryCopy,
+    site: &StaticSite<'_>,
+) -> Result<StaticEffect, Failure> {
     let ast::StaticEffectEntryCopy {
         what,
         model,
@@ -46,7 +49,11 @@ pub(super) fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect,
         exceptions: changes
             .iter()
             .flatten()
-            .map(|change| copy_change(change, &|code| gap(&format!("entry-copy:{code}"))))
+            .map(|change| {
+                copy_change(change, Some(site), &|code| {
+                    gap(&format!("entry-copy:{code}"))
+                })
+            })
             .collect::<Result<Vec<_>, _>>()?
             .concat(),
         counters: entry_exceptions
@@ -67,6 +74,7 @@ pub(super) fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect,
 /// power or toughness, a chosen or every-type subtype).
 pub(crate) fn copy_change(
     change: &ast::CopyCharacteristicChange,
+    site: Option<&StaticSite<'_>>,
     refuse: &dyn Fn(&str) -> Failure,
 ) -> Result<Vec<kir::CopyException>, Failure> {
     match change {
@@ -138,15 +146,38 @@ pub(crate) fn copy_change(
             Ok(out)
         }
         ast::CopyCharacteristicChange::Abilities(change) => {
-            Ok(vec![kir::CopyException::Keywords {
-                keywords: change
-                    .abilities
-                    .iter()
-                    .map(|ability| {
-                        crate::rules::gained_keyword(ability).map_err(|_| refuse("ability"))
-                    })
-                    .collect::<Result<_, _>>()?,
-            }])
+            let mut exceptions = Vec::new();
+            let mut keywords = Vec::new();
+            for gain in &change.abilities {
+                let ast::GainedAbility::Quoted(quote) = gain else {
+                    keywords
+                        .push(crate::rules::gained_keyword(gain).map_err(|_| refuse("ability"))?);
+                    continue;
+                };
+                // CR 707.9a: only the entering static supplies a quote site.
+                let site = site.ok_or_else(|| refuse("ability"))?;
+                if matches!(&*quote.ability, ast::Ability::Static(_)) {
+                    return Err(refuse("ability:static"));
+                }
+                // As for a resolving grant, a further copy has no live grantor.
+                let ability =
+                    match crate::references::resolving_quoted(|| (site.quoted)(&quote.ability))? {
+                        QuotedAbility::Activated(a) => GrantedAbility::Activated(a),
+                        QuotedAbility::Triggered(a) => GrantedAbility::Triggered(a),
+                        QuotedAbility::Mana(_) => return Err(refuse("ability:mana")),
+                        QuotedAbility::Static(_) => return Err(refuse("ability:static")),
+                    };
+                exceptions.push(kir::CopyException::Ability {
+                    ability: Box::new(ability),
+                });
+            }
+            if !keywords.is_empty() {
+                exceptions.push(kir::CopyException::Keywords { keywords });
+            }
+            if exceptions.is_empty() {
+                return Err(refuse("ability"));
+            }
+            Ok(exceptions)
         }
         ast::CopyCharacteristicChange::PowerToughness(change) => Ok(vec![copy_power_toughness(
             &change.power,
@@ -182,6 +213,7 @@ pub(crate) fn token_copy_change(
                         abilities: change.abilities.clone(),
                     },
                 )),
+                None,
                 refuse,
             );
         }

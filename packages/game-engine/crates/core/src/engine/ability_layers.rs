@@ -1021,6 +1021,19 @@ fn object_triggered_abilities(
             abilities.push((EffectiveTriggerAbility::Intrinsic { index }, ability));
         }
     }
+    // CR 707.9a, 613.1a: copied abilities exist independently of layer-6 grants.
+    if let Ok(holder) = txn.current(object) {
+        for &origin in txn.gained_abilities(holder) {
+            match origin.resolve(txn)? {
+                copiable_identity::Gained::Activated(_) => {}
+                copiable_identity::Gained::Triggered(a) => {
+                    if !txn.printed_abilities_lost(object)? {
+                        abilities.push((EffectiveTriggerAbility::Gained { gained: origin }, a));
+                    }
+                }
+            }
+        }
+    }
     let summary = txn.static_summary();
     if summary.unresolved || summary.grant_ability || !txn.state.rules.effects.is_empty() {
         for (grant, ability) in txn.granted_abilities(object, None)? {

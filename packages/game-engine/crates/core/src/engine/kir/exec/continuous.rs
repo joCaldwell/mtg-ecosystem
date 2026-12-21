@@ -418,13 +418,14 @@ fn copy_effect(
                 };
                 let ability = AbilityKey {
                     key: entry.program_key()?,
-                    index,
+                    location: GainedAbilityLocation::Printed { index },
                 };
                 // CR 708.2: face-down values have no abilities to add to.
                 if let CopiedValues::Card { gained, .. } = &mut values {
                     gained.push(ability);
                 }
             }
+            CopyException::Ability { .. } => return Err("quoted ability outside entry copy".into()),
             // CR 707.9b, 708.2: after the original's own changes, so a
             // copy of this copy keeps them; face-down values take them too.
             change => values.change(std::slice::from_ref(change)),

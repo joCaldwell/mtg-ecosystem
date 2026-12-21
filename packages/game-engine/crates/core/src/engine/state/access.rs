@@ -308,7 +308,9 @@ fn program_face(txn: &RulesTxn, stack: &StackInstance) -> Option<copiable_identi
             EffectiveTriggerAbility::Followup { creator, cursor } => txn
                 .resolution_trigger_key(ResolutionTriggerKey { creator, cursor })
                 .ok(),
-            EffectiveTriggerAbility::Intrinsic { .. } => stack.program_key().ok(),
+            EffectiveTriggerAbility::Gained { .. } | EffectiveTriggerAbility::Intrinsic { .. } => {
+                stack.program_key().ok()
+            }
         },
         StackKind::Activated { .. } => stack.program_key().ok(),
     }
@@ -343,6 +345,13 @@ pub(in crate::engine) fn ability_program<'a>(
                     creator: *creator,
                     cursor: *cursor,
                 })?),
+            EffectiveTriggerAbility::Gained { gained: origin } => {
+                if origin.key != source {
+                    return Err("gained trigger program key mismatch".to_string().into());
+                }
+                let a = origin.triggered(txn)?;
+                selected(&a.program, a.modal.as_ref(), mask)
+            }
             EffectiveTriggerAbility::Intrinsic { index } => {
                 let ability = txn
                     .face_definition(source)?
