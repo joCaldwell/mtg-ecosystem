@@ -162,6 +162,13 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
     const [who, ...does] = given[0], said = [typeof who === 'string' ? lower(who) : who!, ...does];
     return details.length === 1 ? { ...line, digest: said } : { ...line, details: trimmed.filter((e) => e.key !== `${line.key}.g0`), digest: said };
   }
+  // A mutating spell merges with its target, whose handle stays (CR 702.140c), or enters by itself once that is illegal
+  // (CR 702.140b); any other permanent spell is new, or fizzles.
+  if (row?.spell && row.targets.length && departed.destination?.zone === 'battlefield') {
+    const merged = before.objects.some((o) => o.handle === departed.successor);
+    const alone = row.targets.every((t) => t.legal === false || !before.objects.some((o) => o.handle === t.current));
+    if (merged || alone) return { ...line, details: trimmed, digest: merged ? ['merged with ', ...aims] : [`entered as its own creature, its target was ${aimed.length ? 'illegal' : 'gone'}`] };
+  }
   return { ...line, details: trimmed, digest: digest.length ? digest : aims.length ? ['targeted ', ...aims] : [`chose ${modes.join(', ')}`] };
 }
 /** What this stack object's effects give or forbid players, for how long, as
