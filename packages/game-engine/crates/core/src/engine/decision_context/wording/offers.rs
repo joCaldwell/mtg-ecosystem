@@ -973,7 +973,6 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
         return matches!(first_step(node).verb(), Some(Verb::Draw { .. })).then(draw);
     }
     let words = match step.verb()? {
-        Verb::Counter { .. } => return Some(("Pay to avoid the counter?", "Allow counter".into())),
         Verb::Draw { .. } => return Some(draw()),
         Verb::Discard {
             player,
@@ -1189,47 +1188,47 @@ fn question_subject(
 }
 
 fn payment_offer(task: &kir::Task, node: &Node) -> Option<Offer> {
-    Some(match node {
-        Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => {
-            let alternative = match node {
-                Node::UnlessPays { payer, node, .. } => unless_decline(payer, node),
-                Node::IfPays { x: Some(_), .. } => {
-                    return Some(offer("Pay X?", "Choose X", "Don't pay"));
-                }
-                _ => None,
-            };
-            let decline = alternative.as_ref().map(|(_, words)| words.as_str());
-            if let Some(cost) = payment.chosen_object() {
-                let (verb, skip) = object_action(cost.action);
-                return Some(offer(
-                    &format!("{}?", object_cost_name(cost)),
-                    verb,
-                    decline.unwrap_or(skip),
-                ));
-            }
-            if let Some(n) = task.scalar_payment() {
-                let action = match payment {
-                    CostTerm::RemovePlayerCounters { counter, .. } => {
-                        format!("Pay {n} {}", format!("{counter:?}").to_lowercase())
-                    }
-                    _ => format!("Pay {n} life"),
-                };
-                return Some(offer(
-                    &format!("{action}?"),
-                    &action,
-                    decline.unwrap_or("Pay nothing"),
-                ));
-            }
-            offer(
-                alternative
-                    .as_ref()
-                    .map_or("Pay this cost?", |(prompt, _)| prompt),
-                "Pay",
-                decline.unwrap_or("Don't pay"),
-            )
-        }
+    let payment = match node {
+        Node::IfPays { x: Some(_), .. } => return Some(offer("Pay X?", "Choose X", "Don't pay")),
+        Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => payment,
         _ => return None,
-    })
+    };
+    let object = payment.chosen_object();
+    let (action, verb, skip) = if let Some(cost) = object {
+        let (verb, skip) = object_action(cost.action);
+        (Some(object_cost_name(cost)), verb, skip)
+    } else if let Some(n) = task.scalar_payment() {
+        let action = match payment {
+            CostTerm::RemovePlayerCounters { counter, .. } => {
+                format!("Pay {n} {}", format!("{counter:?}").to_lowercase())
+            }
+            _ => format!("Pay {n} life"),
+        };
+        (Some(action), "Pay", "Pay nothing")
+    } else {
+        (None, "Pay", "Don't pay")
+    };
+    let alternative = if let Node::UnlessPays { payer, node, .. } = node {
+        // CR 702.21a, 118.12a: keep the consequence even when the full
+        // payment only fits in the instruction detail.
+        if matches!(first_step(node).verb(), Some(Verb::Counter { .. })) {
+            let prompt = action
+                .map(|cost| format!("{cost} to avoid the counter?"))
+                .filter(|s| s.chars().count() <= 36)
+                .unwrap_or_else(|| format!("{verb} to avoid the counter?"));
+            return Some(offer(&prompt, verb, "Allow counter"));
+        }
+        unless_decline(payer, node)
+    } else {
+        None
+    };
+    let (prompt, decline) = alternative.unwrap_or_else(|| ("Pay this cost?", skip.into()));
+    let Some(cost) = action else {
+        return Some((prompt.into(), verb.into(), decline));
+    };
+    let prompt = format!("{cost}?");
+    let commit = if object.is_some() { verb.into() } else { cost };
+    Some((prompt, commit, decline))
 }
 
 pub(super) fn optional(
@@ -1616,7 +1615,7 @@ fn mana_ability_extras(ability: &mtg_contracts::ManaAbility) -> Vec<String> {
         words.push(
             first_step(rider)
                 .verb()
-                .and_then(|verb| super::menu::verb_words(verb, &[]))
+                .and_then(|verb| super::menu::verb_words(verb, &[], 36))
                 .unwrap_or_else(|| "Use effect".into()),
         );
     }
@@ -1634,19 +1633,24 @@ pub(in crate::engine::decision_context) fn activation(
     {
         return text.into();
     }
+    let cost = activation_cost(ability);
+    let limit = if cost.is_empty() {
+        36
+    } else {
+        36usize.saturating_sub(cost.chars().count() + 2)
+    };
     let effect = if ability.modal.is_some() {
         "Choose modes".into()
     } else if let Some(Instruction::Kernel { node, .. }) = ability.program.instructions.first() {
         let step = first_step(node);
         match step.verb() {
-            Some(verb) => super::menu::verb_words(verb, &ability.program.targets),
+            Some(verb) => super::menu::verb_words(verb, &ability.program.targets, limit),
             None => action_words(step).map(|words| words.1.into()),
         }
         .unwrap_or_else(|| "Use effect".into())
     } else {
         "Activate ability".into()
     };
-    let cost = activation_cost(ability);
     if cost.is_empty() {
         effect
     } else {

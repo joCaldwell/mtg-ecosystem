@@ -45,6 +45,15 @@ impl Noun {
         format!("{number} {other}{}", self.many)
     }
 
+    /// A matching set without a count ("other creatures you control").
+    pub(super) fn plural(self) -> String {
+        if self.another {
+            format!("other {}", self.many)
+        } else {
+            self.many
+        }
+    }
+
     /// The singular as a label, without an article ("Another creature").
     pub(super) fn label(&self) -> String {
         title(&if self.another {
@@ -84,8 +93,17 @@ pub(super) fn object_noun(filter: &Pred, base: &'static str) -> Option<Noun> {
 /// CR 115.1: a target's full description, domain and filter, from the
 /// announcing controller's side (`Chooser` has only `Controller`).
 pub(super) fn target_noun(spec: &TargetSpec) -> Option<Noun> {
+    target_words(spec, false)
+}
+
+/// A menu can keep the target's type when its qualifiers do not fit.
+pub(super) fn target_type(spec: &TargetSpec) -> Option<Noun> {
+    target_words(spec, true)
+}
+
+fn target_words(spec: &TargetSpec, bare: bool) -> Option<Noun> {
     use TargetDomain::*;
-    if !spec.announcement.distinct_from.is_empty() {
+    if !bare && !spec.announcement.distinct_from.is_empty() {
         return None;
     }
     let mut parts = match &spec.domain {
@@ -108,9 +126,9 @@ pub(super) fn target_noun(spec: &TargetSpec) -> Option<Noun> {
         StackOrBattlefield => Parts::new("spell or permanent"),
         Stack {
             classes,
-            predicate: None,
-            target_count: None,
-        } if !classes.is_empty() => {
+            predicate,
+            target_count,
+        } if !classes.is_empty() && (bare || (predicate.is_none() && target_count.is_none())) => {
             Parts::new(if classes.iter().all(|c| *c == StackTargetClass::Spell) {
                 "spell"
             } else if classes.contains(&StackTargetClass::Spell) {
@@ -121,6 +139,16 @@ pub(super) fn target_noun(spec: &TargetSpec) -> Option<Noun> {
         }
         Stack { .. } | AnyDamageTarget | PlayerGraveyardCards { .. } => return None,
     };
+    if bare {
+        parts.tail.clear();
+        if let Some(filter) = &spec.filter
+            && let [kind] = filter.types.as_slice()
+            && parts.kinds.is_empty()
+        {
+            parts.kinds.push(kind_name(kind));
+        }
+        return parts.finish();
+    }
     if let Some(filter) = &spec.filter {
         if parts.base.contains(' ') || !matches!(parts.base, "permanent" | "card") {
             return None;
