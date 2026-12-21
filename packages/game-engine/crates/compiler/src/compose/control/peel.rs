@@ -505,6 +505,19 @@ fn paid_sentence<'e>(
         {
             PaymentStep::Sacrifice(sacrifice)
         }
+        // The bare imperative has an implicit payer. The reference account
+        // must prove its object is the source when wrapping the payment.
+        ast::Effect::Exile(exile)
+            if outcome == Outcome::Performed
+                && who.is_none()
+                && matches!(
+                    exile.what.as_ref(),
+                    ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) | ast::ObjectRef::It(_)
+                )
+                && step.first_unread_field(&["what"]).is_none() =>
+        {
+            PaymentStep::Exile
+        }
         _ => return None,
     };
     // CR 603.12: "when you do" after a mandatory sacrifice reads the
@@ -515,6 +528,14 @@ fn paid_sentence<'e>(
         _ if reflexive && step.required() => None,
         _ => Some((step, outcome, who)),
     }
+}
+
+/// A bare exile payment whose implicit controller has no printed player path.
+pub(in super::super) fn exile_payment(sentence: &ast::Sentence, next: &ast::Sentence) -> bool {
+    matches!(
+        paid_sentence(sentence, Some(next)),
+        Some((PaymentStep::Exile, _, None))
+    )
 }
 
 /// CR 603.12, 701.21a: `sentence` is "[you] may sacrifice [an object]"

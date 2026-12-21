@@ -773,21 +773,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 }
                 let cost = RulesTxn::resolution_object_cost(&node)
                     .ok_or("missing resolution object cost")?;
-                // CR 118.11–12: a replacement of the chosen payment
-                // action does not undo the payment.
-                let frame = txn.kernel_root()?.clone();
-                let batch = txn.settle_resolution_cost(
-                    &frame,
-                    block,
-                    activation_payment::object_cost_event(
-                        txn,
-                        payer,
-                        *object,
-                        cost.action,
-                        txn.entry(frame.stack_id)?.source,
-                    )?,
-                )?;
-                paid(txn, task, &node, Some(&batch))
+                pay_object(txn, task, &node, block, payer, *object, cost.action)
             }
             _ => Err("invalid object payment decision".into()),
         };
@@ -1555,6 +1541,23 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 return txn.decide(task, &node, false, false);
             };
             match payment {
+                ResolutionCost::Object {
+                    cost: ObjectCost::Source { action },
+                } => {
+                    // CR 400.7, 701.21a, 701.13a: only sacrifice needs control.
+                    let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+                    let legal = match *action {
+                        ChosenCostAction::Sacrifice => txn.sacrificeable(player, source),
+                        ChosenCostAction::EXILE_FROM_BATTLEFIELD => {
+                            txn.is_battlefield_object(source)
+                        }
+                        _ => return Err("unsupported source payment".into()),
+                    };
+                    if !legal {
+                        return txn.decide(task, &node, false, false);
+                    }
+                    return pay_object(txn, task, &node, block, player, source, *action);
+                }
                 // Keep a private discard offer even with no matching card.
                 // CR 400.2: only the payer may see the eligible hand objects.
                 ResolutionCost::Object {
@@ -2008,6 +2011,29 @@ fn finish_kernel_payment(
         (Some(_), _) => Err("resolution payment X binding invariant".into()),
         (None, _) => txn.decide(*task, &node, able, false),
     }
+}
+
+/// CR 118.11, 118.12: "If you do" reads the legal start of payment,
+/// even if replacement changes or prevents the event in the committed batch.
+fn pay_object(
+    txn: &mut RulesTxn,
+    task: Task,
+    node: &Node,
+    block: u32,
+    payer: PlayerId,
+    object: ObjectId,
+    action: ChosenCostAction,
+) -> Result<(), String> {
+    let frame = txn.kernel_root()?.clone();
+    let event = activation_payment::object_cost_event(
+        txn,
+        payer,
+        object,
+        action,
+        txn.entry(frame.stack_id)?.source,
+    )?;
+    let batch = txn.settle_resolution_cost(&frame, block, event)?;
+    paid(txn, task, node, Some(&batch))
 }
 
 /// CR 118.12: the payer paid `node`'s cost by `batch`. CR 603.12: "When
