@@ -1,5 +1,5 @@
 import { PlayManaChips, PlayCostPip, PlayManaText, spokenMana, type PlayCard, TableAction, TableActions, type PlayManaColor, type PlayManaPool } from '@multiverse/game-ui';
-import { costText, costWithTaps, hybridToken, type PayShape, type PaymentProgress, type Production } from '../../decisions/payment.ts';
+import { costText, costWithTaps, hybridToken, onOwedSymbols, type PayShape, type PaymentProgress, type Production } from '../../decisions/payment.ts';
 import type { View } from '../../presentation/live-printings.ts';
 import styles from './PaymentStrip.module.css';
 
@@ -61,7 +61,13 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   tax?: bigint;
   changes?: readonly string[];
 }) {
-  const total = BigInt(shape.cost.generic);
+  // CR 609.4b: mana of any kind pays; the symbols shown are those still owed.
+  const owed = shape.tap_cost ?? shape.cost;
+  const onPips = (p: Preview) => p && shape.tap_cost ? onOwedSymbols(shape.cost, shape.tap_cost, p) : p;
+  const made = onPips(committed), next = onPips(projected);
+  // {C} stays owed under "any color", so only its absence tells "any type".
+  const anyKind = shape.tap_cost ? `Any ${owed.colored.includes('C') && !shape.cost.colored.includes('C') ? 'type' : 'color'} can pay` : null;
+  const total = BigInt(owed.generic);
   // The life this payment will still take, as core counts it (CR 119.4).
   const life = shape.life && shape.life !== '0' ? shape.life : null;
   // CR 118.9d: the route replaces all printed symbols, including X and hybrid.
@@ -73,27 +79,28 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
     ...base.mana_cost.colored, ...(base.hybrid_mana ?? []).map(hybridToken),
   ] : []);
   // The full cost stays put: what taps paid shows bright in its place.
-  const full = costWithTaps(shape.cost, tapped, symbols);
+  const full = costWithTaps(owed, tapped, symbols);
   // Taps pay the generic due, tax included, the base pip first.
   const all = total + full.generic, taxDue = tax < all ? tax : all, generic = all - taxDue, baseTaps = full.generic < generic ? full.generic : generic;
   const tapText = [...full.colored.filter(c => c.at === null).map(c => `{${c.color}}`), full.generic > 0n && `{${full.generic}}`].filter(Boolean).join(', ');
   // Core lists a chosen alternative cost (evoke) as a chosen cost too: it is the route itself unless the mana differs.
   const hasChosenCosts = !!spell?.selected_additional_costs?.length && !(route && generic === BigInt(route.generic) && full.colored.length === route.colored.length);
   const showPrinted = symbols.length > 0 && (!!spell?.hybrid_colors?.length || !route && !!base?.mana_cost_x || changes.length > 0 || hasChosenCosts);
-  const remaining = paid && [due(paid) > 0n && `{${due(paid)}}`, ...paid.remaining.colored.map(c => `{${c}}`), paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
+  const remaining = paid && [due(paid) > 0n && (anyKind ? `${due(paid)} mana` : `{${due(paid)}}`), ...paid.remaining.colored.map(c => `{${c}}`), paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
   // Spoken, never the braces: "3 generic, black, −2 generic from Price of Fame, 1 generic, black".
-  const description = spokenMana([showPrinted && symbols.map(s => `{${s}}`).join(''), ...changes, costText(shape.cost), tax > 0n && `includes ${tax} tax`, tapText && `${tapText} tapped`,
+  const description = spokenMana([showPrinted && symbols.map(s => `{${s}}`).join(''), ...changes, costText(owed), anyKind, tax > 0n && `includes ${tax} tax`, tapText && `${tapText} tapped`,
     life && `${life} life`, !paid ? 'checking' : paid.covered ? !committed?.covered ? 'covered by advice' : 'covered' : `${remaining} remaining`].filter(Boolean).join(', '));
   return <span className={styles.cost} role="img" aria-label={description}>
     {showPrinted && symbols.map((symbol, i) => <PlayCostPip key={i} symbol={symbol} />)}
     {changes.map((text, i) => <PlayManaText key={i} text={text} />)}
     {(showPrinted || changes.length > 0) && '→'}
-    {genericPip(generic, 0n, committed, projected, baseTaps)}
+    {genericPip(generic, 0n, made, next, baseTaps)}
     {full.colored.map(({ color, at }, i) => <PlayCostPip key={i} symbol={color}
-      fill={at === null || committed?.colored[at] ? [{ color, percent: 100 }] : []}
-      dotted={at !== null && !committed?.colored[at] && !!projected?.colored[at]} />)}
+      fill={at === null || made?.colored[at] ? [{ color, percent: 100 }] : []}
+      dotted={at !== null && !made?.colored[at] && !!next?.colored[at]} />)}
     {life && <span className={styles.life}>· {life} life</span>}
-    {tax > 0n && <><span className={styles.tax}>+{String(tax)} tax</span>{genericPip(taxDue, generic - baseTaps, committed, projected, full.generic - baseTaps)}</>}
+    {tax > 0n && <><span className={styles.tax}>+{String(tax)} tax</span>{genericPip(taxDue, generic - baseTaps, made, next, full.generic - baseTaps)}</>}
+    {anyKind && <span className={styles.note}>{anyKind}</span>}
   </span>;
 }
 
