@@ -657,6 +657,11 @@ test("an opponent plays one of your decks: its own library, hand, command zone a
   t.act({ type: "mill", count: 2, seat: 1 });
   assert.deepEqual(seatZone(t.view, "library", 0), yourLibrary);
   assert.equal(seatZone(t.view, "graveyard", 1).length, 2);
+  // A copy of the seat's spell saves as a table that loads again (CR 707.10).
+  const spell = seatZone(t.view, "command", 1)[0]!;
+  t.act({ type: "move", ids: [spell], zone: "stack", intent: "cast" });
+  t.act({ type: "copy", id: spell });
+  assert.equal(reload(t).frame.zones.stack.length, 2);
 });
 
 test("turns pass in seat order among you and deck seats; only your turns count, and the new active player's permanents untap", () => {
@@ -867,17 +872,18 @@ test("an ability goes on the stack with its source's card, and is gone once it l
   assert.deepEqual(shown(t).slice(-4).map((e) => [e.kind, e.on, e.from]),
     [["ability", true, undefined], ["ability", true, "stack"], ["resolve", undefined, undefined], ["ability", false, undefined]]);
 });
-test("a copied spell keeps its targets and is gone once it leaves the stack; mana and a tap are one step", () => {
+test("a copied spell keeps its targets and modes and is gone once it leaves the stack; mana and a tap are one step", () => {
   const t = table(["id-squadron-hawk"]);
   const [hawk] = field(t, "id-squadron-hawk");
   t.act({ type: "move", ids: [hawk], zone: "stack", intent: "cast" });
   t.act({ type: "targets", id: hawk, targets: [{ seat: 0 }] });
+  t.act({ type: "modes", id: hawk, modes: ["Draw a card", "Draw a card"] });
   t.act({ type: "copy", id: hawk });
   const copy = reload(t).frame.objects[ids(t).stack[1]!]!;
-  assert.deepEqual([copy.copy, copy.token, copy.targets], [true, true, [{ seat: 0 }]]);
+  assert.deepEqual([copy.copy, copy.token, copy.targets, copy.modes], [true, true, [{ seat: 0 }], ["Draw a card", "Draw a card"]]);
   t.act({ type: "move", ids: [copy.id], zone: "graveyard" });
   t.act({ type: "move", ids: [hawk], zone: "battlefield", intent: "resolve" });
-  assert.deepEqual([ids(t).stack, ids(t).graveyard], [[], []]);
+  assert.deepEqual([ids(t).stack, ids(t).graveyard, reload(t).frame.objects[hawk]!.modes], [[], [], undefined]);
   const steps = t.view.session.past.length;
   t.act({ type: "batch", actions: [{ type: "mana", delta: { G: 2 } }, { type: "tap", ids: [hawk], tapped: true }] });
   assert.deepEqual([t.view.session.frame.player.mana, t.view.session.frame.objects[hawk]!.tapped, t.view.session.past.length], [{ G: 2 }, true, steps + 1]);

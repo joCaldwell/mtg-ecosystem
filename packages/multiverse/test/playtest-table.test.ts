@@ -614,6 +614,30 @@ test("a card's printed abilities go on the stack, where one shows its source and
   assert.deepEqual([name, typeLine, text], ["Test Elf: ability", "Activated ability", "{T}: Add {G}."]);
 });
 
+test("a modal spell or ability records its printed modes, in printed order, on the stack", () => {
+  const cards: [string, string][] = [
+    ["charm", "Kicker {2}\nChoose two. You may choose the same mode more than once.\n• Draw a card.\n• Destroy it."],
+    ["retreat", "Landfall — Whenever a land enters, choose one —\n• Gain 1 life.\n• Draw a card.\nFlying"], ["raid", "Spree (Pay.)\n+ {1} — Destroy it."],
+    ["season", "Choose up to five {P} worth of modes.\n{P} — Draw a card.\n{P}{P} — Destroy it."],
+    // Only a trigger's modes, one of which says "choose", and a Saga's chapter: neither spell is modal.
+    ["wizard", "When this enters, choose one —\n• Choose a card.\n• Draw a card."], ["saga", "I, II — Choose one —\n• Draw a card."]];
+  const view = table([object("c", "charm", { modes: ["Destroy it"], copy: true }), object("r", "retreat"), object("s", "raid"), object("p", "season"), object("w", "wizard"), object("g", "saga"),
+    object("a", "retreat", { ability: { kind: "triggered", text: "Landfall — Whenever a land enters, choose one —" }, modes: ["Gain 1 life"] })], { stack: ["c", "r", "s", "p", "w", "g", "a"] });
+  for (const [id, oracle_text] of cards) view.session.cards[id] = { oracle_id: id, name: id, faces: [], oracle_text };
+  const { play, sent } = recorder(view);
+  const modes = (id: string) => play.adapter.menu({ id, ids: [id], group: [id], zone: "stack" }).find((item) => item.id === "modes")?.items;
+  // The spell that carries a modal ability has no modes itself.
+  assert.deepEqual(["r", "w", "g", "s", "p", "a"].map((id) => modes(id)?.map((item) => item.label)), [undefined, undefined, undefined, ["{1} — Destroy it"], ["{P} — Draw a card", "{P}{P} — Destroy it"], ["Gain 1 life", "Draw a card", "Clear modes"]]);
+  // A second click in the open menu adds to the first.
+  const open = modes("c")!;
+  open[1]!.onSelect!();
+  view.session.frame.objects.c.modes = ["Destroy it", "Destroy it"];
+  open[0]!.onSelect!();
+  view.session.frame.objects.c.modes = ["Destroy it"];
+  modes("a")![0]!.onSelect!();
+  assert.deepEqual(sent, [{ type: "modes", id: "c", modes: ["Destroy it", "Destroy it"] }, { type: "modes", id: "c", modes: ["Draw a card", "Destroy it", "Destroy it"] }, { type: "modes", id: "a", modes: [] }]);
+  assert.deepEqual(cardMaker(view, options)("c").onStack?.lines, ["Copy", "Mode: Destroy it"]);
+});
 test("while picking targets, graveyard and face-up exiled cards are candidates and a face-down exiled card is not", () => {
   const view = table([object("S", "sorcery", { targets: [{ id: "G" }] }), object("G", "creature"), object("E", "creature"),
     object("D", "creature", { face_down: true })], { stack: ["S"], graveyard: ["G"], exile: ["E", "D"] });

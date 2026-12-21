@@ -11,7 +11,7 @@ import { drawOffer, type DrawOfferDeps } from "./drawOffer.ts";
 import { decodeToggles, nextTurn, stepBack, stepForward } from "./phaseTrack.ts";
 import { livePick, playtestActions, type Destination, type PlaytestPick } from "./playAdapter.ts";
 import {
-  PLAYER_SEAT, buildModel, cardMaker, openingOf, opponentsOf, ownedIds, playsDeck, seatId, seatName, seatOf, type ModelOptions,
+  PLAYER_SEAT, activeSide, buildModel, cardMaker, openingOf, opponentsOf, ownedIds, playsDeck, seatId, seatName, seatOf, type ModelOptions,
 } from "./playModel.ts";
 import { PlaytestBar, RuleMenu, type TableDrawer, type TableSettings } from "./PlaytestBar.tsx";
 import { logCard, PlaytestLog } from "./PlaytestLog.tsx";
@@ -95,7 +95,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     // A stack dropped on a seat: how many of it attack.
     [splitting, setSplitting] = useState<{ ids: readonly string[]; seat: number; value: string } | null>(null),
     // The seat whose board is shown at full size; view state only, never saved.
-    [focus, setFocus] = useState<string | null>(null),
+    [focus, setFocus] = useState<string | null>(() => activeSide(v)),
     // The seat whose deck is being chosen.
     [deckSeat, setDeckSeat] = useState<number | null>(null),
     // The pile browsed in the Gallery (a zone, or another seat's `zone:seat`)
@@ -152,6 +152,14 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     setDrawn([]);
     setThrowState(null);
   }
+  // Whoever's turn it becomes, by Next turn, undo, redo or another tab, their
+  // side shows (yours for a board-only seat); within a turn the pick holds.
+  const turnKey = `${game}:${f.turn}:${f.active}`;
+  const [shownTurn, setShownTurn] = useState(turnKey);
+  if (shownTurn !== turnKey) {
+    setShownTurn(turnKey);
+    setFocus(activeSide(v));
+  }
   const hovered = useRef<string | null>(null);
   const { toast, dismiss } = useToast();
   const latest = useRef(v);
@@ -194,16 +202,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     const next = await c.act(action);
     // The table may have gone while the edit was in flight.
     if (!next || !mounted.current) return;
-    const after = next.session.frame;
-    // The turn passes to the next player: their side shows.
-    if (action.type === "next-turn") {
-      const active = after.active ?? 0;
-      setFocus(active && playsDeck(next, active) ? seatId(active) : null);
-      return;
-    }
-    if (action.type === "seat-deck") {
-      if (action.deck_id !== null) setFocus(seatId(action.seat));
-    }
+    if (action.type === "seat-deck" && action.deck_id !== null) setFocus(seatId(action.seat));
   }
   // One undo step, so undo returns to the game it replaced.
   const newGame = () => { if (!busy) act({ type: "new-game" }); };
@@ -528,7 +527,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   return (
     <GameSurface className={styles.page} data-toast-rail="">
       <PlaytestBar view={v} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={deck.deck.revision}
-        side={side} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
+        side={side} effects={model.effects?.length ?? 0} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
         onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}
         settings={settings} onSettings={setSettings} toggles={toggles} onToggles={setToggles}
         drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} rollButton={rollButton} trayOpen={dialog === "roll"} onNewGame={newGame} gameMenuAt={gameMenuAt}
