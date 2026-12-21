@@ -139,7 +139,7 @@ fn static_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
             .players
             .iter()
             .any(|p| p.temptations != Quantity::zero());
-    let ring = ring.then(|| ring::abilities().1).unwrap_or_default();
+    let ring = if ring { ring::abilities().1 } else { &[] };
     txn.prepared
         .catalog
         .definitions
