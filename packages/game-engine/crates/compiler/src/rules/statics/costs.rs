@@ -77,7 +77,7 @@ fn cast_origin(scope: &ast::CostModificationScopeCast) -> Result<Option<kir::Cas
             } = from.as_ref();
             let zone = origin(&ast::ZoneRef {
                 zone: *zone,
-                position: position.clone(),
+                position: *position,
                 depth: *depth,
                 owner: owner.clone(),
             })?;
