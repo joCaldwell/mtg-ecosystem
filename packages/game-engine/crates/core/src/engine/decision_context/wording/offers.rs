@@ -1627,17 +1627,19 @@ pub(in crate::engine::decision_context) fn activation(
     ability: &mtg_contracts::ActivatedAbility,
     source: Option<&DecisionSource>,
 ) -> String {
+    const ACTIVATION_LABEL_LIMIT: usize = 56;
+
     if let Some(text) = source.map(|s| s.text.trim_end_matches('.'))
         && !text.is_empty()
-        && text.chars().count() <= 36
+        && text.chars().count() <= ACTIVATION_LABEL_LIMIT
     {
         return text.into();
     }
     let cost = activation_cost(ability);
     let limit = if cost.is_empty() {
-        36
+        ACTIVATION_LABEL_LIMIT
     } else {
-        36usize.saturating_sub(cost.chars().count() + 2)
+        ACTIVATION_LABEL_LIMIT.saturating_sub(cost.chars().count() + 2)
     };
     let effect = if ability.modal.is_some() {
         "Choose modes".into()
