@@ -51,7 +51,7 @@ try {
   });
 
   await check("Memory budgets validate on blur and autosave with a temporary confirmation", async () => {
-    await page.goto("/settings", { waitUntil: "domcontentloaded" });
+    await page.goto("/settings#budgets", { waitUntil: "domcontentloaded" });
     const form = page.getByRole("form", { name: "Memory budgets", exact: true });
     const global = form.getByRole("spinbutton", { name: "Global limit (tokens)", exact: true });
     await global.waitFor();
