@@ -89,6 +89,17 @@ impl VerbDesc for Modify {
                 };
                 walk.set(target)
             }
+            Verb::RestrictCombat {
+                affects,
+                restriction: CombatRequirement::CantAttackPlayer { player, .. },
+                ..
+            } => {
+                walk.expect(player, &[RefKind::Player], "protected defender")?;
+                let CombatProhibitionScope::Target { target } = affects else {
+                    return unaudited("protected defender needs named attackers");
+                };
+                walk.set(target)
+            }
             Verb::RestrictCombat { affects, .. } => match affects {
                 CombatProhibitionScope::Target {
                     target: SetExpr::One { object },
@@ -1303,6 +1314,17 @@ impl Walk<'_, '_> {
                     .step_projection(*step, StepRole::Objects)?
                     .signature
                     .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens) =>
+            {
+                Ok(())
+            }
+            // CR 508.1c, 608.2c-d, 611.2b: "each of those creatures can't
+            // attack you for as long as it has a counter on it": each
+            // creature an enclosing choice chose, restricted alone, and
+            // always the effect's own controller (CR 109.5).
+            (CombatProhibitionScope::Target { target }, R::CantAttackPlayer { player, .. })
+                if self.chosen_creatures(target)
+                    && matches!(until, Until::AsLongAs { .. })
+                    && player == Ref::controller(self.env.context) =>
             {
                 Ok(())
             }

@@ -616,6 +616,15 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                         && restriction.resolve(Some(*player)).as_ref()
                                             == Some(saved_restriction)
                                 }
+                                // CR 109.5: "you" is the effect's controller.
+                                mtg_contracts::kir::CombatRequirement::CantAttackPlayer {
+                                    player,
+                                    ..
+                                } => {
+                                    *player == e.origin.controller
+                                        && restriction.resolve(Some(*player)).as_ref()
+                                            == Some(saved_restriction)
+                                }
                                 _ => restriction.resolve(None).as_ref() == Some(saved_restriction),
                             }
                             && match (affects, saved_scope) {
@@ -630,6 +639,21 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 ) => {
                                     e.target_handles.len() == 4
                                         && created_by_sibling(txn, e, *step, *target)
+                                }
+                                // CR 608.2c-d, 611.2c: one member of a choice's
+                                // pool; the instruction restricts each once.
+                                (
+                                    S::Target {
+                                        target:
+                                            SetExpr::Pool {
+                                                pool: Ref::BoundVar { .. },
+                                            },
+                                    },
+                                    S::Target { target },
+                                ) => {
+                                    e.target_handles.len() == 4
+                                        && txn.state.rules.cards.contains_key(&target.card)
+                                        && !restricted_twice(txn, e)
                                 }
                                 // CR 608.2b: one announced member, or one
                                 // legal member of an announced group or of a
@@ -1053,6 +1077,23 @@ fn created_by_sibling(
             && created.instruction == origin.cursor
             && matches!((origin.path.split_last(), created.path.split_last()),
                 (Some((later, a)), Some((earlier, b))) if a == b && *earlier == step && earlier < later))
+}
+
+/// CR 608.2c, 611.2c: whether the instruction that made `effect` also made
+/// another one on the same objects, though it acts on each member once.
+fn restricted_twice(txn: &RulesTxn, effect: &ResolvedEffect) -> bool {
+    let rules = &txn.state.rules;
+    rules
+        .effects
+        .iter()
+        .chain(&rules.pending_effects)
+        .any(|other| {
+            other.id != effect.id
+                && other.origin.stack_id == effect.origin.stack_id
+                && other.origin.cursor == effect.origin.cursor
+                && other.origin.path == effect.origin.path
+                && other.kind == effect.kind
+        })
 }
 
 fn captured_by_sibling(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {

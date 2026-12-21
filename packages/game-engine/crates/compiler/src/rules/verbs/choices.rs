@@ -117,15 +117,12 @@ fn match_resolution_choice(
             })),
         // CR 101.4, 122.6: "each player puts a counter on a creature they
         // control" is the same choice, whose own step places the counters.
-        ast::Effect::PutCounters(put) => Ok(counters::member_choice(cx, put)?.map(
-            |(chooser, domain, places)| ResolutionChoice {
+        ast::Effect::PutCounters(put) => Ok(counters::member_choice(cx, s, put)?.map(
+            |(chooser, domain, chosen, places)| ResolutionChoice {
                 verb: "put-counters",
                 chooser,
                 domain,
-                chosen: crate::operands::Chosen::Objects(crate::operands::ChosenObjects {
-                    placed: Some(0),
-                    ..Default::default()
-                }),
+                chosen: crate::operands::Chosen::Objects(chosen),
                 places: Some(places),
             },
         )),
@@ -136,6 +133,7 @@ fn match_resolution_choice(
 /// The object a step acts on, when a choice of objects may bind it.
 pub(crate) fn acted_operand(step: &ast::Effect) -> Option<&ast::ObjectRef> {
     match step {
+        ast::Effect::CombatRule(e) => Some(&e.what),
         ast::Effect::Destroy(e) => Some(&e.what),
         ast::Effect::Goad(e) => Some(&e.what),
         ast::Effect::MoveZone(e) => Some(&e.what),
