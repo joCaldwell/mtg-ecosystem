@@ -328,9 +328,7 @@ pub(crate) fn borrowed(
         .types
         .iter()
         .flatten()
-        .map(|name| {
-            crate::operands::card_kind(name, "filter").map(|kind| kir::Atom::Type { kind })
-        })
+        .map(|name| crate::operands::card_kind(name, "filter").map(|kind| kir::Atom::Type { kind }))
         .collect::<Result<_, _>>()?;
     Ok(Some(kir::SetExpr::LinkedExile {
         filter: kir::Pred(atoms),
