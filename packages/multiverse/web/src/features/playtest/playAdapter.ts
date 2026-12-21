@@ -159,6 +159,22 @@ export function livePick(view: PlaytestView, pick: PlaytestPick | null | undefin
   return (pick.kind === "targets" ? zones.stack : zones.battlefield).includes(pick.id) ? pick : null;
 }
 
+type Session = PlaytestView["session"];
+function cardKind(s: Session, id: string): CardKind {
+  const obj = s.frame.objects[id], type = faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "";
+  return /\bLand\b/.test(type) ? "land" : /\b(Instant|Sorcery)\b/.test(type) ? "spell" : "permanent";
+}
+/** Where a stack object goes as it resolves (deck-builder `resolvesTo`): an
+ * ability is only gone; the face a spell shows sends an Adventure into exile
+ * (CR 716.3d), any other instant or sorcery into its owner's graveyard (CR
+ * 608.2n), the rest onto the battlefield (CR 608.3). */
+export function resolvesInto(s: Session, id: string): "graveyard" | "exile" | "battlefield" {
+  const obj = s.frame.objects[id];
+  if (obj.ability) return "graveyard";
+  return cardKind(s, id) !== "spell" ? "battlefield"
+    : /\bAdventure\b/.test(faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "") ? "exile" : "graveyard";
+}
+
 /** `shown` is the seat whose board the table shows (0, yours): its seat menu
  * attacks with that player's creatures. `side` is the seat whose hand, piles
  * and panel the table shows: its library, opening and player edits. */
@@ -174,16 +190,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   const exists = (id: string) => !!f.objects[id];
   // Names other players may see: face-down permanents are numbered, not named.
   const name = publicNames(view);
-  const kindOf = (id: string): CardKind => {
-    const obj = f.objects[id], type = faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "";
-    return /\bLand\b/.test(type) ? "land" : /\b(Instant|Sorcery)\b/.test(type) ? "spell" : "permanent";
-  };
-  /** Where the face a spell shows sends it as it resolves (deck-builder
-   * `resolvesTo`): an Adventure into exile (CR 716.3d), any other instant or
-   * sorcery into its owner's graveyard (CR 608.2n), the rest onto the
-   * battlefield (CR 608.3). */
-  const resolvesInto = (id: string) => kindOf(id) !== "spell" ? "battlefield"
-    : /\bAdventure\b/.test(faceOf(s.cards[f.objects[id].oracle_id], f.objects[id].face).type_line ?? "") ? "exile" : "graveyard";
+  const kindOf = (id: string) => cardKind(s, id);
   const order = TABLE_ZONES.flatMap((zone) => f.zones[zone]);
   const inTableOrder = (ids: readonly string[]) => ids.filter(exists).sort((a, b) => order.indexOf(a) - order.indexOf(b));
   const companion = hasCompanion(view, side);
@@ -278,7 +285,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
    * ability is only gone. */
   function resolve(ids: readonly string[]) {
     routed(ids, (id) => zoneOf(id) !== "stack" ? null
-      : { zone: f.objects[id].ability ? "graveyard" : resolvesInto(id), intent: "resolve" });
+      : { zone: resolvesInto(s, id), intent: "resolve" });
   }
   /** What a drag means: a permanent spell off the stack onto the
    * battlefield is a resolve (one dragged to the graveyard may have been
@@ -424,7 +431,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (zone === "hand") (ids.every((id) => /\bForetell\b/.test(printedText(id))) ? items : more).push({ id: "foretell", label: "Foretell",
         onSelect: () => moveTo(ids, "exile", undefined, undefined, "foretell") });
     }
-    const into = new Set(zone === "stack" ? ids.map(resolvesInto) : []);
+    const into = new Set(zone === "stack" ? ids.map((id) => resolvesInto(s, id)) : []);
     if (zone === "stack") items.push({ id: "resolve", label: into.size === 1 ? `Resolve to ${[...into][0]}` : "Resolve",
       onSelect: () => resolve(ids) });
     if (zone === "stack") items.push({ id: "counter", label: "Counter to graveyard", onSelect: () => moveTo(ids, "graveyard") });

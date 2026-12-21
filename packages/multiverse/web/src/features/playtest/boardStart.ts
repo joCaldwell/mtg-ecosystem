@@ -52,6 +52,7 @@ const STEPS: Record<Frame["phase"], BoardStart["step"]> = {
 };
 /** The engine's counter names (`CounterKind::printed`) for the table's keys. */
 const COUNTERS: Record<string, string> = { p1p1: "+1/+1", m1m1: "-1/-1" };
+export const engineCounter = (key: string) => Object.hasOwn(COUNTERS, key) ? COUNTERS[key]! : key;
 const TYPES: readonly string[] = ["land", "creature", "instant", "sorcery", "enchantment", "artifact", "planeswalker", "kindred"] satisfies Token["types"];
 
 /** The playtest seats still in the game, you first. */
@@ -72,12 +73,13 @@ const dealFor = (f: Frame, seat: number, choices: BoardChoices) =>
 
 const amount = (n: number | undefined) => String(n ?? 0);
 const counters = (obj: TableObject): Card["counters"] =>
-  Object.entries(obj.counters).map(([key, n]) => [Object.hasOwn(COUNTERS, key) ? COUNTERS[key]! : key, amount(n)]);
-const hasType = (card: TableCard, type: string) => [card, ...card.faces].some((face) => new RegExp(`\\b${type}\\b`).test(face.type_line ?? ""));
+  Object.entries(obj.counters).map(([key, n]) => [engineCounter(key), amount(n)]);
+export const hasType = (card: TableCard, type: string) => [card, ...card.faces].some((face) => new RegExp(`\\b${type}\\b`).test(face.type_line ?? ""));
 
 /** A catalog token's facts. `keywords` are absent for a two-faced token, whose
- * front they can't vouch for; the engine then reads the text. */
-function tokenFacts(token: KnownToken, makers: readonly string[]): Token {
+ * front they can't vouch for; the engine then reads the text, which is always
+ * known and so never null. */
+function tokenFacts(token: KnownToken): Token {
   const front = (text: string) => text.split(" // ")[0]!;
   const [types = "", subtypes = ""] = front(token.type_line).split(" — ");
   const words = types.split(" "), twoFaced = token.oracle_text.includes("\n//\n");
@@ -91,7 +93,7 @@ function tokenFacts(token: KnownToken, makers: readonly string[]): Token {
     keywords: token.keywords ?? null,
     // The catalog joins two faces as each one's name, then its text.
     text: twoFaced ? token.oracle_text.split("\n//\n")[0]!.split("\n").slice(1).join("\n") : token.oracle_text,
-    makers: [...new Set(makers)],
+    makers: token.makers,
   };
 }
 /** A copy of a face-down permanent: a nameless 2/2 (CR 707.2, 708.2a). */
@@ -101,14 +103,13 @@ const FACE_DOWN_COPY = "playtest:face-down-copy";
 export const tokenIds = (f: Frame): string[] =>
   [...new Set(f.zones.battlefield.flatMap((id) => f.objects[id]!.token && f.objects[id]!.oracle_id !== FACE_DOWN_COPY ? [f.objects[id]!.oracle_id] : []))].sort();
 
-/** `tokens`: the catalog's facts for `tokenIds`. */
+/** `tokens`: the catalog's facts for `tokenIds`, this board's makers first. */
 export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record<string, KnownToken>>, choices: BoardChoices = NO_CHOICES): BoardStart {
   const seats = engineSeats(f);
   const at = (seat: number) => seats.indexOf(seat);
   const held = (zone: Zone) => f.zones[zone].filter((id) => !choices.removed.has(id));
   const stateOf = (seat: number) => seat ? f.opponents[seat - 1]! : f.player;
   const bearers = new Set(liveSeats(f).map((seat) => stateOf(seat).ring_bearer));
-  const present = new Set(Object.values(f.objects).map((o) => o.oracle_id));
   const thisTurn = (mark: { turn: number; seat: number } | undefined) => mark?.turn === f.turn && mark.seat === f.active;
   const noted = (names: (effect: NonNullable<Frame["effects"]>[number]) => boolean): Fact[] => f.effects?.some(names) ? ["note"] : [];
   const sizeSet = (obj: TableObject): Fact[] => obj.power !== null || obj.toughness !== null ? ["power_toughness_set"] : [];
@@ -134,8 +135,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
     if (!obj.token || choices.printed.has(obj.id) || dealtOut.has(obj.id)) return { card: { oracle_id } };
     if (oracle_id === FACE_DOWN_COPY) return { token: NAMELESS };
     const known = Object.hasOwn(tokens, oracle_id) ? tokens[oracle_id]! : null;
-    // This board's own cards first: the engine takes the first that fits.
-    return known ? { token: tokenFacts(known, [...known.makers.filter((id) => present.has(id)), ...known.makers]) }
+    return known ? { token: tokenFacts(known) }
       : { copy: { of: { card: { oracle_id } }, card: null } };
   }
   function permanent(id: string): Permanent {
@@ -146,7 +146,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
       entered_this_turn: thisTurn(obj.entered), ready: heldSinceTurnBegan(f, id), tapped: obj.tapped, damage: amount(obj.damage), counters: counters(obj),
       attached_to: obj.attached_player === undefined ? host : { player: at(obj.attached_player) },
       class_level: obj.class_level ?? null, prepared: !!obj.prepared, monstrous: !!obj.monstrous, goaded_by: (obj.goaded ?? []).map(at),
-      unlocked: hasType(printed, "Room") ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
+      unlocked: !obj.face_down && hasType(printed, "Room") ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
       back_face: obj.face > 0, face_down: obj.face_down ? choices.faceDown[id] ?? "unknown" : null,
       phased_out: !!obj.phased_out, ring_bearer: bearers.has(id),
       unexplained: [...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
