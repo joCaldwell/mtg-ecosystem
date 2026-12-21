@@ -15,6 +15,12 @@ pub(super) fn order(at: &str) -> (bool, Vec<usize>) {
 /// prefix so equal step indices in different modes stay distinct.
 pub(super) fn mode_step(path: &str) -> Option<&str> {
     let (mode, local) = mode_split(path);
+    // CR 608.2d: a resolution choice also has /options/N, but its
+    // alternatives are direct effects of the enclosing step. Only a
+    // mode introduces its own sentence list.
+    if !mode.is_empty() && !local.starts_with("/effects/") {
+        return mode_step(mode.rsplit_once("/options/")?.0);
+    }
     Some(&path[..mode.len() + step_of(local)?.len()])
 }
 

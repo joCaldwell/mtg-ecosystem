@@ -79,7 +79,7 @@ fn each_creature_deals_its_own_damage_in_one_event() {
             "life 0=18; life 1=20",
         ),
         (
-            // CR 700.2c, 608.2c: the chosen mode reads its damage source's power.
+            // CR 700.2, 608.2c: the chosen mode reads its damage source's power.
             "it's clobberin' time",
             &[
                 r7!("4a75ef46-c5ae-4b1a-a681-d439b01f6731"),
