@@ -14,7 +14,7 @@
     "logs": "node ../multiverse/scripts/serve.mjs logs",
     "dev": "node ../multiverse/scripts/dev.mjs",
     "check": "node scripts/run-check.mjs",
-    "build": "tsc --noEmit",
+    "build": "node scripts/run-check.mjs --typecheck",
     "test": "node --test 'test/**/*.test.ts'",
     "images:seed": "node scripts/seed-images.ts",
     "refresh": "node src/cli.ts refresh",

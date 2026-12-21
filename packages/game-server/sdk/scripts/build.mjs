@@ -23,10 +23,12 @@ const sourceTree = directory => fs.readdirSync(path.join(sdk, directory), { with
 const install = 'sh scripts/engine-env.sh npm --prefix packages/game-server/sdk ci --workspaces=false --ignore-scripts';
 
 const lock = JSON.parse(read('package-lock.json'));
-for (const name of ['ajv', 'esbuild', 'json-schema-to-typescript', 'typescript']) {
-  const installed = path.join(sdk, 'node_modules', name, 'package.json');
-  const version = fs.existsSync(installed) ? JSON.parse(fs.readFileSync(installed)).version : undefined;
-  if (version !== lock.packages[`node_modules/${name}`]?.version) throw new Error(`SDK dependencies are not installed from its lock (${name}); run from the repository root: ${install}`);
+function checkLock() {
+  for (const name of ['ajv', 'esbuild', 'json-schema-to-typescript', 'typescript']) {
+    const installed = path.join(sdk, 'node_modules', name, 'package.json');
+    const version = fs.existsSync(installed) ? JSON.parse(fs.readFileSync(installed)).version : undefined;
+    if (version !== lock.packages[`node_modules/${name}`]?.version) throw new Error(`SDK dependencies are not installed from its lock (${name}); run from the repository root: ${install}`);
+  }
 }
 
 function current() {
@@ -51,14 +53,21 @@ function current() {
   }
 }
 
-const force = process.argv.includes('--force') || process.env.MTG_ENGINE_GATE_NO_CACHE === '1';
-if (!force && current()) {
-  console.log(JSON.stringify({ status: 'sdk-current' }));
-} else {
+export function ensureSdkBuilt({ force = process.env.MTG_ENGINE_GATE_NO_CACHE === '1', quiet = false } = {}) {
+  checkLock();
+  if (!force && current()) {
+    if (!quiet) console.log(JSON.stringify({ status: 'sdk-current' }));
+    return false;
+  }
   for (const directory of ['generated', 'dist']) fs.rmSync(path.join(sdk, directory), { recursive: true, force: true });
   for (const script of ['scripts/generate.mjs', 'scripts/build-browser.mjs']) {
-    const result = spawnSync(process.execPath, [script], { cwd: sdk, stdio: ['ignore', 'inherit', 'inherit'] });
+    const result = spawnSync(process.execPath, [script], { cwd: sdk, stdio: ['ignore', quiet ? 'ignore' : 'inherit', 'inherit'] });
     if (result.error || result.status !== 0) throw new Error(`SDK build failed at ${script}`);
   }
   if (!current()) throw new Error('SDK build output does not match its own manifests');
+  return true;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  ensureSdkBuilt({ force: process.argv.includes('--force') || process.env.MTG_ENGINE_GATE_NO_CACHE === '1' });
 }
