@@ -62,8 +62,8 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   assert.ok(repSurface.status === 'supported' && repSurface.control.kind === 'choice');
   assert.deepEqual(repSurface.control.options.map(({ id, label, detail, object }) => [id, label, detail, object ?? null]),
     [['1', 'Prevent damage to player 1', '', null], ['0', 'Synthetic replacement text', 'Synthetic replacement text', 'copy-a']]);
-  // A clone's copy choice: core names the object by text alone, so no handle reaches the stage's line.
-  const copy = decisionSurface({ ...replacement, candidates: [{ candidate: 'object', object: 'copy-a' }], shape: { ...replacement.shape, slots: [{ ...replacement.shape.slots[0]!, allowed: [0] }] } }, labels, { ...words, candidates: [{ text: 'Same label', verb: 'Copy', ordinal: 1 }] });
+  // Phantasmal Image's copy choice: core names the object by text alone, so no handle reaches the stage's line.
+  const copy = decisionSurface({ ...replacement, candidates: [{ candidate: 'object', object: 'copy-a' }], shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] } }, labels, { ...words, candidates: [{ text: 'Same label', verb: 'Copy', ordinal: 1 }] });
   assert.ok(copy.status === 'supported' && copy.control.kind === 'choice');
   assert.deepEqual(copy.control.options.map(({ detail, object }) => [detail, object]), [['', 'copy-a']]);
   assert.deepEqual(completeDecision(replacement, labels, { ...emptyDraft, selected: ['1'] }, repCtx), { answer: 'pick', picks: [[1]] });
