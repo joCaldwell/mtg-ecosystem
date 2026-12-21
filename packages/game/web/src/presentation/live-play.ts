@@ -252,7 +252,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       object.designations?.monstrous ? MONSTROUS.label : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaded ? goaded.label : null,
-      commander ? 'Commander' : null,
+      commander && !covered.some((part) => part.tag) ? 'Commander' : null,
       owned ? `Owned by ${object.owner === view.viewer ? 'you' : name(object.owner)}` : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
