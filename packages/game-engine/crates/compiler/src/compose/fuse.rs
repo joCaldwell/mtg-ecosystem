@@ -11,6 +11,9 @@ pub(super) struct Seed<'a> {
     pub(super) left: &'a Definition,
     pub(super) lines: &'a [SourceLine],
     pub(super) typed: &'a [ast::Ability],
+    /// CR 709.4c: a Room's both-unlocked values continue the left half's
+    /// abilities instead of its spell program.
+    pub(super) room: bool,
 }
 
 impl Seed<'_> {
@@ -27,6 +30,9 @@ impl Seed<'_> {
         definition: &mut Definition,
         labels: &mut SourceLabels,
     ) -> Result<(), Failure> {
+        if self.room {
+            return room::start(self.left, definition, labels);
+        }
         let (Some(left), Some(right), Some(printed)) = (
             self.left.spell.as_ref(),
             definition.spell.as_ref(),

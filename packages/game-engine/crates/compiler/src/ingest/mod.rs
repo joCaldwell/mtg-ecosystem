@@ -4,6 +4,10 @@ use super::*;
 
 mod printed;
 mod schema5;
+
+/// CR 709.5a: the one shared type line an admitted Room prints on each half.
+pub(crate) const ROOM_TYPE_LINE: &str = "Enchantment — Room";
+
 pub(crate) use schema5::{
     CurrentEvidence, Schema5Evidence, VerifiedRow, current_manifest, verify_current_fixture,
     verify_pinned_fixture,
@@ -222,12 +226,20 @@ pub(crate) struct CardSource {
     pub(crate) faces: Vec<(SourceFace, ParseResult)>,
     pub(crate) ast_sha256: String,
     pub(crate) verified_faces: bool,
+    /// CR 709.5: a split card whose halves share an Enchantment — Room type
+    /// line. Kept apart from `faces`, which composition takes.
+    room: bool,
 }
 
 impl CardSource {
     /// The card's printed colors (Scryfall's top-level `colors`).
     pub(crate) fn printed_colors(&self) -> Option<&[Color]> {
         self.source.colors.as_deref()
+    }
+
+    /// CR 709.5: a split card whose halves share an Enchantment — Room type line.
+    pub(crate) fn is_room(&self) -> bool {
+        self.room
     }
 }
 
@@ -292,11 +304,13 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
             }
             let faces = <[SourceFace; 2]>::deserialize(faces)
                 .map_err(|e| invalid("source.card_faces", e.to_string()))?;
-            // CR 709.5: a Room's shell needs its own rules.
+            // CR 709.5, 709.5a: a Room's halves share one Enchantment — Room
+            // type line; any other Room shell is refused.
             if layout == FaceLayout::Split
                 && faces
                     .iter()
                     .any(|f| f.type_line.split_whitespace().any(|t| t == "Room"))
+                && !faces.iter().all(|f| f.type_line == ROOM_TYPE_LINE)
             {
                 return Err(unsupported("source.type_line", "subtype:Room"));
             }
@@ -371,7 +385,13 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
             .complete()?;
         faces.push((source, result));
     }
+    let room = layout == FaceLayout::Split
+        && faces.len() == 2
+        && faces
+            .iter()
+            .all(|(face, _)| face.type_line == ROOM_TYPE_LINE);
     Ok(CardSource {
+        room,
         layout,
         record: record.clone(),
         source,

@@ -63,6 +63,7 @@ impl CompletedAction {
     }
 }
 
+mod move_draft;
 mod occurrence;
 
 /// CR 400.6, 616.1: the same member and prior state are used in validation
@@ -374,6 +375,18 @@ pub struct ObjectBefore {
     pub characteristics: Characteristics,
 }
 impl ObjectBefore {
+    /// CR 608.2h, 709.5: the copiable values these facts last had, a
+    /// battlefield Room's lock state included.
+    pub(crate) fn view(&self) -> CopiableView<'_> {
+        CopiableView::Fact {
+            source: self.object,
+            transforms: self.transforms,
+            face_down: self.face_down.is_some(),
+            copy: self.copy.as_ref(),
+            lock: (self.zone == Zone::Battlefield)
+                .then(|| rooms::LockState::of(&self.designations)),
+        }
+    }
     pub(super) fn counter_balance(
         &self,
         kind: Option<&mtg_contracts::kir::CounterKind>,
@@ -716,6 +729,8 @@ pub(in crate::engine) enum BatchAuthority<'a> {
     ResolveManaProduction,
     ActivateMana(Option<&'a ManaActivationReceipt>),
     DesignateObjects,
+    /// CR 709.5e: the unlock special action designates the door it paid for.
+    Unlock,
     TransferCounters,
     PlaceCounters,
     PlaceMainPhaseLore,

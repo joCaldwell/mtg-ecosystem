@@ -275,6 +275,11 @@ pub enum Action<S: Space> {
     ExileFromHand {
         card: S::Object,
     },
+    /// CR 709.5e, 116.2m: unlock a locked half of this Room.
+    UnlockDoor {
+        permanent: S::Object,
+        half: mtg_contracts::kir::SplitHalf,
+    },
     ActivateMana {
         object: S::Object,
     },

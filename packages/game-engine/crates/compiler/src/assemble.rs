@@ -72,6 +72,7 @@ pub(crate) fn shell(
         layout: FaceLayout::Single,
         back_face: None,
         fused: None,
+        room: None,
         source_labels: None,
         flashback: None,
         graveyard_costs: vec![],

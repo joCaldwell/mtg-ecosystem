@@ -440,6 +440,11 @@ fn designation_batch(txn: &RulesTxn) -> Result<Option<(BatchCause, EventGroup)>,
                 prior.prepared || tokens::prepare_spell(txn, object)?.is_none()
             }
             ObjectDesignation::Goaded => prior.goaders.contains(&controller),
+            // CR 709.5f: no unlock instruction compiles; only the special
+            // action and entry unlock a door.
+            ObjectDesignation::Unlocked { .. } => {
+                return Err("unlock instructions are not admitted".into());
+            }
         };
         if !already {
             occurrences.push(ProposedEvent::DesignateObject {
@@ -470,8 +475,10 @@ pub(super) fn apply_designation(
     else {
         return Err("not a designation".into());
     };
-    if !matches!(authority, BatchAuthority::DesignateObjects)
-        || !txn.current(*object)?.present_on_battlefield()
+    if !matches!(
+        authority,
+        BatchAuthority::DesignateObjects | BatchAuthority::Unlock
+    ) || !txn.current(*object)?.present_on_battlefield()
     {
         return Err("designation without a bound permanent".into());
     }
@@ -524,6 +531,15 @@ pub(super) fn apply_designation(
             ..
         } if let Err(i) = marks.goaders.binary_search(controller) => {
             marks.goaders.insert(i, *controller)
+        }
+        // CR 709.5e: only the unlock special action's batch unlocks a door.
+        ProposedEvent::DesignateObject {
+            designation: ObjectDesignation::Unlocked { half },
+            ..
+        } if matches!(authority, BatchAuthority::Unlock)
+            && let Err(i) = marks.unlocked.binary_search(half) =>
+        {
+            marks.unlocked.insert(i, *half)
         }
         _ => return Err("repeated designation transition".into()),
     }

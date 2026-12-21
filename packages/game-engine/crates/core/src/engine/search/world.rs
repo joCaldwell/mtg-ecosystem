@@ -713,6 +713,10 @@ impl RootHandleMap {
                 Action::ExileFromHand { card } => Action::ExileFromHand {
                     card: object(card)?,
                 },
+                Action::UnlockDoor { permanent, half } => Action::UnlockDoor {
+                    permanent: object(permanent)?,
+                    half: *half,
+                },
                 Action::PlayLandBackFace { object: id } => Action::PlayLandBackFace {
                     object: object(id)?,
                 },

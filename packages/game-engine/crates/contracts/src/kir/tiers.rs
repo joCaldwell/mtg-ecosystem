@@ -352,6 +352,14 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     for face in d.back_face.iter().chain(&d.fused) {
         tiers = tiers.meet(definition_execution_tiers(face)?);
     }
+    // CR 709.5: a Room's lock states execute as its halves do.
+    for state in d
+        .room
+        .iter()
+        .flat_map(|room| [&room.locked, &room.unlocked])
+    {
+        tiers = tiers.meet(definition_execution_tiers(state)?);
+    }
     Ok(tiers)
 }
 

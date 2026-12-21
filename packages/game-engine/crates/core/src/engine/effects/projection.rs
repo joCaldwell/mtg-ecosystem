@@ -819,7 +819,9 @@ fn visible_damage_effect_candidate(
                 .ok()
                 .map(|d| d.name.clone())
         } else {
-            txn.fact_definition(&facts).ok().map(|d| d.name.clone())
+            txn.fact_definition(&facts)
+                .ok()
+                .map(|d| rooms::label(txn, facts.object.card, &d.name))
         }
     } else {
         None

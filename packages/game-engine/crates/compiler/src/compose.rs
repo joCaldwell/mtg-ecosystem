@@ -49,6 +49,7 @@ mod quoted_trigger_tests;
 #[cfg(test)]
 mod repeat_tests;
 pub(super) mod resolution_triggers;
+mod room;
 mod sagas;
 #[cfg(test)]
 mod tests;
@@ -66,6 +67,8 @@ pub(super) struct Card<'a> {
     pub kind: CardKind,
     pub additional_types: &'a [CardKind],
     pub subtypes: &'a [String],
+    /// CR 709.5j: the door this face is, on a Room.
+    pub door: Option<kir::SplitHalf>,
 }
 impl Card<'_> {
     /// CR 301.5, 303.4: an Equipment is attached as equipment and an Aura as
@@ -1261,7 +1264,9 @@ fn compose_card(
         ));
     }
     // CR 702.102: the halves a fused lowering reads again.
-    let fused_input = fuse::printed(&card).then(|| (card.faces.clone(), typed_faces.clone()));
+    // CR 709.5: the halves a Room's both-unlocked lowering reads again.
+    let fused_input =
+        (fuse::printed(&card) || card.is_room()).then(|| (card.faces.clone(), typed_faces.clone()));
     let mut lowered = Vec::new();
     let faces = std::mem::take(&mut card.faces).into_iter().zip(typed_faces);
     for (index, (face, typed_blocks)) in faces.enumerate() {
@@ -1347,8 +1352,13 @@ fn compose_card(
         front.layout = card.layout;
         front.back_face = Some(Box::new(back));
         if let Some((faces, typed)) = fused_input {
-            let fused = fused_face(archive, &card, &mut resolution, &front, faces, typed)?;
-            front.fused = Some(Box::new(fused));
+            let room = card.is_room();
+            let both = continued_face(archive, &card, &mut resolution, &front, faces, typed, room)?;
+            if room {
+                front.room = Some(Box::new(room::states(&front, both)));
+            } else {
+                front.fused = Some(Box::new(fuse::finish(&front, both)));
+            }
         }
         front.capabilities = front.requirements();
     } else {
@@ -1360,21 +1370,27 @@ fn compose_card(
     Ok(front)
 }
 
-/// CR 702.102b-d: the fused definition: the right half lowered again,
-/// continuing the lowered left half's program.
-fn fused_face(
+/// CR 702.102b-d, 709.4c: the right half lowered again, continuing the
+/// lowered left half: its program for a fused spell, its abilities for a
+/// Room with both halves unlocked.
+fn continued_face(
     archive: &AcceptedArchive,
     card: &CardSource,
     resolution: &mut resolution::Resolution,
     root: &Definition,
     faces: Vec<(SourceFace, ParseResult)>,
     typed: Vec<block_account::SplitBlocks>,
+    room: bool,
 ) -> Result<Definition, Failure> {
     let back = root
         .back_face
         .as_deref()
         .ok_or_else(|| invalid("faces", "split card without its right half"))?;
-    fuse::admitted(root, back)?;
+    if room {
+        room::admitted([root, back])?;
+    } else {
+        fuse::admitted(root, back)?;
+    }
     let (Ok([left, right]), Ok([(left_typed, _), right_typed])) =
         (<[_; 2]>::try_from(faces), <[_; 2]>::try_from(typed))
     else {
@@ -1384,6 +1400,7 @@ fn fused_face(
         left: root,
         lines: &left.1.lines,
         typed: &left_typed,
+        room,
     };
     resolution.select_face(1)?;
     let right = compose_face(
@@ -1396,7 +1413,7 @@ fn fused_face(
         None,
         Some(&seed),
     )?;
-    Ok(fuse::finish(root, right))
+    Ok(right)
 }
 
 /// The normalized source must be the parsed blocks' text (blocks may group
@@ -1483,6 +1500,7 @@ fn compose_face(
     let types = type_line::parse(
         &source.type_line,
         card_source.layout == FaceLayout::Adventurer && part == 1,
+        card_source.is_room(),
     )?;
     let kind = types.kind;
     let noun = match kind {
@@ -1519,6 +1537,11 @@ fn compose_face(
         kind,
         additional_types: &additional_types,
         subtypes: &subtypes,
+        door: card_source.is_room().then_some(if part == 0 {
+            kir::SplitHalf::Left
+        } else {
+            kir::SplitHalf::Right
+        }),
     };
     // CR 115.3: each printed block announces its own target occurrences.
     let mut slots = BTreeMap::new();

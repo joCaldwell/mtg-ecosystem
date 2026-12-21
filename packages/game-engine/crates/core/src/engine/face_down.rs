@@ -12,6 +12,7 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     layout: FaceLayout::Single,
     back_face: None,
     fused: None,
+    room: None,
     source_labels: None,
     flashback: None,
     graveyard_costs: vec![],
@@ -117,6 +118,8 @@ pub enum SpecialActionKind {
     /// CR 702.143a: exiling a card from hand face down during its owner's
     /// turn (foretell).
     ExileFromHand,
+    /// CR 709.5e: unlocking a locked door of a Room.
+    Unlock { half: mtg_contracts::kir::SplitHalf },
 }
 
 /// CR 116.2b: `player` paying `cost` for the special action `kind` on
@@ -170,6 +173,10 @@ fn printed_hybrid(
                 .characteristics
                 .hybrid_mana
         }
+        // CR 709.5e: the door's own printed symbols.
+        SpecialActionKind::Unlock { half } => {
+            &rooms::door(txn, object, half)?.characteristics.hybrid_mana
+        }
         _ => &[],
     })
 }
@@ -182,16 +189,23 @@ fn special_action_use(
     txn: &RulesTxn,
     payment: &SpecialPayment,
 ) -> Result<payments::ManaUse, String> {
-    let x_cost = matches!(
-        payment.kind,
+    let x_cost = match payment.kind {
         SpecialActionKind::TurnFaceUp {
-            route: FaceUpRoute::ManaCost
+            route: FaceUpRoute::ManaCost,
+        } => {
+            txn.physical_definition(payment.object.card)?
+                .characteristics
+                .mana_cost_x
+                > 0
         }
-    ) && txn
-        .physical_definition(payment.object.card)?
-        .characteristics
-        .mana_cost_x
-        > 0;
+        SpecialActionKind::Unlock { half } => {
+            rooms::door(txn, payment.object, half)?
+                .characteristics
+                .mana_cost_x
+                > 0
+        }
+        _ => false,
+    };
     Ok(payments::ManaUse::Resolution { x_cost })
 }
 
@@ -359,6 +373,10 @@ fn special_action_cost(
             }
             Ok(action.cost.clone())
         }
+        SpecialActionKind::Unlock { half } => Ok(rooms::unlock_cost(txn, half, player, object)?
+            .characteristics
+            .mana_cost
+            .clone()),
     }
 }
 fn validate_special_action(
@@ -526,6 +544,13 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                             SpecialActionKind::ExileFromHand => ProposedEvent::Move {
                                 object: payment.object,
                                 destination: Zone::Exile,
+                            },
+                            SpecialActionKind::Unlock { half } => ProposedEvent::DesignateObject {
+                                object: payment.object,
+                                designation: mtg_contracts::kir::ObjectDesignation::Unlocked {
+                                    half,
+                                },
+                                controller: payment.player,
                             },
                         },
                     }])

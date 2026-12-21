@@ -415,7 +415,7 @@ pub enum CounterSelection {
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ObjectDesignation {
     /// CR 723.3a: a marker on a permanent with a prepare spell.
     Prepared,
@@ -423,6 +423,20 @@ pub enum ObjectDesignation {
     Goaded,
     /// CR 701.54a: held only while control lasts.
     RingBearer,
+    /// CR 709.5c: an unlocked door of a Room.
+    Unlocked {
+        half: SplitHalf,
+    },
+}
+
+/// CR 709.5: one half of a split card (a Room's door).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SplitHalf {
+    Left,
+    Right,
 }
 
 impl CounterKind {

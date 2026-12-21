@@ -806,7 +806,7 @@ impl Walk<'_, '_, '_> {
                     && read.last_known.zone == Zone::Battlefield =>
                 {
                     let facts = triggers::Frozen {
-                        name: None,
+                        names: None,
                         facts: read.last_known,
                         token: txn.state.rules.tokens.contains_key(&read.source.card),
                         commander: None,
@@ -948,7 +948,7 @@ impl Walk<'_, '_, '_> {
                                     .and_then(|facts| facts.object())
                                     .ok_or("missing last-known target")?;
                                 let facts = triggers::Frozen {
-                                    name: None,
+                                    names: None,
                                     facts,
                                     token: txn.state.rules.tokens.contains_key(&id.card),
                                     commander: None,

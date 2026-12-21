@@ -43,6 +43,22 @@ fn aftermath() {
 
 /// CR 702.102a-d: fused from hand, one spell pays both costs, keeps its face
 /// through recovery and destroys both halves' targets.
+/// CR 709.5d-h: a cast door unlocks as the Room enters and fires its own
+/// unlock trigger; the other door's text applies only after its unlock.
+#[test]
+fn rooms() {
+    mtg_witness::run_cases(&[(
+        "Glassworks unlocks on entry; Shattered Yard pings only once unlocked",
+        &[
+            record!("4122720b-cad9-4ebb-b458-be71411c21e3"),
+            record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
+        ],
+        "any; 0H Glassworks; 1B Yoked Ox; 0B Mountain*5; life 1=20; life 2=20; life 3=20",
+        "cast 0; pay 2,3,4; to_choice; t 1; settle; chk zone 0=B; chk zone 1=G1; to End; settle; chk life 1=20; to_main 0; unlock_right 0; pay 2..=6; chk stack=0; recover; to End; settle",
+        "life 1=19; life 2=19; life 3=19; zone 0=B",
+    )]);
+}
+
 #[test]
 fn fuse() {
     mtg_witness::run_cases(&[(

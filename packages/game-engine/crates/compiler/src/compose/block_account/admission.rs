@@ -469,6 +469,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
             matches!(&*t.what, ast::ObjectRef::This(this) if this.noun == "class")
         }
         T::BecomesStatus(t) => t.status == ast::TriggerBecomesStatusStatus::Monstrous,
+        T::UnlocksDoor(t) => matches!(t.who.as_ref(), ast::PlayerRef::You(_)),
         T::Recipient(t) => t.trigger == ast::TriggerRecipientTrigger::Crews,
         T::Variant34(t) => matches!(
             t.trigger,

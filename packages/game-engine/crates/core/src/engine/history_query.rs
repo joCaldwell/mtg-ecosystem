@@ -185,6 +185,8 @@ pub(super) fn payments(
             transforms: object.transforms,
             face_down: object.face_down.is_some(),
             copy: txn.effective_copy(object),
+            lock: (object.zone == Zone::Battlefield)
+                .then(|| rooms::LockState::of(&object.designations)),
         })?;
         if values.card.is_none() {
             return Ok(Quantity::zero());
@@ -767,6 +769,8 @@ fn validate_history_appearance(
             transforms: fact.transforms,
             face_down: fact.face_down,
             copy: fact.copy.as_ref(),
+            // CR 709.5: any lock state a battlefield Room could have had.
+            lock: None,
         },
         fact.zone,
         &fact.characteristics,

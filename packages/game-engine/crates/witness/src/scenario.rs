@@ -8,7 +8,7 @@
 //! Script commands (`;` separated):
 //!   One-shot: `play <c> [x=N] [t=...] [pay=...] [prio|check]`, `use <c>[.<idx>] [...]`
 //!   Actions:  `cast <c>`, `cast_back <c>`, `cast_down <c>`, `cast_grant <c>[.back][@<src>]`,
-//!             `face_up <c>`, `exile_hand <c>`, `land <c>`, `land_back <c>`, `act <c>[.<idx>]`, `act_grant <c>`, `mana <c>`
+//!             `face_up <c>`, `exile_hand <c>`, `unlock_left|unlock_right <c>`, `land <c>`, `land_back <c>`, `act <c>[.<idx>]`, `act_grant <c>`, `mana <c>`
 //!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `reserve <c,..|->`, `finish`,
 //!             `finish_undo`, `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
 //!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>` (split: one unit each),
@@ -36,7 +36,8 @@
 //!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `choosing V=C,M,N[,k|s][,2y,3n][,p]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
 use mtg_contracts::{
-    CardFace, Color, HybridPayment, KeywordAbility, PickFate, Quantity, kir::CounterKind,
+    CardFace, Color, HybridPayment, KeywordAbility, PickFate, Quantity,
+    kir::{CounterKind, SplitHalf},
 };
 use mtg_core::testkit::*;
 use serde_json::json;
@@ -653,13 +654,14 @@ fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
         "land" => Action::PlayLand { object },
         "land_back" => Action::PlayLandBackFace { object },
         "mana" => Action::ActivateMana { object },
-        "face_up" => Action::TurnFaceUp {
+        "face_up" | "face_up_cost" => Action::TurnFaceUp {
             object,
-            route: FaceUpRoute::Morph,
+            route: [FaceUpRoute::Morph, FaceUpRoute::ManaCost][usize::from(cmd == "face_up_cost")],
         },
-        "face_up_cost" => Action::TurnFaceUp {
-            object,
-            route: FaceUpRoute::ManaCost,
+        // CR 709.5e: `unlock_left`/`unlock_right` open that door.
+        "unlock_left" | "unlock_right" => Action::UnlockDoor {
+            permanent: object,
+            half: [SplitHalf::Left, SplitHalf::Right][usize::from(cmd == "unlock_right")],
         },
         _ => panic!("unknown priority action {cmd}"),
     }
@@ -675,7 +677,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
         "use" => run_driver_cmd(g, true, rest),
         "act_grant" => Driver::action(g, granted_action(g, rest).expect("no granted activation")),
         "cast" | "cast_back" | "cast_fused" | "cast_down" | "exile_hand" | "land" | "land_back"
-        | "cast_grant" | "face_up" | "face_up_cost" | "act" => {
+        | "cast_grant" | "face_up" | "face_up_cost" | "unlock_left" | "unlock_right" | "act" => {
             Driver::action(g, priority_action(g, cmd, rest));
         }
         // `mana N.O=P`: option O with output P chosen up front.

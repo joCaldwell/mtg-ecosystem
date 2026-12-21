@@ -558,7 +558,10 @@ fn departed_label(txn: &RulesTxn, facts: &ObjectBefore) -> CandidateLabel {
             .and_then(|t| txn.token_creator_oracle_id(t).ok().flatten()),
         text: key
             .and_then(|key| txn.face_definition(key).ok())
-            .map_or_else(|| "Face-down permanent".into(), |d| d.name.clone()),
+            .map_or_else(
+                || "Face-down permanent".into(),
+                |d| rooms::label(txn, facts.object.card, &d.name),
+            ),
         departed_oracle_id: key.and_then(|key| txn.key_oracle_id(key).ok().flatten()),
         ..Default::default()
     }
@@ -585,7 +588,7 @@ fn object_candidate_text(
         }
     });
     if let Some(definition) = definition {
-        return definition.name.clone();
+        return rooms::label(txn, id.card, &definition.name);
     }
     match txn.current(id).ok().map(|object| object.zone) {
         Some(Zone::Battlefield) => "Face-down permanent",
@@ -1102,6 +1105,16 @@ fn candidate_label(
                     }
                     None => "Exile from hand".into(),
                 }
+            }
+            // CR 709.5e: the unlock names the door it opens.
+            Action::UnlockDoor { permanent, half } => {
+                source = describe(permanent, DecisionSourceKind::Spell, None);
+                let face = match half {
+                    mtg_contracts::kir::SplitHalf::Left => CardFace::Front,
+                    mtg_contracts::kir::SplitHalf::Right => CardFace::Back,
+                };
+                let door = chosen_face(permanent, face).map_or("door", |d| d.name.as_str());
+                format!("Unlock {door}")
             }
             Action::ActivateMana { object } => {
                 // The source is described whole; its options name each ability.

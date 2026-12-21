@@ -136,6 +136,15 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     {
         return Err("invalid object designations".into());
     }
+    // CR 709.5: a battlefield Room is its whole card. Unlock marks belong to
+    // the permanent (CR 709.5c), so they outlast a copy effect that made it a
+    // Room; `ObjectDesignations::valid` keeps them off other zones.
+    for object in s.rules.objects.values() {
+        let room = txn.physical_definition(object.id.card)?.room.is_some();
+        if room && object.zone == Zone::Battlefield && object.id.face != CardFace::Front {
+            return Err("snapshot has an impossible Room".into());
+        }
+    }
     if s.rules.objects.values().any(|object| {
         // Turn 0 is before the first turn: a permanent begun on the
         // battlefield (CR 103.6a, 103.8).

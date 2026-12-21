@@ -15,12 +15,14 @@ pub(crate) enum CopiableView<'a> {
     /// face-down characteristics (CR 708.2).
     Live(ObjectId),
     /// Captured facts (CR 608.2h): the incarnation, how many times it had
-    /// transformed, and whether it was face down.
+    /// transformed, whether it was face down and, on the battlefield, a
+    /// Room's lock state (CR 709.5); `None` reads a Room's whole card.
     Fact {
         source: ObjectId,
         transforms: u32,
         face_down: bool,
         copy: Option<&'a CopiedValues>,
+        lock: Option<rooms::LockState>,
     },
     /// A stack item: a spell's object, or the face an ability came from
     /// (CR 113.7a, 712.15).
@@ -45,6 +47,10 @@ pub struct ValuesKey<C = CardId> {
     card: C,
     #[serde(default, skip_serializing_if = "CardFace::is_front")]
     face: CardFace,
+    /// CR 709.5: a battlefield Room's lock state; a copy keeps the Room's
+    /// key without one and selects by its own designations (CR 709.5b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lock: Option<rooms::LockState>,
 }
 
 /// CR 707.2, 707.3, 708.2: the copiable values a permanent is a copy of: a
@@ -101,6 +107,7 @@ impl<C> CopiedValues<C> {
             Ok(ValuesKey {
                 card: card(&key.card)?,
                 face: key.face,
+                lock: key.lock,
             })
         };
         Ok(match self {
@@ -134,8 +141,9 @@ impl CopiedValues {
     pub(crate) fn of(txn: &RulesTxn, original: ObjectId) -> Result<Self, String> {
         let values = txn.copiable_values(CopiableView::Live(original))?;
         Ok(match values.key {
+            // CR 709.5b: a copy of a Room has both doors and its own marks.
             Some(key) => Self::Card {
-                key,
+                key: ValuesKey { lock: None, ..key },
                 gained: txn.gained_abilities(txn.current(original)?).to_vec(),
                 changes: values.changes.to_vec(),
             },
@@ -183,6 +191,7 @@ impl CopiedValues {
                 changes,
             } => {
                 changes.iter().all(CopyException::valid_change)
+                    && key.lock.is_none()
                     && txn.face_definition(*key).is_ok()
                     && gained.iter().all(|ability| {
                         txn.face_definition(ability.key)
@@ -228,6 +237,9 @@ pub(crate) struct CopiableValues<'d, 'c> {
     copied_face: bool,
     /// CR 707.9b: what the copy effect's exceptions change in them.
     pub(crate) changes: &'c [CopyException],
+    /// CR 709.5: the lock state selecting a battlefield Room's values
+    /// from `definition`, its whole card.
+    lock: Option<rooms::LockState>,
 }
 
 impl<'d> CopiableValues<'d, '_> {
@@ -241,9 +253,16 @@ impl<'d> CopiableValues<'d, '_> {
 
     /// The values of the face that is up.
     pub(crate) fn current(&self) -> Result<&'d Definition, String> {
-        self.definition
-            .face(self.face)
-            .ok_or_else(|| "card has no selected face".into())
+        match self.lock {
+            Some(lock) => lock.values(self.definition),
+            None => self.definition.face(self.face),
+        }
+        .ok_or_else(|| "card has no selected face".into())
+    }
+
+    /// CR 709.5: a battlefield Room's lock state, if these values are one.
+    pub(crate) fn lock(&self) -> Option<rooms::LockState> {
+        self.lock
     }
 
     /// CR 202.3b, 712.6d: only a copy of the back face alone overrides
@@ -313,10 +332,17 @@ impl<'d> CopiableValues<'d, '_> {
 /// values of both faces, regardless of which face enters face up.
 pub(crate) fn change_definition(definition: &mut Definition, changes: &[CopyException]) {
     change_face(definition, changes);
-    if matches!(
-        definition.layout,
-        FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
-    ) && let Some(back) = definition.back_face.as_deref_mut()
+    // CR 709.5b: a Room token keeps every lock state's values.
+    if let Some(room) = definition.room.as_deref_mut() {
+        change_face(&mut room.locked, changes);
+        change_face(&mut room.unlocked, changes);
+    }
+    if (definition.room.is_some()
+        || matches!(
+            definition.layout,
+            FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+        ))
+        && let Some(back) = definition.back_face.as_deref_mut()
     {
         change_face(back, changes);
     }
@@ -440,7 +466,11 @@ impl ValuesKey {
 
     /// A definition key independent of any live incarnation (CR 114.3).
     pub(in crate::engine) fn printed(card: CardId, face: CardFace) -> Self {
-        Self { card, face }
+        Self {
+            card,
+            face,
+            lock: None,
+        }
     }
 }
 
@@ -733,14 +763,7 @@ fn values_key(txn: &RulesTxn, object: ObjectId) -> Result<ValuesKey, String> {
     txn.copiable_values(CopiableView::Live(object))?.key()
 }
 fn fact_key(txn: &RulesTxn, fact: &ObjectBefore) -> Result<Option<ValuesKey>, String> {
-    Ok(txn
-        .copiable_values(CopiableView::Fact {
-            source: fact.object,
-            transforms: fact.transforms,
-            face_down: fact.face_down.is_some(),
-            copy: fact.copy.as_ref(),
-        })?
-        .key)
+    Ok(txn.copiable_values(fact.view())?.key)
 }
 
 fn copied_oracle_id(
@@ -861,6 +884,7 @@ fn copied_definition<'txn: 'c, 'c>(
             transforms: 0,
             face_down,
             copy,
+            lock: None,
         },
     )
 }
@@ -873,7 +897,8 @@ fn copiable_values<'txn: 'c, 'c>(
     // faces (CR 707.8a); a spell keeps them only as a permanent spell
     // (CR 707.10g).
     // `copy`: the values a permanent entered as a copy of (CR 707.5).
-    let (card, face, face_down, permanent, copy) = match view {
+    // `lock`: a battlefield Room's own unlocked doors (CR 709.5).
+    let (card, face, face_down, permanent, copy, lock) = match view {
         CopiableView::Live(id) => {
             let live = txn
                 .state
@@ -888,6 +913,7 @@ fn copiable_values<'txn: 'c, 'c>(
                 live.face_down.is_some(),
                 live.zone != Zone::Stack,
                 txn.effective_copy(live),
+                (live.zone == Zone::Battlefield).then(|| rooms::LockState::of(&live.designations)),
             )
         }
         CopiableView::Fact {
@@ -895,12 +921,14 @@ fn copiable_values<'txn: 'c, 'c>(
             transforms,
             face_down,
             copy,
+            lock,
         } => (
             source.card,
             face_after(source.face, transforms),
             face_down,
             true,
             copy,
+            lock,
         ),
         CopiableView::Stack(entry) => {
             let source = entry.source_id()?;
@@ -914,6 +942,7 @@ fn copiable_values<'txn: 'c, 'c>(
                     card: Some(source.card),
                     key: Some(key),
                     changes: &[],
+                    lock: None,
                 });
             }
             (
@@ -922,12 +951,13 @@ fn copiable_values<'txn: 'c, 'c>(
                 txn.is_face_down(source),
                 false,
                 None,
+                None,
             )
         }
         CopiableView::Spell {
             original,
             face_down,
-        } => (original.card, original.face, face_down, false, None),
+        } => (original.card, original.face, face_down, false, None, None),
     };
     // CR 708.2: a face-down permanent has no exceptions; a copy of
     // face-down values keeps its own (CR 707.9b).
@@ -942,24 +972,47 @@ fn copiable_values<'txn: 'c, 'c>(
                 Some(copy) if !face_down => copy.changes(),
                 _ => &[],
             },
+            lock: None,
         });
     }
     // CR 707.8: a copy of a permanent has the values of the face that was
     // up; only a token copy, made by `create_tokens`, keeps both faces
     // (CR 707.8a).
     if let Some(CopiedValues::Card { key, changes, .. }) = copy {
-        return Ok(CopiableValues {
-            copied_face: true,
-            definition: face_definition(txn, *key)?,
-            face: CardFace::Front,
-            card: Some(key.card),
-            key: Some(*key),
-            changes,
-        });
+        return Ok(room_values(
+            CopiableValues {
+                copied_face: true,
+                definition: face_definition(txn, *key)?,
+                face: CardFace::Front,
+                card: Some(key.card),
+                key: Some(*key),
+                changes,
+                lock: None,
+            },
+            lock,
+        ));
     }
     let root = definition(txn, card)?;
-    let key = Some(ValuesKey { card, face });
+    let key = Some(ValuesKey {
+        card,
+        face,
+        lock: None,
+    });
     let selected = root.face(face).ok_or("card has no selected face")?;
+    if root.room.is_some() && permanent && lock.is_some() {
+        return Ok(room_values(
+            CopiableValues {
+                copied_face: false,
+                definition: root,
+                face: CardFace::Front,
+                card: Some(card),
+                key,
+                changes: &[],
+                lock: None,
+            },
+            lock,
+        ));
+    }
     let keeps_faces = matches!(
         root.layout,
         FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
@@ -976,6 +1029,7 @@ fn copiable_values<'txn: 'c, 'c>(
             card: Some(card),
             key,
             changes: &[],
+            lock: None,
         }
     } else {
         CopiableValues {
@@ -985,8 +1039,25 @@ fn copiable_values<'txn: 'c, 'c>(
             card: Some(card),
             key,
             changes: &[],
+            lock: None,
         }
     })
+}
+
+/// CR 709.5, 709.5b: a battlefield Room's values (its own, or a copy's)
+/// are those of its lock state, keyed by that state (CR 113.7a).
+fn room_values<'d, 'c>(
+    mut values: CopiableValues<'d, 'c>,
+    lock: Option<rooms::LockState>,
+) -> CopiableValues<'d, 'c> {
+    if values.definition.room.is_some()
+        && let Some(lock) = lock
+        && let Some(key) = &mut values.key
+    {
+        key.lock = Some(lock);
+        values.lock = Some(lock);
+    }
+    values
 }
 fn copiable_definition(
     txn: &RulesTxn,
@@ -1015,8 +1086,8 @@ fn copiable_definition(
 ///   has a card exiled face down.
 /// - CR 709.3b, 709.4a: a split card has both halves' names except on the
 ///   stack, where it has the cast half's; a fused split spell has both
-///   (CR 702.102b, 709.4d). Rooms (CR 709.5)
-///   compile nowhere yet; supporting them must read their lock state here.
+///   (CR 702.102b, 709.4d). On the battlefield a Room has the names of
+///   its unlocked doors (CR 709.5a-b); a locked Room has none.
 /// - CR 712.6a, 716.4: any other two-part card outside the battlefield and
 ///   stack has only its front face's (or normal) name, including an
 ///   adventurer exiled on an adventure.
@@ -1030,6 +1101,12 @@ fn object_names<'txn>(txn: &'txn RulesTxn, object: &Object) -> Result<Vec<&'txn 
         return Ok(vec![]);
     }
     let card = definition(txn, object.id.card)?;
+    if object.zone == Zone::Battlefield {
+        let values = txn.copiable_values(CopiableView::Live(object.id))?;
+        if let Some(lock) = values.lock() {
+            return Ok(lock.names(values.definition));
+        }
+    }
     let names: Vec<&str> = match object.zone {
         // CR 601.2a, 707.2: a spell only proposed is no live object yet; it
         // has the name of the face it is cast as, read below.
@@ -1058,7 +1135,10 @@ fn copiable_characteristics<'txn>(
 ) -> Result<std::borrow::Cow<'txn, Characteristics>, String> {
     let values = txn.copiable_values(CopiableView::Live(object.id))?;
     let definition = values.current()?;
-    if object.zone != Zone::Stack && definition.layout == FaceLayout::Split {
+    if object.zone != Zone::Stack
+        && definition.layout == FaceLayout::Split
+        && values.lock().is_none()
+    {
         Ok(definition.card_characteristics())
     } else {
         values.characteristics()
@@ -1167,16 +1247,7 @@ fn fact_definition<'txn>(
     txn: &'txn RulesTxn,
     fact: &ObjectBefore,
 ) -> Result<&'txn Definition, String> {
-    copiable_values(
-        txn,
-        CopiableView::Fact {
-            source: fact.object,
-            transforms: fact.transforms,
-            face_down: fact.face_down.is_some(),
-            copy: fact.copy.as_ref(),
-        },
-    )?
-    .current()
+    copiable_values(txn, fact.view())?.current()
 }
 /// The immutable physical card or generated token definition, which no
 /// copy effect changes. Read only through the doors above.
@@ -1220,7 +1291,11 @@ fn definition(txn: &RulesTxn, card: CardId) -> Result<&Definition, String> {
         .ok_or_else(|| "missing admitted definition".into())
 }
 fn face_definition(txn: &RulesTxn, key: ValuesKey) -> Result<&Definition, String> {
-    definition(txn, key.card)?
-        .face(key.face)
-        .ok_or_else(|| "card has no selected face".into())
+    let root = definition(txn, key.card)?;
+    match key.lock {
+        None => root.face(key.face),
+        Some(lock) if key.face == CardFace::Front => lock.values(root),
+        Some(_) => None,
+    }
+    .ok_or_else(|| "card has no selected face".into())
 }
