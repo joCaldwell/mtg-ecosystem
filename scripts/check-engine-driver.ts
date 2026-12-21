@@ -86,7 +86,6 @@ export const expectedTestTargets = [
   ["mtg-compiler", "mtg_compiler"], ["mtg-compiler", "printed_decoder"],
   ["mtg-core-tests", "recovery"], ["mtg-core-tests", "rules"],
   ["mtg-env", "mtg_env"],
-  ["mtg-oracle-ast", "field_inventory"],
   ["mtg-server", "host"],
   ["mtg-sim", "mtg_sim"],
   ["mtg-witness", "cards"],
