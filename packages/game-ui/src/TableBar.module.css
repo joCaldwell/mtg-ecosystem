@@ -312,6 +312,9 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   text-align: center;
 }
 
+/* The stack's room: the button, its ring and its count's overhang. */
+.stack { flex: none; inline-size: 32px; block-size: 32px; margin-inline: 3px 6px; }
+
 /* ---- Key caps ---- */
 .keys { display: inline-flex; gap: 3px; margin-inline-start: auto; }
 .kbd {

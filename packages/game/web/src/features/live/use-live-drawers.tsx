@@ -1,5 +1,6 @@
-import { useEffect, useId, useMemo, useState, type RefObject } from 'react';
-import { effectBoard, effectLine, panelNames, PlayEffects, PlayLog, type PlayEffect, type PlayTableModel } from '@multiverse/game-ui';
+import { useEffect, useId, useMemo, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { effectBoard, effectLine, focusStack, panelNames, PlayEffects, PlayLog, type PlayEffect, type PlayTableModel } from '@multiverse/game-ui';
 import type { LiveLogPanel } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
@@ -44,6 +45,9 @@ export function useLiveDrawers({
   const effectsId = useId();
   const [hot, setHot] = useState<string | null>(null);
   const [keysOpen, setKeysOpen] = useState(false);
+  // The bar's room for the stack's button, which PlayTable fills.
+  const [stackRoom, setStackRoom] = useState<HTMLElement | null>(null);
+  const stackSlot = (button: ReactNode) => stackRoom && createPortal(button, stackRoom);
   const [alternate, setAlternate] = useState(false);
 
   // Esc takes back one local step: a staged source, a pick, a pair, an
@@ -75,18 +79,14 @@ export function useLiveDrawers({
     return () => window.removeEventListener('keydown', onKey);
   }, [model.opponents]);
 
-  // S focuses the stack: its first object, or the first trigger being ordered.
-  // Otherwise it opens the stack from its peek, focus following.
+  // S focuses the open stack, else opens it from its button, focus following.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 's' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
       if ((e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [role="dialog"], [popover], dialog')) return;
-      const item = scope.current?.querySelector<HTMLElement>('[data-play-stack] [data-order-id], [data-play-stack] [data-play-card]');
-      const peek = scope.current?.querySelector<HTMLButtonElement>('[data-play-peek] button:enabled');
-      if (!item && !peek) return;
+      const button = scope.current?.querySelector<HTMLButtonElement>('[data-play-stack-button] > button');
+      if (!focusStack(scope.current)) { if (!button) return; button.click(); }
       e.preventDefault();
-      if (item) item.focus();
-      else peek!.click();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -126,6 +126,6 @@ export function useLiveDrawers({
     logBar: { open: logOpen, id: logId, onToggle: () => { if (!logOpen) { setEffectsOpen(false); setHot(null); } setLogOpen(!logOpen); } },
     effectsBar: { count: effects.length, open: effectsOpen, id: effectsId, onToggle: () => { setEffectsOpen(!effectsOpen); setHot(null); } },
     openEffects: () => setEffectsOpen(true),
-    keysOpen, setKeysOpen, alternate,
+    keysOpen, setKeysOpen, alternate, stackSlot, setStackRoom,
   };
 }

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
-  TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMinor, TableBarPrimaryMore, TableBarRule, TableBarStatus,
+  TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMinor, TableBarPrimaryMore, TableBarRule, TableBarStack, TableBarStatus,
   TableMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep, type TableStepMenu,
 } from '@multiverse/game-ui';
 import {
@@ -135,6 +135,7 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
       </div>
     </>}
     end={<>
+      <TableBarStack />
       <TableBarButton icon="log" label="Log" disabled />
       <TableBarButton icon="sparkle" label="Effects: 0" title="Effects" disabled />
       <TableBarRule />
@@ -146,10 +147,10 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
 /** The live table's one top bar, built like the playtester's: the way back;
  * the turn with its steps, where a dot marks a stop for this side of the
  * turn and a click toggles it, and Combat ▾ holds combat's stops; the
- * primary command with what was passed; then Log, Effects, Settings and ⋯.
+ * primary command with what was passed; then the stack, Log, Effects, Settings and ⋯.
  * Combat opens into its steps while it lasts. */
 export function LiveBar({ turn, round = null, owner, step, own, setup, firstStrike, combats, combatToCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
-  back, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuNote, menuAt }: {
+  back, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuNote, menuAt }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
   readonly round?: number | null;
@@ -184,6 +185,8 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   /** Ends Full control this turn: the chip is then its button. */
   readonly onCancelFull?: (() => void) | null | undefined;
   readonly back?: LiveBack | undefined;
+  /** Receives the stack button's room, for PlayTable to fill. */
+  readonly stackSlot: (element: HTMLElement | null) => void;
   /** The Log and Effects drawers share the table's side panel. */
   readonly log: { readonly open: boolean; readonly id: string; readonly onToggle: () => void };
   readonly effects: { readonly count: number; readonly open: boolean; readonly id: string; readonly onToggle: () => void };
@@ -339,6 +342,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
         </div>
       </>}
       end={<>
+        <TableBarStack slot={stackSlot} />
         <TableBarButton icon="log" label="Log" aria-expanded={log.open} aria-controls={log.open ? log.id : undefined} onClick={log.onToggle} />
         <TableBarButton icon="sparkle" label={`Effects: ${effects.count}`} title="Effects" badge={effects.count || undefined}
           aria-expanded={effects.open} aria-controls={effects.open ? effects.id : undefined} onClick={effects.onToggle} />

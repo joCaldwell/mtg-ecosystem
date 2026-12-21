@@ -28,7 +28,6 @@ import { useLiveBar } from './use-live-bar.tsx';
 import { useLiveDrawers } from './use-live-drawers.tsx';
 import { useLiveForm } from './use-live-form.tsx';
 import { useLivePayment } from './use-live-payment.ts';
-import { usePayingFor } from './use-paying-for.ts';
 import { useLiveStage } from './use-live-stage.tsx';
 import { useLiveTableView } from './use-live-table-view.ts';
 import { useStackBeats } from './use-stack-beats.ts';
@@ -247,7 +246,6 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const pressed = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
   const passKey = asked ? `${asked.player}:${asked.token}` : '';
-  const payingFor = usePayingFor(asked, passKey);
   const inFlight = command.phase === 'sending' || command.phase === 'unresolved';
   const refused = !inFlight && command.disposition !== null && command.disposition !== 'consumed';
   // A land played, a spell cast or a pass shows its result from the click
@@ -277,7 +275,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   function respond(response: DecisionCompletion['response']): boolean {
     if (!current || !draft || !binding) return false;
     const intent = originalDecisionIntent(draft, { binding: { ...binding }, response });
-    if (intent) { payingFor.remember(response, explanation); sendIntent(intent); }
+    if (intent) sendIntent(intent);
     return !!intent;
   }
   const moveFor = (option: TableOption) => {
@@ -388,7 +386,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     cardAt, chipNames, opponentCards, seatName, printed, departed, reachable, pick, pairing, declaring,
     declaration, state, draftStep, stepBack, take, takes, offered, openingAction, browse, setBrowse,
     send, respond, pilot, autopilot, payment, stage, stackDecision, form, bar, beatHurried: beat.hurried,
-    spaceHeld, setSpaceHeld, unseen, hold, payingFor: payingFor.name,
+    spaceHeld, setSpaceHeld, unseen, hold,
   });
 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({
@@ -425,7 +423,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onCancelFull={autopilot.fullTurn === view.turn.number ? () => autopilot.setFullTurn(null) : null}
       manaWarning={manaWarning} onManaWarningChange={onManaWarningChange}
       moveSound={moveSound} onMoveSoundChange={onMoveSoundChange}
-      log={drawers.logBar}
+      stackSlot={drawers.setStackRoom} log={drawers.logBar}
       effects={drawers.effectsBar}
       effectMarks={effectMarks} onEffectMarksChange={onEffectMarksChange} rows={rows} onRowsChange={onRowsChange}
       cardMarks={cardMarks} onCardMarksChange={onCardMarksChange} textCards={textCards} onTextCardsChange={onTextCardsChange}
@@ -434,7 +432,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
       menu={menu} menuNote={menuNote} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number}
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}

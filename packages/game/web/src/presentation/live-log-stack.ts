@@ -1,7 +1,7 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { ended, eventAt, ZONE_WORDS, type Lines, type ZoneName } from './live-log-drafts.ts';
 import type { LogPart, VisibleObject } from './log-lines.ts';
-import { anonymousTrigger, namedApart, type View } from './live-printings.ts';
+import { anonymousTrigger, namedApart, sourceOracle, type View } from './live-printings.ts';
 
 type Moved = Extract<VisibleTableEvent, { kind: 'moved' }>;
 export type Pushed = Extract<VisibleTableEvent, { kind: 'pushed' }>;
@@ -20,9 +20,10 @@ export function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<str
   const object = handle ? now.get(handle) ?? was.get(handle) : undefined;
   // A printed ability keeps the card it was activated from (CR 113.7a); a
   // face-down source the row names was revealed as it left (CR 708.9).
-  const apart = object && (object.face_down || entry?.ability?.ability.ability === 'printed') && namedApart(object, row?.oracle_id);
+  const oracle = sourceOracle(row);
+  const apart = object && (object.face_down || entry?.ability?.ability.ability === 'printed') && namedApart(object, oracle);
   if (object && !apart) return { object };
-  if (row?.oracle_id) return { oracle_id: row.oracle_id };
+  if (oracle) return { oracle_id: oracle };
   if (row?.source_name) return row.source_name;
   const trigger = entry?.triggered?.ability;
   return trigger?.origin === 'emblem' || trigger?.origin === 'rule' ? trigger.label : undefined;

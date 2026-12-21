@@ -529,7 +529,8 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
       const menu = adapter.move(moving, { ...place, before, ...(whole && stack && stack.length > 1 ? { stack: true } : {}) });
       if (!menu) return ordered ? { menu: false, before } : { menu: false };
       // The host asks what the drop means: the card's menu opens where it landed.
-      const card = ref.current?.closest('[data-play-table]')?.querySelector<HTMLElement>(`[data-play-card][data-play-id="${CSS.escape(menu.id)}"]`);
+      // The stack's button is a target outside the table, in the host's bar.
+      const card = ref.current?.ownerDocument.querySelector<HTMLElement>(`[data-play-table] [data-play-card][data-play-id="${CSS.escape(menu.id)}"]`);
       openMenu(menu, x, y, card ?? ref.current!);
       return { menu: true };
     },
