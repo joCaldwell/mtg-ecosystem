@@ -28,6 +28,13 @@ pub struct PendingReturn {
 }
 
 impl RulesTxn {
+    /// CR 607.2a, 610.3: each card in exile a permanent is linked to, after
+    /// that permanent.
+    pub(in crate::engine) fn exile_links(&self) -> impl Iterator<Item = (ObjectId, ObjectId)> {
+        let links = self.state.rules.linked_exile.iter();
+        links.map(|link| (link.source, link.exiled))
+    }
+
     /// A face change or phasing does not make the source leave (CR 701.27c, 701.28c,
     /// 702.26d). The physical card and incarnation identify this permanent.
     #[inline]

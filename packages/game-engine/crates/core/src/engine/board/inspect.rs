@@ -178,11 +178,15 @@ fn player_facts(
                     match card.exiled {
                         Some(BoardExile::FaceUp) => {}
                         Some(BoardExile::FaceDown) => out.add(at, Code::ExileStatusUnknown),
-                        Some(BoardExile::OnAdventure) => out.unless(
-                            definition.is_none_or(adventurer),
-                            at,
-                            Code::StatusNotAllowed,
-                        ),
+                        Some(BoardExile::OnAdventure { by }) => {
+                            out.unless(
+                                definition.is_none_or(adventurer),
+                                at,
+                                Code::StatusNotAllowed,
+                            );
+                            let known = by.is_none_or(|by| board.player(by).is_some());
+                            out.unless(known, at, Code::BadValue);
+                        }
                         Some(BoardExile::Foretold { .. }) => {
                             out.unless(definition.is_none_or(foretells), at, Code::StatusNotAllowed)
                         }
@@ -297,6 +301,35 @@ fn foretells(card: &Definition) -> bool {
     action.is_some_and(|action| action.designation() == Some(ExileDesignation::Foretold))
 }
 
+/// CR 701.27: the faces whose past can still matter to a permanent of
+/// `card` showing `shown`; it keeps what its other face did to it.
+pub(super) fn lasting_faces<'a>(
+    card: &'a Definition,
+    shown: &'a Definition,
+    face_down: bool,
+) -> Vec<&'a Definition> {
+    if face_down || !card.transforms() {
+        return vec![shown];
+    }
+    std::iter::once(card)
+        .chain(card.back_face.as_deref())
+        .collect()
+}
+
+/// CR 614.12a: the face a permanent of `card` showing `shown` entered with,
+/// which asks for its choices. A face-down one has no text.
+pub(super) fn entered_face<'a>(
+    card: &'a Definition,
+    shown: &'a Definition,
+    back_up: bool,
+    face_down: bool,
+) -> &'a Definition {
+    match face_down || back_up && enters_back_up(card) {
+        true => shown,
+        false => card,
+    }
+}
+
 /// The facts of a permanent that depend on which card it is.
 fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &Definition) {
     let back = card.back_face.as_deref().filter(|_| {
@@ -334,13 +367,7 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
         at,
         Code::ZoneNotAllowed,
     );
-    // CR 701.27: a permanent keeps what its other face did to it.
-    let mut faces = vec![shown];
-    if permanent.face_down.is_none() && card.transforms() {
-        faces = std::iter::once(card)
-            .chain(card.back_face.as_deref())
-            .collect();
-    }
+    let faces = lasting_faces(card, shown, permanent.face_down.is_some());
     let subtype = |name| characteristics.has_subtype(name);
     let does = |wanted: &dyn Fn(&Verb) -> bool| {
         let programs = faces.iter().flat_map(|face| face.face_programs());
@@ -379,19 +406,26 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
         at,
         Code::StatusUnknown,
     );
-    // CR 614.12a: asked of the face it entered with. A face-down one has no text.
-    let entered = match permanent.face_down {
-        Some(_) => shown,
-        None => back.filter(|_| enters_back_up(card)).unwrap_or(card),
-    };
+    let entered = entered_face(
+        card,
+        shown,
+        back.is_some(),
+        permanent.face_down.is_some(),
+    );
     match entered.entry_choice() {
+        Some(_) if permanent.nothing_chosen => {
+            out.unless(permanent.remembered.is_none(), at, Code::BadValue);
+        }
         Some(spec) => {
             let ask = ChoiceAsk::of(spec);
             let given = ask.as_ref().zip(permanent.remembered.as_ref());
             let answered = given.is_some_and(|(ask, answer)| ask.admits(answer));
             out.unless(answered, at, Code::RemembersChoice { ask });
         }
-        None => out.unless(permanent.remembered.is_none(), at, Code::BadValue),
+        None => {
+            let silent = permanent.remembered.is_none() && !permanent.nothing_chosen;
+            out.unless(silent, at, Code::BadValue);
+        }
     }
     for fact in faces.iter().flat_map(|face| face.remembered_facts()) {
         out.add(

@@ -27,6 +27,10 @@ const BORROWER: &str = record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
 const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
 const OX: &str = record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
 const DEMON_BOLT: &str = record!("6e786f0b-e2cb-40ee-96bc-81945a0b35a3");
+const REALMWALKER: &str = record!("b81eaa2f-0554-41c6-bdf6-d1cb73b8f56f");
+const TIDAL_WAVE: &str = record!("c5f5b7e5-af1e-4c8a-8d44-3e2152955d4e");
+const RECKLESS_IMPULSE: &str = record!("584cf0fd-112a-4ca6-9c0e-1f3228a7d325");
+const OB_NIXILIS: &str = record!("65481ae1-54b2-44d2-91e1-20cd486386da");
 
 /// A builder's cards as a host sends them, each handle the card's own index:
 /// ready permanents, 40 life, turn 6 of seat 2.
@@ -43,7 +47,7 @@ fn sent(built: Board) -> BoardStart {
                 handle: handle(card.id),
                 oracle_id: card.oracle_id.clone(),
                 counters: vec![],
-                exiled: None,
+                exiled: (zone == Zone::Exile).then_some(BoardExile::FaceUp),
                 unexplained: vec![],
             };
             cards.map(row).collect::<Vec<_>>()
@@ -96,6 +100,7 @@ fn sent(built: Board) -> BoardStart {
         phased_out: false,
         ring_bearer: false,
         remembered: None,
+        nothing_chosen: false,
         unexplained: vec![],
     });
     BoardStart {
@@ -175,6 +180,11 @@ fn start(from: &Catalog, board: &BoardStart) -> Game {
     assert_eq!(first.reason, Reason::Priority);
     assert_eq!(first.player, board.active);
     game
+}
+
+#[track_caller]
+fn exported(game: &Game) -> BoardExport {
+    export_board(game).unwrap().unwrap()
 }
 
 /// The id of `seat`'s only card called `name`.
@@ -340,7 +350,7 @@ fn a_back_a_face_down_card_and_an_exiled_card_play_on() {
     }
     let owner = player(&mut board, 2);
     owner.mana = [(Color::G, 5.into()), (Color::U, 2.into())].into();
-    owner.exile[0].exiled = Some(BoardExile::OnAdventure);
+    owner.exile[0].exiled = Some(BoardExile::OnAdventure { by: None });
     for (this_turn, castable) in [(false, "y"), (true, "n")] {
         player(&mut board, 2).exile[1].exiled = Some(BoardExile::Foretold { this_turn });
         let mut g = start(&cards, &board);
@@ -647,4 +657,215 @@ fn a_remembered_choice_is_asked_for_then_works() {
     );
     exec(&mut g, &script);
     g.checked_recoverable();
+}
+
+#[test]
+fn a_loaded_board_exports_as_it_was_sent() {
+    let cards = catalog(&[
+        BORROWER,
+        DEMON_BOLT,
+        MIND_CONTROL,
+        SPIKED_CORRIDOR,
+        SWIFTFOOT_BOOTS,
+        THRIVING_GROVE,
+        OUTPOST_SIEGE,
+        HERMIT,
+        REALMWALKER,
+    ]);
+    let commander = |owner| Zone::Command { owner };
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(2, "Grizzly Bears")
+            .battlefield(2, "Swiftfoot Boots")
+            .card("Colossal Dreadmaw", 0, 2, Zone::Battlefield)
+            .battlefield(2, "Mind Control")
+            .battlefield(2, "Thriving Grove")
+            .battlefield(2, "Outpost Siege")
+            .battlefield(3, "Thelonite Hermit")
+            .battlefield_n(2, "Island", 3)
+            .battlefield_n(3, "Island", 3)
+            .hand(2, "Lightning Bolt")
+            .hand(3, "Forest")
+            .card("Brazen Borrower", 3, 3, Zone::Exile)
+            .card("Demon Bolt", 2, 2, Zone::Exile)
+            .card("Sol Ring", 0, 0, Zone::Exile)
+            .card("Isamaru, Hound of Konda", 2, 2, commander(PlayerId(2)))
+            .card("Realmwalker", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+            .card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+            .libraries("Mountain", 3),
+    );
+    board.seats[1] = BoardSeat::Unused;
+    board.lands_played = 1;
+    board.monarch = Some(PlayerId(3));
+    let [bears, boots, dreadmaw, aura, grove, siege, hermit, ..] = &mut board.battlefield[..]
+    else {
+        panic!()
+    };
+    bears.counters = vec![("+1/+1".into(), 2.into()), ("trample".into(), 1.into())];
+    (bears.damage, bears.ring_bearer) = (1.into(), true);
+    bears.goaded_by = vec![PlayerId(3)];
+    boots.attached_to = host("0");
+    (dreadmaw.ready, dreadmaw.entered_this_turn) = (false, true);
+    aura.attached_to = host("2");
+    grove.tapped = true;
+    let color = Color::W;
+    grove.remembered = Some(EntrySelection::Color { color });
+    siege.face_down = Some(BoardFaceDown::Manifest);
+    hermit.phased_out = true;
+    let maker = oracle_id(&cards, "Spiked Corridor");
+    let dies = "Flying\nWhen this token dies, it deals 1 damage to any target.";
+    add_token(&mut board, ("Devil", Color::R), Some(1), dies, &[maker]);
+    add_token(&mut board, ("Spirit", Color::W), Some(1), "Flying", &[]);
+    for (at, text) in [(2, &dies[7..]), (1, "Flying")] {
+        let at = board.battlefield.len() - at;
+        let BoardPermanentKind::Token(token) = &mut board.battlefield[at].kind else {
+            panic!()
+        };
+        token.name += " Token";
+        token.text = Some(text.into());
+        token.keywords = Some(vec![]);
+        if text == "Flying" {
+            token.keywords = Some(vec!["flying".into()]);
+        }
+    }
+    let caster = player(&mut board, 2);
+    caster.mana = [(Color::R, 2.into())].into();
+    caster.ring_temptations = 1.into();
+    caster.commanders[0].casts = 2.into();
+    caster.commanders[0].damage = [(PlayerId(3), 4.into())].into();
+    caster.exile[0].exiled = Some(BoardExile::Foretold { this_turn: true });
+    let other = player(&mut board, 3);
+    (other.life, other.poison, other.energy) = (7.into(), 3.into(), 5.into());
+    other.citys_blessing = true;
+    let by = Some(PlayerId(2));
+    other.exile[0].exiled = Some(BoardExile::OnAdventure { by });
+
+    let mut g = start(&cards, &board);
+    let out = exported(&g);
+    assert_eq!(out.dropped, []);
+    assert_eq!(out.board, board);
+    // CR 715.3d: only the player who cast the Adventure may cast the card.
+    let borrower = id(&g, &cards, 3, "Brazen Borrower");
+    exec(
+        &mut g,
+        &format!("chk can_cast {borrower}=y; to_turn 3; to Main; chk can_cast {borrower}=n"),
+    );
+}
+
+/// What `seat` sees of each card outside the libraries, and of each player.
+fn seen(game: &Game, seat: u8) -> Vec<String> {
+    let view = game.observe_seat(seat).view;
+    let objects = view.objects.iter().map(|o| {
+        let status = (o.zone, o.owner, o.controller, o.tapped, o.attack_ready);
+        let counters = (&o.plus_one_counters, &o.loyalty_counters, &o.counters);
+        let facts = (&o.characteristics, &o.keywords, &o.marked_damage);
+        format!("{:?}", (&o.names, status, counters, facts))
+    });
+    let players = view.players.iter().map(|p| {
+        let counters = (&p.poison_counters, &p.energy_counters);
+        format!("{:?}", (p.player, &p.life, &p.mana, counters, p.hand_count))
+    });
+    let mut rows: Vec<_> = objects.chain(players).collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn an_export_names_what_it_leaves_out() {
+    let cards = catalog(&[TIDAL_WAVE, RECKLESS_IMPULSE, OB_NIXILIS]);
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(2, "Ob Nixilis Reignited")
+            .battlefield(2, "Grizzly Bears")
+            .battlefield_n(2, "Island", 3)
+            .battlefield_n(2, "Mountain", 2)
+            .battlefield(2, "Forest")
+            .hand(2, "Tidal Wave")
+            .hand(2, "Reckless Impulse")
+            .hand(2, "Giant Growth")
+            .libraries("Plains", 6),
+    );
+    board.battlefield[0].counters = vec![("loyalty".into(), 9.into())];
+    let mut g = start(&cards, &board);
+    let [ob, bears, wave, impulse, growth] = [
+        "Ob Nixilis Reignited",
+        "Grizzly Bears",
+        "Tidal Wave",
+        "Reckless Impulse",
+        "Giant Growth",
+    ]
+    .map(|name| id(&g, &cards, 2, name));
+    exec(&mut g, &format!("use {ob}.2 t=p0"));
+    let used = exported(&g).dropped;
+    let source = Some(oracle_id(&cards, "Ob Nixilis Reignited").to_owned());
+    let row = |at, source: &Option<String>, kind| BoardDrop {
+        at,
+        source: source.clone(),
+        kind,
+    };
+    let emblem = row(BoardSubject::Player(PlayerId(0)), &source, DropKind::Emblem);
+    let loyalty = row(card("0"), &source, DropKind::UsedThisTurn);
+    assert_eq!(used, [emblem.clone(), loyalty]);
+    exec(
+        &mut g,
+        &format!("to_turn 0; to_turn 2; to Main; play {wave} check; play {impulse} check; cast {growth}; t {bears}; finish"),
+    );
+    assert_eq!(export_board(&g).unwrap(), Err(NotNow::StackNotEmpty));
+    exec(&mut g, "settle_stack; to Main2");
+
+    let out = exported(&g);
+    let [wave, impulse, growth] =
+        ["Tidal Wave", "Reckless Impulse", "Giant Growth"].map(|n| Some(oracle_id(&cards, n).to_owned()));
+    let wall = &out.board.battlefield.last().unwrap().handle;
+    let BoardSeat::Playing(caster) = &out.board.seats[2] else {
+        panic!()
+    };
+    let playable = caster.exile.iter().map(|c| {
+        let at = BoardSubject::Card(c.handle.clone());
+        row(at, &impulse, DropKind::PlayPermission)
+    });
+    let mut expected: Vec<_> = playable.collect();
+    assert_eq!(expected.len(), 2);
+    expected.push(row(card("1"), &growth, DropKind::TemporaryEffect));
+    let wall = BoardSubject::Card(wall.clone());
+    expected.push(row(wall, &wave, DropKind::DelayedTrigger));
+    expected.push(emblem);
+    assert_eq!(out.dropped, expected);
+
+    let mut loaded = start(&cards, &out.board);
+    let again = exported(&loaded);
+    assert_eq!((again.board, again.dropped), (out.board, vec![]));
+    let smaller = id(&loaded, &cards, 2, "Grizzly Bears");
+    check(&g, &format!("pt {bears}=5/5"));
+    check(&loaded, &format!("pt {smaller}=2/2"));
+    for seat in 0..4 {
+        let (before, after) = (seen(&g, seat), seen(&loaded, seat));
+        assert_eq!(before.len(), after.len());
+        let changed = before.iter().filter(|row| !after.contains(row));
+        assert_eq!(changed.count(), 1, "only the Bears differ for {seat}");
+    }
+    assert!(loaded.observe_seat(0).view.emblems.is_empty());
+    exec(&mut loaded, "to End; settle_stack; chk tok 2=1");
+}
+
+/// CR 614.12a, 708.8: turned face up, a manifested card was never asked.
+#[test]
+fn a_card_that_chose_nothing_exports_and_loads() {
+    let cards = catalog(&[REALMWALKER]);
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(2, "Realmwalker")
+            .libraries("Island", 1),
+    );
+    board.battlefield[0].face_down = Some(BoardFaceDown::Manifest);
+    player(&mut board, 2).mana = [(Color::G, 3.into())].into();
+    let mut g = start(&cards, &board);
+    exec(&mut g, "face_up_cost 0; finish; req");
+    let out = exported(&g);
+    assert_eq!(out.dropped, []);
+    let shown = &out.board.battlefield[0];
+    assert_eq!((shown.face_down, shown.nothing_chosen), (None, true));
+    let loaded = start(&cards, &out.board);
+    check(&loaded, "pt 0=2/3");
+    assert_eq!(exported(&loaded), out);
 }

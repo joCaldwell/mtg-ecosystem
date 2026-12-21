@@ -112,13 +112,11 @@ fn load_player(
         };
         let object = object_mut(txn, card)?;
         match facts.exiled {
-            // CR 716.3d.
-            Some(BoardExile::OnAdventure) => {
-                object.exile_permission = Some(permission(
-                    ExileDesignation::Adventure,
-                    PlayAction::Play,
-                    None,
-                ));
+            Some(BoardExile::OnAdventure { by }) => {
+                object.exile_permission = Some(ExilePermission {
+                    player: by.unwrap_or(seat),
+                    ..permission(ExileDesignation::Adventure, PlayAction::Play, None)
+                });
             }
             // CR 702.143a: castable once the turn it was foretold is over.
             Some(BoardExile::Foretold { this_turn }) => {
