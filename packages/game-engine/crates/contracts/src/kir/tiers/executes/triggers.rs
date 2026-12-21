@@ -5,25 +5,30 @@ use crate::*;
 
 /// The event row: an admitted event pattern and intervening condition
 /// (CR 603.2, 603.4) on a battlefield permanent's triggered ability.
+/// CR 605.1b, 605.5a: an untargeted program that adds mana on an event a
+/// mana ability could cause may resolve as a mana ability, so it must be
+/// the one immediate output.
 pub(super) fn triggered_mana_body(a: &TriggeredAbility) -> Result<(), String> {
-    if a.condition
-        .event()
-        .is_some_and(kir::EventPattern::taps_for_mana)
-    {
+    let adds_mana = |p: &SpellProgram| {
+        p.instructions.iter().any(|instruction| match instruction {
+            Instruction::Kernel { node, .. } => {
+                node.any_verb(&mut |verb| matches!(verb, kir::Verb::AddMana { .. }))
+            }
+        })
+    };
+    let event = a.condition.event();
+    if event.is_some_and(kir::EventPattern::taps_for_mana) {
         if a.programs().any(|p| !p.targets.is_empty()) {
             return cell("trigger", "mana-production:targets");
         }
-        if a.programs()
-            .flat_map(|p| &p.instructions)
-            .any(|instruction| match instruction {
-                Instruction::Kernel { node, .. } => {
-                    node.any_verb(&mut |verb| matches!(verb, kir::Verb::AddMana { .. }))
-                }
-            })
-            && a.immediate_mana_output().is_none()
-        {
+        if a.programs().any(adds_mana) && a.immediate_mana_output().is_none() {
             return cell("trigger", "mana-production:immediate-body");
         }
+    } else if !event.is_some_and(kir::stack_mana_trigger)
+        && a.programs().any(|p| p.targets.is_empty() && adds_mana(p))
+        && a.immediate_mana_output().is_none()
+    {
+        return cell("trigger", "trigger mana: mana-ability body");
     }
     Ok(())
 }

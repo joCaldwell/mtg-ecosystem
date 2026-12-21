@@ -640,11 +640,13 @@ pub struct TriggeredAbility {
 impl TriggeredAbility {
     /// CR 605.1b: an untargeted trigger of a mana ability that could add mana
     /// is itself a mana ability. The admitted immediate program is one output.
+    /// Whether an occurrence's trigger resolves immediately depends on what
+    /// caused it (CR 605.4a, 605.5a); an event no mana ability causes never does.
     pub fn immediate_mana_output(&self) -> Option<(&PlayerExpr, &ManaProduction)> {
-        if !self
+        if self
             .condition
             .event()
-            .is_some_and(kir::EventPattern::taps_for_mana)
+            .is_none_or(kir::stack_mana_trigger)
             || self.condition.intervening_if().is_some()
             || self.modal.is_some()
             || !self.program.targets.is_empty()

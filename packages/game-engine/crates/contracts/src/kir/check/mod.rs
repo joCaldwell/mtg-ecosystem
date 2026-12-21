@@ -44,7 +44,7 @@ pub use filter::{cost_characteristic_predicate, excludes_source};
 pub(in crate::kir) use filter::{hidden_card_filter, names_object};
 pub(crate) use mana::{
     check_printed_mana, immediate_mana_program, immediate_trigger_mana_output,
-    mana_production_supported,
+    mana_production_supported, stack_mana_trigger,
 };
 pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
 use queries::scan_env;

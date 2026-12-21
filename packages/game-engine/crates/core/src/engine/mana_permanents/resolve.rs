@@ -556,18 +556,24 @@ fn produce_mana_units(
             rule.bind_creature_type(kind)
                 .bind_origin(triggers::mana_origin(a.source))
         });
-    if let Some(occurrence) = txn.credit_mana_production(
-        a.player,
-        source,
-        restriction,
-        false,
-        cause,
-        units,
-        Some((a.slot.identity(), Some(receipt))),
-    )? {
-        receipt.retain_production(&occurrence, None)?;
-        a.children = txn.take_mana_children(&occurrence.id, receipt)?;
-    }
+    let parent = txn
+        .credit_mana_production(
+            a.player,
+            source,
+            restriction,
+            false,
+            cause,
+            units,
+            Some((a.slot.identity(), Some(receipt))),
+        )?
+        .map(|occurrence| {
+            receipt
+                .retain_production(&occurrence, None)
+                .map(|()| occurrence.id)
+        })
+        .transpose()?;
+    // CR 605.1b: the activation's costs cause children even when it adds no mana.
+    a.children = txn.take_mana_children(parent.as_ref(), receipt)?;
     txn.perform_mana_riders(a)
 }
 

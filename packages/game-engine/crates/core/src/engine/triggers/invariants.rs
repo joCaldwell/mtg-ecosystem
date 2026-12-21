@@ -2033,7 +2033,7 @@ fn check_trigger_entry(
     let mut instance = entry.trigger_instance().ok_or("missing trigger instance")?;
     instance.controller = controller;
     instance.validate_binding(txn, *enchanted_player)?;
-    if is_immediate_trigger(txn, entry.source_key, *ability, witness)? {
+    if !trigger_routes(txn, entry.source_key, *ability, witness)?.0 {
         return Err("snapshot immediate mana trigger on stack".into());
     }
     validate_trigger_grantor(txn, *ability, grantor.as_deref())?;
@@ -2137,19 +2137,22 @@ fn check_trigger_entry(
     Ok(Some((*trigger_id, checked)))
 }
 
-fn is_immediate_trigger(
+/// CR 605.1b, 605.4a, 605.5a: whether a trigger may wait (pending or on the
+/// stack) and whether it may resolve immediately. A mana ability's production
+/// causes only immediate children; any other occurrence may cause either,
+/// as the parent receipt's cost events decide.
+fn trigger_routes(
     txn: &RulesTxn,
     key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
     witness: &TriggerEventWitness,
-) -> Result<bool, String> {
-    if !matches!(witness, TriggerEventWitness::ManaProduced { .. }) {
-        return Ok(false);
-    }
-    Ok(txn
+) -> Result<(bool, bool), String> {
+    let immediate = txn
         .effective_trigger(key, ability)?
         .immediate_mana_output()
-        .is_some())
+        .is_some();
+    let produced = matches!(witness, TriggerEventWitness::ManaProduced { .. });
+    Ok((!(immediate && produced), immediate))
 }
 
 fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
@@ -2194,9 +2197,10 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             trigger.ability,
         )
         .ok_or("snapshot pending trigger identity invariant")?;
+        let (waits, resolves_now) =
+            trigger_routes(txn, trigger.source_key, trigger.ability, &trigger.witness)?;
         if (!immediate && !txn.is_live(trigger.controller))
-            || immediate
-                != is_immediate_trigger(txn, trigger.source_key, trigger.ability, &trigger.witness)?
+            || !(if immediate { resolves_now } else { waits })
             || trigger.id.0 >= txn.state.rules.next_trigger_id
             || !ids.insert(trigger.id)
         {
