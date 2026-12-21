@@ -204,9 +204,13 @@ testkit_fields! {
 }
 impl Prepared {
     pub fn admit_pod(catalog: Catalog, config: MatchConfig) -> Result<Self, MatchAdmissionError> {
-        let pod = validate_pod(&catalog, &config)?;
-        let catalog_digest =
-            digest(&catalog).map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
+        let (pod, verified_digest) = validate_pod_with_digest(&catalog, &config)?;
+        let catalog_digest = match verified_digest {
+            Some(digest) => digest,
+            None => {
+                digest(&catalog).map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?
+            }
+        };
         let profile_digest = pod
             .identity_digest(&catalog_digest)
             .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
