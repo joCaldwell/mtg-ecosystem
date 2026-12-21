@@ -1469,7 +1469,7 @@ fn begin_spell_announcement(
         rules
             .stack
             .iter_mut()
-            .chain(rules.detached.values_mut())
+            .chain(rules.cold.detached.values_mut())
             .find(|entry| entry.id == resolution.owner)
             .ok_or("missing resolving cast owner")?
             .cast_children
@@ -1489,7 +1489,7 @@ fn begin_spell_announcement(
         stack_id: id,
         original_object,
         graveyard_slot,
-        prior_passes: txn.state.rules.passes.clone(),
+        prior_passes: txn.state.rules.passes.to_vec(),
         mana_activations: vec![],
         undo_mana: false,
         revealed_hand_consumed,
@@ -2591,7 +2591,7 @@ fn reverse_cast(
         let owner = rules
             .stack
             .iter_mut()
-            .chain(rules.detached.values_mut())
+            .chain(rules.cold.detached.values_mut())
             .find(|entry| entry.cast_children.last() == Some(&cast.stack_id))
             .ok_or("missing resolving cast owner")?;
         owner.cast_children.pop();
@@ -2611,7 +2611,7 @@ fn reverse_cast(
             .filter(|p| live.contains(p))
             .collect()
     } else {
-        vec![]
+        SmallPlayers::new()
     };
     txn.rules_mut().frame = Frame::Priority;
     txn.record_event(Event::CastReversed {

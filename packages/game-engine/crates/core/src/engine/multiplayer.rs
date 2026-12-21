@@ -132,6 +132,14 @@ impl CommanderLedger {
             .into_iter()
             .collect()
     }
+    pub fn has_lethal_commander_damage(&self, player: PlayerId) -> bool {
+        let threshold = Quantity::from(21);
+        self.records.values().any(|h| {
+            h.combat_damage
+                .get(&player)
+                .is_some_and(|n| *n >= threshold)
+        })
+    }
 }
 
 impl RulesTxn {
@@ -249,7 +257,7 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
     {
         events.push(publish::table_events::Beat::Resolving(
             top.id,
-            txn.state.rules.passes.clone(),
+            txn.state.rules.passes.to_vec(),
         ));
     }
     txn.rules_mut().passes.clear();
@@ -645,7 +653,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
                     .filter(|p| live.contains(p))
                     .collect()
             } else {
-                vec![]
+                SmallPlayers::new()
             };
         }
     }

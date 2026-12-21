@@ -66,14 +66,14 @@ fn pending_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         if let Some(decision) = txn.priority_cache.get() {
             #[cfg(debug_assertions)]
             debug_assert_eq!(
-                *decision,
+                **decision,
                 txn.priority_decision(txn.state.rules.priority)?,
                 "priority_cache differs from fresh priority_decision"
             );
-            return Ok(Some(decision.clone()));
+            return Ok(Some((**decision).clone()));
         }
         let decision = txn.priority_decision(txn.state.rules.priority)?;
-        let _ = txn.priority_cache.set(decision.clone());
+        let _ = txn.priority_cache.set(Arc::new(decision.clone()));
         return Ok(Some(decision));
     }
     let mut decision = txn.frame_decision()?;

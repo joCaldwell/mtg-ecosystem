@@ -461,9 +461,10 @@ fn release_detached(txn: &mut RulesTxn) {
     }
     let rules = txn.rules_mut();
     let frame = &rules.frame;
+    let frames = &rules.frames;
     let mut frozen_casts = Vec::new();
-    rules.detached.retain(|id, entry| {
-        if frame.holds(&rules.frames, *id) {
+    rules.cold.detached.retain(|id, entry| {
+        if frame.holds(frames, *id) {
             return true;
         }
         frozen_casts.extend(entry.kind.frozen_cast());

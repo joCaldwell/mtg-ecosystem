@@ -1,6 +1,6 @@
 import { playerAttachments, type PlayEffect } from './play-effect-model.ts';
 import type { PlayAmount, PlayBadge, PlayCard, PlayFace, PlayTableModel } from './play-model.ts';
-export { attachedKind, attackedShort } from './play-model.ts';
+export { attachedKind, attackedShort, commanderShort } from './play-model.ts';
 
 /** Badges and faces both tables build the same way; each host supplies its
  * own numbers and names. */

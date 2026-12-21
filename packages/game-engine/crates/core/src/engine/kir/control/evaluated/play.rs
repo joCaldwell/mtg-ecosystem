@@ -445,7 +445,11 @@ fn remove_departed_resolution_casts(txn: &mut RulesTxn, lost_stack: &[StackId]) 
         return;
     }
     let rules = txn.rules_mut();
-    for entry in rules.stack.iter_mut().chain(rules.detached.values_mut()) {
+    for entry in rules
+        .stack
+        .iter_mut()
+        .chain(rules.cold.detached.values_mut())
+    {
         entry.cast_children.retain(|id| !lost_stack.contains(id));
     }
     for frame in rules

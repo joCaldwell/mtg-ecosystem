@@ -193,6 +193,7 @@ impl Definition {
                 if term.chosen_object().is_some_and(|cost| cost.action == ChosenCostAction::Discard))
     }
 
+    #[inline]
     pub fn face(&self, face: CardFace) -> Option<&Self> {
         match face {
             CardFace::Front => Some(self),
@@ -204,6 +205,7 @@ impl Definition {
     /// The parts a player may choose to cast or play from a zone other than
     /// the battlefield (CR 702.146a, 709.3a, 712.8b, 712.9, 716.3).
     /// The permission check establishes the origin for the chosen face.
+    #[inline]
     pub fn faces(&self) -> impl Iterator<Item = CardFace> {
         let back = matches!(
             self.layout,

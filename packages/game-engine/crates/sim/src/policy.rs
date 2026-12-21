@@ -149,8 +149,37 @@ fn definition<'a>(catalog: &'a Catalog, id: &str) -> Result<&'a mtg_contracts::D
 // One distinct card per color. Reassign flexible cards when a later slot
 // has no other candidate. The search depth is bounded by the five colors.
 
+#[derive(Default)]
+struct FnvHasher(u64);
+impl std::hash::Hasher for FnvHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+#[derive(Default, Clone, Copy)]
+struct FnvBuildHasher;
+impl std::hash::BuildHasher for FnvBuildHasher {
+    type Hasher = FnvHasher;
+    #[inline]
+    fn build_hasher(&self) -> FnvHasher {
+        FnvHasher(0xcbf29ce484222325)
+    }
+}
+
 pub struct Strategy<'a> {
     catalog: &'a Catalog,
+    oracle_index:
+        Option<std::collections::HashMap<&'a str, &'a mtg_contracts::Definition, FnvBuildHasher>>,
     policy: Policy,
     memory: PolicyMemory,
 }
@@ -215,14 +244,37 @@ impl PaymentAttempt {
 
 impl<'a> Strategy<'a> {
     pub fn new(catalog: &'a Catalog, policy: Policy, mulligans: [u8; 4]) -> Self {
+        let mut map = std::collections::HashMap::with_capacity_and_hasher(
+            catalog.definitions.len(),
+            FnvBuildHasher,
+        );
+        for d in &catalog.definitions {
+            map.insert(d.oracle_id.as_str(), d);
+        }
+        let oracle_index = Some(map);
         Self {
             catalog,
+            oracle_index,
             policy,
             memory: PolicyMemory {
                 mulligans,
                 ..Default::default()
             },
         }
+    }
+
+    #[inline]
+    pub(super) fn def(&self, id: &str) -> Result<&'a mtg_contracts::Definition, String> {
+        if id.is_empty() {
+            return Err("public definition missing ".into());
+        }
+        if let Some(index) = &self.oracle_index {
+            return index
+                .get(id)
+                .copied()
+                .ok_or_else(|| format!("public definition missing {id}"));
+        }
+        definition(self.catalog, id)
     }
 }
 impl PolicyMemory {
@@ -268,6 +320,7 @@ impl PolicyMemory {
     ) -> Result<Answer, String> {
         let mut strategy = Strategy {
             catalog,
+            oracle_index: None,
             policy,
             memory: std::mem::take(self),
         };
@@ -600,7 +653,7 @@ impl Strategy<'_> {
                     v.objects
                         .iter()
                         .find(|o| &o.handle == object)
-                        .and_then(|o| definition(self.catalog, o.values_oracle_id()).ok())
+                        .and_then(|o| self.def(o.values_oracle_id()).ok())
                         .is_some_and(|definition| {
                             definition.static_abilities.iter().any(|a| {
                                 matches!(
@@ -1100,7 +1153,7 @@ impl Strategy<'_> {
                             .iter()
                             .find(|o| &o.handle == blocker_handle)
                             .ok_or("missing public blocker")?;
-                        let bd = definition(self.catalog, blocker.values_oracle_id()).ok();
+                        let bd = self.def(blocker.values_oracle_id()).ok();
                         let toughness = blocker
                             .characteristics
                             .as_ref()
@@ -1116,7 +1169,7 @@ impl Strategy<'_> {
                                 .iter()
                                 .find(|o| &o.handle == attacker)
                                 .ok_or("missing public attacker")?;
-                            let ad = definition(self.catalog, a.values_oracle_id()).ok();
+                            let ad = self.def(a.values_oracle_id()).ok();
                             let power = a
                                 .characteristics
                                 .as_ref()

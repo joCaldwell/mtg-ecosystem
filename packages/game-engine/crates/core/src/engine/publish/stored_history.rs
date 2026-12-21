@@ -374,6 +374,18 @@ impl<T> SharedRows<T> {
             charge: OnceLock::new(),
         }
     }
+    fn new_with_charge(rows: Vec<T>, charge: usize) -> Self {
+        let cell = OnceLock::new();
+        let _ = cell.set(charge);
+        Self {
+            rows,
+            bytes: OnceLock::new(),
+            charge: cell,
+        }
+    }
+    pub(in crate::engine) fn cached_charge(&self) -> Option<usize> {
+        self.charge.get().copied()
+    }
 }
 impl<T: Serialize> SharedRows<StoredRow<T>> {
     fn bytes_and_safe(&self) -> Result<(&[u8], bool), String> {
@@ -516,9 +528,9 @@ pub struct StoredViewBody {
 #[derive(Debug)]
 pub struct StoredViewData {
     pub(in crate::engine) choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
-    pub turn: TurnState,
+    pub turn: Shared<TurnState>,
     pub(in crate::engine) priority: Option<PlayerId>,
-    pub(in crate::engine) passed: Vec<PlayerId>,
+    pub(in crate::engine) passed: SmallPlayers,
     pub body: Arc<StoredViewBody>,
     // Cached canonical metadata length (with empty shared collections).
     metadata_len: OnceLock<usize>,
@@ -586,8 +598,8 @@ struct FlatStoredViewRef<'a> {
     live_turn_order: &'a Vec<PlayerId>,
     commanders: &'a [VisibleCommander],
     priority: Option<PlayerId>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    passed: &'a Vec<PlayerId>,
+    #[serde(skip_serializing_if = "SmallPlayers::is_empty")]
+    passed: &'a SmallPlayers,
     players: &'a [StoredPlayer],
     objects: &'a [StoredObject],
     stack: &'a StoredStack,
@@ -665,10 +677,12 @@ impl Serialize for StoredViewData {
 
 pub(in crate::engine) enum StoredObjects {
     Fresh(Vec<StoredObject>),
+    FreshWithCharge(Vec<StoredObject>, usize),
     Reused(Arc<SharedRows<StoredObject>>),
 }
 pub(in crate::engine) enum StoredPlayers {
     Fresh(Vec<StoredPlayer>),
+    FreshWithCharge(Vec<StoredPlayer>, usize),
     Reused(Arc<SharedRows<StoredPlayer>>),
 }
 pub(in crate::engine) enum StoredCommanders {
@@ -706,9 +720,9 @@ impl<'de> Deserialize<'de> for StoredPermittedView {
         FlatStoredViewOwned::deserialize(d).map(|flat| Self {
             data: Arc::new(StoredViewData {
                 choosing: flat.choosing,
-                turn: flat.turn,
+                turn: Shared::new(flat.turn),
                 priority: flat.priority,
-                passed: flat.passed,
+                passed: SmallPlayers::from(flat.passed),
                 body: Arc::new(StoredViewBody {
                     known_searched_hand: flat.known_searched_hand,
                     known_library_positions: flat.known_library_positions,
@@ -777,9 +791,9 @@ impl From<PermittedView> for StoredPermittedView {
         Self {
             data: Arc::new(StoredViewData {
                 choosing: choosing.as_ref().map(VisibleChoosing::convert),
-                turn,
+                turn: Shared::new(turn),
                 priority,
-                passed,
+                passed: SmallPlayers::from(passed),
                 body: Arc::new(StoredViewBody {
                     known_searched_hand,
                     known_library_positions,
@@ -815,6 +829,304 @@ impl From<PermittedView> for StoredPermittedView {
         }
     }
 }
+fn sync_visible_player_in_place(
+    old: &VisiblePlayer<super::StoredObjectHandle>,
+    new: &VisiblePlayer<super::StoredObjectHandle>,
+    target: &mut VisiblePlayer,
+) {
+    let VisiblePlayer {
+        temptations,
+        monarch,
+        citys_blessing,
+        exile,
+        graveyard,
+        library_shuffles,
+        poison_counters,
+        energy_counters,
+        player,
+        status,
+        life,
+        mana,
+        restricted_mana,
+        emptying_mana,
+        hand_count,
+        library_count,
+        cant_lose_life,
+        keywords,
+    } = new;
+    target.monarch = *monarch;
+    target.citys_blessing = *citys_blessing;
+    target.library_shuffles = *library_shuffles;
+    target.player = *player;
+    target.status = *status;
+    target.hand_count = *hand_count;
+    target.library_count = *library_count;
+    target.cant_lose_life = *cant_lose_life;
+    if old.temptations != *temptations {
+        target.temptations.clone_from(temptations);
+    }
+    if old.poison_counters != *poison_counters {
+        target.poison_counters.clone_from(poison_counters);
+    }
+    if old.energy_counters != *energy_counters {
+        target.energy_counters.clone_from(energy_counters);
+    }
+    if old.life != *life {
+        target.life.clone_from(life);
+    }
+    if old.exile != *exile {
+        target.exile.clear();
+        target.exile.extend(exile.iter().map(ObjectHandle::from));
+    }
+    if old.graveyard != *graveyard {
+        target.graveyard.clear();
+        target
+            .graveyard
+            .extend(graveyard.iter().map(ObjectHandle::from));
+    }
+    if old.mana != *mana {
+        target.mana.clone_from(mana);
+    }
+    if old.restricted_mana != *restricted_mana {
+        target.restricted_mana.clone_from(restricted_mana);
+    }
+    if old.emptying_mana != *emptying_mana {
+        target.emptying_mana.clone_from(emptying_mana);
+    }
+    if old.keywords != *keywords {
+        target.keywords.clone_from(keywords);
+    }
+}
+
+fn sync_visible_object_in_place(
+    old: &VisibleObject<super::HandleId<b'o'>, super::HandleId<b'e'>>,
+    new: &VisibleObject<super::HandleId<b'o'>, super::HandleId<b'e'>>,
+    target: &mut VisibleObject,
+) {
+    let VisibleObject {
+        faces,
+        merged,
+        face_down,
+        exiled_by,
+        exile_permission,
+        phased_out,
+        entry_selection,
+        entered_this_turn,
+        mana_ability_used,
+        attached_to,
+        attached_player,
+        attachments,
+        keywords,
+        face_down_abilities,
+        protection_qualities,
+        keyword_changes,
+        granted_abilities,
+        statics,
+        gained_abilities,
+        copy_exceptions,
+        restrictions,
+        activation_ban,
+        token,
+        plus_one_counters,
+        loyalty_counters,
+        loyalty_used_this_turn,
+        counters,
+        characteristics,
+        names,
+        marked_damage,
+        attack_ready,
+        handle: _,
+        oracle_id,
+        copied_oracle_id,
+        owner,
+        controller,
+        zone,
+        designations,
+        tapped,
+    } = new;
+    target.face_down = *face_down;
+    target.exile_permission = *exile_permission;
+    target.phased_out = *phased_out;
+    target.entered_this_turn = *entered_this_turn;
+    target.mana_ability_used = *mana_ability_used;
+    target.attached_player = *attached_player;
+    target.loyalty_used_this_turn = *loyalty_used_this_turn;
+    target.attack_ready = *attack_ready;
+    target.owner = *owner;
+    target.controller = *controller;
+    target.zone = *zone;
+    target.tapped = *tapped;
+    if old.plus_one_counters != *plus_one_counters {
+        target.plus_one_counters.clone_from(plus_one_counters);
+    }
+    if old.loyalty_counters != *loyalty_counters {
+        target.loyalty_counters.clone_from(loyalty_counters);
+    }
+    if old.marked_damage != *marked_damage {
+        target.marked_damage.clone_from(marked_damage);
+    }
+    if old.faces != *faces {
+        target.faces.clone_from(faces);
+    }
+    if old.merged != *merged {
+        target.merged.clone_from(merged);
+    }
+    if old.exiled_by != *exiled_by {
+        target.exiled_by = exiled_by.as_ref().map(ObjectHandle::from);
+    }
+    if old.entry_selection != *entry_selection {
+        target.entry_selection.clone_from(entry_selection);
+    }
+    if old.attached_to != *attached_to {
+        target.attached_to = attached_to.as_ref().map(ObjectHandle::from);
+    }
+    if old.attachments != *attachments {
+        target.attachments.clear();
+        target
+            .attachments
+            .extend(attachments.iter().map(ObjectHandle::from));
+    }
+    if old.keywords != *keywords {
+        target.keywords.clone_from(keywords);
+    }
+    if old.face_down_abilities != *face_down_abilities {
+        target.face_down_abilities.clone_from(face_down_abilities);
+    }
+    if old.protection_qualities != *protection_qualities {
+        target.protection_qualities.clone_from(protection_qualities);
+    }
+    if old.keyword_changes != *keyword_changes {
+        target.keyword_changes.clone_from(keyword_changes);
+    }
+    if old.granted_abilities != *granted_abilities {
+        target.granted_abilities = granted_abilities
+            .iter()
+            .map(|g| g.map_handles_ref(|h| ObjectHandle::from(h), |h| EffectHandle::from(h)))
+            .collect();
+    }
+    if old.statics != *statics {
+        target.statics.clone_from(statics);
+    }
+    if old.gained_abilities != *gained_abilities {
+        target.gained_abilities.clone_from(gained_abilities);
+    }
+    if old.copy_exceptions != *copy_exceptions {
+        target.copy_exceptions.clone_from(copy_exceptions);
+    }
+    if old.restrictions != *restrictions {
+        target.restrictions.clone_from(restrictions);
+    }
+    if old.activation_ban != *activation_ban {
+        target.activation_ban.clone_from(activation_ban);
+    }
+    if old.token != *token {
+        target.token.clone_from(token);
+    }
+    if old.counters != *counters {
+        target.counters.clone_from(counters);
+    }
+    if old.characteristics != *characteristics {
+        target.characteristics.clone_from(characteristics);
+    }
+    if old.names != *names {
+        target.names.clone_from(names);
+    }
+    if old.oracle_id != *oracle_id {
+        target.oracle_id.clone_from(oracle_id);
+    }
+    if old.copied_oracle_id != *copied_oracle_id {
+        target.copied_oracle_id.clone_from(copied_oracle_id);
+    }
+    if old.designations != *designations {
+        target.designations.clone_from(designations);
+    }
+}
+
+fn sync_visible_objects(
+    old: &[StoredObject],
+    new: &[StoredObject],
+    target: &mut Vec<VisibleObject>,
+) {
+    if target.len() != old.len() {
+        target.clear();
+        target.extend(new.iter().map(|r| {
+            r.0.value
+                .map_handles_ref(|h| ObjectHandle::from(h), |h| EffectHandle::from(h))
+        }));
+        return;
+    }
+    let common = old.len().min(new.len());
+    let mut prefix = 0;
+    while prefix < common && Arc::ptr_eq(&old[prefix].0, &new[prefix].0) {
+        prefix += 1;
+    }
+    if prefix == old.len() {
+        if new.len() > old.len() {
+            target.reserve(new.len() - old.len());
+            for row in &new[old.len()..] {
+                target.push(
+                    row.0
+                        .value
+                        .map_handles_ref(|h| ObjectHandle::from(h), |h| EffectHandle::from(h)),
+                );
+            }
+        }
+        return;
+    }
+    if new.len() >= old.len()
+        && old[prefix..]
+            .iter()
+            .zip(&new[prefix..old.len()])
+            .all(|(a, b)| a.handle == b.handle)
+    {
+        for i in prefix..old.len() {
+            if !Arc::ptr_eq(&old[i].0, &new[i].0) {
+                sync_visible_object_in_place(&old[i].0.value, &new[i].0.value, &mut target[i]);
+            }
+        }
+        if new.len() > old.len() {
+            target.reserve(new.len() - old.len());
+            for row in &new[old.len()..] {
+                target.push(
+                    row.0
+                        .value
+                        .map_handles_ref(|h| ObjectHandle::from(h), |h| EffectHandle::from(h)),
+                );
+            }
+        }
+        return;
+    }
+    // Leave `target[0..prefix]` untouched in place and merge only the tail.
+    let old_tail: Vec<_> = target.drain(prefix..).collect();
+    let mut old_iter = old[prefix..].iter().zip(old_tail).peekable();
+    if new.len() > target.capacity() {
+        target.reserve(new.len() - target.len());
+    }
+    for new_row in &new[prefix..] {
+        while old_iter
+            .peek()
+            .is_some_and(|(old_row, _)| old_row.handle < new_row.handle)
+        {
+            old_iter.next();
+        }
+        if let Some((old_row, mut old_vis)) =
+            old_iter.next_if(|(old_row, _)| old_row.handle == new_row.handle)
+        {
+            if !Arc::ptr_eq(&old_row.0, &new_row.0) {
+                sync_visible_object_in_place(&old_row.0.value, &new_row.0.value, &mut old_vis);
+            }
+            target.push(old_vis);
+        } else {
+            target.push(
+                new_row
+                    .0
+                    .value
+                    .map_handles_ref(|h| ObjectHandle::from(h), |h| EffectHandle::from(h)),
+            );
+        }
+    }
+}
+
 impl StoredPermittedView {
     /// Builds a view as it is stored, from rows already in view order.
     /// `header` carries every field that is not a row collection. Each
@@ -860,6 +1172,23 @@ impl StoredPermittedView {
                 old.data.body.objects.clone()
             }
             (StoredObjects::Fresh(objects), _) => Arc::new(SharedRows::new(objects)),
+            (StoredObjects::FreshWithCharge(objects, charge), Some(old))
+                if old.objects.rows == objects =>
+            {
+                let _ = charge;
+                old.data.body.objects.clone()
+            }
+            (StoredObjects::FreshWithCharge(objects, charge), _) => {
+                #[cfg(debug_assertions)]
+                debug_assert_eq!(
+                    charge,
+                    objects
+                        .iter()
+                        .fold(objects.len().saturating_mul(8), |acc, row| acc
+                            .saturating_add(row.charge()))
+                );
+                Arc::new(SharedRows::new_with_charge(objects, charge))
+            }
         };
         let players = match (players, previous) {
             (StoredPlayers::Reused(shared), _) => shared,
@@ -867,6 +1196,23 @@ impl StoredPermittedView {
                 old.data.body.players.clone()
             }
             (StoredPlayers::Fresh(players), _) => Arc::new(SharedRows::new(players)),
+            (StoredPlayers::FreshWithCharge(players, charge), Some(old))
+                if old.players.rows == players =>
+            {
+                let _ = charge;
+                old.data.body.players.clone()
+            }
+            (StoredPlayers::FreshWithCharge(players, charge), _) => {
+                #[cfg(debug_assertions)]
+                debug_assert_eq!(
+                    charge,
+                    players
+                        .iter()
+                        .fold(players.len().saturating_mul(8), |acc, row| acc
+                            .saturating_add(row.charge()))
+                );
+                Arc::new(SharedRows::new_with_charge(players, charge))
+            }
         };
         let commanders = match (commanders, previous) {
             (StoredCommanders::Reused(shared), _) => shared,
@@ -936,12 +1282,16 @@ impl StoredPermittedView {
                 stack,
             }),
         };
+        let turn = match previous {
+            Some(old) if *old.data.turn == turn => old.data.turn.clone(),
+            _ => Shared::new(turn),
+        };
         Self {
             data: Arc::new(StoredViewData {
                 choosing,
                 turn,
                 priority,
-                passed,
+                passed: SmallPlayers::from(passed),
                 body,
                 metadata_len: OnceLock::new(),
                 standalone_charge: OnceLock::new(),
@@ -953,8 +1303,8 @@ impl StoredPermittedView {
     pub(in crate::engine) fn with_header(
         &self,
         priority: Option<PlayerId>,
-        passed: &[PlayerId],
-        turn: TurnState,
+        passed: SmallPlayers,
+        turn: Shared<TurnState>,
         choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
     ) -> Self {
         Self {
@@ -962,7 +1312,7 @@ impl StoredPermittedView {
                 choosing,
                 turn,
                 priority,
-                passed: passed.to_vec(),
+                passed,
                 body: self.data.body.clone(),
                 metadata_len: OnceLock::new(),
                 standalone_charge: OnceLock::new(),
@@ -1018,11 +1368,11 @@ impl StoredPermittedView {
             viewer: *viewer,
             active: *active,
             turn_owner: *turn_owner,
-            turn: turn.clone(),
+            turn: (**turn).clone(),
             live_turn_order: live_turn_order.clone(),
             commanders: commanders.rows.clone(),
             priority: *priority,
-            passed: passed.clone(),
+            passed: passed.to_vec(),
             players: players.iter().map(|r| r.0.value.convert_ref()).collect(),
             objects: objects
                 .iter()
@@ -1034,89 +1384,121 @@ impl StoredPermittedView {
             stack: stack.to_public(),
         }
     }
+    #[cfg(debug_assertions)]
+    pub(in crate::engine::publish) fn shares_data(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
     /// Incrementally updates `target` (which must match `previous.to_public()`)
     /// to equal `self.to_public()`, reusing unchanged rows by `Arc::ptr_eq`.
     pub(in crate::engine) fn sync_public_view(&self, previous: &Self, target: &mut PermittedView) {
         if Arc::ptr_eq(&self.data, &previous.data) {
             return;
         }
-        let now = self.data.as_ref();
+        let StoredViewData {
+            choosing,
+            turn,
+            priority,
+            passed,
+            body,
+            metadata_len: _,
+            standalone_charge: _,
+        } = self.data.as_ref();
         let old = previous.data.as_ref();
-        if now.choosing != old.choosing {
-            target.choosing = now.choosing.as_ref().map(VisibleChoosing::convert);
+        if *choosing != old.choosing {
+            target.choosing = choosing.as_ref().map(VisibleChoosing::convert);
         }
-        if now.turn != old.turn {
-            target.turn = now.turn.clone();
+        if *turn != old.turn {
+            target.turn = (**turn).clone();
         }
-        target.priority = now.priority;
-        if now.passed != old.passed {
-            target.passed.clone_from(&now.passed);
+        target.priority = *priority;
+        if *passed != old.passed {
+            target.passed.clear();
+            target.passed.extend_from_slice(passed);
         }
-        if !Arc::ptr_eq(&now.body, &old.body) {
-            let nb = now.body.as_ref();
+        if !Arc::ptr_eq(body, &old.body) {
+            let StoredViewBody {
+                known_searched_hand,
+                known_library_positions,
+                revealed_library_cards,
+                revealed_face_down,
+                setup,
+                effects,
+                random_outcomes,
+                votes,
+                emblems,
+                combat,
+                viewer,
+                active,
+                turn_owner,
+                live_turn_order,
+                commanders,
+                players,
+                objects,
+                stack,
+            } = body.as_ref();
             let ob = old.body.as_ref();
-            if nb.known_searched_hand != ob.known_searched_hand {
-                target
-                    .known_searched_hand
-                    .clone_from(&nb.known_searched_hand);
+            if *known_searched_hand != ob.known_searched_hand {
+                target.known_searched_hand.clone_from(known_searched_hand);
             }
-            if nb.known_library_positions != ob.known_library_positions {
+            if *known_library_positions != ob.known_library_positions {
                 target
                     .known_library_positions
-                    .clone_from(&nb.known_library_positions);
+                    .clone_from(known_library_positions);
             }
-            if nb.revealed_library_cards != ob.revealed_library_cards {
+            if *revealed_library_cards != ob.revealed_library_cards {
                 target
                     .revealed_library_cards
-                    .clone_from(&nb.revealed_library_cards);
+                    .clone_from(revealed_library_cards);
             }
-            if nb.revealed_face_down != ob.revealed_face_down {
-                target.revealed_face_down.clone_from(&nb.revealed_face_down);
+            if *revealed_face_down != ob.revealed_face_down {
+                target.revealed_face_down.clone_from(revealed_face_down);
             }
-            if nb.random_outcomes != ob.random_outcomes {
-                target.random_outcomes.clone_from(&nb.random_outcomes);
+            if *random_outcomes != ob.random_outcomes {
+                target.random_outcomes.clone_from(random_outcomes);
             }
-            if nb.votes != ob.votes {
-                target.votes.clone_from(&nb.votes);
+            if *votes != ob.votes {
+                target.votes.clone_from(votes);
             }
-            if nb.emblems != ob.emblems {
-                target.emblems.clone_from(&nb.emblems);
+            if *emblems != ob.emblems {
+                target.emblems.clone_from(emblems);
             }
-            if nb.setup != ob.setup {
-                target.setup.clone_from(&nb.setup);
+            if *setup != ob.setup {
+                target.setup.clone_from(setup);
             }
-            if nb.effects != ob.effects {
-                target.effects = nb
-                    .effects
+            if *effects != ob.effects {
+                target.effects = effects
                     .iter()
                     .cloned()
                     .map(|e| e.map_handle(|h| EffectHandle::from(&h)))
                     .collect();
             }
-            if nb.combat != ob.combat {
-                target.combat = nb.combat.iter().cloned().map(|a| a.convert()).collect();
+            if *combat != ob.combat {
+                target.combat = combat.iter().cloned().map(|a| a.convert()).collect();
             }
-            target.viewer = nb.viewer;
-            target.active = nb.active;
-            target.turn_owner = nb.turn_owner;
-            if nb.live_turn_order != ob.live_turn_order {
-                target.live_turn_order.clone_from(&nb.live_turn_order);
+            target.viewer = *viewer;
+            target.active = *active;
+            target.turn_owner = *turn_owner;
+            if *live_turn_order != ob.live_turn_order {
+                target.live_turn_order.clone_from(live_turn_order);
             }
-            if !Arc::ptr_eq(&nb.commanders, &ob.commanders) {
-                target.commanders.clone_from(&nb.commanders.rows);
+            if !Arc::ptr_eq(commanders, &ob.commanders) {
+                target.commanders.clone_from(&commanders.rows);
             }
-            if !Arc::ptr_eq(&nb.players, &ob.players) {
-                if nb.players.len() == ob.players.len() && target.players.len() == nb.players.len()
-                {
-                    for i in 0..nb.players.len() {
-                        if !Arc::ptr_eq(&nb.players[i].0, &ob.players[i].0) {
-                            target.players[i] = nb.players[i].0.value.convert_ref();
+            if !Arc::ptr_eq(players, &ob.players) {
+                if players.len() == ob.players.len() && target.players.len() == players.len() {
+                    for i in 0..players.len() {
+                        if !Arc::ptr_eq(&players[i].0, &ob.players[i].0) {
+                            sync_visible_player_in_place(
+                                &ob.players[i].0.value,
+                                &players[i].0.value,
+                                &mut target.players[i],
+                            );
                         }
                     }
                 } else {
                     let mut old_players = std::mem::take(&mut target.players).into_iter();
-                    let mut next_players = Vec::with_capacity(nb.players.len());
-                    for (i, new_row) in nb.players.iter().enumerate() {
+                    let mut next_players = Vec::with_capacity(players.len());
+                    for (i, new_row) in players.iter().enumerate() {
                         let reused = old_players.next().filter(|_| {
                             ob.players
                                 .get(i)
@@ -1127,57 +1509,17 @@ impl StoredPermittedView {
                     target.players = next_players;
                 }
             }
-            if !Arc::ptr_eq(&nb.objects, &ob.objects) {
-                if nb.objects.len() == ob.objects.len()
-                    && target.objects.len() == nb.objects.len()
-                    && nb
-                        .objects
-                        .iter()
-                        .zip(ob.objects.iter())
-                        .all(|(a, b)| a.handle == b.handle)
-                {
-                    for i in 0..nb.objects.len() {
-                        if !Arc::ptr_eq(&nb.objects[i].0, &ob.objects[i].0) {
-                            target.objects[i] = nb.objects[i].0.value.map_handles_ref(
-                                |h| ObjectHandle::from(h),
-                                |h| EffectHandle::from(h),
-                            );
-                        }
-                    }
-                } else {
-                    let old_pub = std::mem::take(&mut target.objects);
-                    let mut old_iter = ob.objects.iter().zip(old_pub).peekable();
-                    let mut next_objects = Vec::with_capacity(nb.objects.len());
-                    for new_row in nb.objects.iter() {
-                        while old_iter
-                            .peek()
-                            .is_some_and(|(old_row, _)| old_row.handle < new_row.handle)
-                        {
-                            old_iter.next();
-                        }
-                        if let Some((old_row, old_vis)) =
-                            old_iter.next_if(|(old_row, _)| old_row.handle == new_row.handle)
-                            && Arc::ptr_eq(&old_row.0, &new_row.0)
-                        {
-                            next_objects.push(old_vis);
-                        } else {
-                            next_objects.push(new_row.0.value.map_handles_ref(
-                                |h| ObjectHandle::from(h),
-                                |h| EffectHandle::from(h),
-                            ));
-                        }
-                    }
-                    target.objects = next_objects;
-                }
+            if !Arc::ptr_eq(objects, &ob.objects) {
+                sync_visible_objects(&ob.objects, objects, &mut target.objects);
             }
-            let same_stack = nb.stack.len == ob.stack.len
-                && match (&nb.stack.tail, &ob.stack.tail) {
+            let same_stack = stack.len == ob.stack.len
+                && match (&stack.tail, &ob.stack.tail) {
                     (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                     (None, None) => true,
                     _ => false,
                 };
             if !same_stack {
-                target.stack = nb.stack.to_public();
+                target.stack = stack.to_public();
             }
         }
         #[cfg(debug_assertions)]
@@ -1574,7 +1916,7 @@ impl StoredPermittedView {
             step,
             lands_played,
             schedule: mtg_view::PhaseSchedule { begun, to_come },
-        } = turn;
+        } = &**turn;
         put(writer, &mut meta_len, b",\"turn\":{\"lands_played\":")?;
         put_u64(writer, &mut meta_len, u64::from(*lands_played))?;
         put(writer, &mut meta_len, b",\"number\":")?;
@@ -1617,32 +1959,236 @@ impl StoredPermittedView {
         put(writer, &mut meta_len, b"}")?;
         Ok((meta_len, all_safe))
     }
+    fn metadata_len_direct(&self) -> usize {
+        let StoredViewData {
+            choosing,
+            turn,
+            priority,
+            passed,
+            body,
+            metadata_len: _,
+            standalone_charge: _,
+        } = self.data.as_ref();
+        let StoredViewBody {
+            known_searched_hand,
+            known_library_positions,
+            revealed_library_cards,
+            revealed_face_down,
+            setup,
+            effects,
+            random_outcomes,
+            votes,
+            emblems,
+            combat,
+            viewer,
+            active,
+            turn_owner,
+            live_turn_order,
+            commanders: _,
+            players: _,
+            objects: _,
+            stack: _,
+        } = body.as_ref();
+
+        #[inline]
+        fn u64_len(n: u64) -> usize {
+            if n < 10 {
+                1
+            } else if n < 100 {
+                2
+            } else if n < 1_000 {
+                3
+            } else if n < 10_000 {
+                4
+            } else {
+                (n.ilog10() as usize) + 1
+            }
+        }
+        #[inline]
+        fn opt_player_len(player: Option<PlayerId>) -> usize {
+            match player {
+                None => 4, // "null"
+                Some(p) => u64_len(u64::from(p.0)),
+            }
+        }
+        #[inline]
+        fn players_len(list: &[PlayerId]) -> usize {
+            let mut len = 2usize; // "[]"
+            for (i, p) in list.iter().enumerate() {
+                if i != 0 {
+                    len += 1;
+                }
+                len += u64_len(u64::from(p.0));
+            }
+            len
+        }
+        #[inline]
+        fn phase_len(phase: mtg_view::Phase) -> usize {
+            match phase {
+                mtg_view::Phase::Beginning => 11,      // "\"beginning\""
+                mtg_view::Phase::PrecombatMain => 16,  // "\"precombat_main\""
+                mtg_view::Phase::Combat => 8,          // "\"combat\""
+                mtg_view::Phase::PostcombatMain => 17, // "\"postcombat_main\""
+                mtg_view::Phase::Ending => 8,          // "\"ending\""
+            }
+        }
+        #[inline]
+        fn step_len(step: TurnStep) -> usize {
+            match step {
+                TurnStep::Untap => 7,
+                TurnStep::Upkeep => 8,
+                TurnStep::Draw => 6,
+                TurnStep::PrecombatMain => 16,
+                TurnStep::BeginningCombat => 18,
+                TurnStep::DeclareAttackers => 19,
+                TurnStep::DeclareBlockers => 18,
+                TurnStep::FirstStrikeDamage => 21,
+                TurnStep::CombatDamage => 15,
+                TurnStep::EndCombat => 12,
+                TurnStep::PostcombatMain => 17,
+                TurnStep::End => 5,
+                TurnStep::Cleanup => 9,
+            }
+        }
+
+        // Fixed scaffolding (always-present keys, brackets, colons, commas, closing brace):
+        // `{"active":` (10)
+        // `,"combat":` (10)
+        // `,"commanders":[]` (16)
+        // `,"live_turn_order":` (19)
+        // `,"objects":[]` (13)
+        // `,"players":[]` (13)
+        // `,"priority":` (12)
+        // `,"stack":[]` (11)
+        // `,"turn":{"lands_played":` (24)
+        // `,"number":` (10)
+        // `,"schedule":{"begun":[` (22)
+        // `],"to_come":[` (13)
+        // `]},"step":` (10)
+        // `},"turn_owner":` (15)
+        // `,"viewer":` (10)
+        // `}` (1)
+        // Total fixed = 209 bytes.
+        let mut len = 209usize;
+        len = len.saturating_add(opt_player_len(*active));
+        if let Some(choosing) = choosing {
+            len = len
+                .saturating_add(12) // `,"choosing":`
+                .saturating_add(payload_charge(choosing));
+        }
+        if combat.is_empty() {
+            len = len.saturating_add(2); // `[]`
+        } else {
+            len = len.saturating_add(payload_charge(combat));
+        }
+        if !effects.is_empty() {
+            len = len
+                .saturating_add(11) // `,"effects":`
+                .saturating_add(payload_charge(effects));
+        }
+        if !emblems.is_empty() {
+            len = len
+                .saturating_add(11) // `,"emblems":`
+                .saturating_add(payload_charge(emblems));
+        }
+        if !known_library_positions.is_empty() {
+            len = len
+                .saturating_add(27) // `,"known_library_positions":`
+                .saturating_add(payload_charge(known_library_positions));
+        }
+        if !known_searched_hand.is_empty() {
+            len = len
+                .saturating_add(23) // `,"known_searched_hand":`
+                .saturating_add(payload_charge(known_searched_hand));
+        }
+        len = len.saturating_add(players_len(live_turn_order));
+        if !passed.is_empty() {
+            len = len
+                .saturating_add(10) // `,"passed":`
+                .saturating_add(players_len(passed));
+        }
+        len = len.saturating_add(opt_player_len(*priority));
+        if !random_outcomes.is_empty() {
+            len = len
+                .saturating_add(19) // `,"random_outcomes":`
+                .saturating_add(payload_charge(random_outcomes));
+        }
+        if !revealed_face_down.is_empty() {
+            len = len
+                .saturating_add(22) // `,"revealed_face_down":`
+                .saturating_add(payload_charge(revealed_face_down));
+        }
+        if !revealed_library_cards.is_empty() {
+            len = len
+                .saturating_add(26) // `,"revealed_library_cards":`
+                .saturating_add(payload_charge(revealed_library_cards));
+        }
+        if let Some(setup) = setup {
+            len = len
+                .saturating_add(9) // `,"setup":`
+                .saturating_add(payload_charge(setup));
+        }
+        let TurnState {
+            number,
+            step,
+            lands_played,
+            schedule: mtg_view::PhaseSchedule { begun, to_come },
+        } = &**turn;
+        len = len
+            .saturating_add(u64_len(u64::from(*lands_played)))
+            .saturating_add(u64_len(*number));
+        for (i, entry) in begun.iter().enumerate() {
+            if i != 0 {
+                len = len.saturating_add(1);
+            }
+            // `{"added":true,"phase":` (22) or `{"added":false,"phase":` (23) + `}` (1)
+            let prefix = if entry.added { 23 } else { 24 };
+            len = len
+                .saturating_add(prefix)
+                .saturating_add(phase_len(entry.phase));
+        }
+        for (i, phase) in to_come.iter().enumerate() {
+            if i != 0 {
+                len = len.saturating_add(1);
+            }
+            len = len.saturating_add(phase_len(*phase));
+        }
+        len = len
+            .saturating_add(step_len(*step))
+            .saturating_add(u64_len(u64::from(turn_owner.0)))
+            .saturating_add(u64_len(u64::from(viewer.0)));
+        if !votes.is_empty() {
+            len = len
+                .saturating_add(9) // `,"votes":`
+                .saturating_add(payload_charge(votes));
+        }
+        len
+    }
     fn cached_metadata_len(&self) -> usize {
         *self.data.metadata_len.get_or_init(|| {
-            struct Sink;
-            impl Write for Sink {
-                #[inline]
-                fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                    Ok(buf.len())
+            let direct = self.metadata_len_direct();
+            #[cfg(debug_assertions)]
+            {
+                struct Sink;
+                impl Write for Sink {
+                    #[inline]
+                    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                        Ok(buf.len())
+                    }
+                    #[inline]
+                    fn flush(&mut self) -> std::io::Result<()> {
+                        Ok(())
+                    }
                 }
-                #[inline]
-                fn flush(&mut self) -> std::io::Result<()> {
-                    Ok(())
-                }
-            }
-            let mut sink = Sink;
-            match self.stream_canonical(&mut sink, false) {
-                Ok((len, _)) => len,
-                Err(_) => {
-                    let mut metadata = self.data.as_ref().clone();
-                    let body = Arc::make_mut(&mut metadata.body);
-                    body.objects = Arc::new(SharedRows::new(vec![]));
-                    body.stack = StoredStack::default();
-                    body.players = Arc::new(SharedRows::new(vec![]));
-                    body.commanders = Arc::new(SharedCommanders::new(vec![]));
-                    payload_charge(&metadata)
+                let mut sink = Sink;
+                if let Ok((streamed, _)) = self.stream_canonical(&mut sink, false) {
+                    debug_assert_eq!(
+                        direct, streamed,
+                        "metadata_len_direct diverged from stream_canonical"
+                    );
                 }
             }
+            direct
         })
     }
     pub fn write_canonical(&self, writer: &mut dyn Write) -> Result<(), String> {

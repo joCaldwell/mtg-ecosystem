@@ -173,7 +173,7 @@ impl SampleBuildWork {
             TimestampAllocator::after_projection(projection.timestamp_count);
         game.rules_mut().active = view.active;
         game.rules_mut().turn_owner = view.turn_owner;
-        game.rules_mut().turn = view.turn.clone();
+        game.rules_mut().turn = Shared::new(view.turn.clone());
         game.rules_mut().priority = view.viewer;
         game.rules_mut().frame = Frame::Priority;
         game.rules_mut().match_state = Some(MatchState {

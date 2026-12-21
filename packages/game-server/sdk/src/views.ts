@@ -8,9 +8,21 @@ import { ProtocolError } from './validation.ts';
 /** The consumer's view does not lead to the host's: read a full view (resume). */
 export class ViewMismatch extends ProtocolError {}
 
+/** Each list entry's canonical text. A view shares every unchanged row with
+ * the view before it, and a page can bring dozens of views, so a row is
+ * written out once. Views are never edited in place. */
+const written = new WeakMap<object, string>();
+
+function entryJSON(entry: unknown): string {
+  if (entry === null || typeof entry !== 'object') return canonicalJSON(entry);
+  let text = written.get(entry);
+  if (text === undefined) written.set(entry, text = canonicalJSON(entry));
+  return text;
+}
+
 /** JSON as the host hashes it: serde_json's compact form with sorted keys. */
 export function canonicalJSON(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJSON).join(',')}]`;
+  if (Array.isArray(value)) return `[${value.map(entryJSON).join(',')}]`;
   if (value !== null && typeof value === 'object') {
     const fields = Object.entries(value).filter(([, child]) => child !== undefined).sort(([a], [b]) => a < b ? -1 : 1);
     return `{${fields.map(([key, child]) => `${JSON.stringify(key)}:${canonicalJSON(child)}`).join(',')}}`;

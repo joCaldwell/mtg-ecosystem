@@ -1375,7 +1375,7 @@ fn place_spell_copies(
     rules
         .stack
         .iter_mut()
-        .chain(rules.detached.values_mut())
+        .chain(rules.cold.detached.values_mut())
         .find(|entry| entry.id == frame.stack_id)
         .ok_or("missing resolving copy owner")?
         .cast_children

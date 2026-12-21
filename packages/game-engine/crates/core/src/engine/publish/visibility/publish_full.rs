@@ -62,7 +62,25 @@ fn sync_viewer_full(
     // Stored views require card order for binary search.
     let mut visible = tops_for(tops, viewer).peekable();
     let has_tops = visible.peek().is_some();
-    let current: Vec<_> = if reference
+    let base_vis_only = !reference
+        && !has_tops
+        && looked_prefix.is_none()
+        && !searches
+        && !inspects
+        && frame_clean(&txn.state.rules.frame)
+        && stack_clean(&txn.state.rules);
+    let current: Vec<_> = if base_vis_only {
+        projection
+            .outside_libraries
+            .iter()
+            .filter_map(|card| txn.state.rules.objects.get(card))
+            .filter(|o| match o.zone {
+                Zone::Hand { owner } => owner == viewer,
+                Zone::Library { .. } => false,
+                _ => true,
+            })
+            .collect()
+    } else if reference
         || has_tops
         || looked_prefix.is_some()
         || searches
@@ -72,7 +90,8 @@ fn sync_viewer_full(
             Frame::ResolutionChoice { .. }
                 | Frame::SettleBatch { .. }
                 | Frame::BattlefieldEntry { .. }
-        ) {
+        )
+    {
         txn.state
             .rules
             .objects
@@ -389,11 +408,14 @@ fn publish_full(
     };
     for v in 0..4 {
         let viewer = PlayerId(v);
-        let viewer_visibility_unchanged = fast_visibility_base
+        let can_incremental_handles = fast_visibility_base
             && reuse_viewer[v as usize]
             && _txn.state.knowledge.visibility[v as usize]
                 .last_view
                 .is_some()
+            && previous.is_some()
+            && raw_dirty.is_some();
+        let viewer_visibility_unchanged = can_incremental_handles
             && previous
                 .as_ref()
                 .zip(raw_dirty.as_ref())
@@ -443,6 +465,66 @@ fn publish_full(
                     .len(),
                 true,
             )
+        } else if can_incremental_handles
+            && _txn.state.knowledge.visibility[v as usize]
+                .handles
+                .is_bijective()
+            && let (Some(old), Some(raw_dirty)) = (previous.as_ref(), raw_dirty.as_ref())
+        {
+            let handles_before = _txn.state.knowledge.visibility[v as usize]
+                .handles
+                .entries
+                .clone();
+            let k = &mut *_txn.state.knowledge.visibility[v as usize];
+            let need_ability_update = if abilities.is_empty() {
+                !k.ability_handles.is_empty()
+            } else {
+                k.ability_handles.len() != abilities.len()
+                    || abilities
+                        .iter()
+                        .any(|id| !k.ability_handles.contains_key(id))
+            };
+            if need_ability_update {
+                sync_ability_handles(k, v, &abilities)?;
+            }
+            let new_objects = &_txn.state.rules.objects;
+            let old_objects = &old.rules.objects;
+            let mut to_insert = Vec::new();
+            for card in raw_dirty {
+                let old_vis = old_objects
+                    .get(card)
+                    .filter(|o| base_visible(viewer, o.zone))
+                    .map(|o| o.id);
+                let new_vis = new_objects
+                    .get(card)
+                    .filter(|o| base_visible(viewer, o.zone))
+                    .map(|o| o.id);
+                if old_vis != new_vis {
+                    if let Some(old_id) = old_vis {
+                        k.handles.remove_object(old_id);
+                    }
+                    if let Some(new_id) = new_vis {
+                        to_insert.push(new_id);
+                    }
+                }
+            }
+            // `raw_dirty` is a BTreeSet<CardId>, so `to_insert` is already in
+            // ascending `CardId` order matching `sync_viewer_full`.
+            for id in to_insert {
+                if k.handles.handle_for(id).is_none() {
+                    let handle = HandleId::new(v, k.next_handle, k.namespace.as_deref());
+                    k.next_handle = k
+                        .next_handle
+                        .checked_add(1)
+                        .ok_or("visibility handle resource limit")?;
+                    k.handles.insert(handle, id);
+                }
+            }
+            if k.decision_key() != key {
+                k.set_decision_key(v as usize, key)?;
+            }
+            let same_handles = Arc::ptr_eq(&k.handles.entries, &handles_before);
+            (k.handles.entries.len(), same_handles)
         } else {
             let Some(synced) = sync_viewer_full(
                 _txn,

@@ -5,6 +5,8 @@ import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, paymentAnch
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { withReasons } from '../web/src/features/live/live-table-model.ts';
+import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-printings.ts';
@@ -162,6 +164,25 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
   picks = click(repeat, many, picks, 'h-a')!;
   assert.deepEqual(picks, [[0, 0]]);
   assert.deepEqual(click(repeat, many, picks, 'h-a'), [[0]]);
+});
+
+test('alike copies core numbers one by one share a pile while a target is chosen, and only a chosen or targeted copy leaves it', () => {
+  const plants = ['p-1', 'p-2', 'p-3'].map((id) => ({ id, face: { name: 'Plant' }, stackKey: 'plant' }));
+  const request: Decision = {
+    reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'], player: 0, token: 't-pile',
+    candidates: plants.map(({ id }) => ({ candidate: 'object', object: id })),
+    shape: { shape: 'pick', slots: [{ role: { role: 'target', spec: 0 }, subject: null, allowed: [0, 1, 2], min: 1, max: 2, repeat: false }], rules: [] },
+  };
+  const pick = tablePick(request, plants.map(({ id, face }) => ({ handle: id, name: face.name })), { name: 'Test', prompt: 'Choose', candidates: plants.map((_, i) => ({ text: 'Target', verb: 'Target', ordinal: i + 1 })) } as never)!;
+  const piles = (draft: TableDraft) => groupCards(plants, candidateSplit({ candidate: (id) => {
+    const option = pick.options.find((o) => o.handle === id)!;
+    return { label: option.verb, picked: draft[0]!.includes(option.index) };
+  } })).map((group) => group.ids);
+  assert.deepEqual(piles([[]]), [['p-1', 'p-2', 'p-3']]);
+  assert.deepEqual(piles(click(request, pick, [[]], 'p-1')!), [['p-1'], ['p-2', 'p-3']]);
+  const model = { battlefield: [[{ id: 'creatures', cards: plants }]], hand: { cards: [] }, stack: { cards: [{ face: { name: 'Murder' }, onStack: { targets: [{ card: 'p-2' }] } }] } } as never;
+  const lane = withReasons(model, { objects: [] } as never, []).battlefield[0]![0]!;
+  assert.deepEqual(groupCards(lane.cards).map((group) => group.ids), [['p-1', 'p-3'], ['p-2']], 'a copy a spell points at stands apart');
 });
 
 test('staged taps keep the printed order of the cost in the mana window', () => {
