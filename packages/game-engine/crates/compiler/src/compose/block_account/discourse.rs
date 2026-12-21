@@ -2162,8 +2162,6 @@ impl Agreement {
     }
 }
 
-/// CR 701.20a: whether a reveal "until" stops at one card; `None` for any
-/// other instruction.
 /// CR 701.20a, e: the printed count of the library cards `effect` shows
 /// where they are, and whether they are of your one library.
 fn library_cards(effect: &ast::Effect) -> Option<(&ast::Amount, bool)> {
@@ -2195,6 +2193,8 @@ fn picks_again(anaphor: &Anaphor<'_>) -> bool {
         && (anaphor.path.ends_with("/fromAmong") || anaphor.path.ends_with("/pool"))
 }
 
+/// CR 701.20a: whether a reveal "until" stops at one card; `None` for any
+/// other instruction.
 fn until_count(step: Option<&ast::Effect>) -> Option<bool> {
     let Some(ast::Effect::ScanLibrary(scan)) = step else {
         return None;
