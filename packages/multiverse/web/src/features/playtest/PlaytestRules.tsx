@@ -168,7 +168,7 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
       ...(own ? [] : [{ value: "choose", label: "Choose a deck…" }]),
     ];
     return <li key={seat} className={styles.seat}>
-      <span className={styles.words}><b>{seatName(view, seat)}</b><span>{mode === "bot" ? own ? "Bot, plays on from here" : `Bot, keeps its ${life} life and board` : "Never acts"}</span></span>
+      <span className={styles.words}><b>{seatName(view, seat)}</b><span>{mode === "bot" ? own ? "Bot, plays on" : `Bot, keeps ${life} life and board` : "Never acts"}</span></span>
       <Select fitLabel className={styles.pick} aria-label={`${seatName(view, seat)} plays`} disabled={launching} options={options}
         value={mode === "passive" ? "passive" : own ? "own" : "dealt"}
         onChange={(value) => value === "choose" ? setPicking(seat) : setHeld((c) => ({ ...c, modes: { ...c.modes, [seat]: value === "passive" ? "passive" : "bot" } }))} />

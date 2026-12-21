@@ -194,8 +194,54 @@ try {
     assert.ok(tight.cards.length > 4 && tight.cards.every((c) => c.bottom <= tight.field.bottom + 1), "a land is cut off");
   }
 
+  // ---- 4. Play on with rules: closing it changes nothing; a refusal is fixed by its row, then the same table starts a game ----
+  {
+    const hand = await setupLanes(1, 3);
+    await act({ type: "opponents", count: 1 });
+    const [stray] = view.session.frame.zones.battlefield, game = "b".repeat(32), sent = { boards: [], launch: null };
+    const refused = (board) => board.battlefield.some((c) => c.handle === stray) ? { state: "refused", refusals: [{ at: { card: stray }, code: "zone_not_allowed" }] } : { state: "supported", launch_ready: true };
+    await page.route("**/api/games/board/check", (route) => {
+      const { board } = route.request().postDataJSON();
+      sent.boards.push(board);
+      return route.fulfill({ json: { admission: refused(board) } });
+    });
+    await page.route("**/api/games", (route) => {
+      if (route.request().method() === "GET") return route.fulfill({ json: { games: [] } });
+      sent.launch = route.request().postDataJSON();
+      return route.fulfill({ json: { admission: refused(sent.launch.board), game: { id: game, state: "active", deck: { deck_id: DECK, revision: 1 }, bots: null } } });
+    });
+    await page.route(`**/api/games/${game}/**`, (route) => route.fulfill({ status: 503, json: { error: "No host" } }));
+    await openTable();
+    const panel = page.getByRole("complementary", { name: "Play on with rules" }), start = panel.getByRole("button", { name: "Start game" });
+    const openPanel = async () => {
+      await page.getByRole("button", { name: "Game", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Play on with rules…" }).click();
+    };
+    const before = await api("GET");
+    await openPanel();
+    const fix = panel.getByRole("button", { name: "Move to graveyard" });
+    await fix.waitFor();
+    assert.equal(await start.count(), 0, "a table to fix can't start");
+    await panel.getByRole("combobox", { name: "Lands played this turn" }).click();
+    await page.getByRole("option", { name: "1", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector("[aria-label='Lands played this turn']")?.textContent.includes("1"));
+    await panel.getByRole("button", { name: "Close" }).click();
+    await panel.waitFor({ state: "detached" });
+    assert.deepEqual(await api("GET"), before, "closing the panel changes nothing");
+    await openPanel();
+    const fixed = savedAction(page);
+    await fix.click();
+    await fixed;
+    await start.and(page.locator(":enabled")).click();
+    await page.waitForURL(`**/play/games/${game}`);
+    const { board, opponents, deck_id } = sent.launch;
+    assert.deepEqual([deck_id, opponents, board.seats[2], board.lands_played], [DECK, ["passive", "passive", "passive"], "unused", 0]);
+    assert.deepEqual([board.seats[0].playing.hand.map((c) => c.handle).sort(), board.seats[0].playing.graveyard.map((c) => c.handle)], [[...hand].sort(), [stray]]);
+    assert.deepEqual((await api("GET")).session.frame.zones.graveyard, [stray], "the playtest stays as it was");
+  }
+
   assert.deepEqual(errors, []);
-  console.log("PASS: playtest table (counters, library look, crowded board, drops).");
+  console.log("PASS: playtest table (counters, library look, crowded board, drops, play on with rules).");
 } finally {
   await closeBrowser(browser);
 }

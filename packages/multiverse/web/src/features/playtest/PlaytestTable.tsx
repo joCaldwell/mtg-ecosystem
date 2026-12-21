@@ -252,7 +252,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     const sources = new Set(!picking ? [] : picking.kind === "control" ? picking.ids : [picking.id]);
     if (!sources.size && !fixes.size) return built;
     const ring = (x: PlayCard): PlayCard => ({ ...x, ...(sources.has(x.id) ? { current: true } : {}),
-      ...(fixes.has(x.id) ? { stackKey: null, marks: [{ key: "rules", short: String(fixes.get(x.id)), label: "To fix", tone: "bad" as const, choice: true }, ...settings.cardMarks ? x.marks ?? [] : []] }
+      ...(fixes.has(x.id) ? { stackKey: null, marks: [{ key: "rules", short: String(fixes.get(x.id)), label: "To fix", tone: "alert" as const, choice: true }, ...settings.cardMarks ? x.marks ?? [] : []] }
         : fixes.size && !settings.cardMarks ? { marks: [] } : {}),
       ...(x.attachments ? { attachments: x.attachments.map(ring) } : {}) });
     const rows = (field: PlayTableModel["battlefield"]) => field.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(ring) })));
