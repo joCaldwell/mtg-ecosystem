@@ -5,8 +5,8 @@
 //! following instructions that read the chosen cards
 //! (`compose::inspection`). "Up to N" and "you may choose" lower to a
 //! minimum of zero, carried by the choice itself (CR 608.2d), so no
-//! `Optional` records a decision. A kept set chosen for each player is
-//! [`keep`]'s. "Choose an opponent" binds one player the same way
+//! `Optional` records a decision. Objects chosen for each player, or once by
+//! you, for the next instruction or "the rest" are [`keep`]'s. "Choose an opponent" binds one player the same way
 //! ([`decide`]). Any other chooser, pool or quantity rejects under
 //! `verb:choose-object:<detail>`.
 //!
