@@ -271,7 +271,7 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
         if a.functioning_zone != FunctioningZone::Battlefield {
             return cell("modal", "activation_source");
         }
-        modal_shape(&a.program, modal, true)?;
+        modal_shape(&a.program, modal, Context::Activated)?;
     }
     if let Some(result) = try_off_battlefield_activation(d, a) {
         return result;

@@ -265,7 +265,7 @@ pub(super) fn check_spell_programs(
             modal_shape(
                 d.spell.as_ref().ok_or("missing spell program")?,
                 modal,
-                false,
+                Context::Spell,
             )?;
             for &mask in modal.selections.keys() {
                 if modal
@@ -302,12 +302,15 @@ pub(super) fn check_spell_programs(
 }
 
 /// CR 700.2a–d: a selection announces the targets of its chosen modes.
-/// Fixed spell selections can also announce independent player and permanent slots.
+/// Fixed spell selections can also announce independent player and permanent
+/// slots; a trigger's selection announces its modes' slots as a trigger's
+/// program does (CR 603.3c-d), and an activation's at most one.
 pub(super) fn modal_shape(
     base: &SpellProgram,
     modal: &ModalSpell,
-    ability: bool,
+    context: Context,
 ) -> Result<(), String> {
+    let ability = context != Context::Spell;
     let count = modal.labels.len();
     if let Some(range) = &modal.conditional_count {
         if ability {
@@ -393,7 +396,12 @@ pub(super) fn modal_shape(
                 .instructions
                 .iter()
                 .any(|i| i.source_block() != modal.source_block)
-            || (variant.targets.len() > 1 && (ability || !variant.independent_routes(true)))
+            || (variant.targets.len() > 1
+                && match context {
+                    Context::Spell => !variant.independent_routes(true),
+                    Context::Triggered => false,
+                    Context::Activated => true,
+                })
             || (variant.targets.len() > 1
                 && variant.target_group().is_none()
                 && variant.instructions.iter().any(|instruction| {
@@ -407,9 +415,12 @@ pub(super) fn modal_shape(
                         matches!(action, kir::Node::Do(_))
                             && slots.iter().all(|&slot| kir::requires_target(action, slot))
                     };
+                    // Only spells admit general joint actions. A trigger
+                    // retains its existing two-fighter limit (CR 701.14b).
+                    let joint = !ability || matches!(node, kir::Node::Do(kir::Verb::Fight { .. }));
                     !slots.is_empty()
                         && !matches!(node, kir::Node::Do(_) if slots.len() == 1)
-                        && !requires_all(node)
+                        && !(joint && requires_all(node))
                         && !matches!(node, kir::Node::UnlessPays { node, .. }
                             if slots.len() == 1 && requires_all(node))
                 }))

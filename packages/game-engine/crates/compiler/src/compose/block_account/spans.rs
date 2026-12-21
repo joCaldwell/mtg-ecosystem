@@ -180,14 +180,16 @@ pub(super) fn spans(
                 .into_iter()
                 .map(|(a, b)| (prefix + a, prefix + b))
                 .collect();
-            // CR 601.2b, 700.2a/d: a conditional count or permission to
-            // repeat completes the same declaration. The modal lowerer
-            // checks both sentences against the declared choice.
+            // CR 601.2b-c, 700.2a/d: a conditional count, permission to
+            // repeat or distinct-player rule completes the same
+            // declaration. The modal lowerer checks both sentences
+            // against the declared choice.
             let sentences = match (sentences.as_slice(), effects) {
                 ([(start, _), (_, end)], [effect])
                     if matches!(effect.steps.as_slice(),
                         [ast::Effect::Modal(modal)] if modal.conditional_count.is_some()
-                            || modal.allow_repeat.is_some()) =>
+                            || modal.allow_repeat.is_some()
+                            || modal.distinct_target_players.is_some()) =>
                 {
                     vec![(*start, *end)]
                 }
