@@ -8,10 +8,10 @@ import styles from './PlayEffects.module.css';
 /** A source's full print, including its credit. Without an image, or once
  * the image is refused, it is empty, never stand-in art; effect chips and
  * lines then draw no frame. */
-export function PlayEffectArt({ image, name, className, onError }: { image?: string | null | undefined; className?: string | undefined; onError?: (() => void) | undefined;
+export function PlayEffectArt({ image, name, className, style, onError }: { style?: CSSProperties | undefined; image?: string | null | undefined; className?: string | undefined; onError?: (() => void) | undefined;
   /** The text face under the image: its initial shows until the image loads, or when there is none. */
   name?: string | undefined }) {
-  return <span className={className ? `${styles.art} ${className}` : styles.art} aria-hidden="true">
+  return <span className={className ? `${styles.art} ${className}` : styles.art} style={style} aria-hidden="true">
     {name && <span className={styles.artName}>{name.slice(0, 1)}</span>}
     <PlayImg src={image} alt="" loading="lazy" decoding="async" draggable={false} onError={onError} />
   </span>;

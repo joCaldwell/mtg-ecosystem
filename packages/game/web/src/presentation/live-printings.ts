@@ -170,12 +170,18 @@ export function departedToken(source: TokenNamed, tokens: TokenPrintings, images
   return { name: source.source_name, image: print?.image_normal ? images(print.image_normal, 'stack') : null, text: print?.oracle_text ?? null };
 }
 
+/** The card of an ability's source. Core names it apart from `oracle_id`, the
+ * card the ability is printed on, only when the two differ (CR 113.7a, 113.10);
+ * a face-down source and a token that copies no card have none. */
+export const sourceOracle = (row: { readonly oracle_id?: string | null; readonly source_oracle_id?: string | null } | null | undefined): string | null | undefined =>
+  row?.source_oracle_id ?? row?.oracle_id;
+
 /** Whether core names an ability's or effect's source as a card other than
  * the one `object` shows: the source has become a copy of something else
  * since (CR 113.7a, 707.2), or is face down. Otherwise the object's own face
- * says it better, as a double-faced card's active one does. A borrowed
- * ability is named for the card it is printed on, and `object` is still its
- * source (CR 607.2a). */
+ * says it better, as a double-faced card's active one does. An effect of a
+ * borrowed ability, and an ability a token borrows, are named for the card
+ * it is printed on, and `object` is still their source (CR 607.2a). */
 export const namedApart = (object: VisibleObject, oracleId: string | null | undefined): boolean =>
   !!oracleId && (object.face_down || ((object.copied_oracle_id ?? object.oracle_id) !== oracleId
     && !object.granted_abilities?.some((g) => g.id.grant === 'borrowed' && g.grantor_oracle_id === oracleId)));

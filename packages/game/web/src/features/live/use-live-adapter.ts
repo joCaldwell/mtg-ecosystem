@@ -62,10 +62,12 @@ export function useLiveAdapter({
   const dropPairs = (ids: readonly string[], handle: string | null) => declaring && asked ? dropTablePairs(asked, declaring, state.picks, ids, handle) : null;
   const setPairs = (picks: TableDraft | null) => { if (picks) draftStep({ picks, armed: null }); };
   // A hand card dropped on your board plays it when core offers exactly one
-  // way to; otherwise its menu opens there with every offer.
+  // way to; otherwise its menu opens there with every offer. Dropped on the
+  // stack it is cast, where core offers that.
   const playing = current && !!pick && asked?.reason.reason === 'priority';
   const handDrop = (ids: readonly string[], place: PlayPlace) =>
-    playing && ids.length === 1 && handIds.includes(ids[0]!) && place.zone === 'battlefield' && !place.seat && !place.card && offered(ids[0]!).length > 0;
+    playing && ids.length === 1 && handIds.includes(ids[0]!) && !place.seat && !place.card
+    && (place.zone === 'battlefield' ? offered(ids[0]!) : place.zone === 'stack' ? playOffers(asked, offered(ids[0]!), 'cast') : []).length > 0;
   const handKey = handIds.join(' ');
   // Core's offer to unlock this door of a Room (CR 709.5e): its locked half
   // takes the click, the bar keeps the same option for the keyboard.
@@ -135,7 +137,7 @@ export function useLiveAdapter({
     move: (ids, place): PlayMenuTarget | void => {
       if (handDrop(ids, place)) {
         const id = ids[0]!;
-        const plays = playOffers(asked!, offered(id));
+        const plays = playOffers(asked!, offered(id), place.zone === 'stack' ? 'cast' : undefined);
         if (plays.length === 1) { take(plays); return; }
         return { id, ids: [id], group: [id], zone: 'hand' };
       }
