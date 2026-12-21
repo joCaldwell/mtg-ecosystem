@@ -275,6 +275,12 @@ fn abilities_modifier(
                     }
                 });
             }
+            // CR 113.10, 607.2a: every activated ability of the linked cards.
+            ast::GainedAbility::AbilitiesOf(grant)
+                if let Some(of) = crate::compose::linked_exile::borrowed(grant, what)? =>
+            {
+                changes.push(Change::AbilitiesOf { of });
+            }
             other => {
                 if let Some(ability) = (site.keyword)(other, affects)? {
                     quoted.push(ability);

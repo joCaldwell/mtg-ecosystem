@@ -100,6 +100,7 @@ pub use engine::{
     counter_kind_label, event_object_role_display, keyword_wire,
 };
 pub use engine::{CounterChange, CounterCost, CounterHolder};
+pub use mtg_view::BorrowedPosition;
 pub use mtg_view::{
     CostChoiceAction, GainedAbilityLocation, first_legal_pick, pick_feasible, pick_permits,
 };

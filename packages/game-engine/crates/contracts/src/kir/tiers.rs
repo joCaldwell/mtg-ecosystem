@@ -547,6 +547,9 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                     mana_ability_tiers(a)?;
                     tiers = Tiers::EXECUTES;
                 }
+                if matches!(change, Change::AbilitiesOf { .. }) {
+                    tiers = Tiers::EXECUTES;
+                }
             }
         }
     }
