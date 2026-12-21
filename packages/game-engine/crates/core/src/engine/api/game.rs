@@ -105,17 +105,10 @@ pub enum Advance {
 }
 impl RulesTxn {
     pub fn new(prepared: Prepared) -> Self {
-        Self::new_shared(Arc::new(prepared), false)
+        Self::new_shared(Arc::new(prepared))
     }
 
-    pub(in crate::engine) fn new_shared(
-        prepared: Arc<Prepared>,
-        #[cfg_attr(
-            not(all(debug_assertions, any(test, feature = "testkit"))),
-            allow(unused_variables)
-        )]
-        skip_projection_check: bool,
-    ) -> Self {
+    pub(in crate::engine) fn new_shared(prepared: Arc<Prepared>) -> Self {
         let cards: BTreeMap<_, _> = prepared
             .config
             .cards
@@ -337,7 +330,7 @@ impl RulesTxn {
             quantity_log: vec![],
             published: None,
             #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
-            skip_projection_check,
+            skip_projection_check: false,
         };
         if let Some((_, starting)) = game.prepared.match_start() {
             let rules = game.rules_mut();

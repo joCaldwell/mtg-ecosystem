@@ -237,17 +237,19 @@ pub(crate) fn lower_archive_fixture(
 /// Reproduce a pinned R7 compiler witness, including records registered only for tests.
 #[cfg(any(test, feature = "frozen-witness"))]
 pub fn compile_frozen_witness(header: &str, raw: &str) -> CompileResult {
-    compile_frozen_witness_with_canonical(header, raw).0
-}
-
-/// Like `compile_frozen_witness`, also returning precomputed canonical JSON
-/// bytes for a validated lowered definition, backed by a content-hashed disk cache.
-#[cfg(any(test, feature = "frozen-witness"))]
-pub fn compile_frozen_witness_with_canonical(
-    header: &str,
-    raw: &str,
-) -> (CompileResult, Option<std::sync::Arc<[u8]>>) {
-    witness_cache::get_or_compile(header, raw, || {
+    use std::{
+        collections::HashMap,
+        sync::{Arc, Mutex, OnceLock},
+    };
+    type Cache = Mutex<HashMap<(String, String), Arc<OnceLock<CompileResult>>>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let slot = {
+        let mut map = CACHE.get_or_init(Default::default).lock().unwrap();
+        map.entry((header.to_owned(), raw.to_owned()))
+            .or_insert_with(|| Arc::new(OnceLock::new()))
+            .clone()
+    };
+    slot.get_or_init(|| {
         compile_result((|| {
             let archive = accepted_manifest(header).map_err(|e| crate::invalid("manifest", e))?;
             static WITNESSES: LazyLock<Result<Reviewed, String>> =
@@ -259,191 +261,7 @@ pub fn compile_frozen_witness_with_canonical(
             crate::compose::lower(archive, &verified)
         })())
     })
-}
-
-#[cfg(any(test, feature = "frozen-witness"))]
-mod witness_cache {
-    //! Content-hashed on-disk IR cache for `compile_frozen_witness`.
-    use crate::CompileResult;
-    use mtg_contracts::{Definition, Sha256Sink, canonical};
-    use std::{
-        collections::HashMap,
-        fs,
-        path::{Path, PathBuf},
-        sync::{
-            Arc, Mutex, OnceLock,
-            atomic::{AtomicU64, Ordering},
-        },
-    };
-
-    pub(super) type CachedWitness = (CompileResult, Option<Arc<[u8]>>);
-
-    fn hash_tree(dir: &Path, sink: &mut Sha256Sink) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-        paths.sort();
-        for path in paths {
-            if path.is_dir() {
-                hash_tree(&path, sink);
-            } else if matches!(
-                path.extension().and_then(|e| e.to_str()),
-                Some("rs" | "toml" | "json")
-            ) && let Ok(bytes) = fs::read(&path)
-            {
-                sink.update(path.to_string_lossy().as_bytes());
-                sink.update(b"\0");
-                sink.update(&bytes);
-                sink.update(b"\0");
-            }
-        }
-    }
-
-    fn cache_dir() -> Option<&'static Path> {
-        static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
-        DIR.get_or_init(|| {
-            if std::env::var_os("MTG_WITNESS_NO_IR_CACHE").is_some() {
-                return None;
-            }
-            let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
-            let target_dir = std::env::var_os("CARGO_TARGET_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| repo_root.join("target/engine"));
-            let mut sink = Sha256Sink::new();
-            sink.update(b"witness-ir-cache-v2\0");
-            // Generated `oracle-ast` is ~117 MiB of Rust; use its compile-time
-            // identity digests instead of reading all generated files on startup.
-            sink.update(mtg_oracle_ast::printed::PRINTED_SCHEMA_SHA256.as_bytes());
-            sink.update(b"\0");
-            sink.update(mtg_oracle_ast::printed::PRINTED_GENERATOR_SHA256.as_bytes());
-            sink.update(b"\0");
-            sink.update(mtg_oracle_ast::vocab::PRINTED_VOCABULARY_SHA256.as_bytes());
-            sink.update(b"\0");
-            for rel in [
-                "packages/game-engine/crates/compiler",
-                "packages/game-engine/crates/contracts",
-                "packages/game-engine/crates/de",
-            ] {
-                hash_tree(&repo_root.join(rel), &mut sink);
-            }
-            for rel in [
-                "packages/game-engine/crates/oracle-ast/Cargo.toml",
-                "packages/game-engine/crates/oracle-ast/src/lib.rs",
-                "Cargo.lock",
-                "packages/game-engine/tests/fixtures/provenance.json",
-                "packages/game-engine/tests/fixtures/accepted-archives.json",
-            ] {
-                if let Ok(bytes) = fs::read(repo_root.join(rel)) {
-                    sink.update(rel.as_bytes());
-                    sink.update(b"\0");
-                    sink.update(&bytes);
-                    sink.update(b"\0");
-                }
-            }
-            let fingerprint = sink.finalize_hex();
-            let dir = target_dir.join("witness-ir-cache").join(&fingerprint[..16]);
-            fs::create_dir_all(&dir).ok()?;
-            Some(dir)
-        })
-        .as_deref()
-    }
-
-    fn entry_path(header: &str, raw: &str) -> Option<PathBuf> {
-        let dir = cache_dir()?;
-        let mut sink = Sha256Sink::new();
-        sink.update(header.as_bytes());
-        sink.update(b"\0");
-        sink.update(raw.as_bytes());
-        Some(dir.join(format!("{}.bin", sink.finalize_hex())))
-    }
-
-    fn read_entry(path: &Path) -> Option<CachedWitness> {
-        let bytes = fs::read(path).ok()?;
-        match bytes.split_first()? {
-            (b'L', body) => {
-                let def: Definition = serde_json::from_slice(body).ok()?;
-                Some((
-                    CompileResult::Lowered {
-                        definition: Box::new(def),
-                    },
-                    Some(Arc::<[u8]>::from(body)),
-                ))
-            }
-            (b'O', body) => {
-                let result: CompileResult = serde_json::from_slice(body).ok()?;
-                Some((result, None))
-            }
-            _ => None,
-        }
-    }
-
-    fn write_entry(path: &Path, cached: &CachedWitness) {
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let bytes = match (&cached.0, &cached.1) {
-            (CompileResult::Lowered { .. }, Some(canonical_def)) => {
-                let mut out = Vec::with_capacity(1 + canonical_def.len());
-                out.push(b'L');
-                out.extend_from_slice(canonical_def);
-                out
-            }
-            _ => {
-                let Ok(body) = serde_json::to_vec(&cached.0) else {
-                    return;
-                };
-                let mut out = Vec::with_capacity(1 + body.len());
-                out.push(b'O');
-                out.extend_from_slice(&body);
-                out
-            }
-        };
-        let tmp = path.with_extension(format!(
-            "tmp.{}.{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        if fs::write(&tmp, bytes).is_ok() && fs::rename(&tmp, path).is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-    }
-
-    pub(super) fn get_or_compile(
-        header: &str,
-        raw: &str,
-        compile: impl FnOnce() -> CompileResult,
-    ) -> CachedWitness {
-        type Cache = Mutex<HashMap<(String, String), Arc<OnceLock<CachedWitness>>>>;
-        static CACHE: OnceLock<Cache> = OnceLock::new();
-        let slot = {
-            let mut map = CACHE.get_or_init(Default::default).lock().unwrap();
-            map.entry((header.to_owned(), raw.to_owned()))
-                .or_insert_with(|| Arc::new(OnceLock::new()))
-                .clone()
-        };
-        slot.get_or_init(|| {
-            let path = entry_path(header, raw);
-            if let Some(hit) = path.as_deref().and_then(read_entry) {
-                return hit;
-            }
-            let result = compile();
-            let canonical_bytes = match &result {
-                CompileResult::Lowered { definition } => {
-                    definition.validate().ok().and_then(|()| {
-                        canonical(definition)
-                            .ok()
-                            .map(|s| Arc::<[u8]>::from(s.into_bytes()))
-                    })
-                }
-                _ => None,
-            };
-            let cached = (result, canonical_bytes);
-            if let Some(path) = path.as_deref() {
-                write_entry(path, &cached);
-            }
-            cached
-        })
-        .clone()
-    }
+    .clone()
 }
 
 fn compiled(

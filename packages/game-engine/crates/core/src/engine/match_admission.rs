@@ -268,8 +268,8 @@ pub(super) fn validate_pod_with_digest(
 pub(super) fn validate_embedded_pod(
     profile: &MatchProfile,
     config: &MatchConfig,
-) -> Result<ValidatedPod, MatchAdmissionError> {
-    validate_pod_inner(profile.catalog(), config, Some(profile)).map(|(pod, _)| pod)
+) -> Result<(ValidatedPod, Option<String>), MatchAdmissionError> {
+    validate_pod_inner(profile.catalog(), config, Some(profile))
 }
 
 fn validate_pod_inner(
@@ -283,7 +283,7 @@ fn validate_pod_inner(
     }
     let verified_digest = match (embedded_profile, &rules) {
         (Some(expected), PodRules::Profile(actual)) if std::ptr::eq(expected, *actual) => {
-            Some(expected.catalog_sha256.clone())
+            Some(actual.catalog_sha256.clone())
         }
         _ => rules
             .check_catalog(catalog, config)

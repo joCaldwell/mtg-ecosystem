@@ -4,13 +4,13 @@
 // Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
 #![cfg(not(doctest))]
 pub mod scenario;
-use mtg_compiler::{CompileResult, compile_frozen_witness_with_canonical};
+use mtg_compiler::CompileResult;
 use mtg_contracts::{
-    Catalog, Definition, HybridOutcome, HybridPayment, canonical,
+    Catalog, Definition, HybridOutcome, HybridPayment,
     kir::{Tiers, definition_tiers},
 };
 use mtg_core::testkit::{
-    Board, Candidate, Decision, FixtureCatalog, PreparedCatalog, Rules, Space,
+    Board, Candidate, Decision, FixtureCatalog, PreparedCatalog, Rules, Space, ValidatedDefinition,
 };
 pub use scenario::{check, exec, reject_forged, run, run_cases, setup};
 use std::{
@@ -43,17 +43,31 @@ macro_rules! record {
     };
 }
 
+/// Lower, validate, and canonicalize a frozen witness row once per process.
+#[track_caller]
+fn lower_validated(raw: &str) -> ValidatedDefinition {
+    type Cache = Mutex<HashMap<String, Arc<OnceLock<ValidatedDefinition>>>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let slot = {
+        let mut map = CACHE.get_or_init(Default::default).lock().unwrap();
+        map.entry(raw.to_owned())
+            .or_insert_with(|| Arc::new(OnceLock::new()))
+            .clone()
+    };
+    slot.get_or_init(|| {
+        let result = mtg_compiler::compile_frozen_witness(CURRENT_MANIFEST, raw);
+        let CompileResult::Lowered { definition } = result else {
+            panic!("frozen witness failed to lower: {result:?}");
+        };
+        ValidatedDefinition::new(*definition)
+    })
+    .clone()
+}
+
 /// Lower and validate a frozen fixture row under its pinned manifest.
 #[track_caller]
 pub fn lower(raw: &str) -> Definition {
-    let (result, canonical_bytes) = compile_frozen_witness_with_canonical(CURRENT_MANIFEST, raw);
-    let CompileResult::Lowered { definition } = result else {
-        panic!("frozen witness failed to lower: {result:?}");
-    };
-    if canonical_bytes.is_none() {
-        definition.validate().unwrap();
-    }
-    *definition
+    lower_validated(raw).into_definition()
 }
 
 /// Lower a frozen fixture row and assert its exact execution `Tiers`.
@@ -105,24 +119,17 @@ pub(crate) fn prepared_catalog(raws: &[&str], executes_only: bool) -> PreparedCa
         return hit.clone();
     }
     let defs = raws.iter().map(|raw| {
-        let (result, canonical_bytes) =
-            compile_frozen_witness_with_canonical(CURRENT_MANIFEST, raw);
-        let CompileResult::Lowered { definition } = result else {
-            panic!("frozen witness failed to lower: {result:?}");
-        };
-        let bytes = canonical_bytes.unwrap_or_else(|| {
-            definition.validate().unwrap();
-            Arc::<[u8]>::from(canonical(&*definition).unwrap().into_bytes())
-        });
+        let validated = lower_validated(raw);
         if executes_only {
+            let def = validated.definition();
             assert_eq!(
-                definition_tiers(&definition).unwrap(),
+                definition_tiers(def).unwrap(),
                 Tiers::EXECUTES,
                 "{}",
-                definition.name
+                def.name
             );
         }
-        (*definition, bytes)
+        validated
     });
     let built = PreparedCatalog::merge_witness_validated(defs);
     cache.lock().unwrap().insert(key, built.clone());

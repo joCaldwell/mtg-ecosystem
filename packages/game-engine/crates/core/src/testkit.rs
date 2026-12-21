@@ -74,6 +74,36 @@ pub fn turn_history(
         .map(|row| &row.fact)
 }
 
+/// A definition validated once alongside its exact canonical JSON bytes.
+#[derive(Clone)]
+pub struct ValidatedDefinition {
+    definition: Definition,
+    canonical: std::sync::Arc<[u8]>,
+}
+
+impl ValidatedDefinition {
+    /// Validate `definition` and precompute its canonical JSON bytes once.
+    #[track_caller]
+    pub fn new(definition: Definition) -> Self {
+        definition.validate().expect("valid witness definition");
+        let bytes = canonical(&definition)
+            .expect("canonical witness definition")
+            .into_bytes();
+        Self {
+            definition,
+            canonical: std::sync::Arc::from(bytes),
+        }
+    }
+
+    pub fn definition(&self) -> &Definition {
+        &self.definition
+    }
+
+    pub fn into_definition(self) -> Definition {
+        self.definition
+    }
+}
+
 /// A validated, digested catalog shared immutably across test scenarios.
 /// Construction validates and hashes once; callers can only read or clone the
 /// inner `Catalog`, so one test can never mutate a shared catalog.
@@ -93,9 +123,7 @@ impl PreparedCatalog {
         }
     }
 
-    /// Construct from definitions already individually validated and a
-    /// precomputed canonical catalog SHA-256 digest (verifying header and order).
-    pub fn from_validated_with_digest(catalog: Catalog, digest: String) -> Self {
+    fn from_validated_with_digest(catalog: Catalog, digest: String) -> Self {
         assert!(
             catalog.schema_version == CURRENT_IR_VERSION
                 && catalog.rules_edition == RULES_EDITION
@@ -118,9 +146,7 @@ impl PreparedCatalog {
     /// Merge already-validated definitions (with their precomputed canonical JSON
     /// bytes) into `FixtureCatalog::Witness` without re-validating or
     /// re-serializing the 58 base definitions.
-    pub fn merge_witness_validated(
-        defs: impl IntoIterator<Item = (Definition, std::sync::Arc<[u8]>)>,
-    ) -> Self {
+    pub fn merge_witness_validated(defs: impl IntoIterator<Item = ValidatedDefinition>) -> Self {
         use std::sync::{Arc, OnceLock};
         struct WitnessBase {
             entries: Vec<(Definition, Arc<[u8]>)>,
@@ -160,9 +186,9 @@ impl PreparedCatalog {
             WitnessBase { entries, suffix }
         });
         let mut entries = base.entries.clone();
-        for (definition, bytes) in defs {
-            entries.retain(|(existing, _)| existing.oracle_id != definition.oracle_id);
-            entries.push((definition, bytes));
+        for validated in defs {
+            entries.retain(|(existing, _)| existing.oracle_id != validated.definition.oracle_id);
+            entries.push((validated.definition, validated.canonical));
         }
         entries.sort_by(|(a, _), (b, _)| a.oracle_id.cmp(&b.oracle_id));
         let mut sink = Sha256Sink::new();

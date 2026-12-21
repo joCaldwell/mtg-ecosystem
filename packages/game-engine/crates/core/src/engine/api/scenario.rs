@@ -229,8 +229,12 @@ impl Prepared {
         profile: &MatchProfile,
         config: MatchConfig,
     ) -> Result<Self, MatchAdmissionError> {
-        let pod = validate_embedded_pod(profile, &config)?;
-        let catalog_digest = profile.catalog_sha256.clone();
+        let (pod, verified_digest) = validate_embedded_pod(profile, &config)?;
+        let catalog_digest = match verified_digest {
+            Some(digest) => digest,
+            None => digest(profile.catalog())
+                .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?,
+        };
         let profile_digest = pod
             .identity_digest(&catalog_digest)
             .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
