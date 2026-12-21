@@ -1668,14 +1668,18 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
 /// * Object verbs read their live operands: a target still legal
 ///   (CR 608.2b), an incarnation that still exists (CR 400.7), a permanent
 ///   that can change state (CR 701.26a-b, 122.1), a damage source and a
-///   recipient (CR 120.1). An optional sacrifice is a resolution payment
-///   ([`Node::IfPays`]), whose payer chooses among the candidates.
+///   recipient (CR 120.1).
+/// * A sacrifice (CR 701.21a): one player's, of one permanent the text
+///   names, offered while that player controls it. A choice of what to
+///   sacrifice is a resolution payment ([`Node::IfPays`]).
 /// * The source transforms only if it can (CR 701.27d-g).
 /// * A continuous effect on one object (the source, a target or the event's
 ///   object), a copy included, needs that object and a copy's original
 ///   (CR 608.2b, 611.2c). A set of recipients is not offered.
-/// * Tokens: only the controller's own fixed recipe ([`super::check`]
-///   admits no other optional creation).
+/// * Tokens: one player's creation, of any amount the token audit admits;
+///   not offered when it would create none.
+/// * Proliferate: always possible, since choosing none is legal (CR
+///   701.34a).
 /// * A hidden-zone search is its own selection, not a separate yes/no
 ///   question that would reveal whether a hidden card matched (CR 402.3).
 /// * A later step that moves an earlier step's result is decided once that
@@ -1766,6 +1770,8 @@ pub fn optional_feasible(node: &Node) -> bool {
                 && bound_reads(body).is_some_and(|reads| reads.contains(var))
                 && optional_feasible(body)
         }
+        // CR 701.34a: proliferate chooses any number, zero included.
+        node if node.proliferate_choice() => true,
         // CR 707.10: the copier is live and the copied object is present.
         Node::Do(Verb::CopyStackObject { .. }) => true,
         // CR 608.2d: removal requires the chosen object to have the counters;
@@ -1802,12 +1808,16 @@ pub fn optional_feasible(node: &Node) -> bool {
                 (V::Search, Evaluated::Search { search, .. }) => {
                     search.from == SelectionZone::Library
                 }
+                // CR 111.2: one player creates them.
+                (V::CreateTokens, Evaluated::Tokens { controller, .. }) => !controller.is_group(),
                 (
-                    V::CreateTokens,
-                    Evaluated::Tokens {
-                        controller, parts, ..
+                    V::Sacrifice,
+                    Evaluated::Sacrifice {
+                        player,
+                        count: Some(count),
+                        what: SetExpr::One { .. },
                     },
-                ) => controller.is_you() && parts.iter().all(|p| p.count.as_fixed().is_some()),
+                ) => !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)),
                 (V::ChangeFace, Evaluated::ChangeFace { what, change }) => {
                     *what == Ref::Source && change == FaceChange::OtherPrintedFace
                 }
