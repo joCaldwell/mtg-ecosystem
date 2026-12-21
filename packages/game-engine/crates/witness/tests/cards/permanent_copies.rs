@@ -111,6 +111,19 @@ fn token_copies_entry_payments_morph_privacy_and_legend_rule() {
 
 #[test]
 fn clone_sculpting_steel_and_entry_copy_exceptions() {
+    // CR 707.9a: Image inherits Copycrook's attack trigger on a vanilla base
+    // and adds its own sacrifice trigger. Both trigger on Image.
+    mtg_witness::run(
+        &[
+            record!(witness_only "ce184565-71fb-4e23-b45b-8786727d21f7"),
+            record!(witness_only "bde94af8-faea-41ff-8eed-ba642eac9968"),
+        ],
+        "any; 0B Grizzly Bears; 0H Copycrook; 0H Phantasmal Image; 0H Giant Growth; 0H Island; 0B Island*6; 0B Forest; libs Forest*20",
+        "play 1 pay=5..=8 prio; choice; pickc 0; settle; play 2 pay=9,10 prio; choice; pickc 1; settle; \
+         next_turn; to_main 0; atk 2->1; choice; chk reason=0:ResolveDiscard; pickc 4; settle; \
+         play 3 t=2 pay=11 prio; restore; settle",
+        "zone 2=G0; zone 1=B",
+    );
     let mut g = setup(
         &[CLONE, SCULPTING_STEEL, SPIKE_FEEDER, FILIGREE_FAMILIAR],
         "any; 0H Spike Feeder; 0B Filigree Familiar; 0H Clone*2; 0H Sculpting Steel; 0B Island*12; 0B Forest*3; libs Forest*20",

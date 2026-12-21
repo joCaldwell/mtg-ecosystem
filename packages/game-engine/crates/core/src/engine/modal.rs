@@ -367,6 +367,10 @@ fn modal_declaration<'txn>(
             .ok_or("missing triggered ability")?
             .modal
             .as_ref(),
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::Gained { gained: origin },
+            ..
+        } => origin.triggered(txn)?.modal.as_ref(),
         // CR 113.7a: read from the grantor face the identity names.
         StackKind::Triggered {
             ability: ability @ EffectiveTriggerAbility::Granted { grant, .. },

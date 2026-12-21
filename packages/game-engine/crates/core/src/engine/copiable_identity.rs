@@ -5,7 +5,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::ClauseAt;
-use mtg_contracts::kir::{Change, CopyException, Supertype};
+use mtg_contracts::kir::{Change, CopyException, GrantedAbility, Supertype};
 
 /// What a copiable-values read is about (CR 707.2). Every view answers the
 /// face-down, transform and two-face questions in `copiable_values`.
@@ -54,7 +54,7 @@ pub struct ValuesKey<C = CardId> {
 }
 
 /// CR 707.2, 707.3, 708.2: the copiable values a permanent is a copy of: a
-/// card's face (a copy of a copy names the original's) with the activated
+/// card's face (a copy of a copy names the original's) with the
 /// abilities copy exceptions added to them (CR 707.9a), or the face-down
 /// characteristics; either way with the characteristics its exceptions
 /// changed (CR 707.9b).
@@ -71,6 +71,8 @@ pub enum CopiedValues<C = CardId> {
         changes: Vec<CopyException>,
     },
     FaceDown {
+        #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+        gained: Vec<AbilityKey<C>>,
         /// CR 707.9b: a copy of face-down values keeps its exceptions.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changes: Vec<CopyException>,
@@ -86,14 +88,98 @@ pub struct CopyEnd {
     pub then: Option<CopiedValues>,
 }
 
-/// CR 707.9a: an activated ability a copy exception added to copiable
-/// values: the printed ability `index` of the face `key` names. It is read
-/// and put on the stack as that printed ability (CR 113.7a).
+/// CR 707.9a, 113.7a: the immutable origin of a copy-gained ability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AbilityKey<C = CardId> {
     pub(crate) key: ValuesKey<C>,
-    pub(crate) index: u32,
+    pub(crate) location: GainedAbilityLocation,
+}
+
+pub(super) enum Gained<'a> {
+    Activated(&'a ActivatedAbility),
+    Triggered(&'a mtg_contracts::TriggeredAbility),
+}
+
+impl AbilityKey {
+    pub(super) fn resolve(self, txn: &RulesTxn) -> Result<Gained<'_>, String> {
+        if self.key.lock.is_some()
+            && matches!(self.location, GainedAbilityLocation::Exception { .. })
+        {
+            return Err("locked copy exception face".into());
+        }
+        let face = txn.face_definition(self.key)?;
+        match self.location {
+            GainedAbilityLocation::Printed { index } => face
+                .activated
+                .get(index as usize)
+                .map(Gained::Activated)
+                .ok_or_else(|| "missing gained activation".into()),
+            GainedAbilityLocation::Exception {
+                static_index,
+                exception_index,
+            } => match exception_ability(face, static_index, exception_index)? {
+                GrantedAbility::Activated(a) => Ok(Gained::Activated(a)),
+                GrantedAbility::Triggered(a) => Ok(Gained::Triggered(a)),
+                GrantedAbility::Mana(_) => Err("copy exception mana ability".into()),
+            },
+        }
+    }
+
+    pub(super) fn triggered(
+        self,
+        txn: &RulesTxn,
+    ) -> Result<&mtg_contracts::TriggeredAbility, String> {
+        match self.resolve(txn)? {
+            Gained::Triggered(a) => Ok(a),
+            Gained::Activated(_) => Err("expected a gained trigger".into()),
+        }
+    }
+
+    pub(super) fn text(self, txn: &RulesTxn) -> Option<&str> {
+        match self.location {
+            GainedAbilityLocation::Printed { .. } => None,
+            GainedAbilityLocation::Exception {
+                static_index,
+                exception_index,
+            } => {
+                let labels = txn.face_definition(self.key).ok()?.source_labels.as_ref()?;
+                decision_context::block_line(
+                    labels,
+                    Some(ClauseAt::Static {
+                        static_ability: static_index,
+                        change: exception_index,
+                    }),
+                    *labels.statics.get(static_index as usize)?,
+                )
+            }
+        }
+    }
+
+    pub(super) fn visible(self, txn: &RulesTxn) -> Result<VisibleGainedAbility, String> {
+        Ok(VisibleGainedAbility {
+            oracle_id: txn.key_oracle_id(self.key)?.unwrap_or_default(),
+            face: self.key.face(),
+            location: self.location,
+            text: self.text(txn).map(str::to_owned),
+        })
+    }
+}
+
+pub(super) fn exception_ability(
+    face: &Definition,
+    static_index: u32,
+    exception_index: u32,
+) -> Result<&GrantedAbility, String> {
+    if let Some(StaticEffect::EnterAsCopy { exceptions, .. }) = face
+        .static_abilities
+        .get(static_index as usize)
+        .map(|s| &s.effect)
+        && let Some(CopyException::Ability { ability }) = exceptions.get(exception_index as usize)
+    {
+        return Ok(ability);
+    }
+    Err("unknown copy exception ability".into())
 }
 
 impl<C> CopiedValues<C> {
@@ -110,28 +196,43 @@ impl<C> CopiedValues<C> {
                 lock: key.lock,
             })
         };
+        let gained = self
+            .gained()
+            .iter()
+            .map(|ability| {
+                Ok(AbilityKey {
+                    key: remap(&ability.key)?,
+                    location: ability.location,
+                })
+            })
+            .collect::<Result<_, E>>()?;
+        let changes = self.changes().to_vec();
         Ok(match self {
-            Self::Card {
-                key,
+            Self::Card { key, .. } => CopiedValues::Card {
+                key: remap(key)?,
                 gained,
                 changes,
-            } => CopiedValues::Card {
-                key: remap(key)?,
-                gained: gained
-                    .iter()
-                    .map(|ability| {
-                        Ok(AbilityKey {
-                            key: remap(&ability.key)?,
-                            index: ability.index,
-                        })
-                    })
-                    .collect::<Result<_, E>>()?,
-                changes: changes.clone(),
             },
-            Self::FaceDown { changes } => CopiedValues::FaceDown {
-                changes: changes.clone(),
-            },
+            Self::FaceDown { .. } => CopiedValues::FaceDown { gained, changes },
         })
+    }
+
+    pub(super) fn gained(&self) -> &[AbilityKey<C>] {
+        match self {
+            Self::Card { gained, .. } | Self::FaceDown { gained, .. } => gained,
+        }
+    }
+
+    pub(super) fn gain(&mut self, ability: AbilityKey<C>) {
+        match self {
+            Self::Card { gained, .. } | Self::FaceDown { gained, .. } => gained.push(ability),
+        }
+    }
+
+    pub(crate) fn changes(&self) -> &[CopyException] {
+        match self {
+            Self::Card { changes, .. } | Self::FaceDown { changes, .. } => changes,
+        }
     }
 }
 
@@ -140,32 +241,25 @@ impl CopiedValues {
     /// takes, what its exceptions gained and changed included.
     pub(crate) fn of(txn: &RulesTxn, original: ObjectId) -> Result<Self, String> {
         let values = txn.copiable_values(CopiableView::Live(original))?;
+        let gained = txn.gained_abilities(txn.current(original)?).to_vec();
+        let changes = values.changes.to_vec();
         Ok(match values.key {
             // CR 709.5b: a copy of a Room has both doors and its own marks.
             Some(key) => Self::Card {
                 key: ValuesKey { lock: None, ..key },
-                gained: txn.gained_abilities(txn.current(original)?).to_vec(),
-                changes: values.changes.to_vec(),
+                gained,
+                changes,
             },
-            None => Self::FaceDown {
-                changes: values.changes.to_vec(),
-            },
+            None => Self::FaceDown { gained, changes },
         })
     }
 
     /// CR 707.9b: adds characteristic `changes` to these values.
     pub(crate) fn change(&mut self, changes: &[CopyException]) {
         match self {
-            Self::Card { changes: own, .. } | Self::FaceDown { changes: own } => {
+            Self::Card { changes: own, .. } | Self::FaceDown { changes: own, .. } => {
                 own.extend_from_slice(changes)
             }
-        }
-    }
-
-    /// CR 707.9b: the characteristics these values' exceptions changed.
-    pub(crate) fn changes(&self) -> &[CopyException] {
-        match self {
-            Self::Card { changes, .. } | Self::FaceDown { changes } => changes,
         }
     }
 
@@ -181,25 +275,17 @@ impl CopiedValues {
         )
     }
 
-    /// Whether every saved key names a printed face, and every gained
-    /// ability a printed activated ability of its face.
+    /// Check saved characteristics and all origin locations on restore.
     pub(crate) fn valid(&self, txn: &RulesTxn) -> bool {
-        match self {
-            Self::Card {
-                key,
-                gained,
-                changes,
-            } => {
-                changes.iter().all(CopyException::valid_change)
-                    && key.lock.is_none()
-                    && txn.face_definition(*key).is_ok()
-                    && gained.iter().all(|ability| {
-                        txn.face_definition(ability.key)
-                            .is_ok_and(|face| face.activated.len() > ability.index as usize)
-                    })
+        self.changes().iter().all(CopyException::valid_change)
+            && self
+                .gained()
+                .iter()
+                .all(|ability| ability.resolve(txn).is_ok())
+            && match self {
+                Self::Card { key, .. } => key.lock.is_none() && txn.face_definition(*key).is_ok(),
+                Self::FaceDown { .. } => true,
             }
-            Self::FaceDown { changes } => changes.iter().all(CopyException::valid_change),
-        }
     }
 }
 
@@ -758,16 +844,31 @@ fn gained_abilities<'a>(txn: &'a RulesTxn, object: &'a Object) -> &'a [AbilityKe
     if object.face_down.is_some() {
         return &[];
     }
-    let copy = txn.effective_copy(object).or_else(|| {
-        match &txn.state.rules.tokens.get(&object.id.card)?.spec {
-            tokens::TokenTemplate::TokenCopy { original_copy, .. } => original_copy.as_ref(),
-            _ => None,
-        }
-    });
-    match copy {
-        Some(CopiedValues::Card { gained, .. }) => gained,
-        _ => &[],
+    if let Some(copy) = txn.effective_copy(object) {
+        return copy.gained();
     }
+    // CR 707.3: a token's generated definition holds only the base face.
+    // Follow earlier tokens until the first saved copy, never past a face-down original.
+    let mut card = object.id.card;
+    while let Some(token) = txn.state.rules.tokens.get(&card) {
+        let tokens::TokenTemplate::TokenCopy {
+            original,
+            original_face_down: false,
+            original_copy,
+            ..
+        } = &token.spec
+        else {
+            break;
+        };
+        if let Some(copy) = original_copy {
+            return copy.gained();
+        }
+        if original.card >= card {
+            break;
+        }
+        card = original.card;
+    }
+    &[]
 }
 
 fn values_key(txn: &RulesTxn, object: ObjectId) -> Result<ValuesKey, String> {
@@ -1207,17 +1308,17 @@ fn object_activated(
             .into_iter()
             .find_map(|(key, ability)| (key == grant).then_some(ability))
             .ok_or_else(|| "ability is not granted".into()),
-        ActivatedAbilityIdentity::Gained { .. } => {
-            let (key, ActivatedAbilityIdentity::Printed { index }) =
-                txn.activated_origin(object, ability)?
-            else {
-                return Err("gained ability is not printed".into());
-            };
-            txn.face_definition(key)?
-                .activated
+        ActivatedAbilityIdentity::Gained { index } => {
+            let gained = txn
+                .gained_abilities(txn.current(object)?)
                 .get(index as usize)
-                .ok_or_else(|| "unknown gained ability".into())
+                .ok_or("unknown gained ability")?;
+            match gained.resolve(txn)? {
+                Gained::Activated(a) => Ok(a),
+                Gained::Triggered(_) => Err("cannot activate a trigger".into()),
+            }
         }
+        ActivatedAbilityIdentity::Exception { .. } => Err("stack-only copy exception".into()),
     }
 }
 fn activated_origin(
@@ -1235,12 +1336,22 @@ fn activated_origin(
                 .gained_abilities(txn.current(object)?)
                 .get(index as usize)
                 .ok_or("unknown gained ability")?;
-            (
-                gained.key,
-                ActivatedAbilityIdentity::Printed {
-                    index: gained.index,
+            let stacked = match gained.location {
+                GainedAbilityLocation::Printed { index } => {
+                    ActivatedAbilityIdentity::Printed { index }
+                }
+                GainedAbilityLocation::Exception {
+                    static_index,
+                    exception_index,
+                } => ActivatedAbilityIdentity::Exception {
+                    static_index,
+                    exception_index,
                 },
-            )
+            };
+            (gained.key, stacked)
+        }
+        ActivatedAbilityIdentity::Exception { .. } => {
+            return Err("stack-only copy exception".into());
         }
     })
 }
@@ -1272,9 +1383,31 @@ fn kind_activated<'txn>(
                 .ok_or("granted ability without its grantor")?;
             ability_layers::granted_activated(txn.face_definition(grantor)?, grant)
         }
+        ActivatedAbilityIdentity::Exception {
+            static_index,
+            exception_index,
+        } => exception_activation(txn, source, static_index, exception_index),
         ActivatedAbilityIdentity::Gained { .. } => {
             Err("a stack item holds a gained ability".into())
         }
+    }
+}
+pub(super) fn exception_activation(
+    txn: &RulesTxn,
+    key: ValuesKey,
+    static_index: u32,
+    exception_index: u32,
+) -> Result<&ActivatedAbility, String> {
+    let origin = AbilityKey {
+        key,
+        location: GainedAbilityLocation::Exception {
+            static_index,
+            exception_index,
+        },
+    };
+    match origin.resolve(txn)? {
+        Gained::Activated(a) => Ok(a),
+        Gained::Triggered(_) => Err("expected a copy-gained activation".into()),
     }
 }
 fn stack_definition<'txn>(

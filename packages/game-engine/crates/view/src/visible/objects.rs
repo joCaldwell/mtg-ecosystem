@@ -437,8 +437,23 @@ pub struct VisibleStatic {
     pub text: String,
 }
 
-/// CR 707.9a: an activated ability a copy exception added to copiable
-/// values: the printed ability `index` of the card `oracle_id`'s `face`.
+/// CR 707.9a: where a copy-gained ability is defined on its face.
+#[mtg_de::via_value]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GainedAbilityLocation {
+    Printed {
+        index: u32,
+    },
+    Exception {
+        static_index: u32,
+        exception_index: u32,
+    },
+}
+
+/// CR 707.9a: a copy-gained ability and the quoted text, when present.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleGainedAbility")]
@@ -446,5 +461,7 @@ pub struct VisibleGainedAbility {
     pub oracle_id: String,
     #[serde(default, skip_serializing_if = "CardFace::is_front")]
     pub face: CardFace,
-    pub index: u32,
+    pub location: GainedAbilityLocation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }

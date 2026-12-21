@@ -321,13 +321,7 @@ fn object_core(
         gained: txn
             .gained_abilities(object)
             .iter()
-            .map(|ability| {
-                Ok(mtg_view::VisibleGainedAbility {
-                    oracle_id: txn.key_oracle_id(ability.key)?.unwrap_or_default(),
-                    face: ability.key.face(),
-                    index: ability.index,
-                })
-            })
+            .map(|ability| ability.visible(txn))
             .collect::<Result<_, String>>()?,
         granted: txn
             .granted_abilities(object.id, static_sources)?

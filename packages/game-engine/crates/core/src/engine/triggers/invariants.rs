@@ -325,10 +325,15 @@ fn validate_trigger_source(
     fact: &ObjectBefore,
     handles: &[publish::StoredObjectHandle],
 ) -> Result<(), String> {
+    if let EffectiveTriggerAbility::Gained { gained: origin } = ability
+        && key != Some(origin.key)
+    {
+        return Err("snapshot gained trigger origin invariant".into());
+    }
     let intrinsic = match ability {
-        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
-            Some(txn.effective_trigger(key, ability)?)
-        }
+        EffectiveTriggerAbility::Gained { .. }
+        | EffectiveTriggerAbility::Intrinsic { .. }
+        | EffectiveTriggerAbility::Granted { .. } => Some(txn.effective_trigger(key, ability)?),
         EffectiveTriggerAbility::Followup { .. } => None,
         EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. } => {
             return Err("object source on a rule or emblem trigger".into());
@@ -1828,7 +1833,9 @@ fn validate_trigger_occurrence<'a>(
     if repeat > 0
         && (!matches!(
             ability,
-            EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
+            EffectiveTriggerAbility::Gained { .. }
+                | EffectiveTriggerAbility::Intrinsic { .. }
+                | EffectiveTriggerAbility::Granted { .. }
         ) || matches!(
             event,
             TriggerOccurrenceId::Target(_)
@@ -2487,6 +2494,9 @@ fn effective_trigger(
     ability: EffectiveTriggerAbility,
 ) -> Result<std::borrow::Cow<'_, mtg_contracts::TriggeredAbility>, String> {
     match ability {
+        EffectiveTriggerAbility::Gained { gained: origin } => {
+            origin.triggered(txn).map(std::borrow::Cow::Borrowed)
+        }
         EffectiveTriggerAbility::Intrinsic { index } => txn
             .face_definition(key.ok_or("intrinsic trigger without its values key")?)?
             .triggered

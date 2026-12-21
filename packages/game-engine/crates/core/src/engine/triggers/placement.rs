@@ -187,7 +187,9 @@ fn trigger_order_player(txn: &RulesTxn) -> Option<PlayerId> {
     }
     let alike = matches!(
         first.ability,
-        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
+        EffectiveTriggerAbility::Gained { .. }
+            | EffectiveTriggerAbility::Intrinsic { .. }
+            | EffectiveTriggerAbility::Granted { .. }
     ) && rest
         .iter()
         .all(|t| t.ability == first.ability && t.source_key == first.source_key)
@@ -357,7 +359,8 @@ fn action_allowance(
         // Use rows are keyed by printed index; a granted trigger with a
         // limit is rejected before it is granted, and the witness refuses
         // any other limited trigger.
-        EffectiveTriggerAbility::Intrinsic { .. }
+        EffectiveTriggerAbility::Gained { .. }
+        | EffectiveTriggerAbility::Intrinsic { .. }
         | EffectiveTriggerAbility::Granted { .. }
         | EffectiveTriggerAbility::Emblem { .. }
         | EffectiveTriggerAbility::Followup { .. }
@@ -410,7 +413,9 @@ fn enqueue_trigger(
         // resolution row: its "when that mana is spent" rider is the one
         // delayed trigger carried as a printed ability (CR 106.6a). The
         // player who controlled the mana ability controls it (CR 603.7e).
-        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
+        EffectiveTriggerAbility::Gained { .. }
+        | EffectiveTriggerAbility::Intrinsic { .. }
+        | EffectiveTriggerAbility::Granted { .. } => {
             !matches!(occurrence, TriggerOccurrenceId::ManaSpent(_))
         }
         // A rule or emblem trigger has no card or permanent source. An
@@ -428,9 +433,10 @@ fn enqueue_trigger(
     let id = TriggerId(txn.state.rules.next_trigger_id);
     txn.rules_mut().next_trigger_id += 1;
     let source = source_facts.as_ref().map(|fact| fact.object);
-    let source_key = match &source_facts {
-        Some(fact) => txn.fact_key(fact)?,
-        None => None,
+    let source_key = match (&source_facts, ability) {
+        (Some(_), EffectiveTriggerAbility::Gained { gained: origin }) => Some(origin.key),
+        (Some(fact), _) => txn.fact_key(fact)?,
+        (None, _) => None,
     };
     let order_reads = order_reads::OrderReads::capture(
         txn,
@@ -710,7 +716,8 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     trigger.controller,
                 )?;
                 let targeted = match trigger.ability {
-                    EffectiveTriggerAbility::Intrinsic { .. }
+                    EffectiveTriggerAbility::Gained { .. }
+                    | EffectiveTriggerAbility::Intrinsic { .. }
                     | EffectiveTriggerAbility::Granted { .. }
                     | EffectiveTriggerAbility::Emblem { .. } => {
                         let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
@@ -732,7 +739,8 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     EffectiveTriggerAbility::Followup { creator, cursor } => {
                         txn.resolution_trigger_transforms(ResolutionTriggerKey { creator, cursor })?
                     }
-                    EffectiveTriggerAbility::Intrinsic { .. }
+                    EffectiveTriggerAbility::Gained { .. }
+                    | EffectiveTriggerAbility::Intrinsic { .. }
                     | EffectiveTriggerAbility::Granted { .. } => {
                         txn.current(trigger.source_id()?).map_or_else(
                             |_| trigger.source_facts.as_ref().map_or(0, |f| f.transforms),

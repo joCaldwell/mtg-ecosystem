@@ -2388,6 +2388,10 @@ fn entry_witness(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EffectiveTriggerAbility {
+    /// CR 707.9a: a quoted trigger belongs to the copy.
+    Gained {
+        gained: AbilityKey,
+    },
     Intrinsic {
         index: u32,
     },
@@ -2419,7 +2423,8 @@ impl EffectiveTriggerAbility {
     pub(in crate::engine) fn granted(self) -> Option<ability_layers::GrantKey> {
         match self {
             Self::Granted { grant, .. } => Some(grant),
-            Self::Intrinsic { .. }
+            Self::Gained { .. }
+            | Self::Intrinsic { .. }
             | Self::Followup { .. }
             | Self::Rule { .. }
             | Self::Emblem { .. } => None,
