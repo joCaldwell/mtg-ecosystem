@@ -251,7 +251,7 @@ fn capture_shape_fingerprint_is_pinned_to_capture_version() {
     projection["graveyard_grants"] = json!({"0": {"timestamp": 1, "rank": 2}});
     projection["battlefield"][handle]["copy"] = json!({
         "kind":"card", "key":{"card":"origin","face":"back"},
-        "gained":[{"key":{"card":"grantor"},"index":0}],
+        "gained":[{"key":{"card":"grantor"},"location":{"kind":"printed","index":0}}],
         "changes":[{"exception":"types","add":["artifact"]}]
     });
     let raw = [
