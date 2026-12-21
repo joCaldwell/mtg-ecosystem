@@ -44,8 +44,6 @@ export interface FitInput {
   readonly opening: boolean;
   /** Every player's chip, side by side above the battlefield. */
   readonly seats?: readonly FitSeat[];
-  /** The band's first row ends in the stack peek, FIT.seatEnd wide. */
-  readonly peek?: boolean;
   /** The prompt's row between the battlefield and the hand, as measured
    * (its clearance over the hand's fan included); 0 or absent, none. */
   readonly prompt?: number;
@@ -114,11 +112,10 @@ export const FIT = {
   seatPillMin: 112, // its narrowest, its label cut short, before a live seat wraps
   seatFloor: 208, // a live seat's narrowest: its life steps and total, a name and its menu
   seatSteps: 320, // below this, a seat holding a choice drops its life steps for the choice and its count
-  seatNamed: 272, // below this, a full seat beside the stack peek drops its life steps so a 14-character name (about 100px) keeps its room
+  seatNamed: 272, // below this, a full seat drops its life steps so a 14-character name (about 100px) keeps its room
   seatSide: 190, // a compact cell this wide keeps total, name and menu side by side (a full chip's name room); narrower, they stack
   seatWords: 128, // a stacked cell this wide says "Hand 7"; narrower, a glyph and the number
   seatCell: 70, // a compact cell's narrowest: total over name over chips
-  seatEnd: 128, // the stack peek's slot at the band's first row's end
   seatGap: 6, // between seats, and the band's inset around them: one unit
   seatTop: 4, // the field's top room under the band
   overlapLimit: .3, // the least of each hand card shown before the hand scrolls
@@ -261,22 +258,21 @@ interface SeatFrame { rows: number[][]; widths: number[]; cells: boolean }
  * pills narrow toward FIT.seatPillMin first, so a live seat wraps onto
  * another row only when the floors still do not fit. As compact `cells`,
  * every seat's floor is FIT.seatCell and a row's seats share it equally.
- * The first row's seats leave `end` (FIT.seatEnd) free for the stack peek.
  * Which board the field shows changes none of it, so no chip moves. */
-function seatFrame(seats: readonly FitSeat[], width: number, end: number, cells = false): SeatFrame {
+function seatFrame(seats: readonly FitSeat[], width: number, cells = false): SeatFrame {
   const least = (seat: FitSeat) => cells ? FIT.seatCell : seat.out ? FIT.seatPillMin : FIT.seatFloor;
   width -= 2 * FIT.seatGap; // the band's inset
   const rows: number[][] = [];
   let used = 0;
   seats.forEach((seat, i) => {
-    const row = rows.at(-1), room = rows.length > 1 || !end ? width : width - end - FIT.seatGap;
-    if (row && used + FIT.seatGap + least(seat) <= room) { row.push(i); used += FIT.seatGap + least(seat); }
+    const row = rows.at(-1);
+    if (row && used + FIT.seatGap + least(seat) <= width) { row.push(i); used += FIT.seatGap + least(seat); }
     else { rows.push([i]); used = least(seat); }
   });
   const widths = seats.map(() => 0);
-  for (const [r, row] of rows.entries()) {
+  for (const row of rows) {
     const live = row.filter((i) => cells || !seats[i]!.out), outs = row.length - live.length;
-    const room = width - FIT.seatGap * (row.length - 1) - (r === 0 && end ? end + FIT.seatGap : 0);
+    const room = width - FIT.seatGap * (row.length - 1);
     // Pills narrow only as far as the live seats' floors need, to FIT.seatPillMin.
     const pill = outs ? Math.max(FIT.seatPillMin, Math.min(FIT.seatPill, (room - live.length * FIT.seatFloor) / outs)) : 0;
     const share = live.length ? (room - outs * pill) / live.length : 0;
@@ -322,8 +318,7 @@ export function fitCards(input: FitInput): FitResult {
   const unprompted = room + (input.prompt ? input.prompt + FIT.rowGap : 0);
   const holds = (frame: SeatFrame) => frame.rows.length < 2
     || fits(NOMINAL, width, unprompted - nominal * RATIO - bandHeight(seats, frame), FIT.min);
-  const end = input.peek ? FIT.seatEnd : 0;
-  const wrapped = seatFrame(seats, seatRoom, end), cells = seatFrame(seats, seatRoom, end, true);
+  const wrapped = seatFrame(seats, seatRoom), cells = seatFrame(seats, seatRoom, true);
   const frame = holds(wrapped) && wrapped.rows.length <= cells.rows.length ? wrapped : cells;
   const band = bandHeight(seats, frame);
   const seatResult = { seatWidths: frame.widths, seatCells: frame.cells,

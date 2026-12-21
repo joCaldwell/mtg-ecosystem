@@ -79,7 +79,7 @@ export function PlayTableDrawer({ root, asideRef, aside, opened, listed, listId,
       </header>}
       {opened && <div className={styles.drawerBody} data-fill={opened.fill || undefined}>{opened.content}</div>}
     </aside>}
-    {listed && <PlayStackArrows table={root} cards={listed.cards} pointed={pointed} />}
+    {listed && <PlayStackArrows table={root} source={asideRef} cards={listed.cards} shown={[listed.cards.at(-1)?.id, pointed]} />}
   </>;
 }
 

@@ -425,7 +425,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onCancelFull={autopilot.fullTurn === view.turn.number ? () => autopilot.setFullTurn(null) : null}
       manaWarning={manaWarning} onManaWarningChange={onManaWarningChange}
       moveSound={moveSound} onMoveSoundChange={onMoveSoundChange}
-      log={drawers.logBar}
+      stackSlot={drawers.setStackSlot} log={drawers.logBar}
       effects={drawers.effectsBar}
       effectMarks={effectMarks} onEffectMarksChange={onEffectMarksChange} rows={rows} onRowsChange={onRowsChange}
       cardMarks={cardMarks} onCardMarksChange={onCardMarksChange} textCards={textCards} onTextCardsChange={onTextCardsChange}
@@ -434,7 +434,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
       menu={menu} menuNote={menuNote} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number}
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}

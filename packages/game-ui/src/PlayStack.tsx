@@ -11,10 +11,11 @@ import { grow, LANE, riseAt, RING, toBox, toSeat, toStackObject, type Box } from
 import styles from './PlayStack.module.css';
 
 /** From this many objects, neighbouring rows with equal `run` keys fold into one. */
-const FOLD_AT = 12;
+export const FOLD_AT = 12;
 /** The section's share of the drawer before its rows shrink to names only. */
 const SECTION_SHARE = .7;
-const ROW_PX = 38, ROW_GAP = 4;
+/** A row's height, that of one whose line wraps to two, and the gap between rows. */
+const ROW_PX = 38, WRAPPED_PX = 57, ROW_GAP = 4;
 
 /** Objects about to go on the stack together, such as the viewer's
  * simultaneous triggers (CR 603.3b), in the order they will sit: the first
@@ -38,12 +39,12 @@ export interface PlayStackDot {
   readonly hosted?: boolean;
 }
 
-interface Row { readonly card: PlayCard; readonly ids: readonly string[] }
+export interface Row { readonly card: PlayCard; readonly ids: readonly string[] }
 
 const OUTCOME_WORDS = { countered: 'Countered', fizzled: 'Fizzled' } as const;
 
 /** Neighbouring rows with the same run key, at 12+ objects, as one row. */
-function foldRows(cards: readonly PlayCard[], fold: boolean): readonly Row[] {
+export function foldRows(cards: readonly PlayCard[], fold: boolean): readonly Row[] {
   const rows: { card: PlayCard; ids: string[] }[] = [];
   for (const card of cards) {
     const last = rows.at(-1), run = card.onStack?.run;
@@ -53,7 +54,7 @@ function foldRows(cards: readonly PlayCard[], fold: boolean): readonly Row[] {
   return rows;
 }
 
-function seatStyle(tone: number | undefined): CSSProperties {
+export function seatStyle(tone: number | undefined): CSSProperties {
   return { '--game-seat': `var(--game-seat-${tone ?? 0})` } as CSSProperties;
 }
 
@@ -91,14 +92,15 @@ function subline(card: PlayCard): ReactNode {
 
 /** The stack, top first, pinned at the top of the side drawer: the top
  * object as a banner of its art with its facts under it (with no art, its
- * face as a card with its facts beside it), then 38px rows. At 12+ objects
- * runs fold into one row; past about 70% of the drawer the rows show names
- * only. The top never scrolls away.
+ * face as a card with its facts beside it), then rows, their line wrapping to
+ * two while every row could. At 12+ objects runs fold into one row; past
+ * about 70% of the drawer the rows show names only. The top never scrolls away.
  * Objects the viewer orders (`order`) sit above it, dashed, from "Resolves
- * first" to "Resolves last". ↑↓ walk the objects; Enter opens one's menu. */
+ * first" to "Resolves last". ↑↓ walk the objects; Enter opens one's menu.
+ * It stays when the stack empties, and says so. */
 export function PlayStack({ zone, order, action, dots, onPoint, id }: {
   zone: PlayZone;
-  /** The section's element id, for the peek that opens it. */
+  /** The section's element id, for the button that opens it. */
   id: string;
   order?: PlayStackOrder | null | undefined;
   /** A control in the header, such as the playtester's "Resolve top". */
@@ -134,7 +136,7 @@ export function PlayStack({ zone, order, action, dots, onPoint, id }: {
     observer?.observe(drawer);
     return () => observer?.disconnect();
   }, [top?.id, Boolean(order), art]);
-  const compact = rows.length * (ROW_PX + ROW_GAP) > room;
+  const fits = (height: number) => rows.length * (height + ROW_GAP) <= room;
   const all = [...(order?.cards ?? []), ...cards];
   useFlip(section, all.map((card) => card.id).join(' '), (id) => all.find((card) => card.id === id)?.onStack?.source ?? null, top?.id);
   function keyDown(e: KeyboardEvent<HTMLElement>) {
@@ -146,19 +148,20 @@ export function PlayStack({ zone, order, action, dots, onPoint, id }: {
     items[at + (e.key === 'ArrowUp' ? -1 : 1)]?.focus();
   }
   const point = (e: { target: EventTarget }) => onPoint((e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null);
-  // Triggers being ordered count with the stack, as the peek counts them.
+  // Triggers being ordered count with the stack, as its button counts them.
   const count = cards.length + (order?.cards.length ?? 0);
-  return <div ref={section} id={id} role="region" className={styles.stack} {...drop.state} aria-label={`Stack, ${count} ${count === 1 ? 'object' : 'objects'}`} data-play-stack=""
+  return <div ref={section} id={id} role="region" className={styles.stack} {...drop.state} aria-label={stackLabel(count)} data-play-stack=""
     onKeyDown={keyDown} onPointerOver={point} onFocus={point} onPointerLeave={() => onPoint(null)} onBlur={() => onPoint(null)}>
     <header className={styles.head}>
-      <h2 className={styles.title}>Stack <span className={styles.count}>{count}</span></h2>
-      {dots && dots.length > 0 && <span className={styles.dots} role="img"
+      <h2 className={styles.title}>Stack{count > 0 && <> <span className={styles.count}>{count}</span></>}</h2>
+      {count > 0 && dots && dots.length > 0 && <span className={styles.dots} role="img"
         aria-label={`Passed: ${dots.filter((d) => d.passed).map((d) => d.name).join(', ') || 'nobody'}`}>
         {dots.map((d) => <i key={d.seat} className={styles.pass} style={seatStyle(d.tone)} title={d.hosted ? `${d.name} (passed by the host)` : d.name}
           data-passed={d.passed || undefined} data-holding={d.holding || undefined} data-hosted={d.hosted || undefined} />)}
       </span>}
       {action}
     </header>
+    {count === 0 && <p className={styles.empty}>Nothing on the stack</p>}
     {order && order.cards.length > 0 && <OrderList order={order} />}
     {top && <div className={styles.top} style={seatStyle(top.onStack?.tone)} data-banner={art ? '' : undefined}>
       <span className={styles.edge} aria-hidden="true" />
@@ -170,15 +173,27 @@ export function PlayStack({ zone, order, action, dots, onPoint, id }: {
       </span>
       <TopFacts card={top} banner={!!art} />
     </div>}
-    {rows.length > 0 && <div className={styles.rows} data-stack-rows="" data-compact={compact || undefined}>
+    {rows.length > 0 && <div className={styles.rows} data-stack-rows="" data-compact={!fits(ROW_PX) || undefined} data-wraps={fits(WRAPPED_PX) || undefined}>
       {rows.map(({ card, ids }) => <PlayCardView key={card.id} card={card} zone={zone.id} size="row" group={ids}
         body={<RowBody card={card} count={ids.length} />} />)}
     </div>}
   </div>;
 }
 
+/** What the stack is called aloud, here and on its button. */
+export const stackLabel = (count: number) => count ? `Stack, ${count} ${count === 1 ? 'object' : 'objects'}` : 'Stack, empty';
+
+/** Focus on the stack section open in `scope`: the first trigger being
+ * ordered, else its top object, else its close button. False with none open. */
+export function focusStack(scope: ParentNode | null | undefined): boolean {
+  const stack = scope?.querySelector('[data-play-stack]');
+  const at = stack?.querySelector<HTMLElement>('[data-order-id]') ?? stack?.querySelector<HTMLElement>('[data-play-card]') ?? stack?.querySelector<HTMLElement>('button');
+  at?.focus({ preventScroll: true });
+  return Boolean(at);
+}
+
 /** The name the stack shows: the host's, else the face's. */
-const stackName = (card: PlayCard) => card.onStack?.name ?? card.face.name;
+export const stackName = (card: PlayCard) => card.onStack?.name ?? card.face.name;
 
 /** The top object's facts: its text under a banner (a card face shows its
  * own), targets (a gone one struck through, an illegal one marked ⊘) under
@@ -203,7 +218,7 @@ function TopFacts({ card, banner }: { card: PlayCard; banner: boolean }) {
 
 /** An image's load attempt and its error handler: a refused image is asked
  * for again after ART_RETRY_MS, then `onFail`. Key the image by `attempt`. */
-function useRetry(onFail: () => void) {
+export function useRetry(onFail: () => void) {
   const [attempt, setAttempt] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -385,8 +400,8 @@ function rects(scope: HTMLElement): Map<string, DOMRect> {
   return new Map([...items(scope)].map(([id, item]) => [id, item.getBoundingClientRect()]));
 }
 
-/** Arrows from the top object, and from the one pointed at, to what they
- * target, in the controller's colour over a dark halo, each ending in a head
+/** Arrows from the `shown` stack objects, as drawn in `source` (the open
+ * stack section or its button's preview), to what they target, in the controller's colour over a dark halo, each ending in a head
  * at the centre of the target's facing edge (play-arrows.ts). A card on the
  * shown board, in an open zone panel or in a rail pile gets a ring; a player
  * or a card on a board not shown, the arrow alone under the seat's chip
@@ -395,22 +410,24 @@ function rects(scope: HTMLElement): Map<string, DOMRect> {
  * under the chip band, never across chip text. No arrow crosses the pile rail: one to the board passes over it in
  * that gap. A gone or illegal target's arrow is
  * dashed. A new arrow draws in, then its head and ring settle. */
-export function PlayStackArrows({ table, cards, pointed }: {
+export function PlayStackArrows({ table, source, cards, shown: ids }: {
   table: RefObject<HTMLElement | null>;
+  source: RefObject<HTMLElement | null>;
   /** The stack, bottom first, as PlayTableModel.stack. */
   cards: readonly PlayCard[];
-  pointed: string | null;
+  shown: readonly (string | null | undefined)[];
 }) {
   const [marks, setMarks] = useState<readonly Mark[]>([]);
-  const shown = [...new Set([cards.at(-1)?.id, pointed].filter((id): id is string => !!id))]
+  const shown = [...new Set(ids)]
     .flatMap((id) => cards.find((card) => card.id === id) ?? []);
   const key = JSON.stringify(shown.map((card) => [card.id, card.onStack?.tone, card.onStack?.targets]));
   useEffect(() => {
     const root = table.current;
-    if (!root) return;
+    const from = source.current;
+    if (!root || !from) return;
     let frame = 0;
     const measure = () => setMarks((prev) => {
-      const next = arrowMarks(root, shown);
+      const next = arrowMarks(root, from, shown);
       return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
     });
     // Rows glide for a moment after a change: follow them.
@@ -431,8 +448,9 @@ export function PlayStackArrows({ table, cards, pointed }: {
     const mutations = typeof MutationObserver === 'function' ? new MutationObserver(later) : null;
     mutations?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'data-play-ids', 'data-size'] });
     root.addEventListener('scroll', measure, true);
-    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(queued); observer?.disconnect(); mutations?.disconnect(); root.removeEventListener('scroll', measure, true); };
-  }, [key, table]);
+    from.addEventListener('scroll', measure, true);
+    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(queued); observer?.disconnect(); mutations?.disconnect(); root.removeEventListener('scroll', measure, true); from.removeEventListener('scroll', measure, true); };
+  }, [key, table, source]);
   if (!marks.length) return null;
   return <div className={styles.arrows} aria-hidden="true" data-play-arrows="">
     <svg>
@@ -464,10 +482,8 @@ interface Mark {
   readonly illegal?: boolean | undefined;
 }
 
-function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
+function arrowMarks(root: HTMLElement, stack: HTMLElement, cards: readonly PlayCard[]): Mark[] {
   const frame = root.getBoundingClientRect();
-  const stack = root.querySelector<HTMLElement>('[data-play-stack]');
-  if (!stack) return [];
   const find = (scope: ParentNode, id: string) => {
     const element = scope.querySelector<HTMLElement>(`[data-play-id="${CSS.escape(id)}"]`);
     const box = element?.getBoundingClientRect();
@@ -486,17 +502,20 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
   const past = rail && rail.width > 0 && Number.isFinite(lane) ? rail.left - frame.left - LANE : null;
   // A bend onto the lane stays in the gutter right of the rail.
   const floor = past !== null && rail ? rail.right - frame.left + 2 : undefined;
+  const hangs = root.contains(stack) ? null : stack.getBoundingClientRect();
   for (const card of cards) {
     const from = find(stack, card.id);
     if (!from) continue;
-    const start = { x: from.left - frame.left, y: from.top + Math.min(from.height / 2, 40) - frame.top };
+    // The button's preview hangs over the chip band: its arrows leave it under the chips.
+    const edge = (hangs ?? from).left - frame.left, row = { x: edge, y: from.top + Math.min(from.height / 2, 40) - frame.top };
+    const start = hangs && Number.isFinite(lane) ? { x: edge, y: Math.max(row.y, lane) } : row;
     const tone = card.onStack?.tone ?? 0;
     for (const [i, target] of (card.onStack?.targets ?? []).entries()) {
       const base = { key: `${card.id}>${i}`, tone, gone: target.gone, illegal: target.legal === false };
       const share = (ring: Box, left = 0) => target.share ? { share: { x: ring.x + ring.width - left, y: ring.y, text: target.share } } : {};
       const onStack = target.stack ? find(stack, target.stack) : null;
       if (onStack) {
-        marks.push({ ...base, ...toStackObject(start, local(onStack)) });
+        marks.push({ ...base, ...toStackObject(row, hangs ? { ...local(onStack), x: edge } : local(onStack), hangs ? 11 : undefined) });
         continue;
       }
       // A card in a closed pile of the rail: the arrow ends on the pile.
@@ -527,64 +546,4 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
     }
   }
   return marks;
-}
-
-/** The stack at every width: a FIT.seatEnd slot
- * at the end of the band's first row, kept whether or not anything is on
- * the stack, naming the count and the top object (else the first the viewer
- * orders). Pressing it opens the full stack (`PlayStack`) in the drawer beside
- * the board and closes it again; empty, it rests quiet. A choice answered in the stack
- * marks it; the table opens it only for triggers to order or a choice among
- * stack objects alone. A card dropped on it goes on the stack, where the host allows it. */
-export function PlayStackPeek({ zone, order, busy, open, list, button, onToggle }: {
-  zone: PlayZone;
-  order?: PlayStackOrder | null | undefined;
-  busy: boolean;
-  open: boolean;
-  /** The open stack's id, for aria-controls. */
-  list: string;
-  button: RefObject<HTMLButtonElement | null>;
-  onToggle: (keyboard: boolean) => void;
-}) {
-  const drop = useDrop({ zone: zone.id }, false);
-  const play = usePlay();
-  const top = zone.cards.at(-1) ?? order?.cards[0];
-  const what = [top?.onStack?.kind, top?.onStack?.copy && 'copy'].filter(Boolean);
-  const name = top ? `${stackName(top)}${what.length ? ` · ${what.join(' ')}` : ''}` : null;
-  const count = zone.cards.length + (order?.cards.length ?? 0);
-  const wants = Boolean(order?.cards.length) || zone.cards.some((card) => { const offer = play.adapter.candidate?.(card.id); return offer && !offer.quiet; });
-  return <div ref={drop.ref} className={styles.peek} {...drop.state} data-play-peek="" data-open={open || undefined} data-wants={wants || undefined}>
-    <button ref={button} type="button" className={styles.peekButton} disabled={!busy} aria-expanded={busy ? open : undefined}
-      aria-controls={open ? list : undefined} aria-label={busy ? `Stack, ${count} ${count === 1 ? 'object' : 'objects'}${name ? `: ${name} on top` : ''}${wants ? ', choice waiting' : ''}` : 'Stack, empty'}
-      title={name ?? undefined} onClick={(e) => onToggle(e.detail === 0)}>
-      <span className={styles.peekHead} aria-hidden="true">
-        Stack{busy && <span className={styles.peekCount}>{count}</span>}
-        {busy && <svg className={styles.peekCaret} viewBox="0 0 12 12"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>}
-      </span>
-      <span className={styles.peekName} aria-hidden="true" data-peek-top={top?.id}>{name ?? 'Empty'}</span>
-    </button>
-  </div>;
-}
-
-/** A host's departure beat for object `id` while the stack only peeks
- * (PlayStackPeek, list closed): over `ms`, the drawer's flight, the name
- * lifts out of the peek's slot and fades, then the next name fades in.
- * Returns the animations (none when the peek does not show `id`, or under
- * reduced motion) so the host can finish them with its beat. */
-export function departPeek(root: ParentNode, id: string, ms: number): Animation[] {
-  const name = root.querySelector<HTMLElement>(`[data-play-peek] [data-peek-top="${CSS.escape(id)}"]`);
-  const slot = name?.closest<HTMLElement>('[data-play-peek]');
-  if (!name || !slot || ms < 1 || matchMedia('(prefers-reduced-motion: reduce)').matches) return [];
-  const at = slot.getBoundingClientRect(), box = name.getBoundingClientRect();
-  const ghost = name.cloneNode(true) as HTMLElement;
-  ghost.removeAttribute('data-peek-top');
-  ghost.classList.add(styles.peekGhost!);
-  Object.assign(ghost.style, { left: `${box.left - at.left}px`, top: `${box.top - at.top}px`, width: `${box.width}px` });
-  slot.append(ghost);
-  const out = ghost.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-.5rem)', offset: .7 }, { opacity: 0, transform: 'translateY(-.5rem)' }],
-    { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' });
-  const gone = () => ghost.remove();
-  out.addEventListener('finish', gone);
-  out.addEventListener('cancel', gone);
-  return [out, name.animate([{ opacity: 0 }, { opacity: 0, offset: .7 }, { opacity: 1 }], { duration: ms, easing: 'ease-out' })];
 }

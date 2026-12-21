@@ -9,7 +9,8 @@ import type { PlayReveal } from './PlayRevealNotice.tsx';
 import { TableVoid } from './TableVoid.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayHorizon } from './PlayHorizon.tsx';
-import { PlayStackPeek, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
+import type { PlayStackDot, PlayStackOrder } from './PlayStack.tsx';
+import { PlayStackButton } from './PlayStackButton.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
 import mana from './PlayMana.module.css';
 import { joinRows } from './play-fit.ts';
@@ -40,7 +41,9 @@ export interface PlayTableProps {
   /** Objects the viewer is putting on the stack in an order they choose:
    * shown above the stack's top, first to resolve first. */
   stackOrder?: PlayStackOrder | null | undefined;
-  /** A control in the stack section's header, such as "Resolve top". */
+  /** Where the host's top bar keeps room for the stack's button (TableBarStack). */
+  stackSlot?: HTMLElement | null | undefined;
+  /** A control in the stack section's header and its button's preview, such as "Resolve top". */
   stackAction?: ReactNode;
   /** The live table's pass dots in the stack header, in priority order. */
   stackDots?: readonly PlayStackDot[] | null | undefined;
@@ -101,7 +104,7 @@ export interface PlayStage {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
+  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   const root = useRef<HTMLDivElement>(null), stageRef = useRef<HTMLDivElement>(null), listedRef = useRef<PlayZone | null>(null);
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -141,7 +144,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const { layout, overlayRef, box, tableWidth, prompted, promptRef, band, promptRow, revealRoom, setRevealRoom, setNoticeRoom, noticeRow } = useTableLayout({
     root, overlay: Boolean(overlay), onOverlayDismiss, opening, prompt: Boolean(prompt), revealShown,
   });
-  const { shownSeat, seats, litSeats, attached, selectedSeats, rollSeat, rollAnchor, landedDiceId, setLandedDiceId, rollAnnouncement, announceRoll, peeking, listOpen, setListOpen, fit, plain, sizing } = useTableSeats({
+  const { shownSeat, seats, litSeats, attached, selectedSeats, rollSeat, rollAnchor, landedDiceId, setLandedDiceId, rollAnnouncement, announceRoll, listOpen, setListOpen, fit, plain, sizing } = useTableSeats({
     model, view, adapter, settings, access, cards, selected, focusId, opening, lighting, rollNotice, band, box, tableWidth, promptRow, revealShown, revealRoom, noticeRow, setNoticeRoom,
   });
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
@@ -161,13 +164,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const matTone = useRef(1);
   if (board) matTone.current = board.tone ?? 1;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield, stack = model.stack;
-  const busy = Boolean(!opening && stack && (stack.cards.length > 0 || (stackOrder?.cards.length ?? 0) > 0));
-  const listed = stack && peeking && listOpen && busy ? stack : null;
-  if (listOpen && (!busy || !peeking)) setListOpen(false);
-  const { peekButton, asideRef, listId, closeList, focusList } = useStackDrawer({ root, listed, listedRef, setListOpen });
-  const peek = peeking && stack ? <PlayStackPeek key="peek" zone={stack} order={stackOrder} busy={busy} open={Boolean(listed)} list={listId} button={peekButton}
-    onToggle={(keyboard) => { focusList.current = keyboard && !listed; setListOpen(!listed); }} /> : null;
-  const firstBreak = fit?.seatBreaks.indexOf(true) ?? -1, opened = drawer?.open ? drawer : null, aside = Boolean(opened || listed), leaving = staged && !given_stage;
+  // Only the player opens and closes the stack: emptying leaves it as it is.
+  const listed = stack && listOpen ? stack : null;
+  const { stackButton, asideRef, listId, closeList, focusList } = useStackDrawer({ listed, listedRef, setListOpen });
+  const opened = drawer?.open ? drawer : null, aside = Boolean(opened || listed), leaving = staged && !given_stage;
   useStageBox({ layout, stageBarRef, promptRef, staged, leaving, origin, box, model, setStageBox });
   const covered = Boolean(opened) || Boolean(overlay);
   useEffect(() => {
@@ -202,9 +202,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         <div className={styles.felt} aria-hidden="true" data-play-felt="" data-seat={board ? '' : undefined}
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties} />
         {seats.length > 0 && <div ref={band} className={styles.seats} role="group" aria-label="Players" data-play-seats="">
-          {seats.flatMap(({ seat, shown, readOnly, self, player, handle }, i) => [...i === firstBreak && peek ? [peek] : [], <PlaySeatView key={seat.id} seat={seat} attached={attached.filter((on) => on.seat === seat.id)}
-            width={fit?.seatWidths[i]} cells={fit?.seatCells} peeking={peeking} plain={plain} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
-            onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />]).concat(firstBreak < 0 && peek ? [peek] : [])}
+          {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat} attached={attached.filter((on) => on.seat === seat.id)}
+            width={fit?.seatWidths[i]} cells={fit?.seatCells} plain={plain} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
+            onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
         </div>}
         {seats.length > 0 && <PlayHorizon band={band}
           layoutKey={seats.map(({ seat }, i) => `${seat.id}:${seat.active ? 1 : 0}:${fit?.seatWidths[i] ?? ''}`).join()} />}
@@ -245,5 +245,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         counters={counters} counterCard={counterCard} setCounters={setCounters} adapter={adapter} model={model}
         alternate={alternate} hold={hold} setFrameHeight={setFrameHeight} />
     </div>
+    {stackSlot && stack && <PlayStackButton slot={stackSlot} table={root} zone={stack} order={stackOrder} open={Boolean(listed)} list={listId} button={stackButton} action={stackAction}
+      onToggle={(keyboard) => { focusList.current = keyboard && !listed; setListOpen(!listed); }} />}
   </PlayContext.Provider>;
 }

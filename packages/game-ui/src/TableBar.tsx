@@ -14,6 +14,7 @@ const ICONS = {
     .map(([cx, cy]) => <circle key={`${cx} ${cy}`} cx={cx} cy={cy} r=".95" fill="currentColor" />)}</>,
   notes: <path d="M4.5 2.5h7v11L8 11l-3.5 2.5z" />,
   log: <><path d="M6 4.5h7.5M6 8h7.5M6 11.5h7.5" />{[4.5, 8, 11.5].map((cy) => <circle key={cy} cx="3" cy={cy} r=".8" fill="currentColor" />)}</>,
+  stack: <><path d="M8 2.2 14 5.3 8 8.4 2 5.3z" /><path d="m2.4 8.3 5.6 2.9 5.6-2.9" /><path d="M2.4 11.1 8 14l5.6-2.9" /></>,
   more: <>{[3.5, 8, 12.5].map((cx) => <circle key={cx} cx={cx} cy="8" r=".9" fill="currentColor" />)}</>,
   gear: <><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v1.7M8 12.5v1.7M14.2 8h-1.7M3.5 8H1.8M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2M12.4 12.4l-1.2-1.2M4.8 4.8 3.6 3.6" /><circle cx="8" cy="8" r="4.6" /></>,
   sun: <><circle cx="8" cy="8" r="2.7" /><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1" /></>,
@@ -314,4 +315,11 @@ export function TableBarButton({ icon, label, title, badge, className, ...props 
     {typeof icon === 'string' && icon in ICONS ? <TableBarIcon name={icon as TableBarIconName} /> : icon}
     {badge != null && <span className={styles.badge} aria-hidden="true">{badge}</span>}
   </button>;
+}
+
+/** The stack's fixed room in the bar, just before the log. PlayTable draws its
+ * button into the element `slot` receives (`stackSlot`); without a table yet,
+ * the room holds the empty stack's glyph. */
+export function TableBarStack({ slot }: { slot?: ((element: HTMLElement | null) => void) | undefined }) {
+  return <div ref={slot} className={styles.stack}>{!slot && <TableBarButton icon="stack" label="Stack" disabled />}</div>;
 }

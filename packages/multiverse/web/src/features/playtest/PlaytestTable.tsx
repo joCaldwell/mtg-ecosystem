@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departPeek, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel } from "@multiverse/game-ui";
+import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departStack, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf, ZONE_LABELS } from "../../domain/table.ts";
@@ -78,6 +78,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const busy = c.behind > 0;
   const rollButton = useRef<HTMLButtonElement>(null);
   const [throwState, setThrowState] = useState<"rolling" | "landed" | null>(null);
+  // The bar's room for the stack's button, which PlayTable fills.
+  const [stackSlot, setStackSlot] = useState<HTMLElement | null>(null);
   const [dialog, setDialog] = useState<Dialogs>(null),
     [rolls, setRolls] = useState<TableRoll[]>([]),
     [alternate, setAlternate] = useState(false),
@@ -187,9 +189,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // Edits queue behind any save in flight (such as a selection) and apply to
   // the latest table, so a control never looks enabled and drops the edit.
   const act = (action: PlaytestAction | Build) => {
-    // The top object moved off a peeking stack lifts its name out, as live's departure beat does.
+    // The top object moved off a closed stack lifts its art off the button, as live's departure beat does.
     const top = latest.current.session.frame.zones.stack.at(-1);
-    if (top && typeof action !== "function" && leavesStack(action, top) && !document.querySelector("[data-play-stack]")) departPeek(document, top, PEEK_DEPART_MS);
+    if (top && typeof action !== "function" && leavesStack(action, top) && !document.querySelector("[data-play-stack]")) departStack(document, top, PEEK_DEPART_MS);
     void perform(action);
   };
   async function perform(action: PlaytestAction | Build) {
@@ -526,7 +528,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   })();
   return (
     <GameSurface className={styles.page} data-toast-rail="">
-      <PlaytestBar view={v} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={deck.deck.revision}
+      <PlaytestBar view={v} stackSlot={setStackSlot} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={deck.deck.revision}
         side={side} effects={model.effects?.length ?? 0} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
         onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}
         settings={settings} onSettings={setSettings} toggles={toggles} onToggles={setToggles}
@@ -542,6 +544,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         <PlayTable key={game}
           label="Playtest table"
           turn={`${f.turn}:${f.active}`}
+          stackSlot={stackSlot}
           stackAction={f.zones.stack.length ? <TableAction disabled={busy} onClick={() => play.resolve([f.zones.stack.at(-1)!])}>Resolve top</TableAction> : undefined}
           rollNotice={rollNotice}
           revealNotice={revealNotice}
