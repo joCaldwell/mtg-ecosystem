@@ -3,7 +3,7 @@ import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLe
 import type { PlayBadge, PlayCard, PlayEffect, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
-import { cardTypes, counters, faceOf, facesOf, grantLines, lostKeywordMark, objectState } from './live-faces.ts';
+import { cardTypes, counters, faceOf, facesOf, grantLines, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
 import { livePool } from './live-mana.ts';
 import { namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
 import { buildStack, stackAliases } from './live-stack.ts';
@@ -207,6 +207,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const linked = exiles.get(object.handle);
     const goaders = object.designations?.goaders.map(name) ?? [];
     const shown = facesOf(object, printed, images);
+    const doors = roomDoors(object, printed);
     // The current types, only where they differ from the face's type line
     // (less its supertypes, of which only a lost Legendary is said). Art prints
     // the copied card's own line, without what a copy's exceptions changed.
@@ -266,6 +267,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       ...(object.token ? { token: true } : {}),
       ...(object.face_down ? { faceDown: true } : {}),
       ...(object.phased_out ? { phasedOut: true } : {}),
+      ...(doors ? { doors } : {}),
       counters: counters(object),
       marks: [
         ...(object.designations?.monstrous ? [{ key: 'monstrous', short: 'Monstrous', label: 'Monstrous' }] : []),

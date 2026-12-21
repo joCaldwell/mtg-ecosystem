@@ -3,7 +3,7 @@ import type { PlayCandidate } from './play-adapter.ts';
 import type { PlayEffect } from './play-effect-model.ts';
 import { attachmentTree } from './play-groups.ts';
 import type { PlayCard } from './play-model.ts';
-import { PlayBadgeView, PlayFaceView } from './PlayCard.tsx';
+import { PlayBadgeView, PlayDoors, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectLines } from './PlayEffects.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { FIT } from './play-fit.ts';
@@ -180,6 +180,7 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
       <div ref={faceBox} className={styles.card} data-tapped={current.tapped || undefined}>
         {real ? <PlayFaceView face={real} textOnly={textOnly || !real.image} className={styles.face} priority="high" />
           : <span className={styles.back} />}
+        {real && !textOnly && real.image && face === shown && <PlayDoors card={current} />}
         {down && <span className={styles.downMark}>Face-down</span>}
         {stats && (down || face === shown) && <span className={styles.stats}>{stats}</span>}
       </div>
@@ -193,6 +194,11 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
             {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
             {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
           </div>}
+          {!down && current.doors?.some((door) => door.locked) && <ul className={styles.facts} aria-label="Doors">
+            {current.doors.filter((door) => door.locked).map((door) => <li key={door.name}>
+              <PlayManaText text={`${door.name}, locked${door.cost ? ` ${door.cost}` : ''}`} />
+            </li>)}
+          </ul>}
           {facts.length > 0 && <ul className={styles.facts}>
             {facts.map((fact, i) => <li key={i}>{rules.has(fact) ? <PlayManaText text={fact} /> : fact}</li>)}
           </ul>}
