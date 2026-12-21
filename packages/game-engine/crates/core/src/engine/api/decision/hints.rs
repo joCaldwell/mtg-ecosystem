@@ -39,6 +39,13 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
     if let Shape::Pay { cost, .. } = &d.shape {
         // CR 605.3a, 608.2g: the payment belongs to the player asked,
         // even during resolution. Only a spell can use its tap keywords or delve.
+        let mana = || {
+            Some(
+                chosen_cost::mana_ceiling(txn, player)?
+                    .for_use(|| payments::payment_use(txn))
+                    .all,
+            )
+        };
         let insufficient = if let (Reason::Mana { source: None }, Frame::Mana { cast }) =
             (&d.reason, &txn.state.rules.frame)
             && cast.origin.is_spell()
@@ -49,16 +56,9 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             let entry = txn.top().ok()?;
             let def = txn.stack_definition(entry).ok()?;
             let keywords = payments::spell_tap_keywords(txn, entry).ok()?;
-            short(
-                txn,
-                player,
-                def,
-                keywords,
-                cost,
-                chosen_cost::mana_ceiling(txn, player)?.all,
-            )?
+            short(txn, player, def, keywords, cost, mana()?)?
         } else {
-            bound_short(cost, chosen_cost::mana_ceiling(txn, player)?.all, 0)?
+            bound_short(cost, mana()?, 0)?
         };
         return insufficient.then_some(ManaHint::Insufficient);
     }
@@ -70,7 +70,6 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
         _ => return None,
     }
     let ceiling = chosen_cost::mana_ceiling(txn, player)?;
-    let mana = ceiling.all;
     let candidates: Vec<_> = d
         .candidates
         .iter()
@@ -90,10 +89,13 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                     return None;
                 }
                 let cost = txn.activation_quote(*object, player, activated).ok()??;
+                let supply = ceiling.for_use(|| {
+                    payments::activation_mana_use(txn, *object, None, activated.x_mana > 0)
+                });
                 let available = if activated.cost.taps_source() {
-                    ceiling.reserving(*object)
+                    supply.reserving(*object)
                 } else {
-                    mana
+                    supply.all
                 };
                 return bound_short(&cost, available, 0)?.then_some(i as u32);
             }
@@ -117,6 +119,14 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             }
             let handle = txn.handle_for(player, *card).ok()?;
             let cost = txn.quote_cast_cost(player, &handle, None).ok()?;
+            let mana = ceiling
+                .for_use(|| {
+                    Ok(payments::ManaUse::Spell {
+                        spell: txn.derived_characteristics_with_sources(*card, None)?,
+                        x_cost: def.announces_x(),
+                    })
+                })
+                .all;
             // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
             let keywords = payments::proposed_tap_keywords(txn, player, *card, def).ok()?;
             // CR 601.2c, 601.2f: targets are announced before the total, so a
@@ -140,7 +150,9 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
     let entry = txn.top().ok()?;
     let def = txn.stack_definition(entry).ok()?;
     let keywords = payments::spell_tap_keywords(txn, entry).ok()?;
-    let mana = chosen_cost::mana_ceiling(txn, player)?.all;
+    let mana = chosen_cost::mana_ceiling(txn, player)?
+        .for_use(|| txn.announced_mana_use(entry))
+        .all;
     let outcomes = mtg_contracts::hybrid_outcomes(txn.entry_hybrid_symbols(entry).ok()?).ok()?;
     let mut unpayable = vec![];
     let mut open = vec![];

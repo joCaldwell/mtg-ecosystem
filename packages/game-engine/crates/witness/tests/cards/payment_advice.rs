@@ -214,3 +214,39 @@ fn mana_hints_for_filter_lands_and_ward() {
         assert_recoverable((&g).into());
     }
 }
+
+/// CR 106.6: only the Dragon can spend Haven's second red.
+#[test]
+fn mana_hints_respect_spend_restrictions() {
+    use mtg_core::ManaHint;
+    let mut g = setup(
+        &[
+            record!(witness_only "acc9c16a-5e72-43bd-87e1-56a16aa892f5"),
+            record!(witness_only "526cd570-046e-402a-986c-f6ece68eec47"),
+            record!("bb04f927-0348-4a14-9e74-381f18083f6a"),
+        ],
+        "any; 0H Sweltering Suns; 0H Thunderbreak Regent; 0B Haven of the Spirit Dragon; 0B Mountain; 0B Forest*2",
+    );
+    let d = read(&mut g, 0).decision.unwrap();
+    let Some(ManaHint::ShortCasts { candidates }) = &d.mana_hint else {
+        panic!("expected short casts")
+    };
+    assert_eq!(
+        [0, 1].map(|i| {
+            let card = g.handle_for(d.player, g.obj(i)).unwrap();
+            candidates.contains(
+                &d.index(&Candidate::Action {
+                    action: Action::Cast { card },
+                })
+                .unwrap(),
+            )
+        }),
+        [true, false]
+    );
+    exec(&mut g, "cast 0");
+    assert_eq!(
+        read(&mut g, 0).decision.unwrap().mana_hint,
+        Some(ManaHint::Insufficient)
+    );
+    assert_recoverable((&g).into());
+}

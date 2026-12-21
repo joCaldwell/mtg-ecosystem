@@ -788,7 +788,6 @@ fn permanent_mana_request(
             a.ability.costs.life().cloned(),
             Some(a.source),
             a.stage == ManaStage::Payment,
-            txn.activation_mana_use(a.source, None)?,
         ),
         // CR 106.1a, 605.3b: the controller splits a combination's count
         // among its colors as the ability resolves.

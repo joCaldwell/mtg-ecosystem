@@ -109,7 +109,8 @@ impl DeclarationPayment {
 // CR 106.6: neither declaration is a spell or an ability. The locked total
 // keeps no symbols, so mana spendable only on {X} costs is refused here even
 // for a tax printed as {X} (CR 107.3).
-const DECLARATION_USE: payments::ManaUse = payments::ManaUse::Resolution { x_cost: false };
+pub(super) const DECLARATION_USE: payments::ManaUse =
+    payments::ManaUse::Resolution { x_cost: false };
 
 impl RulesTxn {
     /// CR 508.1d: an attack requirement cannot force a paid edge.
@@ -561,7 +562,6 @@ fn declaration_payment_request(
         Some(payment.life()),
         None,
         payment.stage == DeclarationPaymentStage::Mana,
-        DECLARATION_USE,
     )
 }
 

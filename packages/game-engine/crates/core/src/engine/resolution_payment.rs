@@ -194,7 +194,6 @@ fn resolution_payment_request(
             None,
             None,
             payment.stage == ResolutionPaymentStage::Mana,
-            resolution_use(txn, payment)?,
         ),
     }
 }
@@ -448,7 +447,7 @@ fn revalidate_resolution_payment_departure(txn: &mut RulesTxn) -> Result<(), Str
 
 /// CR 106.6, 107.3: the payment spends as a resolution cost, one with an {X}
 /// when its printed cost has one.
-fn resolution_use(
+pub(super) fn resolution_use(
     txn: &RulesTxn,
     payment: &ResolutionPayment,
 ) -> Result<payments::ManaUse, String> {
