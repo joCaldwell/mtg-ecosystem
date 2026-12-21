@@ -1329,12 +1329,13 @@ impl Walk<'_, '_> {
             {
                 Ok(())
             }
-            // CR 508.1c, 608.2c-d, 611.2b: "each of those creatures can't
-            // attack you for as long as it has a counter on it": each
-            // creature an enclosing choice chose, restricted alone, and
-            // always the effect's own controller (CR 109.5).
+            // CR 508.1c, 608.2c-d, 611.2b: "each of those permanents
+            // can't attack you for as long as it has a counter on it": each
+            // permanent an enclosing choice chose, restricted alone, and
+            // always from the effect's own controller (CR 109.5). Whether
+            // it is a creature is read as attackers are declared.
             (CombatProhibitionScope::Target { target }, R::CantAttackPlayer { player, .. })
-                if self.chosen_creatures(target)
+                if self.chosen_permanents(target)
                     && matches!(until, Until::AsLongAs { .. })
                     && player == Ref::controller(self.env.context) =>
             {

@@ -720,13 +720,9 @@ impl Checker<'_> {
                 Ok(true)
             }
             // CR 611.2b, 400.7a: "until you lose control of it": the one
-            // captured recipient, the spell and then the permanent it became;
-            // CR 122.1: or "for as long as it has a counter on it".
+            // captured recipient, the spell and then the permanent it became.
             (CondSite::Duration { single: true, .. }, Ref::Recipient) => {
-                require(
-                    counter_facts(filter) || facts_pred(filter, 0, Subject::Source),
-                    "recipient_filter",
-                )?;
+                require(facts_pred(filter, 0, Subject::Source), "recipient_filter")?;
                 Ok(true)
             }
             (
