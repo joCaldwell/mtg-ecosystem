@@ -405,7 +405,7 @@ test("the service enforces what each intent means, whatever the client sends", (
 test("a token copy enters untapped with no counters, damage or block (CR 707.2)", () => {
   const t = table(["id-squadron-hawk"], 1);
   const [ring, hawk] = field(t, "id-solring", "id-squadron-hawk");
-  t.act({ type: "batch", actions: [{ type: "attack", ids: [hawk], defender: 1 }, { type: "block", ids: [ring], attackers: [hawk] }, { type: "damage", ids: [ring], delta: 2 }] });
+  for (const action of [{ type: "attack", ids: [hawk], defender: 1 }, { type: "block", ids: [ring], attackers: [hawk] }, { type: "damage", ids: [ring], delta: 2 }] as PlaytestAction[]) t.act(action);
   t.act({ type: "tap", ids: [ring], tapped: true });
   t.act({ type: "counter", id: ring, name: "p1p1", delta: 3 });
   t.act({ type: "token", copy_id: ring });
