@@ -96,5 +96,12 @@ fn later_steps_act_on_an_earlier_steps_result() {
             "use 0 t=1 pay=2,3; atk 1->1; to_choice; pickc 4; settle",
             "zone 4=G0; life 1=11",
         ),
+        (
+            "forgotten creation draws what it discarded only if accepted",
+            &[record!("c26964c7-4259-4281-b450-f0c2ed34b37c")],
+            "0B Forgotten Creation; 0H Grizzly Bears*3; libs Island*8",
+            "to_choice; opt n; settle; chk hand 0=3; to_choice; opt y; settle",
+            "gy 0=4; hand 0=4",
+        ),
     ]);
 }

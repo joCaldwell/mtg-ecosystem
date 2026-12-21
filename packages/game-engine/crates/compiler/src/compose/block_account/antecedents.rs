@@ -478,7 +478,8 @@ impl Walker<'_> {
         }
 
         // CR 608.2c: the quantity is the number of objects the discard or
-        // sacrifice actually acted on.
+        // sacrifice actually acted on. An optional one is read only under
+        // its own "if you do".
         macro_rules! head {
             ($e:ident) => {
                 (
@@ -487,7 +488,9 @@ impl Walker<'_> {
                         || $e.for_each.is_some()
                         || $e.for_each_beyond.is_some()
                         || $e.for_each_vote.is_some(),
-                    $e.optional.is_some() || $e.decided_by.is_some() || $e.duration.is_some(),
+                    $e.decided_by.is_some()
+                        || $e.duration.is_some()
+                        || $e.optional.is_some() && !self.under_if_you_do(&prior, path),
                 )
             };
         }
@@ -514,6 +517,23 @@ impl Walker<'_> {
             return Err(no("amount:quantity:unproved"));
         }
         Ok(prior)
+    }
+
+    /// CR 118.12, 608.2c: whether `reader` stands under "if you do" of the
+    /// sentence that holds `producer`.
+    fn under_if_you_do(&self, producer: &str, reader: &str) -> bool {
+        let Some((own, _)) = reader.split_once("/steps/") else {
+            return false;
+        };
+        prior_sentence(own).as_deref() == producer.rsplit_once("/steps/").map(|(list, _)| list)
+            && self.paths.sentence(own).is_some_and(|sentence| {
+                sentence.condition_kind == Some(ast::SentenceConditionKind::If)
+                    && sentence
+                        .condition
+                        .as_deref()
+                        .and_then(super::super::control::decision_read)
+                        == Some((None, ast::PlayerFilterPrecedingAction::Performed))
+            })
     }
 
     /// CR 608.2e: a discard's actual belongs to the same member in the
