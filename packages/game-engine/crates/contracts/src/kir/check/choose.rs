@@ -249,7 +249,7 @@ impl Walk<'_, '_> {
                             if self.scan {
                                 Ok(())
                             } else {
-                                self.resolving_board_filter(filter, false, &self.bound)
+                                self.resolving_board_filter(filter, true, &self.bound)
                             }
                         })
                     }
