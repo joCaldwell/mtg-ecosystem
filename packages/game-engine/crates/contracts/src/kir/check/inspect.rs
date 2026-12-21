@@ -141,7 +141,8 @@ impl Walk<'_, '_> {
         else {
             return unaudited("unshown inspection source");
         };
-        let actor = player.is_you()
+        let actor = self.scan
+            || player.is_you()
             || matches!(player, PlayerExpr::ControllerOf { object: Ref::Target { slot } }
                 if self.env.targets.len() == 1 && *slot == 0);
         if !actor || viewer != player || *count == 0 {

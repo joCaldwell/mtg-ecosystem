@@ -548,6 +548,10 @@ impl Walk<'_, '_> {
         up_to: bool,
         child: &Node,
     ) -> Result<(), KirError> {
+        if self.scan {
+            self.player(chooser)?;
+            return self.control_body(child, true);
+        }
         // CR 608.2d, 800.4a/g: a player may choose to draw. If
         // that player has left, the draw cannot be performed.
         let own_draw = matches!(child.verb(), Some(Verb::Draw { player, .. })
@@ -567,18 +571,18 @@ impl Walk<'_, '_> {
             // own library. Once they leave, that library left with
             // them, so skipping the choice deprives no live player.
             self.player(chooser)?;
-            if !self.scan && !own_draw && !own_copy && !Self::own_library(child, chooser) {
+            if !own_draw && !own_copy && !Self::own_library(child, chooser) {
                 return unaudited("target controller choice outside their library");
             }
         } else {
             self.control_player(chooser, !own_draw)?;
-            if !self.scan && !own_draw && !own_copy {
+            if !own_draw && !own_copy {
                 self.decider(chooser, false)?;
             }
         }
         // CR 118.3, 608.2d: the continuation decides before asking
         // whether the action can be started.
-        if !self.scan && !crate::kir::optional_feasible(child) {
+        if !crate::kir::optional_feasible(child) {
             return unaudited("optional action feasibility");
         }
         self.control_body(child, true)

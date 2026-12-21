@@ -466,6 +466,9 @@ impl Walk<'_, '_> {
                     return unaudited("copied permanent reference");
                 }
                 self.expect(of, &[RefKind::Object], "copied permanent")?;
+                if self.scan {
+                    return Ok(());
+                }
                 for exception in exceptions {
                     match exception {
                         // CR 707.9a, 602.1: "this ability" names a printed
@@ -539,12 +542,15 @@ impl Walk<'_, '_> {
         rule: &ReplacementRule,
         until: &Until,
     ) -> Result<MoveSubject<u32, u32>, KirError> {
-        if self.env.context != Context::Spell || *until != Until::EndOfTurn {
+        if !self.scan && (self.env.context != Context::Spell || *until != Until::EndOfTurn) {
             return unaudited("resolving move replacement context or duration");
         }
         let Some(subject) = rule.battlefield_exile_subject() else {
             return unaudited("resolving move replacement scope or destination");
         };
+        if self.scan {
+            return Ok(subject);
+        }
         if let MoveSubject::Captured { objects: step, .. } = &subject
             && !matches!(self.steps.get(*step as usize), Some(Some(producer))
                 if producer.signature.is_some_and(|s| s.verb == EvaluatedVerb::Damage))

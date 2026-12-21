@@ -156,7 +156,7 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         let kind = match participant {
             Ref::Controller { .. } => RefKind::Player,
-            Ref::Target { slot: 0 } if self.env.targets.len() == 1 => RefKind::Object,
+            Ref::Target { slot: 0 } if self.scan || self.env.targets.len() == 1 => RefKind::Object,
             _ => return unaudited("manifest dread participant"),
         };
         if self.action.is_some() {
