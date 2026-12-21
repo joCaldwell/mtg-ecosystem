@@ -4,6 +4,7 @@ use crate::file_lock::FileLock;
 use crate::{
     broker::Broker,
     ipc::{WorkerCommand, WorkerReply},
+    policy::SeatMode,
     protocol::{ResumeState, RulesResult},
     registry::MatchRegistry,
     start::{MAX_BOARD_REQUEST_BYTES, MAX_REQUEST_BYTES, MAX_START_BYTES, MatchStart, bounded},
@@ -39,20 +40,31 @@ pub struct Binding {
     pub start: BindingStart,
     pub human_origin: String,
 }
-/// Seat 0 is the human's; seats 1-3 are the bots'.
+/// Seat 0 is the human's; the worker answers for seats 1-3.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BindingStart {
     Decks([Decklist; 4]),
-    Board(Box<BoardStart>),
+    Board {
+        board: Box<BoardStart>,
+        /// Seats 1-3; an unused seat's mode says nothing.
+        opponents: [SeatMode; 3],
+    },
 }
 impl BindingStart {
     /// The most one request line carrying this start may hold.
     pub(crate) fn max_request_bytes(&self) -> usize {
         match self {
             Self::Decks(_) => MAX_REQUEST_BYTES,
-            Self::Board(_) => MAX_BOARD_REQUEST_BYTES,
+            Self::Board { .. } => MAX_BOARD_REQUEST_BYTES,
         }
+    }
+    fn seats(&self) -> [SeatMode; 4] {
+        let [a, b, c] = match self {
+            Self::Decks(_) => [SeatMode::Bot; 3],
+            Self::Board { opponents, .. } => *opponents,
+        };
+        [SeatMode::Person, a, b, c]
     }
 }
 #[derive(Default, Serialize, Deserialize)]
@@ -227,11 +239,13 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
     }
     let decks = match &binding.start {
         BindingStart::Decks(decks) => decks,
-        BindingStart::Board(board) if dynamic && bounded(board) => {
+        BindingStart::Board { board, opponents }
+            if dynamic && bounded(board) && !opponents.contains(&SeatMode::Person) =>
+        {
             let board = board.clone();
             return Ok(MatchStart::Board { board, seed });
         }
-        BindingStart::Board(_) => return Err("unsupported lifecycle board".into()),
+        BindingStart::Board { .. } => return Err("unsupported lifecycle board".into()),
     };
     for deck in decks {
         let unique = deck
@@ -621,10 +635,7 @@ pub async fn run(root: &Path) -> Result<(), String> {
         catalog: registry.match_path(&binding.id)?.join("catalog.json"),
         config: Some(registry.match_path(&binding.id)?.join("config.json")),
         automation: crate::policy::Automation {
-            seats: {
-                use crate::policy::SeatMode::{Bot, Person};
-                [Person, Bot, Bot, Bot]
-            },
+            seats: binding.start.seats(),
             pace: std::time::Duration::from_millis(
                 std::env::var("MULTIVERSE_BOT_PACE_MS")
                     .ok()

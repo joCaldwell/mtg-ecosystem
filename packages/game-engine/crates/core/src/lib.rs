@@ -94,8 +94,7 @@ pub use engine::{
     BOARD_PROFILE, BoardAdmissionError, BoardCard, BoardCommander, BoardCopyOf, BoardExile,
     BoardFaceDown, BoardHandle, BoardHost, BoardPermanent, BoardPermanentKind, BoardPlayer,
     BoardRefusal, BoardRefusalCode, BoardSeat, BoardStart, BoardSubject, BoardToken, ChoiceAsk,
-    EntrySelection,
-    UnexplainedFact, inspect_board,
+    EntrySelection, UnexplainedFact, inspect_board,
 };
 pub use engine::{
     ChooseValueKind, CostZone, DoorHalf, EffectMark, EffectMarkIcon, EffectMarkTone,

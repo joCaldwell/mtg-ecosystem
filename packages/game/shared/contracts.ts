@@ -57,12 +57,18 @@ export type GameOutcome = { kind: "win"; winner: 0 | 1 | 2 | 3 } | { kind: "draw
  * host absence it counts toward neither lifetime nor think time.
  * `owner_ended`: the owner ended the game; it is interrupted with no result. */
 export type GamePause = "consumer_failed" | "rule_fault" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused" | "owner_ended";
+/** Who answers for seats 1-3 (Rust `SeatMode`): `passive` does nothing. An
+ * unused seat's says nothing. */
+export type Opponents = [OpponentMode, OpponentMode, OpponentMode];
+export type OpponentMode = "bot" | "passive";
 export interface GameRecord {
   id: string;
   /** The human's deck, seat 0; for a board, the deck whose playtest it came from. */
   deck: GameDeck;
   /** Seats 1-3. Null: the game began from a board, which no record carries. */
   bots: [SeatDeck, SeatDeck, SeatDeck] | null;
+  /** How a board game's seats 1-3 play; a deck game's are bots. */
+  opponents?: Opponents;
   identity: GameIdentity;
   /** The match's own catalog, as its host first reported it; under the
    * dynamic profile it is the projection of its cards, not `identity`'s. */

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import type { BoardStart } from "@multiverse/game-server-sdk";
-import type { BoardAdmission, GameAdmission, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, HumanSeatResult, NativeGameAdapter, NativeGameStatus, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
+import type { BoardAdmission, GameAdmission, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, HumanSeatResult, NativeGameAdapter, NativeGameStatus, Opponents, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
 import { openGame } from "../shared/open-game.ts";
 import { precon, precons } from "./precons.ts";
 import { collectOpening, validOpeningReads } from "./relay-protocol.ts";
@@ -602,12 +602,12 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       ? validateOpening(openingAdapter, verified, opening) : undefined;
     return { game, ...(safeOpening ? { opening: safeOpening } : {}) };
   }
-  /** Starts a game from a board, with bots in seats 1-3. `deckId` is the deck
+  /** Starts a game from a board, `opponents` in seats 1-3. `deckId` is the deck
    * whose playtest the board came from. */
-  async function launchBoard(actor: Actor, board: BoardStart, deckId: number, requestId: string, server?: string): Promise<GameLaunchResult<BoardAdmission>> {
+  async function launchBoard(actor: Actor, board: BoardStart, opponents: Opponents, deckId: number, requestId: string, server?: string): Promise<GameLaunchResult<BoardAdmission>> {
     if (closed) return { admission: unavailable("native_unavailable") };
     validLaunch(requestId, server);
-    const inputHash = hash([{ board, deck_id: deckId }, server ?? null]);
+    const inputHash = hash([{ board, opponents, deck_id: deckId }, server ?? null]);
     const previous = await sql(() => launched(actor, requestId, inputHash));
     // Resuming a board game never answers for a deck.
     if (previous) return resume(actor, previous.id) as Promise<GameLaunchResult<BoardAdmission>>;
@@ -622,7 +622,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       const host = adapterFor({ server });
       if (!host || !browserQualified({ server }, host) || !sameIdentity(admission.identity, host.identity)) return null;
       requireNoOpenGame(actor);
-      const fresh = newRecord(deck, null, admission.identity, server);
+      const fresh: GameRecord = { ...newRecord(deck, null, admission.identity, server), opponents };
       insertLaunch(actor, requestId, inputHash, fresh);
       db.prepare("INSERT INTO game_boards(game_id,board_json) VALUES(?,?)").run(fresh.id, JSON.stringify(board));
       return fresh;

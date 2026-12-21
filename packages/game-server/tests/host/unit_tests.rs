@@ -2335,6 +2335,9 @@ mod worker {
                 };
                 (0..n).map(card).collect()
             };
+            if seat == 3 {
+                return serde_json::json!("unused");
+            }
             serde_json::json!({"playing": {
                 "life": "31", "starting_life": "40", "poison": "0", "energy": "0", "mana": {},
                 "citys_blessing": false, "ring_temptations": "0", "commanders": [],
@@ -2345,9 +2348,9 @@ mod worker {
             let board = serde_json::from_value(serde_json::json!({
                 "seats": seats, "active": 0, "turn": 6, "step": "precombat_main", "lands_played": 0,
                 "battlefield": [{"handle": "bears", "kind": {"card": {"oracle_id": BEARS}},
-                    "owner": 0, "controller": 0, "entered_this_turn": false, "ready": true,
+                    "owner": 1, "controller": 1, "entered_this_turn": false, "ready": true,
                     "tapped": false, "damage": damage, "counters": [], "unlocked": [],
-                    "prepared": false, "monstrous": false, "goaded_by": [], "back_face": false,
+                    "prepared": false, "monstrous": false, "goaded_by": [2], "back_face": false,
                     "phased_out": false, "ring_bearer": false, "unexplained": []}],
                 "unexplained": []}))
             .unwrap();
@@ -2386,6 +2389,22 @@ mod worker {
             worker.submit(seat, command, now(&worker)).unwrap();
             settle(&mut worker);
         }
+        // CR 508.1d: the passive seat's goaded bears must attack seat 0. The turn
+        // after seat 2's is seat 0's, not the unused seat's.
+        worker.set_automation(super::seats("passive,passive,bot,bot"));
+        worker.step_budget = Duration::ZERO;
+        let turn = |worker: &Worker| observe(&worker.game, 0).unwrap().view.turn.number;
+        for _ in 0..1000 {
+            if turn(&worker) == 9 {
+                break;
+            }
+            worker.step(Instant::now(), Worker::advance).unwrap();
+        }
+        let view = observe(&worker.game, 0).unwrap().view;
+        assert_eq!(
+            (view.turn.number, view.turn_owner, &view.players[0].life),
+            (9, PlayerId(0), &29.into())
+        );
         let (head, state) = (worker.head.clone(), worker.state_sha256().unwrap());
         drop(worker);
         let recovered = Worker::recover(&temp.pod(), cards, "a1", Instant::now()).unwrap();

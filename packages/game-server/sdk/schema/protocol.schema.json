@@ -1214,6 +1214,17 @@
           "description": "CR 302.6: held by this controller since that player's own last turn\nbegan.",
           "type": "boolean"
         },
+        "remembered": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntrySelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 614.12a: what was chosen as it entered, from the answers a\n[`ChoiceAsk`] lists."
+        },
         "ring_bearer": {
           "type": "boolean"
         },
@@ -1458,7 +1469,6 @@
             "not_main_phase",
             "out_of_turn_range",
             "face_down_kind_unknown",
-            "remembers_choice",
             "remembers_paid_cost",
             "remembers_exiled_card",
             "remembers_x",
@@ -1468,8 +1478,6 @@
             "token_not_loaded",
             "token_size_unknown",
             "too_many_tokens",
-            "seat_unused",
-            "no_opponent",
             "illegal_attachment",
             "no_loyalty",
             "saga_finished",
@@ -1557,6 +1565,40 @@
           "type": "string"
         },
         {
+          "additionalProperties": false,
+          "description": "CR 607.2d: no legal choice was given for it. `ask` is `None` when no\nanswer can load, such as a chosen player.",
+          "properties": {
+            "remembers_choice": {
+              "additionalProperties": false,
+              "properties": {
+                "ask": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ChoiceAsk"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "ask"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "remembers_choice"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "no_opponent",
+          "description": "CR 104.2a: fewer than two seats play.",
+          "type": "string"
+        },
+        {
           "const": "bad_reference",
           "description": "A seat or handle that names nothing on this board.",
           "type": "string"
@@ -1637,12 +1679,6 @@
     "BoardSeat": {
       "oneOf": [
         {
-          "enum": [
-            "unused"
-          ],
-          "type": "string"
-        },
-        {
           "additionalProperties": false,
           "properties": {
             "playing": {
@@ -1653,6 +1689,11 @@
             "playing"
           ],
           "type": "object"
+        },
+        {
+          "const": "unused",
+          "description": "Starts as a player who has left the game (CR 800.4a).",
+          "type": "string"
         }
       ]
     },
@@ -2857,6 +2898,72 @@
       ],
       "type": "string"
     },
+    "ChoiceAsk": {
+      "description": "What a permanent's controller chose as it entered, with every legal\nanswer. A game offers the same ones when it enters.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "choose": {
+              "const": "color",
+              "type": "string"
+            },
+            "options": {
+              "items": {
+                "$ref": "#/$defs/Color"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "choose",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "choose": {
+              "const": "creature_type",
+              "type": "string"
+            },
+            "options": {
+              "items": {
+                "$ref": "#/$defs/CreatureType"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "choose",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 614.12c: the printed anchor words, in print order.",
+          "properties": {
+            "choose": {
+              "const": "word",
+              "type": "string"
+            },
+            "options": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "choose",
+            "options"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ChoiceGroup": {
       "additionalProperties": false,
       "properties": {
@@ -3322,6 +3429,10 @@
         "deathtouch",
         "zero_toughness"
       ],
+      "type": "string"
+    },
+    "CreatureType": {
+      "description": "A validated choice from CR 205.3m, serialized by its printed name.",
       "type": "string"
     },
     "DamageEffectKind": {

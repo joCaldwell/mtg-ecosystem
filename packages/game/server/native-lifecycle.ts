@@ -103,9 +103,9 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
   };
   /** The board of a match this host already began to create. */
   const savedBoard = (directory: string): BoardStart => {
-    const saved = JSON.parse(readPrivate(join(directory, "binding.json"), MAX_START_BYTES)) as { start?: { board?: BoardStart } };
+    const saved = JSON.parse(readPrivate(join(directory, "binding.json"), MAX_START_BYTES)) as { start?: { board?: { board: BoardStart } } };
     if (!saved.start?.board) throw unavailable();
-    return saved.start.board;
+    return saved.start.board.board;
   };
   const stopRunning = async (state: Running) => {
     state.stopping = true;
@@ -131,7 +131,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         const directory = root(game); privateDirectory(directory);
         const epoch = generation(directory);
         const decks = game.bots && [game.deck, ...game.bots];
-        const immutableBinding = JSON.stringify([decks ?? game.deck.sha256, game.identity, options.humanOrigin]);
+        const immutableBinding = JSON.stringify([decks ?? [game.deck.sha256, game.opponents], game.identity, options.humanOrigin]);
         cause = "state_unavailable";
         const previous = running.get(game.id);
         if (previous) { if (previous.binding !== immutableBinding || previous.stopping) throw unavailable(); await previous.ready; signal.throwIfAborted(); return; }
@@ -141,7 +141,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
           if (commanders.length < 1 || commanders.length > 2 || deck.cards.some(c => c.role === "companion")) throw unavailable();
           return { commanders: commanders.map(c => c.oracle_id), cards: deck.cards.map(c => ({ oracle_id: c.oracle_id, count: c.quantity })) };
         });
-        const start = native ? { decks: native } : { board: board ?? savedBoard(directory) };
+        const start = native ? { decks: native } : { board: { board: board ?? savedBoard(directory), opponents: game.opponents } };
         cause = "startup_failure";
         const bindingPayload = { version: 1, generation: epoch, id: game.id, ...game.identity, deck_sha256: game.deck.sha256, human_origin: options.humanOrigin, start };
         let preparedCatalogSha: string | undefined;
