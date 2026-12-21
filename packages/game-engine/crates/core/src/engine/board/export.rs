@@ -232,7 +232,7 @@ impl Export<'_> {
             .iter()
             .map(|object| self.permanent(object))
             .collect::<Result<Vec<_>, _>>()?;
-        self.counter_order(&permanents)?;
+        self.ability_order(&permanents)?;
         let mut seats = [const { BoardSeat::Unused }; 4];
         for (seat, (player, facts)) in (0..4).map(PlayerId).zip(seats.iter_mut().zip(&**players)) {
             if txn.is_live(seat) {
@@ -509,9 +509,8 @@ impl Export<'_> {
         if entry_selection.is_some() && remembered.is_none() {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::RememberedChoice);
         }
-        let paid = |fact: &RememberedFact| {
-            matches!(fact, RememberedFact::PaidCost | RememberedFact::X)
-        };
+        let paid =
+            |fact: &RememberedFact| matches!(fact, RememberedFact::PaidCost | RememberedFact::X);
         if inspect::lasting_faces(values.definition, shown, down)
             .iter()
             .any(|face| face.remembered_facts().iter().any(paid))
@@ -635,7 +634,9 @@ impl Export<'_> {
         }
         let merged = |copy: &CopiedValues| matches!(copy, CopiedValues::Merged { .. });
         let own_token = rules.tokens.get(&listed(object).card);
-        let origin = values.card.and_then(|card| Some((card, rules.tokens.get(&card)?)));
+        let origin = values
+            .card
+            .and_then(|card| Some((card, rules.tokens.get(&card)?)));
         // CR 707.3: what the token it copies, or is, was made from.
         let made_from = match origin.map(|(_, token)| &token.spec) {
             Some(TokenTemplate::TokenCopy { original_copy, .. }) => original_copy.as_ref(),
@@ -683,12 +684,15 @@ impl Export<'_> {
         Ok(kept.get(&object.id) == Some(&object.controller))
     }
 
-    /// CR 613.7c: loading gives a keyword counter its permanent's time.
-    fn counter_order(&mut self, permanents: &[&Object]) -> Result<(), String> {
+    /// CR 613.7: loading gives a keyword counter its permanent's time, and a
+    /// card that grants from a graveyard one before every permanent's.
+    fn ability_order(&mut self, permanents: &[&Object]) -> Result<(), String> {
         let is_keyword = |stack: &CounterStack| matches!(stack.kind, CounterKind::Keyword { .. });
-        let mut counted = permanents.to_vec();
-        counted.retain(|object| object.counters.iter().any(is_keyword));
-        if counted.is_empty() {
+        let grants = |object: &Object| {
+            object.keyword_timestamp.is_some() && matches!(object.zone, Zone::Graveyard { .. })
+        };
+        let mut objects = self.txn.state.rules.objects.values();
+        if !objects.any(|object| grants(object) || object.counters.iter().any(is_keyword)) {
             return Ok(());
         }
         // The effects are dropped by their own kinds.
@@ -696,6 +700,10 @@ impl Export<'_> {
         now.rules_mut().effects.clear();
         let mut loaded = now.fork();
         for object in loaded.rules_mut().objects.values_mut() {
+            if grants(object) {
+                // Times start at 1.
+                object.keyword_timestamp = Some(0);
+            }
             if let Some(time) = object.keyword_timestamp {
                 let counters = object.counters.iter_mut();
                 counters
@@ -703,14 +711,17 @@ impl Export<'_> {
                     .for_each(|stack| stack.timestamp = time);
             }
         }
-        for object in counted {
+        for object in permanents {
             let keywords = |txn: &RulesTxn| -> Result<BTreeSet<_>, String> {
                 Ok(txn.current_keywords(object.id)?.into_iter().collect())
             };
-            if keywords(&now)? != keywords(&loaded)?
-                && let Some(at) = self.row(object.id)
-            {
-                self.drop_fact(at, None, DropKind::CounterOrder);
+            let granted = now.granted_abilities(object.id, None)?;
+            let then = loaded.granted_abilities(object.id, None)?;
+            let same = granted.len() == then.len()
+                && granted.iter().all(|ability| then.contains(ability))
+                && keywords(&now)? == keywords(&loaded)?;
+            if let (false, Some(at)) = (same, self.row(object.id)) {
+                self.drop_fact(at, None, DropKind::AbilityOrder);
             }
         }
         Ok(())

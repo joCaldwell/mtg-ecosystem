@@ -92,7 +92,9 @@ pub enum BoardExile {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<PlayerId>,
     },
-    Foretold { this_turn: bool },
+    Foretold {
+        this_turn: bool,
+    },
     FaceDown,
 }
 
@@ -388,9 +390,10 @@ pub enum DropKind {
     AddedPhase,
     /// Mana with a limit on its use, or that a step's end doesn't empty.
     ManaRule,
-    /// CR 613.7c: a keyword counter older than an effect that removes it, or
-    /// younger, unlike its permanent.
-    CounterOrder,
+    /// CR 613.7: its keywords or granted abilities depend on when a keyword
+    /// counter was put on it, or when a card that grants them from a
+    /// graveyard went there.
+    AbilityOrder,
     NeverPhasesIn,
     /// An ability of it that works once a turn was used this turn.
     UsedThisTurn,

@@ -406,12 +406,7 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
         at,
         Code::StatusUnknown,
     );
-    let entered = entered_face(
-        card,
-        shown,
-        back.is_some(),
-        permanent.face_down.is_some(),
-    );
+    let entered = entered_face(card, shown, back.is_some(), permanent.face_down.is_some());
     match entered.entry_choice() {
         Some(_) if permanent.nothing_chosen => {
             out.unless(permanent.remembered.is_none(), at, Code::BadValue);
