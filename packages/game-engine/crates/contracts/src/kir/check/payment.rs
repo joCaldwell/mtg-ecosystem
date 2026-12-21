@@ -153,6 +153,38 @@ impl Walk<'_, '_> {
             self.bound.pop();
             return result;
         }
+        if let ResolutionCost::Object {
+            cost: ObjectCost::Source { action },
+        } = payment
+        {
+            // CR 400.7, 603.10a: a self-death trigger functions on the
+            // battlefield but its "it" would name the graveyard successor.
+            if self.env.source_zone != FunctioningZone::Battlefield
+                || !matches!(self.env.context, Context::Triggered | Context::Activated)
+                || self.env.event.is_some_and(|event| {
+                    event.alternatives().any(|e| {
+                        e.looks_back()
+                            && e.object().is_some_and(|p| {
+                                p.0.contains(&Atom::Is {
+                                    object: Ref::Source,
+                                })
+                            })
+                    })
+                })
+            {
+                return unaudited("payment:source_not_on_battlefield");
+            }
+            if !matches!(node, Node::IfPays { required: true, .. })
+                || !payer.is_you()
+                || !matches!(
+                    *action,
+                    ChosenCostAction::Sacrifice | ChosenCostAction::EXILE_FROM_BATTLEFIELD
+                )
+            {
+                return unaudited("unsupported source payment");
+            }
+            return self.control_body(body, true);
+        }
         if matches!(node, Node::IfPays { required: true, .. })
             && !matches!(
                 payment,

@@ -5,8 +5,7 @@ use super::*;
 /// instruction of the preceding sentence: a sentence of instructions, bare or
 /// (for "if you do") under its own "if" condition, exactly one of them
 /// optional and none decided by another player. "If
-/// you do" after a bare mandatory sacrifice ("Sacrifice a creature. If you
-/// do, ...") refers to whether that sacrifice was performed.
+/// you do" after a mandatory payment reads its start (CR 118.12).
 pub(super) fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
     paths.nodes().all(|(path, node)| {
         let ast::AbilityNode::Sentence(sentence) = node else {
@@ -28,6 +27,14 @@ pub(super) fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         let Some(prior) = prior_sentence(path).and_then(|prior| paths.sentence(&prior)) else {
             return false;
         };
+        // CR 118.12: imperative exile prints no payer. Only "If you do"
+        // can read it, and lowering must prove the exact source reference.
+        if who.is_none()
+            && outcome == ast::PlayerFilterPrecedingAction::Performed
+            && super::super::control::exile_payment(prior, sentence)
+        {
+            return true;
+        }
         // CR 608.2d: a separately printed decider is read only by a
         // sentence that names its player (checked where it lowers).
         decider_field(prior, outcome).is_some()

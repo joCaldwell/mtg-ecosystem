@@ -105,7 +105,7 @@ use payments::reads_x;
 pub(super) use payments::{payment, sentence_payment};
 use peel::Repeat;
 pub(crate) use peel::{announced_decider, may_decider, reflexive_sacrifice};
-pub(super) use peel::{pays_x, peel, peel_at};
+pub(super) use peel::{exile_payment, pays_x, peel, peel_at};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
@@ -163,12 +163,17 @@ enum Kind<'e> {
 enum PaymentStep<'e> {
     Pay(&'e ast::EffectPayCost),
     Sacrifice(&'e ast::EffectSacrifice),
+    Exile,
 }
 
 impl PaymentStep<'_> {
-    /// CR 609.3, 701.21a: a mandatory sacrifice must happen if possible.
+    /// CR 118.12: a mandatory payment must start if possible.
     fn required(self) -> bool {
-        matches!(self, Self::Sacrifice(sacrifice) if sacrifice.optional.is_none())
+        match self {
+            Self::Pay(_) => false,
+            Self::Sacrifice(sacrifice) => sacrifice.optional.is_none(),
+            Self::Exile => true,
+        }
     }
 }
 
