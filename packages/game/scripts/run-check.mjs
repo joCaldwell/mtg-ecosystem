@@ -1,10 +1,12 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureFixturesPrepared } from './prepare-fixtures.mjs';
 
 const pkgDir = fileURLToPath(new URL('../', import.meta.url));
 const tsc = join(pkgDir, 'node_modules', 'typescript', 'bin', 'tsc');
-const vite = join(pkgDir, 'node_modules', 'vite', 'bin', 'vite.js');
+const noCache = process.env.MTG_ENGINE_GATE_NO_CACHE === '1';
+const typecheckOnly = process.argv.includes('--typecheck');
 
 function run(label, cmd, args) {
   return new Promise((resolve) => {
@@ -17,20 +19,26 @@ function run(label, cmd, args) {
   });
 }
 
-// Prepare qualified fixtures once; all downstream checks read generated/ without writing it.
-const prep = await run('prepare:fixtures', process.execPath, ['scripts/prepare-fixtures.mjs']);
-if (prep.out) process.stdout.write(prep.out);
-if (prep.err) process.stderr.write(prep.err);
-if (prep.code !== 0) process.exit(prep.code);
+if (!typecheckOnly) {
+  // Prepare qualified fixtures once; all downstream checks read generated/ without writing it.
+  await ensureFixturesPrepared({ force: noCache });
+}
 
-const results = await Promise.all([
-  run('tsc:web', process.execPath, [tsc, '--noEmit']),
-  run('tsc:server', process.execPath, [tsc, '-p', 'tsconfig.server.json', '--noEmit']),
-  run('boundaries:web', process.execPath, ['scripts/check-boundaries.ts']),
-  run('boundaries:ui', process.execPath, ['../game-ui/scripts/check-boundaries.mjs']),
-  run('test', process.execPath, ['--test', 'tests/*.test.ts', 'test/*.test.ts']),
-  run('vite:build', process.execPath, [vite, 'build']),
-]);
+const noCacheFlags = noCache ? ['--incremental', 'false'] : [];
+const steps = [
+  run('tsc:web', process.execPath, [tsc, '--noEmit', ...noCacheFlags]),
+  run('tsc:server', process.execPath, [tsc, '-p', 'tsconfig.server.json', '--noEmit', ...noCacheFlags]),
+];
+if (!typecheckOnly) {
+  steps.push(
+    run('boundaries:web', process.execPath, ['scripts/check-boundaries.ts']),
+    run('boundaries:ui', process.execPath, ['../game-ui/scripts/check-boundaries.mjs']),
+    run('test', process.execPath, ['--test', 'tests/*.test.ts', 'test/*.test.ts']),
+    run('vite:build', process.execPath, ['scripts/build-web.mjs', '--skip-fixtures']),
+  );
+}
+
+const results = await Promise.all(steps);
 
 let failed = false;
 for (const r of results) {

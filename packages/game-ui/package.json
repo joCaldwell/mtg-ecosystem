@@ -18,7 +18,7 @@
     "react": ">=19 <20"
   },
   "scripts": {
-    "check": "npm run typecheck && node scripts/check-boundaries.mjs && npm test",
+    "check": "node scripts/run-check.mjs",
     "test": "node --test tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck"

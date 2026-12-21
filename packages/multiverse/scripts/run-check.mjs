@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ensureSdkBuilt } from "../../game-server/sdk/scripts/build.mjs";
 
 const pkgDir = fileURLToPath(new URL("../", import.meta.url));
 const tsc = join(pkgDir, "node_modules", "typescript", "bin", "tsc");
+const noCache = process.env.MTG_ENGINE_GATE_NO_CACHE === "1";
 
 function run(label, cmd, args) {
   return new Promise((resolve) => {
@@ -17,15 +19,12 @@ function run(label, cmd, args) {
 }
 
 // The game SDK is built from its tracked Rust export (no-op when current by digest).
-const sdk = await run("sdk:build", process.execPath, [join(pkgDir, "..", "game-server", "sdk", "scripts", "build.mjs")]);
-if (sdk.code !== 0) {
-  process.stderr.write(sdk.out + sdk.err);
-  process.exit(sdk.code);
-}
+ensureSdkBuilt({ force: noCache, quiet: true });
 
+const noCacheFlags = noCache ? ["--incremental", "false"] : [];
 const results = await Promise.all([
-  run("tsc:server", process.execPath, [tsc, "--noEmit"]),
-  run("tsc:web", process.execPath, [tsc, "-p", "web", "--noEmit"]),
+  run("tsc:server", process.execPath, [tsc, "--noEmit", ...noCacheFlags]),
+  run("tsc:web", process.execPath, [tsc, "-p", "web", "--noEmit", ...noCacheFlags]),
   run("test", process.execPath, ["--test", "test/**/*.test.ts"]),
 ]);
 
