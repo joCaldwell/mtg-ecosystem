@@ -782,7 +782,14 @@ pub(crate) fn may_decider(step: &ast::Effect) -> Option<Option<&ast::PlayerRef>>
 /// CR 115.1, 601.2c: a chooser that is a target player is announced with
 /// the spell's other targets, so the peeled step keeps it for
 /// [`announced_decider`] to bind before the step lowers.
+///
+/// "Each player may put a counter on a creature they control" keeps its may:
+/// it is each player's own choice of none.
 fn peel_may(step: &mut ast::Effect, path: &str) -> Option<Option<String>> {
+    if matches!(step, ast::Effect::PutCounters(put) if crate::rules::member_placement(put).is_some())
+    {
+        return None;
+    }
     let (optional, chooser) =
         may_fields!(step, effect => (&mut effect.optional, &mut effect.decided_by), return None);
     optional.take()?;

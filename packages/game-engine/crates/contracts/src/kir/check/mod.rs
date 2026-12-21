@@ -344,6 +344,8 @@ struct StepProducer {
     /// CR 701.17c: the player a mill step's cards belong to, the only one
     /// who may pick among them.
     miller: Option<PlayerExpr>,
+    /// CR 122.6: what a step that puts counters puts them on.
+    placed_on: Option<SetExpr>,
     singleton_move: bool,
     /// A later read of the step finds at most one object, in a public zone
     /// (CR 400.7j, [`signatures::object_result`]).
@@ -370,6 +372,7 @@ impl StepProducer {
                 },
                 result_zone: None,
                 miller: None,
+                placed_on: None,
                 singleton_move: false,
                 single_object: false,
                 settled_group_movement: false,
@@ -392,6 +395,7 @@ impl StepProducer {
                 Verb::Mill { player, .. } => Some(player.clone()),
                 _ => None,
             },
+            placed_on: verb.sole_counter_part().map(|part| part.on.clone()),
             singleton_move,
             single_object: signatures::object_result(verb) == Some(signatures::ObjectResult::One),
             settled_group_movement: node.verb().and_then(group_movement_player).is_some(),

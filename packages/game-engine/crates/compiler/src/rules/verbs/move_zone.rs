@@ -175,6 +175,22 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         if who.is_some() {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
+        // CR 110.2a: the chosen cards enter under your control.
+        if *controller != Some(ast::EffectMoveZoneController::Owner)
+            && let Some(set) = crate::operands::chosen_objects(what)
+        {
+            uncountered()?;
+            return Ok(cx.act(Verb::Move {
+                what: set,
+                to: Destination::Battlefield {
+                    face_down: None,
+                    controller: PlayerExpr::you(cx.context),
+                    tapped: *tapped == Some(true),
+                    counters: vec![],
+                    attacking,
+                },
+            }));
+        }
         if let Some(set) = card_result::counted_group(cx, what) {
             if controller.is_some() || tapped.is_some() || entry.is_some() {
                 return Err(step("move-zone", "counted_entry_modifier"));

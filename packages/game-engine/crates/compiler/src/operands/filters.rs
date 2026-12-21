@@ -14,7 +14,7 @@ pub(crate) fn lower_board_set(
     context: Context,
     announced: bool,
 ) -> Result<SetExpr, Failure> {
-    if let Some(rest) = picked_rest(what) {
+    if let Some(rest) = picked_rest(what, false) {
         return Ok(rest);
     }
     let filter = match what {

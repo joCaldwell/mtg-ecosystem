@@ -217,6 +217,9 @@ test('an activation completing between views is named once unless withdrawn', ()
   const borrowed = view({ objects: [card('r', 'relic', field, 1, { granted_abilities: [{ grantor_oracle_id: 'bear', kind: 'activated', text: 'From Bear: {T}', id: { grant: 'borrowed', grantor: 'r', member: 'x', change: 0, static_ability: 0, position: { kind: 'activated', index: 0 } } }] })] });
   const [lent, used] = steps(borrowed, borrowed);
   assert.deepEqual(lines(observeLog(null, 'match', [lent!, { ...used!, events: [{ ...push, ability: { ...push.ability, oracle_id: 'bear' } }, end] }])), expected);
+  // Core names the source apart from the lender, so it keeps the name after it has left too.
+  const departed = { ...push, ability: { ...push.ability, oracle_id: 'bear', source_oracle_id: 'relic', source: { announced: 'gone', current: null } } };
+  assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [departed, end] }])), expected);
   // Thraben Gargoyle: its transform ability turns the source over as it resolves, and keeps the name it was activated under, whenever the source turned.
   const side = (active_face: 'front' | 'back') => view({ objects: [card('r', 'gargoyle', field, 1, { faces: { layout: 'transforming', front_name: 'Thraben Gargoyle', back_name: 'Stonewing Antagonizer', active_face } })] });
   const up = { ...push, ability: { ...push.ability, oracle_id: 'gargoyle' } }, waits = (v: View) => ({ ...v, stack: [spell('', 1, { handle: 'k', spell: null, ability: up.ability })] });
