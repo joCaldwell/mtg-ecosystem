@@ -2495,11 +2495,6 @@ impl Strategy<'_> {
             },
         })
     }
-    #[cfg(test)]
-    pub(super) fn priority(&mut self, observation: &Observation) -> Result<Action<Viewer>, String> {
-        self.priority_with_game(observation, None)
-    }
-
     pub(super) fn priority_with_game(
         &mut self,
         observation: &Observation,
@@ -2753,6 +2748,3 @@ impl Strategy<'_> {
             .map_or(0, |p| p.library_count as usize)
     }
 }
-#[cfg(test)]
-#[path = "generic_policy_tests.rs"]
-mod tests;

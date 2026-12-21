@@ -10,8 +10,6 @@
 //! or a referent KIR cannot name here, rejects at a located operand code.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-#[cfg(test)]
-use crate::reference_trace::{self, Bound};
 use crate::references::{self, Resolved};
 use crate::resolution::vocabulary::{PlayerRelation, RefEntry, ResolvedRef};
 
@@ -218,10 +216,7 @@ fn unmeasured_board_set(
 
 /// CR 608.2c: the object `object` names.
 pub(super) fn resolve(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
-    let resolved = convert(cx, object, false)?;
-    #[cfg(test)]
-    record(cx, object, &resolved);
-    Ok(resolved)
+    convert(cx, object, false)
 }
 
 /// The permanent `object` names when a step acts on it. A cast spell, or a
@@ -259,8 +254,6 @@ pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
             },
         ));
     }
-    #[cfg(test)]
-    record(cx, object, &resolved);
     Ok(resolved)
 }
 
@@ -311,8 +304,6 @@ pub(super) fn own_graveyard_card(
     if moved(cx, Ref::Target { slot }) {
         return Err(operand("object", "pronoun:moved_target"));
     }
-    #[cfg(test)]
-    record(cx, object, &Ref::Target { slot });
     Ok(Some(slot))
 }
 
@@ -455,8 +446,6 @@ pub(super) fn successor(
     let successor = Ref::EventObject {
         role: kir::EventObjectRole::ZoneChangeSuccessor,
     };
-    #[cfg(test)]
-    record(cx, object, &successor);
     Ok(Some(successor))
 }
 
@@ -491,16 +480,10 @@ pub(super) fn damage_source(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<
             {
                 return Err(operand("object", "pronoun:nonpermanent_target"));
             }
-            #[cfg(test)]
-            record(cx, object, &resolved);
             Ok(resolved)
         }
         Ref::AttachedTo => Err(operand("object", "attached:damage_source")),
-        resolved => {
-            #[cfg(test)]
-            record(cx, object, &resolved);
-            Ok(resolved)
-        }
+        resolved => Ok(resolved),
     }
 }
 
@@ -795,35 +778,4 @@ fn battlefield(domain: &TargetDomain) -> bool {
         domain,
         TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
     )
-}
-
-/// Record a bound pronoun for a tracing witness (test builds only).
-#[cfg(test)]
-pub(super) fn record(cx: &StepCx<'_>, object: &ast::ObjectRef, resolved: &Ref) {
-    reference_trace::record(|| Bound {
-        block: cx.source_block,
-        word: if matches!(object, ast::ObjectRef::It(_)) {
-            "it"
-        } else {
-            "that"
-        },
-        resolved: match *resolved {
-            Ref::Target { slot } => reference_trace::Resolved::Target {
-                selection: cx
-                    .program
-                    .targets
-                    .get(slot as usize)
-                    .map(|target| target.selection_id.clone())
-                    .unwrap_or_default(),
-            },
-            Ref::EventObject { role } => reference_trace::Resolved::EventObject {
-                role: format!("{role:?}"),
-                is_source: cx.event.source_object(role),
-            },
-            Ref::Source => reference_trace::Resolved::Source,
-            other => reference_trace::Resolved::Other {
-                reference: format!("{other:?}"),
-            },
-        },
-    });
 }

@@ -50,7 +50,8 @@ pub fn oracle_id<'a>(catalog: &'a Catalog, name: &str) -> &'a str {
 /// Fluent four-seat private scenario builder assigning sequential `CardId`s.
 pub struct Board {
     catalog: PreparedCatalog,
-    config: ScenarioConfig,
+    /// Scenario configuration mutated before `prepare()`.
+    pub config: ScenarioConfig,
 }
 
 impl Board {
@@ -85,12 +86,6 @@ impl Board {
             .get_or_init(|| PreparedCatalog::new(FixtureCatalog::Witness.get().clone()))
             .clone();
         Self::from_catalog(catalog, profile)
-    }
-
-    /// Set `seat`'s starting life total.
-    pub fn life(mut self, seat: PlayerId, life: Quantity) -> Self {
-        self.config.initial.life[usize::from(seat.0)] = life;
-        self
     }
 
     /// Set the starting turn step.
@@ -143,22 +138,6 @@ impl Board {
             self = self.battlefield(seat, name);
         }
         self
-    }
-
-    /// Place `name` in `owner`'s hand when `hand` is true, else battlefield.
-    pub fn permanent_or_hand(self, name: &str, owner: u8, controller: u8, hand: bool) -> Self {
-        self.card(
-            name,
-            owner,
-            controller,
-            if hand {
-                Zone::Hand {
-                    owner: PlayerId(owner),
-                }
-            } else {
-                Zone::Battlefield
-            },
-        )
     }
 
     /// Place `count` copies of `name` in each of the four seats' libraries.

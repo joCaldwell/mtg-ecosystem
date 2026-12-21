@@ -135,12 +135,6 @@ pub fn catalog(raws: &[&str]) -> Catalog {
     prepared_catalog(raws, false).catalog().clone()
 }
 
-/// Build a witness catalog adding frozen `raws`, each verified at `Tiers::EXECUTES`.
-#[track_caller]
-pub fn catalog_executes(raws: &[&str]) -> Catalog {
-    prepared_catalog(raws, true).catalog().clone()
-}
-
 /// Start a precombat-main witness `Board` whose catalog merges `definitions`.
 #[track_caller]
 pub fn board_defs(definitions: impl IntoIterator<Item = Definition>) -> Board {

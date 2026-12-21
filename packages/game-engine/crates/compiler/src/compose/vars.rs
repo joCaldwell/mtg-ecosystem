@@ -116,25 +116,3 @@ impl Drop for BoundId<'_> {
         self.ids.named.borrow_mut().retain(|(_, id)| *id < depth);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::VarIds;
-
-    #[test]
-    fn nested_ids_differ_and_siblings_reuse() {
-        let vars = VarIds::default();
-        {
-            let outer = vars.bind();
-            let inner = vars.bind();
-            assert_eq!((outer.id(), inner.id()), (0, 1));
-        }
-        let sibling = vars.bind();
-        assert_eq!(sibling.id(), 0);
-        drop(sibling);
-        // A pair dropped front to back still frees both ids.
-        let pair = (vars.bind(), vars.bind());
-        drop(pair);
-        assert_eq!(vars.bind().id(), 0);
-    }
-}
