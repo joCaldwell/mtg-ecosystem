@@ -1,0 +1,397 @@
+//! Quoted granted abilities, reflexive triggers and delayed triggers (CR 113.10, 603.7, 603.12).
+use super::*;
+
+impl Walker<'_> {
+    /// The references of a quoted ability at `path`, granted by the static
+    /// at its parent: its controller, targets, relations, bound values and
+    /// selections are scoped to the ability; "this" is the object the grant
+    /// gives it to, scoped to the grant; the card's name is the granting
+    /// static's own source, unscoped (CR 201.5a); evaluated selections, event
+    /// objects and instruction results need no scope.
+    pub(super) fn quoted(&mut self, path: &str) -> Proof<()> {
+        let grant = path.strip_suffix("/ability").unwrap_or(path);
+        let typed = self
+            .paths
+            .ability(path)
+            .ok_or_else(|| no("scope:granted-ability"))?;
+        let tree = Tree::new(typed, None);
+        // Its printed starts, at its own paths.
+        let starts: BTreeMap<String, Option<usize>> = self
+            .starts
+            .iter()
+            .filter_map(|(at, start)| {
+                let rest = at.strip_prefix(path)?;
+                (rest.is_empty() || rest.starts_with('/')).then(|| (rest.to_owned(), *start))
+            })
+            .collect();
+        let inner = AbilityPaths::new(typed);
+        let rows = refs(
+            &inner,
+            &tree,
+            &starts,
+            true,
+            false,
+            false,
+            false,
+            &[],
+            &[],
+            None,
+        )?;
+        // CR 201.5a: inside the quotation the card's name is the object that
+        // grants the ability, and "this <noun>" the object that has it
+        // (CR 113.7). A pronoun for the source is bound to those mentions,
+        // which must all be one of the two.
+        let mentioned = |at: &str| match inner.node(at) {
+            Some(ast::AbilityNode::Object(ast::ObjectRef::SelfObject(_))) => Some(true),
+            Some(ast::AbilityNode::Object(ast::ObjectRef::This(_))) => Some(false),
+            _ => None,
+        };
+        // CR 107.5, 107.6, 113.7: {T}, {Q} and a source exclusion
+        // identify the holder even when the quote names the grantor.
+        let holder = |at: &str| {
+            if at.ends_with("/filter/other") {
+                return Some(false);
+            }
+            at.strip_suffix("/source")
+                .and_then(|cost| cost.strip_prefix("/costs/"))
+                .is_some_and(|index| index.bytes().all(|b| b.is_ascii_digit()))
+                .then_some(false)
+        };
+        let source_rows = || {
+            rows.iter().filter_map(|entry| match entry {
+                RefEntry::Ref(row) if matches!(&*row.r#ref, ResolvedRef::Source(_)) => {
+                    Some(row.path.as_str())
+                }
+                _ => None,
+            })
+        };
+        let mut mentions = source_rows().filter_map(mentioned);
+        // `Some(true)`: every mention names the grantor. With no mention, an
+        // implied source is the object that has the ability (CR 113.7);
+        // mixed mentions leave a pronoun unbound.
+        let pronoun = match mentions.next() {
+            None => Some(false),
+            Some(first) => mentions.all(|kind| kind == first).then_some(first),
+        };
+        for mut entry in rows {
+            // Its references and scopes are paths in the granting block.
+            let implicit_scope = match &mut entry {
+                RefEntry::Ref(row) => {
+                    reroot(&mut row.r#ref, path);
+                    match &*row.r#ref {
+                        ResolvedRef::Source(_) => match mentioned(&row.path)
+                            .or_else(|| holder(&row.path))
+                            .or(pronoun)
+                        {
+                            Some(true) => None,
+                            Some(false) => Some(grant),
+                            None => return Err(no("scope:quoted-antecedent")),
+                        },
+                        ResolvedRef::Controller(_)
+                        | ResolvedRef::Target(_)
+                        | ResolvedRef::BoundVar(_) => Some(path),
+                        ResolvedRef::StepResult(result)
+                            if matches!(
+                                result.role,
+                                StepResultRole::Selection | StepResultRole::Remainder
+                            ) =>
+                        {
+                            Some(path)
+                        }
+                        // CR 702.21a: ward's payer is of the ward trigger's event.
+                        ResolvedRef::EventPlayer(event) if event.role == "becomes-target" => {
+                            Some(path)
+                        }
+                        _ => None,
+                    }
+                }
+                RefEntry::Derived(row) => {
+                    // A relation of the grantor has no scope to evaluate in.
+                    if matches!(&*row.derived.of, ResolvedRef::Source(_)) && pronoun != Some(false)
+                    {
+                        return Err(no("scope:quoted-antecedent"));
+                    }
+                    reroot(&mut row.derived.of, path);
+                    Some(path)
+                }
+                RefEntry::Evaluated(_) => None,
+            };
+            let (inner, scope) = path_and_scope(&mut entry);
+            inner.insert_str(0, path);
+            if let Some(at) = scope {
+                at.insert_str(0, path);
+            } else {
+                *scope = implicit_scope.map(str::to_owned);
+            }
+            self.granted.push(entry);
+        }
+        Ok(())
+    }
+
+    /// CR 603.12, 608.2c: a reflexive body's pronoun at `pronoun` names
+    /// target `slot` only when its proved antecedent is that target's
+    /// announcement in an earlier step of the body (`inner`), and a noun it
+    /// prints is one the target's own description states. Any other case
+    /// is unproved.
+    fn names_body_target(&self, pronoun: &str, slot: i64, inner: &str) -> bool {
+        let Some((_, at)) = self
+            .target_pronouns
+            .iter()
+            .rev()
+            .find(|(p, _)| p == pronoun)
+        else {
+            return false;
+        };
+        let local = |p: &str| p.strip_prefix(inner).map(|rest| format!("/effects/{rest}"));
+        let (Some(at_local), Some(pronoun_local)) = (local(at), local(pronoun)) else {
+            return false;
+        };
+        let (Some(announced), Some(read)) = (step_of(&at_local), step_of(&pronoun_local)) else {
+            return false;
+        };
+        let Some(ast::ObjectRef::Target(target)) = self.paths.object(at) else {
+            return false;
+        };
+        if announced == read
+            || !after(announced, &pronoun_local)
+            || !self.announces(at, slot, inner)
+        {
+            return false;
+        }
+        match self.paths.object(pronoun) {
+            Some(ast::ObjectRef::It(_) | ast::ObjectRef::Them(_)) => true,
+            Some(ast::ObjectRef::That(that)) => {
+                let (noun, stated) = (&*that.filter, &target.filter);
+                let stated_types = stated.types.as_deref().unwrap_or_default();
+                crate::operands::present_fields(noun)
+                    .iter()
+                    .all(|field| matches!(*field, "cls" | "types"))
+                    && noun.cls.is_none_or(|cls| stated.cls == Some(cls))
+                    && noun
+                        .types
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .all(|t| stated_types.contains(t))
+            }
+            _ => false,
+        }
+    }
+
+    /// Target `slot` is announced at `at`, a selection inside `inner`.
+    fn announces(&self, at: &str, slot: i64, inner: &str) -> bool {
+        at.starts_with(inner)
+            && self.paths.selection_id(at).is_some()
+            && self.named.contains(&(Named::Target(slot), at.to_owned()))
+    }
+
+    /// CR 603.12: a reflexive body chooses targets on its own stack
+    /// entry. Keep its slots and antecedents local to that ability. It
+    /// is a whole sentence after the one it reads; the compiler links
+    /// the two (`compose::control::peel`) and names a spell source's
+    /// rejection (CR 603.7d).
+    pub(super) fn walk_reflexive(&mut self, index: usize, path: &str, you: You) -> Proof<()> {
+        let sentence = path
+            .strip_prefix("/effects/")
+            .and_then(|rest| rest.strip_suffix("/steps/0"))
+            .and_then(|index| index.parse::<usize>().ok());
+        if !matches!(
+            self.kind,
+            "triggered" | "chapter" | "activated" | "loyalty" | "spell"
+        ) || sentence.is_none_or(|index| index == 0)
+        {
+            return Err(no("scope:nested-ability"));
+        }
+        let mut body = self.clone();
+        body.printed_block = false;
+        body.slots.clear();
+        body.player_rows.clear();
+        body.player_anaphors.clear();
+        body.copies.clear();
+        body.permanent_targets.clear();
+        body.named.retain(|(named, at)| {
+            matches!(named, Named::TriggerRole { .. })
+                || (matches!(named, Named::Source) && at == "/trigger/what")
+        });
+        // CR 603.12, 608.2h: after "you may sacrifice [an object]",
+        // the payment is the body's event, and its sacrificed
+        // permanent is that event's object.
+        if let Some(index) = sentence {
+            let paid = format!("/effects/{}", index - 1);
+            if let (Some(payment), Some(reader)) = (
+                self.paths.sentence(&paid),
+                self.paths.sentence(&format!("/effects/{index}")),
+            ) && super::super::control::reflexive_sacrifice(payment, reader)
+            {
+                body.named.push((
+                    Named::TriggerRole {
+                        role: EventObjectRole::Sacrificed,
+                        alias: false,
+                    },
+                    format!("{paid}/steps/0/what"),
+                ));
+            }
+        }
+        let before = body.out.len();
+        body.object(index, you)?;
+        body.resolve_players()?;
+        let inner = format!("{path}/effects/");
+        let entries: Vec<RefEntry> = body.out.drain(before..).collect();
+        // CR 603.12, 608.2c: what the body itself announced or made.
+        let own = |path: &str, r: &ResolvedRef| match r {
+            ResolvedRef::Target(target) => body.names_body_target(path, target.slot, &inner),
+            ResolvedRef::StepResult(result) => result.step.starts_with(&inner),
+            ResolvedRef::BoundVar(var) => var.id.starts_with(&inner),
+            _ => false,
+        };
+        // CR 400.3, 110.2a: "its owner's hand" relates the object its
+        // own instruction announced.
+        let moved = |path: &str, r: &ResolvedRef| {
+            matches!(r, ResolvedRef::Target(target)
+            if path.rsplit_once('/').is_some_and(|(step, _)| {
+                body.announces(&format!("{step}/what"), target.slot, &inner)
+            }))
+        };
+        for mut entry in entries {
+            if entry_path(&entry).starts_with(&inner) {
+                match &mut entry {
+                    RefEntry::Ref(row) => match row.r#ref.as_ref() {
+                        // CR 603.7e: the reflexive ability's source is
+                        // the creating ability's. Where the trigger's
+                        // event object is that source (CR 603.2), it
+                        // names it.
+                        ResolvedRef::EventObject(event) if self.is_event_source(event) => {
+                            *row.r#ref = source()
+                        }
+                        ResolvedRef::Controller(_)
+                        | ResolvedRef::EventObject(_)
+                        | ResolvedRef::Source(_) => {}
+                        ResolvedRef::Target(_) if self.paths.selection_id(&row.path).is_some() => {}
+                        r if own(&row.path, r) => {}
+                        _ => return Err(no("scope:nested-ability")),
+                    },
+                    // CR 603.7d, 603.12: its controller is the creating
+                    // ability's, so a relation of that player holds.
+                    RefEntry::Derived(row)
+                        if matches!(row.derived.of.as_ref(), ResolvedRef::Controller(_)) => {}
+                    // A relation of the body's own target or result.
+                    RefEntry::Derived(row)
+                        if own(&row.path, &row.derived.of) || moved(&row.path, &row.derived.of) => {
+                    }
+                    // CR 608.2c: a set the body itself evaluates as it
+                    // resolves.
+                    RefEntry::Evaluated(_) => {}
+                    _ => return Err(no("scope:nested-ability")),
+                }
+                *path_and_scope(&mut entry).1 = Some(path.to_owned());
+            }
+            self.out.push(entry);
+        }
+        Ok(())
+    }
+
+    /// CR 603.7: a delayed ability may name objects from the enclosing
+    /// ability, with independent targets and bindings still unproved.
+    pub(super) fn walk_delayed(
+        &mut self,
+        index: usize,
+        path: &str,
+        delayed: &ast::EffectCreateDelayedTrigger,
+        you: You,
+    ) -> Proof<()> {
+        let (before, slots) = (self.out.len(), self.slots.len());
+        self.delayed.push(format!("{path}/"));
+        self.object(index, you)?;
+        let inner = format!("{path}/");
+        // CR 603.3d, 603.7: a target announced by the creating ability
+        // to identify what it watches is fixed at registration. It is
+        // separate from any target of the delayed ability itself.
+        let new_targets = &self.slots[slots..];
+        let child_targets = !new_targets.is_empty()
+            && (delayed.trigger_targets.is_none()
+                || self.out[before..].iter().any(|entry| {
+                    let at = entry_path(entry);
+                    at.strip_prefix(&inner)
+                        .is_some_and(|rest| !rest.starts_with("trigger/"))
+                        && self
+                            .paths
+                            .selection_id(at)
+                            .is_some_and(|id| new_targets.iter().any(|target| target == id))
+                }));
+        if child_targets
+            || self.out[before..].iter().any(|entry| {
+                entry_path(entry).starts_with(&inner)
+                    && match entry {
+                        RefEntry::Derived(row) => {
+                            !self.delayed_result_owner(path, delayed, row, before)
+                        }
+                        RefEntry::Ref(row) => {
+                            matches!(&*row.r#ref, ResolvedRef::BoundVar(_))
+                        }
+                        RefEntry::Evaluated(_) => false,
+                    }
+            })
+        {
+            return Err(no("scope:nested-ability"));
+        }
+        Ok(())
+    }
+
+    /// CR 603.4, 603.7c: the delayed event is in scope for its own
+    /// intervening condition and body. The registration header is
+    /// evaluated in the enclosing ability.
+    pub(super) fn delayed_body<'p>(
+        &self,
+        path: &'p str,
+    ) -> Option<(&'p str, &ast::EffectCreateDelayedTrigger)> {
+        path.rmatch_indices('/').find_map(|(end, _)| {
+            let rest = &path[end..];
+            if !rest.starts_with("/effects/") && !rest.starts_with("/condition/") {
+                return None;
+            }
+            let at = &path[..end];
+            match self.paths.effect(at) {
+                Some(ast::Effect::CreateDelayedTrigger(delayed)) => Some((at, delayed.as_ref())),
+                _ => None,
+            }
+        })
+    }
+
+    /// CR 110.2a, 400.7j, 603.7c: a return may read the owner of the
+    /// very object it moves: a step result put onto the battlefield, or
+    /// the event object returned to its owner's hand (CR 400.3, 400.7e).
+    /// Other derived reads stay unproved.
+    fn delayed_result_owner(
+        &self,
+        path: &str,
+        delayed: &ast::EffectCreateDelayedTrigger,
+        owner: &RefEntryDerived,
+        before: usize,
+    ) -> bool {
+        let [sentence] = delayed.effects.as_slice() else {
+            return false;
+        };
+        let step = format!("{path}/effects/0/steps/0");
+        let hand = match sentence.steps.as_slice() {
+            [ast::Effect::MoveZone(movement)]
+                if movement.to.zone == ast::Zone::Battlefield
+                    && owner.path == format!("{step}/controller") =>
+            {
+                false
+            }
+            [ast::Effect::ReturnToHand(_)] if owner.path == format!("{step}/to") => true,
+            _ => return false,
+        };
+        let what = format!("{step}/what");
+        self.out[before..].iter().any(|object| {
+            entry_path(object) == what
+                && (owner.owns_objects_result(object)
+                    || hand
+                        && owner.scope.is_none()
+                        && owner.derived.relation == PlayerRelation::Owner
+                        && matches!(object, RefEntry::Ref(row)
+                            if row.scope.is_none() && row.r#ref == owner.derived.of
+                                && matches!(row.r#ref.as_ref(), ResolvedRef::EventObject(_))))
+        })
+    }
+}

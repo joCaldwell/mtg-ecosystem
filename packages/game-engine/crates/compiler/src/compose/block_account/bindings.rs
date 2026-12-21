@@ -1,0 +1,412 @@
+//! Choice values, X bindings, costs, implicit players and post-walk object production.
+use super::*;
+
+impl Walker<'_> {
+    /// CR 607.2d: "the chosen" value is the one choice of its kind this
+    /// block made, else the one its entry ability made.
+    pub(super) fn resolve_chosen_value(&mut self, index: usize, path: &str) -> Proof<bool> {
+        let tree = self.tree;
+        let object = &tree.objects[index];
+        let Some(&chosen) = self.evidence.named.get(path) else {
+            return Ok(false);
+        };
+        if !object.members.iter().all(|member| {
+            matches!(member, Member::Word { field, .. }
+                if matches!(field.as_str(), "choice" | "category" | "which"))
+        }) || !tree
+            .word(index, "which")
+            .is_none_or(|which| which == "chosen")
+        {
+            return Ok(false);
+        }
+        let own: Vec<_> = self
+            .choices
+            .iter()
+            .filter(|c| names_choice(chosen, &c.category))
+            .collect();
+        let entry = match own.as_slice() {
+            [choice] => step_result(&choice.step, StepResultRole::Choice),
+            [] => match self
+                .linked
+                .iter()
+                .filter(|c| names_choice(chosen, &c.category))
+                .collect::<Vec<_>>()
+                .as_slice()
+            {
+                [choice] => ResolvedRef::LinkedResult(Box::new(ResolvedRefLinkedResult {
+                    block: i64::try_from(choice.block).map_err(|_| no("choice:block"))?,
+                    step: choice.step.clone(),
+                    role: StepResultRole::Choice,
+                })),
+                [] => return Err(no("choice:unmade")),
+                _ => return Err(no("choice:ambiguous")),
+            },
+            _ => return Err(no("choice:ambiguous")),
+        };
+        self.refer(path.to_owned(), entry);
+        Ok(true)
+    }
+
+    /// Account sentence bindings, `ThatMuch`, `Amount::X`, `{X}` mana symbols
+    /// and keyword-cost controller roles.
+    pub(super) fn apply_bindings_and_amounts(
+        &mut self,
+        index: usize,
+        path: &str,
+        field: Option<&str>,
+        you: &mut You,
+    ) -> Proof<()> {
+        use ast::AbilityNode;
+
+        let tree = self.tree;
+        let object = &tree.objects[index];
+        // CR 107.3: "where X is ..." defines X for its own sentence.
+        let bindings: Vec<_> = object
+            .members
+            .iter()
+            .filter_map(|member| match member {
+                Member::Object(child) => Some(*child),
+                Member::Word { .. } => None,
+            })
+            .filter(|child| tree.objects[*child].field.as_deref() == Some("bindings"))
+            .collect();
+        let bound_words = object
+            .members
+            .iter()
+            .any(|member| matches!(member, Member::Word { field, .. } if field == "bindings"));
+        if bound_words {
+            return Err(no("binding:shape"));
+        }
+        if !bindings.is_empty() {
+            match bindings.as_slice() {
+                [binding]
+                    if tree.word(*binding, "variable") == Some("x") && self.bound_x.is_none() =>
+                {
+                    self.bound_x = Some(format!("{path}/bindings/0"));
+                }
+                _ => return Err(no("binding:shape")),
+            }
+        }
+        let amount = tree.nodes(path).find_map(|node| match node {
+            AbilityNode::Amount(amount) => Some(amount),
+            _ => None,
+        });
+        if matches!(amount, Some(ast::Amount::ThatMuch(_))) {
+            if let Some(at) = path.strip_suffix("/instead/0/amount/of")
+                && let Some(ast::Effect::SelfReplacement(replacement)) = self.paths.effect(at)
+                && super::super::control::doubled_damage(replacement).is_some()
+            {
+                // CR 614.15: the original amount, before any damage is dealt.
+                self.evaluated(path.to_owned());
+            } else {
+                let producer = self.quantity_antecedent(path)?;
+                self.refer(
+                    path.to_owned(),
+                    step_result(producer, StepResultRole::Quantity),
+                );
+            }
+        }
+        let amount_x = matches!(amount, Some(ast::Amount::X(_)))
+            || tree.nodes(&format!("{path}/amount")).any(|node| {
+                matches!(
+                    node,
+                    AbilityNode::KeywordAmount(ast::KeywordInstanceAmount::X)
+                        | AbilityNode::LoyaltyCostAmount(ast::AbilityLoyaltyCostAmount::X)
+                )
+            });
+        if amount_x {
+            let entry = match (&self.bound_x, self.x_announced, &self.result_x) {
+                (Some(id), false, None) => bound_var(id),
+                (None, true, None) => announced_x(),
+                (None, false, Some(step)) => step_result(step.clone(), StepResultRole::Quantity),
+                (None, false, None) if self.payment_reader(path) => {
+                    bound_var(self.payment_x.as_deref().unwrap_or_default())
+                }
+                _ => return Err(no("binding:x-unannounced")),
+            };
+            self.refer(path.to_owned(), entry);
+        }
+        if self.evidence.x_symbols.contains(path) {
+            // CR 107.3a, 107.3m: an activation cost's X is announced with
+            // it; another {X} is the value its sentence's "where X is"
+            // defines.
+            let entry = match (
+                &self.bound_x,
+                self.kind == "activated" && field == Some("costs"),
+            ) {
+                (None, true) => announced_x(),
+                (Some(id), false) => bound_var(id),
+                (None, false) if path.strip_suffix("/costs/0") == self.payment_x.as_deref() => {
+                    bound_var(self.payment_x.as_deref().unwrap_or_default())
+                }
+                _ => return Err(no("binding:x-symbol")),
+            };
+            for member in &object.members {
+                if let Member::Word { path, field, value } = member
+                    && field == "symbols"
+                    && *value == "X"
+                {
+                    self.refer(path.clone(), entry.clone());
+                }
+            }
+        }
+        if field == Some("keywords")
+            && let Some(keyword) = tree.nodes(path).find_map(|node| match node {
+                AbilityNode::Keyword(keyword) => Some(keyword),
+                _ => None,
+            })
+        {
+            let class = keyword_cost(&keyword.keyword);
+            if keyword.cost_modifications.is_some() {
+                return Err(no("keyword:cost-modification"));
+            }
+            if class == KeywordCost::Static && keyword.cost.is_some() {
+                return Err(no(
+                    keywords::missing_machinery(&keyword.keyword).unwrap_or("keyword:static-cost")
+                ));
+            }
+            *you = match class {
+                KeywordCost::Ward => {
+                    self.payer = Some(Payer::Ref(event_player_ref("becomes-target")));
+                    ControllerRole::AbilityController
+                }
+                KeywordCost::Payer(role) => role,
+                KeywordCost::Ability => ControllerRole::AbilityController,
+                KeywordCost::Static => ControllerRole::StaticController,
+            };
+        }
+        Ok(())
+    }
+
+    pub(super) fn damage_target(
+        &mut self,
+        index: usize,
+        path: &str,
+        to: &ast::DamageTarget,
+    ) -> Proof<()> {
+        match to {
+            ast::DamageTarget::Attacked(to) => {
+                use ast::DamageTargetAttackedKindsItem::*;
+                if to.kinds.contains(&Battle) {
+                    return Err(no("to:attacked:battle"));
+                }
+                if to.kinds != [Player, Planeswalker] {
+                    return Err(no("to:attacked:kinds"));
+                }
+            }
+            ast::DamageTarget::AnyTarget(_) => {
+                let slot = self.target(path)?;
+                self.refer(path.to_owned(), target_ref(slot));
+            }
+            ast::DamageTarget::Object(_)
+            | ast::DamageTarget::Player(_)
+            | ast::DamageTarget::Each(_) => {}
+            // CR 601.2d: the targets a divided amount is dealt among are
+            // the counted occurrence its `among` operand announces.
+            ast::DamageTarget::Divided(to) if to.evenly.is_none() => {}
+            ast::DamageTarget::Divided(_) => {
+                return Err(Decline("to:divided:evenly".into()));
+            }
+            _ => {
+                let to = self.tree.word(index, "to").unwrap_or_default();
+                return Err(Decline(format!("to:{to}")));
+            }
+        }
+        Ok(())
+    }
+
+    /// Account condition payers, cost payers/sources, and implicit controller
+    /// operands (`YouAttack`, `your_turn`, unprinted `who`).
+    pub(super) fn cost_and_implicit_refs(
+        &mut self,
+        index: usize,
+        path: &str,
+        field: Option<&str>,
+        cost: Option<&ast::Cost>,
+        effect: Option<&ast::Effect>,
+        you: You,
+    ) -> Proof<()> {
+        use ast::AbilityNode;
+
+        let tree = self.tree;
+        // CR 118.12a: a cost in a condition is paid by the condition's
+        // player: "that player" pays as the named player, "its controller"
+        // as the controller the condition evaluates; a player chosen as it
+        // resolves ("unless any player pays {2}") is not accounted.
+        if field == Some("condition") {
+            match self.paths.condition(path) {
+                Some(ast::Condition::Pays(pays)) => match &*pays.who {
+                    ast::PlayerRef::You(_) => {}
+                    // "Unless its controller pays": the controller the
+                    // condition evaluates is the payer.
+                    ast::PlayerRef::Controller(_) => {
+                        self.payer = Some(Payer::Ref(step_result(
+                            format!("{path}/who"),
+                            StepResultRole::Selection,
+                        )));
+                    }
+                    // Any other payer is the one player accounted at the
+                    // condition's printed `who`, once its anaphors resolve.
+                    _ => self.payer = Some(Payer::As(format!("{path}/who"))),
+                },
+                Some(ast::Condition::AlternativeCostPaid(_) | ast::Condition::Variant27(_)) => {
+                    return Err(no("payer:condition"));
+                }
+                _ => {}
+            }
+        }
+        // Effects whose unprinted creator or recipient is the controller.
+        if tree.word(index, "cost").is_some() {
+            if matches!(
+                cost,
+                Some(
+                    ast::Cost::Choice(_)
+                        | ast::Cost::CollectEvidence(_)
+                        | ast::Cost::Forage(_)
+                        | ast::Cost::Waterbend(_)
+                )
+            ) {
+                return Err(no("payment:intrinsic"));
+            }
+            let payer = match &self.payer {
+                Some(payer) => payer.clone(),
+                None => Payer::Ref(controller(you)),
+            };
+            self.pay(format!("{path}/payer"), &payer);
+            let zone = match cost {
+                Some(ast::Cost::Mill(_)) => true,
+                Some(ast::Cost::Discard(discard)) => {
+                    matches!(*discard.what, ast::CostDiscardWhat::Hand)
+                }
+                _ => false,
+            };
+            if zone {
+                self.pay(format!("{path}/zone-owner"), &payer);
+            }
+            // CR 107.5, 107.6: {T} and {Q} are this object's own.
+            if matches!(cost, Some(ast::Cost::TapSelf(_) | ast::Cost::UntapSelf(_))) {
+                self.refer(format!("{path}/source"), source());
+            }
+        }
+        // CR 508.1: "whenever you attack" is its controller declaring
+        // attackers.
+        if tree
+            .nodes(path)
+            .any(|node| matches!(node, AbilityNode::Trigger(ast::Trigger::YouAttack(_))))
+        {
+            let you = controller(you);
+            self.refer(format!("{path}/who"), you);
+        }
+        let your_turn = tree.nodes(path).any(|node| {
+            use ast::{Condition, Duration, EffectGrantPlayPermissionDuration as Permission};
+            matches!(
+                node,
+                AbilityNode::Condition(Condition::YourTurn(_) | Condition::NotYourTurn(_))
+                    | AbilityNode::Duration(
+                        Duration::YourNextTurn(_)
+                            | Duration::EndOfYourNextTurn(_)
+                            | Duration::YourNextEndStep(_)
+                            | Duration::YourNextUpkeep(_)
+                    )
+                    | AbilityNode::PermissionDuration(
+                        Permission::YourNextTurn(_)
+                            | Permission::EndOfYourNextTurn(_)
+                            | Permission::YourNextEndStep(_)
+                            | Permission::YourNextUpkeep(_)
+                    )
+            )
+        });
+        if your_turn {
+            let you = controller(you);
+            self.refer(format!("{path}/whose"), you);
+        }
+        let implicit_who = match effect {
+            Some(ast::Effect::CreateToken(step)) => step.who.is_none(),
+            Some(ast::Effect::MoveZone(step)) => step.who.is_none(),
+            Some(ast::Effect::PutCounters(step)) => step.who.is_none(),
+            _ => false,
+        };
+        if implicit_who {
+            let you = controller(you);
+            self.refer(format!("{path}/who"), you);
+        }
+        Ok(())
+    }
+
+    /// Record objects introduced, moved or hidden by an instruction after
+    /// walking its operands (CR 400.2, 400.7, 608.2c).
+    pub(super) fn record_produced_objects(&mut self, path: &str, effect: Option<&ast::Effect>) {
+        use object_evidence as evidence;
+
+        let (_, local) = instruction_scope(path);
+        if !local.is_empty()
+            && step_of(local) == Some(local)
+            && let Some(produced) = effect.and_then(evidence::produced)
+        {
+            // The instruction's objects replace what it named, which stays
+            // known by its last known information (CR 608.2h).
+            let inside = format!("{path}/");
+            let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.named)
+                .into_iter()
+                .partition(|(_, at)| at.starts_with(&inside));
+            self.named = kept;
+            // CR 701.20a, 608.2d: cards revealed or chosen in place are the
+            // instruction's objects, not an earlier object it moved.
+            let moved = if produced == evidence::Produced::InPlace {
+                vec![]
+            } else {
+                moved
+            };
+            // CR 400.7: a card put onto the battlefield is known afterwards
+            // only as the new permanent.
+            let onto_battlefield = produced == evidence::Produced::Battlefield;
+            self.named.push((
+                Named::Produced {
+                    moved,
+                    onto_battlefield,
+                },
+                path.to_owned(),
+            ));
+            // CR 701.20a, 608.2c: revealing cards "until" some are found
+            // selects those cards from the group the step produced: "that
+            // card" names the found card and "the rest" the others.
+            if let Some(ast::Effect::ScanLibrary(_)) = effect {
+                self.refined.push(path.to_owned());
+                self.named.push((Named::Selection, format!("{path}/until")));
+            }
+        } else if let Some(effect) = effect {
+            if evidence::introduces(effect) {
+                // CR 400.7 changes no other object's identity here: an
+                // instruction a step performs ("Otherwise, create a token")
+                // makes objects a later pronoun may mean, ranked with the
+                // rest (CR 608.2c).
+                self.introduced.push(path.to_owned());
+                self.named.push((
+                    Named::Produced {
+                        moved: vec![],
+                        onto_battlefield: false,
+                    },
+                    path.to_owned(),
+                ));
+            }
+            if evidence::blocks_prior_object(effect) {
+                self.moves.push(path.to_owned());
+            }
+            // CR 400.2, 608.2h: an object an instruction moved into a
+            // library is known afterwards only by its last known
+            // information, not as a card a later instruction can act on.
+            if evidence::hides(effect) {
+                let what = format!("{path}/what");
+                for entry in &self.out {
+                    let at = entry_path(entry);
+                    if let RefEntry::Ref(row) = entry
+                        && (at == what || at.starts_with(&format!("{what}/")))
+                    {
+                        self.hidden
+                            .push((row.r#ref.as_ref().clone(), path.to_owned()));
+                    }
+                }
+            }
+        }
+    }
+}
