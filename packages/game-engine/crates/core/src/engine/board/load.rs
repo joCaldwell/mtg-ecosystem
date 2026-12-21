@@ -22,6 +22,7 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     rules.turn.number = board.turn;
     rules.turn.lands_played = board.lands_played;
     rules.monarch = board.monarch;
+    load_tokens(txn, loaded)?;
     // An attachment names its host by the face that host entered with.
     for permanent in &board.battlefield {
         load_face(txn, loaded.card(&permanent.handle)?, permanent)?;
@@ -36,7 +37,7 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
         // CR 723.3c: phasing in makes a new copy.
         if object.phased_out.is_none() {
             let id = object.id;
-            tokens::create_prepare_copy(txn, id)?;
+            crate::engine::tokens::create_prepare_copy(txn, id)?;
         }
     }
     let resume = txn.save_frame(Frame::Priority);
@@ -131,6 +132,24 @@ fn load_player(
     Ok(())
 }
 
+/// CR 111.1: the board's tokens exist already; none is being created.
+fn load_tokens(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
+    for token in &loaded.tokens {
+        let id = token.identity.source;
+        txn.insert_token_definition(id.card, token.owner, token.identity.clone());
+        let object = txn.new_zone_object(
+            id,
+            token.controller,
+            Zone::Battlefield,
+            None,
+            None,
+            &Default::default(),
+        );
+        txn.rules_mut().objects.insert(id.card, object);
+    }
+    Ok(())
+}
+
 /// CR 702.146b, 708.2, 712.10: which face of its card a permanent shows.
 fn load_face(txn: &mut RulesTxn, card: CardId, facts: &BoardPermanent) -> Result<(), String> {
     let back_up = facts.back_face && enters_back_up(txn.physical_definition(card)?);
@@ -195,6 +214,7 @@ fn load_permanent(
     object.attack_ready = facts.ready;
     object.control_upkeeps = Some(PAST_UPKEEPS - u64::from(facts.ready));
     object.tapped = facts.tapped;
+    object.entry_selection = facts.remembered.clone();
     object.marked_damage = facts.damage.clone();
     let mut goaders = facts.goaded_by.clone();
     goaders.sort_unstable();
