@@ -17,7 +17,7 @@ pub enum ManaAbilityIdentity<O = ObjectHandle, E = EffectHandle> {
 impl<O, E> ManaAbilityIdentity<O, E> {
     pub fn map_handles<T, F>(
         self,
-        convert: impl FnOnce(O) -> T,
+        convert: impl FnMut(O) -> T,
         effect: impl FnOnce(E) -> F,
     ) -> ManaAbilityIdentity<T, F> {
         match self {
@@ -79,7 +79,7 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
     }
     pub fn map_handles<T, F>(
         self,
-        convert: impl FnOnce(O) -> T,
+        convert: impl FnMut(O) -> T,
         effect: impl FnOnce(E) -> F,
     ) -> ActivatedAbilityIdentity<T, F> {
         match self {
@@ -99,7 +99,7 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
     }
     pub fn try_map_handles<T, F, X>(
         self,
-        convert: impl FnOnce(O) -> Result<T, X>,
+        convert: impl FnMut(O) -> Result<T, X>,
         effect: impl FnOnce(E) -> Result<F, X>,
     ) -> Result<ActivatedAbilityIdentity<T, F>, X> {
         Ok(match self {
@@ -129,6 +129,9 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
 ///   of the face whose instruction created it, and that step's change.
 ///   Once the effect ends, its handle no longer resolves; an ability on the
 ///   stack still stands alone (CR 113.7a).
+/// - `Borrowed`: a static that gives the abilities of other cards
+///   (CR 607.2a): its granting change, the incarnation of the card the
+///   ability is printed on, and the ability's position on that card.
 #[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
@@ -147,19 +150,40 @@ pub enum GrantedAbilityId<O = ObjectHandle, E = EffectHandle> {
         step: u32,
         change: u32,
     },
+    Borrowed {
+        grantor: O,
+        static_ability: u32,
+        change: u32,
+        member: O,
+        position: BorrowedPosition,
+    },
+}
+
+/// Which activated ability of a card a `GrantedAbilityId::Borrowed` names: an
+/// index into its printed activated or mana abilities, or the intrinsic mana
+/// ability of a basic land type (CR 305.6).
+#[mtg_de::via_value]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BorrowedPosition {
+    Activated { index: u32 },
+    Mana { index: u32 },
+    Intrinsic { color: Color },
 }
 
 impl<O, E> GrantedAbilityId<O, E> {
     /// The granting object of a static's grant.
     pub fn grantor(&self) -> Option<&O> {
         match self {
-            Self::Static { grantor, .. } => Some(grantor),
+            Self::Static { grantor, .. } | Self::Borrowed { grantor, .. } => Some(grantor),
             Self::Effect { .. } => None,
         }
     }
     pub fn map_handles<T, F>(
         self,
-        convert: impl FnOnce(O) -> T,
+        mut convert: impl FnMut(O) -> T,
         effect: impl FnOnce(E) -> F,
     ) -> GrantedAbilityId<T, F> {
         match self {
@@ -171,6 +195,19 @@ impl<O, E> GrantedAbilityId<O, E> {
                 grantor: convert(grantor),
                 static_ability,
                 change,
+            },
+            Self::Borrowed {
+                grantor,
+                static_ability,
+                change,
+                member,
+                position,
+            } => GrantedAbilityId::Borrowed {
+                grantor: convert(grantor),
+                static_ability,
+                change,
+                member: convert(member),
+                position,
             },
             Self::Effect {
                 effect: id,
@@ -185,7 +222,7 @@ impl<O, E> GrantedAbilityId<O, E> {
     }
     pub fn map_handles_ref<T, F>(
         &self,
-        convert: impl FnOnce(&O) -> T,
+        mut convert: impl FnMut(&O) -> T,
         effect: impl FnOnce(&E) -> F,
     ) -> GrantedAbilityId<T, F> {
         match self {
@@ -197,6 +234,19 @@ impl<O, E> GrantedAbilityId<O, E> {
                 grantor: convert(grantor),
                 static_ability: *static_ability,
                 change: *change,
+            },
+            Self::Borrowed {
+                grantor,
+                static_ability,
+                change,
+                member,
+                position,
+            } => GrantedAbilityId::Borrowed {
+                grantor: convert(grantor),
+                static_ability: *static_ability,
+                change: *change,
+                member: convert(member),
+                position: *position,
             },
             Self::Effect {
                 effect: id,
@@ -211,7 +261,7 @@ impl<O, E> GrantedAbilityId<O, E> {
     }
     pub fn try_map_handles<T, F, X>(
         self,
-        convert: impl FnOnce(O) -> Result<T, X>,
+        mut convert: impl FnMut(O) -> Result<T, X>,
         effect: impl FnOnce(E) -> Result<F, X>,
     ) -> Result<GrantedAbilityId<T, F>, X> {
         Ok(match self {
@@ -223,6 +273,19 @@ impl<O, E> GrantedAbilityId<O, E> {
                 grantor: convert(grantor)?,
                 static_ability,
                 change,
+            },
+            Self::Borrowed {
+                grantor,
+                static_ability,
+                change,
+                member,
+                position,
+            } => GrantedAbilityId::Borrowed {
+                grantor: convert(grantor)?,
+                static_ability,
+                change,
+                member: convert(member)?,
+                position,
             },
             Self::Effect {
                 effect: id,
@@ -251,8 +314,9 @@ pub struct VisibleGrantedAbility<O = ObjectHandle, E = EffectHandle> {
     /// labels show it. Absent when the grantor has no printed line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// Printed card whose static or grant step defines this ability (used by
-    /// `mana_advice` to look up the granted mana ability in the catalog).
+    /// Printed card whose static or grant step defines this ability, or the
+    /// card a borrowed one is printed on (used by `mana_advice` to look up
+    /// the granted mana ability in the catalog).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grantor_oracle_id: Option<String>,
     /// Face of `grantor_oracle_id` defining the grant (omitted for front face).
@@ -269,7 +333,7 @@ pub struct VisibleGrantedAbility<O = ObjectHandle, E = EffectHandle> {
 impl<O, E> VisibleGrantedAbility<O, E> {
     pub fn map_handles<T, F>(
         self,
-        convert: impl FnOnce(O) -> T,
+        convert: impl FnMut(O) -> T,
         effect: impl FnOnce(E) -> F,
     ) -> VisibleGrantedAbility<T, F> {
         VisibleGrantedAbility {
@@ -284,7 +348,7 @@ impl<O, E> VisibleGrantedAbility<O, E> {
     }
     pub fn map_handles_ref<T, F>(
         &self,
-        convert: impl FnOnce(&O) -> T,
+        convert: impl FnMut(&O) -> T,
         effect: impl FnOnce(&E) -> F,
     ) -> VisibleGrantedAbility<T, F> {
         VisibleGrantedAbility {

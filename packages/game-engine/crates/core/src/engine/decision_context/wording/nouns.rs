@@ -312,6 +312,8 @@ impl Parts {
             Atom::Color { color } => before(colour(color).to_lowercase()),
             Atom::NotColor { color } => before(format!("non{}", colour(color).to_lowercase())),
             Atom::NotToken => before("nontoken".into()),
+            Atom::FaceUp => before("face-up".into()),
+            Atom::FaceDown => before("face-down".into()),
             Atom::Tapped => before("tapped".into()),
             Atom::Untapped => before("untapped".into()),
             Atom::Blocking => before("blocking".into()),

@@ -593,8 +593,9 @@ impl Checker<'_> {
                 }
                 // CR 607.2a, 406.3: the cards in exile linked to the source
                 // of a mana ability; a face-down card is counted, unseen.
-                SetExpr::LinkedExile {}
-                    if matches!(self.site, CondSite::Activation { source: true }) =>
+                SetExpr::LinkedExile { filter }
+                    if filter.is_empty()
+                        && matches!(self.site, CondSite::Activation { source: true }) =>
                 {
                     Ok(())
                 }
@@ -1067,6 +1068,7 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             Atom::IsNot {
                 object: Ref::Source,
             } if matches!(subject, Subject::Departure | Subject::EventObject) => true,
+            Atom::FaceUp | Atom::FaceDown => matches!(subject, Subject::Board | Subject::Departure),
             // CR 603.10a, 608.2h: only a departure retains the last-known
             // keywords in ObjectBefore for both intervening-if reads.
             _ if subject == Subject::EventObject
@@ -1177,6 +1179,8 @@ fn permanent_atom(atom: &Atom) -> bool {
         | Atom::Designated { .. }
         | Atom::Tapped
         | Atom::Untapped
+        | Atom::FaceUp
+        | Atom::FaceDown
         | Atom::Keyword {
             keyword: KeywordAbility::Flying,
         } => true,
