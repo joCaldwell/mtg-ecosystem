@@ -18,12 +18,9 @@ const FLORAHEDRON: &str = record!("53542c79-a62a-4d6a-97db-5296e9c68302");
 const BORROWER: &str = record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
 
 fn restricted_to(g: &Game, spells: Pred) -> Vec<bool> {
-    g.observe_seat(0)
-        .view
-        .players
-        .iter()
-        .map(|p| {
-            p.restrictions
+    (0..4)
+        .map(|s| {
+            g.player_restrictions(PlayerId(s))
                 == [PlayerAction::Cast {
                     spells: spells.clone(),
                 }]

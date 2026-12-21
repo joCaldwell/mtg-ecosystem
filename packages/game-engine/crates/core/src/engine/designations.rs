@@ -557,9 +557,11 @@ pub(super) fn apply_designation(
             designation: ObjectDesignation::Unlocked { half },
             ..
         } if matches!(authority, BatchAuthority::Unlock)
-            && let Err(i) = marks.unlocked.binary_search(half) =>
+            && let Err(i) = marks
+                .unlocked
+                .binary_search(&mtg_view::DoorHalf::from(*half)) =>
         {
-            marks.unlocked.insert(i, *half)
+            marks.unlocked.insert(i, (*half).into())
         }
         _ => return Err("repeated designation transition".into()),
     }

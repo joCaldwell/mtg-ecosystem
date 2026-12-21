@@ -12,9 +12,70 @@ pub(crate) use characteristics::distinct_values;
 pub(super) use characteristics::entry_effect;
 mod damage;
 mod damage_invariants;
+pub(in crate::engine) mod display;
 mod effect_invariants;
 mod projection;
 mod statics;
+
+/// CR 611.2c-d, 608.2h: one change of a resolved continuous effect (internal rules type).
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ResolvedChange {
+    PowerToughness {
+        deltas: Vec<VisiblePtDelta>,
+    },
+    SetPowerToughness {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        power: Option<Quantity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toughness: Option<Quantity>,
+    },
+    SwitchPowerToughness,
+    AddKeywords {
+        keywords: Vec<KeywordAbility>,
+    },
+    QualityProtection {
+        qualities: Vec<Pred>,
+    },
+    RemoveKeywords {
+        keywords: Vec<KeywordAbility>,
+    },
+    ForbidKeywords {
+        keywords: Vec<KeywordAbility>,
+    },
+    RemoveAllAbilities {
+        except_own_grants: bool,
+    },
+    GrantAbility {
+        step: u32,
+    },
+    Colors {
+        op: ChangeOp,
+        colors: Vec<Color>,
+    },
+    AddTypes {
+        kinds: Vec<CardKind>,
+    },
+    Subtypes {
+        op: ChangeOp,
+        family: SubtypeFamily,
+        subtypes: Vec<String>,
+    },
+    AllCreatureTypes,
+    Controller {
+        player: PlayerId,
+    },
+    Owners,
+}
+
+/// CR 613.4c: one member's signed power and toughness delta.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VisiblePtDelta {
+    pub power: Quantity,
+    pub toughness: Quantity,
+}
 use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatProhibitionScope, CombatRequirement,

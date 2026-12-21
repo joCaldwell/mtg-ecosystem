@@ -86,7 +86,7 @@ async function host(page: Page) {
   await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
   await page.route('**/v1/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname;
-    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog } }); return; }
+    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0 } }); return; }
     if (path.endsWith('/presentation')) {
       await route.fulfill({ json: { catalog_sha256, path: `/presentation/${presentationSha}.json`, presentation_schema_sha256: PRESENTATION_SCHEMA_SHA256,
         presentation_sha256: presentationSha, presentation_version: 1, producer_sha256: PRESENTATION_PRODUCER_SHA256 } }); return;
@@ -162,8 +162,8 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(effects).toHaveAttribute('aria-expanded', 'false');
   // Effects beginning never take the panel from the open log.
   const next = structuredClone(last().observation);
-  next.view.effects = [{ effect: 'player_restriction', handle: 'fx-life', origin: { source: { announced: 'g-i2', current: 'g-i2' }, oracle_id: next.view.objects.find((o) => o.handle === 'g-i2')!.oracle_id, controller: 0 },
-    players: [1], action: 'gain_life', duration: { duration: 'indefinite' } }];
+  next.view.effects = [{ kind: 'player_rule', handle: 'fx-life', origin: { source: { announced: 'g-i2', current: 'g-i2' }, oracle_id: next.view.objects.find((o) => o.handle === 'g-i2')!.oracle_id, controller: 0 },
+    text: 'Can’t gain life', affects: 'Seat 2', players: [1], duration: { duration: 'indefinite' }, mark: { icon: 'nolife', tone: 'bad' }, player_rule: { does: 'can’t gain life', solo_capital: true } }];
   publish(next);
   await expect(page.getByRole('button', { name: 'Effects: 1', exact: true })).toHaveAttribute('aria-expanded', 'false');
   await expect(log).toHaveAttribute('aria-expanded', 'true');

@@ -213,6 +213,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn resolve_restricted_spend(
+        &self,
+        player: PlayerId,
+        use_on: ManaUse,
+        selected: &[mtg_view::RestrictedSpend],
+    ) -> Result<Vec<RestrictedMana>, String> {
+        resolve_restricted_spend(self, player, use_on, selected)
+    }
+
+    #[inline]
     fn delve_candidates(&self, entry: &StackInstance) -> Result<Vec<ObjectId>, String> {
         delve_candidates(self, entry)
     }
@@ -406,12 +416,50 @@ fn mana_payment_pool(
         .restricted_mana
         .iter()
         .filter(|unit| use_on.permits(&unit.restriction))
-        .cloned()
+        .map(|unit| effects::display::format_restricted_mana(unit, player, player))
         .collect();
     Ok(ManaPool {
         unrestricted: payer.mana.clone(),
         restricted,
     })
+}
+fn resolve_restricted_spend(
+    txn: &RulesTxn,
+    player: PlayerId,
+    use_on: ManaUse,
+    selected: &[mtg_view::RestrictedSpend],
+) -> Result<Vec<RestrictedMana>, String> {
+    if selected.is_empty() {
+        return Ok(vec![]);
+    }
+    let payer = &txn.state.rules.players[player.0 as usize];
+    let eligible: Vec<&RestrictedMana> = payer
+        .restricted_mana
+        .iter()
+        .filter(|unit| use_on.permits(&unit.restriction))
+        .collect();
+    let mut out = Vec::with_capacity(selected.len());
+    let mut seen = BTreeSet::new();
+    for spend in selected {
+        if spend.amount <= Quantity::zero() {
+            return Err("restricted spend must be positive".into());
+        }
+        if !seen.insert(spend.bucket) {
+            return Err("duplicate restricted mana bucket".into());
+        }
+        let unit = eligible
+            .get(spend.bucket as usize)
+            .ok_or("restricted mana bucket out of range")?;
+        if spend.amount > unit.amount {
+            return Err("insufficient restricted mana".into());
+        }
+        out.push(RestrictedMana {
+            color: unit.color,
+            amount: spend.amount.clone(),
+            restriction: unit.restriction.clone(),
+        });
+    }
+    Ok(out)
 }
 fn can_pay_for(
     txn: &RulesTxn,
@@ -492,25 +540,20 @@ fn validate_spending(
     spending: &BTreeMap<Color, Quantity>,
     restricted: &[RestrictedMana],
 ) -> Result<(), String> {
-    let pool = txn.mana_payment_pool(player, use_on)?;
-    let pay = if restricted.is_empty() {
-        PayAnswer::Spend {
-            unrestricted: spending.clone(),
-        }
-    } else {
-        PayAnswer::SpendRestricted {
-            unrestricted: spending.clone(),
-            restricted: restricted.to_vec(),
-        }
-    };
-    Shape::<Rules>::Pay {
-        anchor: None,
-        life: None,
-        cost: cost.clone(),
-        pool,
-        step: PayStep::Spend { forced: None },
+    let payer = &txn.state.rules.players[player.0 as usize];
+    mtg_view::subtract_selected_mana(payer.mana.clone(), spending)?;
+    let eligible: Vec<RestrictedMana> = payer
+        .restricted_mana
+        .iter()
+        .filter(|unit| use_on.permits(&unit.restriction))
+        .cloned()
+        .collect();
+    mtg_view::subtract_restricted_mana(eligible, restricted)?;
+    let mut total = spending.clone();
+    for unit in restricted {
+        total.entry(unit.color).or_default().add(&unit.amount);
     }
-    .check(&Answer::Pay { pay })
+    mtg_view::validate_selected_mana_cost(cost, &total)
 }
 fn delve_candidates(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ObjectId>, String> {
     if !entry.kind.is_spell()
@@ -602,7 +645,7 @@ fn delve_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decision<Rule
             entry.controller,
             Reason::ChosenObjectCost {
                 action: CostChoiceAction::Exile {
-                    from: mtg_contracts::CostCardZone::Graveyard,
+                    from: mtg_view::CostZone::Graveyard,
                 },
             },
             candidates
@@ -685,8 +728,11 @@ fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
         return Err("expected mana spending".into());
     };
     let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
+    let stack = txn.top()?;
+    let resolved =
+        txn.resolve_restricted_spend(stack.controller, txn.announced_mana_use(stack)?, restricted)?;
     cast.spending = Some(unrestricted.clone());
-    cast.spending_restricted = restricted.to_vec();
+    cast.spending_restricted = resolved;
     enter_spent_stage(txn, cast)
 }
 /// The cost stage after the mana spend is chosen.

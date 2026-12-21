@@ -640,18 +640,19 @@ fn declaration_payment_step(
         }
         (Answer::Pay { pay }, Stage::Spend) => {
             let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
+            let restricted = txn.resolve_restricted_spend(player, DECLARATION_USE, restricted)?;
             let cost = payment.due();
             let life = payment.life();
             if !txn.can_pay_life(player, &life)? {
                 return txn.abandon_declaration_payment(&payment, true);
             }
-            txn.validate_spending(player, &cost, DECLARATION_USE, unrestricted, restricted)?;
+            txn.validate_spending(player, &cost, DECLARATION_USE, unrestricted, &restricted)?;
             let mut children = vec![EventGroup::Occurrence {
                 proposed: ProposedEvent::PayManaSelected {
                     player,
                     cost,
                     spending: unrestricted.clone(),
-                    restricted: restricted.to_vec(),
+                    restricted,
                 },
             }];
             if life > Quantity::zero() {

@@ -127,7 +127,7 @@ use condition::{CondCtx, TriggerRead, TriggerStage};
 pub use condition::{ConditionEvidence, Observed};
 pub mod graveyard_targets;
 pub use choices::*;
-pub(in crate::engine) mod ability_layers;
+pub(crate) mod ability_layers;
 pub use ability_layers::granted_triggered;
 mod damage_rules;
 pub mod effects;

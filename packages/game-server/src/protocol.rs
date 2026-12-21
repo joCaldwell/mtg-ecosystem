@@ -152,22 +152,20 @@ pub struct PublicManifest {
     pub profile: String,
     pub decks: [mtg_core::Decklist; 4],
     pub starting_player: mtg_core::PlayerId,
-    pub catalog: mtg_contracts::Catalog,
 }
 impl PublicManifest {
     pub fn new(
         match_id: String,
-        catalog: mtg_contracts::Catalog,
+        catalog: &mtg_contracts::Catalog,
         config: &mtg_core::MatchConfig,
     ) -> Result<Self, String> {
-        let catalog_sha256 = mtg_contracts::digest(&catalog)?;
-        Self::with_catalog_sha256(match_id, catalog, catalog_sha256, config)
+        let catalog_sha256 = mtg_contracts::digest(catalog)?;
+        Self::with_catalog_sha256(match_id, catalog_sha256, config)
     }
     /// Build a manifest when the caller already verified `catalog_sha256`
     /// against the canonical digest of `catalog` (e.g. `MatchRegistry::open`).
     pub(crate) fn with_catalog_sha256(
         match_id: String,
-        catalog: mtg_contracts::Catalog,
         catalog_sha256: String,
         config: &mtg_core::MatchConfig,
     ) -> Result<Self, String> {
@@ -183,7 +181,6 @@ impl PublicManifest {
             profile: config.profile.clone(),
             decks: config.decks.clone(),
             starting_player: config.starting_player,
-            catalog,
         })
     }
 }

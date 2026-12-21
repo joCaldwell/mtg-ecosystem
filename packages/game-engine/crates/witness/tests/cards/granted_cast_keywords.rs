@@ -1,7 +1,6 @@
 //! Cast-trigger keywords and "next spell" rules granted by statics/effects.
 //! CR 101.2, 113.7a, 113.10, 202.3e, 514.2, 601.2a/i, 611.2a/f, 611.3a, 702.40a, 702.51a, 702.85a/c,
 //! 702.126a, 707.10, 734.1.
-use mtg_contracts::kir::TapKeyword;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record as r7, setup};
 
@@ -181,7 +180,7 @@ fn granted_convoke_and_improvise_offer_pay_and_spend() {
         let payer = tap_payers.iter().find(|p| Some(p.candidate) == at);
         payer.map(|p| p.pays.iter().map(|p| (p.via, p.symbol)).collect::<Vec<_>>())
     };
-    use {TapKeyword::*, TapSymbol::Generic};
+    use {TapPayKind::*, TapSymbol::Generic};
     assert_eq!(pays(1), Some(vec![(Improvise, Generic)]));
     assert_eq!(pays(6), None);
     assert_eq!(

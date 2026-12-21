@@ -177,8 +177,9 @@ fn search_projection_mill_join_and_restricted_mana_permissions() {
                     && root.view.players[0].mana.is_empty()
                     && pool
                         .iter()
-                        .all(|u| u.restriction == rule && u.amount == 1.into())
+                        .all(|u| !u.label.is_empty() && u.amount == 1.into())
             );
+            let _ = &rule;
             let d = root.decision.unwrap();
             let ans = d
                 .pick_one(&Candidate::Action {

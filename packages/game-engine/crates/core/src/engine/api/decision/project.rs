@@ -109,7 +109,15 @@ fn viewer_reason(
     Ok(match reason {
         Reason::Priority => Reason::Priority,
         Reason::Divide => Reason::Divide,
-        Reason::Targets { specs } => Reason::Targets { specs },
+        Reason::Targets { specs } => Reason::Targets {
+            specs: specs
+                .into_iter()
+                .map(|s| mtg_view::VisibleTargetSpec {
+                    slot: s.slot,
+                    mode: s.mode,
+                })
+                .collect(),
+        },
         Reason::Mana { source } => Reason::Mana {
             source: current(source)?,
         },
@@ -150,13 +158,18 @@ fn viewer_reason(
         Reason::OpeningHandAction => Reason::OpeningHandAction,
         Reason::Sacrifice => Reason::Sacrifice,
         Reason::SacrificeCost => Reason::SacrificeCost,
-        Reason::ChosenObjectCost { action } => Reason::ChosenObjectCost { action },
+        Reason::ChosenObjectCost { action } => Reason::ChosenObjectCost {
+            action: action.map_counter(|c| mtg_view::counter_kind_label(&c)),
+        },
         Reason::ForcedSacrifice => Reason::ForcedSacrifice,
-        Reason::ChooseForEach { member, slot } => Reason::ChooseForEach { member, slot },
+        Reason::ChooseForEach { member, slot } => Reason::ChooseForEach {
+            member,
+            slot: slot.map(mtg_view::card_type_name_label),
+        },
         Reason::AnnounceX => Reason::AnnounceX,
         Reason::CounterRemovalCost { source, counter } => Reason::CounterRemovalCost {
             source: object(source)?,
-            counter,
+            counter: mtg_view::counter_kind_label(&counter),
         },
         Reason::LegendRule { previous } => Reason::LegendRule {
             previous: previous.into_iter().map(object).collect::<Result<_, _>>()?,
@@ -239,9 +252,15 @@ fn viewer_candidate(
                 },
             },
         },
-        Candidate::CreatureType { kind } => Candidate::CreatureType { kind },
-        Candidate::CounterKind { counter } => Candidate::CounterKind { counter },
-        Candidate::CardType { kind } => Candidate::CardType { kind },
+        Candidate::CreatureType { kind } => Candidate::CreatureType {
+            kind: kind.name().to_owned(),
+        },
+        Candidate::CounterKind { counter } => Candidate::CounterKind {
+            counter: mtg_view::counter_kind_label(&counter),
+        },
+        Candidate::CardType { kind } => Candidate::CardType {
+            kind: mtg_view::card_type_name_label(kind),
+        },
         Candidate::Instruction { index } => Candidate::Instruction { index },
         Candidate::Color { color } => Candidate::Color { color },
         Candidate::CostTerm { order } => Candidate::CostTerm { order },

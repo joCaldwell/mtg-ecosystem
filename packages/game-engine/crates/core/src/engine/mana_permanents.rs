@@ -521,7 +521,7 @@ fn validate_mana_receipt_ability(
         ManaAbilityIdentity::Granted { grant } => {
             let granted = ability_layers::grant_face_key(txn, grant)
                 .and_then(|key| txn.face_definition(key))
-                .and_then(|definition| ability_layers::granted_ability(definition, grant));
+                .and_then(|definition| crate::query::granted_ability(definition, &grant));
             let sacrifice = match granted {
                 Ok(mtg_contracts::kir::GrantedAbility::Mana(ability)) => Some(
                     ability
