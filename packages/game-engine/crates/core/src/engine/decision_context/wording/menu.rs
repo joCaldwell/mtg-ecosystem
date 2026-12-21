@@ -57,6 +57,32 @@ fn continuous(changes: &[Change]) -> Option<String> {
     (!gives.is_empty()).then(|| format!("Give {}", and_list(&gives)))
 }
 
+/// CR 613.4b: the size `changes` first sets the one target, or the source
+/// itself, to.
+fn set_size(what: &SetExpr, changes: &[Change], targets: &[TargetSpec]) -> Option<String> {
+    let Change::SetPowerToughness {
+        power: Some(power),
+        toughness: Some(toughness),
+    } = changes.first()?
+    else {
+        return None;
+    };
+    let size = format!("{}/{}", power.as_fixed()?, toughness.as_fixed()?);
+    match what {
+        SetExpr::One {
+            object: Ref::Source,
+        } => Some(format!("Become {size}")),
+        SetExpr::One {
+            object: Ref::Target { slot },
+        } => {
+            let noun = nouns::target_noun(targets.get(*slot as usize)?)?;
+            let noun = noun.label().to_ascii_lowercase();
+            Some(format!("Target {noun} becomes {size}"))
+        }
+        _ => None,
+    }
+}
+
 /// The first change alone, for a mix with no single "Give" reading.
 fn first_change(changes: &[Change]) -> Option<String> {
     let change = changes.first()?;
@@ -238,8 +264,11 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             _ => None,
         }
         .unwrap_or_else(|| "Attach".into()),
-        Verb::Continuous { changes, .. } => {
-            return continuous(changes).or_else(|| first_change(changes));
+        Verb::Continuous { what, changes, .. } => {
+            return set_size(what, changes, targets)
+                .filter(fits)
+                .or_else(|| continuous(changes))
+                .or_else(|| first_change(changes));
         }
         Verb::RestrictCombat { restriction, .. } => match restriction {
             CombatRequirement::CantAttack => "Can't attack",

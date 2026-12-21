@@ -812,34 +812,62 @@ pub(super) fn copied_spell<'txn>(
         Copied::Ability { entry, .. } => entry.source_id().ok().map(CopiedSpell::AbilitySource),
     }
 }
+/// An old target with the printed line of the mode it was chosen for.
+type OriginalSlot = (Candidate<Rules>, Option<String>);
+
 /// CR 115.7, 707.10. Use the same frozen tuple and cursor as the pending offer.
-/// An unconstrained copy asks for one occurrence at a time.
+/// An unconstrained copy asks for one occurrence at a time. Each target comes
+/// with the printed line of the mode it was chosen for (CR 700.2c), if any.
 pub(super) fn original_targets(
     txn: &RulesTxn,
     frame: &Resolving,
     choice: &ResolutionChoice,
-) -> Result<Vec<Candidate<Rules>>, String> {
-    let targets = match choice {
-        ResolutionChoice::MergePlace => vec![],
+) -> Result<Vec<OriginalSlot>, String> {
+    match choice {
+        ResolutionChoice::MergePlace => Ok(vec![]),
         ResolutionChoice::Retarget { affected } => {
             let entry = txn.entry(*affected)?;
-            freeze_target_tuple(entry, txn.program_for(entry)?)?
+            let program = txn.program_for(entry)?;
+            let targets = freeze_target_tuple(entry, program)?;
+            let modes = txn.announced_modes(entry);
+            Ok(with_modes(program, &targets, 0..targets.len(), modes))
         }
         ResolutionChoice::CopyTargets { progress } => {
             let copy = txn.copy_plan(frame)?.ok_or("missing copy plan")?;
+            let program = copy.program()?;
             let targets = &copy.announcement.targets;
-            if !constrained(copy.program()?) || targets.len() <= 1 {
+            let asked = if !constrained(program) || targets.len() <= 1 {
                 let slot = progress
                     .selected
                     .len()
                     .checked_rem(targets.len())
                     .ok_or("missing copy target")?;
-                return Ok(vec![targets[slot].candidate()]);
-            }
-            copy.announcement.targets
+                slot..slot + 1
+            } else {
+                0..targets.len()
+            };
+            Ok(with_modes(program, targets, asked, copy.modes(txn)))
         }
-    };
-    Ok(targets.iter().map(AnnouncedTarget::candidate).collect())
+    }
+}
+/// The `asked` slots of `targets`, each with its mode's line. Modes that
+/// cannot be read leave out only the line.
+fn with_modes(
+    program: &SpellProgram,
+    targets: &[AnnouncedTarget],
+    asked: std::ops::Range<usize>,
+    modes: Result<Option<modal::AnnouncedModes>, String>,
+) -> Vec<OriginalSlot> {
+    let labels = modes.ok().flatten().map_or(vec![], |(_, labels)| labels);
+    asked
+        .map(|slot| {
+            let mode = target_spec_at(program, slot, targets.len()).and_then(|spec| spec.mode);
+            (
+                targets[slot].candidate(),
+                mode.and_then(|mode| labels.get(usize::from(mode)).cloned()),
+            )
+        })
+        .collect()
 }
 
 fn copy_target_request(
@@ -1459,6 +1487,20 @@ impl Copies<'_> {
                 self.announcement.costs.as_deref(),
             ),
             Copied::Ability { program, .. } => Ok(program),
+        }
+    }
+
+    /// CR 700.2, 707.10: the modes a copy keeps, with their printed lines.
+    fn modes(&self, txn: &RulesTxn) -> Result<Option<modal::AnnouncedModes>, String> {
+        match &self.copied {
+            // A frozen cast may have no stack entry left to read.
+            Copied::Spell { definition, .. } => definition
+                .modal_spell
+                .as_ref()
+                .zip(self.announcement.mode_mask)
+                .map(|(modal, key)| modal::labelled_modes(modal, key))
+                .transpose(),
+            Copied::Ability { entry, .. } => txn.announced_modes(entry),
         }
     }
 

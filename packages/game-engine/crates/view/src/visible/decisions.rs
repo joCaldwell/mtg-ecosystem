@@ -199,6 +199,10 @@ pub struct OriginalTarget {
 pub struct SlotLabel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<OriginalTarget>,
+    /// CR 700.2, 707.10: the printed line of the chosen mode `original` is a
+    /// target of; absent when nothing modal is being retargeted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty: Option<String>,

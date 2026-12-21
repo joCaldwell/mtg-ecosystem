@@ -2,11 +2,12 @@
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{Planner, Source, Work, active_face, definition_faces, departure_stable, object_rows};
+use crate::query;
 use crate::query::production::{
     BoardReads, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
     triggers_on_mana_tap,
 };
-use mtg_contracts::kir::{Change, GrantedAbility, StaticEffect};
+use mtg_contracts::kir::{Change, GrantedAbility, Pred, StaticEffect, ZoneExpr};
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, Color, CostCardZone, CostTerm, CounterPlacementSubject,
     Definition, FunctioningZone, ManaProduction, ObjectCost, Quantity,
@@ -201,7 +202,8 @@ fn plan(
 
     work.charge(sources.len())?;
     let mut offered_sources = BTreeMap::new();
-    let mut proved = Vec::new();
+    let mut offers = Vec::new();
+    let mut departing = Vec::new();
     for offer in sources {
         let Candidate::Action {
             action: Action::ActivateMana { object },
@@ -213,7 +215,18 @@ fn plan(
         if offered_sources.insert(&object.handle.0, offer).is_some() {
             return None;
         }
-        proved.extend(source(catalog, view, index, object, offer, counters, work)?);
+        offers.push((index, object, offer));
+        if (offer.options.iter().flat_map(|option| &option.effects))
+            .any(|effect| *effect == ManaEffect::Sacrifice { source: true })
+        {
+            departing.push(object);
+        }
+    }
+    let mut proved = Vec::new();
+    for (index, object, offer) in offers {
+        proved.extend(source(
+            catalog, view, index, object, offer, &departing, counters, work,
+        )?);
     }
     // CR 702.51a-b, 702.126a: the offer already deducts reservations.
     // An open payer can cover just one offered symbol. C stands for a
@@ -256,6 +269,7 @@ fn plan(
                 scoped: true,
                 payer: Some((payer.candidate, pay.via.into())),
                 stable_after_departure: true,
+                counts_departing: false,
                 removes_counters: false,
                 stable_after_counters: true,
                 tap_other: None,
@@ -310,7 +324,10 @@ fn plan(
         flows: vec![],
         taps: tapped.clone(),
     };
-    if !planner.plan_cost(cost, work)? || planner.plan.len() > MAX_ACTIVATIONS {
+    if !planner.plan_cost(cost, work)?
+        || planner.plan.len() > MAX_ACTIVATIONS
+        || !planner.count_before_departures(&pool.unrestricted, cost, work)?
+    {
         return Some(None);
     }
     let taps = planner.taps;
@@ -579,12 +596,14 @@ fn cast_limit(
 /// source itself is unproved. Only eligible restricted mana can fund this
 /// purchase. Chosen objects and unknown effects need the seat. An option
 /// that removes counters from the source is named only under `counters`.
+/// `departing` are the objects some offered option sacrifices.
 fn source<'a>(
     catalog: &Catalog,
     view: &'a PermittedView,
     object_index: usize,
     object: &'a VisibleObject,
     offer: &ManaSource,
+    departing: &[&VisibleObject],
     counters: bool,
     work: &mut Work,
 ) -> Option<Vec<Source<'a>>> {
@@ -601,13 +620,37 @@ fn source<'a>(
     let printed = object_rows(catalog, object).and_then(|rows| rows.mana());
     let stable = |counters| {
         printed.is_some_and(|abilities| {
-            (abilities.iter()).all(|ability| departure_stable(ability, counters))
+            (abilities.iter()).all(|ability| departure_stable(ability, counters, &|_| false))
         })
     };
     let stable_after_departure = !(object.granted_abilities.iter())
         .any(|granted| granted.kind == mtg_view::GrantedAbilityKind::Mana)
         && stable(false);
     let stable_after_counters = stable_after_departure && stable(true);
+    // CR 605.3b, 608.2h: an offer names the mana counted now.
+    work.charge(departing.len() * printed.map_or(0, <[_]>::len))?;
+    let may_leave = |filter: Option<&Pred>| {
+        (departing.iter())
+            .filter(|departing| departing.handle != object.handle)
+            .any(|departing| match filter {
+                Some(filter) => {
+                    query::matches_zone_pred(
+                        &query::in_view(view, departing),
+                        view.viewer,
+                        &ZoneExpr::Battlefield,
+                        filter,
+                    ) != query::Tri::No
+                }
+                None => (departing.characteristics.as_ref()).is_none_or(|c| {
+                    c.devotion_symbols(&[Color::W, Color::U, Color::B, Color::R, Color::G]) > 0
+                }),
+            })
+    };
+    let counts_departing = printed.is_some_and(|abilities| {
+        !(abilities.iter()).all(|ability| {
+            ability.condition.is_some() || departure_stable(ability, false, &may_leave)
+        })
+    }) && stable_after_departure;
     let mut rows = Vec::new();
     'options: for (option, offered) in (0u32..).zip(&offer.options) {
         work.charge(1 + offered.outputs.len() + offered.effects.len())?;
@@ -655,6 +698,7 @@ fn source<'a>(
                 scoped: offered.restricted,
                 payer: None,
                 stable_after_departure,
+                counts_departing,
                 removes_counters,
                 stable_after_counters,
                 tap_other: None,

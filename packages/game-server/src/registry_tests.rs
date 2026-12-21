@@ -37,10 +37,12 @@ fn catalog() -> Catalog {
     ))
     .unwrap()
 }
-fn config() -> MatchConfig {
-    MatchConfig::for_profile("commander-foundations-v1", [17; 32], mtg_core::PlayerId(0)).unwrap()
+fn config() -> MatchStart {
+    MatchConfig::for_profile("commander-foundations-v1", [17; 32], mtg_core::PlayerId(0))
+        .unwrap()
+        .into()
 }
-fn init(path: &Path, _: &Catalog, _: &MatchConfig) -> Result<(), String> {
+fn init(path: &Path, _: &Catalog, _: &MatchStart) -> Result<(), String> {
     fs::create_dir(path).map_err(error)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(error)?;
     fs::write(path.join("closed-worker"), b"initialized").map_err(error)
