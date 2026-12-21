@@ -1995,7 +1995,7 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     Driver::cast(&mut cg, CardId(0));
     let p = cg.req().player;
     let raw = obs_work(&cg, p, 1);
-    assert!(raw.contains(r#""atom":"counters""#));
+    assert!(raw.contains(r#""reason":"targets""#) && !raw.contains(r#""atom":"counters""#));
     samples.push(raw);
 
     for (g, expected) in [
@@ -2007,7 +2007,7 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
             chosen_mana_counter_removal_offer(),
             r#""reason":"counter_removal_cost""#,
         ),
-        (saga_chapter(), r#""counter":"lore""#),
+        (saga_chapter(), r#""kind":"lore""#),
     ] {
         let u = g.observation_work_units(PlayerId(0)).unwrap() - 1;
         let raw = obs_work(&g, PlayerId(0), u);

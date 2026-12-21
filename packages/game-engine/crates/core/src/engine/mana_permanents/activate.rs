@@ -954,7 +954,12 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
         }
         Answer::Pay { pay } if a.stage == ManaStage::Spend => {
             let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
-            pay_mana_ability(txn, a, unrestricted.clone(), restricted.to_vec(), vec![])?;
+            let restricted = txn.resolve_restricted_spend(
+                a.player,
+                txn.activation_mana_use(a.source, None)?,
+                restricted,
+            )?;
+            pay_mana_ability(txn, a, unrestricted.clone(), restricted, vec![])?;
         }
         Answer::Pick { .. } if a.stage == ManaStage::TapObject => {
             let Candidate::Object { object } = *input.one()? else {

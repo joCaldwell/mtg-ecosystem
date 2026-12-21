@@ -34,7 +34,7 @@ fn assert_detained(g: &Game, want: &[ObjectId]) {
     assert_eq!((combat, banned), (want.to_vec(), want.to_vec()));
 }
 
-fn published(g: &Game, seat: u8, name: &str) -> (Vec<Option<ActivationBan>>, usize) {
+fn published(g: &Game, seat: u8, name: &str) -> (Vec<Option<VisibleActivationBan>>, usize) {
     let o = g.observe_seat(seat);
     let objs: Vec<_> = o
         .view
@@ -47,7 +47,17 @@ fn published(g: &Game, seat: u8, name: &str) -> (Vec<Option<ActivationBan>>, usi
                     .is_some_and(|n| n.iter().any(|s| s == name))
         })
         .collect();
-    let effs = o.view.effects.iter().filter(|e| matches!(e, VisibleEffect::ActivationProhibition { target, abilities: ActivationBan::All, duration: VisibleDuration::UntilTurnOf { .. }, .. } if objs.iter().any(|x| target.current.as_ref() == Some(&x.handle)))).count();
+    let effs = o
+        .view
+        .effects
+        .iter()
+        .filter(|e| {
+            e.kind == VisibleEffectKind::Other
+                && matches!(e.duration, VisibleDuration::UntilTurnOf { .. })
+                && e.text.to_ascii_lowercase().contains("activated abilities")
+                && objs.iter().any(|x| e.cards.contains(&x.handle))
+        })
+        .count();
     (objs.iter().map(|x| x.activation_ban).collect(), effs)
 }
 
@@ -83,7 +93,7 @@ fn detain_follows_control_changes_survives_departure_and_stops_planeswalkers() {
     for seat in [0, 1] {
         assert_eq!(
             published(&g, seat, "Seeker of Skybreak"),
-            (vec![Some(ActivationBan::All)], 1)
+            (vec![Some(VisibleActivationBan::All)], 1)
         );
         assert_eq!(published(&g, seat, "Llanowar Elves"), (vec![None], 0));
     }

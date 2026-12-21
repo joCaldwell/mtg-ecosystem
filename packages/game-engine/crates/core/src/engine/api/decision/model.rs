@@ -18,4 +18,8 @@ impl Space for Rules {
     type Entity = TargetEntity;
     type Commander = CardId;
     type PreviousCommanderChoice = (ObjectId, bool);
+    type TargetSpecs = Vec<TargetSpec>;
+    type CreatureType = mtg_contracts::kir::CreatureType;
+    type CounterKind = mtg_contracts::kir::CounterKind;
+    type CardTypeName = mtg_contracts::kir::CardTypeName;
 }

@@ -33,13 +33,8 @@ fn master_thief_and_rootwater_as_long_as_durations() {
         g.visible_effects(PlayerId(3))
             .unwrap()
             .iter()
-            .any(|e| matches!(
-                e,
-                VisibleEffect::Continuous {
-                    duration: VisibleDuration::AsLongAs { pending: false, .. },
-                    ..
-                }
-            ))
+            .any(|e| e.kind == VisibleEffectKind::Continuous
+                && matches!(e.duration, VisibleDuration::AsLongAs { pending: false, .. }))
     );
     let ended = as_long_as(&g)[0].clone();
     exec(
@@ -157,13 +152,8 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
         g.visible_effects(PlayerId(0))
             .unwrap()
             .iter()
-            .any(|e| matches!(
-                e,
-                VisibleEffect::Continuous {
-                    duration: VisibleDuration::AsLongAs { pending: true, .. },
-                    ..
-                }
-            ))
+            .any(|e| e.kind == VisibleEffectKind::Continuous
+                && matches!(e.duration, VisibleDuration::AsLongAs { pending: true, .. }))
     );
     let snap = g.snapshot().unwrap();
     let mut resumed = restore_snapshot(&g, &snap);

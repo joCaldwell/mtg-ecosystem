@@ -107,7 +107,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 }
                 Action::ExileFromHand { card } => Some((SpecialActionKind::ExileFromHand, card)),
                 Action::UnlockDoor { permanent, half } => {
-                    Some((SpecialActionKind::Unlock { half }, permanent))
+                    Some((SpecialActionKind::Unlock { half: half.into() }, permanent))
                 }
                 _ => None,
             };

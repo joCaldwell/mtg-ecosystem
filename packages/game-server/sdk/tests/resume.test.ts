@@ -25,12 +25,18 @@ test('resume and stream keep the same ordered mixed effects and reject private r
   const duration = { duration: 'end_of_turn', turn: 1 };
   const effects = [
     {
-      effect: 'move_replacement', handle: 'move', origin, duration,
-      affects: { scope: 'target', target: { announced: 'departed', current: null } },
-      from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' },
+      handle: 'move', kind: 'other', origin, duration,
+      text: 'Exile instead of graveyard', mark: { icon: 'shift', tone: 'neutral' },
     },
-    { effect: 'player_restriction', handle: 'life', origin, duration, players: [0, 1], action: 'gain_life' },
-    { effect: 'damage_cant_be_prevented', handle: 'damage', origin, duration, kind: 'all' },
+    {
+      handle: 'life', kind: 'player_rule', origin, duration, players: [0, 1],
+      text: "Can't gain life", mark: { icon: 'nolife', tone: 'bad' },
+      player_rule: { does: "can't gain life" },
+    },
+    {
+      handle: 'damage', kind: 'other', origin, duration,
+      text: "Damage can't be prevented", table: true, mark: { icon: 'bolt', tone: 'bad' },
+    },
   ];
   const observation = { observation_version: 119, decision: null, view: {
     active: 0, priority: 0, viewer: 0, turn_owner: 0, live_turn_order: [0, 1],
