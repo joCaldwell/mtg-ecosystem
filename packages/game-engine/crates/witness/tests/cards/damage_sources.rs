@@ -79,6 +79,17 @@ fn each_creature_deals_its_own_damage_in_one_event() {
             "life 0=18; life 1=20",
         ),
         (
+            // CR 700.2, 608.2c: the chosen mode reads its damage source's power.
+            "it's clobberin' time",
+            &[
+                r7!("4a75ef46-c5ae-4b1a-a681-d439b01f6731"),
+                r7!("2f5bf099-2e01-4e1c-9ebf-0ce0ac66939e"),
+            ],
+            "any; empty; 0H It's Clobberin' Time!; 0B Centaur Courser; 1B Vampire Nighthawk; 0B Forest*3; 1B Sol Ring",
+            "cast 0; mode 0; t 1,2; pay 3,4,5; settle",
+            "zone 2=G1; dmg 1=0",
+        ),
+        (
             // CR 120.3: the first target is the source, so its deathtouch and lifelink apply.
             "rabid bite",
             &[RABID_BITE],

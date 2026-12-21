@@ -17,7 +17,7 @@ import styles from './PlayTable.module.css';
 
 export function PlayTableNotices({ layout, rollNotice, revealNotice, turn, overlay, rollAnchor, rollSeat, landedDiceId, setLandedDiceId, rollAnnouncement, announceRoll, setRevealRoom }: {
   layout: RefObject<HTMLDivElement | null>;
-  rollNotice: { outcome: PlayRollOutcome; early: boolean; onLand?: (id: number) => void; onDone: (id: number) => void } | null | undefined;
+  rollNotice: { outcome: PlayRollOutcome; early: boolean; clear?: boolean; onLand?: (id: number) => void; onDone: (id: number) => void } | null | undefined;
   revealNotice: { reveal: PlayReveal; onDone: (id: number) => void } | null | undefined;
   turn: unknown;
   overlay: ReactNode;
@@ -37,7 +37,7 @@ export function PlayTableNotices({ layout, rollNotice, revealNotice, turn, overl
       }}
       onClear={(id) => { if (rollNotice?.outcome.id === id) rollNotice.onDone(id); }} />}
     {rollNotice && <PlayRollNotice key={rollNotice.outcome.id} frame={layout} outcome={rollNotice.outcome}
-      anchor={rollAnchor} dockSeat={rollSeat} early={rollNotice.early} announce={announceRoll}
+      anchor={rollAnchor} dockSeat={rollSeat} early={rollNotice.early} clear={rollNotice.clear} announce={announceRoll}
       diceLanded={landedDiceId === rollNotice.outcome.id} onLand={rollNotice.onLand} onDone={rollNotice.onDone} />}
     {/* A reveal waits for a roll, and for an open zone chooser it would cover. */}
     {revealNotice && !rollNotice && !overlay && <PlayRevealNotice key={revealNotice.reveal.id} frame={layout} reveal={revealNotice.reveal}

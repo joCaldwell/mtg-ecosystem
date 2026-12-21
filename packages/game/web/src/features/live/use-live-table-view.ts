@@ -27,6 +27,8 @@ export interface LiveTableViewInput {
   readonly current: boolean;
   readonly pick: TablePick | null;
   readonly pairing: TablePairing | null;
+  /** The open pick is among permanents on the battlefield. */
+  readonly boardPick: boolean;
   readonly picks: TableDraft;
   readonly adapter: PlayAdapter;
   readonly move: Move | null;
@@ -46,7 +48,7 @@ export interface LiveTableViewInput {
  * beat-held seat stats and stack) plus coin/dice and reveal notices. */
 export function useLiveTableView({
   own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
-  request, asked, explanation, current, pick, pairing, picks, adapter, move, payment,
+  request, asked, explanation, current, pick, pairing, boardPick, picks, adapter, move, payment,
   acting, passing, beat, ended, coin, coinSources, onCoinDone, reveal, onRevealDone,
 }: LiveTableViewInput) {
   const bottoming = asked?.reason.reason === 'bottom_opening';
@@ -108,6 +110,8 @@ export function useLiveTableView({
       source: { card: flipCard?.id ?? null, name: flipCard?.face.name ?? flipPrinted?.name ?? null,
         image: decisionImage(flipCard, flipPrinted) } },
     early: coinPromptInterrupts(coin.prompt, current && request?.player === view.viewer ? request.token : null, passing),
+    // A choice among permanents or a payment: the notice never stands in its way.
+    clear: current && !passing && (!!pairing || boardPick || !!payment.payment || asked?.shape.shape === 'pay'),
     onDone: onCoinDone,
   } : null;
   const revealNotice = reveal && onRevealDone ? { reveal: { ...reveal, seat: seatHandle(reveal.player), player: seatName(reveal.player) }, onDone: onRevealDone } : null;
