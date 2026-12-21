@@ -13,16 +13,31 @@ import {
 const COMMON_COUNTERS: readonly string[] = ["p1p1", "m1m1", "loyalty", "generic"];
 /** The counter panel's marked-damage row: counter names are trimmed, so no counter has this key. */
 const MARKED_DAMAGE = " damage";
+/** A text's lines without their reminder text. */
+const plainLines = (text: string | null | undefined) => (text ?? "").split("\n").map((line) => line.replace(/\s*\([^)]*\)/g, "").trim()).filter(Boolean);
 /** A face's printed abilities by kind: a line with a cost and colon is
  * activated (CR 602.1), one starting When, Whenever or At is triggered
  * (CR 603.1). Reminder text and an ability word (CR 207.2c) are dropped. */
 export function printedAbilities(text: string | null | undefined): { activated: string[]; triggered: string[] } {
-  const lines = (text ?? "").split("\n").map((line) => line.replace(/\s*\([^)]*\)/g, "").trim()).filter(Boolean);
+  const lines = plainLines(text);
   const body = (line: string) => line.replace(/^[A-Z][\w' ,-]* — /, "");
   return {
     activated: lines.filter((line) => /^[^"]*?:/.test(body(line))),
     triggered: lines.filter((line) => /^(When|Whenever|At)\b/.test(body(line))),
   };
+}
+/** The modes printed under a spell's own "Choose …" line, or under an ability's
+ * (`ability`, one of `printedAbilities`): the bulleted lines, or a Spree card's
+ * + lines (CR 700.2), and whether one may be chosen again (CR 700.2d). A
+ * display hint only: nothing counts them. */
+export function printedModes(text: string | null | undefined, ability?: string): { modes: string[]; again: boolean } {
+  const lines = plainLines(text), { activated, triggered } = printedAbilities(text);
+  const at = lines.findIndex((line, i) => /^[•+] /.test(lines[i + 1] ?? "") && (ability === undefined
+    ? /\bchoose\b|^(Spree|Tiered)\b/i.test(line) && !/^As\b/.test(line) && !activated.includes(line) && !triggered.includes(line)
+    : line === ability));
+  if (at < 0) return { modes: [], again: false };
+  const under = lines.slice(at + 1), end = under.findIndex((line) => !/^[•+] /.test(line));
+  return { modes: (end < 0 ? under : under.slice(0, end)).map((line) => line.slice(2).replace(/\.$/, "")), again: /same mode more than once/.test(lines[at]!) };
 }
 type ManaColor = PlayManaChoice["mana"][number];
 const MANA: readonly ManaColor[] = ["W", "U", "B", "R", "G", "C"];
@@ -352,7 +367,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const ability = single?.ability;
     if (single && ability) return [
       { id: "resolve", label: "Resolve", onSelect: () => resolve(ids) },
-      ...targetItems(single.id),
+      ...targetItems(single.id), ...modeItems(single),
       { id: "copy-ability", label: "Copy", onSelect: () => act({ type: "ability", source: single.id, kind: ability.kind, text: ability.text }) },
       { id: "remove-ability", label: "Remove from the stack", tone: "cut", separated: true, onSelect: () => moveTo(ids, "graveyard") },
     ];
@@ -381,7 +396,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (zone === "stack") items.push({ id: "resolve", label: kinds.size === 1 && kinds.has("spell") ? "Resolve to graveyard" : kinds.has("spell") ? "Resolve" : "Resolve to battlefield",
       onSelect: () => resolve(ids) });
     if (zone === "stack") items.push({ id: "counter", label: "Counter to graveyard", onSelect: () => moveTo(ids, "graveyard") });
-    if (single && zone === "stack") items.push(...targetItems(single.id),
+    if (single && zone === "stack") items.push(...targetItems(single.id), ...modeItems(single),
       { id: "copy-spell", label: "Copy", onSelect: () => act({ type: "copy", id: single.id }) });
     if (onField) {
       // One home for counter editing: the table's stepper panel.
@@ -540,6 +555,23 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         act({ type: "targets", id, targets: [] });
       } }] : []),
     ];
+  }
+  /** The printed modes of a stack object, each click choosing one or taking it
+   * back; one that may repeat is added again, and Clear starts over. */
+  function modeItems(obj: Frame["objects"][string]): PlayMenuItem[] {
+    if (obj.face_down) return [];
+    const { modes, again } = printedModes(faceOf(s.cards[obj.oracle_id], obj.face).oracle_text, obj.ability?.text), chosen = obj.modes ?? [];
+    if (!modes.length) return [];
+    // As printed, however they were picked (CR 700.2, 608.2c).
+    const choose = (next: string[]) => act({ type: "modes", id: obj.id, modes: next.sort((a, b) => modes.indexOf(a) - modes.indexOf(b)) });
+    return [{ id: "modes", label: "Mode", items: [
+      ...modes.map((mode, i): PlayMenuItem => {
+        const times = chosen.filter((m) => m === mode).length;
+        return { id: `mode-${i}`, label: mode, keepOpen: true, detail: times > 1 ? `Chosen ×${times}` : times ? "Chosen" : undefined,
+          onSelect: () => choose(times && !again ? chosen.filter((m) => m !== mode) : [...chosen, mode]) };
+      }),
+      ...(chosen.length ? [{ id: "mode-clear", label: "Clear modes", separated: true, onSelect: () => choose([]) }] : []),
+    ] }];
   }
   type Target = NonNullable<Frame["objects"][string]["targets"]>[number];
   /** A table handle as a target: a seat in the game, a permanent, another

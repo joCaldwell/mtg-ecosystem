@@ -61,13 +61,15 @@ function targetText(targets: readonly PlayStackTarget[] | undefined): string | n
   return targets?.length ? `→ ${targets.map((t) => t.share ? `${t.label} (${t.share})` : t.label).join(', ')}` : null;
 }
 
-/** A stack object's targets, then its modes, X and costs (their mana as
- * symbols; a target may be a player's own name, so stays text); null when
- * it has none. */
+/** A stack object's one line: "Copy" ahead of all else, so a cut line still
+ * says it, then its targets, then its modes, X and costs (their mana as
+ * symbols; a target may be a player's own name, so stays text); null when it
+ * has none. */
 export function stackLine(card: PlayCard): ReactNode {
-  const info = card.onStack, targets = targetText(info?.targets), lines = info?.lines ?? [];
+  const info = card.onStack, targets = targetText(info?.targets), all = info?.lines ?? [], copy = !!targets && all[0] === 'Copy';
+  const lines = copy ? all.slice(1) : all;
   if (!targets && !lines.length) return null;
-  return <>{targets}{targets && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></>;
+  return <>{copy && 'Copy '}{targets}{targets && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></>;
 }
 
 /** A row's second line: its stack line, an ability's led by its kind, as it
@@ -75,7 +77,7 @@ export function stackLine(card: PlayCard): ReactNode {
 function subline(card: PlayCard): ReactNode {
   const line = stackLine(card), kind = card.onStack?.kind;
   if (!line) return card.face.typeLine ?? '';
-  return kind === 'trigger' || kind === 'ability' ? <>{kind === 'trigger' ? 'Trigger' : 'Ability'}{card.onStack?.targets?.length ? ' ' : ' · '}{line}</> : line;
+  return kind === 'trigger' || kind === 'ability' ? <>{kind === 'trigger' ? 'Trigger' : 'Ability'}{card.onStack?.targets?.length && card.onStack.lines?.[0] !== 'Copy' ? ' ' : ' · '}{line}</> : line;
 }
 
 /** The stack, top first, pinned at the top of the side drawer: the top

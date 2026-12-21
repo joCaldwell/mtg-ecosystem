@@ -173,7 +173,8 @@ export interface PlayStackInfo {
   readonly name?: string;
   /** What it targets, in the host's order. */
   readonly targets?: readonly PlayStackTarget[];
-  /** Modes, X and costs: beside the top object and in a row's sub-line. */
+  /** Modes, X and costs: beside the top object and in a row's sub-line. A
+   * copy's first line is "Copy". */
   readonly lines?: readonly string[];
   /** Not yet fully announced, in the host's words for its kind, such as
    * "Being cast" (CR 601.2): a dashed ghost with the words beside it. */
