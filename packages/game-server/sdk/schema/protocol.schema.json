@@ -1214,6 +1214,17 @@
           "description": "CR 302.6: held by this controller since that player's own last turn\nbegan.",
           "type": "boolean"
         },
+        "remembered": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntrySelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 614.12a: what was chosen as it entered, from the answers a\n[`ChoiceAsk`] lists."
+        },
         "ring_bearer": {
           "type": "boolean"
         },
@@ -1458,7 +1469,6 @@
             "not_main_phase",
             "out_of_turn_range",
             "face_down_kind_unknown",
-            "remembers_choice",
             "remembers_paid_cost",
             "remembers_exiled_card",
             "remembers_x",
@@ -1553,6 +1563,35 @@
           "const": "exile_status_unknown",
           "description": "Exiled face down, or an Adventure card without its status.",
           "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 607.2d: no legal choice was given for it. `ask` is `None` when no\nanswer can load, such as a chosen player.",
+          "properties": {
+            "remembers_choice": {
+              "additionalProperties": false,
+              "properties": {
+                "ask": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ChoiceAsk"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "ask"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "remembers_choice"
+          ],
+          "type": "object"
         },
         {
           "const": "no_opponent",
@@ -2859,6 +2898,72 @@
       ],
       "type": "string"
     },
+    "ChoiceAsk": {
+      "description": "What a permanent's controller chose as it entered, with every legal\nanswer. A game offers the same ones when it enters.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "choose": {
+              "const": "color",
+              "type": "string"
+            },
+            "options": {
+              "items": {
+                "$ref": "#/$defs/Color"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "choose",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "choose": {
+              "const": "creature_type",
+              "type": "string"
+            },
+            "options": {
+              "items": {
+                "$ref": "#/$defs/CreatureType"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "choose",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 614.12c: the printed anchor words, in print order.",
+          "properties": {
+            "choose": {
+              "const": "word",
+              "type": "string"
+            },
+            "options": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "choose",
+            "options"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ChoiceGroup": {
       "additionalProperties": false,
       "properties": {
@@ -3324,6 +3429,10 @@
         "deathtouch",
         "zero_toughness"
       ],
+      "type": "string"
+    },
+    "CreatureType": {
+      "description": "A validated choice from CR 205.3m, serialized by its printed name.",
       "type": "string"
     },
     "DamageEffectKind": {
