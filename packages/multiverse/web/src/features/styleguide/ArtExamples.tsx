@@ -8,11 +8,11 @@ import { Section, Stack, Text } from "../../ui/index.ts";
 // stored bulk facts copied from the cards table (checked 2026-10-26), not
 // typed from memory; the backdrop is the session's own visit choice.
 const AKIRI: ArtFacts = { oracle_id: "3e0a0276-b640-41c7-95bd-ba3067f5c911", name: "Akiri, Line-Slinger", artist: "David Gaillet",
-  image_art_crop: "https://cards.scryfall.io/art_crop/front/3/b/3b951e0c-a4dd-4a20-87c6-eaa947e33aa4.jpg?1783937085" };
+  image_art_crop: "/api/card-images/public/art/front/3b951e0c-a4dd-4a20-87c6-eaa947e33aa4@1783937085" };
 const ALENA: ArtFacts = { oracle_id: "ca349ba9-b5ea-48e6-a617-c9b7f2708853", name: "Alena, Kessig Trapper", artist: "Zoltan Boros",
-  image_art_crop: "https://cards.scryfall.io/art_crop/front/9/0/90c51949-b1ef-4c6e-98b0-4fb33a81db24.jpg?1783928824" };
+  image_art_crop: "/api/card-images/public/art/front/90c51949-b1ef-4c6e-98b0-4fb33a81db24@1783928824" };
 const RUNE_TAIL: ArtFacts = { oracle_id: "710f1f8a-e5f7-4889-9f12-2611f42d5c73", name: "Rune-Tail, Kitsune Ascendant // Rune-Tail's Essence", artist: "Randy Gallegos",
-  image_art_crop: "https://cards.scryfall.io/art_crop/front/4/2/42ba0e13-d20f-47f9-9c86-2b0b13c39ada.jpg?1783944168" };
+  image_art_crop: "/api/card-images/public/art/front/42ba0e13-d20f-47f9-9c86-2b0b13c39ada@1783944168" };
 const PAIR = [AKIRI, ALENA];
 
 function Example({ label, children }: { label: string; children: string }) {

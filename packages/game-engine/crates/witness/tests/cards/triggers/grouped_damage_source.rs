@@ -2,36 +2,13 @@
 //! of Brutality with steal & blink), disagreeing-appearance forgery rejection, and Guilty Conscience.
 //! CR 120.9, 400.7, 510.2, 603.2c, 608.2h.
 use super::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, reject_forged, setup};
 
 const VISIONS: &str = record!("66553485-4e9d-4049-9e80-3ac903f8127a");
 const GUILTY: &str = record!("a1439ace-5880-4fb8-a321-ec8063e7ed0e");
 const DEMON: &str = record!("2572add6-c0b1-44bd-8713-1e94e3fe69d6");
 const ANGER: &str = record!("97913c3c-eec0-4510-921a-d70c022f7961");
 const BLINK: &str = record!("a3ec6b5d-08ec-4ae0-b1db-c4b87a1849c7");
-
-fn group(entry: &StackInstance) -> Vec<(ObjectId, Quantity)> {
-    let StackKind::Triggered {
-        witness:
-            TriggerEventWitness::Grouped {
-                player: None,
-                members,
-            },
-        ..
-    } = &entry.kind
-    else {
-        panic!("expected source-keyed group");
-    };
-    members
-        .iter()
-        .map(|m| match &m.witness {
-            TriggerEventWitness::DamageDealt { damage, .. } => {
-                (damage.source.object, damage.amount.clone())
-            }
-            other => panic!("expected damage member: {other:?}"),
-        })
-        .collect()
-}
 
 #[test]
 fn grouped_damage_source_visions_and_guilty_conscience() {
@@ -49,28 +26,16 @@ fn grouped_damage_source_visions_and_guilty_conscience() {
         check(&g, "attach 1=0");
         exec(&mut g, "use 0 pay=4 prio");
         drive(&mut g, &[], triggered);
-        let [entry] = g.state.rules.stack.as_slice() else {
-            panic!("one summed group")
-        };
-        assert_eq!(
-            (entry.source, group(entry)),
-            (Some(aura), vec![(demon, 1.into()); 5])
-        );
-        check(&g, "life 0=39; life 1=39; life 2=39; life 3=39");
+        check(&g, "stack=1; life 0=39; life 1=39; life 2=39; life 3=39");
 
         // Disagreeing member match_source appearance fails trigger validation.
-        let mut forged = g.fork();
-        let mut st = serde_json::to_value(&g.state).unwrap();
-        let p = &mut st["stack"][0]["kind"]["witness"]["members"][1]["witness"]["match_source"]["characteristics"]
-            ["power"];
-        assert_eq!(p.as_str(), Some("7"));
-        *p = "9".into();
-        forged.state = serde_json::from_value(st).unwrap();
-        assert!(
-            forged
-                .validate_trigger_state()
-                .unwrap_err()
-                .contains("inconsistent grouped damage source facts")
+        reject_forged(
+            &g,
+            |s| {
+                s["stack"][0]["kind"]["witness"]["members"][1]["witness"]["match_source"]["characteristics"]
+                    ["power"] = "9".into()
+            },
+            "inconsistent grouped damage source facts",
         );
 
         exec(&mut g, "recover; pass; play 5 t=0 pay=6,7,8,9 prio");
@@ -101,18 +66,8 @@ fn grouped_damage_source_visions_and_guilty_conscience() {
         &[GUILTY, DEMON],
         "any; 0B Pestilence Demon; 0H Guilty Conscience; 0B Plains; 0B Swamp; libs Island*6",
     );
-    let demon = g.obj(0);
-    exec(&mut g, "play 1 t=0 pay=2 check");
-    let aura = g.obj(1);
-    exec(&mut g, "use 0 pay=3 prio");
+    exec(&mut g, "play 1 t=0 pay=2 check; use 0 pay=3 prio");
     drive(&mut g, &[], triggered);
-    let [entry] = g.state.rules.stack.as_slice() else {
-        panic!("one Guilty Conscience trigger")
-    };
-    assert_eq!(
-        (entry.source, group(entry)),
-        (Some(aura), vec![(demon, 1.into()); 5])
-    );
-    exec(&mut g, "recover; settle");
+    exec(&mut g, "chk stack=1; recover; settle");
     check(&g, "zone 0=G0; life 0=39; life 1=39; life 2=39; life 3=39");
 }

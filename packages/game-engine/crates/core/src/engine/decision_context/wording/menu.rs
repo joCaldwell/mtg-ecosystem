@@ -1,0 +1,276 @@
+//! CR 602.1a: what an activated ability does, in a menu's few words. These
+//! are menu labels only; an optional question keeps its own words.
+use super::*;
+use mtg_contracts::kir::{
+    Amount, Change, ColorsValue, CombatRequirement, DestroyedInstead, FaceChange, PlayAction,
+    PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacementRule, ZoneExpr,
+};
+
+/// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
+pub(super) fn loyalty(change: &Quantity) -> String {
+    if *change > Quantity::zero() {
+        format!("+{change}")
+    } else {
+        change.to_string()
+    }
+}
+
+fn and_list(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// CR 613.1f: what a grant gives, every keyword named; a chosen colour or
+/// a quality reads "protection".
+fn given(change: &Change) -> Option<Vec<String>> {
+    Some(match change {
+        Change::PowerToughness { power, toughness } => {
+            vec![format!(
+                "{:+}/{:+}",
+                power.as_fixed()?,
+                toughness.as_fixed()?
+            )]
+        }
+        Change::AddKeywords { keywords } => keywords.iter().map(keyword_name).collect(),
+        Change::ColorProtection {
+            colors: ColorsValue::Listed { .. },
+        } => change
+            .possible_keywords()
+            .iter()
+            .map(keyword_name)
+            .collect(),
+        Change::ColorProtection { .. } | Change::QualityProtection { .. } => {
+            vec!["protection".into()]
+        }
+        _ => return None,
+    })
+}
+
+fn continuous(changes: &[Change]) -> Option<String> {
+    let mut gives = Vec::new();
+    for change in changes {
+        gives.extend(given(change)?);
+    }
+    (!gives.is_empty()).then(|| format!("Give {}", and_list(&gives)))
+}
+
+/// The first change alone, for a mix with no single "Give" reading.
+fn first_change(changes: &[Change]) -> Option<String> {
+    let change = changes.first()?;
+    Some(
+        match change {
+            Change::PowerToughness { .. } => "Change power and toughness",
+            Change::SetPowerToughness { .. } => "Set power and toughness",
+            Change::SwitchPowerToughness => "Switch power and toughness",
+            Change::Controller { .. } => "Change control",
+            _ if change.grants_unquoted() || change.grants_ability() => "Grant ability",
+            Change::RemoveAllAbilities { .. }
+            | Change::RemoveKeywords { .. }
+            | Change::ForbidKeywords { .. } => "Remove abilities",
+            Change::Copy { .. } => "Copy",
+            Change::Colors { .. } => "Change color",
+            _ => "Change types",
+        }
+        .into(),
+    )
+}
+
+/// CR 109.5, 115.1: keep the imperative for “you”. A reference whose
+/// participant or restriction we cannot name has no short subject.
+fn player_action(
+    player: &PlayerExpr,
+    targets: &[TargetSpec],
+    imperative: &str,
+    verb: &str,
+) -> Option<String> {
+    let subject = match player {
+        p if p.is_you() => return Some(imperative.into()),
+        PlayerExpr::EachPlayer => "Each player",
+        p if p.is_opponents_of_you() => "Each opponent",
+        PlayerExpr::Is {
+            who: Ref::ActivePlayer,
+        } => "Active player",
+        PlayerExpr::Is {
+            who: Ref::AttachedPlayer,
+        } => "Enchanted player",
+        PlayerExpr::Is {
+            who: Ref::Target { slot },
+        } => {
+            let target = targets.get(*slot as usize)?;
+            if target.announcement.optional
+                || !matches!(
+                    target.domain,
+                    TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
+                )
+            {
+                return None;
+            }
+            let noun = nouns::target_noun(target)?;
+            return Some(format!(
+                "Target {} {verb}",
+                noun.label().to_ascii_lowercase()
+            ));
+        }
+        _ => return None,
+    };
+    Some(format!("{subject} {verb}"))
+}
+
+/// The menu words for one instruction, or `None` when no short words are
+/// true of it (the menu then reads "Use effect").
+pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> Option<String> {
+    // Use only this verb's operand, and leave room for the activation cost.
+    let fits = |words: &String| words.chars().count() <= limit;
+    let target = |action: &str, slot: u32| {
+        let spec = targets.get(slot as usize)?;
+        let words =
+            |noun: nouns::Noun| format!("{action} target {}", noun.label().to_ascii_lowercase());
+        nouns::target_noun(spec)
+            .map(words)
+            .filter(fits)
+            .or_else(|| nouns::target_type(spec).map(words).filter(fits))
+    };
+    let objects = |action: &str, what: &SetExpr| {
+        match what {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => target(action, *slot),
+            SetExpr::Targets { slots } if slots.len() == 1 => target(action, slots[0]),
+            SetExpr::Matching { zone, filter } => {
+                let base = match zone {
+                    ZoneExpr::Battlefield => "permanent",
+                    ZoneExpr::Stack | ZoneExpr::Anywhere => return action.to_owned(),
+                    _ => "card",
+                };
+                let words = |noun: nouns::Noun| format!("{action} {}", noun.plural());
+                nouns::object_noun(filter, base)
+                    .map(words)
+                    .filter(fits)
+                    .or_else(|| {
+                        let kind = offers::noun(filter, base, false);
+                        Some(words(nouns::Noun::plain(&kind))).filter(fits)
+                    })
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| action.to_owned())
+    };
+    let one = |amount: &Amount| amount.as_fixed() == Some(&Quantity::from(1));
+    Some(match verb {
+        Verb::CopyStackObject { .. } | Verb::CopyCard { .. } => "Copy".into(),
+        Verb::RetargetStackObject { .. } => "Change targets".into(),
+        Verb::ReturnFromLinkedExile => "Return from exile".into(),
+        Verb::Draw { player, amount } => {
+            let words = if one(amount) {
+                "Draw a card"
+            } else {
+                "Draw cards"
+            };
+            player_action(player, targets, words, "draws")?
+        }
+        Verb::GainLife { player, .. } => player_action(player, targets, "Gain life", "gains life")?,
+        Verb::LoseLife { player, .. } if player.is_you() => "Lose life".into(),
+        Verb::LoseLife { .. } => "Make a player lose life".into(),
+        Verb::GameResult {
+            player,
+            result: PlayerResult::Wins,
+        } if player.is_you() => "Win the game".into(),
+        Verb::GameResult {
+            player,
+            result: PlayerResult::Loses,
+        } if !player.is_you() => "Make a player lose".into(),
+        Verb::CreateEmblem { .. } => "Create emblem".into(),
+        Verb::AddPhases { .. } => "Add phases".into(),
+        Verb::Fight { .. } => "Fight".into(),
+        Verb::Damage { .. } => "Deal damage".into(),
+        Verb::Destroy { what, .. } => objects("Destroy", what),
+        Verb::Move { what, to } => match offers::destination(to) {
+            "Exile" => objects("Exile", what),
+            other => other.into(),
+        },
+        Verb::Tap { what } => objects("Tap", what),
+        Verb::Untap { what } => objects("Untap", what),
+        Verb::PhaseOut { what } => objects("Phase out", what),
+        Verb::GiveCounters { counter, .. } => match counter {
+            PlayerCounterKind::Poison => "Give poison counters",
+            PlayerCounterKind::Energy => "Give energy",
+        }
+        .into(),
+        Verb::PutCounters { parts } => match parts.as_slice() {
+            [part] if one(&part.amount) => format!("Put a {} counter", counter_name(&part.counter)),
+            [part] => format!("Put {} counters", counter_name(&part.counter)),
+            _ => "Put counters".into(),
+        },
+        Verb::AddExistingCounters { .. } => "Add counters".into(),
+        Verb::TransferCounters { amount, .. } if one(amount) => "Move a counter".into(),
+        Verb::TransferCounters { .. } => "Move counters".into(),
+        Verb::RemoveCounters { .. } => "Remove counters".into(),
+        Verb::CreateTokens { parts, .. } if matches!(parts.as_slice(), [part] if one(&part.count)) => {
+            "Create token".into()
+        }
+        Verb::CreateTokens { .. } => "Create tokens".into(),
+        Verb::Mill { player, .. } => player_action(player, targets, "Mill", "mills")?,
+        Verb::ExileLibraryTop { .. } => "Exile from library".into(),
+        Verb::GrantPlay { action, .. } | Verb::Play { action, .. } => match action {
+            PlayAction::Play => "Play",
+            PlayAction::Cast => "Cast",
+        }
+        .into(),
+        Verb::Discard { player, .. } => player_action(player, targets, "Discard", "discards")?,
+        Verb::Sacrifice { player, .. } => {
+            player_action(player, targets, "Sacrifice", "sacrifices")?
+        }
+        Verb::AddMana { .. } => "Add mana".into(),
+        Verb::Search { search, .. } if search.from.is_library() => "Search library".into(),
+        Verb::Search { search, .. } => super::offers::destination(&search.to).into(),
+        Verb::Counter { what } => match what {
+            Ref::Target { slot } => target("Counter", *slot),
+            _ => None,
+        }
+        .unwrap_or_else(|| "Counter".into()),
+        Verb::AdditionalLandPlays { .. } => "Play extra lands".into(),
+        Verb::Attach { what, to } => match (what, to) {
+            (Ref::Target { slot }, _) => target("Attach", *slot),
+            (_, Ref::Target { slot }) => target("Attach to", *slot),
+            _ => None,
+        }
+        .unwrap_or_else(|| "Attach".into()),
+        Verb::Continuous { changes, .. } => {
+            return continuous(changes).or_else(|| first_change(changes));
+        }
+        Verb::RestrictCombat { restriction, .. } => match restriction {
+            CombatRequirement::CantAttack => "Can't attack",
+            CombatRequirement::CantBlock => "Can't block",
+            CombatRequirement::CantAttackOrBlock => "Can't attack or block",
+            CombatRequirement::CantBeBlocked => "Can't be blocked",
+            CombatRequirement::AttackEachCombat => "Must attack",
+            _ => return None,
+        }
+        .into(),
+        Verb::InstallReplacement { rule, .. } => match rule {
+            ReplacementRule::Damage { .. } => "Prevent damage",
+            ReplacementRule::Destroyed {
+                instead: DestroyedInstead::Regenerate,
+                ..
+            } => "Regenerate",
+            _ => return None,
+        }
+        .into(),
+        Verb::ChangeFace { change, .. } => match change {
+            FaceChange::OtherPrintedFace => "Change face",
+            FaceChange::RevealFront => "Turn face up",
+        }
+        .into(),
+        Verb::SetClassLevel { level } => format!("Level {level}"),
+        Verb::Shuffle { .. } => "Shuffle".into(),
+        // No short words are true of these yet.
+        Verb::SetDesignation { .. }
+        | Verb::GameResult { .. }
+        | Verb::DesignateObjects { .. }
+        | Verb::InstallRule { .. }
+        | Verb::PartitionLibraryTop { .. } => return None,
+    })
+}

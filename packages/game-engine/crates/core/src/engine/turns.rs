@@ -49,6 +49,26 @@ impl RulesTxn {
         validate_land_play_in_frame(self, player, card, face, frame)
     }
 
+    /// CR 305.2a-b, 305.3, 608.2g: an instruction's land play, made while
+    /// it resolves in `frame`. Only the active player's unused land plays
+    /// and the face's being a land limit it; not the main phase, priority,
+    /// the stack or ownership.
+    #[inline]
+    pub(in crate::engine) fn resolution_land_face(
+        &self,
+        player: PlayerId,
+        land: (ObjectId, CardFace),
+        frame: &Frame,
+    ) -> Result<bool, String> {
+        resolution_land_face(self, player, land, frame)
+    }
+
+    /// The land-play timing of a land entering in `frame` (CR 305.3).
+    #[inline]
+    pub(super) fn land_play_timing(&self, player: PlayerId, frame: &Frame) -> bool {
+        land_play_timing(self, player, frame)
+    }
+
     #[inline]
     pub(super) fn playable_land_face(
         &self,
@@ -176,6 +196,37 @@ fn validate_land_face(
 ) -> Result<(), String> {
     txn.validate_land_play_in_frame(player, card, face, &txn.state.rules.frame)
 }
+fn land_play_timing(txn: &RulesTxn, player: PlayerId, frame: &Frame) -> bool {
+    txn.main_phase_action_in_frame(player, frame)
+        || (txn.is_live(player)
+            && txn.state.rules.active == Some(player)
+            && matches!(frame, Frame::Kernel { task } if task.play_chooser() == Some(player)))
+}
+fn resolution_land_face(
+    txn: &RulesTxn,
+    player: PlayerId,
+    (object, face): (ObjectId, CardFace),
+    frame: &Frame,
+) -> Result<bool, String> {
+    let Ok(current) = txn.current(object) else {
+        return Ok(false);
+    };
+    let root = txn.card_definition(object.card)?;
+    let Some(definition) = root.face(face) else {
+        return Ok(false);
+    };
+    // CR 406.3b, 712.8b: a face-down card only by a player who may look
+    // at it; a modal double-faced card's back face, not a transformed one.
+    Ok(txn.land_play_timing(player, frame)
+        && current.face_down.is_none()
+        && current
+            .exiled_face_down
+            .is_none_or(|face_down| face_down.may_look(player))
+        && (face.is_front() || root.layout == FaceLayout::ModalDoubleFaced)
+        && definition.characteristics.kind == CardKind::Land
+        && definition.capabilities.contains(&Capability::LandPlayV1)
+        && txn.has_land_play_allowance(player)?)
+}
 fn validate_land_play_in_frame(
     txn: &RulesTxn,
     player: PlayerId,
@@ -183,6 +234,13 @@ fn validate_land_play_in_frame(
     face: CardFace,
     frame: &Frame,
 ) -> Result<(), String> {
+    if matches!(frame, Frame::Kernel { .. }) {
+        let object = txn.object_id(card).ok_or("missing land source")?;
+        if !txn.resolution_land_face(player, (object, face), frame)? {
+            return Err("invalid resolution land play".into());
+        }
+        return Ok(());
+    }
     if !txn.main_phase_action_in_frame(player, frame) {
         return Err(
             "land play requires unused active-player main-phase land play and empty stack".into(),
@@ -260,11 +318,16 @@ fn transition_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
     txn.rules_mut().frame = Frame::EnterStep;
     Ok(())
 }
-fn next_turn_state(txn: &RulesTxn) -> Result<(TurnState, PlayerId), String> {
+/// Move `next` from its step to the one that follows it.
+fn proceed(txn: &RulesTxn, next: &mut TurnState) -> Result<(), String> {
     let rules = &txn.state.rules;
-    let current = rules.turn.step;
-    let mut next = rules.turn.clone();
-    next.step = if current == TurnStep::DeclareAttackers && !rules.combat_declared {
+    let current = next.step;
+    // CR 508.8: no declared attacker and no creature put onto the
+    // battlefield attacking skips blockers and damage.
+    next.step = if current == TurnStep::DeclareAttackers
+        && !rules.combat_declared
+        && !rules.combat_entrants
+    {
         TurnStep::EndCombat
     } else if current == TurnStep::DeclareBlockers && !txn.first_strikers()?.is_empty() {
         TurnStep::FirstStrikeDamage
@@ -293,6 +356,20 @@ fn next_turn_state(txn: &RulesTxn) -> Result<(TurnState, PlayerId), String> {
         schedule.begun.push(TurnPhase { phase, added });
         phase.first_step()
     };
+    Ok(())
+}
+fn next_turn_state(txn: &RulesTxn) -> Result<(TurnState, PlayerId), String> {
+    let rules = &txn.state.rules;
+    let mut next = (*rules.turn).clone();
+    proceed(txn, &mut next)?;
+    // CR 614.10, 500.11: a skipped draw step is proceeded past as though it
+    // didn't exist, so nothing of it begins.
+    if next.step == TurnStep::Draw
+        && let Some(player) = rules.active
+        && txn.static_step_skip(player, mtg_contracts::BeginningStep::Draw)?
+    {
+        proceed(txn, &mut next)?;
+    }
     let mut owner = rules.turn_owner;
     if next.step == TurnStep::Untap {
         let number = next
@@ -373,6 +450,7 @@ fn enter_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
         TurnStep::BeginningCombat => {
             txn.clear_combat();
             txn.rules_mut().combat_declared = false;
+            txn.rules_mut().combat_entrants = false;
         }
         TurnStep::DeclareAttackers => {
             if txn.state.rules.active.is_some() {
@@ -419,78 +497,4 @@ fn enter_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
         _ => {}
     }
     txn.grant_turn_priority()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn land_and_absent_active_transition_capture_consumed_turn_facts() {
-        let raw = include_str!("../../../../tests/fixtures/expected-ir.json");
-        let mut g = Game::new(
-            Prepared::admit(
-                Catalog::read(raw).unwrap(),
-                ScenarioConfig::turns_permanents(),
-            )
-            .unwrap(),
-        );
-        let landed = g
-            .commit(
-                ProposedEvent::LandPlayed {
-                    player: PlayerId(0),
-                },
-                BatchCause::Fixture,
-            )
-            .unwrap();
-        assert_eq!(
-            landed,
-            EventFacts {
-                player: Some(PlayerId(0)),
-                land_plays: Some(LandPlayChange {
-                    previous: 0,
-                    current: 1
-                }),
-                ..Default::default()
-            }
-        );
-        let f = g
-            .trace
-            .records
-            .iter()
-            .find_map(|r| match &r.record {
-                EvidenceRecord::Batch { batch } => batch.before.turn.as_ref(),
-                _ => None,
-            })
-            .unwrap();
-        assert!(
-            f.turn.step == TurnStep::PostcombatMain
-                && f.turn.lands_played == 0
-                && f.priority == Some(PlayerId(0))
-                && f.stack_empty
-        );
-        assert_eq!(f.live_turn_order, [0, 1, 2, 3].map(PlayerId));
-        g.concede(PlayerId(0)).unwrap();
-        let _ = g.advance(Budget::new(1));
-        g.state.rules.turn.step = TurnStep::Cleanup;
-        g.state.rules.turn.schedule = PhaseSchedule::printed_through(TurnStep::Cleanup);
-        g.state.rules.frame = Frame::Transition;
-        let (next, owner) = g.next_turn_state().unwrap();
-        let b = g
-            .commit_batch(
-                BatchCause::TurnProgression,
-                EventGroup::Occurrence {
-                    proposed: ProposedEvent::TurnTransition { next, owner },
-                },
-            )
-            .unwrap();
-        let tf = b.occurrences[0].before.turn.as_ref().unwrap();
-        assert!(
-            tf.active.is_none()
-                && tf.priority.is_none()
-                && tf.owner == PlayerId(0)
-                && tf.live_turn_order == [1, 2, 3].map(PlayerId)
-        );
-        assert!(g.state.rules.active == Some(PlayerId(1)) && g.state.rules.turn.lands_played == 0);
-    }
 }

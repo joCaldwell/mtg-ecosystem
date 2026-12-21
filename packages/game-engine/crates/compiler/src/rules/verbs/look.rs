@@ -31,7 +31,6 @@ pub(super) fn count(amount: &ast::Amount) -> Result<u32, Failure> {
 /// that read them resolve; the block folds those into the inspection's body.
 /// Another looker, a whole library and any other shape reject by name.
 pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let ast::Effect::LookAt(looked) = step else {
         return Err(reject("unlowered"));
     };

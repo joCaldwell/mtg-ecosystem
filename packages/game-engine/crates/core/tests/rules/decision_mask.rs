@@ -31,6 +31,12 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
             let cnt = |c: &u32| picks.iter().flatten().filter(|i| *i == c).count();
             let in_r = |a: u32, b: u32, v: usize| (a as usize..=b as usize).contains(&v);
             let ok = rules.iter().all(|r| match r {
+                J::WeightAtLeast { .. } => pick_feasible(
+                    slots,
+                    std::slice::from_ref(r),
+                    &mut picks.clone(),
+                    slots.len(),
+                ),
                 J::Maximize { edges, .. } => {
                     let chosen =
                         |e: &mtg_view::WeightedPick| picks[e.slot as usize].contains(&e.candidate);
@@ -117,7 +123,9 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
         } => A::Distribute {
             amounts: default_amounts.clone(),
         },
-        S::Pay { cost, pool, step } => A::Pay {
+        S::Pay {
+            cost, pool, step, ..
+        } => A::Pay {
             pay: match step {
                 PayStep::Produce { sources, .. } => {
                     match sources.get(next(seed, sources.len() + 1)) {
@@ -127,7 +135,7 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
                         },
                     }
                 }
-                PayStep::Spend => {
+                PayStep::Spend { .. } => {
                     let (mut sp, mut avail) = (
                         BTreeMap::<Color, Quantity>::new(),
                         pool.unrestricted.clone(),

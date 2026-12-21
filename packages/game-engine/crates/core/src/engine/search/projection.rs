@@ -21,6 +21,29 @@ pub struct SampledWorldProjection {
     pub(super) timestamp_count: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) monarch: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(super) citys_blessing: BTreeSet<PlayerId>,
+}
+
+#[cfg(feature = "testkit")]
+pub type ProjectionTimestamps = (u64, BTreeMap<String, (Option<u64>, Option<u64>)>);
+
+#[cfg(feature = "testkit")]
+impl SampledWorldProjection {
+    pub(crate) fn projection_timestamps(&self) -> ProjectionTimestamps {
+        (
+            self.timestamp_count,
+            self.battlefield
+                .iter()
+                .map(|(h, r)| {
+                    (
+                        h.clone(),
+                        (r.battlefield_entry_timestamp, r.keyword_timestamp),
+                    )
+                })
+                .collect(),
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,13 +157,14 @@ impl ProjectedAppearance {
             zone: self.zone,
             controller: self.controller,
             transforms: 0,
-            face_down: false,
+            face_down: None,
             copy: install_copy(self.copy.as_ref(), objects)?,
             characteristics: self.characteristics.clone(),
         }))
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "fact", rename_all = "snake_case", deny_unknown_fields)]
 enum ProjectedHistoryFact {
@@ -270,9 +294,14 @@ impl SampledWorldProjection {
                             stack_id,
                             x: receipt.x.clone(),
                             costs: receipt.costs.clone(),
+                            // Only an entry trigger reads the creatures that
+                            // convoked its spell, and none is pending in a
+                            // capture (`capture` refuses a stack or trigger).
+                            convoked_by: vec![],
                         }
                     }),
                     exiling_instruction: None,
+                    state_based: false,
                 },
                 ProjectedHistoryFact::Declared {
                     role,
@@ -342,7 +371,7 @@ impl SampledWorldProjection {
         let rules = game.rules_mut();
         rules.next_batch_id = next_batch_id;
         rules.next_stack_id = next_stack_id;
-        rules.history = ledger;
+        rules.history = ledger.into();
         Ok(())
     }
 }
@@ -360,6 +389,8 @@ pub(super) struct GraveyardGrant {
 pub(super) struct BattlefieldHistory {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) copy: Option<CopiedValues<ObjectHandle>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) entry_selection: Option<EntrySelection>,
     pub(super) attached_to: Option<ObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) attached_player: Option<PlayerId>,
@@ -370,6 +401,8 @@ pub(super) struct BattlefieldHistory {
         skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
     )]
     pub(super) designations: mtg_view::ObjectDesignations,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) completion_costs: Option<Box<CompletionCosts>>,
     pub(super) battlefield_entry_turn: Option<u64>,
     pub(super) keyword_timestamp: Option<u64>,
     pub(super) keyword_rank: u8,
@@ -384,6 +417,9 @@ pub(super) struct BattlefieldHistory {
 #[serde(deny_unknown_fields)]
 pub(super) struct PlayerHistory {
     pub(super) mana: BTreeMap<Color, Quantity>,
+    /// CR 106.4: public, like the pool it marks.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) kept_mana: BTreeMap<Color, Quantity>,
     pub(super) restricted_mana: Vec<RestrictedMana>,
     pub(super) upkeeps: u64,
 }
@@ -397,7 +433,7 @@ fn history_rejection(path: impl Into<String>) -> SearchRejection {
 // upstream copies and ability gains. A second battlefield handle makes
 // that identity ambiguous, even if only one candidate remains now.
 #[derive(Default)]
-pub(super) struct CopyOrigins(BTreeMap<String, OriginHistory>);
+pub struct CopyOrigins(BTreeMap<String, OriginHistory>);
 
 #[derive(Default)]
 struct OriginHistory {
@@ -439,7 +475,7 @@ impl CopyOrigins {
 
 impl RulesTxn {
     #[inline]
-    pub(super) fn project_sampled_world(
+    pub fn project_sampled_world(
         &self,
         observation: &Observation,
         origins: &CopyOrigins,
@@ -468,6 +504,7 @@ fn project_sampled_world(
         ),
         (!rules.activation_uses.is_empty(), "activation_uses"),
         (!rules.trigger_uses.is_empty(), "trigger_uses"),
+        (!rules.action_uses.is_empty(), "action_uses"),
         (!rules.mana_ability_uses.is_empty(), "mana_ability_uses"),
         (!rules.resolution_triggers.is_empty(), "resolution_triggers"),
     ] {
@@ -615,11 +652,13 @@ fn project_sampled_world(
             row.handle.0.clone(),
             BattlefieldHistory {
                 copy: object.copy.as_ref().map(project_copy).transpose()?,
+                entry_selection: object.entry_selection.clone(),
                 attached_to: row.attached_to.clone(),
                 attached_player: row.attached_player,
                 attachment_timestamp: object.attachment_timestamp,
                 battlefield_entry_timestamp: object.battlefield_entry_timestamp,
                 designations: object.designations.clone(),
+                completion_costs: object.completion_costs.clone(),
                 battlefield_entry_turn: object.battlefield_entry_turn,
                 keyword_timestamp: object.keyword_timestamp,
                 keyword_rank: object.keyword_rank,
@@ -654,9 +693,12 @@ fn project_sampled_world(
         .iter()
         .map(|row| PlayerHistory {
             mana: row.mana.clone(),
+            kept_mana: rules.players[usize::from(row.player.0)].kept_mana.clone(),
             // CR 106.4a-b and 106.6: the permitted pool includes the
             // same bound restriction that future payments must apply.
-            restricted_mana: row.restricted_mana.clone(),
+            restricted_mana: rules.players[usize::from(row.player.0)]
+                .restricted_mana
+                .clone(),
             upkeeps: rules.players[usize::from(row.player.0)].upkeeps,
         })
         .collect::<Vec<_>>()
@@ -695,7 +737,10 @@ fn project_sampled_world(
                 fact.zone,
                 Zone::Battlefield | Zone::Stack | Zone::Graveyard { .. } | Zone::Command { .. }
             );
-            if fact.face_down || fact.transforms != 0 || !(public_zone || handle.is_some()) {
+            if fact.face_down.is_some()
+                || fact.transforms != 0
+                || !(public_zone || handle.is_some())
+            {
                 return Err(history_rejection(format!(
                     "history.records[{i}].{kind}.appearance (turn {})",
                     row.turn
@@ -812,70 +857,16 @@ fn project_sampled_world(
         players,
         history,
         timestamp_count: ranks.len() as u64,
+        citys_blessing: view
+            .players
+            .iter()
+            .filter(|p| p.citys_blessing)
+            .map(|p| p.player)
+            .collect(),
         monarch: view
             .players
             .iter()
             .find(|player| player.monarch)
             .map(|player| player.player),
     })
-}
-
-#[cfg(all(test, feature = "testkit"))]
-mod tests {
-    use super::*;
-    use crate::testkit::{Board, FixtureCatalog};
-
-    #[test]
-    fn public_entry_ranks_preserve_order_and_simultaneity_without_clock_gaps() {
-        let b = Board::new(FixtureCatalog::Match.get().clone(), "projection-timestamps")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Plains", 1, 1, false)
-            .empty_libraries();
-        let mut g = Game::new(b.prepare());
-        let proj = |g: &Game| {
-            let QueryResult::Complete(QueryValue::Observation(o)) =
-                g.observe(PlayerId(0), Budget::unlimited())
-            else {
-                panic!()
-            };
-            g.project_sampled_world(&o, &CopyOrigins::default())
-                .unwrap()
-        };
-        let snap = proj(&g);
-        assert!(
-            snap.timestamp_count == 1
-                && snap
-                    .battlefield
-                    .values()
-                    .all(|r| r.keyword_timestamp == Some(1))
-        );
-        let shift = |g: &mut Game, gaps: usize| {
-            for card in [CardId(1), CardId(0)] {
-                for _ in 0..gaps {
-                    g.allocate_timestamp(None).unwrap();
-                }
-                let t = g.allocate_timestamp(None).unwrap();
-                let o = g.rules_mut().objects.get_mut(&card).unwrap();
-                (
-                    o.battlefield_entry_timestamp,
-                    o.battlefield_entry_turn,
-                    o.keyword_timestamp,
-                ) = (Some(t), Some(1), Some(t));
-            }
-        };
-        shift(&mut g, 0);
-        let first = proj(&g);
-        let h = |c| {
-            g.handle_for(PlayerId(0), g.object_id(CardId(c)).unwrap())
-                .unwrap()
-                .0
-        };
-        assert!(
-            first.battlefield[&h(1)].battlefield_entry_timestamp == Some(1)
-                && first.battlefield[&h(0)].battlefield_entry_timestamp == Some(2)
-        );
-        shift(&mut g, 6);
-        assert_eq!(proj(&g), first);
-    }
 }

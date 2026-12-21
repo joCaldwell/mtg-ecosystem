@@ -13,7 +13,7 @@
 // Stage 0 (after cache-preflight under the held lock fd 3), in parallel:
 //   - `cargo test --tests --no-run --message-format=json-render-diagnostics`
 //     builds every test binary and releases Cargo's build-dir lock on exit.
-//   - The selected non-Cargo phases, in a 6-way pool.
+//   - The selected non-Cargo phases, in a 6-way pool, then `client-typecheck`.
 //
 // Stage 1 (after Stage 0 passes), in parallel:
 //   - Every built test binary runs directly, without Cargo or its lock: `cards`
@@ -33,9 +33,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import {
   cachePreflight,
+  clientTypecheck,
+  digest,
   engineCheckPlans,
   expectedTestTargets,
   measuredCommand,
@@ -47,18 +50,217 @@ import {
 
 // Every path a Rust build, test, lint or `review-diff` reads: the workspace,
 // the fixtures and parser sources Rust tests load, and the scripts they run.
+// Pure TS/docs paths under packages/game-server/sdk/{src,scripts} are excluded
+// so SDK-only edits run client-typecheck + sdk-qualification without compiling Rust.
 export const RUST_AREA = [
   "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", ".cargo",
-  "packages/game-engine", "packages/game-server", "packages/oracle-parser",
+  "packages/game-engine",
+  "packages/game-server/Cargo.toml", "packages/game-server/build.rs",
+  "packages/game-server/src", "packages/game-server/tests",
+  "packages/game-server/examples", "packages/game-server/tools",
+  "packages/game-server/sdk/schema",
+  "packages/oracle-parser",
   "scripts", "package.json", "package-lock.json", "inputs.lock.json",
 ] as const;
 const RUST_PHASES = new Set(["workspace-tests", "clippy", "doc-tests", "review-diff"]);
+const GATE_CACHE_KEEP = 200;
+
+// Workspace crate dependency graph (including dev-deps) for scoping Clippy in
+// Stage 1: origin/main already passed Clippy, so crates that are unchanged and
+// do not depend on any changed crate can reuse Stage 0's compiled artifacts
+// without running clippy-driver again. Any change outside known crate trees
+// (root manifests, lockfile, toolchain, scripts) runs Clippy on the full workspace.
+const CRATE_DEPS: Readonly<Record<string, readonly string[]>> = {
+  "mtg-de": [],
+  "mtg-build-id": [],
+  "mtg-oracle-ast": [],
+  "mtg-contracts": ["mtg-de"],
+  "mtg-view": ["mtg-contracts", "mtg-de"],
+  "mtg-observe": ["mtg-view", "mtg-contracts"],
+  "mtg-core": ["mtg-view", "mtg-contracts", "mtg-de"],
+  "mtg-compiler": ["mtg-contracts", "mtg-oracle-ast"],
+  "mtg-core-tests": ["mtg-core", "mtg-contracts", "mtg-view"],
+  "mtg-sim": ["mtg-contracts", "mtg-build-id", "mtg-compiler", "mtg-core"],
+  "mtg-witness": ["mtg-compiler", "mtg-contracts", "mtg-core", "mtg-observe", "mtg-sim"],
+  "mtg-env": ["mtg-core", "mtg-sim", "mtg-observe", "mtg-contracts"],
+  "mtg-server": ["mtg-core", "mtg-contracts", "mtg-de", "mtg-build-id"],
+};
+const CRATE_PATH_PREFIXES: readonly [string, readonly string[]][] = [
+  ["packages/game-engine/crates/core/tests/", ["mtg-core-tests"]],
+  ["packages/game-engine/crates/core-tests/", ["mtg-core-tests"]],
+  ["packages/game-engine/crates/de/", ["mtg-de"]],
+  ["packages/game-engine/crates/build-id/", ["mtg-build-id"]],
+  ["packages/game-engine/crates/oracle-ast/", ["mtg-oracle-ast"]],
+  ["packages/game-engine/crates/contracts/", ["mtg-contracts"]],
+  ["packages/game-engine/crates/view/", ["mtg-view"]],
+  ["packages/game-engine/crates/observe/", ["mtg-observe"]],
+  ["packages/game-engine/crates/core/", ["mtg-core"]],
+  ["packages/game-engine/crates/compiler/", ["mtg-compiler"]],
+  ["packages/game-engine/crates/sim/", ["mtg-sim"]],
+  ["packages/game-engine/crates/witness/", ["mtg-witness"]],
+  ["packages/game-engine/crates/env/", ["mtg-env"]],
+  ["packages/game-engine/tests/fixtures/", ["mtg-core", "mtg-compiler"]],
+  ["packages/game-server/sdk/", ["mtg-server"]],
+  ["packages/game-server/", ["mtg-server"]],
+];
+
+/** Workspace crates unaffected by `changed` that Clippy can exclude safely. */
+export function clippyExclusions(changed: readonly string[] | null): string[] {
+  if (changed === null) return [];
+  const touched = new Set<string>();
+  for (const file of changed) {
+    if (!within(file, RUST_AREA)) continue;
+    const match = CRATE_PATH_PREFIXES.find(([prefix]) => file.startsWith(prefix));
+    if (!match) return [];
+    for (const crate of match[1]) touched.add(crate);
+  }
+  if (touched.size === 0) return [];
+  // Any engine crate change refreshes mtg-build-id (tiny leaf crate).
+  if ([...touched].some(c => c !== "mtg-server")) touched.add("mtg-build-id");
+  const affected = new Set(touched);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [crate, deps] of Object.entries(CRATE_DEPS)) {
+      if (!affected.has(crate) && deps.some(dep => affected.has(dep))) {
+        affected.add(crate);
+        grew = true;
+      }
+    }
+  }
+  return Object.keys(CRATE_DEPS).filter(crate => !affected.has(crate)).sort();
+}
+
+function scopedClippyArgs(baseArgs: readonly string[], excluded: readonly string[]): string[] {
+  if (excluded.length === 0) return [...baseArgs];
+  const args = [...baseArgs];
+  // mtg-witness/scenario-capture cannot be named when mtg-witness is excluded.
+  if (excluded.includes("mtg-witness")) {
+    const fi = args.indexOf("--features");
+    if (fi >= 0 && fi + 1 < args.length) {
+      args[fi + 1] = args[fi + 1].split(",").filter(f => f !== "mtg-witness/scenario-capture").join(",");
+    }
+  }
+  const sep = args.indexOf("--");
+  const extra = excluded.flatMap(crate => ["--exclude", crate]);
+  if (sep < 0) args.push(...extra);
+  else args.splice(sep, 0, ...extra);
+  return args;
+}
+
+function gateCacheDir(env: NodeJS.ProcessEnv): string {
+  if (env.MTG_ENGINE_GATE_CACHE_DIR) return path.resolve(env.MTG_ENGINE_GATE_CACHE_DIR);
+  const base = env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
+  return path.join(base, "mtg-ecosystem", "gate-cache");
+}
+
+/**
+ * Exact content key covering every file in RUST_AREA, rustc/clippy versions,
+ * gate driver scripts and relevant Cargo/test environment overrides. Returns
+ * null when probing fails. MTG_ENGINE_GATE_NO_CACHE=1 skips only the lookup, so
+ * a forced uncached gate still seeds the cache for later unchanged reruns.
+ */
+export function rustGateCacheKey(root: string, env: NodeJS.ProcessEnv): string | null {
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["--no-optional-locks", ...args], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    return r.status === 0 ? r.stdout : null;
+  };
+  const rustc = spawnSync("rustc", ["-vV"], { cwd: root, env, encoding: "utf8" });
+  const clippy = spawnSync("cargo-clippy", ["--version"], { cwd: root, env, encoding: "utf8" });
+  if (rustc.status !== 0 || !rustc.stdout.includes("rustc ") || clippy.status !== 0) return null;
+  const area = [...RUST_AREA];
+  const tree = git("ls-tree", "-r", "-z", "HEAD", "--", ...area);
+  const rawStatus = git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...area);
+  const stagedDiff = git("diff", "--cached", "--raw", "-z", "--", ...area);
+  const lsFiles = git("ls-files", "-v", "-z", "--", ...area);
+  if (tree === null || rawStatus === null || stagedDiff === null || lsFiles === null) return null;
+  const dirty: string[] = [];
+  for (const entry of lsFiles.split("\0")) {
+    const tag = entry.slice(0, 1);
+    if (entry && (tag === "S" || tag !== tag.toUpperCase())) dirty.push(entry.slice(2));
+  }
+  const entries = rawStatus.split("\0");
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!entry) continue;
+    const xy = entry.slice(0, 2);
+    const file = entry.slice(3);
+    if (file) dirty.push(file);
+    if (xy.includes("R") || xy.includes("C")) {
+      const original = entries[++i];
+      if (original) dirty.push(original);
+    }
+  }
+  const dirtyInventory = [...new Set(dirty)].sort().map(name => {
+    const filename = path.join(root, name);
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(filename); } catch { return [name, "missing"]; }
+    if (stat.isSymbolicLink()) return [name, "symlink", stat.mode & 0o777, digest(fs.readlinkSync(filename))];
+    if (stat.isDirectory()) return [name, "dir", stat.mode & 0o777, ""];
+    return [name, "file", stat.mode & 0o777, digest(fs.readFileSync(filename))];
+  });
+  const envSnapshot = Object.keys(env)
+    .filter(k => k === "MTG_RECOVERY" || k === "UPDATE_FORMATS" || k === "RUSTFLAGS" || k === "CARGO_ENCODED_RUSTFLAGS" || k === "CARGO_BUILD_RUSTFLAGS" || k === "RUSTC_WRAPPER" || k.startsWith("CARGO_PROFILE_"))
+    .sort()
+    .map(k => [k, env[k] ?? ""]);
+  const scripts = ["check-engine-driver.ts", "check-engine-fast-gate.ts"].map(name => {
+    const p = fileURLToPath(new URL(name, import.meta.url));
+    return fs.existsSync(p) ? digest(fs.readFileSync(p)) : "";
+  });
+  return digest(JSON.stringify({
+    version: "rust-gate-v1",
+    rustc: rustc.stdout.trim(),
+    clippy: clippy.stdout.trim(),
+    scripts,
+    env: envSnapshot,
+    tree,
+    rawStatus,
+    stagedDiff,
+    dirty: dirtyInventory,
+  }));
+}
+
+function readRustGateCache(cacheDir: string, key: string): boolean {
+  const file = path.join(cacheDir, `${key}.json`);
+  try {
+    const record = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (record?.key !== key) return false;
+    const now = new Date();
+    try { fs.utimesSync(file, now, now); } catch { /* best effort LRU */ }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function writeRustGateCache(cacheDir: string, key: string): void {
+  try {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const file = path.join(cacheDir, `${key}.json`);
+    const tmp = path.join(cacheDir, `.tmp-${key.slice(0, 16)}-${process.pid}.json`);
+    fs.writeFileSync(tmp, JSON.stringify({ key, passed_at: new Date().toISOString() }) + "\n");
+    fs.renameSync(tmp, file);
+    const entries = fs.readdirSync(cacheDir)
+      .filter(name => name.endsWith(".json") && !name.startsWith("."))
+      .map(name => {
+        const p = path.join(cacheDir, name);
+        try { return { p, mtime: fs.statSync(p).mtimeMs }; } catch { return null; }
+      })
+      .filter((e): e is { p: string; mtime: number } => e !== null)
+      .sort((a, b) => b.mtime - a.mtime);
+    for (const stale of entries.slice(GATE_CACHE_KEEP)) {
+      fs.rmSync(stale.p, { force: true });
+    }
+  } catch { /* caching is best-effort; never fail a passing gate */ }
+}
 
 // The repo inputs of each selectable non-Cargo phase. A phase absent from this
 // map (the live guards, `format`) always runs.
 const scriptsOnly = ["scripts"];
 export const PHASE_AREAS: Readonly<Record<string, readonly string[]>> = {
   "parser-typecheck": ["tsconfig.base.json", "packages/oracle-parser", "scripts", "package.json", "package-lock.json"],
+  // A wire change can break the client's tsc (packages/game).
+  "client-typecheck": ["packages/game-server/sdk/schema", "packages/game-server/sdk/scripts", "packages/game-server/sdk/src"],
   "archive-parser": ["packages/oracle-parser", "packages/game-engine/tests/fixtures", "package.json", "package-lock.json"],
   "gate-typecheck": ["scripts", "tsconfig.base.json", "package.json", "package-lock.json"],
   "tooling-tests": ["scripts", "package.json", "package-lock.json", "rust-toolchain.toml", ".node-version", "packages/oracle-parser/package.json"],
@@ -108,14 +310,10 @@ export function gateSelection(changed: readonly string[] | null) {
 const HARNESS_PRIORITY: Record<string, number> = {
   cards: 100,
   mtg_sim: 90,
-  "mtg-sim": 85,
   recovery: 80,
-  mtg_core: 75,
   rules: 70,
   host: 60,
-  mtg_server: 50,
   mtg_compiler: 40,
-  mtg_contracts: 30,
 };
 
 export interface BuiltArtifact {
@@ -452,7 +650,7 @@ async function runTestBinariesParallel(
   const totalThreads = Math.min(os.availableParallelism(), 16);
   const cardsThreads = totalThreads;
   const restConcurrency = Math.min(4, Math.max(1, Math.floor(os.availableParallelism() / 4)));
-  const threadsFor = (name: string) => Math.min(totalThreads, ["recovery", "rules", "mtg_core", "mtg_sim"].includes(name) ? 8 : 4);
+  const threadsFor = (name: string) => Math.min(totalThreads, ["recovery", "rules", "mtg_sim"].includes(name) ? 8 : 4);
 
   let anyFailed = false;
   const runOne = async (bin: BuiltArtifact, threads: number) => {
@@ -497,6 +695,11 @@ export async function runFastGate(
       rust: selection.rust,
       skipped: gatePhases.map(p => p.label).filter(label => !selection.run.has(label)),
     });
+    // 0. Fail in the first second, not after Cargo, when client-typecheck's installs are missing.
+    if (selection.run.has(clientTypecheck.label)) {
+      const deps = await measuredCommand("client-deps", clientTypecheck.command, [...clientTypecheck.args, "--deps-only"], { ...options, env, lockFd: undefined });
+      if (deps.code !== 0) return finish(deps.code ?? 1, "client-deps");
+    }
     // 1. Cache preflight (must run under held lock fd 3 before Cargo).
     const preflight = await measuredCommand(cachePreflight.label, cachePreflight.command, [...cachePreflight.args], {
       ...options,
@@ -507,9 +710,17 @@ export async function runFastGate(
     completed.push(cachePreflight.label);
 
     const phase = (label: string) => gatePhases.find(p => p.label === label)!;
-    const rustLane = ["clippy", "doc-tests"].map(phase);
+    const excludedClippy = clippyExclusions(changed);
+    const clippyBase = phase("clippy");
+    const clippyPhase: CheckPhase = excludedClippy.length
+      ? { ...clippyBase, args: scopedClippyArgs(clippyBase.args, excludedClippy) }
+      : clippyBase;
+    const rustLane = [clippyPhase, phase("doc-tests")];
     const reviewDiff = phase("review-diff");
-    const nonCargoPhases = gatePhases.filter(p => p.label !== cachePreflight.label && !RUST_PHASES.has(p.label) && selection.run.has(p.label));
+    // client-typecheck rebuilds the SDK, which sdk-qualification-guard may be
+    // rebuilding in the pool, so it runs after the pool.
+    const later = [clientTypecheck].filter(p => selection.run.has(p.label));
+    const nonCargoPhases = gatePhases.filter(p => p.label !== cachePreflight.label && !RUST_PHASES.has(p.label) && selection.run.has(p.label) && !later.includes(p));
     const phaseEnv = (p: CheckPhase) => (p.env ? { ...env, ...p.env } : env);
     const stage0 = { ...options, env, lockFd: undefined, concurrency: "overlapped:stage0" };
     const stage1 = { ...options, env, lockFd: undefined, concurrency: "overlapped:stage1" };
@@ -525,7 +736,14 @@ export async function runFastGate(
         return { label: p.label, code };
       }, () => anyFailed || isCancelled());
       const failed = results.find(r => r.code !== 0);
-      return { code: failed?.code ?? 0, failed: failed?.label ?? null };
+      if (failed) return { code: failed.code, failed: failed.label };
+      for (const p of later) {
+        if (isCancelled()) return { code: cancelledCode(), failed: "cancelled" };
+        const res = await measuredCommand(p.label, p.command, [...p.args], { ...stage0, env: phaseEnv(p) });
+        if (res.code !== 0) return { code: res.code ?? 1, failed: p.label };
+        completed.push(p.label);
+      }
+      return { code: 0, failed: null };
     };
 
     if (!selection.rust) {
@@ -533,6 +751,24 @@ export async function runFastGate(
       if (isCancelled()) return finish(cancelledCode(), "cancelled");
       return finish(nonCargoResult.code, nonCargoResult.failed);
     }
+
+    const cacheDir = gateCacheDir(env);
+    const preRustKey = rustGateCacheKey(options.cwd, env);
+    if (preRustKey && env.MTG_ENGINE_GATE_NO_CACHE !== "1" && readRustGateCache(cacheDir, preRustKey)) {
+      options.record({ kind: "rust-gate-cache", hit: true, key: preRustKey });
+      console.error(`rust-gate-cache: unchanged Rust inputs ${preRustKey.slice(0, 16)} passed before; reused (MTG_ENGINE_GATE_NO_CACHE=1 to force)`);
+      const cachedDiffArgs = reviewDiff.args.map(arg => arg === "--built" ? "--cached" : arg);
+      const [nonCargoResult, diffRes] = await Promise.all([
+        runNonCargoLane(),
+        measuredCommand(reviewDiff.label, reviewDiff.command, cachedDiffArgs, { ...stage0, env: phaseEnv(reviewDiff) }),
+      ]);
+      if (isCancelled()) return finish(cancelledCode(), "cancelled");
+      if (nonCargoResult.code !== 0) return finish(nonCargoResult.code, nonCargoResult.failed);
+      if (diffRes.code !== 0) return finish(diffRes.code ?? 1, reviewDiff.label);
+      completed.push("workspace-tests", "clippy", "doc-tests", reviewDiff.label);
+      return finish(0, null);
+    }
+    if (preRustKey) options.record({ kind: "rust-gate-cache", hit: false, key: preRustKey });
 
     const [buildResult, nonCargoResult] = await Promise.all([
       buildTestBinaries(phase("workspace-tests"), stage0),
@@ -571,8 +807,74 @@ export async function runFastGate(
     if (testResult.code !== 0) return finish(testResult.code, testResult.failed);
     completed.push("workspace-tests");
     if (checkResult.code !== 0) return finish(checkResult.code, checkResult.failed);
+    if (preRustKey && rustGateCacheKey(options.cwd, env) === preRustKey) {
+      writeRustGateCache(cacheDir, preRustKey);
+    }
     if (diffCode !== 0) return finish(diffCode, reviewDiff.label);
     completed.push(reviewDiff.label);
+    return finish(0, null);
+  } finally {
+    detachCancel();
+  }
+}
+
+/**
+ * Overlapped `check:engine` mode: after cache-preflight under the held lock,
+ * runs the non-Cargo guards in parallel alongside the sequential Cargo checks
+ * (`rust-check`, then `production-check`). Coverage equals `engineCheckPlans.check`.
+ */
+export async function runFastCheck(
+  options: MeasurementOptions,
+): Promise<{ code: number; completed: string[]; failed: string | null }> {
+  const completed: string[] = [];
+  const env = options.env ?? process.env;
+  let cancelledSignal: NodeJS.Signals | null = null;
+  const detachCancel = onCancelSignal(signal => { cancelledSignal = signal; });
+  const isCancelled = () => cancelledSignal !== null;
+  const cancelledCode = () => 128 + os.constants.signals[cancelledSignal!];
+  const finish = (code: number, failed: string | null) => ({ code, completed, failed });
+
+  try {
+    const preflight = await measuredCommand(cachePreflight.label, cachePreflight.command, [...cachePreflight.args], {
+      ...options,
+      lockFd: options.lockFd,
+      env: options.lockFd !== undefined ? { ...env, MTG_ENGINE_LOCK_FD: "3" } : env,
+    });
+    if (preflight.code !== 0) return finish(preflight.code ?? 1, cachePreflight.label);
+    completed.push(cachePreflight.label);
+
+    const phases = engineCheckPlans.check.phases.filter(p => p.label !== cachePreflight.label);
+    const cargoPhases = phases.filter(p => p.command === "cargo");
+    const nonCargoPhases = phases.filter(p => p.command !== "cargo");
+    const phaseEnv = (p: CheckPhase) => (p.env ? { ...env, ...p.env } : env);
+    const overlapped = { ...options, env, lockFd: undefined, concurrency: "overlapped:check" };
+
+    const runCargoLane = async (): Promise<{ code: number; failed: string | null }> => {
+      for (const p of cargoPhases) {
+        if (isCancelled()) return { code: cancelledCode(), failed: "cancelled" };
+        const res = await measuredCommand(p.label, p.command, [...p.args], { ...overlapped, env: phaseEnv(p) });
+        if (res.code !== 0) return { code: res.code ?? 1, failed: p.label };
+        completed.push(p.label);
+      }
+      return { code: 0, failed: null };
+    };
+    const runGuardLane = async (): Promise<{ code: number; failed: string | null }> => {
+      let anyFailed = false;
+      const results = await runPool(nonCargoPhases, 6, async p => {
+        const res = await measuredCommand(p.label, p.command, [...p.args], { ...overlapped, env: phaseEnv(p) });
+        const code = res.code ?? 1;
+        if (code === 0) completed.push(p.label);
+        else anyFailed = true;
+        return { label: p.label, code };
+      }, () => anyFailed || isCancelled());
+      const failed = results.find(r => r.code !== 0);
+      return failed ? { code: failed.code, failed: failed.label } : { code: 0, failed: null };
+    };
+
+    const [cargoResult, guardResult] = await Promise.all([runCargoLane(), runGuardLane()]);
+    if (isCancelled()) return finish(cancelledCode(), "cancelled");
+    if (guardResult.code !== 0) return finish(guardResult.code, guardResult.failed);
+    if (cargoResult.code !== 0) return finish(cargoResult.code, cargoResult.failed);
     return finish(0, null);
   } finally {
     detachCancel();

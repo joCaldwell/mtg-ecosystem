@@ -114,7 +114,7 @@ impl RulesTxn {
 
     /// A resolved effect row and whether it is pending (CR 611.2b).
     #[inline]
-    pub(super) fn effect_row(&self, id: EffectId) -> Option<(&ResolvedEffect, bool)> {
+    pub(in crate::engine) fn effect_row(&self, id: EffectId) -> Option<(&ResolvedEffect, bool)> {
         effect_row(self, id)
     }
 
@@ -287,8 +287,9 @@ fn static_colors<'a>(
             Some(EntrySelection::Color { color }) => Some(std::slice::from_ref(color)),
             _ => None,
         },
-        mtg_contracts::kir::ColorsValue::Chosen { .. } => {
-            return Err("chosen colors in a static".into());
+        mtg_contracts::kir::ColorsValue::Chosen { .. }
+        | mtg_contracts::kir::ColorsValue::OutsideCommanderIdentity {} => {
+            return Err("unsupported static color change".into());
         }
     })
 }
@@ -407,7 +408,22 @@ fn characteristic_power_toughness(
     let Ok(source) = txn.current(object) else {
         return Ok(());
     };
-    txn.defined_power_toughness(source, txn.copiable_definition(object)?, c)
+    let definition = txn.copiable_definition(object)?;
+    // CR 707.9d: a copy exception that sets the base power and toughness
+    // leaves the original's defining ability uncopied.
+    if definition
+        .static_abilities
+        .iter()
+        .any(|ability| matches!(ability.effect, StaticEffect::DefinePowerToughness { .. }))
+        && txn
+            .copiable_values(CopiableView::Live(object))?
+            .changes
+            .iter()
+            .any(mtg_contracts::kir::CopyException::sets_power_toughness)
+    {
+        return Ok(());
+    }
+    txn.defined_power_toughness(source, definition, c)
 }
 
 fn defined_power_toughness(
@@ -447,6 +463,12 @@ fn characteristic_amount(
     amount: &Amount,
     recipient: Option<(u32, ObjectId)>,
 ) -> Result<Quantity, String> {
+    let member = |id| {
+        let (_, object) = recipient
+            .filter(|(bound, _)| *bound == id)
+            .ok_or("static member read without its recipient")?;
+        txn.current(object)
+    };
     Ok(match amount {
         Amount::Fixed { value } => value.clone(),
         // CR 202.3, 707.2, 708.2: mana value is a copiable value, read
@@ -458,11 +480,20 @@ fn characteristic_amount(
             object: Ref::BoundVar { id },
             stat: mtg_contracts::kir::Stat::ManaValue,
         } => {
-            let (_, object) = recipient
-                .filter(|(member, _)| member == id)
-                .ok_or("static member read without its recipient")?;
-            let live = txn.current(object)?;
+            let live = member(*id)?;
             txn.mana_value_of(live.id, &*txn.copiable_characteristics(live)?)
+        }
+        Amount::CountersOn {
+            object,
+            counter: Some(kind),
+        } => match object {
+            Ref::Source => source,
+            Ref::BoundVar { id } => member(*id)?,
+            _ => return Err("unsupported static counter subject".into()),
+        }
+        .counter_count(kind),
+        Amount::CountPlayers { players } if players.is_opponents_of_you() => {
+            Quantity::from(txn.opponents(source.controller).len() as i64)
         }
         Amount::History { query } if query.static_read() => txn.read_history(
             query,
@@ -503,6 +534,10 @@ fn characteristic_amount(
             *characteristic,
             txn.characteristic_set(source, set)?.iter().map(|(_, c)| c),
         )?,
+        // CR 903.4f: read only as an activation's locked life cost.
+        Amount::CommanderIdentityColors { .. } => {
+            return Err("commander identity colors outside an activation's life cost".into());
+        }
         _ => return Err("characteristic-defining amount has no evaluation".into()),
     })
 }
@@ -611,7 +646,10 @@ fn derived_characteristics_with_sources(
         c.toughness = None;
     }
     txn.characteristic_power_toughness(object, &mut c)?;
-    if c.has_type(CardKind::Creature) {
+    let summary = txn.static_summary();
+    let has_effects = !txn.state.rules.effects.is_empty();
+    let is_creature = c.has_type(CardKind::Creature);
+    if is_creature && (summary.unresolved || summary.layer_pt_set || has_effects) {
         let statics = txn.static_changes_by_source(object, Layer::PowerToughnessSet, sources)?;
         // CR 613.4b: a setter can leave either characteristic alone.
         // A setter is fixed or reads its recipient's mana value (CR
@@ -654,32 +692,49 @@ fn derived_characteristics_with_sources(
         }
     }
     // CR 122.1a / 613.4c: counters and additive effects share layer 7c.
-    if let Ok(o) = txn.current(object) {
-        let minus = o.counter_count(&mtg_contracts::kir::CounterKind::MinusOneMinusOne);
-        if let Some(p) = c.power.as_mut() {
-            p.add(&o.plus_one_counters);
-            p.subtract(&minus);
-        }
-        if let Some(t) = c.toughness.as_mut() {
-            t.add(&o.plus_one_counters);
-            t.subtract(&minus);
+    if let Some(o) = txn.current_opt(object) {
+        let has_plus = !o.plus_one_counters.is_zero();
+        let minus = if o.counters.is_empty() {
+            None
+        } else {
+            let count = o.counter_count(&mtg_contracts::kir::CounterKind::MinusOneMinusOne);
+            (!count.is_zero()).then_some(count)
+        };
+        if has_plus || minus.is_some() {
+            if let Some(p) = c.power.as_mut() {
+                if has_plus {
+                    p.add(&o.plus_one_counters);
+                }
+                if let Some(m) = &minus {
+                    p.subtract(m);
+                }
+            }
+            if let Some(t) = c.toughness.as_mut() {
+                if has_plus {
+                    t.add(&o.plus_one_counters);
+                }
+                if let Some(m) = &minus {
+                    t.subtract(m);
+                }
+            }
         }
     }
     // CR 208.3, 613.4c: a static P/T modification applies to an object
     // only while it is a creature. A creature that stops being one but
     // keeps its abilities (a type change without CR 305.7's ability loss)
     // still generates the change, which then applies to nothing.
-    let modifications = if c.has_type(CardKind::Creature) {
-        txn.static_changes_by_source(object, Layer::PowerToughnessModify, sources)?
-    } else {
-        Vec::new()
-    };
+    let modifications =
+        if is_creature && (summary.unresolved || summary.layer_pt_mod || has_effects) {
+            txn.static_changes_by_source(object, Layer::PowerToughnessModify, sources)?
+        } else {
+            Vec::new()
+        };
     for (_, source, change, member) in modifications {
         if let Change::PowerToughness { power, toughness } = change {
             // CR 608.2h, 611.3a, 613.4c: a counted modification ("+1/+1
             // for each ...") is recounted whenever the stat is read. Its
-            // count reads only layers 1-5 of the counted objects
-            // (`kir::statics`), so it never reads a layer-7 result.
+            // count may read public counters and live opponents, but
+            // never a layer-7 result (CR 613.8a).
             // An emblem's modification is fixed (`kir::emblem_static_supported`).
             let delta = |amount: &Amount| match amount.as_fixed() {
                 Some(value) => Ok(value.clone()),
@@ -696,6 +751,7 @@ fn derived_characteristics_with_sources(
                 .add(&delta(toughness)?);
         }
     }
+    let mut switched = false;
     for e in &txn.state.rules.effects {
         // CR 208.3a, 611.2c, 613.4c: a resolved modification applies to its
         // captured incarnation while that object is a creature.
@@ -712,15 +768,24 @@ fn derived_characteristics_with_sources(
             continue;
         }
         for change in changes {
-            if let ResolvedChange::PowerToughness { deltas } = change {
-                let delta = deltas.get(member).ok_or("missing member delta")?;
-                c.power.as_mut().ok_or("modified power")?.add(&delta.power);
-                c.toughness
-                    .as_mut()
-                    .ok_or("modified toughness")?
-                    .add(&delta.toughness);
+            match change {
+                ResolvedChange::PowerToughness { deltas } => {
+                    let delta = deltas.get(member).ok_or("missing member delta")?;
+                    c.power.as_mut().ok_or("modified power")?.add(&delta.power);
+                    c.toughness
+                        .as_mut()
+                        .ok_or("modified toughness")?
+                        .add(&delta.toughness);
+                }
+                ResolvedChange::SwitchPowerToughness => switched = !switched,
+                _ => {}
             }
         }
+    }
+    // CR 613.4d, 613.7: layer 7d holds only switches and applies after every
+    // 7c change whatever its timestamp, so an even number of them cancels.
+    if switched {
+        std::mem::swap(&mut c.power, &mut c.toughness);
     }
     Ok(c)
 }
@@ -756,6 +821,14 @@ fn published_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
     ids.sort();
     ids.into_iter()
         .map(|id| EffectKey::Resolved { id })
+        .chain(
+            txn.pending_delayed_triggers()
+                .into_iter()
+                .map(|key| EffectKey::Delayed {
+                    creator: key.creator,
+                    cursor: key.cursor,
+                }),
+        )
         .collect()
 }
 
@@ -780,6 +853,9 @@ fn instruction_replacement(
         ReplacementRule::Destruction { what } => Ok(txn
             .regeneration_target(frame, what)?
             .map(|target| ResolvedEffectKind::RegenerationShield { target })),
+        ReplacementRule::Destroyed { .. } => {
+            Err("only a printed static ability replaces destructions".into())
+        }
         ReplacementRule::Move {
             from, to, instead, ..
         } => {
@@ -810,8 +886,7 @@ fn instruction_replacement(
                 } => {
                     // CR 120.8, 400.7: actual damage after prevention, never
                     // the intended recipients or their later incarnations.
-                    let objects =
-                        txn.damaged_objects(task.ok_or("missing damage sequence")?, step)?;
+                    let objects = txn.step_objects(task.ok_or("missing damage sequence")?, step)?;
                     if objects.is_empty() {
                         return Ok(None);
                     }
@@ -867,6 +942,60 @@ fn create_resolved_effect(
     until: &Until,
     block: u32,
 ) -> Result<EventFacts, String> {
+    let effect = resolved_effect(txn, (frame, path), kind, until, block)?;
+    txn.commit(
+        ProposedEvent::CreateEffect {
+            effect: Box::new(effect),
+        },
+        txn.instruction_cause(frame, block)?,
+    )
+}
+
+/// CR 611.2e, 613.7n: the Move owns this effect, with its successor's
+/// handles. No nested commit or later occurrence.
+pub(in crate::engine) fn entry_effect(
+    txn: &mut RulesTxn,
+    successor: ObjectId,
+    block: u32,
+) -> Result<Box<ResolvedEffect>, String> {
+    let frame = txn.kernel_root()?.clone();
+    let entry = txn.entry(frame.stack_id)?;
+    let changes = txn
+        .program_for(entry)?
+        .instructions
+        .get(frame.cursor as usize)
+        .and_then(Instruction::verb)
+        .and_then(Verb::entry_changes)
+        .ok_or("entry effect without a move")?;
+    let kind = entry_kind(changes, successor)?;
+    let effect = resolved_effect(txn, (&frame, &[]), kind, &Until::Indefinite, block)?;
+    damage::install_entry_effect(txn, effect, successor)
+}
+
+pub(super) fn entry_kind(
+    changes: &[mtg_contracts::kir::Change],
+    successor: ObjectId,
+) -> Result<ResolvedEffectKind, String> {
+    Ok(ResolvedEffectKind::Continuous {
+        targets: vec![successor],
+        changes: changes
+            .iter()
+            .map(|change| {
+                RulesTxn::fixed_resolved_change(change, 1)?
+                    .ok_or_else(|| "nonfixed entrant characteristic".to_string())
+            })
+            .collect::<Result<_, _>>()?,
+        announced_x: None,
+    })
+}
+
+fn resolved_effect(
+    txn: &mut RulesTxn,
+    (frame, path): (&Resolving, &[u32]),
+    kind: ResolvedEffectKind,
+    until: &Until,
+    block: u32,
+) -> Result<ResolvedEffect, String> {
     let handles = match &txn.entry(frame.stack_id)?.kind {
         StackKind::Activated { source_handles, .. }
         | StackKind::Triggered { source_handles, .. } => source_handles.clone(),
@@ -890,14 +1019,21 @@ fn create_resolved_effect(
         EffectObjects::One(target) => txn.capture_trigger_source_handles(target)?,
         EffectObjects::None => vec![],
     };
+    let entry = txn.entry(frame.stack_id)?;
+    let granted = entry.kind.granted_origin();
+    let source_key = entry.program_key()?;
+    let fallback = granted.map_or(source_key, |granted| granted.key);
+    let face = txn.program_face(entry).filter(|face| *face != fallback);
+    let activated_ability = entry.kind.activated();
     let effect = ResolvedEffect {
         target_handles,
         id: EffectId(txn.state.rules.next_effect_id),
         timestamp: txn.state.rules.timestamps.next(),
         origin: EffectOrigin {
-            activated_ability: txn.entry(frame.stack_id)?.kind.activated(),
-            granted: txn.entry(frame.stack_id)?.kind.granted_origin(),
-            source_key: txn.entry(frame.stack_id)?.program_key()?,
+            activated_ability,
+            granted,
+            source_key,
+            face,
             stack_id: frame.stack_id,
             source: txn.entry(frame.stack_id)?.source_id()?,
             controller: txn.entry(frame.stack_id)?.controller,
@@ -912,10 +1048,5 @@ fn create_resolved_effect(
         },
         kind,
     };
-    txn.commit(
-        ProposedEvent::CreateEffect {
-            effect: Box::new(effect),
-        },
-        txn.instruction_cause(frame, block)?,
-    )
+    Ok(effect)
 }

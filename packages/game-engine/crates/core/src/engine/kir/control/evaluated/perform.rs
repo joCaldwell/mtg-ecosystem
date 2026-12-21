@@ -142,7 +142,7 @@ impl RulesTxn {
         &self,
         task: &Task,
         on: &SetExpr,
-        players: &PlayerExpr,
+        players: Option<&PlayerExpr>,
     ) -> Result<(Vec<ObjectId>, Vec<PlayerId>), String> {
         existing_counter_holders(self, task, on, players)
     }
@@ -153,7 +153,7 @@ impl RulesTxn {
         task: Task,
         objects: Vec<ObjectId>,
         players: Vec<PlayerId>,
-        amount: Quantity,
+        amount: Option<Quantity>,
         block: u32,
     ) -> Result<(), String> {
         begin_existing_counters(self, task, objects, players, amount, block)
@@ -190,7 +190,11 @@ impl RulesTxn {
 
     /// CR 701.21a: whether `player` can sacrifice `object` now.
     #[inline]
-    fn sacrificeable(&self, player: PlayerId, object: ObjectId) -> bool {
+    pub(in crate::engine::kir::control) fn sacrificeable(
+        &self,
+        player: PlayerId,
+        object: ObjectId,
+    ) -> bool {
         sacrificeable(self, player, object)
     }
 
@@ -376,9 +380,9 @@ fn perform_step(
             let mut recipients = Vec::with_capacity(parts.len());
             for part in parts {
                 let objects = txn.counter_recipients(&task, &part.on)?;
-                if part.amount.reads_recipient_balance(&part.counter) {
+                if part.amount.reads_per_recipient(&part.counter) {
                     for &object in &objects {
-                        amounts.push(txn.current(object)?.counter_count(&part.counter));
+                        amounts.push(recipient_amount(txn, &task, part, object)?);
                     }
                     recipients.push(objects);
                     continue;
@@ -398,7 +402,11 @@ fn perform_step(
         }
         (Distribution::EachSimultaneous, Evaluated::ExistingCounters { on, players, .. }) => {
             let (objects, players) = txn.existing_counter_holders(&task, on, players)?;
-            if amount == Quantity::zero() || (objects.is_empty() && players.is_empty()) {
+            // CR 701.10e: doubling has a separate amount for each member.
+            let amount = operands.amount().map(|_| amount);
+            if amount.as_ref().is_some_and(|n| *n == Quantity::zero())
+                || (objects.is_empty() && players.is_empty())
+            {
                 return txn.complete_evaluated(&task, Some(performed), [empty]);
             }
             txn.begin_existing_counters(task, objects, players, amount, block)
@@ -496,86 +504,250 @@ fn perform_step(
                 remaining: players,
                 chosen: vec![],
                 count: amount,
-                private: false,
+                shown: Some(mtg_contracts::PickFate::Sacrificed),
             });
             txn.install_kernel(task);
             Ok(())
         }
-        (
-            Distribution::EachSimultaneous,
-            Evaluated::Tokens {
-                controller,
-                token,
-                tapped,
-                ..
-            },
-        ) => {
-            let Some(players) = RulesTxn::present_operand(
-                &signature.slots[0],
-                txn.evaluated_players(&task, controller)?,
-            )?
-            else {
-                return txn.complete_evaluated(&task, None, [empty]);
-            };
-            let quantities = players
-                .into_iter()
-                .map(|creator| (creator, amount.clone()))
-                .collect();
-            perform_tokens(txn, &task, quantities, token, tapped, block)
-        }
         _ => Err("unsupported evaluated distribution".into()),
     }
 }
+/// CR 111.1, 608.2h: positive proposals and their player-action ordinals,
+/// evaluated together before any entry changes the battlefield.
+pub(super) struct TokenCreations {
+    pub(super) events: Vec<ProposedEvent>,
+    members: Vec<u32>,
+}
+
+pub(super) fn token_creations(
+    txn: &RulesTxn,
+    task: &Task,
+    operands: Evaluated<'_>,
+) -> Result<Option<TokenCreations>, String> {
+    let Evaluated::Tokens {
+        controller,
+        parts,
+        tapped,
+        attacking,
+    } = operands
+    else {
+        return Err("expected token creation operands".into());
+    };
+    let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+    let members = txn.player_action_members(task)?;
+    let mut wave = TokenCreations {
+        events: vec![],
+        members: vec![],
+    };
+    let mut read = |reader: &Task, distributed: bool| -> Result<bool, String> {
+        let Resolved::Present(creators) = txn.evaluated_players(reader, controller)? else {
+            return Ok(false);
+        };
+        let attack = txn.evaluated_entry_attack(reader, attacking)?;
+        let mut recipes = Vec::new();
+        for part in parts {
+            let Resolved::Present(count) = txn.evaluated_amount(reader, &part.count)? else {
+                continue;
+            };
+            if count <= Quantity::zero() {
+                continue;
+            }
+            let Some(spec) = token_spec(txn, reader, &part.token)? else {
+                return Ok(false);
+            };
+            recipes.push((count.to_u32().unwrap_or(u32::MAX), spec));
+        }
+        for controller in creators {
+            for (count, spec) in &recipes {
+                if distributed && matches!(spec, TokenCreationSpec::Copy { .. }) {
+                    wave.members
+                        .push(*reader.iterations.last().ok_or("missing creation member")?);
+                }
+                wave.events.push(ProposedEvent::CreateTokens {
+                    controller,
+                    source,
+                    count: *count,
+                    spec: spec.clone(),
+                    tapped,
+                    attacking: attack,
+                });
+            }
+        }
+        Ok(true)
+    };
+    if let Some(members) = members {
+        for (_, member) in &members {
+            read(member, true)?;
+        }
+    } else if let Some(members) = txn.object_action_members(task)? {
+        // CR 608.2f, 707.2: each object member's copy joins the one event;
+        // a member that has left is copied by nobody.
+        for (_, member) in &members {
+            read(member, false)?;
+        }
+    } else if !read(task, false)? {
+        return Ok(None);
+    }
+    Ok(Some(wave))
+}
+
+impl RulesTxn {
+    /// CR 608.2c: bind the entire ordered creation to the performing node.
+    #[inline]
+    pub(in crate::engine) fn validate_token_group(
+        &self,
+        task: &Task,
+        cause: &BatchCause,
+        group: &EventGroup,
+    ) -> Result<(), String> {
+        validate_token_group(self, task, cause, group)
+    }
+}
+
+fn validate_token_group(
+    txn: &RulesTxn,
+    task: &Task,
+    cause: &BatchCause,
+    group: &EventGroup,
+) -> Result<(), String> {
+    let (Node::Do(verb), block) = txn.node_at(task)? else {
+        return Err("missing creation verb".into());
+    };
+    let (_, operands) = verb.evaluated().ok_or("missing creation operands")?;
+    let frame = txn.kernel_root()?;
+    let payer = txn.entry(frame.stack_id)?.controller;
+    let wave = token_creations(txn, task, operands)?.ok_or("absent creation operands")?;
+    // CR 119.4, 614.12a: only a copy's entry payment can precede the group.
+    let group = if let EventGroup::Ordered { children } = group {
+        let (last, payments) = children.split_last().ok_or("empty copy payment")?;
+        let copy = matches!(verb, Verb::CreateTokens { parts, .. } if kir::TokenPart::sole_copy(parts).is_some());
+        let paid = |g: &EventGroup| {
+            matches!(g, EventGroup::Occurrence {
+            proposed: ProposedEvent::LoseLife { player, .. }
+        } if *player == payer)
+        };
+        if !copy || payments.is_empty() || !payments.iter().all(paid) {
+            return Err("invalid token entry payment".into());
+        }
+        last
+    } else {
+        group
+    };
+    if *cause != txn.instruction_cause(frame, block)?
+        || !matches!(group, EventGroup::Simultaneous { occurrences } if *occurrences == wave.events)
+    {
+        return Err("token creation differs from its step".into());
+    }
+    Ok(())
+}
+
+fn token_spec(
+    txn: &RulesTxn,
+    task: &Task,
+    token: &kir::TokenSpec,
+) -> Result<Option<TokenCreationSpec>, String> {
+    // CR 111.1, 608.2b, 707.2: a copy reads its original as the step is
+    // performed; a target or chosen original that left, or a target that
+    // became illegal, is not copied. CR 608.2h, 400.7: an original a
+    // reference names (the source, its host, the trigger event's object) is
+    // copied as it last existed on the battlefield once it has left, even if
+    // it returned as a new object (`token_copy_view`); with no such facts
+    // nothing is copied. The checker admits a copy for its one controller
+    // only.
+    let spec = match token {
+        mtg_contracts::kir::TokenSpec::Copy {
+            original,
+            exceptions,
+        } => {
+            use mtg_contracts::kir::Ref;
+            let object = match original {
+                // CR 113.7a, 608.2h: an activation that exiled its source
+                // still copies the card as it last existed in its graveyard.
+                Ref::Source => Some(
+                    txn.source_facts(txn.entry(txn.kernel_root()?.stack_id)?)?
+                        .object,
+                ),
+                Ref::EventObject { role } => txn
+                    .entry(txn.kernel_root()?.stack_id)?
+                    .kind
+                    .event_binding()?
+                    .captured_object_at_match(*role),
+                _ => match txn.evaluated_object(task, original)? {
+                    Resolved::Present(object) => Some(object),
+                    Resolved::Absent(_) => None,
+                },
+            };
+            match object {
+                Some(object)
+                    if txn.is_battlefield_object(object)
+                        || matches!(
+                            original,
+                            Ref::Source | Ref::AttachedTo | Ref::EventObject { .. }
+                        ) && txn.token_copy_view(object).is_ok() =>
+                {
+                    TokenCreationSpec::Copy {
+                        original: object,
+                        exceptions: exceptions.clone(),
+                    }
+                }
+                _ => return Ok(None),
+            }
+        }
+        // CR 608.2h: a computed power or toughness is determined once, as
+        // the tokens are created; CR 107.2: a number that can't be
+        // determined is 0.
+        mtg_contracts::kir::TokenSpec::Recipe(recipe) if !recipe.evaluated() => {
+            let stat = |amount: &Option<Amount>| -> Result<Quantity, String> {
+                Ok(match amount {
+                    Some(amount) => match txn.evaluated_amount(task, amount)? {
+                        Resolved::Present(value) => value,
+                        Resolved::Absent(_) => Quantity::zero(),
+                    },
+                    None => Quantity::zero(),
+                })
+            };
+            let (power, toughness) = (stat(&recipe.power)?, stat(&recipe.toughness)?);
+            TokenCreationSpec::Recipe {
+                token: Box::new(recipe.with_stats(power, toughness)),
+            }
+        }
+        mtg_contracts::kir::TokenSpec::Recipe(recipe) => TokenCreationSpec::Recipe {
+            token: Box::new(recipe.clone()),
+        },
+    };
+    Ok(Some(spec))
+}
+
 pub(super) fn perform_tokens(
     txn: &mut RulesTxn,
     task: &Task,
-    quantities: Vec<(PlayerId, Quantity)>,
-    token: &kir::TokenSpec,
-    tapped: bool,
+    operands: Evaluated<'_>,
     block: u32,
 ) -> Result<(), String> {
     let empty = InstructionOutcome::Effect { actual: None };
+    let Some(TokenCreations { events, members }) = token_creations(txn, task, operands)? else {
+        return txn.complete_evaluated(task, None, [empty]);
+    };
     let performed = StepResult {
         amount: Some(Quantity::zero()),
         ..StepResult::default()
     };
-    // CR 111.1, 608.2b, 707.2: a copy reads its original as the step is
-    // performed; a target or chosen original that left, or a target that
-    // became illegal, is not copied. CR 608.2h, 400.7: the ability's own
-    // source is copied as it last existed once it has left, even if it
-    // returned as a new object (`token_copy_view`). The checker admits a
-    // copy for its one controller only.
-    let spec = match token {
-        mtg_contracts::kir::TokenSpec::Copy { original } => {
-            if quantities.len() != 1 {
-                return Err("token copy names one creator".into());
-            }
-            match txn.evaluated_object(task, original)? {
-                Resolved::Present(object)
-                    if txn.is_battlefield_object(object)
-                        || matches!(original, mtg_contracts::kir::Ref::Source) =>
-                {
-                    TokenCreationSpec::Copy { original: object }
-                }
-                Resolved::Present(_) | Resolved::Absent(_) => {
-                    return txn.complete_evaluated(task, None, [empty]);
-                }
-            }
-        }
-        token => TokenCreationSpec::Recipe {
-            token: Box::new(token.clone()),
-        },
-    };
+    if events.is_empty() {
+        return txn.complete_evaluated(task, Some(performed), [empty]);
+    }
+    let distributed = !members.is_empty();
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-    let actuals = txn.create_evaluated_tokens(quantities, spec, tapped, (cause, &task.path))?;
+    let actuals = txn.create_evaluated_tokens(events, (cause, task))?;
     // CR 111.1, 614.1: the step's objects are the tokens it
     // created, however many a replacement made, and its events are their
     // creations (CR 603.12: "When you do" reads the first).
     let mut result = performed;
     for (occurrence, actual) in &actuals {
-        let Some(creation) = actual.creation.as_ref() else {
+        let Some(creation) = crate::engine::resolution_triggers::created_by(actual) else {
             continue;
         };
+        // CR 614.16: the final path component indexes the simultaneous
+        // proposals, even when an ordered payment precedes the group.
         if !result.events.contains(occurrence) {
             result.events.push(occurrence.clone());
         }
@@ -594,13 +766,27 @@ pub(super) fn perform_tokens(
                 public_card: None,
                 last_known: None,
             }));
+        if distributed {
+            let index = *occurrence
+                .path
+                .last()
+                .ok_or("missing creation occurrence")? as usize;
+            let ordinal = *members.get(index).ok_or("missing creation member")?;
+            let mut member = task.clone();
+            member.iterations.push(ordinal);
+            super::operands::record_evaluated_result(txn, &member, result)?;
+            result = StepResult {
+                amount: Some(Quantity::zero()),
+                ..StepResult::default()
+            };
+        }
     }
     if actuals.is_empty() {
         return txn.complete_evaluated(task, Some(result), [empty]);
     }
     txn.complete_evaluated(
         task,
-        Some(result),
+        (!distributed).then_some(result),
         actuals
             .into_iter()
             .map(|(_, actual)| InstructionOutcome::Effect {
@@ -678,11 +864,12 @@ pub(super) fn perform_card_copies(
                         instruction: cursor,
                         path: task.path.clone(),
                     }),
+                    replaced_by: None,
                     spec: tokens::TokenTemplate::CardCopy {
                         original,
                         card_oracle_id: card_oracle_id.clone(),
                     },
-                    definition: tokens::token_copy_definition(&printed, card),
+                    definition: Some(tokens::token_copy_definition(&printed, card)),
                 },
             );
             let id = ObjectId {
@@ -877,6 +1064,38 @@ fn collect_recipients(
         Ok::<(), String>(())
     };
     match to {
+        DamageTo::Attacked { attacker } => {
+            // CR 506.4, 506.4c, 608.2h. Even a phased-out attacker still
+            // has its incarnation. Only departure permits a saved destination.
+            let Some(facts) = super::operands::measured_object(txn, frame, Some(task), attacker)?
+            else {
+                return Ok(());
+            };
+            let destination = if txn.current(facts.object).is_ok() {
+                txn.state
+                    .rules
+                    .combat
+                    .iter()
+                    .find(|row| row.attacker == facts.object)
+                    .and_then(Attacker::destination)
+            } else {
+                facts.attacked
+            };
+            match destination {
+                Some(DamageRecipient::Player { player }) => {
+                    push(TargetEntity::Player { player }, out)?
+                }
+                Some(DamageRecipient::Permanent { object })
+                    if txn.is_battlefield_object(object)
+                        && txn
+                            .characteristics(object)?
+                            .has_type(CardKind::Planeswalker) =>
+                {
+                    push(TargetEntity::Object { object }, out)?
+                }
+                Some(DamageRecipient::Permanent { .. }) | None => {}
+            }
+        }
         DamageTo::Ref {
             who: Ref::Target { slot },
         } => {
@@ -1272,6 +1491,19 @@ fn counter_recipients(txn: &RulesTxn, task: &Task, on: &SetExpr) -> Result<Vec<O
     }
     Ok(out)
 }
+/// CR 122.1, 608.2d: a per-recipient amount: the recipient's own balance
+/// of the kind, or the share its division gave it.
+pub(super) fn recipient_amount(
+    txn: &RulesTxn,
+    task: &Task,
+    part: &kir::CounterPart,
+    object: ObjectId,
+) -> Result<Quantity, String> {
+    match part.amount {
+        kir::Amount::Share { var } => super::super::bound_share(task, var, object),
+        _ => Ok(txn.current(object)?.counter_count(&part.counter)),
+    }
+}
 /// CR 122.6, 608.2c: the folded members of a placement whose parts read
 /// one amount per part or, for a balance, one per recipient in part order.
 fn counter_members(
@@ -1282,7 +1514,7 @@ fn counter_members(
     let mut amounts = amounts.iter();
     let mut rows = vec![];
     for (part, objects) in parts.iter().zip(recipients) {
-        if part.amount.reads_recipient_balance(&part.counter) {
+        if part.amount.reads_per_recipient(&part.counter) {
             for object in objects {
                 rows.push((
                     &part.counter,
@@ -1305,6 +1537,40 @@ fn counter_members(
         rows,
     ))
 }
+
+impl Task {
+    /// CR 107.1b, 608.2f/h: read one award before placing any counters.
+    pub(in crate::engine::kir::control) fn give_counters(
+        mut self,
+        txn: &mut RulesTxn,
+        player: &PlayerExpr,
+        counter: kir::PlayerCounterKind,
+        amount: &Amount,
+        block: u32,
+    ) -> Result<(), String> {
+        let Resolved::Present(players) = txn.evaluated_players(&self, player)? else {
+            return txn.return_kernel(self.resume);
+        };
+        let Resolved::Present(n) = txn.evaluated_amount(&self, amount)? else {
+            return txn.return_kernel(self.resume);
+        };
+        if players.is_empty() || n <= Quantity::zero() {
+            return txn.return_kernel(self.resume);
+        }
+        let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+        self.stage = Stage::Step(StepProgress::Counters {
+            action: self.action_parent(txn)?.cloned().map(Box::new),
+            amounts: vec![n.clone()],
+            recipients: vec![],
+            players: players.clone(),
+        });
+        let resume = txn.save_frame(Frame::Kernel {
+            task: Box::new(self),
+        });
+        txn.give_counters(&players, counter, &n, cause, resume)
+    }
+}
+
 fn begin_kernel_counters(
     txn: &mut RulesTxn,
     mut task: Task,
@@ -1330,7 +1596,7 @@ fn existing_counter_holders(
     txn: &RulesTxn,
     task: &Task,
     on: &SetExpr,
-    players: &PlayerExpr,
+    players: Option<&PlayerExpr>,
 ) -> Result<(Vec<ObjectId>, Vec<PlayerId>), String> {
     let mut objects = Vec::new();
     if let Resolved::Present(chosen) = txn.evaluated_objects(task, on)? {
@@ -1344,7 +1610,9 @@ fn existing_counter_holders(
         }
     }
     let mut holders = Vec::new();
-    if let Resolved::Present(chosen) = txn.evaluated_players(task, players)? {
+    if let Some(players) = players
+        && let Resolved::Present(chosen) = txn.evaluated_players(task, players)?
+    {
         for player in chosen {
             if txn.has_player_counters(player) && !holders.contains(&player) {
                 holders.push(player);
@@ -1358,21 +1626,30 @@ fn begin_existing_counters(
     mut task: Task,
     objects: Vec<ObjectId>,
     players: Vec<PlayerId>,
-    amount: Quantity,
+    amount: Option<Quantity>,
     block: u32,
 ) -> Result<(), String> {
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+    // CR 608.2h: save the very amounts that enter the placement transaction.
+    let mut members = Vec::new();
+    for &object in &objects {
+        members.extend(txn.existing_object_counters(object, amount.as_ref())?);
+    }
+    let amounts = match &amount {
+        Some(n) => vec![n.clone()],
+        None => members.iter().map(|m| m.amount.clone()).collect(),
+    };
     task.stage = Stage::Step(StepProgress::Counters {
         action: None,
-        amounts: vec![amount.clone()],
-        recipients: vec![objects.clone()],
+        amounts,
+        recipients: vec![objects],
         players: players.clone(),
     });
     let resume = txn.save_frame(Frame::Kernel {
         task: Box::new(task),
     });
     let frame = txn.kernel_root()?.clone();
-    txn.begin_kernel_existing_counters(frame, &objects, &players, &amount, cause, resume)
+    txn.begin_kernel_existing_counters(frame, members, &players, amount.as_ref(), cause, resume)
 }
 fn kernel_places_existing_counters(txn: &RulesTxn, resume: FrameLink) -> Result<bool, String> {
     let Frame::Kernel { task } = txn.saved_frame(resume)? else {
@@ -1391,15 +1668,15 @@ fn finish_kernel_counters<'a>(
     let Frame::Kernel { task } = txn.saved_frame(resume)?.clone() else {
         return Err("missing kernel counter task".into());
     };
-    // A saved result carries only what the step's signature projects: a
-    // proliferate (`EXISTING_COUNTERS`) projects no objects, and a later step
-    // in its sequence, such as a second proliferate, reads none.
-    let projects_objects = txn
+    // Only a producer records a result for later steps. Giving player
+    // counters has no projection, and proliferating projects no objects.
+    let signature = txn
         .node_at(&task)?
         .0
         .verb()
-        .and_then(kir::producer_signature)
-        .is_some_and(|signature| signature.projections.contains(&StepRole::Objects));
+        .and_then(kir::producer_signature);
+    let projects_objects =
+        signature.is_some_and(|signature| signature.projections.contains(&StepRole::Objects));
     let mut result = StepResult::default();
     let mut amount = Quantity::zero();
     let mut events = vec![];
@@ -1418,8 +1695,6 @@ fn finish_kernel_counters<'a>(
         }
         let (object, controller) = match change.holder {
             CounterHolder::Object { object, controller } => (object, controller),
-            // CR 122.1, 701.34a: only existing counters reach a player
-            // (`validate_kernel_counters`).
             CounterHolder::Player { player } => {
                 if !result.players.contains(&player) {
                     result.players.push(player);
@@ -1441,7 +1716,7 @@ fn finish_kernel_counters<'a>(
     result.amount = Some(amount);
     txn.complete_evaluated(
         &task,
-        Some(result),
+        signature.map(|_| result),
         [InstructionOutcome::CounterPlacements { events }],
     )
 }
@@ -1478,20 +1753,49 @@ fn validate_kernel_counters(
     {
         return Err("counter placement participant mismatch".into());
     }
+    if let Some(Verb::GiveCounters {
+        player,
+        counter,
+        amount,
+    }) = node.verb()
+    {
+        // CR 104.3a, 608.2h, 800.4a: a concession can change a count.
+        // Check every recipient against the one amount frozen at application.
+        let [award] = amounts.as_slice() else {
+            return Err("missing common counter award".into());
+        };
+        if !recipients.is_empty()
+            || players.is_empty()
+            || *award <= Quantity::zero()
+            || amount.as_fixed().is_some_and(|n| n != award)
+            || !matches!(txn.evaluated_players(task, player)?, Resolved::Present(live) if live == *players)
+            || !tx.matches_award(players, *counter, award)
+        {
+            return Err("player counter allocation mismatch".into());
+        }
+        return Ok(());
+    }
     let parts = match node.verb().and_then(Verb::evaluated) {
         Some((_, Evaluated::Counters { parts }))
             if players.is_empty() && parts.len() == recipients.len() =>
         {
             parts
         }
-        Some((_, Evaluated::ExistingCounters { .. })) => {
-            let ([amount], [objects]) = (amounts.as_slice(), recipients.as_slice()) else {
+        Some((_, Evaluated::ExistingCounters { amount, .. })) => {
+            let [objects] = recipients.as_slice() else {
                 return Err("kernel counter placement differs from its step".into());
             };
-            if *amount <= Quantity::zero() {
+            let fixed = amount.as_fixed();
+            let matches_step = match fixed {
+                Some(n) => *n > Quantity::zero() && amounts.as_slice() == std::slice::from_ref(n),
+                None => {
+                    amount.reads_held_kind() && tx.members.iter().map(|m| &m.amount).eq(amounts)
+                }
+            };
+            if !matches_step {
                 return Err("kernel counter placement differs from its step".into());
             }
-            return txn.validate_existing_allocation(tx, objects, players, amount);
+            return txn.validate_existing_allocation(tx, objects, players, fixed);
         }
         _ => return Err("kernel counter task does not name counters".into()),
     };
@@ -1524,12 +1828,7 @@ fn kernel_sacrifice_candidates(
     } else {
         task
     };
-    let Evaluated::Sacrifice {
-        what,
-        greatest_power,
-        ..
-    } = *operands
-    else {
+    let Evaluated::Sacrifice { what, .. } = *operands else {
         return Err("sacrifice candidates outside a sacrifice".into());
     };
     if !txn.is_live(player) {
@@ -1538,33 +1837,14 @@ fn kernel_sacrifice_candidates(
     let Resolved::Present(objects) = txn.evaluated_objects(task, what)? else {
         return Ok(vec![]);
     };
-    let options: Vec<ObjectId> = objects
+    Ok(objects
         .into_iter()
         .filter(|object| txn.sacrificeable(player, *object))
-        .collect();
-    if !greatest_power {
-        return Ok(options);
-    }
-    let mut powers = Vec::new();
-    for object in options {
-        let power = txn.characteristics(object)?.power.unwrap_or_default();
-        powers.push((object, power));
-    }
-    let Some(greatest) = powers.iter().map(|(_, power)| power.clone()).max() else {
-        return Ok(vec![]);
-    };
-    Ok(powers
-        .into_iter()
-        .filter(|(_, power)| *power == greatest)
-        .map(|(object, _)| object)
         .collect())
 }
 fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, String> {
     let Stage::Step(StepProgress::Collect {
-        remaining,
-        chosen,
-        count,
-        ..
+        remaining, count, ..
     }) = &task.stage
     else {
         return Ok(None);
@@ -1584,13 +1864,14 @@ fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>
         Evaluated::Sacrifice { player, .. }
             if player.is_group() || txn.player_action_scope(task)?.is_some() =>
         {
-            Reason::ForcedSacrifice {
-                previous: chosen.clone(),
-            }
+            Reason::ForcedSacrifice
         }
         _ => Reason::Sacrifice,
     };
-    Ok((count != 0).then(|| txn.pick_objects(player, reason, options, count)))
+    // CR 608.2d: a player with exactly as many legal objects as the count
+    // has no choice to make; `step_collect` takes them all.
+    Ok((count != 0 && count < options.len())
+        .then(|| txn.pick_objects(player, reason, options, count)))
 }
 fn collection_candidates(
     txn: &RulesTxn,
@@ -1619,14 +1900,14 @@ fn step_collect(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         mut remaining,
         mut chosen,
         count,
-        private,
+        shown,
     }) = task.stage.clone()
     else {
         return Err("missing sacrifice collection".into());
     };
     let Some(player) = remaining.first().copied() else {
         chosen.retain(|(player, object)| {
-            if private {
+            if shown.is_none() {
                 txn.is_live(*player) && txn.zone(*object) == Some(Zone::Hand { owner: *player })
             } else {
                 txn.sacrificeable(*player, *object)
@@ -1637,8 +1918,11 @@ fn step_collect(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let input = txn.rules_mut().pending.take();
     let options = txn.collection_candidates(&task, &operands, player)?;
     if !options.is_empty() {
-        let objects = input.ok_or("missing object choice")?.objects()?;
         let wanted = (count.to_u32().unwrap_or(u32::MAX) as usize).min(options.len());
+        let objects = match input {
+            None if wanted == options.len() => options.clone(),
+            input => input.ok_or("missing object choice")?.objects()?,
+        };
         if objects.len() != wanted
             || objects.iter().any(|o| !options.contains(o))
             || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
@@ -1652,7 +1936,7 @@ fn step_collect(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         remaining,
         chosen,
         count,
-        private,
+        shown,
     });
     txn.install_kernel(task);
     Ok(())
@@ -1784,7 +2068,7 @@ fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Res
         remaining,
         chosen,
         count,
-        private,
+        shown,
     } = progress
     else {
         return Err("missing sacrifice collection".into());
@@ -1795,13 +2079,17 @@ fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Res
         .and_then(Verb::evaluated)
         .ok_or("missing collection signature")?;
     let player = match operands {
-        Evaluated::Sacrifice { player, .. } if !private => player,
+        Evaluated::Sacrifice { player, .. }
+            if *shown == Some(mtg_contracts::PickFate::Sacrificed) =>
+        {
+            player
+        }
         Evaluated::Discard {
             player,
             amount: Some(amount),
             random: false,
             what: None,
-        } if *private => {
+        } if shown.is_none() => {
             return txn.validate_private_choices(task, player, remaining, chosen, count, amount);
         }
         _ => return Err("invalid object collection mode".into()),

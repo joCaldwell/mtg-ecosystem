@@ -7,6 +7,8 @@ use mtg_contracts::{
 };
 use mtg_witness::{check, exec, setup};
 
+const SENTINEL: &str = record!("e2f98813-4f39-4135-b05b-407e9eb797f6");
+const EMMARA: &str = record!("c65ba242-3369-48a9-864f-1b1f85238f67");
 const POACHER: &str = record!("0287d541-3f73-4c8b-9a77-87f99898758d");
 const MARAXUS: &str = record!("af4b67c5-53dc-4e4d-9ec4-fa51cc3cd49a");
 const KRESH: &str = record!("6343cf6f-b1e3-49ce-8933-8fe6c9dc83f3");
@@ -23,8 +25,7 @@ fn order_costs(g: &mut Game, sac_first: bool) {
         ]
     );
     assert_recoverable((&*g).into());
-    let c = d.candidates[usize::from(sac_first)].clone();
-    answer_candidate(g, &d, c);
+    answer_candidate(g, &d, d.candidates[usize::from(sac_first)].clone());
 }
 
 #[test]
@@ -58,6 +59,20 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
         "act 0; pay 1; req; chk reason=0:SacrificeCost; chk has_offer=2; pickc 2; settle; recover; chk life 0=42; chk hand 0=1",
     );
 
+    run(
+        &[SENTINEL, EMMARA],
+        "any; 0B Jaspera Sentinel; 0B Emmara, Soul of the Accord",
+        "mana 0; pickc 1; chk reason=ManaColor; col G; req; chk mana 0=G:1; settle",
+        "tok 0:Soldier Token=1",
+    );
+    // Kresh sees the same 2/2 Bears die in either order.
+    run(
+        &[QUAGMIRE_DRUID, KRESH],
+        "any; unstarted; 0B Quagmire Druid; 0B Forest; 0B Grizzly Bears; 1B Kresh the Bloodbraided; 1B Glorious Anthem; empty",
+        "act 0; t 4; pay 1; req; chk reason=0:SacrificeCost; pickc 2; to_choice; chk reason=1:OptionalEffect; flag y; settle",
+        "ctr 3:+1=2",
+    );
+
     // Synthetic discard + sacrifice: CR 601.2h/404.2 distinct graveyard orders.
     let mut cat = FixtureCatalog::Witness.get().clone();
     let art = cat
@@ -68,6 +83,7 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
     (art.source_labels, art.mana_abilities) = (None, vec![]);
     art.activated = vec![ActivatedAbility {
         keyword: None,
+        name: None,
         x_mana: 0,
         functioning_zone: FunctioningZone::Battlefield,
         hybrid_mana: vec![],
@@ -84,7 +100,7 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
                 cost: ObjectCost::Chosen(ChosenObjectCost {
                     action: ChosenCostAction::Discard,
                     filter: Default::default(),
-                    count: 1,
+                    count: mtg_contracts::CostQuantity::fixed(1),
                     minimum_power: None,
                     another: false,
                 }),
@@ -102,6 +118,7 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
             optional_additional_costs: vec![],
             additional_costs: vec![],
             variable_target_count: None,
+            division: None,
             targets: vec![],
             instructions: vec![Instruction::act(
                 Verb::Draw {
@@ -131,6 +148,10 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
         let d = g.expect_decision(0, Reason::OrderCosts);
         let ans = d.pick_one(&Candidate::CostTerm { order }).unwrap();
         g.reply(&d, ans);
+        exec(
+            &mut g,
+            "req; chk receipt 1=sacrifice:src|discard:~Grizzly Bears",
+        );
         exec(&mut g, "settle; recover; chk hand 0=1");
         assert_eq!(g.state.rules.graveyards[0], pile.map(|c| g.obj(c)));
     }
@@ -168,4 +189,51 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
             "settle; recover; chk tap 0=y; chk zone 2=G0; chk life 0=41; chk hand 0=1; chk mana 0=-",
         );
     });
+}
+
+/// CR 113.7a, 201.5c, 601.2h, 602.1a: each printed term is paid by the
+/// activator before the effect resolves, including a granted ability's costs.
+#[test]
+fn joined_named_and_quoted_activation_costs() {
+    use crate::granted_activated::{act_grant, grant_of};
+
+    run(
+        &[record!("be6155de-c5b2-415c-ad83-142f9926462a")],
+        "any; 0B Khalni Heart Expedition; 0H Forest*3; libs Island*6",
+        "land 1; choice; chk prompt 0=Put a counter on it?; opt y; settle; to_main 0; land 2; choice; opt y; settle; chk ctr 0:quest=2; chk can_act 0=n; \
+         to_main 0; land 3; choice; opt y; settle; chk ctr 0:quest=3; chk can_act 0=Remove 3 quest counters, sacrifice this: Search library=-; act 0; req; chk reason=0:Priority; chk zone 0=G0; chk receipt 1=sacrifice:src|remove:3 quest; choice",
+        "reason=0:SearchLibrary",
+    );
+    run(
+        &[
+            record!("ac830812-2f33-4f9e-ba3a-ea665989011c"),
+            record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+        ],
+        "any; 0B Paladin Danse, Steel Maverick; 0B Ornithopter; 0B Kamahl, Pit Fighter; 0B Grizzly Bears",
+        "chk can_act 0=Exile this: Give indestructible=-; act 0; req; chk stack=1; chk zone 0=E; chk receipt 1={exile:{from:battlefield}}:src; settle",
+        "has_kw 1=indestructible; has_kw 2=indestructible; no_kw 3=indestructible",
+    );
+    let mut g = setup(
+        &[
+            record!("739ad367-a4ff-4779-8888-3c27f0f60253"),
+            record!("06e0459f-d691-4470-884a-27c09b6612d2"),
+        ],
+        "any; 0B Hollowhead Sliver; 0B Muscle Sliver; 0H Forest; 0H Unsummon; 0B Island; 0L Mountain",
+    );
+    let candidate = Candidate::Action {
+        action: act_grant(g.obj(1), grant_of(&g, 0)),
+    };
+    let d = g.req();
+    let index = d.index(&candidate).unwrap();
+    let labels = g.observe_seat(0).decision_context.unwrap().candidates;
+    assert_eq!(
+        labels[index as usize].text,
+        "{T}, discard a card: Draw a card"
+    );
+    answer_candidate(&mut g, &d, candidate);
+    exec(
+        &mut g,
+        "pickc 2; req; chk stack=1; chk tap 1=y; chk zone 2=G0; restore; play 3 t=0 pay=4 prio; settle",
+    );
+    check(&g, "zone 0=H0; zone 5=H0");
 }

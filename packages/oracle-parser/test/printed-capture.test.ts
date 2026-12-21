@@ -1274,7 +1274,7 @@ test("printed counts, zones, and cost adjustments retain their own token spans",
   }
 });
 
-test("records listed permanent types and the per-player pool (Cataclysmic Gearhulk)", () => {
+test("records listed permanent types and the per-player pool (Cataclysmic Gearhulk, Cataclysm, Tragic Arrogance)", () => {
   const trigger = "When this creature enters, each player chooses an artifact, a creature, an enchantment, and a planeswalker from among the nonland permanents they control, then sacrifices the rest.";
   const text = `Vigilance\n${trigger}`;
   const typeLine = "Artifact Creature — Construct";
@@ -1289,11 +1289,25 @@ test("records listed permanent types and the per-player pool (Cataclysmic Gearhu
   assertLocated(face);
   for (const near of [
     trigger.replace(", and a planeswalker", ", and a creature"),
-    trigger.replace("the nonland permanents they control", "the permanents they control"),
+    trigger.replace("the nonland permanents they control", "the nonland permanents you control"),
     trigger.replace("then sacrifices the rest", "then sacrifices one of them"),
   ]) {
     assert.equal(parseOracleText(near, "Witness", { typeLine }).ok, false, near);
   }
+  // The types may follow the pool, and "for each player, you choose" keeps
+  // its "Then ... all other" sacrifice as the next sentence.
+  const cataclysm = "Each player chooses from among the permanents they control an artifact, a creature, an enchantment, and a land, then sacrifices the rest.";
+  const listed = read(cataclysm, "Cataclysm", "Sorcery");
+  assert.equal(spelling(listed, cataclysm, span(block(listed), `${choice}/perPermanentType`)),
+    "an artifact, a creature, an enchantment, and a land");
+  assertLocated(listed);
+  const tragic = "For each player, you choose from among the permanents that player controls an artifact, a creature, an enchantment, and a planeswalker. Then each player sacrifices all other nonland permanents they control.";
+  const each = read(tragic, "Tragic Arrogance", "Sorcery");
+  assert.equal(spelling(each, tragic, span(block(each), `${choice}/what/filter`)),
+    "permanents that player controls");
+  assert.equal(spelling(each, tragic, span(block(each), "/effects/1/steps/0/what")),
+    "all other nonland permanents they control");
+  assertLocated(each);
 });
 
 test("limits a nonbasic qualifier to the land branch (Wave of Vitriol)", () => {

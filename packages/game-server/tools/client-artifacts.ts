@@ -49,8 +49,9 @@ export function presentation(catalog: any) {
   return { presentation_version: 1, catalog_sha256: sha256(canonical(catalog)), cards };
 }
 export function inventory(schema: any) {
-  function variants(section: any, name: string, tag: string) {
-    const definition = section.definitions?.[name];
+  const defs = schema?.$defs;
+  function variants(name: string, tag: string) {
+    const definition = defs?.[name];
     const rows = definition?.oneOf ?? definition?.anyOf;
     if (!Array.isArray(rows)) throw new Error(`missing generated ${name}`);
     return rows.map((row: any) => {
@@ -60,7 +61,7 @@ export function inventory(schema: any) {
       return { variant, fields: Object.keys(row.properties).sort(), required: row.required ?? [] };
     });
   }
-  return { inventory_version: 2, shapes: variants(schema.stream, 'Shape', 'shape'), answers: variants(schema.command, 'Answer', 'answer') };
+  return { inventory_version: 2, shapes: variants('Shape', 'shape'), answers: variants('Answer', 'answer') };
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [catalogPath, schemaPath, output] = process.argv.slice(2);

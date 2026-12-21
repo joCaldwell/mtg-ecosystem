@@ -25,7 +25,6 @@ fn mogg_war_marshal_echo_is_paid_once_or_sacrificed() {
             },
         );
         if !pay {
-            assert_eq!(g.zone(marshal), None);
             check(&g, "zone 0=G0; tok 0=1");
         } else {
             check(&g, "zone 0=B; tok 0=0");

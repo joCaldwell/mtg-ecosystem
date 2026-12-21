@@ -8,32 +8,36 @@
 //! Script commands (`;` separated):
 //!   One-shot: `play <c> [x=N] [t=...] [pay=...] [prio|check]`, `use <c>[.<idx>] [...]`
 //!   Actions:  `cast <c>`, `cast_back <c>`, `cast_down <c>`, `cast_grant <c>[.back][@<src>]`,
-//!             `face_up <c>`, `exile_hand <c>`, `land <c>`, `land_back <c>`, `act <c>[.<idx>]`, `mana <c>`
-//!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `finish`, `finish_undo`,
-//!             `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
-//!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>`,
+//!             `face_up <c>`, `exile_hand <c>`, `unlock_left|unlock_right <c>`, `land <c>`, `land_back <c>`, `act <c>[.<idx>]`, `act_grant <c>`, `mana <c>`
+//!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `reserve <c,..|->`, `finish`,
+//!             `finish_undo`, `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
+//!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>` (split: one unit each),
+//!             `div <t>,...|=` (one unit per listed target; `=` takes the offered defaults),
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
 //!             `order <i1,...>`, `orderc <c1,...>`, `inst <i>`, `add_cost <i|->`
-//!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`,
+//!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`, `to_player_kw <s>`,
 //!             `atk <c>-><seat>,...|-`, `blk <b>-><a|->,...|-`, `dmg_dist <c>=<N>,...`,
 //!             `settle`, `settle_stack`, `settle_order`, `next_turn`, `concede <s>`, `restore`, `recover`,
 //!             `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`,
+//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`, `statics <c>=<index,...|->`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
-//!   `stack=<N>`, `triggers=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
+//!   `stack=<N>`, `triggers=<N>`, `reads <s>=<role:c,…|->`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
+//!   `qualities <c>=<name,...|->[/<lost>]`, `blocks <blocker>=<attacker|!attacker>`, `kw_changes <c>=<gained>/<lost>` (comma lists, `-` for empty), or `kw_changes <c>=-` for no change,
 //!   `col <c>=<W,U,...|->`, `mana <s>=<R:2,G:1|->`, `mana_abils <c>=<W,U|->`, `subtypes <c>=<s1,s2|->`,
 //!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`,
-//!   `can_cast <c>=<y|n>`, `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `can_cast_grant <c>=<y|n>`,
-//!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_mana <c>=<y|n>`,
+//!   `can_cast[_grant] <c>=<y|n|text=mana[=term|term][@name|-]>`, `stack_cast <seat>=<flashback|->@name|-`,
+//!   `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `offer_to=<zone>[+tapped][/<rest>]|-`,
+//!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_act_grant <c>=<y|n>`, `can_mana <c>=<y|n>`,
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
-//!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `offer_objs=<c1,c2|->`,
-//!   `offer_count=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
-//!   `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
+//!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `reason <life|->=Pay`, `offer_objs=<c1,c2|->`,
+//!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
+//!   `choosing V=C,M,N[,k|s][,2y,3n][,p]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
 use mtg_contracts::{CardFace, Color, HybridPayment, KeywordAbility, Quantity, kir::CounterKind};
 use mtg_core::testkit::*;
+use serde_json::json;
 use std::collections::BTreeMap;
 
 /// Build and start a witness `Game` from frozen `cards` and a compact `board` spec.
@@ -96,17 +100,12 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
     let mut b = if cards.is_empty() {
         Board::witness(profile)
     } else {
-        let catalog = if any_tier {
-            crate::catalog(cards)
-        } else {
-            crate::catalog_executes(cards)
-        };
-        Board::from_catalog(catalog, profile)
+        Board::from_catalog(crate::prepared_catalog(cards, !any_tier), profile)
     }
     .step(step)
     .seed(seed);
     for (seat, amount) in lives {
-        b = b.life(PlayerId(seat), Quantity::from(amount));
+        b.config.initial.life[usize::from(seat)] = Quantity::from(amount);
     }
     let mut next_id = 0u32;
     for (owner, ctrl, zone, is_cmd, name, count) in placements {
@@ -199,6 +198,15 @@ pub fn reject_forged(g: &Game, tamper: impl FnOnce(&mut serde_json::Value), expe
 
 fn parts(spec: &str) -> impl Iterator<Item = &str> {
     spec.split(';').map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn items(list: &str) -> impl Iterator<Item = &str> {
+    list.split(',').map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// Expected list with a dash for no values.
+fn values(s: &str) -> impl Iterator<Item = &str> {
+    items(if s == "-" { "" } else { s })
 }
 
 fn split_eq(s: &str) -> (&str, &str) {
@@ -344,7 +352,10 @@ fn parse_counter(s: &str) -> CounterKind {
         "loyalty" => CounterKind::Loyalty,
         "stun" => CounterKind::Stun,
         "lore" => CounterKind::Lore,
+        "level" => CounterKind::Level,
         "time" => CounterKind::Time,
+        "shield" => CounterKind::Shield,
+        "finality" => CounterKind::Finality,
         other => {
             if let Some(kw) = other.strip_prefix("kw:") {
                 CounterKind::Keyword {
@@ -477,50 +488,83 @@ fn resolve_card_list(g: &Game, s: &str) -> Vec<u32> {
     out
 }
 
+/// A script can reach the end of the game before its requested stopping point.
 #[track_caller]
-fn advance_auto(
-    g: &mut Game,
-    mut stop: impl FnMut(&Game, &Decision<Rules>) -> bool,
-) -> Decision<Rules> {
-    for _ in 0..256 {
-        let d = g.req();
-        if stop(g, &d) {
-            return d;
-        }
-        let ans = match &d.reason {
-            Reason::OrderTriggers => Answer::Order {
-                order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
-            },
-            _ => default_answer(&d),
-        };
-        g.reply(&d, ans);
+fn next_decision(boundary: Advance) -> Option<Decision<Rules>> {
+    match boundary {
+        Advance::AwaitingDecision(d) => Some(d),
+        Advance::Finished { .. } | Advance::Draw => None,
+        other => panic!("unexpected advance {other:?}"),
     }
-    panic!("advance_auto did not reach stop condition within 256 decisions")
+}
+
+/// Answer only decisions the command allows, stopping at its goal or game end.
+#[track_caller]
+fn advance_until(
+    g: &mut Game,
+    quantum: u64,
+    limit: usize,
+    stop: impl Fn(&Game, &Decision<Rules>) -> bool,
+) -> Option<Decision<Rules>> {
+    for _ in 0..limit {
+        let d = next_decision(Driver::settle(g, quantum))?;
+        if stop(g, &d) {
+            return Some(d);
+        }
+        g.reply(&d, default_answer(&d));
+    }
+    panic!("stop condition not reached within {limit} decisions")
 }
 
 #[track_caller]
-fn activate_printed(g: &mut Game, card: u32, index: u32) {
-    let ability = ActivatedAbilityIdentity::Printed { index };
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object: g.obj(card),
-            ability,
-        },
-    );
+fn advance_auto(
+    g: &mut Game,
+    stop: impl Fn(&Game, &Decision<Rules>) -> bool,
+) -> Option<Decision<Rules>> {
+    advance_until(g, u64::MAX, 256, stop)
+}
+
+/// Pass until the stack is idle, optionally accepting trigger order decisions.
+#[track_caller]
+fn settle_stack(g: &mut Game, quantum: u64, order: bool) {
+    advance_until(g, quantum, 64, |g, d| match d.reason {
+        Reason::Priority => {
+            g.state.rules.stack.is_empty() && g.state.rules.pending_triggers.is_empty()
+        }
+        Reason::OrderTriggers if order => {
+            assert_restorable(g);
+            false
+        }
+        _ => panic!("unexpected decision settling stack: {d:?}"),
+    });
+}
+
+/// First granted activation offered on this permanent.
+fn granted_action(g: &Game, card: &str) -> Option<Action<Rules>> {
+    let id = resolve_obj(g, card);
+    g.next_test_decision()
+        .candidates
+        .into_iter()
+        .find_map(|candidate| match candidate {
+            Candidate::Action {
+                action:
+                    a @ Action::ActivateAbility {
+                        object,
+                        ability: ActivatedAbilityIdentity::Granted { .. },
+                    },
+            } if object == id => Some(a),
+            _ => None,
+        })
 }
 
 #[track_caller]
 fn run_driver_cmd(g: &mut Game, is_ability: bool, args: &str) {
     let mut tokens = args.split_whitespace();
     let head = tokens.next().expect("missing card id in play/use");
-    let (card, abil) = if is_ability {
-        match head.split_once('.') {
-            Some((c, i)) => (resolve_card(g, c).0, Some(parse_u32(i))),
-            None => (resolve_card(g, head).0, Some(0)),
-        }
+    let action = if is_ability {
+        priority_action(g, "act", head)
     } else {
-        (resolve_card(g, head).0, None)
+        priority_action(g, "cast", head)
     };
     let mut x = None;
     let mut targets = None;
@@ -539,23 +583,12 @@ fn run_driver_cmd(g: &mut Game, is_ability: bool, args: &str) {
             panic!("unknown play/use arg {tok:?}");
         }
     }
-    let mut driver = if let Some(v) = x {
-        match abil {
-            Some(idx) => activate_printed(g, card, idx),
-            None => Driver::cast(g, CardId(card)),
-        }
+    Driver::action(g, action);
+    if let Some(v) = x {
         let d = g.expect_decision(g.next_test_decision().player.0, Reason::AnnounceX);
         g.reply(&d, Answer::Number { value: v.into() });
-        g.finish_pay()
-    } else {
-        match abil {
-            Some(idx) => {
-                activate_printed(g, card, idx);
-                g.finish_pay()
-            }
-            None => g.play_spell(card),
-        }
-    };
+    }
+    let mut driver = g.finish_pay();
     if let Some(t) = targets {
         driver = driver.targets(t);
     }
@@ -563,10 +596,12 @@ fn run_driver_cmd(g: &mut Game, is_ability: bool, args: &str) {
     if let Some(l) = lands_ref {
         driver = driver.pay(l);
     }
-    match mode {
-        "prio" => driver.to_priority(),
-        "check" => driver.resolve_checked(),
-        _ => driver.resolve(),
+    driver.to_priority();
+    if mode != "prio" {
+        settle_stack(g, u64::MAX, false);
+        if mode == "check" {
+            g.checked_recoverable();
+        }
     }
 }
 
@@ -579,6 +614,56 @@ fn next_checked(g: &mut Game) -> Decision<Rules> {
     d
 }
 
+/// Use the same priority action for a command and its can_ assertion.
+#[track_caller]
+fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
+    if cmd == "cast_grant" {
+        let (card, source) = arg
+            .split_once('@')
+            .map_or((arg, None), |(c, s)| (c, Some(resolve_obj(g, s))));
+        let (card, face) = match card.split_once('.') {
+            Some((c, "back")) => (c, CardFace::Back),
+            Some((c, "front")) => (c, CardFace::Front),
+            _ => (card, CardFace::Front),
+        };
+        return Action::CastGranted {
+            card: resolve_obj(g, card),
+            face: face.into(),
+            source,
+        };
+    }
+    if cmd == "act" {
+        let (card, index) = arg
+            .split_once('.')
+            .map_or((arg, 0), |(c, i)| (c, parse_u32(i)));
+        return Action::ActivateAbility {
+            object: resolve_obj(g, card),
+            ability: ActivatedAbilityIdentity::Printed { index },
+        };
+    }
+    let object = resolve_obj(g, arg);
+    match cmd {
+        "cast" => Action::Cast { card: object },
+        "cast_back" => Action::CastBackFace { card: object },
+        "cast_fused" => Action::CastFused { card: object },
+        "cast_down" => Action::CastFaceDown { card: object },
+        "exile_hand" => Action::ExileFromHand { card: object },
+        "land" => Action::PlayLand { object },
+        "land_back" => Action::PlayLandBackFace { object },
+        "mana" => Action::ActivateMana { object },
+        "face_up" | "face_up_cost" => Action::TurnFaceUp {
+            object,
+            route: [FaceUpRoute::Morph, FaceUpRoute::ManaCost][usize::from(cmd == "face_up_cost")],
+        },
+        // CR 709.5e: `unlock_left`/`unlock_right` open that door.
+        "unlock_left" | "unlock_right" => Action::UnlockDoor {
+            permanent: object,
+            half: [DoorHalf::Left, DoorHalf::Right][usize::from(cmd == "unlock_right")],
+        },
+        _ => panic!("unknown priority action {cmd}"),
+    }
+}
+
 #[track_caller]
 fn run_cmd(g: &mut Game, raw: &str) {
     let (cmd, rest) = raw
@@ -587,71 +672,10 @@ fn run_cmd(g: &mut Game, raw: &str) {
     match cmd {
         "play" => run_driver_cmd(g, false, rest),
         "use" => run_driver_cmd(g, true, rest),
-        "cast" => Driver::cast(g, resolve_card(g, rest)),
-        "cast_back" => Driver::action(
-            g,
-            Action::CastBackFace {
-                card: resolve_obj(g, rest),
-            },
-        ),
-        "cast_down" => Driver::action(
-            g,
-            Action::CastFaceDown {
-                card: resolve_obj(g, rest),
-            },
-        ),
-        "cast_grant" => {
-            let (card_part, source) = match rest.split_once('@') {
-                Some((c, s)) => (c, Some(resolve_obj(g, s))),
-                None => (rest, None),
-            };
-            let (c, face) = match card_part.split_once('.') {
-                Some((c, "back")) => (resolve_obj(g, c), CardFace::Back),
-                Some((c, "front")) => (resolve_obj(g, c), CardFace::Front),
-                _ => (resolve_obj(g, card_part), CardFace::Front),
-            };
-            Driver::action(
-                g,
-                Action::CastGranted {
-                    card: c,
-                    face,
-                    source,
-                },
-            );
-        }
-        // `face_up N` pays morph; `face_up_cost N` a manifested creature
-        // card's mana cost (CR 701.40b).
-        "face_up" | "face_up_cost" => Driver::action(
-            g,
-            Action::TurnFaceUp {
-                object: resolve_obj(g, rest),
-                route: [FaceUpRoute::ManaCost, FaceUpRoute::Morph][usize::from(cmd == "face_up")],
-            },
-        ),
-        "exile_hand" => Driver::action(
-            g,
-            Action::ExileFromHand {
-                card: resolve_obj(g, rest),
-            },
-        ),
-        "land" => Driver::action(
-            g,
-            Action::PlayLand {
-                object: resolve_obj(g, rest),
-            },
-        ),
-        "land_back" => Driver::action(
-            g,
-            Action::PlayLandBackFace {
-                object: resolve_obj(g, rest),
-            },
-        ),
-        "act" => {
-            let (c, i) = match rest.split_once('.') {
-                Some((c, i)) => (resolve_card(g, c).0, parse_u32(i)),
-                None => (resolve_card(g, rest).0, 0),
-            };
-            activate_printed(g, c, i);
+        "act_grant" => Driver::action(g, granted_action(g, rest).expect("no granted activation")),
+        "cast" | "cast_back" | "cast_fused" | "cast_down" | "exile_hand" | "land" | "land_back"
+        | "cast_grant" | "face_up" | "face_up_cost" | "unlock_left" | "unlock_right" | "act" => {
+            Driver::action(g, priority_action(g, cmd, rest));
         }
         // `mana N.O=P`: option O with output P chosen up front.
         "mana" => {
@@ -713,6 +737,19 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 Driver::pay(g, &lands);
             }
         }
+        // Stages convoke/improvise taps (CR 702.51a); the engine assigns symbols, `-` clears.
+        "reserve" => {
+            let d = next_checked(g);
+            let picks = resolve_card_list(g, rest)
+                .into_iter()
+                .map(|c| TapPick {
+                    candidate: d.index(&Candidate::Object { object: g.obj(c) }).unwrap(),
+                    pay: None,
+                })
+                .collect();
+            let pay = PayAnswer::Tap { picks };
+            g.reply(&d, Answer::Pay { pay });
+        }
         "finish" | "finish_undo" | "cancel" => {
             let d = next_checked(g);
             let pay = PayAnswer::Finish {
@@ -744,40 +781,49 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "hyb" => {
             let d = next_checked(g);
-            let picks: Vec<Vec<u32>> = rest
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|tok| {
-                    let payment = match tok {
-                        "life" | "P" => HybridPayment::PayTwoLife,
-                        "2" => HybridPayment::PayTwoGeneric,
-                        c => HybridPayment::Mana(parse_color(c)),
-                    };
-                    vec![d.index(&Candidate::HybridPayment { payment }).unwrap()]
-                })
-                .collect();
+            let payments = items(rest).map(|tok| match tok {
+                "life" | "P" => HybridPayment::PayTwoLife,
+                "2" => HybridPayment::PayTwoGeneric,
+                c => HybridPayment::Mana(parse_color(c)),
+            });
+            let picks = vec![vec![crate::outcome_at(&d, payments.collect())]];
             g.reply(&d, Answer::Pick { picks });
         }
-        "col" | "cols" => {
+        // `div T,T,..` divides among targets (CR 601.2d).
+        "div" if rest == "=" => {
             let d = next_checked(g);
-            let indices: Vec<u32> = rest
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|c| {
-                    d.index(&Candidate::Color {
-                        color: parse_color(c),
-                    })
-                    .unwrap()
-                })
-                .collect();
-            g.reply(
-                &d,
-                Answer::Pick {
+            let amounts = match &d.shape {
+                Shape::Distribute {
+                    default_amounts, ..
+                } => default_amounts.clone(),
+                _ => panic!("expected a distribution, got {d:?}"),
+            };
+            g.reply(&d, Answer::Distribute { amounts });
+        }
+        "col" | "cols" | "div" => {
+            let d = next_checked(g);
+            let picked = match cmd {
+                "div" => parse_target_candidates(g, rest),
+                _ => items(rest)
+                    .map(parse_color)
+                    .map(|color| Candidate::Color { color })
+                    .collect(),
+            };
+            let indices: Vec<u32> = picked.iter().map(|c| d.index(c).unwrap()).collect();
+            // A distribution takes one unit per listed color or target.
+            let ans = match &d.shape {
+                Shape::Distribute { buckets, .. } => Answer::Distribute {
+                    amounts: buckets
+                        .iter()
+                        .map(|b| indices.iter().filter(|i| **i == b.candidate).count())
+                        .map(|n| Quantity::from(n as i64))
+                        .collect(),
+                },
+                _ => Answer::Pick {
                     picks: vec![indices],
                 },
-            );
+            };
+            g.reply(&d, ans);
         }
         "pick" => {
             let d = next_checked(g);
@@ -788,11 +834,18 @@ fn run_cmd(g: &mut Game, raw: &str) {
             };
             g.reply(&d, ans);
         }
-        "pickc" => {
+        // A card names its object, or the replacement it is the source of.
+        "pickc" | "orderc" => {
             let d = next_checked(g);
             let ids: Vec<u32> = resolve_card_list(g, rest)
                 .into_iter()
-                .map(|c| d.index(&Candidate::Object { object: g.obj(c) }).unwrap())
+                .map(|c| {
+                    let object = g.obj(c);
+                    let source = ReplacementOption::Source { object };
+                    d.index(&Candidate::Object { object })
+                        .or_else(|| d.index(&Candidate::Replacement { choice: source }))
+                        .unwrap()
+                })
                 .collect();
             let ans = match d.shape {
                 Shape::Order { .. } => Answer::Order { order: ids },
@@ -823,20 +876,11 @@ fn run_cmd(g: &mut Game, raw: &str) {
         "mode" => {
             let d = next_checked(g);
             let want: Vec<u8> = parse_u32_list(rest).into_iter().map(|v| v as u8).collect();
-            let idx = d
-                .candidates
-                .iter()
-                .position(
-                    |c| matches!(c, Candidate::Modes { chosen_modes, .. } if *chosen_modes == want),
-                )
-                .or_else(|| (want.len() == 1).then_some(usize::from(want[0])))
+            let answer = d
+                .mode_answers()
+                .remove(&want)
                 .unwrap_or_else(|| panic!("mode {want:?} not offered in {d:?}"));
-            g.reply(
-                &d,
-                Answer::Pick {
-                    picks: vec![vec![idx as u32]],
-                },
-            );
+            g.reply(&d, answer);
         }
         "order" => {
             let d = next_checked(g);
@@ -846,14 +890,6 @@ fn run_cmd(g: &mut Game, raw: &str) {
                     order: parse_u32_list(rest),
                 },
             );
-        }
-        "orderc" => {
-            let d = next_checked(g);
-            let order = resolve_card_list(g, rest)
-                .into_iter()
-                .map(|c| d.index(&Candidate::Object { object: g.obj(c) }).unwrap())
-                .collect();
-            g.reply(&d, Answer::Order { order });
         }
         "inst" => {
             let d = next_checked(g);
@@ -866,48 +902,59 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "add_cost" => {
             let d = next_checked(g);
-            let picks = if rest == "-" {
-                Vec::new()
-            } else if rest
-                .bytes()
-                .all(|b| b.is_ascii_digit() || b == b',' || b == b' ')
-            {
-                parse_u32_list(rest)
-            } else {
-                rest.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|want| {
-                        d.candidates
-                            .iter()
-                            .position(
-                                |c| matches!(c, Candidate::AdditionalCost { id, .. } if id == want),
-                            )
-                            .unwrap_or_else(|| panic!("additional cost {want:?} not in {d:?}"))
-                            as u32
-                    })
-                    .collect()
+            let Shape::Pick { slots, .. } = &d.shape else {
+                panic!("expected cost pick")
             };
-            g.reply(&d, Answer::Pick { picks: vec![picks] });
+            let mut picks = vec![vec![]; slots.len()];
+            for want in items(rest).filter(|&s| s != "-") {
+                let index = want.parse().unwrap_or_else(|_| {
+                    d.candidates
+                        .iter()
+                        .position(
+                            |c| matches!(c, Candidate::AdditionalCost { id, .. } if id == want),
+                        )
+                        .unwrap_or_else(|| panic!("additional cost {want:?} not in {d:?}"))
+                        as u32
+                });
+                let slot = slots
+                    .iter()
+                    .position(|s| s.allowed.contains(&index))
+                    .unwrap();
+                picks[slot].push(index);
+            }
+            g.reply(&d, Answer::Pick { picks });
         }
-        "pass" => (0..rest.parse().unwrap_or(1)).for_each(|_| Driver::pass(g)),
+        "pass" => {
+            for _ in 0..rest.parse().unwrap_or(1) {
+                let Some(d) = next_decision(Driver::settle(g, u64::MAX)) else {
+                    return;
+                };
+                g.reply(&d, d.pass());
+            }
+        }
         "req" => _ = g.req(),
-        "choice" => _ = g.next_choice(),
-        // Stop before trigger placement, even mid-instruction.
-        "to_pending" => {
+        "choice" => _ = advance_until(g, 1, 64, |_, d| d.reason != Reason::Priority),
+        // Stop mid-resolution, before state-based actions or trigger placement.
+        "to_pending" | "to_player_kw" => {
             for _ in 0..128 {
-                if !g.state.rules.pending_triggers.is_empty() {
+                if match cmd {
+                    "to_pending" => !g.state.rules.pending_triggers.is_empty(),
+                    _ => !g.observe_seat(0).view.players[parse_u8(rest) as usize]
+                        .keywords
+                        .is_empty(),
+                } {
                     return;
                 }
-                match g.advance(Budget::new(1)) {
-                    Advance::Suspended { .. } => {}
-                    Advance::AwaitingDecision(d) if d.reason == Reason::Priority => {
-                        g.reply(&d, d.pass())
-                    }
-                    other => panic!("unexpected advance {other:?}"),
-                }
+                let Some(d) = (match g.advance(Budget::new(1)) {
+                    Advance::Suspended { .. } => continue,
+                    boundary => next_decision(boundary),
+                }) else {
+                    return;
+                };
+                assert_eq!(d.reason, Reason::Priority);
+                g.reply(&d, d.pass());
             }
-            panic!("missing pending triggers");
+            panic!("did not reach {raw}");
         }
         "to_choice" => {
             advance_auto(g, |_, d| {
@@ -948,50 +995,32 @@ fn run_cmd(g: &mut Game, raw: &str) {
                     && game.state.rules.stack.is_empty()
             });
         }
-        "atk" => {
-            let d = advance_auto(g, |_, d| d.reason == Reason::Attackers);
-            assert_restorable(g);
-            let pairs = if rest == "-" {
-                Vec::new()
+        "atk" | "blk" => {
+            let reason = if cmd == "atk" {
+                Reason::Attackers
             } else {
-                rest.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|pair| {
-                        let (c, s) = pair
-                            .split_once("->")
-                            .unwrap_or_else(|| panic!("bad atk pair {pair:?}"));
-                        (resolve_obj(g, c), PlayerId(parse_u8(s)))
-                    })
-                    .collect()
+                Reason::Blockers
             };
-            g.reply(&d, d.attack(pairs));
-        }
-        "blk" => {
-            let d = advance_auto(g, |_, d| d.reason == Reason::Blockers);
+            let Some(d) = advance_auto(g, |_, d| d.reason == reason) else {
+                return;
+            };
             assert_restorable(g);
-            let pairs = if rest == "-" {
-                Vec::new()
+            let pairs = items(if rest == "-" { "" } else { rest }).map(|pair| {
+                let (card, to) = pair
+                    .split_once("->")
+                    .unwrap_or_else(|| panic!("bad {cmd} pair {pair:?}"));
+                (resolve_obj(g, card), to)
+            });
+            let answer = if cmd == "atk" {
+                d.attack(pairs.map(|(a, s)| (a, PlayerId(parse_u8(s)))).collect())
             } else {
-                rest.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|pair| {
-                        let (b, a) = pair
-                            .split_once("->")
-                            .unwrap_or_else(|| panic!("bad blk pair {pair:?}"));
-                        (resolve_obj(g, b), resolve_obj(g, a))
-                    })
-                    .collect()
+                d.block(pairs.map(|(b, a)| (b, resolve_obj(g, a))).collect())
             };
-            g.reply(&d, d.block(pairs));
+            g.reply(&d, answer);
         }
         "dmg_dist" => {
             let d = next_checked(g);
-            let dist: Vec<(ObjectId, Quantity)> = rest
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+            let dist: Vec<(ObjectId, Quantity)> = items(rest)
                 .map(|pair| {
                     let (c, n) = split_eq(pair);
                     (resolve_obj(g, c), Quantity::from(parse_i64(n)))
@@ -1000,44 +1029,27 @@ fn run_cmd(g: &mut Game, raw: &str) {
             g.reply(&d, d.damage_to(dist));
         }
         "chk" => check_one(g, rest),
-        "settle" => g.settle_and_recover(),
-        "settle_stack" => {
-            for _ in 0..64 {
-                let d = Driver::request(g, 1);
-                let idle =
-                    g.state.rules.stack.is_empty() && g.state.rules.pending_triggers.is_empty();
-                if d.reason == Reason::Priority && idle {
-                    return assert_restorable(g);
-                }
-                assert_eq!(d.reason, Reason::Priority, "expected Priority, got {d:?}");
-                g.reply(&d, d.pass());
+        "settle" | "settle_stack" | "settle_order" => {
+            let order = cmd == "settle_order";
+            settle_stack(g, if order { u64::MAX } else { 1 }, order);
+            if cmd == "settle_stack" {
+                assert_restorable(g);
+            } else {
+                g.checked_recoverable();
             }
-            panic!("stack did not resolve within 64 decisions");
-        }
-        "settle_order" => {
-            g.resolve_with(|_, d| match d.reason {
-                Reason::OrderTriggers => Answer::Order {
-                    order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
-                },
-                _ => panic!("unexpected decision in settle_order: {d:?}"),
-            });
-            g.checked_recoverable();
         }
         "next_turn" => {
             let turn = g.state.rules.turn.number;
-            for _ in 0..100 {
-                let d = g.req();
+            advance_until(g, u64::MAX, 100, |g, d| {
                 if g.state.rules.turn.number > turn {
-                    break;
+                    return true;
                 }
-                let answer = match d.reason {
-                    Reason::Priority => d.pass(),
-                    Reason::Attackers => d.attack(vec![]),
-                    ref reason => panic!("unexpected turn boundary {reason:?}"),
-                };
-                g.reply(&d, answer);
-            }
-            assert!(g.state.rules.turn.number > turn, "next_turn stuck");
+                assert!(
+                    matches!(d.reason, Reason::Priority | Reason::Attackers),
+                    "unexpected turn boundary {d:?}"
+                );
+                false
+            });
         }
         "concede" => {
             g.concede(PlayerId(parse_u8(rest))).unwrap();
@@ -1051,20 +1063,22 @@ fn run_cmd(g: &mut Game, raw: &str) {
 #[track_caller]
 fn check_one(g: &Game, raw: &str) {
     let (lhs, rhs) = split_eq(raw);
-    let (key, arg) = lhs
-        .split_once(' ')
-        .map_or((lhs, ""), |(k, a)| (k, a.trim()));
+    let (key, arg) = lhs.split_once(' ').unwrap_or((lhs, ""));
+    let arg = arg.trim();
+    let context = || g.observe_seat(parse_u8(arg)).decision_context.unwrap();
+    let obj = || g.current(resolve_obj(g, arg)).unwrap();
+    let top = || g.state.rules.stack.last().expect("empty stack");
+    let permission = |name: &str| (name != "-").then(|| oracle_id(&g.prepared.catalog, name));
+    let keywords = |s: &str| values(s).map(parse_keyword).collect::<Vec<_>>();
+    let kw_wire = |s| values(s).map(|k| keyword_wire(parse_keyword(k)));
+    let colors = || values(rhs).map(parse_color).collect::<Vec<_>>();
     match key {
-        "life" => {
-            let seat = parse_u8(arg);
-            assert_eq!(g.life(seat), Quantity::from(parse_i64(rhs)), "{raw}");
-        }
-        "poison" | "energy" => {
+        "life" | "poison" | "energy" => {
             let player = &g.state.rules.players[usize::from(parse_u8(arg))];
-            let balance = if key == "energy" {
-                &player.energy_counters
-            } else {
-                &player.poison_counters
+            let balance = match key {
+                "energy" => &player.energy_counters,
+                "poison" => &player.poison_counters,
+                _ => &player.life,
             };
             assert_eq!(*balance, Quantity::from(parse_i64(rhs)), "{raw}");
         }
@@ -1076,43 +1090,25 @@ fn check_one(g: &Game, raw: &str) {
                 assert_eq!(g.card_zone(card.0), Some(parse_zone(rhs)), "{raw}");
             }
         }
-        "inc" => {
-            assert_eq!(resolve_obj(g, arg).incarnation, parse_u32(rhs), "{raw}");
-        }
+        "inc" => assert_eq!(resolve_obj(g, arg).incarnation, parse_u32(rhs), "{raw}"),
         "pt" => {
-            let (p, t) = rhs
-                .split_once('/')
-                .unwrap_or_else(|| panic!("bad pt {rhs:?}"));
-            assert_eq!(
-                g.pt(resolve_obj(g, arg)),
-                (Quantity::from(parse_i64(p)), Quantity::from(parse_i64(t))),
-                "{raw}"
-            );
+            let (p, t) = rhs.split_once('/').expect("pt P/T");
+            let want = (Quantity::from(parse_i64(p)), Quantity::from(parse_i64(t)));
+            assert_eq!(g.pt(resolve_obj(g, arg)), want, "{raw}");
         }
         "ctr" => {
-            let (c, kind) = arg
-                .split_once(':')
-                .unwrap_or_else(|| panic!("bad ctr arg {arg:?}"));
-            assert_eq!(
-                g.counters(resolve_obj(g, c), parse_counter(kind)),
-                Quantity::from(parse_i64(rhs)),
-                "{raw}"
-            );
+            let (c, kind) = arg.split_once(':').expect("ctr C:KIND");
+            let got = g
+                .current(resolve_obj(g, c))
+                .unwrap()
+                .counter_count(&parse_counter(kind));
+            assert_eq!(got, Quantity::from(parse_i64(rhs)), "{raw}");
         }
-        "tap" => {
-            let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.tapped, parse_bool(rhs), "{raw}");
-        }
-        "dmg" => {
-            let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.marked_damage, Quantity::from(parse_i64(rhs)), "{raw}");
-        }
-        "ctrl" => {
-            let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.controller, PlayerId(parse_u8(rhs)), "{raw}");
-        }
+        "tap" => assert_eq!(obj().tapped, parse_bool(rhs), "{raw}"),
+        "dmg" => assert_eq!(obj().marked_damage, Quantity::from(parse_i64(rhs)), "{raw}"),
+        "ctrl" => assert_eq!(obj().controller, PlayerId(parse_u8(rhs)), "{raw}"),
         "attach" => {
-            let obj = g.current(resolve_obj(g, arg)).unwrap();
+            let obj = obj();
             let want = if rhs == "-" {
                 None
             } else if let Some(p) = rhs.strip_prefix('p') {
@@ -1124,9 +1120,24 @@ fn check_one(g: &Game, raw: &str) {
             };
             assert_eq!(obj.attached_to, want, "{raw}");
         }
-        "phased" => {
-            let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.phased_out.is_some(), parse_bool(rhs), "{raw}");
+        "phased" => assert_eq!(obj().phased_out.is_some(), parse_bool(rhs), "{raw}"),
+        "detail" => assert_eq!(context().detail.as_deref(), Some(rhs), "{raw}"),
+        "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
+        "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
+        "progress" => assert_eq!(serde_json::to_string(&context().progress).unwrap(), rhs),
+        "title" => assert_eq!(context().name, rhs, "{raw}"),
+        "choosing" => {
+            let got = g.observe_seat(parse_u8(arg)).view.choosing.map(|c| {
+                let mut text = format!("{},{},{}", c.chooser.0, c.member.0, c.picks.len());
+                if let Some(f) = c.fate {
+                    text.push_str([",k", ",s"][(f == VisiblePickFate::Sacrificed) as usize]);
+                }
+                for (p, yes) in c.answers {
+                    text.push_str(&format!(",{}{}", p.0, if yes { 'y' } else { 'n' }));
+                }
+                text + ["", ",p"][c.paying as usize]
+            });
+            assert_eq!(got.as_deref().unwrap_or("-"), rhs, "{raw}");
         }
         // `seen V,O=N`: seat V identifies N cards in seat O's hand.
         "seen" => {
@@ -1141,128 +1152,176 @@ fn check_one(g: &Game, raw: &str) {
                 .filter(|o| o.zone == hand && o.names.is_some());
             assert_eq!(seen.count(), parse_u32(rhs) as usize, "{raw}");
         }
-        // `known V=N`: seat V knows N searched cards in hands (CR 701.23a).
+        // `known V=N/O:P,…`: seat V knows N searched cards in hands (CR 701.23a)
+        // and the cards at owner O’s library positions P (CR 401.5, 701.20e); none is empty.
         "known" => {
-            let known = g.observe_seat(parse_u8(arg)).view.known_searched_hand;
-            assert_eq!(known.len(), parse_u32(rhs) as usize, "{raw}");
+            let view = g.observe_seat(parse_u8(arg)).view;
+            let rows = view.known_library_positions.iter();
+            let pos: Vec<_> = rows
+                .map(|r| format!("{}:{}", r.library_owner.0, r.position))
+                .collect();
+            let got = format!("{}/{}", view.known_searched_hand.len(), pos.join(","));
+            assert_eq!(got, rhs, "{raw}");
         }
-        "hand" => {
-            assert_eq!(
-                g.hand_cards(parse_u8(arg)).len(),
-                parse_u32(rhs) as usize,
-                "{raw}"
-            );
-        }
-        "gy" => {
-            let want = Zone::Graveyard {
-                owner: PlayerId(parse_u8(arg)),
-            };
-            let count = g
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.zone == want)
-                .count();
-            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
-        }
-        "lib" => {
-            let seat = PlayerId(parse_u8(arg));
-            let count = g.state.rules.libraries.get(&seat).map_or(0, Vec::len);
-            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
-        }
-        "lib_order" => {
-            let seat = PlayerId(parse_u8(arg));
-            let got = g
+        "hand" | "gy" | "exile" | "lib" | "lib_order" => {
+            let owner = PlayerId(if key == "exile" { 0 } else { parse_u8(arg) });
+            let library = g
                 .state
                 .rules
                 .libraries
-                .get(&seat)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            let want: Vec<CardId> = parse_u32_list(rhs).into_iter().map(CardId).collect();
-            assert_eq!(got, want.as_slice(), "{raw}");
+                .get(&owner)
+                .cloned()
+                .unwrap_or_default();
+            let zone = match key {
+                "lib_order" => {
+                    let want: Vec<_> = parse_u32_list(rhs).into_iter().map(CardId).collect();
+                    return assert_eq!(library, want, "{raw}");
+                }
+                "lib" => return assert_eq!(library.len(), parse_u32(rhs) as usize, "{raw}"),
+                "hand" => Zone::Hand { owner },
+                "gy" => Zone::Graveyard { owner },
+                _ => Zone::Exile,
+            };
+            let count = g.state.rules.objects.values().filter(|o| o.zone == zone);
+            assert_eq!(count.count(), parse_u32(rhs) as usize, "{raw}");
         }
-        "exile" => {
-            let count = g
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.zone == Zone::Exile)
-                .count();
+        "stack" | "triggers" => {
+            let rules = &g.state.rules;
+            let triggered = |s: &&StackInstance| matches!(s.kind, StackKind::Triggered { .. });
+            let count = match key {
+                "stack" => rules.stack.len(),
+                _ => rules.stack.iter().filter(triggered).count() + rules.pending_triggers.len(),
+            };
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
-        "stack" => {
-            assert_eq!(g.state.rules.stack.len(), parse_u32(rhs) as usize, "{raw}");
+        // `reads V=<role:c|role:pS|stack:c|amount:N|…:!,…|->`: seat V's event reads of
+        // the top stack entry (CR 603.3b); `!` marks a read that is gone.
+        "reads" => {
+            let viewer = PlayerId(parse_u8(arg));
+            let stack = g.observe_seat(viewer.0).view.stack;
+            // A stack read names its spell's card.
+            let card = |h: &str| {
+                let row = stack
+                    .iter()
+                    .find(|e| e.handle.as_ref().is_some_and(|s| s.0 == h));
+                let h = row
+                    .and_then(|e| e.spell.clone())
+                    .unwrap_or(ObjectHandle(h.into()));
+                g.resolve_handle(viewer, &h).unwrap().card.0
+            };
+            let got: Vec<_> = (stack.last().unwrap().event_reads.iter())
+                .map(|read| {
+                    let v = json!(read);
+                    let at = match (&v["gone"], &v["player"], v.get("object").or(v.get("stack"))) {
+                        (serde_json::Value::Bool(true), ..) => "!".into(),
+                        (_, serde_json::Value::Number(p), _) => format!("p{p}"),
+                        (.., Some(h)) => card(h.as_str().unwrap()).to_string(),
+                        _ => v["amount"].to_string().replace('"', ""),
+                    };
+                    let label = v.get("role").unwrap_or(&v["kind"]).as_str().unwrap();
+                    format!("{label}:{at}")
+                })
+                .collect();
+            assert!(got.iter().eq(values(rhs)), "{raw}: {got:?}");
         }
-        "triggers" => {
-            let count = g
-                .state
-                .rules
-                .stack
-                .iter()
-                .filter(|s| matches!(s.kind, StackKind::Triggered { .. }))
-                .count()
-                + g.state.rules.pending_triggers.len();
-            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
+        // `receipt V=<action:name|remove:N kind|put:N kind|loyalty:N|life:N|->`: seat V's
+        // paid costs of the top entry; `src` is its own source, `~` an object V can't name.
+        "receipt" => {
+            let stack = g.observe_seat(parse_u8(arg)).view.stack;
+            let (v, mut got) = (json!(stack.last().unwrap().paid_costs), vec![]);
+            let t = |v: &serde_json::Value| v.to_string().replace('"', "");
+            for o in v["objects"].as_array().into_iter().flatten() {
+                let named = ["", "~"][o["handle"].is_null() as usize].to_owned() + &t(&o["name"]);
+                let who = if o["source"] == true { "src" } else { &named };
+                got.push(format!("{}:{who}", t(&o["action"])));
+            }
+            for c in v["counters"].as_array().into_iter().flatten() {
+                let verb = if c["removed"] == false {
+                    "put"
+                } else {
+                    "remove"
+                };
+                let kind = c["counter"].get("name").unwrap_or(&c["counter"]);
+                got.push(format!("{verb}:{} {}", t(&c["count"]), t(kind)));
+            }
+            for k in ["loyalty", "life"].into_iter().filter(|k| !v[*k].is_null()) {
+                got.push(format!("{k}:{}", t(&v[k])));
+            }
+            assert_eq!(got.join("|"), rhs.trim_start_matches('-'), "{raw}");
         }
         "tok" => {
-            let (seat, name) = match arg.split_once(':') {
-                Some((s, n)) => (parse_u8(s), Some(n)),
-                None => (parse_u8(arg), None),
-            };
-            assert_eq!(g.tokens(seat, name).len(), parse_u32(rhs) as usize, "{raw}");
+            let mut parts = arg.splitn(2, ':');
+            let (seat, name) = (parts.next().unwrap(), parts.next());
+            let count = g.tokens(parse_u8(seat), name).len();
+            assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
+        }
+        "player_kw" => {
+            let got = &g.observe_seat(0).view.players[parse_u8(arg) as usize].keywords;
+            assert!(got.iter().cloned().eq(kw_wire(rhs)));
         }
         "kw" => {
             let mut got = g.current_keywords(resolve_obj(g, arg));
             got.sort();
-            let mut want: Vec<KeywordAbility> = if rhs == "-" {
-                Vec::new()
-            } else {
-                rhs.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(parse_keyword)
-                    .collect()
-            };
+            let mut want = keywords(rhs);
             want.sort();
             assert_eq!(got, want, "{raw}");
         }
-        "has_kw" => {
-            let kw = parse_keyword(rhs);
-            assert!(
-                g.current_keywords(resolve_obj(g, arg)).contains(&kw),
-                "{raw}"
-            );
+        "blocks" => {
+            let attacker = resolve_obj(g, rhs.trim_start_matches('!'));
+            let can = g.can_block(obj().id, attacker);
+            assert_eq!(can, !rhs.starts_with('!'), "{raw}");
         }
-        "no_kw" => {
-            let kw = parse_keyword(rhs);
-            assert!(
-                !g.current_keywords(resolve_obj(g, arg)).contains(&kw),
-                "{raw}"
-            );
-        }
-        "col" => {
-            let got = g.characteristics(resolve_obj(g, arg)).unwrap().colors;
-            let want: Vec<Color> = if rhs == "-" {
-                Vec::new()
+        "kw_changes" | "qualities" | "level" | "prepared" | "statics" => {
+            let view = g.observe_seat(0).view;
+            let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
+            let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
+            if key == "statics" {
+                let indices: Vec<_> = row.statics.iter().map(|s| s.index).collect();
+                assert_eq!(indices, parse_u32_list(rhs), "{raw}");
+            } else if key == "prepared" {
+                assert_eq!(row.designations.prepared, parse_bool(rhs), "{raw}");
+            } else if key == "level" {
+                let expected = (rhs != "-").then(|| parse_u8(rhs));
+                assert_eq!(row.designations.class_level, expected, "{raw}");
+            } else if key == "qualities" {
+                let changes = row.keyword_changes.as_ref();
+                let lost = changes.map_or(&[][..], |c| &c.lost_qualities);
+                let rows = [&row.protection_qualities[..], lost];
+                for (got, want) in rows.iter().zip(rhs.split('/')) {
+                    let names = got.iter().map(String::as_str);
+                    assert!(names.eq(values(want)), "{raw}");
+                }
+            } else if let Some(changes) = &row.keyword_changes {
+                let (gained, lost) = rhs.split_once('/').expect("gained/lost");
+                assert!(changes.gained.iter().cloned().eq(kw_wire(gained)), "{raw}");
+                assert!(changes.lost.iter().cloned().eq(kw_wire(lost)), "{raw}");
             } else {
-                rhs.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(parse_color)
-                    .collect()
+                assert_eq!(rhs, "-", "{raw}");
+            }
+        }
+        "has_kw" | "no_kw" => {
+            let got = g.current_keywords(resolve_obj(g, arg));
+            assert_eq!(got.contains(&parse_keyword(rhs)), key == "has_kw", "{raw}");
+        }
+        "col" | "mana_abils" => {
+            let c = resolve_obj(g, arg);
+            let got = match key {
+                "col" => g.characteristics(c).unwrap().colors,
+                _ => g.mana_abilities(c).unwrap(),
             };
-            assert_eq!(got, want, "{raw}");
+            assert_eq!(got, colors(), "{raw}");
+        }
+        // `mv O=N`: O's mana value (CR 202.3).
+        "mv" => {
+            let got = g.characteristics(resolve_obj(g, arg)).unwrap();
+            let want = Quantity::from(parse_i64(rhs));
+            assert_eq!(got.printed_mana_value(), want, "{raw}");
         }
         "mana" => {
             let mut want = BTreeMap::new();
             if rhs != "-" {
-                for entry in rhs.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    let (c, n) = entry
-                        .split_once(':')
-                        .unwrap_or_else(|| panic!("bad mana entry {entry:?}"));
+                for entry in items(rhs) {
+                    let (c, n) = entry.split_once(':').expect("mana C:N");
                     want.insert(parse_color(c), Quantity::from(parse_i64(n)));
                 }
             }
@@ -1273,192 +1332,101 @@ fn check_one(g: &Game, raw: &str) {
                 .collect();
             assert_eq!(pool, want, "{raw}");
         }
-        "mana_abils" => {
-            let want: Vec<Color> = if rhs == "-" {
-                Vec::new()
-            } else {
-                rhs.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(parse_color)
-                    .collect()
-            };
-            assert_eq!(
-                g.mana_abilities(resolve_obj(g, arg)).unwrap(),
-                want,
-                "{raw}"
-            );
-        }
         "subtypes" => {
-            let want: Vec<String> = if rhs == "-" {
-                Vec::new()
-            } else {
-                rhs.split(',')
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            };
-            assert_eq!(
-                g.characteristics(resolve_obj(g, arg)).unwrap().subtypes,
-                want,
-                "{raw}"
-            );
+            let got = g.characteristics(resolve_obj(g, arg)).unwrap().subtypes;
+            assert_eq!(got, values(rhs).collect::<Vec<_>>(), "{raw}");
         }
-        "has_type" => {
-            let kind: CardKind =
-                serde_json::from_value(serde_json::Value::String(rhs.to_ascii_lowercase()))
-                    .unwrap_or_else(|_| panic!("unknown CardKind {rhs:?}"));
-            assert!(
-                g.characteristics(resolve_obj(g, arg))
-                    .unwrap()
-                    .has_type(kind),
-                "{raw}"
-            );
-        }
-        "kind" => {
-            let kind: CardKind =
-                serde_json::from_value(serde_json::Value::String(rhs.to_ascii_lowercase()))
-                    .unwrap_or_else(|_| panic!("unknown CardKind {rhs:?}"));
+        "has_type" | "kind" => {
+            let kind: CardKind = serde_json::from_value(json!(rhs.to_ascii_lowercase()))
+                .unwrap_or_else(|_| panic!("unknown CardKind {rhs:?}"));
             let c = g.characteristics(resolve_obj(g, arg)).unwrap();
-            assert_eq!(
-                (c.kind, c.additional_types.as_slice()),
-                (kind, &[][..]),
-                "{raw}"
-            );
+            let exact = (c.kind, c.additional_types.as_slice()) == (kind, &[][..]);
+            let ok = if key == "kind" {
+                exact
+            } else {
+                c.has_type(kind)
+            };
+            assert!(ok, "{raw}");
         }
         "no_pt" => {
             let c = g.characteristics(resolve_obj(g, arg)).unwrap();
-            assert_eq!(
-                c.power.is_none() && c.toughness.is_none(),
-                parse_bool(rhs),
-                "{raw}"
-            );
+            let none = c.power.is_none() && c.toughness.is_none();
+            assert_eq!(none, parse_bool(rhs), "{raw}");
         }
         "monarch" => {
             let want = (rhs != "-").then(|| PlayerId(parse_u8(rhs)));
             assert_eq!(g.state.rules.monarch, want, "{raw}");
         }
-        "can_cast" | "can_cast_back" | "can_cast_down" | "can_exile_hand" => {
-            let card = resolve_obj(g, arg);
-            let action = match key {
-                "can_cast_back" => Action::CastBackFace { card },
-                "can_cast_down" => Action::CastFaceDown { card },
-                "can_exile_hand" => Action::ExileFromHand { card },
-                _ => Action::Cast { card },
+        "can_act_grant" => assert_eq!(granted_action(g, arg).is_some(), parse_bool(rhs), "{raw}"),
+        "can_cast" | "can_cast_back" | "can_cast_down" | "can_exile_hand" | "can_cast_grant"
+        | "can_land" | "can_mana" | "can_act" | "can_face_up" | "can_face_up_cost" => {
+            let action = priority_action(g, &key[4..], arg);
+            let candidate = Candidate::Action { action };
+            if let Some((text, rest)) = rhs.split_once('=') {
+                let mut next = g.fork();
+                let d = next.req();
+                let ctx = next.observe_seat(d.player.0).decision_context.unwrap();
+                let label = &ctx.candidates[d.index(&candidate).unwrap() as usize];
+                let rest = if let Some((cost, name)) = rest.split_once('@') {
+                    assert_eq!(
+                        label.permission_oracle_id.as_deref(),
+                        permission(name),
+                        "{raw}"
+                    );
+                    cost
+                } else {
+                    rest
+                };
+                let (mana, terms) = rest.split_once('=').unwrap_or((rest, ""));
+                assert_eq!(label.text, text, "{raw}");
+                let mana = (mana != "-").then(|| parse_mana_cost(mana));
+                assert_eq!(label.mana, mana, "{raw}");
+                assert_eq!(label.terms.join("|"), terms, "{raw}");
+            } else {
+                let offered = g.next_test_decision().index(&candidate).is_some();
+                assert_eq!(offered, parse_bool(rhs), "{raw}");
+            }
+        }
+        "offer_to" => {
+            use {decision_context::PickRoute, mtg_contracts::kir::Destination as D};
+            let got = match g.pick_route() {
+                None => "-".into(),
+                Some(PickRoute::TappedRestHand) => "battlefield+tapped/hand".into(),
+                Some(PickRoute::To(D::OwnerHand)) => "hand".into(),
+                Some(PickRoute::To(D::OneTappedRestOwnerHand)) => "one_tapped_rest_hand".into(),
+                Some(PickRoute::To(D::Battlefield { tapped, .. })) => {
+                    format!("battlefield{}", if *tapped { "+tapped" } else { "" })
+                }
+                Some(PickRoute::To(to)) => format!("{to:?}"),
             };
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action { action })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
+            assert_eq!(got, rhs, "{raw}");
         }
-        "can_cast_grant" => {
-            let (card_part, source) = match arg.split_once('@') {
-                Some((c, s)) => (c, Some(resolve_obj(g, s))),
-                None => (arg, None),
-            };
-            let (card, face) = match card_part.split_once('.') {
-                Some((c, "back")) => (resolve_obj(g, c), CardFace::Back),
-                Some((c, "front")) => (resolve_obj(g, c), CardFace::Front),
-                _ => (resolve_obj(g, card_part), CardFace::Front),
-            };
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action {
-                    action: Action::CastGranted { card, face, source },
-                })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
-        }
-        "can_face_up" | "can_face_up_cost" => {
-            let object = resolve_obj(g, arg);
-            let route =
-                [FaceUpRoute::ManaCost, FaceUpRoute::Morph][usize::from(key == "can_face_up")];
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action {
-                    action: Action::TurnFaceUp { object, route },
-                })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
-        }
-        "can_land" => {
-            let object = resolve_obj(g, arg);
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action {
-                    action: Action::PlayLand { object },
-                })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
-        }
-        "can_act" => {
-            let (c, i) = match arg.split_once('.') {
-                Some((c, i)) => (resolve_obj(g, c), parse_u32(i)),
-                None => (resolve_obj(g, arg), 0),
-            };
-            let action = Action::ActivateAbility {
-                object: c,
-                ability: ActivatedAbilityIdentity::Printed { index: i },
-            };
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action { action })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
-        }
-        "can_mana" => {
-            let action = Action::ActivateMana {
-                object: resolve_obj(g, arg),
-            };
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action { action })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
-        }
-        "cost" => {
-            let got = &g
-                .state
-                .rules
-                .stack
-                .last()
-                .expect("empty stack for cost")
-                .total_cost;
-            assert_eq!(got, &parse_mana_cost(rhs), "{raw}");
-        }
-        "paid" => {
-            let got = &g
-                .state
-                .rules
-                .stack
-                .last()
-                .expect("empty stack for paid")
-                .paid;
-            let want = (rhs != "-").then(|| parse_mana_cost(rhs));
-            assert_eq!(got, &want, "{raw}");
-        }
+        "cost" => assert_eq!(top().total_cost, parse_mana_cost(rhs), "{raw}"),
+        "paid" => assert_eq!(
+            top().paid,
+            (rhs != "-").then(|| parse_mana_cost(rhs)),
+            "{raw}"
+        ),
         "reason" => {
             let d = g.next_test_decision();
-            let (seat, kind) = match rhs.split_once(':') {
-                Some((s, k)) => (Some(PlayerId(parse_u8(s))), k.trim()),
-                None => (None, rhs),
-            };
-            if let Some(s) = seat {
-                assert_eq!(d.player, s, "{raw}: {d:?}");
-            }
+            let kind = rhs.split_once(':').map_or(rhs, |(seat, kind)| {
+                assert_eq!(d.player, PlayerId(parse_u8(seat)), "{raw}: {d:?}");
+                kind.trim()
+            });
             let ok = match kind {
                 "Priority" => matches!(d.reason, Reason::Priority),
                 "Attackers" => matches!(d.reason, Reason::Attackers),
                 "Blockers" => matches!(d.reason, Reason::Blockers),
                 "Targets" => matches!(d.reason, Reason::Targets { .. }),
-                "Pay" => matches!(d.shape, Shape::Pay { .. }),
+                "Pay" => matches!(&d.shape, Shape::Pay { life, .. }
+                    if arg.is_empty() || *life == (arg != "-").then(|| Quantity::from(parse_i64(arg)))),
                 "AdditionalCosts" => matches!(d.reason, Reason::AdditionalCosts),
                 "Modes" | "ChooseModes" => matches!(d.reason, Reason::ChooseModes),
                 "OptionalEffect" => matches!(d.reason, Reason::OptionalEffect),
                 "SearchLibrary" => matches!(d.reason, Reason::SearchLibrary),
                 "SearchSplitBattlefield" => matches!(d.reason, Reason::SearchSplitBattlefield),
                 "ChooseInspected" => matches!(d.reason, Reason::ChooseInspected),
+                "SeparatePiles" => matches!(d.reason, Reason::SeparatePiles),
                 "ResolveCardChoice" => matches!(d.reason, Reason::ResolveCardChoice),
                 "ResolveObjectChoice" => matches!(d.reason, Reason::ResolveObjectChoice),
                 "ResolveEntityChoice" => matches!(d.reason, Reason::ResolveEntityChoice),
@@ -1466,21 +1434,19 @@ fn check_one(g: &Game, raw: &str) {
                 "OrderTriggers" => matches!(d.reason, Reason::OrderTriggers),
                 "OrderCosts" => matches!(d.reason, Reason::OrderCosts),
                 "Discard" => matches!(d.reason, Reason::Discard),
-                "LibraryPartitionBottom" => matches!(
-                    d.reason,
-                    Reason::LibraryPartition {
-                        destination: mtg_contracts::kir::LibraryPartitionDestination::Bottom
-                    }
-                ),
-                "LibraryPartitionGraveyard" => matches!(
-                    d.reason,
-                    Reason::LibraryPartition {
-                        destination: mtg_contracts::kir::LibraryPartitionDestination::Graveyard
-                    }
-                ),
+                "LibraryPartitionBottom" | "LibraryPartitionGraveyard" => {
+                    use mtg_core::LibraryPartitionEnd as D;
+                    let want = if kind == "LibraryPartitionBottom" {
+                        D::Bottom
+                    } else {
+                        D::Graveyard
+                    };
+                    matches!(d.reason, Reason::LibraryPartition { destination } if destination == want)
+                }
                 "OrderLibraryTop" => matches!(d.reason, Reason::OrderLibraryTop),
                 "OrderLibraryBottom" => matches!(d.reason, Reason::OrderLibraryBottom),
-                "ManaColor" => matches!(d.reason, Reason::ManaColor { .. }),
+                "ManaColor" => matches!(&d.reason, Reason::ManaColor { amount, .. }
+                    if arg.is_empty() || *amount == (arg != "-").then(|| Quantity::from(parse_i64(arg)))),
                 "AnnounceX" => matches!(d.reason, Reason::AnnounceX),
                 "Mana" => matches!(d.reason, Reason::Mana { .. }),
                 "ManaCostChoices" => matches!(d.reason, Reason::ManaCostChoices),
@@ -1503,24 +1469,60 @@ fn check_one(g: &Game, raw: &str) {
                 .collect();
             assert_eq!(d.objects_offered(), want, "{raw}");
         }
-        "offer_count" => {
+        "offer_modes" | "offer_count" => {
             let d = g.next_test_decision();
-            assert_eq!(d.candidates.len(), parse_u32(rhs) as usize, "{raw}");
+            let n = [d.candidates.len(), d.mode_answers().len()][(key == "offer_modes") as usize];
+            assert_eq!(n, parse_u32(rhs) as usize, "{raw}");
+        }
+        "chosen_costs" | "stack_cast" => {
+            let mut next = g.fork();
+            next.req();
+            let view = next.observe_seat(parse_u8(arg)).view;
+            let entry = view.stack.last().expect("empty stack");
+            if key == "stack_cast" {
+                let (route, name) = rhs.split_once('@').unwrap();
+                assert_eq!(
+                    if entry.flashback { "flashback" } else { "-" },
+                    route,
+                    "{raw}"
+                );
+                assert_eq!(
+                    entry.permission_oracle_id.as_deref(),
+                    permission(name),
+                    "{raw}"
+                );
+            } else {
+                let chosen = entry.selected_additional_costs.as_deref().unwrap();
+                assert_eq!(
+                    chosen.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+                    rhs.split('|').collect::<Vec<_>>(),
+                    "{raw}"
+                );
+            }
+        }
+        "offer_submit" => {
+            let mut next = g.fork();
+            let player = next.req().player;
+            let ctx = next.observe_seat(player.0).decision_context.unwrap();
+            assert_eq!(ctx.submit.is_some(), parse_bool(rhs), "{raw}");
         }
         "offer_cost" => {
-            let d = g.next_test_decision();
+            let mut next = g.fork();
+            let d = next.req();
             let (want_id, want_mana) = match rhs.split_once('=') {
                 Some((id, m)) => (id.trim(), Some(parse_mana_cost(m))),
                 None => (rhs, None),
             };
+            let seen = next.observe_seat(d.player.0);
+            let offered = seen.decision.unwrap().candidates;
             assert!(
-                matches!(
-                    d.candidates.as_slice(),
-                    [Candidate::AdditionalCost { id, mana }]
-                        if id == want_id && want_mana.as_ref().is_none_or(|w| mana == w)
-                ),
-                "{raw}: got {:?}",
-                d.candidates
+                matches!(offered.as_slice(), [Candidate::AdditionalCost { id, mana }]
+                if id == want_id && want_mana.as_ref().is_none_or(|w| mana == w)),
+                "{raw}: got {offered:?}"
+            );
+            let label = &seen.decision_context.unwrap().candidates[0];
+            assert!(
+                label.source.is_none() && want_mana.is_none_or(|m| label.mana.as_ref() == Some(&m))
             );
         }
         "offer_slot" => {
@@ -1577,24 +1579,18 @@ fn check_one(g: &Game, raw: &str) {
         "live" => {
             assert_eq!(g.is_live(PlayerId(parse_u8(arg))), parse_bool(rhs), "{raw}");
         }
-        "step" => {
-            assert_eq!(g.state.rules.turn.step, parse_step(rhs), "{raw}");
-        }
+        "step" => assert_eq!(g.state.rules.turn.step, parse_step(rhs), "{raw}"),
         "turn" => {
-            assert_eq!(
-                g.state.rules.turn.number,
-                u64::from(parse_u32(rhs)),
-                "{raw}"
-            );
+            let expected = u64::from(parse_u32(rhs));
+            assert_eq!(g.state.rules.turn.number, expected, "{raw}");
         }
         "face_down" => {
-            let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.face_down.is_some(), parse_bool(rhs), "{raw}");
+            let obj = obj();
+            // CR 708.2, 406.3: a face-down permanent or spell, or exiled card.
+            let face_down = obj.face_down.is_some() || obj.exiled_face_down.is_some();
+            assert_eq!(face_down, parse_bool(rhs), "{raw}");
         }
-        "transforms" => {
-            let obj = g.current(resolve_obj(g, arg)).unwrap();
-            assert_eq!(obj.transforms, parse_u32(rhs), "{raw}");
-        }
+        "transforms" => assert_eq!(obj().transforms, parse_u32(rhs), "{raw}"),
         _ => panic!("unknown expectation {raw:?}"),
     }
 }

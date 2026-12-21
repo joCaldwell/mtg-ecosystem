@@ -4,7 +4,7 @@ import { ProtocolError } from '../src/client.ts';
 import { resume, stream } from '../src/validation.ts';
 
 const fixture = () => ({ protocol_version: 2, match_id: 'abc', viewer: 0, engine_build_id: 'e'.repeat(64), server_build_id: 'f'.repeat(64),
-  catalog_sha256: 'd'.repeat(64), next: '18446744073709551615', state: { status: 'pending' }, lifecycle: null, outcome: null });
+  catalog_sha256: 'd'.repeat(64), profile: 'commander-foundations-v1', next: '18446744073709551615', state: { status: 'pending' }, lifecycle: null, outcome: null });
 
 test('resume keeps the permitted view through lifecycle changes and rejects inconsistent viewer/state shapes', () => {
   // Minimal structural fixture, with no card facts or claimed rules legality.
@@ -25,12 +25,18 @@ test('resume and stream keep the same ordered mixed effects and reject private r
   const duration = { duration: 'end_of_turn', turn: 1 };
   const effects = [
     {
-      effect: 'move_replacement', handle: 'move', origin, duration,
-      affects: { scope: 'target', target: { announced: 'departed', current: null } },
-      from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' },
+      handle: 'move', kind: 'other', origin, duration,
+      text: 'Exile instead of graveyard', mark: { icon: 'shift', tone: 'neutral' },
     },
-    { effect: 'player_restriction', handle: 'life', origin, duration, players: [0, 1], action: 'gain_life' },
-    { effect: 'damage_cant_be_prevented', handle: 'damage', origin, duration, kind: 'all' },
+    {
+      handle: 'life', kind: 'player_rule', origin, duration, players: [0, 1],
+      text: "Can't gain life", mark: { icon: 'nolife', tone: 'bad' },
+      player_rule: { does: "can't gain life" },
+    },
+    {
+      handle: 'damage', kind: 'other', origin, duration,
+      text: "Damage can't be prevented", table: true, mark: { icon: 'bolt', tone: 'bad' },
+    },
   ];
   const observation = { observation_version: 119, decision: null, view: {
     active: 0, priority: 0, viewer: 0, turn_owner: 0, live_turn_order: [0, 1],

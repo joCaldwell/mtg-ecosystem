@@ -1,4 +1,5 @@
 import { lazy, Suspense, useSyncExternalStore } from "react";
+import { NotFound } from "../features/home/NotFound.tsx";
 import { HomeLanding } from "../features/home/HomeLanding.tsx";
 import { ButtonLink, Icon } from "../ui/index.ts";
 import { BrandMark } from "./BrandMark.tsx";
@@ -14,7 +15,8 @@ export function SignedOut() {
   useWindowScroll();
   const query = new URLSearchParams(location.search);
   const { page } = parseRoute(location.pathname, location.search);
-  if (page !== "home" || query.has("sig") || query.has("error")) {
+  const missing = page === "missing";
+  if (!missing && (page !== "home" || query.has("sig") || query.has("error"))) {
     return <SignInDialog key={page} page={page} />;
   }
   return <div className={styles.shell}>
@@ -23,13 +25,13 @@ export function SignedOut() {
         <a className={sidebar.brandName} href={href({ page: "home" })} aria-label="Multiverse home"><BrandMark /><span>Multiverse</span></a>
       </div>
       <nav className={`${sidebar.nav} ${styles.nav}`} aria-label="Sections">
-        <a href={href({ page: "home" })} className={sidebar.current} aria-current="page"><Icon name="home" /><span className={sidebar.label}>Home</span></a>
+        <a href={href({ page: "home" })} className={missing ? undefined : sidebar.current} aria-current={missing ? undefined : "page"}><Icon name="home" /><span className={sidebar.label}>Home</span></a>
         <a href={href({ page: "browse" })} className={styles.browse}><Icon name="globe" /><span className={sidebar.label}>Browse</span></a>
         <button type="button" aria-haspopup="dialog" onClick={() => requestSignIn("Sign in to play")}><Icon name="play" /><span className={sidebar.label}>Play</span></button>
       </nav>
       <div className={styles.foot}><ButtonLink href={href({ page: "login" })}>Sign in</ButtonLink></div>
     </aside>
-    <main id="main-content" tabIndex={-1} aria-label="Multiverse" className={styles.main}><HomeLanding /></main>
+    <main id="main-content" tabIndex={-1} aria-label="Multiverse" className={styles.main}>{missing ? <NotFound /> : <HomeLanding />}</main>
   </div>;
 }
 

@@ -17,6 +17,12 @@ impl RegenerationPermission {
     pub(super) fn allows(self) -> bool {
         self.allowed
     }
+
+    /// CR 702.89a: an Aura destroyed in place of its host. An instruction's
+    /// "can't be regenerated" names the permanents it destroys itself.
+    pub(super) fn for_appended_destruction() -> Self {
+        Self { allowed: true }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -28,6 +34,7 @@ pub(super) enum SettlementAuthority {
 #[derive(Clone, Copy)]
 pub(super) struct DamagePermission(());
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "completion", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BatchCompletion {
@@ -119,11 +126,6 @@ impl BatchCompletion {
 }
 
 impl PendingBatch {
-    #[cfg(any(test, feature = "testkit"))]
-    pub fn completion(&self) -> &BatchCompletion {
-        &self.completion
-    }
-
     pub fn damage(&self) -> Option<&DamageGroup> {
         match self.occurrences.as_slice() {
             [ProposedEvent::Damage { group }] => Some(group),
@@ -312,6 +314,11 @@ impl PendingBatch {
         game: &mut RulesTxn,
         authority: Option<SettlementAuthority>,
     ) -> Result<(), String> {
+        // CR 615.5: read before the event consumes the shields that apply.
+        let follow_ups = match self.damage() {
+            Some(damage) => game.prevention_follow_ups(damage)?,
+            None => vec![],
+        };
         let group = if self.damage().is_some() {
             EventGroup::Occurrence {
                 proposed: self
@@ -331,9 +338,11 @@ impl PendingBatch {
             let (batch, journal) = game.with_actual_journal(|game| {
                 game.commit_settled_batch(self.cause, group, authority)
             })?;
+            game.run_prevention_follow_ups(follow_ups)?;
             self.completion.complete(game, Some(&batch), Some(&journal))
         } else {
             let batch = game.commit_settled_batch(self.cause, group, authority)?;
+            game.run_prevention_follow_ups(follow_ups)?;
             self.completion.complete(game, Some(&batch), None)
         }
     }
@@ -507,7 +516,7 @@ fn settle_event_batch(
         cause,
         occurrences,
     };
-    if batch.damage().is_none() && !txn.destruction_wave_has_shield(&batch.occurrences)? {
+    if batch.damage().is_none() && !txn.destruction_wave_is_replaceable(&batch.occurrences)? {
         return batch.commit(txn, None);
     }
     txn.rules_mut().frame = Frame::SettleBatch {
@@ -516,10 +525,23 @@ fn settle_event_batch(
     Ok(())
 }
 fn revalidate_pending_batch(txn: &mut RulesTxn) -> Result<(), String> {
-    let Frame::SettleBatch { batch } = &txn.state.rules.frame else {
+    // A wave waiting under its own replacement choice loses the same
+    // members; the choice itself is revalidated by its own frame.
+    let waiting = match &txn.state.rules.frame {
+        Frame::ReplacementOrder { order } => Some(order.resume),
+        _ => None,
+    };
+    let frame = match waiting {
+        Some(resume) => txn.saved_frame(resume)?,
+        None => &txn.state.rules.frame,
+    };
+    let Frame::SettleBatch { batch } = frame else {
         return Ok(());
     };
     if batch.damage().is_some() {
+        if waiting.is_some() {
+            return Ok(());
+        }
         if txn
             .state
             .rules
@@ -576,10 +598,16 @@ fn revalidate_pending_batch(txn: &mut RulesTxn) -> Result<(), String> {
             batch.occurrences.push(event);
         }
     }
-    if batch.occurrences.len() != count {
+    let changed = batch.occurrences.len() != count;
+    let frame = Frame::SettleBatch { batch };
+    if let Some(resume) = waiting {
+        *txn.saved_frame_mut(resume)? = frame;
+        return Ok(());
+    }
+    if changed {
         txn.rules_mut().pending = None;
     }
-    txn.rules_mut().frame = Frame::SettleBatch { batch };
+    txn.rules_mut().frame = frame;
     Ok(())
 }
 fn pending_batch_charge(txn: &RulesTxn) -> usize {

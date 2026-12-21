@@ -7,6 +7,7 @@ use crate::engine::*;
 #[serde(transparent)]
 pub struct FrameLink(pub usize);
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Casting {
@@ -22,7 +23,9 @@ pub struct Casting {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delve: Option<Vec<ObjectId>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tap_payment: Option<Vec<(ObjectId, Option<Color>)>>,
+    /// CR 702.51a, 702.126a: the permanents reserved to tap for the cost,
+    /// each with the keyword and symbol it pays.
+    pub tap_payment: Option<Vec<(ObjectId, mtg_view::TapPay)>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spending_restricted: Vec<RestrictedMana>,
     pub stack_id: StackId,
@@ -62,6 +65,7 @@ pub struct Resolving {
     pub target_facts: Vec<Option<TargetFacts>>,
     pub outcomes: Vec<InstructionOutcome>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Frame {
@@ -126,7 +130,7 @@ pub enum Frame {
     },
     ChosenObjectCost {
         cast: Casting,
-        selected: Vec<ObjectId>,
+        counter_source: Option<ObjectId>,
     },
     ResolutionPayment {
         frame: Resolving,
@@ -136,9 +140,9 @@ pub enum Frame {
     SpecialAction {
         payment: face_down::SpecialPayment,
     },
-    /// CR 508.1h-j: paying a declaration's locked-in cost to attack.
-    AttackPayment {
-        payment: attack_cost::AttackPayment,
+    /// CR 508.1h–j, 509.1d–f: paying a declaration's locked-in cost.
+    DeclarationPayment {
+        payment: declaration_cost::DeclarationPayment,
     },
 
     ManaAbility {
@@ -161,7 +165,17 @@ pub enum Frame {
         placement: TriggerPlacement,
         stack_id: StackId,
     },
+    /// CR 603.3d, 601.2d: the controller divides a triggered ability's
+    /// amount among its targets as it is put on the stack.
+    TriggerDivide {
+        placement: TriggerPlacement,
+        stack_id: StackId,
+    },
     EntityTargets {
+        cast: Casting,
+    },
+    /// CR 601.2d: the caster divides the amount among the announced targets.
+    Divide {
         cast: Casting,
     },
     StackTargets {

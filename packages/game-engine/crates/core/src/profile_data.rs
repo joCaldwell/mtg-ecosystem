@@ -3,6 +3,7 @@
 use mtg_contracts::{Capability, Catalog, digest, kir, sha256, strict_read};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 /// Data is discovered and embedded at build time; core performs no filesystem I/O.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,9 +37,11 @@ testkit_fields! {
         #[serde(skip)]
         pub catalog_sha256: String,
         #[serde(skip)]
-        pub catalog: Option<Catalog>,
+        pub catalog: Option<Arc<Catalog>>,
         #[serde(skip)]
         pub(crate) banned_list_raw: String,
+        #[serde(skip)]
+        pub(crate) policy_digest_sha256: String,
         #[serde(skip)]
         pub(crate) bans: Vec<BanRecord>,
     }
@@ -49,6 +52,7 @@ pub struct DeckEntry {
     pub oracle_id: String,
     pub count: u32,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Decklist {
@@ -73,6 +77,7 @@ impl Feature {
         }
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reason", rename_all = "snake_case")]
 pub enum ProfileError {
@@ -171,17 +176,28 @@ impl MatchProfile {
             );
         }
         p.bans = parse_commander_bans(banned_raw)?;
+        p.policy_digest_sha256 = sha256(banned_raw.as_bytes());
         p.banned_list_raw = banned_raw.to_owned();
         p.catalog_sha256 = digest(&catalog)?;
         p.validate_requested_features(&catalog)?;
-        p.catalog = Some(catalog);
+        p.catalog = Some(Arc::new(catalog));
         Ok(p)
     }
     pub fn catalog(&self) -> &Catalog {
-        self.catalog.as_ref().expect("loaded embedded catalog")
+        self.catalog.as_deref().expect("loaded embedded catalog")
+    }
+    pub fn catalog_arc(&self) -> Arc<Catalog> {
+        self.catalog
+            .as_ref()
+            .expect("loaded embedded catalog")
+            .clone()
     }
     pub fn policy_digest(&self) -> String {
-        sha256(self.banned_list_raw.as_bytes())
+        if !self.policy_digest_sha256.is_empty() {
+            self.policy_digest_sha256.clone()
+        } else {
+            sha256(self.banned_list_raw.as_bytes())
+        }
     }
     pub fn banned_commander_card(&self, id: &str) -> Option<&str> {
         self.bans

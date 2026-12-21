@@ -17,24 +17,28 @@
 use super::*;
 use history_query::HistoryContext;
 use mtg_contracts::kir::{
-    Amount, Atom, Destination, Node, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
+    Amount, Atom, Destination, Node, PlayerExpr, Pred, Ref, Resolved, SetExpr, Verb, ZoneExpr,
 };
 
 mod control;
 mod exec;
+pub(super) use control::Shown;
 pub use control::Task;
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 
 /// CR 400.7, 702.62a: exile counters belong to the proposed move. A
 /// replacement that changes its destination leaves no counters behind.
+/// CR 122.6, 406.3: exile `objects` with the counters the effect gives
+/// each, those named in `face_down` face down.
 fn commit_exile_moves(
     txn: &mut RulesTxn,
     cause: BatchCause,
     group: EventGroup,
     objects: &[ObjectId],
     counters: &[mtg_contracts::kir::EntryCounter],
+    face_down: &BTreeMap<ObjectId, FaceDownExile>,
 ) -> Result<CommittedBatch, String> {
-    if counters.is_empty() {
+    if counters.is_empty() && face_down.is_empty() {
         return txn.commit_batch(cause, group);
     }
     let counters = counters
@@ -47,11 +51,19 @@ fn commit_exile_moves(
             Ok((entry.counter.clone(), count.clone()))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let entry = events::EntryOverride {
-        counters: &counters,
-        ..Default::default()
-    };
-    let entries = objects.iter().map(|id| (*id, entry)).collect::<Vec<_>>();
+    let entries = objects
+        .iter()
+        .map(|id| {
+            (
+                *id,
+                events::EntryOverride {
+                    counters: &counters,
+                    exiled_face_down: face_down.get(id).copied(),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect::<Vec<_>>();
     txn.commit_entry_batch(cause, group, &entries)
 }
 
@@ -155,13 +167,25 @@ impl RulesTxn {
         count_graveyard(self, owner, you, filter)
     }
 
+    /// CR 208.1, 208.3: the total power or toughness of `objects`; a
+    /// member with none (a noncreature) adds 0.
     #[inline]
-    pub(in crate::engine) fn greatest_stat(
+    pub(in crate::engine) fn total_stat(
+        &self,
+        objects: impl IntoIterator<Item = ObjectId>,
+        stat: mtg_contracts::kir::Stat,
+    ) -> Result<Quantity, String> {
+        total_stat(self, objects, stat)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn extreme_stat(
         &self,
         objects: Vec<ObjectId>,
         stat: mtg_contracts::kir::Stat,
+        extremum: mtg_contracts::kir::Extremum,
     ) -> Result<Quantity, String> {
-        greatest_stat(self, objects, stat)
+        extreme_stat(self, objects, stat, extremum)
     }
 
     /// The X an entry's instructions read. CR 107.3m: an ability triggered
@@ -175,6 +199,20 @@ impl RulesTxn {
         announced_x(self, entry)
     }
 
+    /// CR 601.2c, 603.3d: a computed target count, read as the entry's
+    /// targets are announced. Its frame binds only the entry (source,
+    /// controller, trigger witness, cost receipts); no target, result,
+    /// outcome or procedure exists yet, and the checker admits no count
+    /// that reads one (`Amount::announcement_readable`).
+    #[inline]
+    pub(crate) fn announcement_amount(
+        &self,
+        entry: &StackInstance,
+        amount: &Amount,
+    ) -> Result<Quantity, String> {
+        announcement_amount(self, entry, amount)
+    }
+
     #[inline]
     pub(super) fn kernel_amount(
         &self,
@@ -183,6 +221,25 @@ impl RulesTxn {
     ) -> Result<Quantity, String> {
         kernel_amount(self, frame, amount)
     }
+}
+
+fn announcement_amount(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    amount: &Amount,
+) -> Result<Quantity, String> {
+    let frame = Resolving {
+        procedure: None,
+        entrant_draw: None,
+        fight: None,
+        condition_check: None,
+        stack_id: entry.id,
+        cursor: 0,
+        legal_targets: vec![],
+        target_facts: vec![],
+        outcomes: vec![],
+    };
+    kernel_amount(txn, &frame, amount)
 }
 
 fn execute_kernel(
@@ -198,13 +255,18 @@ fn execute_kernel(
         return txn.begin_retarget(frame);
     }
     if let Node::Delayed {
-        event,
         capture_from,
         capture_event_object,
+        capture_target,
         ..
     } = &node
     {
-        return txn.execute_delayed_trigger(frame, event, *capture_from, *capture_event_object);
+        return txn.execute_delayed_trigger(
+            frame,
+            *capture_from,
+            *capture_event_object,
+            *capture_target,
+        );
     }
     // CR 608.2n: a spell's own departure is not an evaluated movement; a
     // permanent's "exile this" is evaluated below.
@@ -217,8 +279,10 @@ fn execute_kernel(
         node,
         Node::Do(
             Verb::Attach { .. }
+                | Verb::GiveCounters { .. }
                 | Verb::RemoveCounters { .. }
                 | Verb::TransferCounters { .. }
+                | Verb::SetClassLevel { .. }
                 | Verb::DesignateObjects { .. }
         )
     ) || node.verb().is_some_and(Verb::is_evaluated)
@@ -271,15 +335,11 @@ fn execute_kernel(
             txn.add_phases(during, &phases);
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
-        Verb::GiveCounters {
-            player,
-            counter,
-            amount,
-        } => txn.give_counters(frame, &player, counter, &amount, source_block),
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
         Verb::AddMana {
             production,
             spend_restriction,
+            kept_until_end_of_turn,
             ..
         } => {
             let entry = txn.entry(frame.stack_id)?;
@@ -290,7 +350,15 @@ fn execute_kernel(
             })?;
             let cause = txn.instruction_cause(&frame, source_block)?;
             let actual = txn
-                .credit_mana_production(player, source, spend_restriction, cause, units, None)?
+                .credit_mana_production(
+                    player,
+                    source,
+                    spend_restriction,
+                    kept_until_end_of_turn,
+                    cause,
+                    units,
+                    None,
+                )?
                 .map(|row| row.actual);
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual })
         }
@@ -340,20 +408,63 @@ fn kernel_set(
     zone: &ZoneExpr,
     filter: &Pred,
 ) -> Result<(Vec<ObjectId>, bool), String> {
-    let graveyards = match zone {
-        ZoneExpr::Battlefield | ZoneExpr::Exile => false,
-        ZoneExpr::Graveyards => true,
-        _ => return Err("kernel set zone has no audited evaluation".into()),
+    let objects = match resolved_kernel_set(txn, frame, None, zone, filter)? {
+        Resolved::Present(objects) => objects,
+        Resolved::Absent(_) => Vec::new(),
     };
+    Ok((objects, *zone == ZoneExpr::Graveyards))
+}
+
+/// The query predicate itself handles "you" and "your opponents".
+/// Resolve other top-level controller terms in the instruction's frame.
+fn named_controller(atom: &Atom) -> Option<&PlayerExpr> {
+    match atom {
+        Atom::ControlledBy { player }
+            if !player.is_you()
+                && !player.is_opponents_of_you()
+                && *player != PlayerExpr::EachPlayer =>
+        {
+            Some(player)
+        }
+        _ => None,
+    }
+}
+
+/// CR 608.2b,h: both direct and evaluated instructions read controllers
+/// once per set. Preserve a missing player for dependent evaluated amounts.
+fn resolved_kernel_set(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    task: Option<&Task>,
+    zone: &ZoneExpr,
+    filter: &Pred,
+) -> Result<Resolved<Vec<ObjectId>>, String> {
+    if !matches!(
+        zone,
+        ZoneExpr::Battlefield | ZoneExpr::Exile | ZoneExpr::Graveyards
+    ) {
+        return Err("kernel set zone has no audited evaluation".into());
+    }
     unbound_values(filter)?;
     let entry = txn.entry(frame.stack_id)?;
     let you = entry.controller;
     // CR 608.2b,h: an illegal target supplies no information. Otherwise
     // read current or last-known facts once, before visiting candidates.
+    let mut controllers: Option<Vec<PlayerId>> = None;
     let mut comparison = None;
     let mut excluded = Vec::new();
     let mut event = None;
     for atom in &filter.0 {
+        if let Some(player) = named_controller(atom) {
+            let players = match control::denoted_players_in_frame(txn, frame, task, player)? {
+                Resolved::Present(players) => players,
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            };
+            match &mut controllers {
+                Some(seen) => seen.retain(|p| players.contains(p)),
+                None => controllers = Some(players),
+            }
+        }
         if let Atom::SharesValue {
             characteristic,
             set,
@@ -366,7 +477,7 @@ fn kernel_set(
             let facts = match object {
                 Ref::Target { slot } => {
                     if frame.legal_targets.get(*slot as usize) != Some(&true) {
-                        return Ok((vec![], graveyards));
+                        return Ok(Resolved::Present(vec![]));
                     }
                     txn.kernel_target_facts(frame, *slot)?
                         .object()
@@ -403,12 +514,18 @@ fn kernel_set(
                         excluded.extend(txn.bound_object_target(entry, *slot as usize).copied());
                     }
                 }
-                Ref::EventObject { role } => {
-                    let (_, id) = event
-                        .filter(|(r, _)| r == role)
-                        .ok_or("unbound comparison exclusion")?;
-                    excluded.push(id);
-                }
+                // CR 603.2: the trigger event's object, as the event named it.
+                Ref::EventObject { role } => excluded.push(match event {
+                    Some((measured, id)) if measured == *role => id,
+                    _ => {
+                        entry
+                            .kind
+                            .event_binding()?
+                            .measured_object(txn, *role)
+                            .ok_or("unbound event exclusion")?
+                            .object
+                    }
+                }),
                 _ => return Err("kernel set exclusion has no audited evaluation".into()),
             }
         }
@@ -422,13 +539,15 @@ fn kernel_set(
         })
         .collect();
     let bound;
-    let filter = if !histories.is_empty() || other || comparison.is_some() {
+    let filter = if !histories.is_empty() || other || comparison.is_some() || controllers.is_some()
+    {
         let mut resolved = filter.clone();
         resolved.0.retain(|a| {
-            !matches!(
-                a,
-                Atom::History { .. } | Atom::SharesValue { .. } | Atom::IsNot { .. }
-            )
+            named_controller(a).is_none()
+                && !matches!(
+                    a,
+                    Atom::History { .. } | Atom::SharesValue { .. } | Atom::IsNot { .. }
+                )
         });
         bound = resolved;
         &bound
@@ -439,6 +558,9 @@ fn kernel_set(
     for object in txn.state.rules.objects.values() {
         // CR 406.3: a public choice never inspects a face-down exiled card.
         if excluded.contains(&object.id)
+            || controllers
+                .as_ref()
+                .is_some_and(|players| !players.contains(&object.controller))
             || object.exiled_face_down.is_some()
             || !crate::query::matches_zone_pred(&txn.object_facts(object), you, zone, filter)
                 .is_yes()
@@ -468,7 +590,7 @@ fn kernel_set(
             objects.push(object.id);
         }
     }
-    Ok((objects, graveyards))
+    Ok(Resolved::Present(objects))
 }
 fn kernel_players(
     txn: &RulesTxn,
@@ -498,7 +620,7 @@ fn count_graveyard(txn: &RulesTxn, owner: PlayerId, you: PlayerId, filter: &Pred
             .iter()
             .filter(|facts| {
                 let card = triggers::Frozen {
-                    name: None,
+                    names: None,
                     facts,
                     token: false,
                     commander: None,
@@ -524,12 +646,57 @@ fn count_graveyard(txn: &RulesTxn, owner: PlayerId, you: PlayerId, filter: &Pred
         })
         .count()
 }
-fn greatest_stat(
+/// CR 404.2, 800.4a: the characteristics of the cards in `owner`'s
+/// graveyard, or of those it held as its owner left the game. Tokens are not
+/// cards (CR 111.7).
+fn graveyard_cards(
+    txn: &RulesTxn,
+    owner: PlayerId,
+) -> Result<Vec<std::borrow::Cow<'_, Characteristics>>, String> {
+    if let Some(last) = &txn.state.rules.players[owner.0 as usize].last_known {
+        return Ok(last
+            .graveyard
+            .iter()
+            .map(|facts| std::borrow::Cow::Borrowed(&facts.characteristics))
+            .collect());
+    }
+    txn.state
+        .rules
+        .objects
+        .values()
+        .filter(|object| {
+            object.zone == (Zone::Graveyard { owner })
+                && !txn.state.rules.tokens.contains_key(&object.id.card)
+        })
+        .map(|object| txn.color_layer(object.id))
+        .collect()
+}
+fn total_stat(
+    txn: &RulesTxn,
+    objects: impl IntoIterator<Item = ObjectId>,
+    stat: mtg_contracts::kir::Stat,
+) -> Result<Quantity, String> {
+    let mut total = Quantity::zero();
+    for object in objects {
+        let c = txn.characteristics(object)?;
+        match stat {
+            mtg_contracts::kir::Stat::Power => c.power,
+            mtg_contracts::kir::Stat::Toughness => c.toughness,
+            mtg_contracts::kir::Stat::ManaValue => return Err("total of mana values".into()),
+        }
+        .inspect(|value| total.add(value));
+    }
+    Ok(total)
+}
+/// CR 608.2h: the greatest or least current `stat` among `objects`; zero
+/// when there are none.
+fn extreme_stat(
     txn: &RulesTxn,
     objects: Vec<ObjectId>,
     stat: mtg_contracts::kir::Stat,
+    extremum: mtg_contracts::kir::Extremum,
 ) -> Result<Quantity, String> {
-    let mut greatest: Option<Quantity> = None;
+    let mut extreme: Option<Quantity> = None;
     for object in objects {
         let c = txn.characteristics(object)?;
         let value = match stat {
@@ -537,37 +704,67 @@ fn greatest_stat(
             mtg_contracts::kir::Stat::Toughness => c.toughness.unwrap_or_default(),
             mtg_contracts::kir::Stat::ManaValue => c.printed_mana_value(),
         };
-        greatest = Some(match greatest {
-            Some(previous) => previous.max(value),
-            None => value,
+        extreme = Some(match (extreme, extremum) {
+            (Some(previous), mtg_contracts::kir::Extremum::Greatest) => previous.max(value),
+            (Some(previous), mtg_contracts::kir::Extremum::Least) => previous.min(value),
+            (None, _) => value,
         });
     }
-    Ok(greatest.unwrap_or_default())
+    Ok(extreme.unwrap_or_default())
 }
 fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>, String> {
     match &entry.kind {
-        // CR 107.3i, 608.2h: the original invocation's X survives the
-        // spell leaving the stack. A granted trigger has its own X (107.3j).
+        // CR 107.3e, 608.2h: a printed cast trigger reads the cast spell's
+        // announced X, frozen as the spell last existed on the stack. The
+        // checker admits only triggers whose cast announced an X; a granted
+        // trigger has its own X (CR 107.3j).
         StackKind::Triggered {
             ability: EffectiveTriggerAbility::Intrinsic { .. },
             event: TriggerOccurrenceId::Cast(id),
             witness: TriggerEventWitness::SpellCast { cast },
             ..
-        } if entry.source == Some(cast.spell.object) && id.cast == cast.stack_id => {
-            Ok(cast.x.clone())
-        }
-        StackKind::Triggered {
-            witness: TriggerEventWitness::ZoneChange { member, change, .. },
-            ..
-        } if entry.source == Some(change.successor) => {
+        } if id.cast == cast.stack_id => Ok(cast.x.clone()),
+        StackKind::Triggered { witness, .. } => match entry.source {
+            Some(source) => entry_x(txn, source, witness),
+            None => Ok(None),
+        },
+        _ => Ok(entry.x.clone()),
+    }
+}
+
+/// CR 107.3m: the X a trigger of `source`'s own entry reads: its spell's,
+/// cast or copied (CR 707.10), and zero for any other entry. `None` when
+/// the event is not that entry.
+pub(super) fn entry_x(
+    txn: &RulesTxn,
+    source: ObjectId,
+    witness: &TriggerEventWitness,
+) -> Result<Option<Quantity>, String> {
+    match witness {
+        TriggerEventWitness::ZoneChange { member, change, .. } if change.successor == source => {
             txn.state.rules.history.entry_x(member, change).map(Some)
         }
-        StackKind::Triggered {
-            witness: TriggerEventWitness::TokenEntered { object },
-            ..
-        } if entry.source == Some(*object) => Ok(Some(Quantity::zero())),
-        StackKind::Triggered { .. } => Ok(None),
-        _ => Ok(entry.x.clone()),
+        TriggerEventWitness::TokenEntered { object } if *object == source => {
+            Ok(Some(Quantity::zero()))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// CR 400.7d, 702.51c: the creatures that convoked the spell whose permanent
+/// entered as `source`; none for any other entry.
+fn entry_convoked(
+    txn: &RulesTxn,
+    source: ObjectId,
+    witness: &TriggerEventWitness,
+) -> Result<Vec<ObjectId>, String> {
+    match witness {
+        TriggerEventWitness::ZoneChange { member, change, .. } if change.successor == source => {
+            let spell = txn.state.rules.history.entry_completion(member, change)?;
+            Ok(spell.map_or_else(Vec::new, |spell| spell.convoked_by.clone()))
+        }
+        TriggerEventWitness::TokenEntered { object } if *object == source => Ok(vec![]),
+        _ => Err("a convoked permanent's own entry is missing".into()),
     }
 }
 
@@ -580,6 +777,13 @@ pub(super) fn frame_history(
     bound_player: Option<PlayerId>,
 ) -> Result<Quantity, String> {
     let entry = txn.entry(frame.stack_id)?;
+    let event_spell = match &entry.kind {
+        StackKind::Triggered {
+            witness: TriggerEventWitness::SpellCast { cast },
+            ..
+        } => Some(cast.spell.object),
+        _ => None,
+    };
     let (event, event_player, cast) = match &entry.kind {
         StackKind::Spell => (None, None, Some(entry.id)),
         StackKind::Triggered { witness, .. } => (
@@ -597,6 +801,7 @@ pub(super) fn frame_history(
         HistoryContext {
             source: entry.source,
             event: event.as_ref(),
+            event_spell,
             event_player,
             cast,
             bound_player,
@@ -608,23 +813,40 @@ pub(super) fn frame_history(
 fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Quantity, String> {
     match amount {
         Amount::Fixed { value } => Ok(value.clone()),
+        Amount::CostPayments { identity } => {
+            let source = txn.source_facts(txn.entry(frame.stack_id)?)?;
+            history_query::payments(txn, &source.restored_object(), identity, None)
+        }
         Amount::Var {
             of: Ref::AnnouncedX,
         } => txn
             .announced_x(txn.entry(frame.stack_id)?)?
             .ok_or("missing announced X".into()),
-        // CR 404.2, 608.2h: all graveyard cards, through the same layers
-        // as a characteristic-defining count, before applying this pump.
+        // CR 601.2d, 608.2b: a slot announced for no target has no share.
+        Amount::Var {
+            of: Ref::DividedShare { slot },
+        } => Ok(txn
+            .entry(frame.stack_id)?
+            .divided
+            .get(*slot as usize)
+            .cloned()
+            .unwrap_or_default()),
+        // CR 404.2, 608.2h: all graveyard cards, or the resolving
+        // controller's, through the same layers as a characteristic-defining
+        // count, read once as the instruction is applied.
         Amount::Distinct {
             set: SetExpr::Matching { zone, filter },
             characteristic,
         } if amount.counts_graveyard_types() => {
-            let cards = txn
-                .kernel_set(frame, zone, filter)?
-                .0
-                .into_iter()
-                .map(|id| txn.color_layer(id))
-                .collect::<Result<Vec<_>, _>>()?;
+            let cards = if let ZoneExpr::Graveyard { .. } = zone {
+                graveyard_cards(txn, txn.entry(frame.stack_id)?.controller)?
+            } else {
+                txn.kernel_set(frame, zone, filter)?
+                    .0
+                    .into_iter()
+                    .map(|id| txn.color_layer(id))
+                    .collect::<Result<Vec<_>, _>>()?
+            };
             effects::distinct_values(*characteristic, cards.iter().map(|c| c.as_ref()))
         }
         // CR 608.2h: the number of matching battlefield objects now.
@@ -651,7 +873,7 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         }
         // CR 608.2h: the greatest current power or toughness (CR 613.4)
         // or mana value (CR 202.3) among the matching permanents. Zero
-        // when none match, and never below zero (CR 107.1b).
+        // when none match; signed, the consumer clamps (CR 107.1b).
         greatest @ Amount::Greatest { .. }
             if let Some((
                 SetExpr::Matching {
@@ -661,10 +883,22 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                 stat,
             )) = greatest.greatest_stat() =>
         {
-            Ok(txn
-                .greatest_stat(txn.kernel_set(frame, zone, filter)?.0, stat)?
-                .max(Quantity::zero()))
+            Ok(txn.extreme_stat(
+                txn.kernel_set(frame, zone, filter)?.0,
+                stat,
+                mtg_contracts::kir::Extremum::Greatest,
+            )?)
         }
+        // CR 208.3, 608.2h: the summed current power or toughness of the
+        // matching permanents; one with no power adds nothing.
+        Amount::Total {
+            set:
+                SetExpr::Matching {
+                    zone: zone @ ZoneExpr::Battlefield,
+                    filter,
+                },
+            stat,
+        } => txn.total_stat(txn.kernel_set(frame, zone, filter)?.0, *stat),
         // CR 122.1, 608.2h: the source's counters now, or as it last
         // existed on the battlefield.
         Amount::CountersOn {
@@ -740,24 +974,19 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             object: Ref::Target { slot },
             stat: mtg_contracts::kir::Stat::ManaValue,
         } => Ok(txn.kernel_target_facts(frame, *slot)?.mana_value().clone()),
+        // CR 107.1b, 208.3: a signed read (the consumer clamps); a noncreature
+        // has no power or toughness and reads 0.
         Amount::StatOf {
             object: Ref::Target { slot },
-            stat: mtg_contracts::kir::Stat::Power,
-        } => txn
-            .kernel_target_facts(frame, *slot)?
-            .power()
-            .cloned()
-            .map(|power| power.max(Quantity::zero()))
-            .ok_or_else(|| "measured target has no power".into()),
-        Amount::StatOf {
-            object: Ref::Target { slot },
-            stat: mtg_contracts::kir::Stat::Toughness,
-        } => Ok(txn
-            .kernel_target_facts(frame, *slot)?
-            .toughness()
-            .cloned()
-            .unwrap_or_default()
-            .max(Quantity::zero())),
+            stat: stat @ (mtg_contracts::kir::Stat::Power | mtg_contracts::kir::Stat::Toughness),
+        } => {
+            let facts = txn.kernel_target_facts(frame, *slot)?;
+            let value = match stat {
+                mtg_contracts::kir::Stat::Power => facts.power(),
+                _ => facts.toughness(),
+            };
+            Ok(value.cloned().unwrap_or_default())
+        }
         Amount::StatOf {
             object: Ref::Source,
             stat,
@@ -772,7 +1001,19 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                     facts.characteristics.toughness.unwrap_or_default()
                 }
             };
-            Ok(value.max(Quantity::zero()))
+            Ok(value)
+        }
+        Amount::StatOf {
+            object:
+                object @ (Ref::EventObject { .. }
+                | Ref::CostResult {
+                    role: mtg_contracts::kir::StepRole::Objects,
+                }),
+            stat,
+        } => txn.measured_stat(frame, object, *stat),
+        // CR 903.4f: read only as an activation's locked life cost.
+        Amount::CommanderIdentityColors { .. } => {
+            Err("commander identity colors outside an activation's life cost".into())
         }
         _ => Err("kernel amount has no audited evaluation".into()),
     }

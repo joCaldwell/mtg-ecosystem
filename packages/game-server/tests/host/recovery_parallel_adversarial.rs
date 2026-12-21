@@ -4,8 +4,8 @@ use mtg_contracts::{Catalog, digest};
 use mtg_core::{Answer, Decision, MatchConfig, Observation, PlayerId, Reason};
 use mtg_server::{
     protocol::{
-        CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, ResumeState, StreamEntry,
-        SubmissionResult,
+        CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, Publication, ResumeState,
+        StreamEntry, SubmissionResult,
     },
     worker::{ClockControl, Worker, WorkerPhase},
 };
@@ -257,7 +257,18 @@ fn full_and_partial_batches_restore_pending_input_and_exact_private_streams() {
     let host = worker.host_state().clone();
     let identity = worker.identity().clone();
     let state = worker.state_sha256().unwrap();
-    let streams: [_; 4] = std::array::from_fn(|seat| stream(&worker, seat as u8));
+    // A replayed entry knows no animation facts: its events are unknown.
+    let streams: [_; 4] = std::array::from_fn(|seat| {
+        let mut entries = stream(&worker, seat as u8);
+        for entry in &mut entries {
+            if let Publication::ViewReplaced { events, .. }
+            | Publication::ViewChanged { events, .. } = &mut entry.publication
+            {
+                *events = None;
+            }
+        }
+        entries
+    });
     drop(worker);
     let before = fingerprint(&directory.0);
     let previous_generation = generation(&directory.0);

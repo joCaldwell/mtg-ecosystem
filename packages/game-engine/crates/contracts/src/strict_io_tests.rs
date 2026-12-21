@@ -1,5 +1,9 @@
-use super::*;
-use std::io::Cursor;
+use mtg_contracts::{
+    Quantity, STRICT_IO_BUFFER as BUFFER, sha256, strict_read, strict_read_seekable,
+    strict_read_seekable_verified,
+};
+use serde::Deserialize;
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

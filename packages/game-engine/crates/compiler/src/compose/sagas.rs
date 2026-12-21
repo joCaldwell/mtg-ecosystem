@@ -9,8 +9,9 @@ pub(super) fn chapters(
     effects: &[ast::Sentence],
     text: &str,
     site: &control::Site<'_>,
+    producer: bool,
 ) -> Result<Vec<TriggeredAbility>, Failure> {
-    if card.kind != CardKind::Enchantment || card.subtypes != ["Saga"] {
+    if !card.has_type(CardKind::Enchantment) || !card.subtypes.iter().any(|s| s == "Saga") {
         return Err(unsupported("compose.block", "chapter:source"));
     }
     const ROMAN: [&str; 10] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
@@ -43,7 +44,11 @@ pub(super) fn chapters(
             site.index,
             &mut BTreeMap::new(),
             Context::Triggered,
-            Scope::default(),
+            Scope {
+                // CR 715.2b: the object crossing the threshold is the source.
+                event_is_source: true,
+                ..Scope::default()
+            },
             site.vars,
         )?;
         Ok::<_, Failure>(program)
@@ -52,7 +57,8 @@ pub(super) fn chapters(
     if program.instructions.is_empty() {
         return Err(unsupported("compose.block", "chapter:empty_body"));
     }
-    control::apply(&peeled, site, &mut program.instructions, 0, |prefix| {
+    let instructions = (&mut program.instructions, &program.targets[..]);
+    control::apply(&peeled, site, instructions, 0, |prefix| {
         Ok(lower(prefix)?.instructions)
     })?;
     control::admitted(
@@ -65,6 +71,11 @@ pub(super) fn chapters(
             None,
         ),
     )?;
+    // CR 607.2a, 715.2c: every chapter this block prints is the one linked
+    // exiling ability.
+    if producer {
+        linked_exile::mark_producer(&mut program.instructions)?;
+    }
 
     Ok(numbers
         .into_iter()

@@ -26,25 +26,37 @@ pub(super) fn lower(cx: &mut StepCx<'_>, draw: &ast::EffectDraw) -> Result<Instr
         return Err(step("draw", "qualified"));
     }
     let player = pilot_player(cx, who)?;
-    let amount = match for_each {
-        Some(filter) => pilot_each_filter(cx, filter, amount, Some(&player))?,
-        None => pilot_amount_relative(cx, amount, Some(&player))?,
+    // CR 107.1c, 608.2d: "may draw up to N": the chooser names a count
+    // from zero to the fixed N.
+    let (amount, up_to) = match (amount.as_ref(), for_each) {
+        (ast::Amount::Chosen(chosen), None) => match (chosen.minimum, chosen.maximum.as_deref()) {
+            (0, Some(maximum @ ast::Amount::Fixed(_))) if optional.is_some() => {
+                (pilot_amount_relative(cx, maximum, Some(&player))?, true)
+            }
+            _ => return Err(operand("amount", "chosen")),
+        },
+        (_, Some(filter)) => (pilot_each_filter(cx, filter, amount, Some(&player))?, false),
+        (_, None) => (pilot_amount_relative(cx, amount, Some(&player))?, false),
     };
     let chooser = match decided_by.as_deref().unwrap_or(who) {
         ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
         named if named == who.as_ref() => player.clone(),
         _ => return Err(unsupported("compose.control", "optional_chooser")),
     };
-    let verb = Verb::Draw { player, amount };
-    if optional.is_some() {
-        Ok(Instruction::Kernel {
-            node: kir::Node::Optional {
-                chooser,
-                node: Box::new(kir::Node::Do(verb)),
-            },
-            source_block: cx.source_block,
-        })
-    } else {
-        Ok(cx.act(verb))
+    if optional.is_none() {
+        return Ok(cx.act(Verb::Draw { player, amount }));
     }
+    let own_draw = chooser == player;
+    let node = crate::compose::control::with_decider(cx.vars, chooser, |chooser| {
+        let player = if own_draw { chooser.clone() } else { player };
+        kir::Node::Optional {
+            chooser,
+            up_to,
+            node: Box::new(kir::Node::Do(Verb::Draw { player, amount })),
+        }
+    });
+    Ok(Instruction::Kernel {
+        node,
+        source_block: cx.source_block,
+    })
 }

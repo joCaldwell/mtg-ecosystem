@@ -28,7 +28,8 @@ export function gameApplication(options: GameApplicationOptions = {}): Applicati
     const playable = playableList(source ? source.asset : parsePlayableAsset(trackedRelease()), source?.fetchBytes);
     let games: ReturnType<typeof createGameCoordinator> | undefined;
     // A server that comes back resumes the games its absence paused.
-    const relay = self_hosted && createServerRelay(ports, { release: currentServerRelease(), ...self_hosted, online: () => void games?.tick().catch(() => {}) });
+    const relay = self_hosted && createServerRelay(ports, { release: currentServerRelease(), ...self_hosted,
+      updateBlocked: (server, user) => games!.updateBlocked(server, user), online: () => void games?.tick().catch(() => {}) });
     games = createGameCoordinator(ports, { ...coordinator, ...(relay ? { servers: relay.adapters } : {}) });
     return {
       matches: url => url.pathname === "/api/games" || url.pathname.startsWith("/api/games/"),

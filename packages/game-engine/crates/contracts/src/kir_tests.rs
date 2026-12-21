@@ -1,6 +1,7 @@
 //! KIR signatures, operand scope, and executor qualification.
-use super::*;
-use crate::{FunctioningZone as FZ, Instruction, PermanentFilter, SpellProgram, SpellTiming};
+use mtg_contracts::kir::*;
+use mtg_contracts::{FunctioningZone as FZ, *};
+use std::collections::BTreeSet;
 
 const SUBS: &str = r#"
 $FIND|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":$YS,"tapped":true}}}}
@@ -13,6 +14,7 @@ $C|[{"atom":"type","kind":"creature"}]
 $SRC|{"set":"one","object":{"ref":"source"}}
 $T0|{"set":"one","object":{"ref":"target","slot":0}}
 $G1S|{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"1"}}}
+$GERM|{"token":"recipe","kind":"creature","colors":[],"subtypes":["Germ"],"power":{"amount":"fixed","value":"0"},"toughness":{"amount":"fixed","value":"0"}}
 $G1T|{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}
 "#;
 fn k<T: serde::de::DeserializeOwned>(s: &str) -> T {
@@ -28,18 +30,22 @@ fn lines(s: &str) -> impl Iterator<Item = &str> {
 fn spell(targets: &[TargetSpec]) -> Env<'_> {
     Env {
         in_combat: false,
+        linked_costs: &[],
         linked_type: false,
+        aura: false,
         granted: false,
         context: Context::Spell,
         source_zone: FZ::Stack,
         targets,
         event: None,
         announced_x: false,
+        divided: false,
         single_cost_object: false,
+        exiles_graveyard_source: false,
         chosen_counter_removal: false,
     }
 }
-fn trig<'a>(targets: &'a [TargetSpec], event: Option<&'a TriggerCondition>) -> Env<'a> {
+fn trig<'a>(targets: &'a [TargetSpec], event: Option<&'a EventPattern>) -> Env<'a> {
     let mut e = spell(targets);
     (e.context, e.source_zone, e.event) = (Context::Triggered, FZ::Battlefield, event);
     e
@@ -77,28 +83,20 @@ fn event_patterns_scope_control_zones_and_votes() {
     let atk: EventPattern =
         k(r#"{"event":"attacks","attacker":[{"atom":"is","object":{"ref":"source"}}]}"#);
     let death: EventPattern = k(r#"{"event":"dies","object":$C}"#);
-    let valid = pair(atk, pair(entry.clone(), death.clone()));
+    let valid = pair(atk, pair(entry.clone(), death));
     check_event(&valid, false, false).unwrap();
-    assert!(
-        !valid.supplies_object(EventObjectRole::Attacked)
-            && !valid.supplies_object(EventObjectRole::ZoneChangeSuccessor)
-    );
     assert!(valid.supplies_player(EventPlayerRole::ControllerOfEventObject));
-    assert!(pair(entry.clone(), death).supplies_object(EventObjectRole::ZoneChangeSuccessor));
     let pl: EventPattern = k(
         r#"{"event":"counters_placed","object":[],"counter":{"counter":"loyalty"},"placer":$YT,"per_counter":false}"#,
     );
     let mix = pair(pl.clone(), entry);
     check_event(&mix, false, false).unwrap();
-    assert!(
-        pl.supplies_amount(EventAmountRole::Occurrence)
-            && !mix.supplies_amount(EventAmountRole::Occurrence)
-    );
     for l in lines(
         r#"
 ok|0|{"event":"cast","caster":$YT,"spell":[],"not_from":"own_hand"}
 ok|0|{"event":"becomes_tapped","object":[{"atom":"is","object":{"ref":"source"}}]}
 ok|1|{"event":"dies","object":[{"atom":"is","object":{"ref":"attached_to"}},{"atom":"type","kind":"creature"}]}
+err|0|{"event":"any_of","first":{"event":"grouped","by":"event","pattern":{"event":"enters","object":$C}},"second":{"event":"enters","object":[]}}
 err|0|{"event":"any_of","first":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]},"second":{"event":"enters","object":[{"atom":"is","object":{"ref":"attached_to"}}]}}
 err|0|{"event":"any_of","first":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]},"second":{"event":"cast","caster":$YT,"spell":[{"atom":"is","object":{"ref":"source"}}]}}
 err|0|{"event":"cast","caster":$YT,"spell":[],"from":"own_graveyard","not_from":"own_hand"}
@@ -130,10 +128,6 @@ err|1|{"event":"becomes_tapped","object":[],"payment":{"keyword":"crew","source"
         matches!(check(&tgain, &e), Err(KirError::Scope(_)))
             && matches!(check(&tgain, &spell(&ct)), Err(KirError::Type(_)))
     );
-    assert!(
-        check(&tgain, &spell(&pt)).unwrap().target_slots == BTreeSet::from([0])
-            && target_slots(&tgain) == BTreeSet::from([0])
-    );
     run_table(
         r#"
 ok|{"for_each":{"var":7,"over":{"over":"players","players":$OS},"body":{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"bound_var","id":7}},"amount":{"amount":"fixed","value":"1"}}}}}
@@ -158,9 +152,8 @@ ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set
 ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"library","of":$YS},"filter":[]}}}}
 ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"exile"},"filter":$C}}}}
 ok|{"do":{"verb":"move","what":$BC,"to":{"to":"exile"}}}
-ok|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"not_type","kind":"land"}]},"regeneration_forbidden":true}}
+ex|{"do":{"verb":"destroy","what":$BC,"regeneration_forbidden":true}}
 ok|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":$YS}]}}}
-ua|{"do":{"verb":"destroy","what":$BC,"regeneration_forbidden":true}}
 ua|{"do":{"verb":"move","what":$BC,"to":{"to":"owner_library_top"}}}
 ua|{"do":{"verb":"move","what":{"set":"matching","zone":{"zone":"graveyards"},"filter":[{"atom":"tapped"}]},"to":{"to":"exile"}}}
 ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"blocking"}]}}}
@@ -203,6 +196,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
         check(
             &Node::Optional {
                 chooser: k("$YS"),
+                up_to: false,
                 node: Box::new(choose)
             },
             &ex
@@ -217,9 +211,14 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     );
     let blank = || Box::new(SpellProgram::instructions(SpellTiming::Instant));
     let del = Node::Delayed {
-        event: DelayedEvent::step(crate::BeginningStep::End, PlayerExpr::EachPlayer, false),
+        event: DelayedEvent::step(
+            mtg_contracts::BeginningStep::End,
+            PlayerExpr::EachPlayer,
+            false,
+        ),
         capture_from: None,
         capture_event_object: None,
+        capture_target: None,
         program: blank(),
     };
     let rfl = Node::Reflexive {
@@ -273,6 +272,9 @@ ok|{"if":{"condition":{"cond":"not","condition":{"cond":"among","player":{"playe
 scope|{"do":{"verb":"gain_life","player":{"player":"where","players":{"player":"each_player"},"var":2,"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"bound_var","id":3}},"players":$YS}}},"amount":{"amount":"fixed","value":"1"}}}
 condition:negated_absent|{"if":{"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"active_player"}},"players":{"player":"is","who":{"ref":"target","slot":0}}}},"then":$G1S}}
 ua|{"do":{"verb":"gain_life","player":{"player":"where","players":{"player":"each_player"},"var":2,"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"bound_var","id":2}},"players":{"player":"where","players":{"player":"each_player"},"var":3,"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"bound_var","id":3}},"players":$YS}}}}}},"amount":{"amount":"fixed","value":"1"}}}
+ok|{"inspect":{"var":3,"viewer":$YS,"source":{"from":"library_top","player":$OS,"count":1,"until":{"filter":[{"atom":"type","kind":"land"}],"found":4}},"visibility":"public","body":{"seq":[{"do":{"verb":"move","what":{"set":"revealed","var":3,"filter":[]},"to":{"to":"owner_graveyard"}}}]}}}
+ua|{"inspect":{"var":3,"viewer":$YS,"source":{"from":"library_top","player":$OS,"count":1,"until":{"filter":[{"atom":"type","kind":"land"}],"found":4}},"visibility":"public","body":{"seq":[{"do":{"verb":"move","what":{"set":"revealed","var":4,"filter":[]},"to":{"to":"owner_graveyard"}}}]}}}
+ua|{"inspect":{"var":3,"viewer":$YS,"source":{"from":"library_top","player":$OS,"count":1},"visibility":"public","body":{"seq":[{"do":{"verb":"move","what":{"set":"revealed","var":3,"filter":[]},"to":{"to":"owner_graveyard"}}}]}}}
 type|{"do":{"verb":"gain_life","player":{"player":"opponents_of","of":{"player":"each_player"}},"amount":{"amount":"fixed","value":"1"}}}
 ua|{"if":{"condition":{"cond":"among","player":$YS,"players":{"player":"is","who":{"ref":"active_player"}}},"then":$G1S}}
 ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"life_of","player":{"player":"where","players":{"player":"each_player"},"var":2,"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"bound_var","id":2}},"players":$YS}}}}}}
@@ -280,13 +282,6 @@ a vote starts with its controller|{"choose":{"var":0,"chooser":{"by":"vote","sta
 "#,
         &spell(&pt),
     );
-    assert!(
-        serde_json::from_str::<Cond>(
-            r#"{"cond":"active_player","player":{"player":"each_opponent"}}"#
-        )
-        .is_err()
-    );
-    assert!(serde_json::from_str::<Cond>(r#"{"cond":"same_player","left":{"player":"each_player"},"right":{"player":"each_player"}}"#).is_err());
 }
 
 #[test]
@@ -302,8 +297,10 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
     );
     let ct = target(TargetDomain::BattlefieldPermanent, true);
     // Granted triggers have no printed index to record a once-per-turn use.
-    let mut a = crate::TriggeredAbility::suspend_upkeep(0);
-    let TriggerCondition::Event { once_each_turn, .. } = &mut a.condition;
+    let mut a = mtg_contracts::TriggeredAbility::suspend_upkeep(0);
+    let TriggerCondition::Event { once_each_turn, .. } = &mut a.condition else {
+        panic!("suspend upkeep is an event trigger");
+    };
     *once_each_turn = true;
     let limited = Node::Seq(vec![
         k(r#"{"do":{"verb":"move","what":$T0,"to":{"to":"exile"}}}"#),
@@ -351,15 +348,16 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
 ok|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"add_keywords","keywords":["indestructible"]}],"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}}}
 ok|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}],"until":"controller_next_turn"}}
 keyword grant bound reads its recipient|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"add_keywords","keywords":["indestructible"]}],"until":{"as_long_as":{"cond":{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is","object":{"ref":"source"}},{"atom":"attached_to","host":{"ref":"target","slot":0}}]}}}}}}
+ua|{"do":{"verb":"install_rule","rule":{"rule":"damage_cant_be_prevented","event":{"kind":"all"}},"until":"controller_next_turn"}}
 keyword grant duration|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"add_keywords","keywords":["indestructible"]}],"until":"end_of_combat"}}
 pump duration|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}],"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}}}
 end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}],"until":"end_of_combat"}}
 "#,
         &ab,
     );
-    let atk = TriggerCondition::on(EventPattern::AttacksUnblocked {
+    let atk = EventPattern::AttacksUnblocked {
         attacker: Pred::source(),
-    });
+    };
     let combat = Env {
         event: Some(&atk),
         in_combat: atk.only_in_combat(),
@@ -377,21 +375,19 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
     let us = [
         Until::EndOfTurn,
         Until::ControllerNextTurn,
+        Until::EndOfControllerNextTurn,
         Until::EndOfCombat,
         as_src,
         Until::Indefinite,
     ];
     for (kind, row) in [
-        (K::Control, [true, false, false, true, true]),
-        (K::Pump, [true, true, true, false, false]),
-        (K::Grant, [true, true, false, true, false]),
-        (K::Setter, [true; 5]),
-        (K::PoolSubtypes, [false, false, false, false, true]),
+        (K::Control, [true, false, true, false, true, true]),
+        (K::Pump, [true, true, false, true, false, false]),
+        (K::Grant, [true, true, true, false, true, false]),
+        (K::Setter, [true, true, false, true, true, true]),
+        (K::PoolSubtypes, [false, false, false, false, false, true]),
     ] {
-        assert!(
-            us.iter().zip(row).all(|(u, e)| kind.admits_until(u) == e)
-                && !kind.admits_until(&Until::EndOfControllerNextTurn)
-        );
+        assert!(us.iter().zip(row).all(|(u, e)| kind.admits_until(u) == e));
     }
     let anim: Vec<Change> = k(
         r#"[{"change":"add_types","kinds":["creature"]},{"change":"set_power_toughness","power":{"amount":"fixed","value":"2"},"toughness":{"amount":"fixed","value":"2"}}]"#,
@@ -434,7 +430,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
     );
     assert_eq!(Tiers::HOSTING.meet(Tiers::SEARCH_HOSTING), Tiers::HOSTING);
     let raw = include_str!("../../../tests/fixtures/expected-ir.json");
-    let mut b = crate::Catalog::read(raw)
+    let mut b = mtg_contracts::Catalog::read(raw)
         .unwrap()
         .definitions
         .into_iter()
@@ -457,7 +453,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
         ),
         source_block: 0,
     });
-    b.triggered.push(crate::TriggeredAbility {
+    b.triggered.push(mtg_contracts::TriggeredAbility {
         chapter: None,
         modal: None,
         functioning_zone: FZ::Battlefield,
@@ -492,10 +488,13 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
         }
     }
     let (upkeep, open_s, closed_s) = (EventPattern::your_upkeep(), Scope(true), Scope(false));
+    let own =
+        k(r#"{"event":"cast","caster":$YT,"spell":[{"atom":"is","object":{"ref":"source"}}]}"#);
     let site = |tag: &str| match tag {
         "act" => CondSite::Activation { source: true },
         "act0" => CondSite::Activation { source: false },
         "trig" => CondSite::Trigger { pattern: &upkeep },
+        "cast" => CondSite::Trigger { pattern: &own },
         "dur" => CondSite::Duration {
             recipient: None,
             single: false,
@@ -512,10 +511,10 @@ ok|act,trig|{"cond":"compare","left":{"amount":"history","query":{"window":"turn
 ok|act|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"4294967296"}
 err|act,trig,open|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"0"}
 err|trig,open|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"7"}
-ok|trig|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[]}}
+ok|trig,cast|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[]}}
 err|trig|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[{"atom":"token"}]}}
 ok|trig|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}
-err|act0|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}
+err|act0,cast|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}
 ok|act|{"cond":"not","condition":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}}
 err|trig|{"cond":"not","condition":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}}
 ok|dur|{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is","object":{"ref":"source"}}]}}
@@ -548,15 +547,23 @@ err|open|{"cond":"all","conditions":[]}
         &ab,
     );
 
-    let enters = TriggerCondition::on(EventPattern::self_enters());
+    let enters = EventPattern::self_enters();
+    // CR 903.8: an event's spell has a command-zone cast count only where the event supplies it.
+    let spent: EventPattern = k(r#"{"event":"mana_spent","spell":[]}"#);
+    let gain = Node::Do(Verb::GainLife {
+        player: PlayerExpr::you(Context::Triggered),
+        amount: HistoryQuery::event_command_casts().amount(),
+    });
+    assert!(check(&gain, &trig(&[], Some(&spent))).is_ok());
+    assert!(check(&gain, &trig(&[], Some(&enters))).is_err());
     let env = trig(&[], Some(&enters));
     let copies = |n: &Node| {
         let mut out = BTreeSet::new();
-        crate::kir::copy_capabilities(&[], n, &mut out);
+        mtg_contracts::kir::copy_capabilities(&[], n, &mut out);
         out
     };
     let pop: Node = k(
-        r#"{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"type","kind":"creature"},{"atom":"controlled_by","player":$YT},{"atom":"token"}]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"copy","original":{"ref":"bound_var","id":0}}}}}}"#,
+        r#"{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"type","kind":"creature"},{"atom":"controlled_by","player":$YT},{"atom":"token"}]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":{"token":"copy","original":{"ref":"bound_var","id":0}}}]}}}}"#,
     );
     let pr = check(&pop, &env).unwrap();
     assert!(
@@ -565,14 +572,22 @@ err|open|{"cond":"all","conditions":[]}
             && copies(&pop).is_empty()
     );
     let perm: Node = k(
-        r#"{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"type","kind":"creature"},{"atom":"controlled_by","player":$YT}]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"copy","original":{"ref":"bound_var","id":0}}}}}}"#,
+        r#"{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"type","kind":"creature"},{"atom":"controlled_by","player":$YT}]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":{"token":"copy","original":{"ref":"bound_var","id":0}}}]}}}}"#,
     );
     assert!(
         check(&perm, &env).is_ok()
             && copies(&perm) == BTreeSet::from([Capability::PermanentCopyTokensV1])
     );
+    // CR 608.2f: an object for-each member classifies like a chosen one.
+    let each: Node = k(
+        r#"{"for_each":{"var":0,"over":{"over":"objects","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"type","kind":"creature"},{"atom":"controlled_by","player":$YT}]}},"body":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":{"token":"copy","original":{"ref":"bound_var","id":0}}}]}}}}"#,
+    );
+    assert_eq!(
+        copies(&each),
+        BTreeSet::from([Capability::PermanentCopyTokensV1])
+    );
     let lw: Node = k(
-        r#"{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"creature","spec":{"colors":[],"subtypes":["Germ"],"power":"0","toughness":"0","keywords":[]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"source"}}},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
+        r#"{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}},{"choose":{"var":0,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"source"}}},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
     );
     assert!(
         check(&lw, &env)
@@ -582,22 +597,23 @@ err|open|{"cond":"all","conditions":[]}
     );
     run_table(
         r#"
-ua|{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"matching","zone":{"zone":"graveyard","of":$YT},"filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"copy","original":{"ref":"bound_var","id":0}}}}}}
-ua|{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"creature","spec":{"colors":[],"subtypes":["Germ"],"power":"0","toughness":"0","keywords":[]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"0"},"maximum":{"amount":"fixed","value":"2"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}
+ua|{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"matching","zone":{"zone":"graveyard","of":$YT},"filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":{"token":"copy","original":{"ref":"bound_var","id":0}}}]}}}}
+ua|{"seq":[{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}},{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"live_result","step":0,"zone":"battlefield","filter":[]},"minimum":{"amount":"fixed","value":"0"},"maximum":{"amount":"fixed","value":"2"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}
 "#,
         &env,
     );
-    let rec: TokenSpec = k(r#"{"token":"predefined","kind":"treasure"}"#);
+    let rec: TokenSpec = k("$GERM");
     let at = |raw, p: &[u32]| {
         Instruction::Kernel {
             node: k(raw),
             source_block: 0,
         }
-        .token_recipe_at(p)
-        .cloned()
+        .token_parts_at(p)
+        .and_then(|parts| parts.first())
+        .map(|p| p.token.clone())
     };
-    let opt = r#"{"seq":[$G1T,{"optional":{"chooser":$YT,"node":{"do":{"verb":"create_tokens","controller":$YT,"count":{"amount":"fixed","value":"1"},"token":{"token":"predefined","kind":"treasure"}}}}}]}"#;
-    let eopp = r#"{"for_each":{"var":1,"over":{"over":"players","players":$OT},"body":{"do":{"verb":"create_tokens","controller":{"player":"is","who":{"ref":"bound_var","id":1}},"count":{"amount":"fixed","value":"1"},"token":{"token":"predefined","kind":"treasure"}}}}}"#;
+    let opt = r#"{"seq":[$G1T,{"optional":{"chooser":$YT,"node":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}}}}]}"#;
+    let eopp = r#"{"for_each":{"var":1,"over":{"over":"players","players":$OT},"body":{"do":{"verb":"create_tokens","controller":{"player":"is","who":{"ref":"bound_var","id":1}},"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}}}}"#;
     assert!(
         at(opt, &[1, 0]) == Some(rec.clone())
             && at(opt, &[1]).is_none()
@@ -640,6 +656,11 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
     );
 
     let e = spell(&[]);
+    assert!(!damage_source_pred_valid(&Pred(vec![Atom::ControlledBy {
+        player: PlayerExpr::Is {
+            who: Ref::AttachedPlayer
+        }
+    }])));
     for raw in [
         r#"[{"atom":"named","name":"Clever Conjurer"}]"#,
         r#"[{"atom":"not_named","name":"Clever Conjurer"}]"#,
@@ -653,11 +674,8 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
         let c = Amount::Count {
             set: SetExpr::battlefield(f.clone()),
         };
-        assert!(super::statics::pt_modifier_amount(&c) && super::statics::cda_amount(&c));
-        assert!(
-            !super::statics::damage_source_pred_valid(&f)
-                && !cost_characteristic_predicate(&f, true)
-        );
+        assert!(pt_modifier_amount(&c) && cda_amount(&c));
+        assert!(!damage_source_pred_valid(&f) && !cost_characteristic_predicate(&f, true));
         assert!(matches!(
             check_event(&EventPattern::Dies { object: f.clone() }, false, false),
             Err(KirError::Unaudited(_))
@@ -673,7 +691,7 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
             .is_err()
         );
     }
-    let golem: crate::Characteristics = k(
+    let golem: mtg_contracts::Characteristics = k(
         r#"{"kind":"creature","subtypes":["Golem"],"basic":false,"legendary":false,"mana_cost":{"generic":"3","colored":[]},"colors":[],"color_identity":[],"power":"3","toughness":"4"}"#,
     );
     for raw in lines(

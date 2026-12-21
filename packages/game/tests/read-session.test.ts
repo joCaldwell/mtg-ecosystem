@@ -1,20 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
-import type { PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
+import type { SeatResume, StreamPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from './current-opening.ts';
 import metadata from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { ReadSession, type ReadTransport, type SessionEffects } from '../web/src/session/controller.ts';
 import { browserCommandSession, resolved } from '../web/src/session/effects/browser.ts';
 import { viewDigest } from '../../game-server/sdk/src/views.ts';
-import { checkManifest, resumeRead, streamRead, SessionFailure, type ReadBinding } from '../web/src/session/read-state.ts';
+import { resumeRead, streamRead, SessionFailure, type ReadBinding } from '../web/src/session/read-state.ts';
 
 const original = opening.resume as SeatResume;
 const binding: ReadBinding = { protocol_version: 2, server_origin: 'http://127.0.0.1:18741', match_id: original.match_id, viewer: 0, engine_build_id: original.engine_build_id, server_build_id: original.server_build_id, catalog_sha256: original.catalog_sha256 };
-const manifest = { ...binding, profile: opening.profile } as unknown as PublicManifest;
-const catalog = JSON.parse(readFileSync(new URL('../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
-const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: original.match_id, engine_build_id: original.engine_build_id, server_build_id: original.server_build_id, catalog_sha256: original.catalog_sha256 };
 
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: unknown) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
@@ -25,7 +21,6 @@ function rig(overrides: Partial<ReadTransport> = {}) {
   const pollResults: ReturnType<typeof deferred<StreamPage>>[] = [];
   const calls: string[] = [];
   const transport: ReadTransport = {
-    async manifest() { assert.ok(acquired); calls.push('manifest'); return structuredClone(manifest); },
     async presentation() { assert.ok(acquired); calls.push('presentation'); return structuredClone(metadata) as PresentationArtifact; },
     async resume() { assert.ok(acquired); calls.push('resume'); return structuredClone(original); },
     async poll(after) { assert.ok(acquired); assert.equal(after, original.next); polls++; const result = deferred<StreamPage>(); pollResults.push(result); return result.promise; },
@@ -46,8 +41,8 @@ function rig(overrides: Partial<ReadTransport> = {}) {
 test('lock precedes reads, snapshots are frozen, duplicate/unavailable/late locks never read host', async () => {
   const r = rig();
   const running = r.controller.join('seat0'); await flush();
-  // The opening reads start together; the resume is checked last.
-  assert.deepEqual(r.calls, ['resume', 'presentation', 'manifest']);
+  // The opening reads start together; browser never reads manifest.
+  assert.deepEqual(r.calls, ['resume', 'presentation']);
   assert.equal(r.controller.getSnapshot().connection, 'ready');
   assert.equal(r.controller.getSnapshot(), r.controller.getSnapshot());
   assert.ok(Object.isFrozen(r.controller.getSnapshot().read?.state));
@@ -76,28 +71,29 @@ test('a view change applies to the current view; a digest mismatch reads a full 
   const base = original.state.observation, [one, two] = [1n, 2n].map(n => String(BigInt(original.next) + n)) as [string, string];
   const changed = { ...base, view: { ...base.view, priority: base.view.priority === 0 ? 1 : 0 } };
   const change = (cursor: string, digest: string): StreamPage => ({ protocol_version: 2, next: cursor, has_more: false,
-    entries: [{ cursor, publication: { kind: 'view_changed', changes: { view_set: { priority: changed.view.priority } }, digest } }] });
+    entries: [{ cursor, publication: { kind: 'view_changed', events: [{ kind: 'drawn', player: 1, count: '2' }], changes: { view_set: { priority: changed.view.priority } }, digest } }] });
   const pages = [change(one, await viewDigest(changed)), change(two, '0'.repeat(64))];
   let resumes = 0;
   const r = rig({ async resume() { return { ...structuredClone(original), next: resumes++ ? two : original.next }; },
     poll: async (_after, _signal, base) => { const page = pages.shift(); return page ? resolved(base, page) : new Promise<never>(() => {}); } });
   void r.controller.join('seat0');
-  const read = async () => { await new Promise(done => setTimeout(done, 20)); return r.controller.getSnapshot(); };
-  const first = await read();
+  // The digests are async: wait for the full view, not for a time.
+  for (const end = Date.now() + 5000; r.controller.getSnapshot().read?.next !== two && Date.now() < end;) await new Promise(setImmediate);
+  const first = r.controller.getSnapshot();
   assert.ok(resumes === 2 && first.read?.next === two && first.read.state.status === 'available');
   assert.deepEqual(first.read.state.observation, base);
   assert.deepEqual(first.trail.map(step => step.cursor), [original.next, one, two]);
   assert.deepEqual(first.trail[1]!.observation, changed);
+  assert.deepEqual(first.trail.map(step => step.events), [undefined, [{ kind: 'drawn', player: 1, count: '2' }], undefined]);
   r.controller.stop();
 });
 
 test('identity fields, profile, viewer, observation version and atomic stream pages fail closed', () => {
   for (const key of ['match_id', 'engine_build_id', 'server_build_id', 'catalog_sha256'] as const) {
-    assert.throws(() => checkManifest(binding, { ...manifest, [key]: 'different' }), SessionFailure);
     assert.throws(() => resumeRead(binding, null, { ...original, [key]: 'different' }), SessionFailure);
   }
-  assert.throws(() => checkManifest(binding, { ...manifest, protocol_version: 1 }), SessionFailure);
-  assert.throws(() => checkManifest(binding, { ...manifest, profile: 'unreviewed' }), SessionFailure);
+  assert.throws(() => resumeRead(binding, null, { ...original, protocol_version: 1 }), SessionFailure);
+  assert.throws(() => resumeRead(binding, null, { ...original, profile: 'unreviewed' }), SessionFailure);
   assert.throws(() => resumeRead(binding, null, { ...original, viewer: 1 }), SessionFailure);
   {
     const value = structuredClone(original); if (value.state.status !== 'available') assert.fail();
@@ -107,9 +103,9 @@ test('identity fields, profile, viewer, observation version and atomic stream pa
   const current = resumeRead(binding, null, structuredClone(original));
   const paused = resumeRead(binding, current, { ...current, next: '2', state: { status: 'pending' }, lifecycle: { status: 'resource_paused' } });
   assert.equal(paused.state, current.state);
-  const ended = streamRead(binding, paused, { protocol_version: 2, entries: [{ cursor: '3', publication: { kind: 'lifecycle', status: { status: 'faulted' } } }, { cursor: '4', publication: { kind: 'outcome', result: { outcome: 'win', player: 2 } } }], next: '4', has_more: false });
+  const ended = streamRead(binding, paused, { protocol_version: 2, entries: [{ cursor: '3', publication: { kind: 'lifecycle', status: { status: 'running' } } }, { cursor: '4', publication: { kind: 'outcome', result: { outcome: 'win', player: 2 } } }], next: '4', has_more: false });
   assert.equal(ended.outcome?.outcome, 'win'); assert.equal(paused.outcome, null);
-  assert.throws(() => streamRead(binding, paused, { protocol_version: 2, entries: [{ cursor: '3', publication: { kind: 'lifecycle', status: { status: 'faulted' } } }], next: '4', has_more: false }), SessionFailure);
+  assert.throws(() => streamRead(binding, paused, { protocol_version: 2, entries: [{ cursor: '3', publication: { kind: 'lifecycle', status: { status: 'running' } } }], next: '4', has_more: false }), SessionFailure);
   assert.throws(() => resumeRead(binding, paused, original), SessionFailure);
 
   const foreign = structuredClone(original);
@@ -121,6 +117,20 @@ test('identity fields, profile, viewer, observation version and atomic stream pa
     next: '3', has_more: false,
   }), SessionFailure);
   assert.equal(current.next, '1'); assert.equal(current.lifecycle, null);
+});
+test('an open table waits an outage out; one still opening stops for the player', async () => {
+  let down = true, waits = 0, polls = 0;
+  const host = <T>(value: T | Promise<T>) => { if (down) throw new SessionFailure('unavailable'); return value; };
+  const r = rig({ resume: async () => host(structuredClone(original)),
+    poll: async () => { if (polls++ === 0) down = true; return host(new Promise<never>(() => {})); } });
+  r.effects.wait = async () => { if (++waits === 12) down = false; };
+  await r.controller.join('seat0');
+  assert.equal(r.controller.getSnapshot().connection, 'unavailable');
+  down = false; waits = 0;
+  void r.controller.join('seat0'); await flush(); await flush(); await flush();
+  assert.equal(waits, 12);
+  assert.equal(r.controller.getSnapshot().connection, 'ready');
+  r.controller.stop();
 });
 test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldown', async () => {
   const origin = 'http://127.0.0.1:18741';
@@ -153,7 +163,6 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
         return json({ client_config_version: 1, server_origin: origin });
       }
       assert.equal(new Headers(init?.headers).get('Authorization'), `Bearer ${'a'.repeat(64)}`);
-      if (url.pathname.endsWith('/manifest')) return json({ ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog });
       if (url.pathname.endsWith('/presentation')) return json({}, 404);
       if (url.pathname.endsWith('/resume')) return json(original);
       if (url.pathname.endsWith('/events')) { queueMicrotask(() => session.stop()); return json({ protocol_version: 2, next: original.next, entries: [], has_more: false }); }
@@ -163,10 +172,25 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     session = browserCommandSession('4'.repeat(64), scoped ? { endpoint: prefix, ...(injected ? { requestFetch } : {}) } : undefined);
     try {
       await session.join(file());
-      // A second session on the same game reuses its manifest.
-      const manifest = mode === 'hosted-injected' ? [] : [`/v1/matches/${identity.match_id}/manifest`];
-      assert.deepEqual(seen.map(p => p.slice(prefix.length)), ['/client-config.json', `/v1/matches/${identity.match_id}/resume`, `/v1/matches/${identity.match_id}/presentation`, ...manifest, `/v1/matches/${identity.match_id}/events`]);
+      assert.deepEqual(seen.map(p => p.slice(prefix.length)), ['/client-config.json', `/v1/matches/${identity.match_id}/resume`, `/v1/matches/${identity.match_id}/presentation`, `/v1/matches/${identity.match_id}/events`]);
     } finally { session.stop(); restore(); }
+  }
+
+  // Bundled opening satisfies client-config/resume/presentation without network I/O, then polls live.
+  {
+    const prefix = `/api/games/${identity.match_id}/native`, bundledSeen: string[] = [];
+    let session: ReturnType<typeof browserCommandSession>;
+    const restore = install(async (input) => {
+      const url = new URL(String(input)); bundledSeen.push(url.pathname.slice(prefix.length));
+      if (url.pathname.endsWith('/events')) { queueMicrotask(() => session.stop()); return new Response(JSON.stringify({ protocol_version: 2, next: original.next, entries: [], has_more: false }), { status: 200, headers: { 'content-type': 'application/json' } }); }
+      throw new Error(`Unexpected network read: ${url.pathname}`);
+    });
+    session = browserCommandSession('4'.repeat(64), {
+      endpoint: prefix,
+      opening: { client_config: JSON.stringify({ client_config_version: 1, server_origin: origin }), resume: JSON.stringify(original), presentation_descriptor: null, presentation_body: null },
+    });
+    try { await session.join(file()); assert.deepEqual(bundledSeen, [`/v1/matches/${identity.match_id}/events`]); }
+    finally { session.stop(); restore(); }
   }
 
   // Scoped bootstrap rejects mismatched match/seat before I/O
@@ -180,6 +204,16 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     assert.equal(requests, 0);
   } finally { restoreMismatch(); }
 
+  const restoreDenied = install(async input => String(input).endsWith('/client-config.json')
+    ? Response.json({ client_config_version: 1, server_origin: origin })
+    : new Response(null, { status: 403 }));
+  const denied = browserCommandSession('4'.repeat(64), { endpoint: `/api/games/${identity.match_id}/native` });
+  try {
+    await denied.join(file());
+    assert.equal(denied.getSnapshot().connection, 'unauthorized');
+    assert.equal(denied.getSnapshot().httpStatus, 403);
+  } finally { denied.stop(); restoreDenied(); }
+
   // 429 Retry-After cooldown via real SDK
   const delays: number[] = [], seen: string[] = [];
   const origTimeout = globalThis.setTimeout;
@@ -192,7 +226,6 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     const url = new URL(String(input)); seen.push(url.pathname);
     const json = (v: unknown, status = 200, headers = {}) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } });
     if (url.pathname.endsWith('/client-config.json')) return json({ client_config_version: 1, server_origin: origin });
-    if (url.pathname.endsWith('/manifest')) return json({ ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog });
     if (url.pathname.endsWith('/presentation')) return json({}, 404);
     if (url.pathname.endsWith('/resume')) return json(original);
     if (url.pathname.endsWith('/events')) {

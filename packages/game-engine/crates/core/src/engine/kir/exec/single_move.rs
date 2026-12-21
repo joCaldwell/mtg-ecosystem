@@ -93,6 +93,7 @@ fn move_resolving_spell(
                     },
                     &[object],
                     counters,
+                    &BTreeMap::new(),
                 )?;
             }
             _ => return Err("resolving spell departure has no audited destination".into()),

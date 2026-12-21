@@ -17,11 +17,12 @@ impl RulesTxn {
     /// Whether the incarnation `id` can have entered its zone with the face
     /// its id records. The object, transformed-object and ability-source
     /// checks all read this one answer; what only a live object can show
-    /// (its zone, hideaway, a permanent's kind) stays with them.
+    /// (its zone, face-down exile, a permanent's kind) stays with them.
     /// - Every card and token can enter front face up.
     /// - CR 709.3, 712.8b, 716.3: a split card's chosen half, a modal
     ///   double-faced card's back face and an Adventure are chosen as the
     ///   card is cast or played.
+    /// - CR 702.102a: a split card with fuse cast fused (stack only).
     /// - CR 702.146b, 712.8a: a transforming card cast transformed (its
     ///   disturb cost) is a spell, then a permanent, with its back face up.
     /// - CR 707.8a: a token copy of a double-faced permanent with its back
@@ -41,6 +42,9 @@ fn entered_face_admitted(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
         return Ok(true);
     }
     let root = txn.physical_definition(id.card)?;
+    if id.face == CardFace::Fused {
+        return Ok(root.fused.is_some());
+    }
     Ok(matches!(
         root.layout,
         FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
@@ -113,6 +117,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     }
     for entry in s.rules.detached.values() {
         txn.validate_paid_chosen_cost(entry)?;
+        payment_receipt::validate(txn, entry)?;
         spell_copy::validate_live_target_update(txn, entry)?;
     }
     let mut unowned = false;
@@ -131,6 +136,15 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     {
         return Err("invalid object designations".into());
     }
+    // CR 709.5: a battlefield Room is its whole card. Unlock marks belong to
+    // the permanent (CR 709.5c), so they outlast a copy effect that made it a
+    // Room; `ObjectDesignations::valid` keeps them off other zones.
+    for object in s.rules.objects.values() {
+        let room = txn.physical_definition(object.id.card)?.room.is_some();
+        if room && object.zone == Zone::Battlefield && object.id.face != CardFace::Front {
+            return Err("snapshot has an impossible Room".into());
+        }
+    }
     if s.rules.objects.values().any(|object| {
         // Turn 0 is before the first turn: a permanent begun on the
         // battlefield (CR 103.6a, 103.8).
@@ -140,17 +154,17 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     }) {
         return Err("invalid battlefield entry turn".into());
     }
-    for object in s
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.id.face == CardFace::Back)
-    {
+    for object in s.rules.objects.values().filter(|o| !o.id.face.is_front()) {
+        // CR 702.102a: a saved fused face needs the card's fused definition.
+        if !txn.entered_face_admitted(object.id)? {
+            return Err("snapshot has an impossible back face for its zone".into());
+        }
         let card = txn.copiable_definition(object.id)?;
         if object.exiled_face_down.is_some()
-            || !txn.entered_face_admitted(object.id)?
             || match object.zone {
                 Zone::Stack => card.spell.is_none(),
+                // CR 702.102a: a fused split spell exists only on the stack.
+                Zone::Battlefield if object.id.face == CardFace::Fused => true,
                 Zone::Battlefield => matches!(
                     card.characteristics.kind,
                     CardKind::Instant | CardKind::Sorcery
@@ -180,9 +194,9 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         }
     }
     // CR 702.37c, 708.4, 708.9: a face-down cast is a physical card with
-    // morph, as a spell on the stack or a permanent; a manifested card
-    // (CR 701.40a) is any card, only as a permanent. Either shows its
-    // front face and has neither transformed nor been exiled by hideaway.
+    // morph, as a spell on the stack or a permanent; other origins
+    // (CR 701.40a, 708.2) are battlefield only. Each keeps its
+    // front face and has neither transformed nor been exiled face down.
     for (object, origin) in s
         .rules
         .objects
@@ -201,8 +215,12 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             || object.id.face != CardFace::Front
             || s.rules.tokens.contains_key(&object.id.card)
             || match origin {
-                FaceDown::Cast => txn.physical_definition(object.id.card)?.face_down.is_none(),
-                FaceDown::Manifested => object.zone != Zone::Battlefield,
+                FaceDown::Cast | FaceDown::Disguised => {
+                    FaceDown::cast(txn, object.id.card, true)? != Some(origin)
+                }
+                FaceDown::Cloaked | FaceDown::Manifested | FaceDown::Listed(_) => {
+                    object.zone != Zone::Battlefield || origin.definition(txn).is_err()
+                }
             }
         {
             return Err("snapshot has an impossible face-down object".into());
@@ -234,7 +252,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                     && !own
                         .face(object.id.face)
                         .and_then(battlefield_entry::own_entry_copy)
-                        .is_some_and(|rule| {
+                        .is_some_and(|(_, rule)| {
                             matches!(
                                 rule,
                                 StaticEffect::EnterAsCopy {
@@ -260,12 +278,20 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     // its owner's permission to cast it on a later turn. CR 406.3: only an
     // exiled card is face down in exile.
     for object in s.rules.objects.values() {
-        if object.entry_selection.is_some_and(|selection| {
+        history_query::validate_receipt(
+            txn,
+            object.id,
+            object.zone,
+            object.completion_costs.as_deref(),
+        )?;
+        if object.entry_selection.as_ref().is_some_and(|selection| {
             object.zone != Zone::Battlefield
                 || match selection {
-                    EntrySelection::Color { color } => color == Color::C,
+                    EntrySelection::Color { color } => *color == Color::C,
                     EntrySelection::Player { player } => player.0 as usize >= s.rules.players.len(),
                     EntrySelection::CreatureType { .. } => false,
+                    // CR 614.12c: an anchor word is printed, never empty.
+                    EntrySelection::Anchor { word } => word.trim().is_empty(),
                 }
         }) {
             return Err("snapshot has an impossible entry choice".into());
@@ -302,6 +328,13 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         {
             return Err("snapshot has an impossible exile permission".into());
         }
+    }
+    if s.rules
+        .citys_blessing
+        .iter()
+        .any(|p| usize::from(p.0) >= s.rules.players.len())
+    {
+        return Err("snapshot blessing holder is absent".into());
     }
     if s.rules.monarch.is_some_and(|player| {
         s.rules
@@ -419,25 +452,15 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     }
     for (seat, knowledge) in s.knowledge.visibility.iter().enumerate() {
         if knowledge.history_len == 0 {
-            if knowledge.last_view.is_some() || !knowledge.history_digest.is_empty() {
+            if knowledge.last_view.is_some() {
                 return Err("snapshot empty visibility history invariant".into());
             }
         } else {
             let Some(last) = &knowledge.last_view else {
                 return Err("snapshot missing last published view".into());
             };
-            let valid_hex = knowledge.history_digest.len() == 64
-                && knowledge
-                    .history_digest
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-            if last.viewer != PlayerId(seat as u8) || !valid_hex {
+            if last.viewer != PlayerId(seat as u8) {
                 return Err("snapshot visibility history invariant".into());
-            }
-            if knowledge.history_len == 1
-                && visibility::next_history_digest("", last)? != knowledge.history_digest
-            {
-                return Err("snapshot initial visibility history digest mismatch".into());
             }
         }
     }
@@ -488,7 +511,6 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     }
     txn.validate_attachment_state()?;
     txn.validate_control_state()?;
-    txn.validate_hideaway_links()?;
     txn.validate_tokens_state()?;
     txn.validate_emblems_state()?;
     txn.validate_counter_placement_state()?;
@@ -523,14 +545,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_commander_state()?;
     txn.validate_actions_state()?;
 
-    // CR 603.7e: retained producer facts are an earlier incarnation's,
-    // last seen on the battlefield.
-    let ledger = &s.rules.mana_origin_facts;
+    // CR 608.2h: a retained row is an earlier incarnation's, last seen on
+    // the battlefield.
+    let ledger = &s.rules.departed_facts;
     if !ledger
         .windows(2)
         .all(|pair| pair[0].object < pair[1].object)
     {
-        return Err("snapshot mana origin facts invariant".into());
+        return Err("snapshot departed facts invariant".into());
     }
     for fact in ledger {
         let object = fact.object;
@@ -540,10 +562,11 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                 .get(&object.card)
                 .is_some_and(|o| o.id == object)
         {
-            return Err("snapshot mana origin facts invariant".into());
+            return Err("snapshot departed facts invariant".into());
         }
         txn.validate_fact_identity(fact)?;
     }
+    last_known::validate_convoked_facts(txn)?;
     for p in &s.rules.players {
         if (p.status == PlayerStatus::Left) != p.last_known.is_some()
             || p.last_known.as_ref().is_some_and(|last| {
@@ -558,6 +581,12 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             || !restricted_mana::valid_buckets(&p.restricted_mana)
         {
             return Err("snapshot invalid mana pool".into());
+        }
+        // CR 106.4: the kept mark covers units already in the pool.
+        if p.kept_mana.iter().any(|(color, kept)| {
+            *kept <= Quantity::zero() || p.mana.get(color).is_none_or(|amount| amount < kept)
+        }) {
+            return Err("snapshot kept mana invariant".into());
         }
     }
     let ids: BTreeSet<_> = s.rules.stack.iter().map(|entry| entry.id).collect();
@@ -601,6 +630,8 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             && (matches!(
                 txn.underlying_mana_frame(&s.rules.frame)?,
                 Frame::TriggerTargets { .. }
+                    | Frame::TriggerDivide { .. }
+                    | Frame::Divide { .. }
                     | Frame::ChooseModes { .. }
                     | Frame::AdditionalCosts { .. }
                     | Frame::HybridCost { .. }
@@ -626,6 +657,9 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             && !txn.announced_target_count_valid(program, stack)?
         {
             return Err("snapshot announced target invariant".into());
+        }
+        if !txn.division_valid(program, stack)? {
+            return Err("snapshot division invariant".into());
         }
         if !incomplete_top && !txn.stack_entry_complete(stack) {
             return Err("snapshot completed lower/top cast invariant".into());
@@ -661,8 +695,8 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     if let Frame::SpecialAction { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
         txn.validate_special_payment(payment)?;
     }
-    if let Frame::AttackPayment { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
-        txn.validate_attack_payment(payment)?;
+    if let Frame::DeclarationPayment { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
+        txn.validate_declaration_payment(payment)?;
     }
     match txn.underlying_mana_frame(&s.rules.frame)? {
         Frame::ChooseModes { cast }
@@ -671,6 +705,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         | Frame::AnnounceX { cast }
         | Frame::AnnounceCounterRemoval { cast }
         | Frame::EntityTargets { cast }
+        | Frame::Divide { cast }
         | Frame::Targets { cast }
         | Frame::StackTargets { cast }
         | Frame::PlayerTargets { cast }
@@ -701,7 +736,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             if (!cast.sacrifices.is_empty()
                 && !matches!(
                     txn.underlying_mana_frame(&s.rules.frame)?,
-                    Frame::SacrificeCost { .. } | Frame::Payment { order: Some(_), .. }
+                    Frame::Payment { order: Some(_), .. }
                 ))
                 || cast.origin.is_spell() != top.kind.is_spell()
                 || !valid_graveyard_slot
@@ -737,6 +772,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                         | Frame::AnnounceX { .. }
                         | Frame::AnnounceCounterRemoval { .. }
                         | Frame::EntityTargets { .. }
+                        | Frame::Divide { .. }
                         | Frame::Targets { .. }
                         | Frame::PlayerTargets { .. }
                         | Frame::StackTargets { .. }
@@ -750,12 +786,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             }
             let stage = txn.underlying_mana_frame(&s.rules.frame)?;
             if cast.delve.is_some() || cast.tap_payment.is_some() {
-                if !matches!(
-                    stage,
+                let valid_stage = match stage {
+                    Frame::Mana { .. } => cast.delve.is_none(),
                     Frame::SpendMana { .. }
-                        | Frame::SacrificeCost { .. }
-                        | Frame::ChosenObjectCost { .. }
-                ) {
+                    | Frame::SacrificeCost { .. }
+                    | Frame::ChosenObjectCost { .. } => true,
+                    _ => false,
+                };
+                if !valid_stage || cast.tap_payment.as_ref().is_some_and(Vec::is_empty) {
                     return Err("snapshot spell payment stage invariant".into());
                 }
                 txn.mana_due(top, cast)?;
@@ -797,8 +835,8 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             {
                 return Err("snapshot payment target invariant".into());
             }
-            if let Frame::ChosenObjectCost { selected, .. } = stage {
-                txn.validate_chosen_cost_frame(top, cast, selected)?;
+            if let Frame::ChosenObjectCost { counter_source, .. } = stage {
+                txn.validate_chosen_cost_frame(top, cast, *counter_source)?;
             }
             if let Frame::Payment {
                 order: Some(order), ..
@@ -810,9 +848,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                 && cast.spending.is_some()
                 && (cast.origin.is_spell()
                     || top.total_cost != zero_mana_cost()
-                    || txn
-                        .stack_cost_terms(top)
-                        .is_some_and(|terms| terms.chosen().is_some()))
+                    || txn.locked_activation_chosen(top)?.is_some())
             {
                 return Err("snapshot payment lacks its bound order".into());
             }

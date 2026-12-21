@@ -1,5 +1,7 @@
 // Build and publish the `multiverse-server` download (docs/self-hosted-server.md).
 //
+//   npm run engine:bin-fill -- [--commit REV]
+//   npm run engine:frames -- [--commit REV] [--scenario FILE] --out DIR
 //   sh scripts/engine-env.sh node scripts/server-release.mjs build [--commit REV] [--out DIR] [--unpack-to DIR]
 //   sh scripts/engine-env.sh node scripts/server-release.mjs publish --out DIR
 //   sh scripts/engine-env.sh node scripts/server-release.mjs ship [--commit REV] [--dry-run] [--skip-witness]
@@ -16,13 +18,15 @@
 // the archive, refuses an unapproved or non-newer build, creates the GitHub
 // release `server-<commit12>` and writes packages/game/server/release.json.
 // `ship` builds, witnesses in parallel with the pre-promotion snapshot and
-// draft GitHub release upload, commits the approval directly to main, merges
-// it to release, waits for Railway, and verifies /api/health + protocol hash.
+// draft GitHub release upload, commits the approval on top of the shipped
+// commit, merges it to release and to main, waits for Railway, and verifies
+// /api/health + protocol hash. A non-dry-run ship holds SHIP_LOCK (flock), as
+// scripts/ship-watch.sh does.
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, constants, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { schemaSha256 } from '../packages/game-server/sdk/scripts/protocol-schema.mjs';
@@ -37,6 +41,7 @@ const PLAYABLE = 'playable.json';
 const BUILD_ROOT = process.env.MULTIVERSE_SERVER_BUILD_ROOT || '/var/tmp/multiverse-server-build';
 const CACHE_ROOT = join(BUILD_ROOT, 'cache');
 const STATE_ROOT = join(homedir(), '.local/share/mtg-ecosystem/agent-state/self-hosted-server');
+const SHIP_LOCK = join(homedir(), '.local/share/mtg-ecosystem/agent-state/coordinator/ship.lock');
 const RAILWAY = ['--project', '2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8', '--environment', 'production', '--service', 'deck-builder'];
 const SITE = 'https://deck-builder-production-00d7.up.railway.app';
 const RAILWAY_KEY = join(homedir(), '.ssh/training_app_railway_setup');
@@ -49,10 +54,14 @@ const DOCKER_PATHS = [
   'packages/deck-builder', 'packages/multiverse', 'packages/game-ui', 'packages/game',
   'packages/game-server/sdk', 'packages/game-server/tools',
 ];
-const ENGINE_INPUT_PATHS = [
+const CATALOG_INPUT_PATHS = [
   'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
   'packages/game-engine/crates', 'packages/game-engine/tests/fixtures',
+];
+const ENGINE_INPUT_PATHS = [
+  ...CATALOG_INPUT_PATHS,
   'packages/game-server/Cargo.toml', 'packages/game-server/build.rs', 'packages/game-server/src',
+  'packages/game-server/tools/pool-symbols.json',
   'packages/game-server/tools/client-artifacts.ts', 'packages/game-server/tools/presentation.schema.json',
 ];
 const SDK_INPUT_PATHS = [
@@ -61,6 +70,40 @@ const SDK_INPUT_PATHS = [
   'packages/game-server/sdk/src', 'packages/game-server/sdk/scripts',
   'packages/game-server/tools/client-artifacts.ts', 'packages/game-server/tools/presentation.schema.json',
 ];
+
+const CAPTURE_CRATES = new Set(['de', 'oracle-ast', 'contracts', 'compiler', 'view', 'observe', 'core', 'witness']);
+const isTestOnlySource = file => file.split('/').some(part => {
+  const stem = part.endsWith('.rs') ? part.slice(0, -3) : part;
+  return stem === 'tests' || stem.endsWith('_tests');
+});
+
+export const filterReleaseTree = listing => listing.split('\n').filter(line => {
+  const file = line.split('\t')[1];
+  if (!file) return false;
+  if (file.startsWith('packages/game-engine/crates/witness/') || file.startsWith('packages/game-engine/crates/core-tests/')) return false;
+  if (file.startsWith('packages/game-engine/crates/') && /\/(tests|examples|benches)\//.test(file)) return false;
+  return true;
+}).join('\n');
+
+// Exact compile inputs of `mtg-witness --bin scenario-capture`: excludes
+// packages/game-server, crates outside its normal dep closure (sim, env,
+// build-id, core-tests), test/example/bench sources, and witness-only card
+// fixtures that compiler/build.rs skips.
+export const filterCaptureTree = listing => listing.split('\n').filter(line => {
+  const file = line.split('\t')[1];
+  if (!file) return false;
+  if (file === 'Cargo.toml' || file === 'Cargo.lock' || file === 'rust-toolchain.toml') return true;
+  if (file.startsWith('packages/game-engine/tests/fixtures/')) {
+    return !file.startsWith('packages/game-engine/tests/fixtures/witness-only/cards/');
+  }
+  if (file.startsWith('packages/game-engine/crates/')) {
+    const crate = file.slice('packages/game-engine/crates/'.length).split('/', 1)[0];
+    if (!CAPTURE_CRATES.has(crate)) return false;
+    if (/\/(tests|examples|benches)\//.test(file) || isTestOnlySource(file)) return false;
+    return true;
+  }
+  return false;
+}).join('\n');
 
 const checkout = async root => ({
   ...await import(pathToFileURL(join(root, 'packages/game/server/self-hosted-update.ts')).href),
@@ -86,6 +129,17 @@ const runAsync = (file, args, options = {}) => new Promise((resolveOut, reject) 
   child.on('error', reject);
   child.on('close', code => code === 0 ? resolveOut() : reject(new Error(`${file} ${args.join(' ')} failed (exit ${code})`)));
 });
+// Worktrees share one .git, so a concurrent fetch elsewhere can briefly hold
+// the origin ref locks ("cannot lock ref"); retry instead of failing the ship.
+const fetchOrigin = async repo => {
+  for (let attempt = 1; ; attempt++) {
+    try { return await runAsync('git', ['-C', repo, 'fetch', '--quiet', 'origin', 'main', 'release']); }
+    catch (error) {
+      if (attempt >= 4) throw error;
+      await new Promise(resolveWait => setTimeout(resolveWait, 2000 * attempt));
+    }
+  }
+};
 const hardlinkCopy = async (src, dst) => {
   mkdirSync(dirname(dst), { recursive: true });
   try { await runAsync('cp', ['-al', src, dst], { stdio: 'ignore' }); }
@@ -111,12 +165,17 @@ const releaseAssets = async tag => {
   if (![ASSET, PLAYABLE, 'SHA256SUMS'].every(name => names.has(name))) throw new Error(`GitHub release ${tag} is missing assets; delete it and ship again`);
 };
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-  commit: { type: 'string' }, out: { type: 'string' }, 'unpack-to': { type: 'string' },
-  'dry-run': { type: 'boolean' }, 'skip-witness': { type: 'boolean' },
-} });
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const { values, positionals } = isMain
+  ? parseArgs({ allowPositionals: true, options: {
+    scenario: { type: 'string' }, commit: { type: 'string' }, out: { type: 'string' }, 'unpack-to': { type: 'string' },
+    'dry-run': { type: 'boolean' }, 'skip-witness': { type: 'boolean' },
+  } })
+  : { values: {}, positionals: [] };
 const command = positionals[0];
-if (positionals.length !== 1 || !['build', 'publish', 'ship'].includes(command)) throw new Error('Usage: server-release.mjs build|publish|ship (see the header)');
+if (isMain && (positionals.length !== 1 || !['build', 'publish', 'ship', 'fill', 'frames'].includes(command))) {
+  throw new Error('Usage: server-release.mjs build|publish|ship|fill|frames (see the header)');
+}
 
 /** The pinned Node archive from the input store, downloading it once. */
 function nodeArchive(scratch) {
@@ -292,6 +351,172 @@ function pruneCache(dir, limit = 5) {
   for (const stale of entries.slice(limit)) rmSync(stale.path, { recursive: true, force: true });
 }
 
+const BIN_CACHE = join(BUILD_ROOT, 'bin-cache');
+const CAPTURE_CACHE = join(BUILD_ROOT, 'capture-cache');
+const RELEASE_BINS = ['mtg-server', 'mtg-sim'];
+const CAPTURE = 'scenario-capture';
+const BINARY_PROFILE = 'release-opt2-lto-off-strip-v2';
+const key = input => sha256(input).slice(0, 24);
+const engineTree = commit => textAsync('git', ['-C', repo, 'ls-tree', '-r', commit, '--', ...ENGINE_INPUT_PATHS]);
+const releaseKey = (compiler, tree) => key(`${compiler}\n${BINARY_PROFILE}\n${filterReleaseTree(tree)}`);
+
+// Release binaries and scenario-capture live in independent content-addressed
+// caches: server/sim/test-only changes never invalidate a cached capture binary.
+export function binaryPaths(compiler, tree) {
+  const engineKey = releaseKey(compiler, tree);
+  const captureKey = key(`${compiler}\n${BINARY_PROFILE}\n${filterCaptureTree(tree)}`);
+  return {
+    engineKey,
+    captureKey,
+    dir: join(BIN_CACHE, engineKey),
+    capture: join(CAPTURE_CACHE, captureKey),
+  };
+}
+
+function manifest(dir) {
+  try {
+    const data = JSON.parse(readFileSync(join(dir, 'binaries.json'), 'utf8'));
+    return data?.key === basename(dir) ? data : null;
+  } catch { return null; }
+}
+
+function verified(dir, bin, expected) {
+  try {
+    const path = join(dir, bin);
+    const stat = statSync(path);
+    return stat.isFile() && (stat.mode & 0o100) !== 0 && expected === sha256(readFileSync(path));
+  } catch { return false; }
+}
+
+// Writers hold withBuildLock. Install each binary by rename and publish the
+// receipt last. A reader racing a replacement validates its own copies.
+function install(dir, compiler, target, bins) {
+  mkdirSync(dir, { recursive: true });
+  const hashes = {};
+  for (const bin of bins) {
+    const tmp = join(dir, `.${bin}-${randomUUID()}`);
+    cpSync(join(target, 'release', bin), tmp);
+    chmodSync(tmp, 0o755);
+    hashes[bin] = sha256(readFileSync(tmp));
+    renameSync(tmp, join(dir, bin));
+  }
+  const tmp = join(dir, `.receipt-${randomUUID()}`);
+  writeFileSync(tmp, JSON.stringify({ key: basename(dir), compiler, hashes }) + '\n');
+  renameSync(tmp, join(dir, 'binaries.json'));
+}
+
+async function buildBinaries(commit, source, { fill = false, logFile } = {}) {
+  const [compiler, catalogTree, tree] = await Promise.all([
+    textAsync('sh', ['scripts/engine-env.sh', 'rustc', '--version'], { cwd: source }),
+    textAsync('git', ['-C', repo, 'ls-tree', '-r', commit, '--', ...CATALOG_INPUT_PATHS]),
+    engineTree(commit),
+  ]);
+  const catalogKey = releaseKey(compiler, catalogTree);
+  const { engineKey, captureKey, dir, capture } = binaryPaths(compiler, tree);
+  const target = join(BUILD_ROOT, 'target');
+  const env = {
+    ...process.env,
+    CARGO_HOME: join(BUILD_ROOT, 'cargo'),
+    CARGO_TARGET_DIR: target,
+    CARGO_INCREMENTAL: '1',
+    CARGO_PROFILE_RELEASE_OPT_LEVEL: '2',
+    CARGO_PROFILE_RELEASE_LTO: 'off',
+    CARGO_PROFILE_RELEASE_STRIP: 'symbols',
+  };
+  // Only the release pipeline bypasses the lane build queue.
+  if (!fill) env.MTG_ENGINE_BUILD_SLOT = 'release';
+  for (const name of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER']) delete env[name];
+  const ensure = async (directory, bins) => {
+    const receipt = manifest(directory);
+    const hit = receipt?.compiler === compiler
+      && bins.every(bin => verified(directory, bin, receipt.hashes?.[bin]));
+    if (!hit) {
+      const args = bins.flatMap(bin => bin === CAPTURE
+        ? ['-p', 'mtg-witness', '--all-features', '--bin', bin]
+        : ['-p', bin, '--bin', bin]);
+      await loggedRun(logFile, 'sh', ['scripts/engine-env.sh', 'cargo', 'build', '--locked', '--release', ...args], { cwd: source, env });
+      install(directory, compiler, target, bins);
+    }
+    const now = new Date();
+    utimesSync(directory, now, now);
+    return hit;
+  };
+  const catalogCached = existsSync(join(BUILD_ROOT, 'catalog-cache', catalogKey, 'manifest.json'));
+  const engineCacheHit = await ensure(dir, fill || !catalogCached ? RELEASE_BINS : ['mtg-server']);
+  // Never unify the witness crate's testkit features with a release build.
+  const captureCacheHit = fill && await ensure(capture, [CAPTURE]);
+  if (fill) pruneCache(CAPTURE_CACHE);
+  pruneCache(BIN_CACHE);
+  return { engineKey, captureKey, catalogKey, engineCacheHit, captureCacheHit };
+}
+
+const scenarioCommit = () => text('git', ['-C', repo, 'rev-parse', '--verify', '--end-of-options', `${values.commit ?? 'origin/main'}^{commit}`]);
+
+async function fill() {
+  const commit = scenarioCommit();
+  const result = await withBuildLock(async () => buildBinaries(commit, await syncBuildSource(commit), { fill: true }));
+  console.log(JSON.stringify({ commit, ...result }));
+}
+
+// Read-only client path. Recover the compiler version from the build receipt,
+// then recompute both keys from Git. No local Rust installation is required.
+async function fetchBinaries(commit, dest) {
+  const tree = await engineTree(commit);
+  const toolchain = text('git', ['-C', repo, 'show', `${commit}:rust-toolchain.toml`]);
+  const channel = /^channel\s*=\s*"([^"]+)"/m.exec(toolchain)?.[1];
+  const miss = () => new Error(`Missing or stale binaries for ${commit}. Engine lane: npm run engine:bin-fill -- --commit ${commit}`);
+  for (const entry of existsSync(BIN_CACHE) ? readdirSync(BIN_CACHE) : []) {
+    if (!/^[a-f0-9]{24}$/.test(entry)) continue;
+    const receipt = manifest(join(BIN_CACHE, entry));
+    if (!channel || typeof receipt?.compiler !== 'string' || !receipt.compiler.startsWith(`rustc ${channel} `)) continue;
+    const { engineKey, dir, capture } = binaryPaths(receipt.compiler, tree);
+    if (entry !== engineKey) continue;
+    const variant = manifest(capture);
+    if (variant?.compiler !== receipt.compiler) continue;
+    for (const bin of [...RELEASE_BINS, CAPTURE]) {
+      const source = bin === CAPTURE ? capture : dir;
+      const expected = (bin === CAPTURE ? variant : receipt).hashes?.[bin];
+      const path = join(source, bin);
+      if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw miss();
+      try {
+        cpSync(path, join(dest, bin));
+      } catch (e) {
+        if (e.code === 'ENOENT') throw miss();
+        throw e;
+      }
+      if (!verified(dest, bin, expected)) throw miss();
+    }
+    return engineKey;
+  }
+  throw miss();
+}
+
+async function frames() {
+  if (!values.out) throw new Error('Specify a new output directory with --out DIR');
+  const commit = scenarioCommit();
+  const out = resolve(values.out);
+  if (existsSync(out)) throw new Error(`${out} exists; pass a new --out`);
+  const tmp = `${out}.tmp-${randomUUID()}`;
+  mkdirSync(tmp, { recursive: true, mode: 0o700 });
+  try {
+    const engineKey = await fetchBinaries(commit, tmp);
+    if (values.scenario) {
+      const scenario = JSON.parse(readFileSync(values.scenario, 'utf8'));
+      if (!Array.isArray(scenario.cards)) throw new Error('Expected cards as an array of fixture UUIDs');
+      scenario.cards = scenario.cards.map(id => {
+        if (typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) throw new Error('Expected a card fixture UUID');
+        return text('git', ['-C', repo, 'show', `${commit}:packages/game-engine/tests/fixtures/cards/${id}.json`]);
+      });
+      const fd = openSync(join(tmp, 'frames.json'), 'wx', 0o600);
+      try {
+        execFileSync(join(tmp, CAPTURE), [], { input: JSON.stringify(scenario), stdio: ['pipe', fd, 'inherit'] });
+      } finally { closeSync(fd); }
+    }
+    renameSync(tmp, out);
+    console.log(JSON.stringify({ commit, engineKey, out }));
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
 async function build() {
   const commit = text('git', ['-C', repo, 'rev-parse', '--verify', `${values.commit ?? 'HEAD'}^{commit}`]);
   const out = resolve(values.out ?? join(repo, 'generated/server-release', commit));
@@ -319,43 +544,9 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
 
   const source = await timed('build_sync_source', () => syncBuildSource(commit));
 
-  // Build or reuse the exact release mtg-server binary, and the mtg-sim of the
-  // same build that compiles its catalog.
-  let engineCacheHit = false, engineKey;
-  const bins = ['mtg-server', 'mtg-sim'];
-  await timed('build_engine', async () => {
-    const [rustcVersion, rustTree] = await Promise.all([
-      textAsync('sh', ['scripts/engine-env.sh', 'rustc', '--version'], { cwd: source }),
-      textAsync('git', ['-C', repo, 'ls-tree', '-r', commit, '--', ...ENGINE_INPUT_PATHS]),
-    ]);
-    engineKey = sha256(`${rustcVersion}\nrelease-lto-off-v1\n${rustTree}`).slice(0, 24);
-    const cacheDir = join(BUILD_ROOT, 'bin-cache', engineKey);
-    const cachedBin = join(cacheDir, 'mtg-server');
-    if (bins.every(bin => existsSync(join(cacheDir, bin)))) {
-      engineCacheHit = true;
-      cpSync(cachedBin, join(root, 'bin/mtg-server'));
-      try { const now = new Date(); utimesSync(cacheDir, now, now); } catch { /* best effort LRU */ }
-    } else {
-      const target = join(BUILD_ROOT, 'target');
-      const env = {
-        ...process.env,
-        CARGO_HOME: join(BUILD_ROOT, 'cargo'),
-        CARGO_TARGET_DIR: target,
-        CARGO_INCREMENTAL: '1',
-        CARGO_PROFILE_RELEASE_LTO: 'off',
-      };
-      for (const name of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER']) delete env[name];
-      await loggedRun(logFile, 'sh', ['scripts/engine-env.sh', 'cargo', 'build', '--locked', '--release', ...bins.flatMap(bin => ['-p', bin, '--bin', bin])], { cwd: source, env });
-      cpSync(join(target, 'release/mtg-server'), join(root, 'bin/mtg-server'));
-      mkdirSync(join(BUILD_ROOT, 'bin-cache'), { recursive: true });
-      const tmpDir = join(BUILD_ROOT, 'bin-cache', `.tmp-${engineKey}-${process.pid}`);
-      mkdirSync(tmpDir, { recursive: true });
-      for (const bin of bins) { cpSync(join(target, 'release', bin), join(tmpDir, bin)); chmodSync(join(tmpDir, bin), 0o755); }
-      rmSync(cacheDir, { recursive: true, force: true });
-      try { renameSync(tmpDir, cacheDir); } catch { rmSync(tmpDir, { recursive: true, force: true }); }
-      pruneCache(join(BUILD_ROOT, 'bin-cache'), 5);
-    }
-  });
+  const { engineKey, catalogKey, engineCacheHit } = await timed('build_engine',
+    () => buildBinaries(commit, source, { logFile }));
+  cpSync(join(BIN_CACHE, engineKey, 'mtg-server'), join(root, 'bin/mtg-server'));
   chmodSync(join(root, 'bin/mtg-server'), 0o755);
   // The site speaks the commit's tracked snapshot; the shipped server must emit it.
   const served = schemaSha256(execFileSync(join(root, 'bin/mtg-server'), ['schema'], { maxBuffer: 64 << 20 }));
@@ -364,9 +555,10 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
   }
 
   // The bulk catalog beside the engine (`catalog/`, where mtg-server looks),
-  // compiled once per engine input from the commit's registered archive.
+  // compiled once per engine input (excluding packages/game-server/) from the
+  // commit's registered archive.
   await timed('build_catalog', async () => {
-    const cacheDir = join(BUILD_ROOT, 'catalog-cache', engineKey);
+    const cacheDir = join(BUILD_ROOT, 'catalog-cache', catalogKey);
     if (!existsSync(join(cacheDir, 'manifest.json'))) {
       const archive = await textAsync('python3', ['-B', 'scripts/inputs.py', 'current-archive'], { cwd: source });
       // Staging lives outside the cache, so a failed compile leaves nothing there.
@@ -422,7 +614,9 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
 # Multiverse Server: run the bundled server with the bundled Node runtime.
 set -eu
 here=$(dirname -- "$(readlink -f -- "$0")")
-exec "$here/bin/node" "$here/app/self-hosted-main.mjs" "$@"
+build="$here"
+if [ -L "$here/current" ]; then build="$here/current"; fi
+exec "$build/bin/node" "$build/app/self-hosted-main.mjs" "$here" "$@"
 `);
   for (const file of ['multiverse-server', 'bin/node', 'bin/mtg-server']) chmodSync(join(root, file), 0o755);
 
@@ -517,13 +711,20 @@ function gitBlob(content) {
   return execFileSync('git', ['-C', repo, 'hash-object', '-w', '--stdin'], { input: content, encoding: 'utf8' }).trim();
 }
 
-/** Build, witness, snapshot, publish, commit approval directly to main, and
+/** Build, witness, snapshot, publish, approve the shipped commit (merged into release and main), and
  * deploy to Railway. `--dry-run` runs through witness and prints timings
  * without touching GitHub releases, git remotes, the DB snapshot or Railway. */
 async function ship() {
   const dryRun = !!values['dry-run'];
   const skipWitness = !!values['skip-witness'];
   if (skipWitness && !dryRun) throw new Error('--skip-witness is only allowed with --dry-run');
+  if (!dryRun && !process.env.MTG_SHIP_LOCKED) {
+    // Re-run under flock(1) so a manual ship never overlaps ship-watch.sh.
+    mkdirSync(dirname(SHIP_LOCK), { recursive: true });
+    const locked = spawnSync('flock', ['-n', '-o', '-E', '75', SHIP_LOCK, process.execPath, ...process.argv.slice(1)], { stdio: 'inherit', env: { ...process.env, MTG_SHIP_LOCKED: '1' } });
+    if (locked.status === 75) throw new Error(`Another ship holds ${SHIP_LOCK}`);
+    process.exit(locked.status ?? 1);
+  }
 
   const totalStart = performance.now();
   const timings = {};
@@ -536,7 +737,7 @@ async function ship() {
 
   // Preflight and git fetch in parallel.
   await timed('preflight_and_fetch', async () => {
-    const tasks = [runAsync('git', ['-C', repo, 'fetch', '--quiet', 'origin', 'main', 'release'])];
+    const tasks = [fetchOrigin(repo)];
     if (!dryRun) {
       tasks.push(
         textAsync('gh', ['auth', 'status']),
@@ -623,18 +824,19 @@ async function ship() {
   const tag = `server-${short}`;
   const sums = sumsOf(release);
 
-  // Fail fast before witness / upload / snapshot if origin/main cannot accept this release.
+  // Fail fast before witness / upload / snapshot if main or release already offers a newer build.
+  const offers = branch => {
+    const offered = JSON.parse(text('git', ['-C', repo, 'show', `origin/${branch}:${RELEASE_JSON}`]));
+    const same = offered?.build === commit && offered?.sha256 === release.sha256;
+    if (!same && offered && offered.release >= built.release) {
+      throw new Error(`origin/${branch} ${RELEASE_JSON} already offers release ${offered.release}; ship only a newer commit`);
+    }
+    return same;
+  };
   let alreadyOnRelease = false;
   if (!dryRun) {
-    const mainProtocol = protocolAt('origin/main');
-    if (mainProtocol !== protocol) throw new Error(`origin/main protocol ${mainProtocol} differs from ${short}'s ${protocol}; ship a commit matching origin/main`);
-    const mainRelease = JSON.parse(text('git', ['-C', repo, 'show', `origin/main:${RELEASE_JSON}`]));
-    const alreadyOnMain = mainRelease?.build === commit && mainRelease?.sha256 === release.sha256;
-    if (!alreadyOnMain && mainRelease && mainRelease.release >= built.release) {
-      throw new Error(`origin/main ${RELEASE_JSON} already offers release ${mainRelease.release}; ship only a newer commit`);
-    }
-    const relRelease = JSON.parse(text('git', ['-C', repo, 'show', `origin/release:${RELEASE_JSON}`]));
-    alreadyOnRelease = relRelease?.build === commit && relRelease?.sha256 === release.sha256;
+    offers('main');
+    alreadyOnRelease = offers('release');
   }
 
   // Stage 2: run the witness IN PARALLEL with the pre-promotion DB snapshot and
@@ -732,9 +934,11 @@ async function ship() {
     return;
   }
 
-  // Stage 3: publish the draft GitHub release, commit the 2-file approval
-  // directly to main, and push main + release atomically (never force-push).
-  let approval, releaseCommit;
+  // Stage 3: publish the draft GitHub release, commit the 2-file approval on
+  // top of the shipped commit, merge it into release (so the site and the
+  // server come from one commit) and into main, and push both atomically
+  // (never force-push). Fixed dates keep the approval commit identical on reruns.
+  let approval, releaseCommit, mainCommit;
   await timed('stage3_publish_and_push', async () => {
     if (publishDraft) {
       await runAsync('gh', ['release', 'edit', tag, '--draft=false', '--repo', REPOSITORY], { stdio: 'ignore' });
@@ -742,33 +946,37 @@ async function ship() {
     }
     const indexFile = join(state, 'approval.index');
     const releaseJsonText = JSON.stringify(release, null, 2) + '\n';
+    const commitDate = text('git', ['-C', repo, 'show', '-s', '--format=%cI', commit]);
+    const gitEnv = { ...process.env, GIT_INDEX_FILE: indexFile, GIT_AUTHOR_DATE: commitDate, GIT_COMMITTER_DATE: commitDate };
+    /** `base`'s tree with the approval's two files (qualification rendered from base's own copy). */
+    const approvedTree = base => {
+      const qual = renderQualification(text('git', ['-C', repo, 'show', `${base}:${QUALIFICATION_TS}`]), short, built, release.sha256, protocol);
+      rmSync(indexFile, { force: true });
+      try {
+        run('git', ['-C', repo, 'read-tree', base], { env: gitEnv });
+        run('git', ['-C', repo, 'update-index', '--cacheinfo', `100644,${gitBlob(qual)},${QUALIFICATION_TS}`], { env: gitEnv });
+        run('git', ['-C', repo, 'update-index', '--cacheinfo', `100644,${gitBlob(releaseJsonText)},${RELEASE_JSON}`], { env: gitEnv });
+        return text('git', ['-C', repo, 'write-tree'], { env: gitEnv });
+      } finally { rmSync(indexFile, { force: true }); }
+    };
+    const approvalTree = approvedTree(commit);
+    approval = text('git', ['-C', repo, 'commit-tree', approvalTree, '-p', commit, '-m', `Self-hosted: release ${tag}`, '-m', `Approve and offer build ${short}.`], { env: gitEnv });
+    const isAncestor = (rev, of) => spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', rev, of]).status === 0;
     for (let attempt = 0; ; attempt++) {
-      await runAsync('git', ['-C', repo, 'fetch', '--quiet', 'origin', 'main', 'release']);
+      await fetchOrigin(repo);
       const mainHead = text('git', ['-C', repo, 'rev-parse', 'origin/main']);
       const mainRelease = JSON.parse(text('git', ['-C', repo, 'show', `${mainHead}:${RELEASE_JSON}`]));
       const mainQual = text('git', ['-C', repo, 'show', `${mainHead}:${QUALIFICATION_TS}`]);
-      const mainProto = protocolAt(mainHead);
-      if (mainProto !== protocol) throw new Error(`origin/main protocol changed to ${mainProto}; expected ${protocol}`);
 
-      let approvalTree, needMain = false;
-      if (mainRelease?.build === commit && mainRelease?.sha256 === release.sha256 && mainQual.includes(built.payload_sha256) && mainQual.includes(protocol)) {
-        approval = mainHead;
-        approvalTree = text('git', ['-C', repo, 'rev-parse', `${approval}^{tree}`]);
+      let needMain = false;
+      if (isAncestor(approval, mainHead) || (mainRelease?.build === commit && mainRelease?.sha256 === release.sha256 && mainQual.includes(built.payload_sha256) && mainQual.includes(protocol))) {
+        mainCommit = mainHead; // the approval is already on main
       } else {
         if (mainRelease && mainRelease.release >= built.release) {
           throw new Error(`origin/main ${RELEASE_JSON} already offers release ${mainRelease.release}; ship only a newer commit`);
         }
-        const nextQual = renderQualification(mainQual, short, built, release.sha256, protocol);
-        const qualBlob = gitBlob(nextQual), relBlob = gitBlob(releaseJsonText);
-        const gitEnv = { ...process.env, GIT_INDEX_FILE: indexFile };
-        rmSync(indexFile, { force: true });
-        try {
-          run('git', ['-C', repo, 'read-tree', mainHead], { env: gitEnv });
-          run('git', ['-C', repo, 'update-index', '--cacheinfo', `100644,${qualBlob},${QUALIFICATION_TS}`], { env: gitEnv });
-          run('git', ['-C', repo, 'update-index', '--cacheinfo', `100644,${relBlob},${RELEASE_JSON}`], { env: gitEnv });
-          approvalTree = text('git', ['-C', repo, 'write-tree'], { env: gitEnv });
-        } finally { rmSync(indexFile, { force: true }); }
-        approval = text('git', ['-C', repo, 'commit-tree', approvalTree, '-p', mainHead, '-m', `Self-hosted: release ${tag}`, '-m', `Approve and offer build ${short}.`]);
+        mainCommit = mainHead === commit ? approval
+          : text('git', ['-C', repo, 'commit-tree', approvedTree(mainHead), '-p', mainHead, '-p', approval, '-m', `Merge release approval ${tag} into main`]);
         needMain = true;
       }
 
@@ -776,21 +984,21 @@ async function ship() {
       const relHead = text('git', ['-C', repo, 'rev-parse', 'origin/release']);
       const relRelease = JSON.parse(text('git', ['-C', repo, 'show', `${relHead}:${RELEASE_JSON}`]));
       if (relRelease?.build === commit && relRelease?.sha256 === release.sha256) {
-        // origin/release already deploys this exact build; never promote newer unrelated main commits.
+        // origin/release already deploys this exact build.
         releaseCommit = relHead;
-      } else if (spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', approval, 'origin/release']).status === 0) {
-        releaseCommit = relHead;
-        if (text('git', ['-C', repo, 'rev-parse', `${releaseCommit}^{tree}`]) !== approvalTree) {
-          throw new Error(`origin/release already holds ${approval.slice(0, 12)} but has since moved on`);
-        }
+      } else if (isAncestor(approval, relHead)) {
+        throw new Error(`origin/release already holds ${approval.slice(0, 12)} but has since moved on`);
       } else {
+        if (relRelease && relRelease.release >= built.release) {
+          throw new Error(`origin/release ${RELEASE_JSON} already offers release ${relRelease.release}; ship only a newer commit`);
+        }
         if (!snapshotStored) await timed('snapshot', () => runSnapshot(true));
-        releaseCommit = text('git', ['-C', repo, 'commit-tree', approvalTree, '-p', relHead, '-p', approval, '-m', `Release ${approval.slice(0, 12)}: self-hosted server ${tag}`]);
+        releaseCommit = text('git', ['-C', repo, 'commit-tree', approvalTree, '-p', relHead, '-p', approval, '-m', `Release ${short}: self-hosted server ${tag}`]);
         needRelease = true;
       }
 
       const refspecs = [];
-      if (needMain) refspecs.push(`${approval}:refs/heads/main`);
+      if (needMain) refspecs.push(`${mainCommit}:refs/heads/main`);
       if (needRelease) refspecs.push(`${releaseCommit}:refs/heads/release`);
       if (!refspecs.length) break;
       try {
@@ -802,7 +1010,7 @@ async function ship() {
         await delay(1_000);
       }
     }
-    say(`approval ${approval.slice(0, 12)} on main, release ${releaseCommit.slice(0, 12)}`);
+    say(`approval ${approval.slice(0, 12)} on ${short}, main ${mainCommit.slice(0, 12)}, release ${releaseCommit.slice(0, 12)}`);
   });
 
   // Stage 4: follow the Railway deployment (3s poll; 90s fallback to trimmed railway up).
@@ -877,7 +1085,7 @@ async function ship() {
   const summary = {
     build: commit, release: release.release, github_release: `https://github.com/${REPOSITORY}/releases/tag/${tag}`,
     archive_sha256: release.sha256, payload_sha256: built.payload_sha256, protocol_schema_sha256: protocol,
-    approval, release_commit: releaseCommit, deployment: deployment.id,
+    approval, main_commit: mainCommit, release_commit: releaseCommit, deployment: deployment.id,
     railway_up: deployment.meta?.commitHash !== releaseCommit,
     health: healthBody, protocol_verified_via: protocolVerifiedVia,
     snapshot: snapshotStored ?? (existsSync(join(state, 'snapshot.json')) ? JSON.parse(readFileSync(join(state, 'snapshot.json'), 'utf8')) : null),
@@ -887,7 +1095,7 @@ async function ship() {
   await runAsync('git', ['-C', repo, 'worktree', 'remove', '--force', tree]);
   rmSync(archive, { force: true });
   console.log(JSON.stringify(summary, null, 2));
-  say(`shipped in ${(timings.total / 1000).toFixed(1)}s; servers update with \`multiverse-server update\` (${tag})`);
+  say(`shipped in ${(timings.total / 1000).toFixed(1)}s; running servers update automatically (${tag})`);
 }
 
-await ({ build, publish, ship })[command]();
+if (isMain) await ({ build, publish, ship, fill, frames })[command]();

@@ -24,6 +24,17 @@ mtg-sim = { workspace = true, features = ["testkit"] }
 [lints]
 workspace = true
 
+[features]
+# Build the offline client fixture capture binary only when requested so
+# `cargo test --test cards` and `--workspace --tests` skip linking it.
+scenario-capture = []
+
 [lib]
 test = false
 doctest = false
+
+[[bin]]
+name = "scenario-capture"
+path = "bin/scenario-capture.rs"
+required-features = ["scenario-capture"]
+test = false

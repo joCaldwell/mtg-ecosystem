@@ -29,13 +29,13 @@ pub mod phasing;
 pub use commander_policy::policy_digest;
 pub use phasing::{PhaseReturn, PhasingSchedule};
 mod batch_settlement;
-pub mod regeneration;
+pub mod destruction;
 pub use batch_settlement::{BatchCompletion, PendingBatch};
-pub mod attack_cost;
+pub mod declaration_cost;
 pub mod face_down;
-pub mod hideaway;
+pub mod face_down_exile;
 pub use casting::ExilePermission;
-pub use hideaway::{FaceDownExile, HideawayLink};
+pub use face_down_exile::FaceDownExile;
 mod chosen_cost;
 pub mod random_outcomes;
 pub mod removal;
@@ -127,11 +127,12 @@ use condition::{CondCtx, TriggerRead, TriggerStage};
 pub use condition::{ConditionEvidence, Observed};
 pub mod graveyard_targets;
 pub use choices::*;
-pub(in crate::engine) mod ability_layers;
+pub(crate) mod ability_layers;
 pub use ability_layers::granted_triggered;
 mod damage_rules;
 pub mod effects;
-pub(in crate::engine) mod layers;
+pub mod layers;
+mod prevention_follow_up;
 pub use crate::build_id;
 // Cargo profile of this test build, recorded by build.rs for diagnostic receipts.
 // Profile settings never depend on source, so this adds no rebuild trigger.
@@ -155,6 +156,7 @@ pub use damage_life::TargetEntity;
 
 pub use triggers::EffectiveTriggerAbility;
 mod resolution_triggers;
+use resolution_triggers::ResolutionTriggerKey;
 pub mod triggers;
 pub use triggers::{
     CastOccurrence, CastOccurrenceId, PaidResolutionCost, TriggerEventWitness, TriggerId,
@@ -163,12 +165,15 @@ pub use triggers::{
 pub use triggers::{PendingTrigger, TriggerPlacement};
 pub mod history;
 pub mod history_query;
+mod last_known;
+mod payment_receipt;
 pub use history::History;
 pub mod recovery;
 pub use recovery::SnapshotVerifier;
 pub mod actions;
+mod activation_life;
 mod activation_payment;
-pub mod divided_counters;
+pub mod division;
 
 pub mod frame;
 pub use frame::*;
@@ -209,10 +214,11 @@ pub use actuals::{
 };
 pub use events::*;
 pub use trace::*;
-mod battlefield_entry;
+pub(crate) mod battlefield_entry;
 mod designations;
 mod emblems;
 mod linked_returns;
+pub(crate) mod rooms;
 pub use designations::RuleTriggeredAbility;
 pub mod replacement;
 #[cfg(feature = "testkit")]
@@ -224,6 +230,7 @@ pub use multiplayer::*;
 #[cfg(feature = "testkit")]
 pub use publish::permitted_history;
 pub use publish::permitted_history::PermittedHistory;
+pub use publish::stored_history::{CommittedObservation, PublicViewCache, json_integers_js_safe};
 pub use publish::{stored_history, visibility};
 pub mod decision_context;
 

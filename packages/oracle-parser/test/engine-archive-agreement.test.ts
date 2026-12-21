@@ -30,7 +30,16 @@ const sha = (value: string | Buffer) => createHash('sha256').update(value).diges
 const worker = new URL('./support/archive-reparse-worker.ts', import.meta.url);
 const parserSources = fileURLToPath(new URL('../src/', import.meta.url));
 const passes = new URL('../../../generated/check-cache/engine-archive-agreement.json', import.meta.url);
-function inputKey(fixture: (name: string) => string) {
+function fixtureFiles() {
+  return ['', 'witness-only/'].map(base => ({
+    base,
+    pins: readdirSync(new URL(base + 'provenance/', fixtures)).sort(),
+    cards: readdirSync(new URL(base + 'cards/', fixtures)).sort(),
+  }));
+}
+const retained = fixtureFiles();
+
+function inputKey(fixture: (name: string) => string, sets: typeof retained) {
   const hash = createHash('sha256').update(`node ${process.version}\0`);
   const add = (name: string, bytes: string | Buffer) => hash.update(`${name}\0${sha(bytes)}\0`);
   add('test', readFileSync(new URL(import.meta.url)));
@@ -40,11 +49,14 @@ function inputKey(fixture: (name: string) => string) {
     .map(entry => relative(parserSources, join(entry.parentPath, entry.name)))
     .sort();
   for (const name of parser) add(`src/${name}`, readFileSync(join(parserSources, name)));
-  const provenance = JSON.parse(fixture('provenance.json'));
-  const archives = JSON.parse(fixture('accepted-archives.json'));
-  for (const name of ['provenance.json', 'accepted-archives.json',
-    ...archives.map((archive: { manifest_file: string }) => archive.manifest_file),
-    ...provenance.records.map((witness: { file: string }) => witness.file)]) add(name, fixture(name));
+  for (const { base, pins, cards } of sets) {
+    const archives = JSON.parse(fixture(base + 'accepted-archives.json'));
+    for (const name of ['provenance.json', 'accepted-archives.json',
+      ...archives.map((archive: { manifest_file: string }) => archive.manifest_file),
+      ...pins.map(name => 'provenance/' + name), ...cards.map(name => 'cards/' + name)]) {
+      add(base + name, fixture(base + name));
+    }
+  }
   return hash.digest('hex');
 }
 
@@ -130,7 +142,7 @@ test('MTG_ENGINE_GATE_NO_CACHE=1 always checks and reads and writes no record', 
 });
 
 test('retained archive hashes agree with JavaScript and source parser', t =>
-  passOnce(t, passes, inputKey(read), () => inputKey(fresh), agreement));
+  passOnce(t, passes, inputKey(read, retained), () => inputKey(fresh, fixtureFiles()), agreement));
 
 async function agreement() {
   const provenance = JSON.parse(read('provenance.json'));
@@ -163,9 +175,19 @@ async function agreement() {
   assert.deepEqual(header.baseline, archive.baseline);
   assert.equal(header.parser.sourceSha256, archive.parser_source_sha256);
   assert.equal(header.corpus.sha256, archive.corpus_sha256);
-  assert.ok(provenance.records.length > 0);
-  assert.deepEqual(provenance.records.map((witness: { record_sha256: string }) => witness.record_sha256).sort(),
-    archive.record_sha256);
+  const records = retained.flatMap(({ base, pins, cards }) => {
+    assert.deepEqual(JSON.parse(read(base + 'provenance.json')), provenance);
+    assert.deepEqual(JSON.parse(read(base + 'accepted-archives.json')), archives);
+    assert.equal(read(base + archive.manifest_file), raw);
+    assert.ok(pins.length > 0);
+    assert.deepEqual(pins, cards);
+    return pins.map(name => {
+      const witness = JSON.parse(read(base + 'provenance/' + name));
+      assert.equal(name, witness.oracle_id + '.json');
+      assert.equal(witness.file, 'cards/' + name);
+      return { base, witness };
+    });
+  });
   const migrated = new Set([
     '26e4b49e-77e7-41d9-94c5-924669a82591',
     '2da5aa33-3794-4f83-936c-9d8640833d86',
@@ -176,14 +198,13 @@ async function agreement() {
   const jobs: ReparseJob[] = [];
   const archived: unknown[] = [];
   const names: CardNameSource[] = [];
-  for (const witness of provenance.records) {
+  for (const { base, witness } of records) {
     assert.equal(witness.archive, archive.manifest_file, witness.file);
-    assert.equal(witness.file, `cards/${witness.oracle_id}.json`);
-    const raw = read(witness.file);
+    const raw = read(base + witness.file);
     const record = JSON.parse(raw);
     names.push(record.source);
     assert.equal(sha(raw.trimEnd()), witness.record_sha256);
-    assert.ok(archive.record_sha256.includes(witness.record_sha256));
+    assert.equal(record.oracleIdentity, witness.oracle_id);
     if (record.status !== 'excluded') {
       assert.equal(sha(JSON.stringify(record.printed)), record.printedSha256);
       assert.equal(record.printed.faces.length, record.faces.length);

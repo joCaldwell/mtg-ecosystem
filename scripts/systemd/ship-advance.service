@@ -1,0 +1,8 @@
+# Fast-forward origin/ship to origin/main, then ship it (docs/self-hosted-server.md).
+[Unit]
+Description=Multiverse: nightly ship advance
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.railway/bin:%h/.npm-global/bin:/usr/local/bin:/usr/bin
+ExecStart=/bin/sh %h/.local/share/mtg-ecosystem/agent-state/coordinator/ship-runner/scripts/ship-watch.sh --nightly

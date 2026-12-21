@@ -168,11 +168,12 @@ impl SampleBuildWork {
         game.rules_mut().libraries.clear();
         game.rules_mut().graveyards = Shared::default();
         game.rules_mut().monarch = projection.monarch;
+        game.rules_mut().citys_blessing = projection.citys_blessing.clone();
         game.rules_mut().timestamps =
             TimestampAllocator::after_projection(projection.timestamp_count);
         game.rules_mut().active = view.active;
         game.rules_mut().turn_owner = view.turn_owner;
-        game.rules_mut().turn = view.turn.clone();
+        game.rules_mut().turn = Shared::new(view.turn.clone());
         game.rules_mut().priority = view.viewer;
         game.rules_mut().frame = Frame::Priority;
         game.rules_mut().match_state = Some(MatchState {
@@ -188,7 +189,7 @@ impl SampleBuildWork {
             knowledge.namespace = Some("hypothesis-v1".into());
         }
         game.state.knowledge.visibility[view.viewer.0 as usize].own_knowledge =
-            data.own_knowledge.clone();
+            Shared::new(data.own_knowledge.clone());
         for row in &view.players {
             let history = &projection.players[usize::from(row.player.0)];
             game.rules_mut()
@@ -207,6 +208,7 @@ impl SampleBuildWork {
             p.energy_counters = row.energy_counters.clone();
             p.upkeeps = history.upkeeps;
             p.mana = history.mana.clone();
+            p.kept_mana = history.kept_mana.clone();
             p.restricted_mana = history.restricted_mana.clone();
             p.status = row.status;
             // A fresh search root has no in-flight invocation or triggers
@@ -427,13 +429,13 @@ impl SampleBuildWork {
             self.game.rules_mut().objects.insert(
                 object.card,
                 Object {
-                    entry_selection: row.visible.as_ref().and_then(|v| v.entry_selection),
-                    hideaway: None,
+                    entry_selection: history.entry_selection,
                     exiled_face_down: None,
                     phased_out: None,
                     attached_to,
                     attachment_timestamp: history.attachment_timestamp,
                     battlefield_entry_timestamp: history.battlefield_entry_timestamp,
+                    completion_costs: history.completion_costs.clone(),
                     battlefield_entry_turn: history.battlefield_entry_turn,
                     control_upkeeps: history.control_upkeeps,
                     keyword_timestamp: history.keyword_timestamp,
@@ -547,9 +549,29 @@ impl SampleBuildWork {
             return Err(invariant("emblem projection differs from public grants"));
         }
         projection.install_history(&mut self.game, &self.mapping)?;
+        // The proposal matched these positions; the viewer keeps them. A
+        // seat looks only at other libraries, so its own rows were public.
+        let viewer = self.capture.data().context.observation.view.viewer;
+        for known in &self.capture.data().known_library_tops {
+            let rules = &self.game.state.rules;
+            let id = rules
+                .libraries
+                .get(&known.library_owner)
+                .and_then(|cards| cards.get(known.position as usize - 1))
+                .and_then(|card| rules.objects.get(card))
+                .map(|o| o.id)
+                .ok_or_else(|| invariant("remembered library position"))?;
+            let seats = &mut self.game.state.knowledge.visibility;
+            if known.library_owner == viewer {
+                for seat in seats.iter_mut() {
+                    seat.public_tucked_cards.insert(id);
+                }
+            } else {
+                seats[viewer.0 as usize].looked_library.insert(id);
+            }
+        }
         self.game.refresh_visibility().map_err(invariant)?;
         self.game.validate_state().map_err(invariant)?;
-        let viewer = self.capture.data().context.observation.view.viewer;
         let pairs = self
             .mapping
             .iter()
@@ -607,22 +629,13 @@ impl RootHandleMap {
             let mut grants = std::mem::take(&mut object.granted_abilities)
                 .into_iter()
                 .map(|mut offered| {
-                    // A captured root has no resolved effect (`capture`).
-                    let mtg_view::GrantedAbilityId::Static {
-                        grantor: handle,
-                        static_ability,
-                        change,
-                    } = &mut offered.id
-                    else {
-                        return Err(invariant("sample root effect grant"));
-                    };
-                    let grantor = game.resolve_handle(viewer, handle).map_err(invariant)?;
-                    *handle = rename(handle)?;
-                    let grant = ability_layers::GrantKey::Static {
-                        grantor,
-                        static_ability: *static_ability,
-                        change: *change,
-                    };
+                    let grant = (offered.id.clone()).try_map_handles(
+                        |handle| game.resolve_handle(viewer, &handle).map_err(invariant),
+                        // A captured root has no resolved effect (`capture`).
+                        |_| Err(invariant("sample root effect grant")),
+                    )?;
+                    offered.id =
+                        (offered.id.clone()).try_map_handles(|handle| rename(&handle), Ok)?;
                     Ok((grant, offered))
                 })
                 .collect::<Result<Vec<_>, SearchRejection>>()?;
@@ -673,6 +686,9 @@ impl RootHandleMap {
                 Action::CastBackFace { card } => Action::CastBackFace {
                     card: object(card)?,
                 },
+                Action::CastFused { card } => Action::CastFused {
+                    card: object(card)?,
+                },
                 Action::CastGranted { card, face, source } => Action::CastGranted {
                     card: object(card)?,
                     face: *face,
@@ -687,6 +703,10 @@ impl RootHandleMap {
                 },
                 Action::ExileFromHand { card } => Action::ExileFromHand {
                     card: object(card)?,
+                },
+                Action::UnlockDoor { permanent, half } => Action::UnlockDoor {
+                    permanent: object(permanent)?,
+                    half: *half,
                 },
                 Action::PlayLandBackFace { object: id } => Action::PlayLandBackFace {
                     object: object(id)?,
@@ -715,6 +735,19 @@ impl RootHandleMap {
         }
         sampled.id = captured.id.clone();
         sampled.candidates.clone_from(&captured.candidates);
+        // The hint names sampled candidate positions; restate them in the
+        // captured order the candidates were just restored to.
+        if let Some(ManaHint::ShortCasts { candidates }) = &mut sampled.mana_hint {
+            for c in candidates.iter_mut() {
+                *c = map
+                    .indices
+                    .iter()
+                    .position(|i| i == c)
+                    .ok_or_else(|| invariant("sample hint names an unmapped action"))?
+                    as u32;
+            }
+            candidates.sort_unstable();
+        }
         if let Some(context) = &mut renamed.decision_context {
             context.candidates = map
                 .indices

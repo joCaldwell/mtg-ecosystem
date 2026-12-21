@@ -2,7 +2,7 @@
 //! "[Player] manifests dread" (CR 701.62).
 //! The cards are bound without being shown to anyone and put onto the
 //! battlefield face down one at a time under the manifesting player's
-//! control (CR 701.40a, 701.40e). Cloak and any other player, zone or count
+//! control (CR 701.40a, 701.40e). Cloak (CR 701.58) uses the same prefix. Other players, zone or count
 //! reject under `verb:manifest:<detail>`.
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
@@ -18,13 +18,13 @@ fn reject(detail: &str) -> Failure {
 /// step named, manifest the top fixed positive number of cards of their own
 /// library.
 pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let ast::Effect::Variant27(manifest) = s else {
         return Err(reject("unlowered"));
     };
-    if manifest.effect != ast::EffectVariant27Effect::Manifest {
-        return Err(reject("cloak"));
-    }
+    let ward = match manifest.effect {
+        ast::EffectVariant27Effect::Manifest => false,
+        ast::EffectVariant27Effect::Cloak => true,
+    };
     reads_only(s, &["who", "what"])?;
     let ast::ObjectRef::LibraryCards(prefix) = manifest.what.as_ref() else {
         return Err(reject("library_prefix"));
@@ -78,10 +78,14 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
                         object: Ref::BoundVar { id: member.id() },
                     },
                     to: Destination::Battlefield {
+                        attacking: None,
                         controller: player,
                         tapped: false,
                         counters: vec![],
-                        face_down: true,
+                        face_down: Some(kir::FaceDownEntry {
+                            listing: None,
+                            ward,
+                        }),
                     },
                 })),
             }),
@@ -97,7 +101,6 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
 /// when nothing was manifested.
 pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
     use kir::{ChoiceBy, ChoiceDomain, Domain, Node};
-    uncounted(cx)?;
     let ast::Effect::ManifestDread(dread) = s else {
         return Err(step("manifest-dread", "unlowered"));
     };
@@ -134,10 +137,14 @@ pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
                 object: Ref::BoundVar { id: member.id() },
             },
             to: Destination::Battlefield {
+                attacking: None,
                 controller: player.clone(),
                 tapped: false,
                 counters: vec![],
-                face_down: true,
+                face_down: Some(kir::FaceDownEntry {
+                    listing: None,
+                    ward: false,
+                }),
             },
         })),
     };

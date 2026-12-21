@@ -6,8 +6,8 @@
 //! satisfy, relative to the ability's controller ("you", CR 109.5) and its
 //! source: [`Atom::Is`] and [`Atom::IsNot`] compare the event's object with
 //! [`Ref::Source`] (CR 201.5) or [`Ref::AttachedTo`] (CR 301.5, 303.4). A
-//! player operand is "you", each opponent or each player: the player the
-//! event names must be one of them.
+//! player operand names "you", each opponent, each player or the enchanted
+//! player (CR 303.4m).
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -60,7 +60,9 @@ pub enum BlockingSubject {
 /// CR 508.1b, 508.3a–e: the player or planeswalker that was actually
 /// attacked. The two branches are alternatives, each specific to its kind
 /// of destination. The planeswalker's controller is read at the event.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct AttackDefenderTest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -69,13 +71,31 @@ pub struct AttackDefenderTest {
     pub planeswalker_controller: Option<PlayerExpr>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+impl AttackDefenderTest {
+    /// CR 506.2, 508.1b: an object filter can compare a destination
+    /// with "you", your opponents or any player using the combat record.
+    pub fn filter_readable(&self) -> bool {
+        let readable = |who: &PlayerExpr| {
+            *who == PlayerExpr::EachPlayer || who.is_you() || who.is_opponents_of_you()
+        };
+        matches!(&self.player, Some(AttackPlayerTest::Player { who }) if readable(who))
+            && self.planeswalker_controller.as_ref().is_none_or(readable)
+    }
+
+    /// CR 506.4, 613.1b: a planeswalker destination depends on another
+    /// permanent's presence and control. Keep unknown tests conservative.
+    pub fn filter_reads_board(&self) -> bool {
+        self.planeswalker_controller.is_some() || !self.filter_readable()
+    }
+}
+
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "test", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AttackPlayerTest {
     Player {
         who: PlayerExpr,
     },
-    AttachedPlayer,
     /// CR 702.105a: most life among all players still in the game, including ties.
     MostLife,
 }
@@ -115,9 +135,12 @@ pub enum ActionSubject {
 pub enum ObjectStatus {
     FaceUp,
     Designated(ObjectDesignation),
+    /// CR 717.2a: the source became this level.
+    ClassLevel(u8),
 }
 
 /// One event an ordinary triggered ability triggers on (CR 603.2).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EventPattern {
@@ -142,7 +165,16 @@ pub enum EventPattern {
     },
     /// CR 603.6a: a permanent enters the battlefield. Its object is matched
     /// on the battlefield the event results in.
-    Enters { object: Pred },
+    Enters {
+        object: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<HistoryZone>,
+        /// CR 111.1-2, 701.7a: only a token's creation. A resolving
+        /// permanent-spell copy becomes a token without being created
+        /// (CR 111.13).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        created: bool,
+    },
     /// CR 700.4, 603.10a: a permanent is put into a graveyard from the
     /// battlefield. Its object is matched on the battlefield immediately
     /// before the event, including a source that dies at the same time.
@@ -177,6 +209,9 @@ pub enum EventPattern {
     AttackDeclaration {
         player: PlayerExpr,
         attackers: Pred,
+        /// CR 508.3a, 603.2c: an attacker required in addition to the counted attackers.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        including: Option<Pred>,
         cmp: Cmp,
         count: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -304,16 +339,16 @@ pub enum EventPattern {
         subject: ActionSubject,
         action: KeywordAction,
     },
-    /// CR 603.6c, 603.2: a card moves between zones other than the
-    /// battlefield: "a card leaves your graveyard", "a card is put into a
-    /// graveyard from anywhere other than the battlefield". Each moved card
-    /// is one occurrence (CR 603.2c). A move from a graveyard looks back
-    /// (CR 603.10a) and `object` is matched on the card in that graveyard;
-    /// otherwise on the card in its public destination (CR 400.7e). Both read
-    /// printed characteristics only (CR 109.4). (D) The battlefield is never
-    /// `from` or `to`, and without `from`, `not_from` is the battlefield:
-    /// [`Self::Enters`], [`Self::Dies`] and [`Self::LeavesBattlefield`] own
-    /// battlefield moves. Without `from` a graveyard, `to` is a graveyard.
+    /// CR 603.2c, 603.6c, 603.10a: one occurrence per card. A card
+    /// leaving a graveyard is matched there before the move. A card put
+    /// into a graveyard "from anywhere" is matched there after the move
+    /// (CR 400.7e), even when it came from the battlefield.
+    /// (D) Match printed characteristics, card identity and ownership
+    /// (CR 108.2, 400.3). A graveyard is the origin or destination.
+    /// [`Self::Dies`] and [`Self::LeavesBattlefield`] own explicit
+    /// battlefield origins.
+    /// Without an origin, `not_from` may exclude the battlefield. With
+    /// neither restriction, `object` must exclude tokens (CR 111.6–7).
     Moves {
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         object: Pred,
@@ -332,6 +367,14 @@ pub enum EventPattern {
         /// from the battlefield (CR 700.4).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         without_dying: bool,
+
+        /// CR 603.6c: "is put into [zone] from the battlefield": the zone
+        /// the permanent's card moved to; none is any zone. A face-down
+        /// exile still fires the trigger, but the exiled card is a new
+        /// hidden object, so the effect finds no successor and does
+        /// nothing (CR 400.7e, 406.3a; as for a milled face-down card).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<HistoryZone>,
     },
     /// CR 509.3a: a creature is declared as a blocker, once per declaration
     /// however many attackers it blocks; matched as it was before.
@@ -397,7 +440,7 @@ impl EventPattern {
         match self {
             Self::CounterThreshold { object, .. }
             | Self::CountersPlaced { object, .. }
-            | Self::Enters { object }
+            | Self::Enters { object, .. }
             | Self::Dies { object }
             | Self::BecomesTapped { object, .. }
             | Self::KeywordAction {
@@ -407,9 +450,6 @@ impl EventPattern {
             | Self::BecomesStatus { object, .. }
             | Self::Attacks {
                 attacker: object, ..
-            }
-            | Self::AttackDeclaration {
-                attackers: object, ..
             }
             | Self::AttacksAlone { attacker: object }
             | Self::AttacksWithGreaterPower { attacker: object }
@@ -427,6 +467,16 @@ impl EventPattern {
             | Self::Blocks { blocker: object }
             | Self::BecomesBlocked { attacker: object }
             | Self::IsDealtDamage { object, .. } => f(object),
+            Self::AttackDeclaration {
+                attackers,
+                including,
+                ..
+            } => {
+                f(attackers);
+                if let Some(required) = including {
+                    f(required);
+                }
+            }
             Self::Cast { spell, target, .. } => {
                 f(spell);
                 f(target);
@@ -462,6 +512,136 @@ impl EventPattern {
         }
     }
 
+    /// CR 303.4m: whether matching this event needs the Aura's player host.
+    pub fn names_enchanted_player(&self) -> bool {
+        use EventPattern::*;
+        let named = |p: &PlayerExpr| {
+            matches!(
+                p,
+                PlayerExpr::Is {
+                    who: Ref::AttachedPlayer
+                }
+            )
+        };
+        let filter = |p: &Pred| {
+            any_atom(p, &|a| {
+                matches!(a, Atom::ControlledBy { player }
+                    | Atom::OwnedBy { player }
+                    | Atom::CommanderOf { player } if named(player))
+            })
+        };
+        let destination = |d: &AttackDefenderTest| {
+            matches!(&d.player, Some(AttackPlayerTest::Player { who }) if named(who))
+                || d.planeswalker_controller.as_ref().is_some_and(named)
+        };
+        match self {
+            AnyOf { first, second } => {
+                first.names_enchanted_player() || second.names_enchanted_player()
+            }
+            Grouped { pattern, .. } => pattern.names_enchanted_player(),
+            CountersPlaced { object, placer, .. } => {
+                filter(object) || placer.as_ref().is_some_and(named)
+            }
+            BecomesTapped {
+                object,
+                activator,
+                payment,
+                ..
+            } => {
+                filter(object)
+                    || activator.as_ref().is_some_and(named)
+                    || payment.as_ref().is_some_and(|p| filter(&p.source))
+            }
+            Attacks { attacker, defender } => {
+                filter(attacker) || defender.as_ref().is_some_and(destination)
+            }
+            AttackDeclaration {
+                player,
+                attackers,
+                including,
+                defender,
+                ..
+            } => {
+                named(player)
+                    || filter(attackers)
+                    || including.as_ref().is_some_and(filter)
+                    || defender.as_ref().is_some_and(destination)
+            }
+            Cast {
+                caster,
+                spell,
+                target,
+                ..
+            } => named(caster) || filter(spell) || filter(target),
+            Copy {
+                copier: player,
+                spell: object,
+            }
+            | Activates {
+                player,
+                source: object,
+                ..
+            }
+            | BecomesTarget {
+                by: player, object, ..
+            }
+            | Sacrifices { player, object }
+            | LandPlayed {
+                player,
+                land: object,
+                ..
+            }
+            | Discards {
+                player,
+                card: object,
+                ..
+            }
+            | Mills {
+                player,
+                card: object,
+            } => named(player) || filter(object),
+            StepBegins { active: player, .. }
+            | Draws { player }
+            | GainsLife { player }
+            | CoinFlip { player, .. }
+            | KeywordAction {
+                subject: ActionSubject::Player(player),
+                ..
+            } => named(player),
+            BlockingPair {
+                attacker, blocker, ..
+            } => filter(attacker) || filter(blocker),
+            DealsDamage {
+                source,
+                recipient,
+                permanent_recipient,
+                ..
+            } => {
+                filter(source)
+                    || recipient.as_ref().is_some_and(named)
+                    || permanent_recipient.as_ref().is_some_and(filter)
+            }
+            CounterThreshold { object, .. }
+            | Enters { object, .. }
+            | Dies { object }
+            | BecomesStatus { object, .. }
+            | AttacksAlone { attacker: object }
+            | AttacksWithGreaterPower { attacker: object }
+            | AttacksUnblocked { attacker: object }
+            | ManaSpent { spell: object }
+            | KeywordAction {
+                subject: ActionSubject::Object(object),
+                ..
+            }
+            | Moves { object, .. }
+            | LeavesBattlefield { object, .. }
+            | Blocks { blocker: object }
+            | BecomesBlocked { attacker: object }
+            | IsDealtDamage { object, .. } => filter(object),
+            LinkedStaticApplied { .. } => false,
+        }
+    }
+
     pub fn alternatives(&self) -> impl Iterator<Item = &Self> {
         let mut next = Some(self);
         let mut remaining = Vec::new();
@@ -487,6 +667,20 @@ impl EventPattern {
                 Self::Dies { .. } | Self::Sacrifices { .. } | Self::LeavesBattlefield { .. }
             ),
         })
+    }
+
+    /// CR 107.3e: every alternative is a cast of a spell whose mana cost
+    /// contains `{X}`, so the cast it names announced an X.
+    pub fn casts_x_spell(&self) -> bool {
+        self.alternatives().all(|event| {
+            matches!(event, Self::Cast { spell, .. } if spell.0.contains(&Atom::ManaCostX {}))
+        })
+    }
+
+    /// CR 603.6e, 603.10a: the source's host dies or leaves the battlefield.
+    pub fn host_departs(&self) -> bool {
+        matches!(self, Self::Dies { object } | Self::LeavesBattlefield { object, .. }
+            if object.0.contains(&Atom::Is { object: Ref::AttachedTo }))
     }
 
     pub fn casts_source(&self) -> bool {
@@ -624,12 +818,13 @@ impl EventPattern {
 
     /// CR 603.2, 603.10: a printed "while" is read in the state immediately
     /// after its event. A look-back event ([`Self::looks_back`], CR 603.10a)
-    /// would read it before the event, a cast event as the spell becomes
-    /// cast (CR 601.2i), and a copy event as the copy is put on the stack
-    /// (CR 707.10); none has a gate reader.
+    /// would read it before the event, and a copy event as the copy is put
+    /// on the stack (CR 707.10); neither has a gate reader. A spell's own
+    /// cast reads it as that spell becomes cast (CR 601.2i); another spell's
+    /// cast has no gate reader.
     pub fn supports_trigger_gate(&self) -> bool {
         !self.looks_back()
-            && !self.observes_cast()
+            && (!self.observes_cast() || self.casts_source())
             && !self
                 .alternatives()
                 .any(|event| matches!(event, Self::Copy { .. } | Self::Activates { .. }))
@@ -655,14 +850,15 @@ impl EventPattern {
                 },
                 Role::AbilitySource,
             )
-            | (Self::Enters { object }, Role::Entered)
-            | (Self::Dies { object }, Role::Died)
+            | (Self::Enters { object, .. }, Role::Entered)
+            | (Self::Dies { object }, Role::Died | Role::LeftBattlefield)
             | (Self::LeavesBattlefield { object, .. }, Role::LeftBattlefield)
             | (Self::Sacrifices { object, .. }, Role::Sacrificed)
             | (Self::DealsDamage { source: object, .. }, Role::DealtDamage)
             | (Self::IsDealtDamage { object, .. }, Role::Damaged)
             | (Self::Cast { spell: object, .. }, Role::CastSpell)
             | (Self::Copy { spell: object, .. }, Role::CastSpell)
+            | (Self::ManaSpent { spell: object }, Role::CastSpell)
             | (
                 Self::BecomesTapped {
                     object,
@@ -723,9 +919,16 @@ impl EventPattern {
                 by: EventGroupBy::Source,
                 pattern,
             } if role == EventObjectRole::DealtDamage => pattern.supplies_object(role),
-            _ if role == EventObjectRole::ZoneChangeSuccessor => {
-                matches!(event, Self::Enters { .. } | Self::Dies { .. })
-            }
+            // CR 400.7, 603.6c: a leave names its card's public zone.
+            _ if role == EventObjectRole::ZoneChangeSuccessor => matches!(
+                event,
+                Self::Enters { .. }
+                    | Self::Dies { .. }
+                    | Self::LeavesBattlefield {
+                        to: Some(HistoryZone::Exile),
+                        ..
+                    }
+            ),
             _ => event.object_role_predicate(role).is_some(),
         })
     }
@@ -764,7 +967,26 @@ impl EventPattern {
     /// appearance in this role.
     pub(super) fn supplies_battlefield_members(&self, role: EventObjectRole) -> bool {
         self.alternatives().all(|event| {
-            matches!(event, Self::Grouped { pattern, .. } if pattern.supplies_battlefield_object(role))
+            match event {
+                Self::Grouped { pattern, .. } => pattern.supplies_battlefield_object(role),
+                // CR 508.1m: the whole declaration, without partitioning
+                // or filtering the attackers by controller or destination.
+                Self::AttackDeclaration {
+                    attackers,
+                    defender: None,
+                    per_defender: false,
+                    ..
+                } => {
+                    role == EventObjectRole::Attacked
+                        && matches!(
+                            attackers.0.as_slice(),
+                            [] | [Atom::Type {
+                                kind: CardKind::Creature
+                            }]
+                        )
+                }
+                _ => false,
+            }
         })
     }
 
@@ -804,7 +1026,17 @@ impl EventPattern {
             Role::TargetingPlayer => matches!(event, Self::BecomesTarget { .. }),
             Role::DefendingPlayer => matches!(
                 event,
-                Self::Attacks { .. } | Self::AttacksUnblocked { .. } | Self::BecomesBlocked { .. }
+                Self::Attacks { .. }
+                    | Self::AttacksUnblocked { .. }
+                    | Self::BecomesBlocked { .. }
+                    | Self::AttackDeclaration {
+                        per_defender: true,
+                        defender: Some(AttackDefenderTest {
+                            player: Some(_),
+                            planeswalker_controller: None
+                        }),
+                        ..
+                    }
             ),
             Role::AttackingPlayer => {
                 matches!(event, Self::Attacks { .. } | Self::AttackDeclaration { .. })
@@ -813,7 +1045,11 @@ impl EventPattern {
                 event,
                 Self::AttackDeclaration {
                     defender: Some(AttackDefenderTest {
-                        player: Some(AttackPlayerTest::AttachedPlayer),
+                        player: Some(AttackPlayerTest::Player {
+                            who: PlayerExpr::Is {
+                                who: Ref::AttachedPlayer
+                            }
+                        }),
                         planeswalker_controller: None,
                     }),
                     per_defender: true,
@@ -888,7 +1124,7 @@ impl EventPattern {
     /// The predicate on the event's object, when the event has one.
     pub fn object(&self) -> Option<&Pred> {
         match self {
-            Self::Enters { object }
+            Self::Enters { object, .. }
             | Self::CounterThreshold { object, .. }
             | Self::CountersPlaced { object, .. }
             | Self::Dies { object }
@@ -955,12 +1191,16 @@ impl EventPattern {
     /// "When this permanent enters" (CR 603.6a, 201.5).
     pub fn self_enters() -> Self {
         Self::Enters {
+            from: None,
+            created: false,
             object: Pred::source(),
         }
     }
     /// "Whenever another creature enters" (CR 603.6a, 201.5).
     pub fn other_creature_enters() -> Self {
         Self::Enters {
+            from: None,
+            created: false,
             object: Pred(vec![
                 Atom::Type {
                     kind: CardKind::Creature,
@@ -974,6 +1214,8 @@ impl EventPattern {
     /// "Whenever a land you control enters" (CR 603.6a, 109.5).
     pub fn controlled_land_enters() -> Self {
         Self::Enters {
+            from: None,
+            created: false,
             object: Pred::lands_you_control(Context::Triggered),
         }
     }
@@ -1053,23 +1295,29 @@ fn event_players(player: &PlayerExpr) -> bool {
                 who: Ref::Controller {
                     role: ControllerRole::AbilityController
                 }
+            } | PlayerExpr::Is {
+                who: Ref::AttachedPlayer
             } | PlayerExpr::EachPlayer
         )
 }
 
 /// The atoms an event's object predicate may use. Each one is evaluated on
 /// the event's frozen or current object facts without an invocation: card
-/// types, supertypes, subtypes, colors, keywords, fixed power, toughness and
-/// mana value comparisons, tapped status, tokens, control by an event
-/// player expression and identity with the source or its host.
+/// types, supertypes, subtypes, colors, keywords, fixed power, toughness,
+/// mana value and counter comparisons, tapped status, tokens, control by an event
+/// player expression, a graveyard card's or created token's owner, and
+/// identity with the source or its host.
 fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
     let ok = match atom {
+        Atom::FaceUp | Atom::FaceDown => reads.permanent,
+        Atom::ClassLevel { .. } => false,
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::Legendary
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::ManaCostX {}
         | Atom::Color { .. }
         | Atom::NotColor { .. }
         | Atom::Designated { .. }
@@ -1084,9 +1332,14 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
             crate::cast_subtype::subtype_spelling(subtype)
         }
         Atom::ControlledBy { player } => event_players(player),
+        Atom::OwnedBy { player } => {
+            (reads.graveyard_owner && *player == PlayerExpr::opponents(Context::Triggered))
+                || (reads.token_owner && *player == PlayerExpr::you(Context::Triggered))
+        }
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
+        Atom::Counters { counter, value, .. } => counter_test_valid(counter.as_ref(), value),
         Atom::Is { object } | Atom::IsNot { object } => {
             matches!(object, Ref::Source | Ref::AttachedTo)
         }
@@ -1109,11 +1362,10 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         // information, which no name reader supplies.
         Atom::Named { .. }
         | Atom::NotNamed { .. }
-        | Atom::OwnedBy { .. }
         | Atom::SharesValue { .. }
-        | Atom::Attacking
+        | Atom::Attacking { .. }
+        | Atom::Unblocked
         | Atom::Blocking
-        | Atom::Counters { .. }
         | Atom::Equipped
         | Atom::Modified
         | Atom::SourceChosenColor {}
@@ -1151,10 +1403,15 @@ fn type_comparison_set(set: &SetExpr) -> bool {
 /// What an event's object predicate may read beyond its own facts.
 #[derive(Clone, Copy, Default)]
 struct ObjectReads {
+    permanent: bool,
     /// CR 903.3: the commander designation of the physical permanent.
     commander: bool,
     /// CR 607.2d: the source's linked creature-type choice.
     linked_type: bool,
+    /// CR 400.3: a graveyard destination identifies the card's owner.
+    graveyard_owner: bool,
+    /// CR 111.2: a created token's owner is the player who created it.
+    token_owner: bool,
 }
 
 fn event_pred(pred: &Pred, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
@@ -1201,14 +1458,36 @@ pub fn check_event(
     linked_type: bool,
 ) -> Result<(), KirError> {
     check_event_branches(pattern, (attachment, linked_type), 0, None)?;
-    if matches!(pattern, EventPattern::AnyOf { .. })
-        && pattern
-            .alternatives()
-            .any(|branch| matches!(branch, EventPattern::Grouped { .. }))
-    {
-        return Err(KirError::Scope(
-            "grouped alternatives must share a membership boundary".into(),
-        ));
+    // CR 603.2c, 700.1: a group and a sibling must never claim the same
+    // actual member. Entry and damage have distinct event kinds. Graveyard
+    // movement can overlap other zone events, so keep it standalone.
+    if matches!(pattern, EventPattern::AnyOf { .. }) {
+        use EventPattern::*;
+        let (mut entry, mut damage) = (None, None);
+        let overlap =
+            || KirError::Scope("grouped alternatives must share a membership boundary".into());
+        for branch in pattern.alternatives() {
+            // check_event_branches proves each group's members are homogeneous.
+            let (member, grouped) = match branch {
+                Grouped { pattern, .. } => (pattern.alternatives().next().unwrap(), true),
+                event => (event, false),
+            };
+            let previous = match member {
+                Enters { .. } => &mut entry,
+                DealsDamage { .. } | IsDealtDamage { .. } => &mut damage,
+                _ if grouped => return Err(overlap()),
+                // CR 305.1, 603.6a: playing a land or moving a card out
+                // of a graveyard can be the very same entry.
+                LandPlayed { .. } | Moves { to: None, .. } => &mut entry,
+                _ => continue,
+            };
+            if previous
+                .replace(grouped)
+                .is_some_and(|prior| prior || grouped)
+            {
+                return Err(overlap());
+            }
+        }
     }
     if pattern.functioning_zone().is_none() {
         return Err(KirError::Scope(
@@ -1228,7 +1507,7 @@ pub fn check_additional_trigger_cause(cause: &EventPattern) -> Result<(), KirErr
     let identity = |pred: &Pred| mentions(pred, Ref::Source) || mentions(pred, Ref::AttachedTo);
     for event in cause.alternatives() {
         let reads_identity = match event {
-            EventPattern::Enters { object } => identity(object),
+            EventPattern::Enters { object, .. } => identity(object),
             EventPattern::Cast {
                 spell,
                 targets_source,
@@ -1276,14 +1555,41 @@ fn check_event_branches(
             let entry = *by == EventGroupBy::Event
                 && pattern
                     .alternatives()
-                    .all(|leaf| matches!(leaf, EventPattern::Enters { .. }));
-            return if damage || entry {
+                    .all(|leaf| matches!(leaf, EventPattern::Enters { from: None, .. }));
+            // CR 603.2c, 603.10a: one card filter and one observer view.
+            // The leaf audit above proves the specified zone is a graveyard.
+            let moved = *by == EventGroupBy::Event
+                && matches!(pattern.as_ref(), EventPattern::Moves {
+                    object, from, not_from: None, to,
+                } if from.is_some() != to.is_some() && object.0.contains(&Atom::NotToken));
+            return if damage || entry || moved {
                 Ok(())
             } else {
                 Err(KirError::Scope(
                     "event lacks a supported group membership".into(),
                 ))
             };
+        }
+        EventPattern::Enters {
+            from: Some(_),
+            created: true,
+            ..
+        } => {
+            return Err(KirError::Scope("created entry with an origin zone".into()));
+        }
+        EventPattern::Enters {
+            object,
+            from: Some(zone),
+            ..
+        } => {
+            if !zone.is_entry_origin() {
+                return Err(KirError::Unaudited("entry origin".into()));
+            }
+            if mentions(object, Ref::AttachedTo) {
+                return Err(KirError::Unaudited(
+                    "entry origin on an attachment host".into(),
+                ));
+            }
         }
         // CR 607.2d: the becomes-target matcher reads no linked answer, so
         // a chosen type there would match nothing.
@@ -1319,17 +1625,30 @@ fn check_event_branches(
         } => {
             return Err(KirError::Scope("competing cast-origin zones".into()));
         }
-        // Battlefield moves are Enters, Dies and LeavesBattlefield; a move
-        // seen in a hidden destination would leak the card (CR 400.2).
+        // CR 400.2, 603.6c: read a public graveyard. Without any origin
+        // restriction even a dying token could reach it (CR 111.7).
         EventPattern::Moves {
-            from, not_from, to, ..
+            object,
+            from,
+            not_from,
+            to,
         } if *from == Some(HistoryZone::Battlefield)
-            || (from.is_none() && *not_from != Some(HistoryZone::Battlefield))
+            || not_from.is_some_and(|zone| zone != HistoryZone::Battlefield)
+            || (from.is_none() && not_from.is_none() && !object.0.contains(&Atom::NotToken))
             || !from.is_some_and(HistoryZone::is_graveyard)
                 && !to.is_some_and(HistoryZone::is_graveyard)
             || to.is_some_and(|to| !to.is_graveyard()) =>
         {
             return Err(KirError::Unaudited("moves zones".into()));
+        }
+        // CR 603.6c, 700.4: a leave into exile only; a death is `Dies`, and
+        // "without dying" names no destination.
+        EventPattern::LeavesBattlefield {
+            to: Some(to),
+            without_dying,
+            ..
+        } if *to != HistoryZone::Exile || *without_dying => {
+            return Err(KirError::Unaudited("leave destination".into()));
         }
         EventPattern::DealsDamage {
             permanent_recipient: Some(_),
@@ -1407,6 +1726,17 @@ fn check_event_branches(
     {
         return Err(KirError::Scope("keyword action subject".into()));
     }
+    if (!attachment
+        || matches!(
+            pattern,
+            EventPattern::BecomesTarget { .. } | EventPattern::ManaSpent { .. }
+        ))
+        && pattern.names_enchanted_player()
+    {
+        return Err(KirError::Scope(
+            "enchanted player without an event host".into(),
+        ));
+    }
     let players: &[&PlayerExpr] = match pattern {
         EventPattern::Cast { caster, .. } => &[caster],
         EventPattern::Copy { copier, .. } => &[copier],
@@ -1454,13 +1784,10 @@ fn check_event_branches(
         {
             return Err(KirError::Unaudited("attack defender selector".into()));
         }
-        if !attachment && defender.player == Some(AttackPlayerTest::AttachedPlayer) {
-            return Err(KirError::Scope(
-                "attached player event without a host".into(),
-            ));
-        }
     }
     if let EventPattern::AttackDeclaration {
+        attackers,
+        including,
         cmp,
         count,
         per_defender,
@@ -1470,6 +1797,16 @@ fn check_event_branches(
     {
         if *count == 0 || *cmp == Cmp::AtMost {
             return Err(KirError::Unaudited("attack declaration count".into()));
+        }
+        // CR 508.3a, 603.2c: the source must attack in this declaration
+        // and cannot itself satisfy any part of the count of other attackers.
+        if let Some(required) = including
+            && (*required != Pred::source()
+                || *per_defender
+                || defender.is_some()
+                || !excludes_source(attackers))
+        {
+            return Err(KirError::Unaudited("attack declaration inclusion".into()));
         }
         if *per_defender && defender.is_none() {
             return Err(KirError::Unaudited(
@@ -1497,7 +1834,7 @@ fn check_event_branches(
             0,
             ObjectReads {
                 commander: attachment,
-                linked_type: false,
+                ..ObjectReads::default()
             },
         )?;
     }
@@ -1565,17 +1902,38 @@ fn check_event_branches(
     };
     if let Some(object) = object {
         // CR 903.3: these event appearances prove the physical permanent
-        // whose designation is read. Composite objects are not admitted.
+        // or cast card whose designation is read. Composite objects are not
+        // admitted.
         let commander = matches!(
             pattern,
-            EventPattern::Enters { .. } | EventPattern::Attacks { .. }
+            EventPattern::Enters { .. }
+                | EventPattern::Attacks { .. }
+                | EventPattern::ManaSpent { .. }
         );
         check_event_object(
             object,
             attachment,
             ObjectReads {
+                permanent: matches!(
+                    pattern,
+                    EventPattern::Enters { .. }
+                        | EventPattern::Dies { .. }
+                        | EventPattern::LeavesBattlefield { .. }
+                        | EventPattern::Sacrifices { .. }
+                        | EventPattern::BecomesTapped { .. }
+                        | EventPattern::Attacks { .. }
+                        | EventPattern::Blocks { .. }
+                ),
                 commander,
                 linked_type,
+                graveyard_owner: matches!(
+                    pattern,
+                    EventPattern::Moves {
+                        to: Some(HistoryZone::Graveyard),
+                        ..
+                    }
+                ),
+                token_owner: matches!(pattern, EventPattern::Enters { created: true, .. }),
             },
         )?;
         // CR 601.2i: a spell is never this permanent or its host.
@@ -1614,8 +1972,9 @@ fn check_event_branches(
             return Err(KirError::Unaudited("event status atom".into()));
         }
         // CR 701.9a, 109.1: a discarded card in a graveyard or exile has
-        // printed characteristics only: no controller, status or token
-        // facts. It is this object only for "when you discard this card",
+        // printed characteristics only. Moves also check card identity
+        // and graveyard ownership. The source is the discarded card only
+        // for "when you discard this card",
         // which functions from the graveyard (CR 702.29c); otherwise only
         // "another" names the source.
         if (matches!(pattern, EventPattern::Discards { .. }) && *object != Pred::source()
@@ -1624,6 +1983,11 @@ fn check_event_branches(
                 EventPattern::Moves { .. } | EventPattern::Mills { .. }
             ))
             && any_atom(object, &|a| {
+                if matches!(pattern, EventPattern::Moves { .. })
+                    && matches!(a, Atom::NotToken | Atom::OwnedBy { .. })
+                {
+                    return false;
+                }
                 !matches!(
                     a,
                     Atom::Type { .. }
@@ -1637,6 +2001,7 @@ fn check_event_branches(
                         | Atom::NotLegendary
                         | Atom::Basic
                         | Atom::NotBasic
+                        | Atom::ManaCostX {}
                         | Atom::ManaValue { .. }
                         | Atom::AnyOf { .. }
                         | Atom::IsNot {
@@ -1685,6 +2050,7 @@ fn check_event_branches(
         // CR 702.37e: the collector observes only the source turning face up.
         if let EventPattern::BecomesStatus { status, .. } = pattern
             && (*object != Pred::source()
+                || matches!(status, ObjectStatus::ClassLevel(0 | 1))
                 || *status == ObjectStatus::Designated(ObjectDesignation::Goaded))
         {
             return Err(KirError::Unaudited("source status transition".into()));

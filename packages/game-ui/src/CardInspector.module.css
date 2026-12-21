@@ -10,17 +10,6 @@
 .top button { flex: none; padding-inline: var(--game-space-2); font-size: var(--game-text-small); }
 .title { font-size: 1.1875rem; margin: 0; }
 .zone { font-size: var(--game-text-small); color: var(--game-muted); margin-block: var(--game-space-2) var(--game-space-3); }
-.print {
-  display: block;
-  inline-size: min(100%, 16rem);
-  aspect-ratio: 5 / 7;
-  object-fit: contain;
-  margin-block: var(--game-space-4) 0;
-  border-radius: var(--game-radius);
-  background: var(--game-panel);
-  visibility: hidden;
-}
-.print[data-loaded] { visibility: visible; }
 .face { border-block: 1px solid var(--game-line); padding-block: var(--game-space-3); }
 .mana { margin: 0; font-size: var(--game-text-small); color: var(--game-soft); }
 .type { font-weight: 600; font-size: var(--game-text-body); color: var(--game-soft); }

@@ -1,5 +1,4 @@
-import type { ClientConfig } from '../generated/client_config.js';
-import type { PresentationDescriptor } from '../generated/presentation_descriptor.js';
+import type { ClientConfig, PresentationDescriptor } from '../generated/protocol-types.js';
 import type { PresentationArtifact } from '../generated/presentation.js';
 import { client_configValidator, presentation_descriptorValidator, presentationValidator } from '../generated/validators.js';
 import { PRESENTATION_SCHEMA_SHA256, PRESENTATION_PRODUCER_SHA256 } from '../generated/presentation-identity.ts';

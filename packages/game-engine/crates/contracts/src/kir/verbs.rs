@@ -2,14 +2,46 @@
 use super::*;
 use crate::{ManaProduction, ManaUnitRule};
 
+mod changes;
+mod continuous;
+mod counters;
+mod movement;
+mod play;
+mod rules;
+mod tokens;
+
+pub use changes::{
+    Change, ChangeOp, ColorsValue, CopyException, EmblemText, GrantedAbility, Layer, SubtypeFamily,
+    Supertype,
+};
+pub use continuous::{CombatProhibitionScope, ContinuousKind, Until};
+pub use counters::{
+    CounterKind, CounterPart, CounterSelection, EntryCounter, ObjectDesignation, PlayerCounterKind,
+    SplitHalf, plain_counter_name,
+};
+pub use movement::{
+    AttackEntry, Destination, FaceChange, FaceDownEntry, FaceDownListing,
+    LibraryPartitionDestination, SearchGroup, SearchSpec, SelectionZone,
+};
+pub use play::{PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, TurnUseLimit};
+pub use rules::{
+    DelayedEvent, DestroyedInstead, InstallableRule, MoveCause, MoveSubject, ReplacementRule,
+};
+pub use tokens::{TokenPart, TokenSpec};
+
 // ---------------------------------------------------------------------------
 // Verb operands
 // ---------------------------------------------------------------------------
 
 /// Who or what damage is dealt to (CR 120.1-120.3).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DamageTo {
+    /// CR 506.4c, 608.2h: the player or planeswalker this object is attacking.
+    Attacked {
+        attacker: Ref,
+    },
     /// One object, player or any-target occurrence.
     Ref {
         who: Ref,
@@ -33,1172 +65,9 @@ pub struct DamageHit {
     pub amount: Amount,
 }
 
-/// CR 122.6: one counter clause, `amount` counters of `counter` on each
-/// object `on` names.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CounterPart {
-    pub on: SetExpr,
-    pub counter: CounterKind,
-    pub amount: Amount,
-}
-
-/// CR 122.6: `amount` counters of `counter` an entering object is given.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EntryCounter {
-    pub counter: CounterKind,
-    pub amount: Amount,
-}
-
-/// CR 611.2c: a rules restriction can name one exact object or apply to a
-/// live class of creatures. It does not grant or remove an ability. A
-/// class is every creature its filter takes at each declaration, "you"
-/// being the player who controlled the spell or ability (CR 109.5).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CombatProhibitionScope<T> {
-    Target { target: T },
-    Matching { filter: Pred },
-}
-
-impl<T> CombatProhibitionScope<T> {
-    /// CR 611.2a, 514.2, 800.4m: the durations a resolving combat
-    /// restriction is admitted with. A named object's restriction lasts until
-    /// cleanup or until its controller's next turn begins (detain, CR
-    /// 701.35a); a class lasts until cleanup. The checker, the stored-effect
-    /// invariant and restore read this one predicate.
-    pub fn admits_until(&self, until: &Until) -> bool {
-        match self {
-            Self::Target { .. } => matches!(until, Until::EndOfTurn | Until::ControllerNextTurn),
-            Self::Matching { .. } => *until == Until::EndOfTurn,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FaceChange {
-    /// CR 701.27, 712.15: expose the other printed face on the same object.
-    OtherPrintedFace,
-    /// CR 708.8: reveal the front face of a face-down permanent.
-    RevealFront,
-}
-
-/// CR 305.1, 601.2, 611.2: what a permission to play an exiled card allows.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum PlayAction {
-    /// Play a land or cast a spell (CR 305.1, 601.2).
-    Play,
-    /// Cast a spell only (CR 601.2).
-    Cast,
-}
-
-/// CR 400.7, 611.2: zone from which a play permission applies.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PlayZone {
-    #[default]
-    Exile,
-    OwnGraveyard,
-    OwnLibraryTop,
-}
-
-/// CR 601.2i: an allowance is used when the authorized action completes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TurnUseLimit {
-    pub maximum: u32,
-    pub only_your_turn: bool,
-}
-
-impl PlayZone {
-    pub fn is_exile(&self) -> bool {
-        *self == Self::Exile
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum LibraryPartitionDestination {
-    Bottom,
-    Graveyard,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Destination {
-    Exile {
-        /// CR 122.6, 702.62a: counters the card is exiled with ("exile it
-        /// with three time counters on it").
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        counters: Vec<EntryCounter>,
-    },
-    /// CR 610.3, 400.7: exile a battlefield object until the invocation's
-    /// source incarnation leaves. Then return the exiled incarnation.
-    #[serde(deserialize_with = "no_operands")]
-    ExileUntilSourceLeaves,
-    ExileLinkedToSource,
-    /// CR 400.3: an object goes to its owner's hand, library or graveyard.
-    #[serde(deserialize_with = "no_operands")]
-    OwnerHand,
-    #[serde(deserialize_with = "no_operands")]
-    OwnerLibraryTop,
-    #[serde(deserialize_with = "no_operands")]
-    OwnerLibraryBottom,
-    /// CR 401.4: several objects go to the bottom of their owners' libraries
-    /// in a random order.
-    #[serde(deserialize_with = "no_operands")]
-    OwnerLibraryBottomRandom,
-    /// CR 701.24c: put one object into its owner's library and shuffle it,
-    /// even when the object changes destination or is no longer present.
-    #[serde(deserialize_with = "no_operands")]
-    OwnerLibraryShuffled,
-    /// Search only: choose one found card to enter tapped under the
-    /// searcher's control, then put the remainder into the owner's hand.
-    #[serde(deserialize_with = "no_operands")]
-    OneTappedRestOwnerHand,
-    #[serde(deserialize_with = "no_operands")]
-    OwnerGraveyard,
-    Battlefield {
-        controller: PlayerExpr,
-        #[serde(default, skip_serializing_if = "is_false")]
-        tapped: bool,
-        /// CR 122.6, 614.1c: counters the entrant is given as it enters,
-        /// placed with its own entry counters.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        counters: Vec<EntryCounter>,
-        /// CR 701.40a, 708.2a: the entrant is manifested, entering face down
-        /// as a 2/2 creature its controller may turn face up for its mana
-        /// cost if it is a creature card (CR 701.40b).
-        #[serde(default, skip_serializing_if = "is_false")]
-        face_down: bool,
-    },
-    /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
-    BattlefieldWithEffects {
-        haste: bool,
-        exile_on_leave: bool,
-    },
-}
-
-impl Destination {
-    /// Counters the moved object enters its new zone with (CR 122.6).
-    pub fn entry_counters(&self) -> &[EntryCounter] {
-        match self {
-            Self::Battlefield { counters, .. } | Self::Exile { counters } => counters,
-            _ => &[],
-        }
-    }
-}
-
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(tag = "counter", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CounterKind {
-    /// CR 122.1a.
-    #[serde(deserialize_with = "no_operands")]
-    PlusOnePlusOne,
-    /// CR 122.1e: intrinsic entry, loyalty payment, damage and proliferate.
-    #[serde(deserialize_with = "no_operands")]
-    Loyalty,
-    #[serde(deserialize_with = "no_operands")]
-    MinusOneMinusOne,
-    /// CR 122.1b: the permanent has this keyword.
-    Keyword {
-        keyword: crate::KeywordAbility,
-    },
-    /// CR 122.1d: untapping removes one instead.
-    #[serde(deserialize_with = "no_operands")]
-    Stun,
-    /// CR 715.2b and 715.4.
-    #[serde(deserialize_with = "no_operands")]
-    Lore,
-    /// CR 702.62a, 701.56a: suspend and time travel read and change them.
-    #[serde(deserialize_with = "no_operands")]
-    Time,
-    Named {
-        name: String,
-    },
-}
-
-/// Counter names the pinned rules give meaning on objects or players: CR
-/// 107.17 ticket, 122.1b keywords, 122.1c shield, 122.1d stun, 122.1e
-/// loyalty, 122.1f poison, 122.1g defense, 122.1h finality, 122.1i rad,
-/// 122.1j hone, 702.24 age, 702.32 fade, 702.62/702.63 time, 711 level,
-/// 715 lore, 107.14 energy, and experience. A [`CounterKind::Named`] is a
-/// counter with none of these meanings (CR 122.1).
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-const RULES_COUNTER_NAMES: &[&str] = &[
-    "age",
-    "decayed",
-    "deathtouch",
-    "defense",
-    "double strike",
-    "energy",
-    "exalted",
-    "experience",
-    "fade",
-    "finality",
-    "first strike",
-    "flying",
-    "haste",
-    "hexproof",
-    "hone",
-    "indestructible",
-    "level",
-    "lifelink",
-    "lore",
-    "loyalty",
-    "menace",
-    "poison",
-    "rad",
-    "reach",
-    "shadow",
-    "shield",
-    "stun",
-    "ticket",
-    "time",
-    "trample",
-    "vigilance",
-];
-
-/// CR 122.1: a lowercase counter name with no rules meaning.
-pub fn plain_counter_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b == b' ' || b == b'-')
-        && !name.starts_with(' ')
-        && !name.ends_with(' ')
-        && !RULES_COUNTER_NAMES.contains(&name)
-}
-
-/// CR 122.5: the kind printed on a transfer or chosen at resolution.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum CounterSelection {
-    Named(CounterKind),
-    Chosen { var: u32 },
-}
-
-/// CR 701.15b, 701.37b: public facts of one incarnation, never abilities.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ObjectDesignation {
-    Monstrous,
-    Goaded,
-    /// CR 701.54a: held only while control lasts.
-    RingBearer,
-}
-
-impl CounterKind {
-    /// CR 122.1: a kind whose complete rules the engine executes. The
-    /// kernel check and every validated state admit exactly these.
-    pub fn admitted(&self) -> bool {
-        match self {
-            Self::PlusOnePlusOne
-            | Self::MinusOneMinusOne
-            | Self::Stun
-            | Self::Lore
-            | Self::Time => true,
-            Self::Keyword { keyword } => crate::supported_keyword_counter(*keyword),
-            // Loyalty placement is derived by the rules. Printed counter
-            // instructions still require their own reviewed lowering.
-            Self::Loyalty => false,
-            Self::Named { name } => plain_counter_name(name),
-        }
-    }
-}
-
-/// Player counters for poison and energy (CR 107.14, 122.1f, 704.5c).
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum PlayerCounterKind {
-    Poison,
-    Energy,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "token", rename_all = "snake_case", deny_unknown_fields)]
-pub enum TokenSpec {
-    /// CR 111.3-111.4: a creature token with exactly these characteristics.
-    Creature { spec: CreatureToken },
-    /// CR 111.10: a predefined token.
-    Predefined { kind: PredefinedToken },
-    /// CR 111.1, 707.2: a token that's a copy of one token on the
-    /// battlefield, read as the step is performed. Its copiable values
-    /// are the original's definition; counters, status and other
-    /// effects are not copied. An original that has left is not copied
-    /// (CR 608.2b).
-    Copy { original: Ref },
-}
-
-/// CR 613.1: the layer a continuous change applies in.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum Layer {
-    /// 613.1a copy effects.
-    Copy,
-    /// 613.1b control-changing effects.
-    Control,
-    /// 613.1c text-changing effects.
-    Text,
-    /// 613.1d type-changing effects.
-    Type,
-    /// 613.1e color-changing effects.
-    Color,
-    /// 613.1f ability-adding and ability-removing effects.
-    Ability,
-    /// 613.4b power/toughness-setting effects.
-    PowerToughnessSet,
-    /// 613.4c power/toughness modifications.
-    PowerToughnessModify,
-}
-
-/// A quoted ability a layer-6 effect grants (CR 113.10, 613.1f).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(
-    tag = "kind",
-    content = "ability",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-pub enum GrantedAbility {
-    /// CR 113.10a, 605.1a: a mana ability.
-    Mana(crate::ManaAbility),
-    /// CR 113.10a, 602.1: an activated ability that uses the stack.
-    Activated(crate::ActivatedAbility),
-    /// CR 113.10a, 603.1: a triggered ability whose source is the
-    /// object that has it, in the ability's functioning zone.
-    Triggered(crate::TriggeredAbility),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Change {
-    /// Layer 7c: a signed modification. A resolving effect reads each
-    /// amount once, as it begins (CR 608.2h, 611.2d); a negative delta is
-    /// `Times { factor: -1 }`.
-    PowerToughness { power: Amount, toughness: Amount },
-    /// Layer 7b (CR 613.4b): a setter can leave either characteristic alone.
-    SetPowerToughness {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        power: Option<Amount>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        toughness: Option<Amount>,
-    },
-    /// Layer 6.
-    AddKeywords { keywords: Vec<KeywordAbility> },
-    /// Layer 6 (CR 113.10b): every instance of each listed keyword the
-    /// recipient has when the change applies.
-    RemoveKeywords { keywords: Vec<KeywordAbility> },
-    /// Layer 6 (CR 113.10, 613.1f): every ability the recipient has when the
-    /// change applies, including intrinsic land mana abilities (CR 305.6).
-    /// With `except_own_grants`, the abilities the same effect grants
-    /// survive ("loses all other abilities").
-    RemoveAllAbilities { except_own_grants: bool },
-    /// Layer 6 (CR 613.1f): the recipient can't have the listed keywords,
-    /// whenever they would be granted.
-    ForbidKeywords { keywords: Vec<KeywordAbility> },
-    /// Layer 6 (CR 113.10, 113.10a, 613.1f): a quoted ability the
-    /// recipients have. It belongs to the object that has it: that object
-    /// pays its costs and "you" is whoever activates it (CR 109.5).
-    GrantAbility { ability: GrantedAbility },
-    /// Layer 5 (CR 105.3, 613.1e): `Set` makes the recipient's colors
-    /// exactly `colors`; `Add` adds them to its other colors.
-    Colors { op: ChangeOp, colors: ColorsValue },
-    /// Layer 4.
-    AddTypes { kinds: Vec<CardKind> },
-    /// CR 205.4b, 613.1d: independent of card types and subtypes.
-    AddSupertype { supertype: Supertype },
-    /// Layer 4 (CR 205.1a-b, 205.3d): add subtypes of one family, keeping
-    /// the existing ones, or replace every subtype of that family. Only a
-    /// recipient of the family's card type has subtypes of it. Replacing
-    /// every land subtype with basic land types (CR 305.7) also removes the
-    /// abilities the land's rules text generates and grants each new type's
-    /// intrinsic mana ability (CR 305.6); granted abilities, other card
-    /// types and supertypes stay.
-    Subtypes {
-        op: ChangeOp,
-        family: SubtypeFamily,
-        subtypes: Vec<String>,
-    },
-    /// Layer 4 (CR 205.1a): the new card types replace the existing ones,
-    /// and subtypes no remaining card type correlates with are removed.
-    /// Supertypes are kept (CR 205.4b).
-    SetCardTypes { kinds: Vec<CardKind> },
-    /// Layer 4 (CR 205.1a): remove card types with their correlated subtypes.
-    RemoveCardTypes { kinds: Vec<CardKind> },
-    /// Layer 4 (CR 205.3m): the recipient is every creature type.
-    AllCreatureTypes,
-    /// Layer 2.
-    Controller { player: PlayerExpr },
-    /// Layer 1 (CR 613.2a, 707.2): the recipient's copiable values become
-    /// those `of` has as the effect begins, and stay fixed while it lasts
-    /// (CR 707.2b, 611.2c), with `exceptions` (CR 707.9). The change list
-    /// holds nothing else.
-    Copy {
-        of: Ref,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        exceptions: Vec<CopyException>,
-    },
-}
-
-/// CR 114.2: stable text for a named emblem, in checked ability order.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EmblemText {
-    pub name: String,
-    pub continuous: String,
-    pub triggered: Vec<String>,
-}
-
-/// CR 707.9: what a copy effect changes in the values it copies; the
-/// exception is part of the copiable values (CR 707.9a).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "exception", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CopyException {
-    /// CR 707.9a: "except it has this ability": the copy also has the
-    /// printed activated ability that made it.
-    ThisAbility {},
-    /// CR 707.9b, 707.9d: the copy also has the card types in `add` ("in
-    /// addition to its other types", so a type-defining ability is still
-    /// copied) and lacks the supertypes in `remove_supertypes`.
-    Types {
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        add: Vec<CardKind>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        remove_supertypes: Vec<Supertype>,
-    },
-    /// CR 707.9a: the copy also has these keyword abilities.
-    Keywords { keywords: Vec<KeywordAbility> },
-}
-
-impl CopyException {
-    /// Whether this exception changes characteristics (CR 707.9b) that a
-    /// copy of these values keeps, with each list nonempty and each
-    /// keyword one the engine applies; `ThisAbility` is resolved by its
-    /// executor.
-    pub fn valid_change(&self) -> bool {
-        match self {
-            Self::ThisAbility {} => false,
-            Self::Types {
-                add,
-                remove_supertypes,
-            } => {
-                (!add.is_empty() || !remove_supertypes.is_empty())
-                    && add
-                        .iter()
-                        .all(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
-            }
-            Self::Keywords { keywords } => crate::supported_temporary_keywords(keywords),
-        }
-    }
-}
-
-/// CR 205.4a: a supertype a copy exception removes.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum Supertype {
-    Legendary,
-    Basic,
-    Snow,
-}
-
-/// CR 105.3, 105.4: the colors a [`Change::Colors`] sets or adds.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ColorsValue {
-    /// The printed colors.
-    Listed { colors: Vec<Color> },
-    /// CR 608.2d, 608.2h: the colors an enclosing decided
-    /// [`Node::Choose`] over [`ValueDomain::Colors`] bound to `var`, chosen
-    /// as the effect is applied and saved with it for as long as it lasts.
-    Chosen { var: u32 },
-    /// CR 607.2d, 614.12: the color the static's source chose as it entered
-    /// (`StaticEffect::ChooseOnEntry`); with none chosen it sets nothing.
-    SourceChosen {},
-}
-
-impl ColorsValue {
-    /// The printed colors; `None` for a value read from a choice.
-    pub fn listed(&self) -> Option<&[Color]> {
-        match self {
-            Self::Listed { colors } => Some(colors),
-            Self::Chosen { .. } | Self::SourceChosen {} => None,
-        }
-    }
-}
-
-impl Change {
-    /// Whether every amount this change reads is fixed: a count or X is
-    /// read as the effect begins (CR 608.2h, 611.2d).
-    pub fn fixed_amounts(&self) -> bool {
-        match self {
-            Self::PowerToughness { power, toughness } => {
-                power.as_fixed().is_some() && toughness.as_fixed().is_some()
-            }
-            Self::SetPowerToughness { power, toughness } => power
-                .iter()
-                .chain(toughness)
-                .all(|amount| amount.as_fixed().is_some()),
-            _ => true,
-        }
-    }
-
-    /// The one layer this change belongs to (CR 613.1, 613.4).
-    pub fn layer(&self) -> Layer {
-        match self {
-            Self::PowerToughness { .. } => Layer::PowerToughnessModify,
-            Self::SetPowerToughness { .. } => Layer::PowerToughnessSet,
-            Self::AddKeywords { .. }
-            | Self::RemoveKeywords { .. }
-            | Self::RemoveAllAbilities { .. }
-            | Self::ForbidKeywords { .. }
-            | Self::GrantAbility { .. } => Layer::Ability,
-            Self::Colors { .. } => Layer::Color,
-            Self::AddSupertype { .. }
-            | Self::AddTypes { .. }
-            | Self::Subtypes { .. }
-            | Self::AllCreatureTypes
-            | Self::SetCardTypes { .. }
-            | Self::RemoveCardTypes { .. } => Layer::Type,
-            Self::Controller { .. } => Layer::Control,
-            Self::Copy { .. } => Layer::Copy,
-        }
-    }
-}
-
-impl Verb {
-    /// CR 120.2: one damage clause naming one recipient part.
-    pub fn damage(source: Ref, to: DamageTo, amount: Amount) -> Self {
-        Self::Damage {
-            source,
-            hits: vec![DamageHit {
-                to: vec![to],
-                amount,
-            }],
-        }
-    }
-
-    /// One counter clause (CR 122.6).
-    pub fn put_counters(on: SetExpr, counter: CounterKind, amount: Amount) -> Self {
-        Self::PutCounters {
-            parts: vec![CounterPart {
-                on,
-                counter,
-                amount,
-            }],
-        }
-    }
-
-    /// The one clause of a single-part placement.
-    pub fn sole_counter_part(&self) -> Option<&CounterPart> {
-        match self {
-            Self::PutCounters { parts } => match parts.as_slice() {
-                [part] => Some(part),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// A signed P/T change or a keyword grant, alone, for a duration its
-    /// [`ContinuousKind`] admits (CR 611.2a-c, 613.1f, 613.4c, 514.2).
-    pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
-        match self {
-            Self::Continuous { what, changes, .. } => match changes.as_slice() {
-                [change @ (Change::PowerToughness { .. } | Change::AddKeywords { .. })] => {
-                    Some((what, change))
-                }
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// CR 608.2b, 611.2c: a resolving continuous effect whose changes read
-    /// no announced target, so it changes every object of its set alike.
-    /// Returns that set.
-    pub fn uniform_continuous(&self) -> Option<&SetExpr> {
-        let Self::Continuous {
-            what,
-            changes,
-            until,
-        } = self
-        else {
-            return None;
-        };
-        // The changes alone, on a set that names no target.
-        let changes_only = Node::Do(Self::Continuous {
-            what: SetExpr::source(),
-            changes: changes.clone(),
-            until: until.clone(),
-        });
-        target_slots(&changes_only).is_empty().then_some(what)
-    }
-
-    /// CR 115.3, 608.2b: the verb acts once on every announced slot,
-    /// `0..count`, as one set.
-    pub fn batches_targets(&self, count: usize) -> bool {
-        let whole = |what: &SetExpr| matches!(what, SetExpr::Targets { slots } if slots.iter().copied().eq(0..count as u32));
-        // CR 608.2b, 611.2c: one continuous effect on every legal member
-        // ("they each get +2/+2", "become the color of your choice").
-        if let Some(what) = self.uniform_continuous() {
-            return whole(what);
-        }
-        match self {
-            Self::Tap { what }
-            | Self::Untap { what }
-            | Self::PhaseOut { what }
-            | Self::Destroy {
-                what,
-                regeneration_forbidden: false,
-            }
-            | Self::Move {
-                what,
-                to:
-                    Destination::Exile { .. }
-                    | Destination::ExileLinkedToSource
-                    | Destination::ExileUntilSourceLeaves
-                    | Destination::OwnerHand
-                    | Destination::Battlefield { .. },
-            } => whole(what),
-            // CR 611.2c: one restriction per legal member.
-            Self::RestrictCombat {
-                affects: CombatProhibitionScope::Target { target },
-                ..
-            } => whole(target),
-            // CR 120.3, 608.2b: one damage event dealing the amount to each
-            // legal member of the whole group.
-            Self::Damage {
-                source: Ref::Source,
-                hits,
-            } if matches!(hits.as_slice(), [DamageHit { to, .. }]
-                if matches!(to.as_slice(), [DamageTo::Objects { set }] if whole(set))) =>
-            {
-                let reads = Node::Do(Self::damage(
-                    Ref::Source,
-                    DamageTo::Ref { who: Ref::Source },
-                    hits[0].amount.clone(),
-                ));
-                target_slots(&reads).is_empty()
-            }
-            // CR 120.3, 608.2f: one damage event, hit `k` dealing the shared
-            // amount to slot `k`; an illegal member's hit has no recipient.
-            // One hit is the one-target form its own slot rules decide.
-            Self::Damage {
-                source: Ref::Source,
-                hits,
-            } if count >= 2 => hits.first().is_some_and(|DamageHit { amount, .. }| {
-                let reads = Node::Do(Self::damage(
-                    Ref::Source,
-                    DamageTo::Ref { who: Ref::Source },
-                    amount.clone(),
-                ));
-                hits.len() == count
-                    && target_slots(&reads).is_empty()
-                    && (0..count as u32).zip(hits).all(|(slot, hit)| {
-                        hit.amount == *amount
-                            && hit.to
-                                == [DamageTo::Ref {
-                                    who: Ref::Target { slot },
-                                }]
-                    })
-            }),
-            _ => false,
-        }
-    }
-}
-
-/// Whether a change adds to or replaces a recipient's subtypes of one family
-/// or its colors (CR 105.3, 205.1b).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ChangeOp {
-    Add,
-    Set,
-}
-
-/// The card type a subtype correlates with (CR 205.3d, 205.3i).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SubtypeFamily {
-    Creature,
-    Land,
-}
-
-/// How long a continuous effect lasts (CR 611.2a-b).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum Until {
-    /// CR 514.2: until the cleanup step of the turn it was created in.
-    EndOfTurn,
-    EndOfCombat,
-    /// Until the controller's next turn begins.
-    ControllerNextTurn,
-    /// CR 514.2, 611.2a: through the cleanup step of the controller's next
-    /// turn ("until the end of your next turn").
-    EndOfControllerNextTurn,
-    /// CR 500.4: until `step` next begins in a turn of the controller ("until
-    /// your next end step", "until the beginning of your next upkeep"). The
-    /// turn is its owner's even after they leave the game (CR 800.4j); if
-    /// the controller left before that turn began, it ends where that turn
-    /// would have begun (CR 800.4m).
-    ControllerNextStep {
-        step: crate::BeginningStep,
-    },
-    /// CR 611.2b: for as long as `cond` holds, read by
-    /// [`super::check_cond`] at [`super::CondSite::Duration`]. It ends the
-    /// first time `cond` is false and never starts again; if `cond` is false
-    /// as the effect is created, it starts only if `cond` becomes true
-    /// before its spell or ability finishes resolving.
-    AsLongAs {
-        cond: Cond,
-    },
-    /// No stated duration (CR 611.2a).
-    Indefinite,
-}
-
-/// CR 613.1: how a resolving continuous effect groups its changes. Each kind
-/// has one rule for what it may last ([`Self::admits_until`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ContinuousKind {
-    /// CR 613.1b: control alone.
-    Control,
-    /// CR 613.4c: one signed power/toughness change alone.
-    Pump,
-    /// CR 613.1f: one keyword grant, quoted ability grants, or both.
-    Grant,
-    /// CR 613.1d-f, 613.4b: fixed characteristic values over layers 4-7b.
-    Setter,
-    /// CR 608.2c, 701.47a: each member of a bound pool (Amass's Army) gains
-    /// creature subtypes for as long as it remains.
-    PoolSubtypes,
-}
-
-impl ContinuousKind {
-    pub fn of(what: &SetExpr, changes: &[Change]) -> Self {
-        if let SetExpr::Pool {
-            pool: Ref::BoundVar { .. },
-        } = what
-        {
-            return Self::PoolSubtypes;
-        }
-        match changes {
-            [Change::Controller { .. }] => Self::Control,
-            [Change::PowerToughness { .. }] => Self::Pump,
-            _ if Self::grants(changes) => Self::Grant,
-            _ => Self::Setter,
-        }
-    }
-
-    /// CR 113.10a, 613.1f: keywords first, if any, then quoted abilities.
-    pub fn grants(changes: &[Change]) -> bool {
-        let quotes = match changes {
-            [Change::AddKeywords { .. }, quotes @ ..] => quotes,
-            quotes => quotes,
-        };
-        !changes.is_empty()
-            && quotes
-                .iter()
-                .all(|c| matches!(c, Change::GrantAbility { .. }))
-    }
-
-    /// CR 611.2a-b, 514.2, 800.4m: the durations each kind is admitted with.
-    /// An "as long as" bound is admitted here and then read by the checker
-    /// at [`super::CondSite::Duration`]. [`Self::duration_refusal`] reads
-    /// it.
-    pub fn admits_until(self, until: &Until) -> bool {
-        use Until as U;
-        match self {
-            Self::Control => matches!(until, U::EndOfTurn | U::Indefinite | U::AsLongAs { .. }),
-            // CR 500.5a, 511.2: "until end of combat" (Murk Dwellers).
-            Self::Pump => matches!(until, U::EndOfTurn | U::ControllerNextTurn | U::EndOfCombat),
-            Self::Grant => matches!(
-                until,
-                U::EndOfTurn | U::ControllerNextTurn | U::AsLongAs { .. }
-            ),
-            // CR 611.2a, 400.7: with no stated duration a setter lasts
-            // while its recipient remains the same object. CR 500.5a:
-            // "until end of combat" (Jade Statue).
-            Self::Setter => matches!(
-                until,
-                U::EndOfTurn
-                    | U::ControllerNextTurn
-                    | U::EndOfCombat
-                    | U::AsLongAs { .. }
-                    | U::Indefinite
-            ),
-            Self::PoolSubtypes => *until == U::Indefinite,
-        }
-    }
-
-    /// CR 611.2a-b: the named reason a continuous effect's duration is
-    /// refused, or `None` when it is admitted. The checker, the stored-effect
-    /// invariant and restore read this one rule.
-    pub fn duration_refusal(
-        what: &SetExpr,
-        changes: &[Change],
-        until: &Until,
-    ) -> Option<&'static str> {
-        let kind = Self::of(what, changes);
-        // CR 611.2a, 400.7: a grant with no stated duration stays
-        // with the captured card until it leaves exile.
-        if kind == Self::Grant
-            && matches!(
-                what,
-                SetExpr::LiveResult {
-                    zone: super::ResultZone::Exile,
-                    ..
-                }
-            )
-        {
-            return (*until != Until::Indefinite).then_some("exile grant duration");
-        }
-        if !kind.admits_until(until) {
-            return Some(match kind {
-                Self::Control => "gain control duration",
-                Self::Pump => "pump duration",
-                Self::Grant => "keyword grant duration",
-                Self::Setter => "characteristic setter values or duration",
-                Self::PoolSubtypes => "bound characteristic setter type or duration",
-            });
-        }
-        // CR 205.3d, 613.1d,f: two setters keep no end-less form until a
-        // whole card consumes it: creature subtypes alone ("becomes a
-        // Vampire in addition to its other types") and losing all abilities.
-        if kind == Self::Setter && *until == Until::Indefinite {
-            if !changes.is_empty()
-                && changes
-                    .iter()
-                    .all(|c| matches!(c, Change::Subtypes { .. } | Change::AllCreatureTypes))
-            {
-                return Some("creature subtypes duration");
-            }
-            if changes
-                .iter()
-                .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
-            {
-                return Some("ability loss duration");
-            }
-        }
-        None
-    }
-}
-
-impl Verb {
-    /// A continuous effect's duration admitted by its kind; `None` for any
-    /// other verb.
-    pub fn continuous_admits_until(&self) -> Option<bool> {
-        match self {
-            Self::Continuous {
-                what,
-                changes,
-                until,
-            } => Some(ContinuousKind::duration_refusal(what, changes, until).is_none()),
-            _ => None,
-        }
-    }
-}
-
-/// CR 701.23: what a search looks for and where the found cards go. An
-/// empty filter is a search "simply for a quantity of cards": the searcher
-/// must find `maximum`, or as many as the library holds (CR 701.23d). With a
-/// stated quality they may find any number up to `maximum` (CR 701.23b). The
-/// found cards move together to `to`; `reveal` shows them first (CR 701.23e).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SearchSpec {
-    pub filter: Pred,
-    pub maximum: Amount,
-    pub to: Destination,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<SearchGroup>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub reveal: bool,
-    /// The searcher's zone the cards come from. Only a library choice is a
-    /// search; a hand or graveyard choice is the instruction's own choice
-    /// at resolution (CR 608.2c-d), which never fails to find.
-    #[serde(default, skip_serializing_if = "SelectionZone::is_library")]
-    pub from: SelectionZone,
-    /// Hand and graveyard only: "may" or "up to", so the chooser may choose
-    /// fewer than `maximum`, including none (CR 608.2d). Otherwise they
-    /// choose as many matching cards as they can up to `maximum`.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub optional: bool,
-}
-
-/// Additional criteria for the cards found in one hidden library search
-/// (CR 608.2c, 701.23a–b, 701.23h).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum SearchGroup {
-    /// Each card has a name, and no two found cards share one (CR 201.2b).
-    DifferentNames,
-    /// Each found card fills a different slot with its own printed quality.
-    /// A single card cannot fill two slots. Unfilled slots are permitted.
-    Separate { slots: Vec<Pred> },
-    /// Any two found cards share a land type (CR 205.3i), as in "up to two
-    /// basic land cards that share a land type". One card forms no pair.
-    SharedLandType,
-}
-
-/// The zone of its chooser that a [`SearchSpec`] selects from (CR 400.1).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SelectionZone {
-    /// A hidden zone even from its owner (CR 401.2, 701.23).
-    #[default]
-    Library,
-    /// Hidden from every other player (CR 402.3).
-    Hand,
-    /// Public (CR 404.2).
-    Graveyard,
-}
-
-impl SelectionZone {
-    pub fn is_library(&self) -> bool {
-        *self == Self::Library
-    }
-}
-
-/// CR 118.9, 601.2b, 601.2f: what a resolution cast pays in place of its
-/// mana cost. Any alternative excludes every other alternative cost
-/// (CR 118.9a); additional costs and increases still apply (CR 118.9d).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "cost", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PlayCost {
-    #[default]
-    Printed,
-    /// "Without paying its mana cost": X is 0 (CR 107.3b).
-    Free,
-    /// "By paying [mana] rather than its mana cost"; the alternative
-    /// includes no X, so X is 0 (CR 107.3b).
-    Alternative { mana: crate::ManaCost },
-}
-
-impl PlayCost {
-    pub fn is_printed(&self) -> bool {
-        *self == Self::Printed
-    }
-
-    pub fn is_free(&self) -> bool {
-        *self == Self::Free
-    }
-}
-
-/// CR 603.7b, 603.7c: a delayed watch of an ordinary event pattern.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct DelayedEvent {
-    pub pattern: EventPattern,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub next_turn_only: bool,
-    /// CR 603.7b: register through the end of the current turn.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub this_turn: bool,
-}
-
-impl DelayedEvent {
-    pub fn step(step: crate::BeginningStep, active: PlayerExpr, next_turn_only: bool) -> Self {
-        Self {
-            pattern: EventPattern::StepBegins { step, active },
-            next_turn_only,
-            this_turn: false,
-        }
-    }
-
-    /// CR 400.7, 603.7c, 700.4: test the captured target's identity at death.
-    pub fn target_dies_this_turn(slot: u32) -> Self {
-        Self {
-            pattern: EventPattern::Dies {
-                object: Pred(vec![Atom::Is {
-                    object: Ref::Target { slot },
-                }]),
-            },
-            next_turn_only: false,
-            this_turn: true,
-        }
-    }
-
-    pub fn watched_target(&self) -> Option<u32> {
-        match &self.pattern {
-            EventPattern::Dies { object } if self.this_turn && !self.next_turn_only => {
-                match object.0.as_slice() {
-                    [
-                        Atom::Is {
-                            object: Ref::Target { slot },
-                        },
-                    ] => Some(*slot),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
-    }
-}
-
-/// A replacement effect installed by a resolving instruction.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ReplacementRule {
-    /// CR 615.1, 615.7: prevent damage matching the given scope.
-    Damage { prevention: ResolvedPrevention },
-    /// CR 701.19: replace the next destruction with tapping, damage clearing
-    /// and removal from combat.
-    Destruction { what: SetExpr },
-    /// CR 614.1a: redirect a move before its proposed destination is reached.
-    Move {
-        affects: Scope,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<ZoneExpr>,
-        to: ZoneExpr,
-        instead: Destination,
-        /// CR 702.35a: the move is replaced only when this event causes it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cause: Option<MoveCause>,
-    },
-}
-
-/// The event that must cause a replaced move.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum MoveCause {
-    /// CR 701.9a: the card is discarded.
-    Discard,
-}
-
-/// CR 611.2c, 400.7: the class is read at each move. A damage result
-/// limits membership to the incarnations hit by the indicated step.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
-pub enum MoveSubject<T, C = Vec<T>> {
-    Target { target: T },
-    Matching { filter: Pred },
-    Captured { objects: C, filter: Pred },
-}
-
-impl ReplacementRule {
-    /// CR 614.1a, 700.4: an initial identity operand names a single
-    /// announced permanent or membership in an earlier step's object set.
-    pub fn battlefield_exile_subject(&self) -> Option<MoveSubject<u32, u32>> {
-        let Self::Move {
-            affects:
-                Scope::Matching {
-                    filter,
-                    member: None,
-                    zone: ZoneExpr::Battlefield,
-                },
-            from: Some(ZoneExpr::Battlefield),
-            to: ZoneExpr::Graveyards,
-            instead: Destination::Exile { counters },
-            cause: None,
-        } = self
-        else {
-            return None;
-        };
-        if !counters.is_empty() {
-            return None;
-        }
-        match filter.0.as_slice() {
-            [
-                Atom::Is {
-                    object: Ref::Target { slot },
-                },
-            ] => Some(MoveSubject::Target { target: *slot }),
-            [
-                Atom::Is {
-                    object:
-                        Ref::StepResult {
-                            step,
-                            role: StepRole::Objects,
-                        },
-                },
-                rest @ ..,
-            ] => Some(MoveSubject::Captured {
-                objects: *step,
-                filter: Pred(rest.to_vec()),
-            }),
-            _ => Some(MoveSubject::Matching {
-                filter: filter.clone(),
-            }),
-        }
-    }
-
-    pub fn battlefield_exile_target(&self) -> Option<u32> {
-        match self.battlefield_exile_subject()? {
-            MoveSubject::Target { target } => Some(target),
-            _ => None,
-        }
-    }
-}
-
-/// CR 611.2a-c: a rule a resolving instruction installs for a duration.
-/// Each arm carries the payload of the static rule it shares readers with
-/// (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`,
-/// `ActivationProhibition`). The affected
-/// players are read once, as the rule is installed (CR 608.2h); the compiler
-/// admits only player sets no game event can grow, since a rules-changing
-/// effect is not locked to its first players (CR 611.2c).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
-pub enum InstallableRule {
-    /// CR 101.2: the players `player` names as the rule is installed can't
-    /// take `action`.
-    Player(PlayerRestriction),
-    /// CR 615.12: matching damage can't be prevented.
-    DamageCantBePrevented { event: DamageEvent },
-    /// CR 602.5, 701.35a: the named permanent's activated abilities can't be
-    /// activated. The ban binds the incarnation the reference names as the
-    /// rule is installed (CR 400.7), whoever controls it later.
-    Activation(ActivationProhibition<Ref>),
-    /// CR 113.10, 611.2a, 611.2f: a rule over the spells a player casts
-    /// after it is installed ("as you cast spells from your hand this turn,
-    /// they gain cascade"; "the next noncreature spell you cast this turn
-    /// has cascade").
-    SpellRule(SpellRule),
-    /// CR 502.3, 400.7: the permanent `affects` names as the rule is
-    /// installed doesn't untap during its controller's untap step. A `next`
-    /// rule is spent by the first such step to begin (Vorinclex, Voice of
-    /// Hunger); otherwise it lasts its "as long as" bound (Tidebinder Mage).
-    UntapSkip { affects: Ref, next: bool },
-}
-
-impl InstallableRule {
-    /// CR 611.2a, 514.2, 800.4m: the durations each installed rule is
-    /// admitted with. A player or damage rule lasts until cleanup; an
-    /// activation ban lasts until its controller's next turn begins (detain,
-    /// CR 701.35a); an untap skip has its `next` step or an "as long as"
-    /// bound (CR 611.2b). The checker, the stored-effect invariant and restore read
-    /// this one predicate.
-    pub fn admits_until(&self, until: &Until) -> bool {
-        match self {
-            Self::Player(_) | Self::DamageCantBePrevented { .. } | Self::SpellRule(_) => {
-                *until == Until::EndOfTurn
-            }
-            Self::Activation(_) => *until == Until::ControllerNextTurn,
-            // A `next` rule ends at its step or as its permanent leaves.
-            Self::UntapSkip { next: true, .. } => *until == Until::Indefinite,
-            Self::UntapSkip { next: false, .. } => matches!(until, Until::AsLongAs { .. }),
-        }
-    }
-}
-
 /// One game action. A verb acts on every member of its operands as one
 /// simultaneous event unless its rule says otherwise (CR 608.2c, 101.4).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "verb", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Verb {
@@ -1310,38 +179,52 @@ pub enum Verb {
     },
     /// CR 701.34a: each permanent in `on` and each player `players`
     /// denotes gets `amount` more counters of each kind already there.
-    /// CR 122.1: players have counters as permanents do.
+    /// CR 701.10e: omit players only for doubling. Here alone,
+    /// CountersOn { Recipient, None } reads each kind's own balance
+    /// on the recipient. Elsewhere an unnamed kind counts all kinds.
     AddExistingCounters {
         on: SetExpr,
-        players: PlayerExpr,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        players: Option<PlayerExpr>,
         amount: Amount,
+    },
+    /// CR 717.2a: the source permanent's level becomes N.
+    SetClassLevel {
+        level: u8,
     },
     /// CR 701.15, 701.37: set an object designation.
     DesignateObjects {
         on: SetExpr,
         designation: ObjectDesignation,
     },
-    /// CR 122.5: remove and place in one action.
+    /// CR 122.5, 608.2f: remove from `from` and place on each of `to` in
+    /// one action; `amount` is fixed or each recipient's divided share.
     TransferCounters {
         from: Ref,
-        to: Ref,
+        to: SetExpr,
         counter: CounterSelection,
-        amount: Quantity,
+        amount: Amount,
     },
     /// CR 122.1, 609.3: remove up to the specified count from a legal target.
+    /// `counter: None` is every kind; `amount: None` is all of them. Over
+    /// several objects it is one simultaneous event (CR 608.2f).
     RemoveCounters {
-        from: Ref,
-        counter: CounterKind,
-        amount: Quantity,
+        from: SetExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counter: Option<CounterKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        amount: Option<Quantity>,
     },
-    /// CR 111.
+    /// CR 111.1, 701.7a: one simultaneous creation, in printed order.
     CreateTokens {
         controller: PlayerExpr,
-        count: Amount,
-        token: TokenSpec,
+        parts: Vec<TokenPart>,
         /// CR 111.1, 614.1c: the tokens enter tapped.
         #[serde(default, skip_serializing_if = "is_false")]
         tapped: bool,
+        /// CR 508.4: the tokens enter attacking.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacking: Option<AttackEntry>,
     },
     /// CR 701.17.
     Mill {
@@ -1359,12 +242,13 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<Pred>,
     },
-    /// CR 611.2a-b: from resolution, the controller may play or cast the
-    /// exact exiled cards of `what` until `until`. A card that leaves exile
-    /// is a new object the permission does not name (CR 400.7).
+    /// CR 611.2a-c, 400.7: grant play from exile or the graveyard.
+    /// A granted ability fixes its recipients as the effect begins.
     GrantPlay {
         what: SetExpr,
         action: PlayAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost: Option<PermissionCost>,
         until: Until,
     },
     /// CR 707.12: the controller creates `count` copies of each card in
@@ -1415,10 +299,6 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         count: Option<Amount>,
         what: SetExpr,
-        /// CR 608.2h: only the highest-power members of each chooser's
-        /// controlled set are eligible, including every tied member.
-        #[serde(default, skip_serializing_if = "is_false")]
-        greatest_power: bool,
     },
     /// CR 106.4.
     AddMana {
@@ -1426,6 +306,11 @@ pub enum Verb {
         production: ManaProduction,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spend_restriction: Option<ManaUnitRule>,
+        /// CR 106.4, 500.5, 514.2: "Until end of turn, you don't lose this
+        /// mana as steps and phases end." The mana empties only as a
+        /// cleanup step ends.
+        #[serde(default, skip_serializing_if = "is_false")]
+        kept_until_end_of_turn: bool,
     },
     /// CR 701.23.
     Search {
@@ -1510,6 +395,263 @@ pub(crate) enum VerbFamily {
 }
 
 impl Verb {
+    /// CR 607.2a: whether the exiled cards are linked to the source.
+    pub fn exiles_linked(&self) -> bool {
+        self.linked_exile_face_down().is_some()
+    }
+
+    /// CR 406.3, 607.2a: [`Self::exiles_linked`], face down.
+    pub fn exiles_linked_face_down(&self) -> bool {
+        self.linked_exile_face_down() == Some(true)
+    }
+
+    fn linked_exile_face_down(&self) -> Option<bool> {
+        match self {
+            Self::Move { to, .. }
+            | Self::Search {
+                search: SearchSpec { to, .. },
+                ..
+            } => match to {
+                Destination::ExileLinkedToSource { face_down } => Some(*face_down),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// CR 111.1, 111.4: the controller creates tokens whose counts and
+    /// characteristics are all printed, reading no binding.
+    pub fn fixed_token_recipe(&self) -> bool {
+        let fixed =
+            |amount: &Option<Amount>| amount.as_ref().is_none_or(|a| a.as_fixed().is_some());
+        matches!(self, Self::CreateTokens { controller, parts, .. }
+        if controller.is_you()
+            && parts.iter().all(|part| {
+                part.count.as_fixed().is_some()
+                    && matches!(&part.token, TokenSpec::Recipe(recipe)
+                        if fixed(&recipe.power) && fixed(&recipe.toughness))
+            }))
+    }
+
+    /// CR 120.2: one damage clause naming one recipient part.
+    pub fn damage(source: Ref, to: DamageTo, amount: Amount) -> Self {
+        Self::Damage {
+            source,
+            hits: vec![DamageHit {
+                to: vec![to],
+                amount,
+            }],
+        }
+    }
+
+    /// One counter clause (CR 122.6).
+    pub fn put_counters(on: SetExpr, counter: CounterKind, amount: Amount) -> Self {
+        Self::PutCounters {
+            parts: vec![CounterPart {
+                on,
+                counter,
+                amount,
+            }],
+        }
+    }
+
+    /// The one clause of a single-part placement.
+    pub fn sole_counter_part(&self) -> Option<&CounterPart> {
+        match self {
+            Self::PutCounters { parts } => match parts.as_slice() {
+                [part] => Some(part),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// CR 608.2c: the one set of permanents a step acts on without moving
+    /// them, which a later step of the same resolution can call "those".
+    pub fn acted_set_mut(&mut self) -> Option<&mut SetExpr> {
+        match self {
+            Self::PutCounters { parts } => match parts.as_mut_slice() {
+                [part] => Some(&mut part.on),
+                _ => None,
+            },
+            Self::Tap { what } | Self::Untap { what } => Some(what),
+            _ => None,
+        }
+    }
+
+    /// [`Self::acted_set_mut`], read.
+    pub fn acted_set(&self) -> Option<&SetExpr> {
+        match self {
+            Self::PutCounters { parts } => match parts.as_slice() {
+                [part] => Some(&part.on),
+                _ => None,
+            },
+            Self::Tap { what } | Self::Untap { what } => Some(what),
+            _ => None,
+        }
+    }
+
+    /// A signed P/T change, a P/T switch or a keyword grant, alone, for a
+    /// duration its [`ContinuousKind`] admits (CR 611.2a-c, 613.1f,
+    /// 613.4c-d, 514.2).
+    pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
+        match self {
+            Self::Continuous { what, changes, .. } => match changes.as_slice() {
+                [change]
+                    if change.grants_unquoted()
+                        || matches!(
+                            change,
+                            Change::PowerToughness { .. } | Change::SwitchPowerToughness
+                        ) =>
+                {
+                    Some((what, change))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// CR 608.2b, 611.2c: a resolving continuous effect whose changes read
+    /// no announced target, so it changes every object of its set alike.
+    /// Returns that set.
+    pub fn uniform_continuous(&self) -> Option<&SetExpr> {
+        let Self::Continuous {
+            what,
+            changes,
+            until,
+        } = self
+        else {
+            return None;
+        };
+        // The changes alone, on a set that names no target.
+        let changes_only = Node::Do(Self::Continuous {
+            what: SetExpr::source(),
+            changes: changes.clone(),
+            until: until.clone(),
+        });
+        target_slots(&changes_only).is_empty().then_some(what)
+    }
+
+    /// CR 115.3, 608.2b: the verb acts once on every announced slot,
+    /// `0..count`, as one set.
+    pub fn batches_targets(&self, count: usize) -> bool {
+        let whole = |what: &SetExpr| matches!(what, SetExpr::Targets { slots } if slots.iter().copied().eq(0..count as u32));
+        // CR 608.2b, 611.2c: one continuous effect on every legal member
+        // ("they each get +2/+2", "become the color of your choice").
+        if let Some(what) = self.uniform_continuous() {
+            return whole(what);
+        }
+        match self {
+            Self::Tap { what }
+            | Self::Untap { what }
+            | Self::PhaseOut { what }
+            | Self::Destroy {
+                what,
+                regeneration_forbidden: false,
+            }
+            | Self::Move {
+                what,
+                to:
+                    Destination::Exile { .. }
+                    | Destination::ExileLinkedToSource { .. }
+                    | Destination::ExileUntilSourceLeaves
+                    | Destination::OwnerHand
+                    | Destination::OwnerLibraryShuffled
+                    | Destination::Battlefield { .. },
+            } => whole(what),
+            Self::AddExistingCounters {
+                on,
+                players: None,
+                amount,
+            } => amount.reads_held_kind() && whole(on),
+            // CR 502.3, 608.2b, 611.2c: one rule per legal member.
+            Self::InstallRule {
+                rule:
+                    InstallableRule::UntapSkip {
+                        affects: target, ..
+                    },
+                ..
+            }
+            | Self::RestrictCombat {
+                affects: CombatProhibitionScope::Target { target },
+                ..
+            } => whole(target),
+            // CR 120.3, 608.2b: one damage event dealing the amount to each
+            // legal member of the whole group.
+            Self::Damage {
+                source: Ref::Source,
+                hits,
+            } if matches!(hits.as_slice(), [DamageHit { to, .. }]
+                if matches!(to.as_slice(), [DamageTo::Objects { set }] if whole(set))) =>
+            {
+                let reads = Node::Do(Self::damage(
+                    Ref::Source,
+                    DamageTo::Ref { who: Ref::Source },
+                    hits[0].amount.clone(),
+                ));
+                target_slots(&reads).is_empty()
+            }
+            // CR 120.3, 608.2f: one damage event, hit `k` dealing the shared
+            // amount, or slot `k`'s announced share (CR 601.2d), to slot
+            // `k`; an illegal member's hit has no recipient. One hit is the
+            // one-target form its own slot rules decide.
+            Self::Damage {
+                source: Ref::Source,
+                hits,
+            } if count >= 2 => hits.first().is_some_and(|DamageHit { amount, .. }| {
+                let reads = Node::Do(Self::damage(
+                    Ref::Source,
+                    DamageTo::Ref { who: Ref::Source },
+                    amount.clone(),
+                ));
+                let share = |slot| Amount::Var {
+                    of: Ref::DividedShare { slot },
+                };
+                let divided = *amount == share(0);
+                hits.len() == count
+                    && target_slots(&reads).is_empty()
+                    && (0..count as u32).zip(hits).all(|(slot, hit)| {
+                        (if divided {
+                            hit.amount == share(slot)
+                        } else {
+                            hit.amount == *amount
+                        }) && hit.to
+                            == [DamageTo::Ref {
+                                who: Ref::Target { slot },
+                            }]
+                    })
+            }),
+            // CR 601.2d, 608.2f: one placement event, part `k` putting
+            // slot `k`'s announced share on slot `k`.
+            Self::PutCounters { parts } if count >= 2 => {
+                parts.len() == count
+                    && (0..count as u32).zip(parts).all(|(slot, part)| {
+                        part.on == SetExpr::target(slot)
+                            && part.counter == parts[0].counter
+                            && part.amount
+                                == (Amount::Var {
+                                    of: Ref::DividedShare { slot },
+                                })
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// A continuous effect's duration admitted by its kind; `None` for any
+    /// other verb.
+    pub fn continuous_admits_until(&self) -> Option<bool> {
+        match self {
+            Self::Continuous {
+                what,
+                changes,
+                until,
+            } => Some(ContinuousKind::duration_refusal(what, changes, until).is_none()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn family(&self) -> VerbFamily {
         use VerbFamily as F;
         match self {
@@ -1537,6 +679,7 @@ impl Verb {
             Self::GiveCounters { .. }
             | Self::PutCounters { .. }
             | Self::AddExistingCounters { .. }
+            | Self::SetClassLevel { .. }
             | Self::DesignateObjects { .. }
             | Self::TransferCounters { .. }
             | Self::RemoveCounters { .. } => F::Counters,
@@ -1562,6 +705,7 @@ impl Verb {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerDesignation {
+    CitysBlessing,
     Monarch,
 }
 

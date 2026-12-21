@@ -28,6 +28,8 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
         assert_eq!(pick.check(&Answer::Pick { picks }).is_ok(), ok);
     }
     let mut pay = Shape::Pay {
+        anchor: None,
+        life: None,
         cost: ManaCost {
             generic: 1.into(),
             colored: vec![Color::G],
@@ -41,6 +43,8 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
                 candidate: 3,
                 options: vec![],
             }],
+            tap_payers: vec![],
+            tapped: vec![],
             equivalent: false,
         },
     };
@@ -55,7 +59,7 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
     let Shape::Pay { step, .. } = &mut pay else {
         unreachable!()
     };
-    *step = PayStep::Spend;
+    *step = PayStep::Spend { forced: None };
     assert!(!ok(&pay, PayAnswer::activate(3)));
     for (g, r, want) in [
         (1, 1, true),

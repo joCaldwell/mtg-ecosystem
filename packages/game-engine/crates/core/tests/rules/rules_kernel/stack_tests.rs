@@ -1,8 +1,5 @@
 use super::*;
 
-fn sr_game() -> Game {
-    base_game(ScenarioConfig::stack_response())
-}
 fn cast(g: &mut Game, s: u8) {
     let a1 = g.req().activate_mana(g.obj(sr_land(s).0));
     ans(g, Some(s), a1);
@@ -28,7 +25,7 @@ fn each_opponent_can_respond_and_each_top_requires_its_own_pass_round() {
         let mut g = sr_game();
         cast(&mut g, 0);
         for seat in 0..resp {
-            ans(&mut g, Some(seat), pass_ans());
+            ans(&mut g, Some(seat), pick(0));
         }
         cast(&mut g, resp);
         assert!(g.state.rules.stack.len() == 2 && g.state.rules.passes.is_empty());
@@ -65,7 +62,7 @@ fn four_entry_chain_is_lifo_and_recovery_preserves_all_lower_spells() {
     let mut g = sr_game();
     for s in 0..4 {
         if s > 0 {
-            ans(&mut g, Some(s - 1), pass_ans());
+            ans(&mut g, Some(s - 1), pick(0));
         }
         cast(&mut g, s);
     }
@@ -86,7 +83,7 @@ fn stack_rejections_forgeries_and_resumable_sidecar_queries() {
     cast(&mut g, 0);
     let bad = g.next_test_decision().cast(sr_spell(2));
     reject_resp(&mut g, p(0), bad);
-    ans(&mut g, Some(0), pass_ans());
+    ans(&mut g, Some(0), pick(0));
     let mut qg = g.fork();
     cast(&mut qg, 1);
     let reference = qg.observe_seat(2);

@@ -5,6 +5,7 @@
 // og:image and og:url are the required four) and X's card markup
 // (https://developer.x.com/en/docs/x-for-websites/cards/overview/markup).
 
+import { imagePath } from "./image-source.ts";
 import { creditedArt } from "./art.ts";
 import type { Database } from "./sqlite.ts";
 import type { Actor } from "./actor.ts";
@@ -31,6 +32,7 @@ function identityName(identity: string): string {
 
 function tags(t: { title: string; description: string; url: string; image?: string | null; type: string; index: boolean }): string {
   const meta = (attr: "name" | "property", key: string, value: string) => `<meta ${attr}="${key}" content="${escape(value)}" />`;
+  const path = t.image && imagePath(t.image, "public");
   return [
     `<title>${escape(t.title)}</title>`,
     meta("name", "description", t.description),
@@ -40,8 +42,8 @@ function tags(t: { title: string; description: string; url: string; image?: stri
     meta("property", "og:title", t.title),
     meta("property", "og:description", t.description),
     meta("property", "og:url", t.url),
-    ...(t.image ? [meta("property", "og:image", t.image)] : []),
-    meta("name", "twitter:card", t.image ? "summary_large_image" : "summary"),
+    ...(path ? [meta("property", "og:image", new URL(path, t.url).href)] : []),
+    meta("name", "twitter:card", path ? "summary_large_image" : "summary"),
   ].join("\n    ");
 }
 

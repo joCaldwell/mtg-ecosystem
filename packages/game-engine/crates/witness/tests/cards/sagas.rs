@@ -24,17 +24,6 @@ fn chapter(g: &Game, src: ObjectId, idx: u32, prev: i64, cur: i64) {
         && change.previous == prev.into() && change.current == cur.into()));
 }
 
-fn sacrifice_recorded(g: &Game, saga: ObjectId) -> bool {
-    g.trace().occurrences().any(|e| matches!(
-        e,
-        OccurrenceResult {
-            proposed: ProposedEvent::Sacrifice { object, player: PlayerId(0) },
-            actual: EventFacts { movements, action: Some(ZoneAction::Sacrifice { .. }), .. },
-            ..
-        } if *object == saga && matches!(movements.as_slice(), [m] if m.previous == saga && m.destination == Zone::Graveyard { owner: PlayerId(0) })
-    ))
-}
-
 /// CR 505.4, 704.5s, 715: History of Benalia entry lore (visible to opponent), turn-based precombat
 /// lore (only controller's precombat main), Karn's Bastion proliferate across two Sagas, and
 /// final-chapter sacrifice bypassing Avacyn's indestructible after Chapter III resolves.
@@ -61,7 +50,7 @@ fn saga_entry_precombat_proliferate_and_sacrifice() {
     assert!(
         vis.counters
             .iter()
-            .any(|c| c.kind == CounterKind::Lore && c.count == 1.into())
+            .any(|c| c.kind == "lore" && c.count == 1.into())
     );
     assert_recoverable_pending(&g);
 
@@ -89,11 +78,10 @@ fn saga_entry_precombat_proliferate_and_sacrifice() {
     chapter(&g, other, 1, 1, 2);
     g.pass_until(|game, _| game.state.rules.stack.len() == 1);
     chapter(&g, saga, 2, 2, 3);
-    assert!(!sacrifice_recorded(&g, saga));
+    check(&g, "zone 0=B");
     assert_recoverable_pending(&g);
     exec(&mut g, "settle");
-    assert!(sacrifice_recorded(&g, saga));
-    check(&g, "ctr 0:lore=0");
+    check(&g, "zone 0=G0; ctr 0:lore=0");
 }
 
 /// Multi-chapter crossing (+3 lore via Keldon Warcaller) ordered by `Policy::Develop`, and a
@@ -154,8 +142,7 @@ fn saga_multi_chapter_crossing_and_source_lki() {
     chapter(&g, saga, 1, 0, 3);
     check(&g, "zone 0=B");
     exec(&mut g, "settle");
-    assert!(sacrifice_recorded(&g, saga));
-    check(&g, "tok 0=2");
+    check(&g, "zone 0=G0; tok 0=2");
 
     // Source destroyed in response to Chapter I: chapter still resolves creating 1 Knight.
     let mut g = setup(
@@ -172,4 +159,30 @@ fn saga_multi_chapter_crossing_and_source_lki() {
     assert_recoverable_pending(&g);
     exec(&mut g, "settle");
     check(&g, "tok 0=1");
+}
+
+/// CR 715.1a–4. Only the creature has lifelink from True Conviction (CR 120.3f).
+#[test]
+fn saga_creatures() {
+    mtg_witness::run_cases(&[
+        (
+            "Ixion returns the exiled creature on sacrifice after III",
+            &[record!(witness_only "1ccb8122-9135-4b8d-b1d1-18997fd7e9d2")],
+            "any; 0H Summon: Ixion; 0B Plains*3; 1B Grizzly Bears",
+            "play 0 pay=1..=3 prio; to_choice; recover; chk has_type 0=Creature; chk pt 0=3/3; \
+             chk ctr 0:lore=1; chk kw 0=first strike; t 4; settle; chk zone 4=E; \
+             to_choice; t 0; settle; chk pt 0=4/4; to_choice; chk ctr 0:lore=3; chk zone 4=E; t 0; settle",
+            "life 0=44; zone 0=G0; zone 4=B",
+        ),
+        (
+            "Ramuh deals chapter I damage as the creature",
+            &[
+                record!(witness_only "0d054301-8465-4a4c-91e7-9a28dda92e57"),
+                record!("fc299c1c-50f3-492a-b6b8-a3664bb72ab7"),
+            ],
+            "any; 0H Summon: Esper Ramuh; 0B Mountain*4; 1B Grizzly Bears; 0B True Conviction; 0G Lightning Bolt",
+            "play 0 pay=1..=4 prio; to_choice; recover; t 5; settle",
+            "dmg 5=1; life 0=41",
+        ),
+    ]);
 }

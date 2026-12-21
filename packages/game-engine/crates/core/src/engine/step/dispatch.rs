@@ -36,13 +36,27 @@ fn step(txn: &mut RulesTxn) -> Result<(), RuleError> {
         .is_some_and(|input| matches!(input.answer, Answer::Cancel))
     {
         txn.cancel_payment()?;
+    } else if txn
+        .state
+        .rules
+        .pending
+        .as_ref()
+        .is_some_and(|input| matches!(input.answer, Answer::Back))
+    {
+        txn.back_to_hybrid()?;
     } else if let Frame::Mana { cast } = &txn.state.rules.frame
+        && cast.tap_payment.is_none()
         && txn.state.rules.pending.is_none()
     {
         txn.spend_free_mana(cast.clone())?;
     } else {
         let frame = txn.working_frame();
         txn.step_frame(frame)?;
+    }
+    // Direct changes (e.g. designation changes) can restore an ability
+    // without a batch to publish. CR 702.131b.
+    if txn.step_first_batch == Some(txn.state.rules.next_batch_id) {
+        txn.grant_ascend()?;
     }
     txn.schedule_linked_return();
     // An invocation that left the stack stays owned only while the
@@ -67,12 +81,15 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
             txn.resolution_payment_step(frame, payment)?
         }
         Frame::SpecialAction { payment } => txn.special_action_step(payment)?,
-        Frame::AttackPayment { payment } => txn.attack_payment_step(payment)?,
+        Frame::DeclarationPayment { payment } => txn.declaration_payment_step(payment)?,
         frame @ Frame::LegendRule { .. } => txn.legend_step(frame)?,
         frame @ Frame::RevealAsDrawn { .. } => txn.reveal_as_drawn_step(frame)?,
         Frame::UntapStep { choice } => txn.untap_step_answer(choice)?,
         frame @ Frame::SacrificeCost { .. } => txn.sacrifice_step(frame)?,
-        Frame::ChosenObjectCost { cast, selected } => txn.chosen_cost_step(cast, selected)?,
+        Frame::ChosenObjectCost {
+            cast,
+            counter_source,
+        } => txn.chosen_cost_step(cast, counter_source)?,
         Frame::Setup => txn.setup_step()?,
 
         Frame::AdditionalCosts { cast } => txn.bind_additional_costs(cast)?,
@@ -84,7 +101,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .take()
                 .ok_or("missing hybrid cost choice")?;
 
-            let colors = input.hybrid_colors()?;
+            let colors = input.hybrid_colors(txn.entry_hybrid_symbols(txn.top()?)?)?;
             txn.rules_mut()
                 .stack
                 .last_mut()
@@ -97,7 +114,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
         Frame::CounterPlacement { .. } => txn.counter_placement_step()?,
         Frame::Priority => {
             let input = txn
-                .rules_mut()
+                .rules_mut_preserving_layers()
                 .pending
                 .take()
                 .ok_or("missing accepted priority input")?;
@@ -125,8 +142,11 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 Action::CastBackFace { card } => {
                     txn.announce_priority_spell(input.player, card.card, CardFace::Back)?;
                 }
+                Action::CastFused { card } => {
+                    txn.announce_priority_spell(input.player, card.card, CardFace::Fused)?;
+                }
                 Action::CastGranted { card, face, source } => {
-                    txn.announce_granted_spell(input.player, card.card, face, source)?
+                    txn.announce_granted_spell(input.player, card.card, face.into(), source)?
                 }
                 Action::CastFaceDown { card } => {
                     txn.announce_face_down_spell(input.player, card.card)?;
@@ -145,16 +165,23 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                         card,
                     )?;
                 }
+                Action::UnlockDoor { permanent, half } => {
+                    txn.begin_special_action(
+                        face_down::SpecialActionKind::Unlock { half: half.into() },
+                        input.player,
+                        permanent,
+                    )?;
+                }
                 Action::Pass => {
                     txn.record_event(Event::PriorityPassed {
                         player: input.player,
                     })?;
-                    txn.rules_mut().passes.push(input.player);
+                    txn.rules_mut_preserving_layers().passes.push(input.player);
                     // CR 117.4 applies to the current live player set.
                     if txn.all_live_passed() {
                         txn.begin_resolution()?;
                     } else {
-                        txn.rules_mut().priority = txn
+                        txn.rules_mut_preserving_layers().priority = txn
                             .next_live(input.player)
                             .ok_or("no live priority recipient")?;
                         txn.stabilize()?;
@@ -205,11 +232,11 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 }
             }
             txn.stage_target_triggers()?;
-            if cast.origin.is_spell() {
-                txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
+            // CR 601.2d: the division follows the targets.
+            if txn.begin_division(cast.stack_id)? {
+                txn.rules_mut().frame = Frame::Divide { cast };
             } else {
-                // The activation cost determines its next payment stage.
-                txn.continue_activation_after_targets(cast)?;
+                txn.after_entity_targets(cast)?;
             }
         }
         Frame::Mana { mut cast } => {
@@ -219,6 +246,23 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .take()
                 .ok_or("missing accepted mana input")?;
             match &input.answer {
+                Answer::Pay {
+                    pay: PayAnswer::Tap { picks },
+                } => {
+                    let mut selected = Vec::with_capacity(picks.len());
+                    let pays = input.decision.shape.assign_taps(picks)?;
+                    for (pick, pay) in picks.iter().zip(pays) {
+                        let Candidate::Object { object } =
+                            input.decision.candidate(pick.candidate)?
+                        else {
+                            return Err("invalid tap payment candidate".into());
+                        };
+                        selected.push((*object, pay));
+                    }
+                    cast.tap_payment = (!selected.is_empty()).then_some(selected);
+                    txn.mana_due(txn.top()?, &cast)?;
+                    txn.rules_mut().frame = Frame::Mana { cast };
+                }
                 Answer::Pay {
                     pay: PayAnswer::Activate { source, .. },
                 } => {
@@ -252,8 +296,12 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
         }
         Frame::Payment { cast, order: None } => txn.payment_step(cast)?,
         Frame::SpendMana { cast } => txn.spend_mana_step(cast)?,
-        frame @ (Frame::TriggerOrder { .. } | Frame::TriggerTargets { .. }) => {
-            txn.trigger_step(frame)?
+        frame @ (Frame::TriggerOrder { .. }
+        | Frame::TriggerTargets { .. }
+        | Frame::TriggerDivide { .. }) => txn.trigger_step(frame)?,
+        Frame::Divide { cast } => {
+            txn.bind_division(cast.stack_id)?;
+            txn.after_entity_targets(cast)?;
         }
         frame @ (Frame::EntityTargets { .. }
         | Frame::PlayerTargets { .. }

@@ -10,6 +10,14 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn legend_groups_on(
+        &self,
+        battlefield: &[&Object],
+    ) -> Result<Vec<Vec<ObjectId>>, String> {
+        legend_groups_on(self, battlefield)
+    }
+
+    #[inline]
     pub(super) fn legend_request(&self) -> Result<Option<Decision<Rules>>, String> {
         legend_request(self)
     }
@@ -30,27 +38,54 @@ impl RulesTxn {
 /// different permanent, so groups that share a permanent merge: the player
 /// keeps one of each merged group and every permanent is in one choice.
 fn legend_groups(txn: &RulesTxn) -> Result<Vec<Vec<ObjectId>>, String> {
-    let mut by_name: BTreeMap<(PlayerId, &str), Vec<ObjectId>> = BTreeMap::new();
-    for object in txn
+    let battlefield: Vec<&Object> = txn
         .state
         .rules
         .objects
         .values()
         .filter(|o| o.present_on_battlefield())
-    {
+        .collect();
+    legend_groups_on(txn, &battlefield)
+}
+fn legend_groups_on(txn: &RulesTxn, battlefield: &[&Object]) -> Result<Vec<Vec<ObjectId>>, String> {
+    let no_copies = txn.state.rules.copy_effects().is_empty();
+    let min_token_id = txn.state.rules.min_token_id();
+    let mut seen: Vec<(PlayerId, &str, ObjectId)> = Vec::new();
+    let mut has_duplicate = false;
+    for &object in battlefield {
         // CR 707.9b: a copy exception can remove the supertype.
-        if txn
-            .copiable_values(CopiableView::Live(object.id))?
-            .characteristics()?
-            .legendary
+        let legendary = if no_copies
+            && object.face_down.is_none()
+            && object.id.card.0 < min_token_id
+            && object.id.face == CardFace::Front
         {
+            txn.card_definition(object.id.card)?
+                .characteristics
+                .legendary
+        } else {
+            txn.copiable_values(CopiableView::Live(object.id))?
+                .characteristics()?
+                .legendary
+        };
+        if legendary {
             for name in txn.object_names(object)? {
-                by_name
-                    .entry((object.controller, name))
-                    .or_default()
-                    .push(object.id);
+                if !has_duplicate
+                    && seen
+                        .iter()
+                        .any(|&(c, n, _)| c == object.controller && n == name)
+                {
+                    has_duplicate = true;
+                }
+                seen.push((object.controller, name, object.id));
             }
         }
+    }
+    if !has_duplicate {
+        return Ok(vec![]);
+    }
+    let mut by_name: BTreeMap<(PlayerId, &str), Vec<ObjectId>> = BTreeMap::new();
+    for (controller, name, id) in seen {
+        by_name.entry((controller, name)).or_default().push(id);
     }
     let mut groups: Vec<((PlayerId, &str), BTreeSet<ObjectId>)> = vec![];
     for (mut key, ids) in by_name.into_iter().filter(|(_, ids)| ids.len() > 1) {

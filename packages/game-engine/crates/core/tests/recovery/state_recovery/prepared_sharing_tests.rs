@@ -19,9 +19,9 @@ fn full_equal(a: &Game, b: &Game) {
     assert_eq!(a.snapshot().unwrap(), b.snapshot().unwrap());
 }
 fn checked_pass(g: &Game) -> ValidatedResponse {
-    let tok = observe_q(g, PlayerId(0), 1, 1).decision.unwrap().id;
+    let tok = observe(g, PlayerId(0)).decision.unwrap().id;
     let res = g.check_player_response(PlayerId(0), tok, pass_pick(), Budget::new(1));
-    let QueryValue::Validated(r) = finish_query(g, res, 1) else {
+    let QueryValue::Validated(r) = complete(g, res) else {
         panic!("pass")
     };
     r

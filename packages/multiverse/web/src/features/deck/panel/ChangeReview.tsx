@@ -214,7 +214,7 @@ function ChangeRow({ change, agent, verdict, reason, busy, onVerdict, onReason }
 function Cardlet({ item, out = false }: { item: ProposalItem; out?: boolean }) {
   return (
     <span className={styles.cardlet} data-out={out || undefined}>
-      {item.image_art_crop ? <img src={item.image_art_crop} alt="" loading="lazy" decoding="async" /> : <span className={styles.blank} />}
+      {item.image_normal ? <img src={item.image_normal} alt="" loading="lazy" decoding="async" /> : <span className={styles.blank} />}
       <span className={styles.direction} aria-hidden="true">{out ? "−" : "+"}</span>
       <span className={styles.card}>
         <span className={styles.name}><CardRef name={item.card_name} card={{ ...item, name: item.card_name }} /></span>

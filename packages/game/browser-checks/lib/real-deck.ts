@@ -3,7 +3,7 @@
 // most playable cards, cut to those cards and topped up with basics of its
 // colours, with each card's exact record from the pinned Oracle source.
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { repository } from "./product-session-fixture.ts";
@@ -16,6 +16,12 @@ interface PoolDeck { id: number; name: string; cards: { oracle_id: string; quant
 
 /** Environment for an installed binary: no MULTIVERSE_CATALOG_DIR, so it reads the download's own `catalog/`. */
 export const INSTALL_ENV = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "MULTIVERSE_CATALOG_DIR"));
+
+/** The flat release before its first run, or the build the launcher now selects. */
+export function installedBuild(launcher: string) {
+  const root = join(launcher, ".."), current = join(root, "current");
+  return existsSync(current) ? current : root;
+}
 
 /** The deck the installed `native` admits, from the download's own catalog. */
 export async function realDeck(native: string): Promise<RealDeck> {

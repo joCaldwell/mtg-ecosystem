@@ -46,16 +46,7 @@ fn simultaneous_sets_targets_wipes_and_attachments() {
         &[RELIC_CRUSH],
         "any; 0H Relic Crush; 1B Sol Ring; 1B Glorious Anthem; 0B Forest*5; libs Plains*4",
     );
-    exec(&mut g, "cast 0");
-    let d = g.req();
-    let idx = d.index(&Candidate::Object { object: g.obj(1) }).unwrap();
-    g.reply(
-        &d,
-        Answer::Pick {
-            picks: vec![vec![idx], vec![]],
-        },
-    );
-    exec(&mut g, "pay 3,4,5,6,7; settle");
+    exec(&mut g, "cast 0; t 1|-; pay 3,4,5,6,7; settle");
     check(&g, "zone 1=G1; zone 2=B");
 
     // Word of Undoing: returns Bears (H1) & own white Sentinel's Eyes (H0); other Auras fall off.

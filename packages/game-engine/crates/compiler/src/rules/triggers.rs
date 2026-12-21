@@ -29,9 +29,12 @@ pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<Pred, Failure> {
 }
 
 /// CR 601.2i: the event of a reviewed `cast` trigger.
-pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Failure> {
+pub(crate) fn cast_trigger(
+    cast: &ast::TriggerCast,
+    context: Context,
+) -> Result<EventPattern, Failure> {
     let spell = cast_operands(cast)?;
-    let caster = event_caster(&cast.who)?;
+    let caster = event_caster(&cast.who, context)?;
     // CR 601.2a: "your" zones are the ability controller's, whoever casts.
     let zone = |zone: &Option<Box<ast::ZoneRef>>, field| {
         zone.as_deref()
@@ -81,7 +84,7 @@ pub(crate) fn plays_trigger(plays: &ast::TriggerPlays) -> Result<EventPattern, F
     if from.is_some() && not_from.is_some() {
         return Err(field("notFrom"));
     }
-    let player = event_caster(&plays.who)?;
+    let player = event_caster(&plays.who, Context::Triggered)?;
     if !card {
         return Ok(EventPattern::LandPlayed {
             player,
@@ -131,21 +134,21 @@ pub(crate) fn cast_origin(zone: &ast::ZoneRef) -> Option<kir::HistoryZone> {
 /// of a spell matching the cast filter onto the stack.
 pub(crate) fn copy_trigger(copy: &ast::TriggerCopy) -> Result<EventPattern, Failure> {
     Ok(EventPattern::Copy {
-        copier: event_caster(&copy.who)?,
+        copier: event_caster(&copy.who, Context::Triggered)?,
         spell: lower_cast_filter(&copy.what)?,
     })
 }
 
 /// CR 601.2, 707.10, 305.1: "you", "a player" or "an opponent" who casts
 /// or copies the spell, or plays the land.
-fn event_caster(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+fn event_caster(who: &ast::PlayerRef, context: Context) -> Result<PlayerExpr, Failure> {
     if selector(who) == Some(true) {
         return Err(unsupported("trigger.who", "unsupported caster qualifier"));
     }
     match who {
-        ast::PlayerRef::You(_) => Ok(PlayerExpr::you(Context::Triggered)),
+        ast::PlayerRef::You(_) => Ok(PlayerExpr::you(context)),
         ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
-        ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::opponents(Context::Triggered)),
+        ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::opponents(context)),
         _ => Err(unsupported("trigger.who", "unsupported caster relation")),
     }
 }
@@ -153,7 +156,8 @@ fn event_caster(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
 /// CR 201.5, 700.7, 603.2: the trigger's event roles, and whether its event
 /// object is the source itself ("when this creature enters").
 pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
-    let event = EventRoles::of(condition.pattern());
+    // CR 603.8: a state trigger has no event, so it supplies no roles.
+    let event = condition.event().map(EventRoles::of).unwrap_or_default();
     Scope {
         event,
         event_is_source: event.has_source_object(),
@@ -173,7 +177,7 @@ pub(crate) fn triggered_effects(
     vars: &VarIds,
 ) -> Result<(), Failure> {
     let block_id = source_block(block)?;
-    let taps_for_mana = condition.pattern().taps_for_mana();
+    let taps_for_mana = condition.event().is_some_and(EventPattern::taps_for_mana);
     if taps_for_mana
         && effects
             .iter()
@@ -185,11 +189,7 @@ pub(crate) fn triggered_effects(
     {
         return Err(trigger_field("mana-production", "immediate-body"));
     }
-    if let Some(instruction) =
-        source_dies_nonland_destroy::instruction(condition, effects, intervening, block_id)
-    {
-        program.instructions.push(instruction);
-    } else if *condition.pattern() == EventPattern::self_enters()
+    if condition.event() == Some(&EventPattern::self_enters())
         && intervening == Some(&kir::HistoryQuery::own_cast().compare(kir::Cmp::AtLeast, 1.into()))
         && let [
             ast::Sentence {
@@ -226,7 +226,9 @@ pub(crate) fn triggered_effects(
             block,
             &mut BTreeMap::new(),
             Scope {
-                graveyard_source: crate::compose::moves_own_card_from_graveyard(effects),
+                own_zone_source: condition
+                    .event()
+                    .is_some_and(|event| crate::compose::graveyard_source(event, effects)),
                 ..trigger_scope(condition)
             },
             Context::Triggered,
@@ -237,4 +239,35 @@ pub(crate) fn triggered_effects(
         return Err(trigger_field("mana-production", "targets"));
     }
     Ok(())
+}
+
+/// CR 700.2, 608.2c: a later chosen mode of a modal trigger, appended to the
+/// selection's program above the modes before it, whose targets and
+/// instructions its references never reach.
+pub(crate) fn append_triggered_mode(
+    condition: &TriggerCondition,
+    effects: &[ast::Sentence],
+    block: usize,
+    program: &mut SpellProgram,
+    vars: &VarIds,
+) -> Result<(), Failure> {
+    let floor = Floor {
+        targets: program.targets.len(),
+        instructions: program.instructions.len(),
+    };
+    append_spell_effects(
+        program,
+        effects,
+        block,
+        &mut BTreeMap::new(),
+        Scope {
+            own_zone_source: condition
+                .event()
+                .is_some_and(|event| crate::compose::graveyard_source(event, effects)),
+            floor,
+            ..trigger_scope(condition)
+        },
+        Context::Triggered,
+        vars,
+    )
 }

@@ -1,5 +1,26 @@
 //! The game executor, its construction and its read-only accessors.
 use crate::engine::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub(in crate::engine) fn next_identity_token() -> u64 {
+    use std::cell::Cell;
+    const BLOCK: u64 = 65_536;
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    thread_local! {
+        static LOCAL: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+    }
+    LOCAL.with(|cell| {
+        let (next, end) = cell.get();
+        if next < end {
+            cell.set((next + 1, end));
+            next
+        } else {
+            let base = NEXT.fetch_add(BLOCK, Ordering::Relaxed);
+            cell.set((base + 1, base + BLOCK));
+            base
+        }
+    })
+}
 
 /// Full raw snapshot output receipt, returned only after the caller sink flushes.
 /// Host metadata only; not a snapshot field, schema or semantic State input.
@@ -16,22 +37,26 @@ testkit_fields! {
         pub(in crate::engine) prepared: Arc<Prepared>,
         // Only the sampled-world builder may install anonymous, public history.
         pub(in crate::engine) sampled_history_origin: Option<u64>,
-        // Derived accelerator only, never state: catalog row for each physical
-        // card when this executor was built. Every use rechecks the Oracle ID.
-        pub(in crate::engine) definition_index: Arc<[u32]>,
+        // Derived accelerator only, never state: catalog row and owner for
+        // each physical card when this executor was built (valid while
+        // `state.rules.cards` shares identity with `card_index.cards`).
+        pub(in crate::engine) card_index: state::CardIndex,
         pub(in crate::engine) state: State,
         pub(in crate::engine) trace: TraceEvidence,
         pub(in crate::engine) cast_reversals: u32,
         pub(in crate::engine) stream_buffer: Vec<TraceRecord>,
-        pub(in crate::engine) executor: Arc<()>,
-        pub(in crate::engine) state_token: Arc<()>,
-        // Derived from this committed state's handles and rules. A stage starts cold.
-        pub(in crate::engine) priority_cache: std::sync::OnceLock<Decision<Rules>>,
+        pub(in crate::engine) executor: u64,
+        pub(in crate::engine) state_token: u64,
+        // Derived from this committed state's handles and rules. Shared across
+        // committed `Game::fork()` calls; reset on any mutation or staged fork.
+        pub(in crate::engine) priority_cache: std::sync::OnceLock<Arc<Decision<Rules>>>,
         // Private staging scope: nested event batches share the outer rollback.
         pub(in crate::engine) in_rule_step: bool,
         // Reconstructed from the admitted program and a saved node address.
         // Derived accelerator only, never state: what the last publication read.
         pub(in crate::engine) published: Option<Arc<publish::Published>>,
+        // A live host advance opts in. Forks stage only their own events.
+        pub(in crate::engine) table_events: Option<Box<publish::table_events::TableEvents>>,
         // Open only while a bounded procedure records what it publishes.
         pub(in crate::engine) actual_journal: Option<Box<ActualJournal>>,
         // Present only on the private CR 614.12 lookahead fork.
@@ -39,24 +64,30 @@ testkit_fields! {
         // A proposal is addressed relative to its replayed step. Concessions
         // can commit other batches before that step resumes (CR 800.4a).
         pub(in crate::engine) step_first_batch: Option<u64>,
-        // CR 616.1 answers given while a suspended step replays; empty
+        // CR 616.1 answers given while a suspended step replays; None
         // otherwise. Every fork of the replaying step reads them.
-        pub(in crate::engine) replacement_answers: Arc<[replacement::OrderAnswer]>,
+        pub(in crate::engine) replacement_answers: Option<Arc<[replacement::OrderAnswer]>>,
         // Unanswered request on a failed stage. A fork starts with no request.
         pub(in crate::engine) replacement_request: Option<Box<replacement::OrderRequest>>,
         // The lineage of the leaf being applied, taken by its occurrence.
         pub(in crate::engine) quantity_log: Vec<replacement::QuantityApplication>,
+        // Test-only (debug + testkit): skip the debug complete-projection
+        // cross-check on a replaying game whose result is compared against a
+        // full state or state digest. Absent from release and non-testkit builds.
+        #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+        pub(in crate::engine) skip_projection_check: bool,
     }
 }
 testkit_fields! {
     pub struct ValidatedResponse {
-        pub(in crate::engine) executor: Arc<()>,
+        pub(in crate::engine) executor: u64,
         pub(in crate::engine) revision: u64,
-        pub(in crate::engine) state_token: Arc<()>,
+        pub(in crate::engine) state_token: u64,
         pub(in crate::engine) input: PendingInput,
     }
 }
 testkit_fields! {
+    #[mtg_de::via_value]
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct Snapshot {
@@ -88,7 +119,7 @@ pub enum Advance {
     Suspended { required_minimum: u64 },
 }
 impl RulesTxn {
-    pub(in crate::engine) fn new(prepared: Prepared) -> Self {
+    pub fn new(prepared: Prepared) -> Self {
         let cards: BTreeMap<_, _> = prepared
             .config
             .cards
@@ -115,7 +146,7 @@ impl RulesTxn {
                     c.id,
                     Object {
                         entry_selection: None,
-                        hideaway: None,
+                        completion_costs: None,
                         exiled_face_down: None,
                         phased_out: None,
                         attached_to: None,
@@ -190,49 +221,7 @@ impl RulesTxn {
         }
         let state = State {
             rules: RulesState::new(RulesTables {
-                mana_ability_uses: BTreeSet::new(),
-                activation_uses: BTreeSet::new(),
-                trigger_uses: BTreeSet::new(),
-                tokens: Arc::default(),
-                emblems: Vec::new(),
                 retained_auxiliary_charge: 0,
-                typed_fault: None,
-                match_state: prepared
-                    .match_start()
-                    .map(|(seed, starting_player)| {
-                        MatchState::new(
-                            seed,
-                            starting_player,
-                            opening_library_sizes[starting_player.0 as usize],
-                        )
-                    })
-                    .or_else(|| prepared.config.initial.seed.map(MatchState::scenario)),
-                effects: vec![].into(),
-                pending_effects: vec![],
-                next_effect_id: 0,
-                next_damage_transaction_id: 0,
-                random_outcomes: vec![],
-                next_random_outcome: 0,
-                votes: vec![],
-                next_vote: 0,
-                pending_triggers: vec![],
-                linked_exile: vec![],
-                linked_returns: vec![],
-                mana_origin_facts: Vec::new(),
-                resolution_triggers: Shared::default(),
-                next_trigger_id: 0,
-                libraries: prepared.config.initial.libraries.clone().into(),
-                graveyards: graveyards.into(),
-                combat: vec![],
-                combat_declared: false,
-                combat_defenders: vec![],
-                damage_choices: BTreeMap::new(),
-                defender_damage_choices: BTreeMap::new(),
-                first_strike_participants: BTreeSet::new(),
-                blocking_creatures: BTreeSet::new(),
-                cleanup_repeat: false,
-                simultaneous_losses: false,
-                losing_players: vec![],
                 revision: 0,
                 rule_steps: 0,
                 players: (0..4)
@@ -244,65 +233,117 @@ impl RulesTxn {
                         failed_draw: false,
                         life: prepared.config.initial_life(PlayerId(p)),
                         mana: BTreeMap::new(),
+                        kept_mana: BTreeMap::new(),
                         restricted_mana: vec![],
                         status: PlayerStatus::Live,
                         last_known: None,
                     })
                     .collect(),
-                cards: Arc::new(cards),
                 objects,
                 active: Some(PlayerId(0)),
                 turn_owner: PlayerId(0),
-                turn: TurnState::new(1, prepared.config.initial_turn_step()),
-                original_seating: (0..4).map(PlayerId).collect(),
-                play_permission_uses: std::array::from_fn(|_| vec![]),
-                history: history_query::HistoryLedger::default(),
-                commanders: CommanderLedger::new(),
-                commander_returns: BTreeSet::new(),
-                monarch: None,
-                pending_concessions: vec![],
-                priority: PlayerId(0),
-                passes: vec![],
+                turn: Shared::new(TurnState::new(1, prepared.config.initial_turn_step())),
+                history: Shared::default(),
                 timestamps,
+                priority: PlayerId(0),
+                passes: SmallPlayers::new(),
                 next_stack_id: 0,
                 stack: vec![].into(),
-                detached: BTreeMap::new(),
                 frames: vec![],
                 frame: Frame::Priority,
                 pending: None,
                 next_batch_id: 0,
                 next_event_sequence: 0,
+                cold: Shared::new(ColdRules {
+                    mana_ability_uses: Shared::default(),
+                    activation_uses: Shared::default(),
+                    trigger_uses: Shared::default(),
+                    action_uses: Shared::default(),
+                    tokens: Arc::default(),
+                    emblems: Vec::new(),
+                    typed_fault: None,
+                    match_state: prepared
+                        .match_start()
+                        .map(|(seed, starting_player)| {
+                            MatchState::new(
+                                seed,
+                                starting_player,
+                                opening_library_sizes[starting_player.0 as usize],
+                            )
+                        })
+                        .or_else(|| prepared.config.initial.seed.map(MatchState::scenario)),
+                    effects: vec![].into(),
+                    pending_effects: vec![],
+                    next_effect_id: 0,
+                    next_damage_transaction_id: 0,
+                    random_outcomes: vec![],
+                    next_random_outcome: 0,
+                    votes: vec![],
+                    next_vote: 0,
+                    pending_triggers: vec![],
+                    linked_exile: vec![],
+                    linked_returns: vec![],
+                    departed_facts: Vec::new(),
+                    resolution_triggers: Shared::default(),
+                    next_trigger_id: 0,
+                    libraries: prepared.config.initial.libraries.clone().into(),
+                    graveyards: graveyards.into(),
+                    combat: vec![],
+                    combat_declared: false,
+                    combat_entrants: false,
+                    combat_defenders: vec![],
+                    assign_as_unblocked: vec![],
+                    damage_choices: BTreeMap::new(),
+                    defender_damage_choices: BTreeMap::new(),
+                    first_strike_participants: BTreeSet::new(),
+                    blocking_creatures: BTreeSet::new(),
+                    cleanup_repeat: false,
+                    simultaneous_losses: false,
+                    losing_players: vec![],
+                    cards: Arc::new(cards),
+                    monarch: None,
+                    citys_blessing: BTreeSet::new(),
+                    original_seating: (0..4).map(PlayerId).collect(),
+                    play_permission_uses: std::array::from_fn(|_| vec![]),
+                    commanders: Shared::new(CommanderLedger::new()),
+                    commander_returns: BTreeSet::new(),
+                    pending_concessions: vec![],
+                    detached: BTreeMap::new(),
+                }),
             }),
             knowledge: KnowledgeState {
-                visibility: (0..4)
-                    .map(|_| visibility::Knowledge::default().into())
-                    .collect(),
+                visibility: ViewerSlots::four(std::array::from_fn(|_| {
+                    visibility::Knowledge::default().into()
+                })),
             },
             audit: AuditState {
-                external_inputs: History::default(),
-                journal: History::default(),
+                external_inputs: Shared::default(),
+                journal: Shared::default(),
             },
         };
         let mut game = Self {
             opening_library_sizes,
-            definition_index: Self::definition_index(&prepared.catalog, &state.rules.cards),
+            card_index: Self::card_index(&prepared.catalog, &state.rules.cards),
             prepared: Arc::new(prepared),
             sampled_history_origin: None,
             state,
             trace: Self::initial_trace(),
             cast_reversals: 0,
             stream_buffer: Vec::new(),
-            executor: Arc::new(()),
-            state_token: Arc::new(()),
-            priority_cache: Default::default(),
+            executor: next_identity_token(),
+            state_token: next_identity_token(),
+            priority_cache: std::sync::OnceLock::new(),
             in_rule_step: false,
+            table_events: None,
             actual_journal: None,
             prospective_entry: None,
             step_first_batch: None,
-            replacement_answers: Arc::new([]),
+            replacement_answers: None,
             replacement_request: None,
             quantity_log: vec![],
             published: None,
+            #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+            skip_projection_check: false,
         };
         if let Some((_, starting)) = game.prepared.match_start() {
             let rules = game.rules_mut();
@@ -313,31 +354,35 @@ impl RulesTxn {
         }
         game.initialize_commanders()
             .expect("admitted commander configuration");
+        game.grant_ascend().expect("admitted initial battlefield");
         game.refresh_visibility()
             .expect("admitted initial visibility");
         game
     }
-    pub(in crate::engine) fn fork(&self) -> Self {
+    pub fn fork(&self) -> Self {
         Self {
             opening_library_sizes: self.opening_library_sizes,
             prepared: self.prepared.clone(),
             sampled_history_origin: self.sampled_history_origin,
-            definition_index: self.definition_index.clone(),
+            card_index: self.card_index.clone(),
             state: self.state.clone(),
             trace: self.trace.clone(),
             cast_reversals: self.cast_reversals,
             stream_buffer: Vec::new(),
-            executor: Arc::new(()),
-            state_token: Arc::new(()),
-            priority_cache: Default::default(),
+            executor: next_identity_token(),
+            state_token: next_identity_token(),
+            priority_cache: std::sync::OnceLock::new(),
             in_rule_step: false,
             published: self.published.clone(),
+            table_events: self.table_events.as_ref().map(|_| Box::default()),
             actual_journal: self.actual_journal.clone(),
             prospective_entry: self.prospective_entry.clone(),
             step_first_batch: self.step_first_batch,
             replacement_answers: self.replacement_answers.clone(),
             replacement_request: None,
             quantity_log: vec![],
+            #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+            skip_projection_check: self.skip_projection_check,
         }
     }
     /// Trusted host execution boundary; never a player-facing identifier.
@@ -418,7 +463,8 @@ impl Game {
                 Shape::Pay {
                     cost,
                     pool,
-                    step: PayStep::Spend,
+                    step: PayStep::Spend { .. },
+                    ..
                 },
             ..
         }) = self.advance(Budget::unlimited())
@@ -426,11 +472,24 @@ impl Game {
             // CR 106.6: unrestricted mana short of the cost spends the
             // restricted units this purchase can use as well.
             let Ok(remaining) = self.payment_pool(player, &cost) else {
+                let mut need = cost;
+                for (color, n) in &pool.unrestricted {
+                    spend_toward(&mut need, *color, n);
+                }
+                let restricted = (pool.restricted.into_iter().enumerate())
+                    .filter_map(|(i, unit)| {
+                        let amount = spend_toward(&mut need, unit.color, &unit.amount);
+                        (amount > Quantity::zero()).then_some(mtg_view::RestrictedSpend {
+                            bucket: i as u32,
+                            amount,
+                        })
+                    })
+                    .collect();
                 let pay = PayAnswer::SpendRestricted {
                     unrestricted: (pool.unrestricted.into_iter())
                         .filter(|(_, n)| *n > Quantity::zero())
                         .collect(),
-                    restricted: pool.restricted,
+                    restricted,
                 };
                 self.respond(player, id, Answer::Pay { pay }).unwrap();
                 self.advance(Budget::unlimited());
@@ -455,4 +514,24 @@ impl Game {
             self.advance(Budget::unlimited());
         }
     }
+}
+
+/// The part of `have` mana of `color` that `need` still takes, colored
+/// symbols first; `need` keeps the rest.
+#[cfg(any(test, feature = "testkit"))]
+fn spend_toward(need: &mut ManaCost, color: Color, have: &Quantity) -> Quantity {
+    let mut used = Quantity::zero();
+    while used < *have {
+        let Some(i) = need.colored.iter().position(|c| *c == color) else {
+            break;
+        };
+        need.colored.remove(i);
+        used.add(&Quantity::from(1));
+    }
+    let mut generic = have.clone();
+    generic.subtract(&used);
+    let generic = generic.min(need.generic.clone());
+    need.generic.subtract(&generic);
+    used.add(&generic);
+    used
 }

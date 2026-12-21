@@ -40,7 +40,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn mana_ability_at(
+    pub(in crate::engine) fn mana_ability_at(
         &self,
         source: ObjectId,
         slot: ManaSlot,
@@ -64,13 +64,14 @@ impl RulesTxn {
         activation_matches(self, a)
     }
 
+    /// The use row of `source`'s printed ability at `slot` (CR 602.5b).
     #[inline]
     pub(in crate::engine) fn mana_use_key(
         &self,
         source: ObjectId,
-        index: u32,
+        slot: ManaSlot,
     ) -> Result<ManaAbilityUse, String> {
-        mana_use_key(self, source, index)
+        mana_use_key(self, source, slot)
     }
 
     /// Whether the source's first printed mana ability was used this turn.
@@ -80,8 +81,8 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn mana_ability_index_used(&self, source: ObjectId, index: u32) -> bool {
-        mana_ability_index_used(self, source, index)
+    pub(in crate::engine) fn mana_slot_used(&self, source: ObjectId, slot: ManaSlot) -> bool {
+        mana_slot_used(self, source, slot)
     }
 
     #[inline]
@@ -143,12 +144,12 @@ impl RulesTxn {
         player: PlayerId,
         source: Option<ObjectId>,
         production: &'a ManaProduction,
-    ) -> Result<&'a ManaProduction, String> {
+    ) -> Result<std::borrow::Cow<'a, ManaProduction>, String> {
         active_mana_production(self, player, source, production)
     }
 
     #[inline]
-    pub(in crate::engine) fn mana_colors(
+    pub fn mana_colors(
         &self,
         player: PlayerId,
         production: &ManaProduction,
@@ -261,20 +262,21 @@ fn granted_mana_with_sources<'a>(
         .granted_abilities(object, sources)?
         .into_iter()
         .filter_map(|(grant, ability)| match ability {
-            mtg_contracts::kir::GrantedAbility::Mana(ability) => Some((grant, ability)),
-            mtg_contracts::kir::GrantedAbility::Activated(_)
-            | mtg_contracts::kir::GrantedAbility::Triggered(_) => None,
+            ability_layers::GrantedRef::Mana(ability) => Some((grant, ability)),
+            ability_layers::GrantedRef::Activated(_) | ability_layers::GrantedRef::Triggered(_) => {
+                None
+            }
         })
         .collect())
 }
 
 fn printed_mana_abilities(txn: &RulesTxn, object: ObjectId) -> Result<&[ManaAbility], String> {
     let definition = txn.copiable_definition(object)?;
-    Ok(if txn.printed_abilities_lost(object)? {
-        &[]
+    if definition.mana_abilities.is_empty() || txn.printed_abilities_lost(object)? {
+        Ok(&[])
     } else {
-        &definition.mana_abilities
-    })
+        Ok(&definition.mana_abilities)
+    }
 }
 
 fn current_mana_abilities(
@@ -324,6 +326,7 @@ fn bind_mana_production(
         let chosen = txn
             .current(source)?
             .entry_selection
+            .as_ref()
             .and_then(EntrySelection::color);
         ability.production = ability.production.bind_color(chosen);
     }
@@ -357,22 +360,33 @@ fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String
     Ok(ability.as_ref() == Some(&a.ability) && a.rider as usize <= a.ability.riders.len())
 }
 
-fn mana_use_key(txn: &RulesTxn, source: ObjectId, index: u32) -> Result<ManaAbilityUse, String> {
+/// CR 602.5b, 607.2a: a borrowed ability is keyed by the card it is printed
+/// on, as a copy-gained one is (CR 707.9a).
+fn mana_use_key(
+    txn: &RulesTxn,
+    source: ObjectId,
+    slot: ManaSlot,
+) -> Result<ManaAbilityUse, String> {
     Ok(ManaAbilityUse {
         source,
-        key: txn.values_key(source)?,
+        key: match slot.borrowed_from() {
+            Some(card) => copiable_identity::ValuesKey::of_card(card),
+            None => txn.values_key(source)?,
+        },
         kind: ManaAbilityKind::Mana,
-        index,
+        index: slot
+            .printed()
+            .ok_or("no use row for a quoted mana ability")?,
         turn: txn.state.rules.turn.number,
     })
 }
 
 fn mana_ability_used(txn: &RulesTxn, source: ObjectId) -> bool {
-    txn.mana_ability_index_used(source, 0)
+    txn.mana_slot_used(source, ManaSlot::Printed(0))
 }
 
-fn mana_ability_index_used(txn: &RulesTxn, source: ObjectId, index: u32) -> bool {
-    txn.mana_use_key(source, index)
+fn mana_slot_used(txn: &RulesTxn, source: ObjectId, slot: ManaSlot) -> bool {
+    txn.mana_use_key(source, slot)
         .is_ok_and(|key| txn.state.rules.mana_ability_uses.contains(&key))
 }
 
@@ -388,7 +402,7 @@ fn mana_receipt_tap_matches(
     let Some(cost) = chosen else {
         return receipt.written_taps.is_empty();
     };
-    u32::try_from(receipt.written_taps.len()) == Ok(cost.count)
+    u32::try_from(receipt.written_taps.len()).ok() == cost.fixed_count()
         && receipt.written_taps.iter().all(|tap| {
             let before = if tap.object == receipt.source.object {
                 if ability.taps_source() || cost.another || tap.before.is_some() {
@@ -402,7 +416,7 @@ fn mana_receipt_tap_matches(
                 before
             };
             let facts = super::triggers::Frozen {
-                name: None,
+                names: None,
                 facts: before,
                 token: txn.state.rules.tokens.contains_key(&tap.object.card),
                 commander: None,
@@ -675,8 +689,7 @@ fn validate_mana_condition_receipt(
     // The condition is the ability's as it was activated: the face its
     // receipt kept (CR 113.7a). A token that ceased to exist after its
     // activation keeps no definition to compare with; any other source does.
-    let before = &receipt.source;
-    let definition = match txn.fact_definition(before) {
+    let definition = match mana_receipt_face(txn, receipt) {
         Ok(definition) => definition,
         Err(_) if txn.current(source).is_err() => return Ok(()),
         Err(e) => return Err(e),
@@ -750,18 +763,32 @@ fn active_mana_production<'a>(
     player: PlayerId,
     source: Option<ObjectId>,
     production: &'a ManaProduction,
-) -> Result<&'a ManaProduction, String> {
+) -> Result<std::borrow::Cow<'a, ManaProduction>, String> {
     use mtg_contracts::{
         ManaReplacementCondition as Test,
         kir::{CondSite, check_cond},
     };
+    use std::borrow::Cow;
+    if let ManaProduction::EachColorAmong { set } = production {
+        return crate::query::mana_among(
+            txn.state
+                .rules
+                .objects
+                .values()
+                .map(|o| txn.object_facts(o)),
+            player,
+            set,
+        )
+        .map(Cow::Owned)
+        .ok_or_else(|| "unreadable mana colors".into());
+    }
     let ManaProduction::Instead {
         condition,
         original,
         replacement,
     } = production
     else {
-        return Ok(production);
+        return Ok(Cow::Borrowed(production));
     };
     let replace = match condition {
         // An activation condition read with the producing permanent as its
@@ -783,7 +810,7 @@ fn active_mana_production<'a>(
             txn.state.rules.active == Some(player) && turn.lands_played > 0
         }
     };
-    Ok(if replace { replacement } else { original })
+    Ok(Cow::Borrowed(if replace { replacement } else { original }))
 }
 
 fn mana_colors(
@@ -793,7 +820,10 @@ fn mana_colors(
     source: Option<ObjectId>,
 ) -> Result<Vec<Color>, String> {
     Ok(
-        match txn.active_mana_production(player, source, production)? {
+        match txn
+            .active_mana_production(player, source, production)?
+            .as_ref()
+        {
             ManaProduction::Fixed { symbols } => symbols.clone(),
             ManaProduction::SourceChosenColor
             | ManaProduction::Choose {
@@ -806,9 +836,14 @@ fn mana_colors(
             ManaProduction::EventProducedType {} => {
                 return Err("unbound event mana production".into());
             }
-            production @ ManaProduction::Repeated { symbols, count } => {
+            production @ (ManaProduction::Repeated { symbols, count }
+            | ManaProduction::Combination {
+                colors: symbols,
+                count,
+            }) => {
                 // CR 106.7: a chosen cost does not limit the hypothetical type.
-                if production.counter_removal_color().is_some()
+                if production.counter_removal_colors().is_some()
+                    || count.as_fixed().is_some()
                     || txn.immediate_mana_count(player, source, count)? > Quantity::zero()
                 {
                     symbols.clone()
@@ -830,25 +865,12 @@ fn mana_colors(
                 .collect(),
             // CR 702.124c, 903.4: both designations contribute their
             // original color identities, independently of zone or control.
+            ManaProduction::EachColorAmong { .. } => return Err("unresolved mana colors".into()),
             ManaProduction::CommanderColor => {
-                let mut commanders = txn
-                    .state
-                    .rules
-                    .commanders
-                    .records
-                    .values()
-                    .filter(|history| history.owner == player)
-                    .peekable();
-                match commanders.next() {
-                    None => Vec::new(),
-                    Some(history) if commanders.peek().is_none() => history.color_identity.clone(),
-                    Some(history) => std::iter::once(history)
-                        .chain(commanders)
-                        .flat_map(|owner| owner.color_identity.iter().copied())
-                        .collect::<BTreeSet<_>>()
-                        .into_iter()
-                        .collect(),
-                }
+                crate::query::commander_colors(txn.state.rules.commanders.records.values(), player)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect()
             }
         },
     )
@@ -975,7 +997,7 @@ fn mana_continuation_charge(txn: &RulesTxn) -> Result<usize, String> {
                         },
                     ));
             }
-            Frame::Mana { .. } | Frame::AttackPayment { .. } | Frame::SpecialAction { .. } => {
+            Frame::Mana { .. } | Frame::DeclarationPayment { .. } | Frame::SpecialAction { .. } => {
                 charge = charge.saturating_add(stored_history::payload_charge(frame));
                 break;
             }

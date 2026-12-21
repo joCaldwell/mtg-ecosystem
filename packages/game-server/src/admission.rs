@@ -101,11 +101,17 @@ fn answered(request: AdmissionRequest, seats: Vec<SeatAnswer>) -> AdmissionRespo
     }
 }
 pub fn admit(request: AdmissionRequest) -> AdmissionResponse {
+    admit_with_artifact(request, None)
+}
+pub fn admit_with_artifact(
+    request: AdmissionRequest,
+    preloaded: Option<&mtg_contracts::bulk_catalog::BulkArtifact>,
+) -> AdmissionResponse {
     if request.version != 1 || request.operation != "admit" {
         return rejected("identity", "unsupported admission protocol");
     }
     if request.profile == HOSTED_DYNAMIC_PROFILE {
-        return admit_dynamic(request);
+        return admit_dynamic(request, preloaded);
     }
     let Some(profile) = match_profile(&request.profile) else {
         return rejected("profile", "unknown profile");
@@ -156,7 +162,10 @@ pub fn admit(request: AdmissionRequest) -> AdmissionResponse {
 }
 /// Any Commander deck whose every card executes, checked against the bulk
 /// catalog shipped with this server; a rejection lists every failing card.
-fn admit_dynamic(request: AdmissionRequest) -> AdmissionResponse {
+fn admit_dynamic(
+    request: AdmissionRequest,
+    preloaded: Option<&mtg_contracts::bulk_catalog::BulkArtifact>,
+) -> AdmissionResponse {
     // An operational failure is `unavailable`, never a verdict on a deck.
     let Ok(directory) = crate::bulk::directory() else {
         return rejected("unavailable", "bulk catalog unavailable");
@@ -170,8 +179,17 @@ fn admit_dynamic(request: AdmissionRequest) -> AdmissionResponse {
     {
         return rejected("identity", "producer or catalog identity differs");
     }
-    let Ok(artifact) = crate::bulk::load(&directory, Some(&catalog_sha256)) else {
-        return rejected("unavailable", "bulk catalog is invalid or changed");
+    let loaded;
+    let artifact = match preloaded {
+        Some(artifact) if artifact.manifest_sha256() == catalog_sha256 => artifact,
+        Some(_) => return rejected("unavailable", "bulk catalog is invalid or changed"),
+        None => {
+            let Ok(a) = crate::bulk::load(&directory, Some(&catalog_sha256)) else {
+                return rejected("unavailable", "bulk catalog is invalid or changed");
+            };
+            loaded = a;
+            &loaded
+        }
     };
     let mut seats = Vec::new();
     for seat in &request.decks {
@@ -185,13 +203,13 @@ fn admit_dynamic(request: AdmissionRequest) -> AdmissionResponse {
             ));
             continue;
         }
-        if seat.fill && crate::bulk::fill(&artifact, &mut deck).is_err() {
+        if seat.fill && crate::bulk::fill(artifact, &mut deck).is_err() {
             return rejected(
                 "unavailable",
                 "Commander ban policy or basic lands unavailable",
             );
         }
-        let Ok(inspection) = inspect_dynamic_deck(&artifact, &crate::bulk::rows(&deck)) else {
+        let Ok(inspection) = inspect_dynamic_deck(artifact, &crate::bulk::rows(&deck)) else {
             return rejected("unavailable", "Commander ban policy is invalid");
         };
         seats.push(if inspection.admissible() {
@@ -238,50 +256,4 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     stdout.write_all(&response)?;
     stdout.write_all(b"\n")?;
     Ok(())
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn request(profile: &str) -> AdmissionRequest {
-        let p = match_profile(profile).unwrap();
-        AdmissionRequest {
-            version: 1,
-            operation: "admit".into(),
-            profile: profile.into(),
-            engine_build_id: crate::ENGINE_BUILD.id.into(),
-            server_build_id: crate::SERVER_BUILD_ID.clone(),
-            catalog_sha256: p.catalog_sha256.clone(),
-            decks: p.decks.clone().map(|deck| SeatDeck {
-                commanders: deck.commanders,
-                cards: deck.cards,
-                fill: false,
-            }),
-        }
-    }
-    fn verdicts(response: AdmissionResponse) -> Option<Vec<bool>> {
-        match response {
-            AdmissionResponse::Answered { seats, .. } => Some(
-                seats
-                    .iter()
-                    .map(|seat| matches!(seat, SeatAnswer::Admitted { .. }))
-                    .collect(),
-            ),
-            AdmissionResponse::Rejected { .. } => None,
-        }
-    }
-    #[test]
-    fn exact_hosted_decks_and_identity_fences() {
-        let profile = "commander-foundations-v1";
-        assert_eq!(verdicts(admit(request(profile))), Some(vec![true; 4]));
-        let mut changed = request(profile);
-        changed.engine_build_id.push('0');
-        assert_eq!(verdicts(admit(changed)), None);
-        let mut changed = request(profile);
-        changed.decks[1].cards[0].count = 0;
-        changed.decks[2].commanders = vec!["unknown".into()];
-        assert_eq!(
-            verdicts(admit(changed)),
-            Some(vec![true, false, false, true])
-        );
-    }
 }

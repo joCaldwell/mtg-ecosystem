@@ -12,6 +12,8 @@ fn answer_ward(g: &mut Game, pay: Option<&str>) {
     let d = g.next_choice();
     assert!(d.player == PlayerId(0) && d.reason == Reason::OptionalEffect);
     assert_restorable(g);
+    // CR 118.12: seat 1 sees seat 0 paying for ward.
+    check(g, "choosing 1=0,0,0,p");
     let cmd = match pay {
         Some("") => "opt y",
         Some(l) => &format!("opt y; pay {l}"),
@@ -27,7 +29,7 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
             &[TOMAKUL_HONOR_GUARD],
             "any; seed=31; 0H Unsummon; 0B Island*3; 1B Tomakul Honor Guard; libs Island*6",
         );
-        exec(&mut g, "cast 0; t 4; pay 1");
+        exec(&mut g, "cast 0; t 4; req; chk choosing 1=0,0,0,p; pay 1");
         assert!(g.state.rules.stack.len() == 2 && g.state.rules.stack[1].controller == PlayerId(1));
         answer_ward(&mut g, pay.then_some("2,3"));
         exec(&mut g, "settle");
@@ -61,7 +63,12 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
     let ward_idx = |d: &Definition| {
         d.triggered
             .iter()
-            .position(|t| matches!(t.condition.pattern(), EventPattern::BecomesTarget { .. }))
+            .position(|t| {
+                matches!(
+                    t.condition.event(),
+                    Some(EventPattern::BecomesTarget { .. })
+                )
+            })
             .unwrap()
     };
     let mut guard = mtg_witness::lower(TOMAKUL_HONOR_GUARD);
@@ -93,12 +100,10 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
             .libraries("Island", 6)
             .seed([31; 32])
             .game(TraceMode::Detailed);
-        exec(&mut g, "cast 0; t 4; pay 1");
-        assert_eq!(
-            g.expect_decision(1, Reason::OrderTriggers).candidates.len(),
-            2
+        exec(
+            &mut g,
+            "cast 0; t 4; pay 1; req; restore; chk reason=1:OrderTriggers; chk choosing 0=1,1,0; chk offer_count=2; order 0,1",
         );
-        exec(&mut g, "order 0,1");
         assert!(
             g.req().reason == Reason::Priority
                 && g.state.rules.stack.len() == 3
@@ -118,7 +123,9 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
                 exec(&mut g, "pay 2,3");
                 paid.push("mana");
             } else {
-                assert_eq!(g.life(0), plus(&before, -3));
+                let mut want = before.clone();
+                want.add(&Quantity::from(-3));
+                assert_eq!(g.life(0), want);
                 paid.push("life");
             }
         }
@@ -143,11 +150,7 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
     );
     exec(
         &mut g,
-        "play 0 t=p2 pay=4 check; play 1 t=p2 pay=5 check; play 2 t=p2 pay=6,7 prio; choice; pickc 3; choice; pickc 3; choice",
-    );
-    assert_eq!(
-        g.expect_decision(1, Reason::OrderTriggers).player,
-        PlayerId(1)
+        "play 0 t=p2 pay=4 check; play 1 t=p2 pay=5 check; play 2 t=p2 pay=6,7 prio; choice; pickc 3; choice; pickc 3; choice; req; restore; chk reason=1:OrderTriggers",
     );
     let obs = g.observe_seat(1);
     let handles: Vec<_> = obs
@@ -177,8 +180,40 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
     answer_ward(&mut g, Some("8,9"));
     assert_eq!(g.req().reason, Reason::Priority);
     let surv = g.observe_seat(1);
-    let copies: Vec<_> = surv.view.stack.iter().filter(|r| r.spell_copy).collect();
+    let copies: Vec<_> = surv.view.stack.iter().filter(|r| r.copy).collect();
     assert!(copies.len() == 1 && copies[0].handle.as_ref() == Some(&handles[0]));
+    // CR 707.10: a copy is never cast, so its row is complete.
+    assert!(copies[0].cast_complete);
     exec(&mut g, "settle");
     check(&g, "zone 3=G1");
+}
+
+/// CR 702.21a, 118.3, 118.12a: Murder's controller pays with their own object.
+#[test]
+fn ward_object_payment() {
+    let dreadsire = record!("2afefaab-c614-4fca-afba-d8d206d9a8b9");
+    let snatcher = record!("371762f6-e07b-4c0e-a4ee-6c35a3809eb6");
+    mtg_witness::run_cases(&[
+        (
+            "sacrifice a nonland with mana value one",
+            &[dreadsire],
+            "any; 0H Murder; 0B Swamp*3; 1B Ulamog's Dreadsire; 0B Sol Ring",
+            "cast 0; t 4; pay 1,2,3; choice; chk reason=0:OptionalEffect; chk offer_objs=5; recover; pickc 5; settle",
+            "zone 5=G0; zone 4=G1; zone 0=G0",
+        ),
+        (
+            "only zero mana value lands, counter Murder",
+            &[dreadsire],
+            "any; 0H Murder; 0B Swamp*3; 1B Ulamog's Dreadsire",
+            "cast 0; t 4; pay 1,2,3; settle",
+            "zone 4=B; zone 0=G0",
+        ),
+        (
+            "only the payer sees their discard choices",
+            &[snatcher],
+            "any; 0H Murder; 0B Swamp*3; 1B Spectral Snatcher; 0H Forest; 0H Island; 1H Plains",
+            "cast 0; t 4; pay 1,2,3; choice; chk private 0=0; chk offer_objs=5,6; recover; pickc 6; settle",
+            "zone 6=G0; zone 5=H0; zone 7=H1; zone 4=G1",
+        ),
+    ]);
 }

@@ -135,7 +135,7 @@ fn exile_destroy_and_library_moves_preserve_last_known_facts_and_privacy() {
     );
     exec(
         &mut g,
-        "play 0 pay=3..=7 prio; to_choice; pick 0; settle; chk zone 1=G1; chk tok 0=1",
+        "play 0 pay=3..=7 prio; settle; chk zone 1=G1; chk tok 0=1",
     );
 
     // Run Aground in 4-seat game: reveals nothing about seat 2's hidden hand to seats 0, 1, 3.
@@ -146,11 +146,7 @@ fn exile_destroy_and_library_moves_preserve_last_known_facts_and_privacy() {
                 "any; profile=r5-evaluated-moves; seed=41; 0H Run Aground; 1B Grizzly Bears; 0B Island*4; libs Forest*2; 2H {hidden}"
             ),
         );
-        exec(&mut g, "play 0 t=1 pay=2..=5 check");
-        assert_eq!(
-            g.state.rules.libraries[&PlayerId(1)].first(),
-            Some(&CardId(1))
-        );
+        exec(&mut g, "play 0 t=1 pay=2..=5 check; chk lib_order 1=1,9,10");
         g
     };
     let (isl, swp) = (world("Island"), world("Swamp"));

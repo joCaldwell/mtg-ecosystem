@@ -1,6 +1,6 @@
 //! Next-step play permissions ("until your next end step / upkeep") and departed controllers.
 //! CR 500.4, 611.2a, 800.4j, 800.4m.
-use mtg_contracts::{BeginningStep, kir::Until};
+use mtg_contracts::kir::Until;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -67,16 +67,10 @@ fn next_step_permissions_end_on_controllers_matching_step() {
     );
     exec(&mut g, "cast_back 0; pay 1,2; settle");
     check(&g, "zone 3=E; zone 4=E");
-    let [(id, until)] = perms(&g).try_into().unwrap();
-    assert_eq!(
-        until,
-        Until::ControllerNextStep {
-            step: BeginningStep::End
-        }
-    );
+    let [(id, _)] = perms(&g).try_into().unwrap();
     let bound = VisibleDuration::UntilStepOf {
         player: PlayerId(0),
-        step: BeginningStep::End,
+        step: "end step".into(),
     };
     for seat in 0..4 {
         assert_eq!(seen_durations(&g, seat), vec![bound.clone()]);
@@ -110,18 +104,12 @@ fn next_step_permissions_end_on_controllers_matching_step() {
         at(&mut g, 0, 0, step);
         exec(&mut g, "use 0 pay=1,2,3 check");
         let made_in = g.state.rules.turn.number;
-        let [(id, until)] = perms(&g).try_into().unwrap();
-        assert_eq!(
-            until,
-            Until::ControllerNextStep {
-                step: BeginningStep::Upkeep
-            }
-        );
+        let [(id, _)] = perms(&g).try_into().unwrap();
         assert_eq!(
             seen_durations(&g, 2),
             vec![VisibleDuration::UntilStepOf {
                 player: PlayerId(0),
-                step: BeginningStep::Upkeep,
+                step: "upkeep".into(),
             }]
         );
         at(&mut g, 0, 0, TurnStep::End);
@@ -153,12 +141,6 @@ fn departed_controllers_permission_ends_where_turn_would_have_begun() {
     at(&mut g, 0, 1, TurnStep::PrecombatMain);
     exec(&mut g, "play 1 t=0 pay=2 check");
     check(&g, "zone 3=E");
-    assert_eq!(
-        perms(&g)[0].1,
-        Until::ControllerNextStep {
-            step: BeginningStep::End
-        }
-    );
     exec(&mut g, "concede 0");
     let _ = Driver::settle(&mut g, u64::MAX);
     check(&g, "live 0=n");

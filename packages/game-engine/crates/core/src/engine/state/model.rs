@@ -11,6 +11,7 @@ pub struct ObjectId {
     pub face: CardFace,
 }
 /// CR 701.3a: an attachment has exactly one object or player as host.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum AttachmentHost {
@@ -49,12 +50,61 @@ pub struct Player {
     pub failed_draw: bool,
     pub life: Quantity,
     pub mana: BTreeMap<Color, Quantity>,
+    /// CR 106.4, 500.5: how many of each colour's units in `mana` are kept
+    /// until end of turn. A mark over that pool, never a second pool: each
+    /// entry is positive and at most `mana`'s.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub kept_mana: BTreeMap<Color, Quantity>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restricted_mana: Vec<RestrictedMana>,
     pub status: PlayerStatus,
     pub last_known: Option<PlayerLastKnown>,
 }
 impl Player {
+    /// CR 106.4, 500.5, 514.2: the unrestricted mana the next `ClearMana`
+    /// empties as `ending` ends: every unit as a cleanup step ends, otherwise
+    /// the units beyond the kept mark. Restricted mana always empties.
+    pub(in crate::engine) fn emptying_mana(&self, ending: TurnStep) -> BTreeMap<Color, Quantity> {
+        let mut emptying = self.mana.clone();
+        if ending != TurnStep::Cleanup {
+            for (color, kept) in &self.kept_mana {
+                if let Some(amount) = emptying.get_mut(color) {
+                    let retained = kept.min(&*amount).clone();
+                    amount.subtract(&retained);
+                }
+            }
+            emptying.retain(|color, amount| {
+                *amount > Quantity::zero() || !self.kept_mana.contains_key(color)
+            });
+        }
+        emptying
+    }
+
+    /// The whole pool, restricted units included and zero colors left out,
+    /// that the next `ClearMana` empties as `ending` ends: what passing
+    /// priority now would lose. The player view states it so no client
+    /// recomputes the kept mark.
+    pub(in crate::engine) fn emptying_pool(&self, ending: TurnStep) -> BTreeMap<Color, Quantity> {
+        let mut pool = self.emptying_mana(ending);
+        for unit in &self.restricted_mana {
+            pool.entry(unit.color).or_default().add(&unit.amount);
+        }
+        pool.retain(|_, amount| *amount > Quantity::zero());
+        pool
+    }
+
+    /// CR 106.4: spending takes unmarked units first, so the mark drops
+    /// only below what remains.
+    pub(in crate::engine) fn clamp_kept_mana(&mut self) {
+        for (color, kept) in &mut self.kept_mana {
+            let remaining = self.mana.get(color).cloned().unwrap_or_default();
+            if *kept > remaining {
+                *kept = remaining;
+            }
+        }
+        self.kept_mana.retain(|_, kept| *kept > Quantity::zero());
+    }
+
     pub(in crate::engine) fn lose_life(&mut self, amount: &Quantity) -> (Quantity, Quantity) {
         let previous = self.life.clone();
         self.life.subtract(amount);
@@ -67,13 +117,62 @@ pub struct Card {
     pub owner: PlayerId,
     pub oracle_id: String,
 }
+/// A CR 614.1c choice attached to one public battlefield incarnation (internal rules type).
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "chosen", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EntrySelection {
+    Color {
+        color: Color,
+    },
+    CreatureType {
+        kind: mtg_contracts::kir::CreatureType,
+    },
+    Player {
+        player: PlayerId,
+    },
+    Anchor {
+        word: String,
+    },
+}
+
+impl EntrySelection {
+    pub fn color(&self) -> Option<Color> {
+        match *self {
+            Self::Color { color } => Some(color),
+            _ => None,
+        }
+    }
+
+    pub fn chosen_type(&self) -> Option<mtg_contracts::kir::ChosenValue> {
+        match *self {
+            Self::CreatureType { kind } => {
+                Some(mtg_contracts::kir::ChosenValue::CreatureType { kind })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn to_visible(&self) -> mtg_view::VisibleEntrySelection {
+        match self {
+            Self::Color { color } => mtg_view::VisibleEntrySelection::Color { color: *color },
+            Self::CreatureType { kind } => mtg_view::VisibleEntrySelection::CreatureType {
+                kind: kind.name().to_owned(),
+            },
+            Self::Player { player } => mtg_view::VisibleEntrySelection::Player { player: *player },
+            Self::Anchor { word } => mtg_view::VisibleEntrySelection::Anchor { word: word.clone() },
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Object {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_selection: Option<EntrySelection>,
+    /// CR 400.7d, 607.2i: choices of the spell that became this permanent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hideaway: Option<Box<HideawayLink>>,
+    pub completion_costs: Option<Box<history_query::CompletionCosts>>,
     /// CR 406.3, 406.3a: this card is exiled face down; only `lookers` may
     /// look at it. Leaving exile turns it face up (CR 400.7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,17 +184,17 @@ pub struct Object {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment_timestamp: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::engine) keyword_timestamp: Option<u64>,
+    pub keyword_timestamp: Option<u64>,
     /// CR 613.7m: the relative order of objects timestamped together, fixed
     /// when assigned by the controller's APNAP position (owner in a graveyard).
     #[serde(default, skip_serializing_if = "is_zero_rank")]
     pub(in crate::engine) keyword_rank: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::engine) battlefield_entry_turn: Option<u64>,
+    pub battlefield_entry_turn: Option<u64>,
     /// The original entry time for haste granted by spell or ability resolution.
     /// Refreshes of the permanent's rules timestamp do not refresh that grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::engine) battlefield_entry_timestamp: Option<u64>,
+    pub battlefield_entry_timestamp: Option<u64>,
     /// CR 702.30a: on the battlefield, the controller's upkeep count when
     /// this permanent last came under that player's control.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -168,16 +267,22 @@ impl StackInstance {
 }
 /// CR 708.2a: how a face-down spell or permanent came to be face down,
 /// which decides how it may be turned face up.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FaceDown {
-    /// CR 702.37c, 702.168a: cast face down for a printed face-down cost,
+    /// CR 702.37c: cast face down for a printed face-down cost,
     /// or resolved from such a spell.
     Cast,
+    /// CR 702.168b: cast with disguise.
+    Disguised,
+    /// CR 701.58a: cloaked by an effect.
+    Cloaked,
     /// CR 701.40a: manifested from a library; turned face up for its mana
     /// cost if it is a creature card (CR 701.40b) or for a printed
     /// face-down cost (CR 701.40c).
     Manifested,
+    /// CR 708.2: index into the game's immutable compiled listings.
+    Listed(u32),
 }
 
 /// CR 122.1, 613.7c: every counter of one kind other than +1/+1 on a
@@ -382,6 +487,58 @@ impl StackDeparture {
     }
 }
 
+/// CR 106.6a: one entry-counter rider, once per unit spent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManaEntryCounters {
+    pub kind: mtg_contracts::kir::CounterKind,
+    pub amount: mtg_contracts::kir::Amount,
+    pub units: Quantity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::engine) struct PaidPermanent {
+    pub object: ObjectId,
+    pub handles: [Option<publish::StoredObjectHandle>; 4],
+    pub name: Option<String>,
+}
+
+/// What a paid cost did that nothing else on the entry keeps. Chosen
+/// objects stay in `chosen_payment`, convoke in `convoked_by`, an announced
+/// counter removal in `counter_removal`; life and loyalty are the locked terms.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::engine) struct StackPaymentReceipt {
+    /// CR 702.126a: the artifacts tapped to improvise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub improvised: Vec<PaidPermanent>,
+    /// CR 118.3, 614.1: what each counter term moved, in term order. A
+    /// replacement can change the count; a term that moved none has no row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counters: Vec<PaidCounters>,
+}
+
+impl StackPaymentReceipt {
+    pub(in crate::engine) fn is_empty(&self) -> bool {
+        self.improvised.is_empty() && self.counters.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::engine) struct PaidCounters {
+    /// The counter term's index in the locked cost terms.
+    pub term: u8,
+    pub count: Quantity,
+    /// CR 118.3: the kind the payer chose for a term that names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<mtg_contracts::kir::CounterKind>,
+    /// The permanent chosen for the term as it was paid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<PaidPermanent>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StackInstance {
@@ -408,12 +565,18 @@ pub struct StackInstance {
     pub selected_additional_costs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<Quantity>,
+    /// CR 601.2d, 608.2d: the announced share of each bound target, in
+    /// slot order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub divided: Vec<Quantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) counter_removal: Option<CounterRemoval>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub death_controller: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(in crate::engine) chosen_payment: Vec<chosen_cost::PaidObject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) bound: Option<Box<publish::StackBound>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effect_source_handles: Vec<publish::StoredObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -455,8 +618,18 @@ pub struct StackInstance {
     pub targets: Vec<ObjectId>,
     pub announced_targets: Vec<Vec<publish::StoredObjectHandle>>,
     pub paid: Option<ManaCost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) paid_costs: Option<Box<StackPaymentReceipt>>,
+    /// CR 702.51c, 707.10: the creatures that convoked this spell, in
+    /// payment order; a copy keeps the original's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::engine) convoked_by: Vec<PaidPermanent>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mana_uncounterable: bool,
+    /// CR 106.6, 106.6a: the entry-counter riders of the mana that paid
+    /// for this cast spell, read as its permanent enters (CR 614.12).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mana_entry_counters: Vec<ManaEntryCounters>,
     /// CR 608.2g, 118.9: what a spell cast during a resolution paid in
     /// place of its mana cost; any but `Printed` is its one alternative
     /// cost (CR 118.9a).
@@ -494,6 +667,14 @@ impl StackInstance {
             .ok_or_else(|| "this invocation has no object source".into())
     }
 
+    /// The event a triggered ability was put on the stack for.
+    pub(in crate::engine) fn trigger_witness(&self) -> Option<&triggers::TriggerEventWitness> {
+        match &self.kind {
+            StackKind::Triggered { witness, .. } => Some(witness),
+            _ => None,
+        }
+    }
+
     /// A triggered ability's intervening-condition bindings (CR 603.4).
     pub(in crate::engine) fn trigger_instance(&self) -> Option<TriggerInstance<'_>> {
         let StackKind::Triggered {
@@ -514,24 +695,5 @@ impl StackInstance {
             witness,
             binding,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn captured_rows_restore_the_complete_object() {
-        let o: Object = serde_json::from_str(r#"{"id":{"card":0,"incarnation":4},"controller":1,"default_controller":3,"zone":{"zone":"battlefield"},"tapped":true,"marked_damage":"2","deathtouch_damage":true,"exile_on_leave":true,"entry_haste":true,"attack_ready":true,"plus_one_counters":"1","loyalty_counters":"4","loyalty_used_turn":3,"counters":[{"kind":{"counter":"minus_one_minus_one"},"count":"2","timestamp":4}],"transforms":3,"exile_permission":{"player":2,"designation":"adventure","action":"play"},"face_down":"cast","phased_out":{"Indirect":{"attached_to":{"card":7,"incarnation":2}}},"attached_to":{"card":7,"incarnation":2},"attachment_timestamp":9,"keyword_timestamp":5,"keyword_rank":1,"battlefield_entry_turn":1,"battlefield_entry_timestamp":2,"control_upkeeps":2}"#).unwrap();
-        let mut v = serde_json::to_value(&o).unwrap();
-        let m = v.as_object_mut().unwrap();
-        let id = m.remove("id").unwrap();
-        m.insert("object".into(), id);
-        m.insert("owner".into(), 0.into());
-        m.insert("keywords".into(), serde_json::json!([]));
-        m.insert("characteristics".into(), serde_json::from_str(r#"{"basic":false,"color_identity":[],"colors":[],"kind":"artifact","legendary":false,"mana_cost":{"colored":[],"generic":"1"},"power":null,"subtypes":[],"toughness":null}"#).unwrap());
-        let before: ObjectBefore = serde_json::from_value(v).unwrap();
-        assert_eq!(before.restored_object(), o);
     }
 }

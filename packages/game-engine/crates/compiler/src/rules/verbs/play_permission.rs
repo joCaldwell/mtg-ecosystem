@@ -1,7 +1,8 @@
 //! CR 406.3, 611.2a-b: "you may play/cast [the exiled card(s)] this turn"
-//! after exiling the top of your own library. The permission names the
-//! exact exiled incarnations (CR 400.7): leaving exile ends it, so "for as
-//! long as it remains exiled" is an indefinite permission on that object.
+//! after exiling the top of your own library, or a permission on cards
+//! in your graveyard. A grant on an object ends when it changes zones
+//! (CR 400.7), so "for as long as it remains exiled" is an indefinite
+//! permission on that object.
 //! Playing a land this way is still a land play and casting still follows
 //! the card's timing and costs (CR 305.2, 601.2, 601.3).
 //! Other permission holders, alternative or extra costs, timing riders,
@@ -13,7 +14,6 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     grant: &ast::EffectGrantPlayPermission,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let ast::EffectGrantPlayPermission {
         optional,
         decided_by,
@@ -90,17 +90,26 @@ pub(super) fn lower(
         ast::CardPlayInstructionAction::Cast => kir::PlayAction::Cast,
     };
     if let Some(from) = from {
-        return from_graveyard(cx, what, from, action, until);
+        return from_graveyard(cx, what, Some(from), action, until);
     }
     let Some((set, _)) = card_result::step_result(cx, what)? else {
-        return Err(operand("play_permission_subject", variant(&**what)));
+        return from_graveyard(cx, what, None, action, until);
     };
     // CR 108.3, 406.3: only cards the permission holder owns, exiled from
     // their own library, can be played this way here.
     let you = PlayerExpr::you(cx.context);
     let own_library = cx.result_from.is_some_and(|index| {
-        matches!(cx.program.instructions[index].verb(),
-            Some(Verb::ExileLibraryTop { player, .. }) if *player == you)
+        match cx.program.instructions[index].verb() {
+            Some(Verb::ExileLibraryTop { player, .. }) => *player == you,
+            // A pick is only ever from your own library (`selection`).
+            Some(Verb::Move {
+                what: SetExpr::Revealed { var, .. },
+                to: Destination::Exile { .. },
+            }) => crate::references::prefix_picks()
+                .iter()
+                .any(|pick| pick.chosen == Some(*var)),
+            _ => false,
+        }
     });
     if !own_library {
         return Err(operand("play_permission_subject", "not_own_library"));
@@ -114,6 +123,7 @@ pub(super) fn lower(
     Ok(cx.act(Verb::GrantPlay {
         what: set,
         action,
+        cost: None,
         until,
     }))
 }
@@ -121,24 +131,39 @@ pub(super) fn lower(
 fn from_graveyard(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-    from: &ast::CardPlayInstructionFrom,
+    from: Option<&ast::CardPlayInstructionFrom>,
     action: kir::PlayAction,
     until: kir::Until,
 ) -> Result<Instruction, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    let ast::CardPlayInstructionFrom::ZoneRef(from) = from else {
-        return Err(operand("play_permission", "from"));
+    let invalid = || operand("play_permission", "graveyard_origin_or_duration");
+    let from = match from {
+        Some(ast::CardPlayInstructionFrom::ZoneRef(zone)) => {
+            if zone.zone != ast::Zone::Graveyard
+                || zone.owner.as_deref() != Some(&Owner::Your)
+                || zone.position.is_some()
+                || zone.depth.is_some()
+            {
+                return Err(invalid());
+            }
+            Some(zone)
+        }
+        Some(_) => return Err(operand("play_permission", "from")),
+        None => None,
     };
-    if from.zone != ast::Zone::Graveyard
-        || from.owner.as_deref() != Some(&Owner::Your)
-        || from.position.is_some()
-        || from.depth.is_some()
-        || until != kir::Until::EndOfTurn
-    {
-        return Err(operand("play_permission", "graveyard_origin_or_duration"));
-    }
-    let what = match what {
-        ast::ObjectRef::Target(target) if target.filter.zone.is_none() => {
+    let what = match (from, what) {
+        // CR 400.7, 608.2b-c: “that card” names the announced
+        // incarnation. Never choose a replacement on resolution.
+        (None, ast::ObjectRef::That(mention))
+            if action == kir::PlayAction::Cast
+                && mention.plural.is_none()
+                && card_result::bare_card_filter(&mention.filter) =>
+        {
+            let slot = referent::own_graveyard_card(cx, what)?
+                .ok_or_else(|| operand("play_permission_subject", variant(what)))?;
+            SetExpr::target(slot)
+        }
+        (Some(from), ast::ObjectRef::Target(target)) if target.filter.zone.is_none() => {
             let mut target = target.clone();
             target.filter.zone = Some(Box::new(ast::ZoneRef {
                 zone: from.zone,
@@ -146,13 +171,10 @@ fn from_graveyard(
                 depth: None,
                 owner: from.owner.clone(),
             }));
-            let slot =
-                bind_graveyard_target(cx.program, cx.slots, &ast::ObjectRef::Target(target), true)?;
-            SetExpr::One {
-                object: Ref::Target { slot },
-            }
+            let slot = graveyard_target(cx, &ast::ObjectRef::Target(target), true)?;
+            SetExpr::target(slot)
         }
-        ast::ObjectRef::Each(group)
+        (Some(_), ast::ObjectRef::Each(group))
             if action == kir::PlayAction::Cast
                 && group.filter.cls == Some(ast::ObjectFilterCls::Spell) =>
         {
@@ -165,11 +187,15 @@ fn from_graveyard(
                 filter: crate::operands::lower_card_filter(&filter)?,
             }
         }
-        other => return Err(operand("play_permission_subject", variant(other))),
+        _ => return Err(operand("play_permission_subject", variant(what))),
     };
+    if until != kir::Until::EndOfTurn {
+        return Err(invalid());
+    }
     Ok(cx.act(Verb::GrantPlay {
         what,
         action,
+        cost: None,
         until,
     }))
 }

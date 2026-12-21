@@ -26,6 +26,27 @@ pub(in crate::engine) fn spell_program<'a>(
         .ok_or_else(|| "missing spell program".into())
 }
 
+pub(in crate::engine) const CARD_INDEX_LIMIT: usize = 1 << 16;
+
+/// Dense derived index over physical deck cards (`card.0 < CARD_INDEX_LIMIT`).
+/// Valid whenever `Arc::ptr_eq(&state.rules.cards, &card_index.cards)`.
+#[derive(Clone)]
+pub struct CardIndex {
+    pub(in crate::engine) cards: Arc<BTreeMap<CardId, Card>>,
+    pub(in crate::engine) data: Arc<CardIndexData>,
+}
+
+pub(in crate::engine) struct CardIndexData {
+    pub(in crate::engine) definitions: Box<[u32]>,
+    pub(in crate::engine) owners: Box<[Option<PlayerId>]>,
+    /// CR 603.8: some card of the game prints a state trigger on a face (its
+    /// definition's capabilities, which admission proves equal to its
+    /// requirements). Only a printed ability is one, and every copy takes a
+    /// card's values, so without one no object ever has a state trigger.
+    pub(in crate::engine) state_triggers: bool,
+    pub(in crate::engine) has_ascend: bool,
+}
+
 impl RulesTxn {
     #[inline]
     pub(crate) fn history_charge(&self) -> Result<usize, String> {
@@ -38,19 +59,29 @@ impl RulesTxn {
     }
 
     // Dense by CardId. The row is whatever the catalog lookup itself returns, so
-    // a hit below is that same lookup's answer while the Oracle IDs still agree.
+    // a hit is exact whenever `state.rules.cards` shares identity with `cards`.
     // Generated token IDs and untrusted oversized IDs stay on the lookup path.
     #[inline]
-    pub(in crate::engine) fn definition_index(
+    pub(in crate::engine) fn card_index(
         catalog: &Catalog,
-        cards: &BTreeMap<CardId, Card>,
-    ) -> Arc<[u32]> {
-        definition_index(catalog, cards)
+        cards: &Arc<BTreeMap<CardId, Card>>,
+    ) -> CardIndex {
+        card_index(catalog, cards)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn card_owner(&self, card: CardId) -> Option<PlayerId> {
+        card_owner(self, card)
     }
 
     #[inline]
     pub(crate) fn current(&self, id: ObjectId) -> Result<&Object, RuleError> {
         current(self, id)
+    }
+
+    #[inline]
+    pub(crate) fn current_opt(&self, id: ObjectId) -> Option<&Object> {
+        current_opt(self, id)
     }
 
     #[inline]
@@ -92,11 +123,27 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(crate) fn program_for<'a>(
+    pub fn program_for<'a>(
         &'a self,
         stack: &'a StackInstance,
     ) -> Result<&'a SpellProgram, RuleError> {
         program_for(self, stack)
+    }
+
+    #[inline]
+    pub(crate) fn program_face(
+        &self,
+        stack: &StackInstance,
+    ) -> Option<copiable_identity::ValuesKey> {
+        program_face(self, stack)
+    }
+
+    #[inline]
+    pub(crate) fn program_labels<'a>(
+        &'a self,
+        stack: &'a StackInstance,
+    ) -> Option<&'a mtg_contracts::SourceLabels> {
+        program_labels(self, stack)
     }
 }
 
@@ -152,21 +199,18 @@ fn check_history_capacity(txn: &mut RulesTxn) -> Result<(), RuleError> {
     }
     Ok(())
 }
-fn definition_index(catalog: &Catalog, cards: &BTreeMap<CardId, Card>) -> Arc<[u32]> {
-    pub(in crate::engine) const LIMIT: usize = 1 << 16;
+fn card_index(catalog: &Catalog, cards: &Arc<BTreeMap<CardId, Card>>) -> CardIndex {
     let len = cards
         .keys()
         .rev()
         .map(|card| card.0 as usize)
-        .find(|card| *card < LIMIT)
+        .find(|card| *card < CARD_INDEX_LIMIT)
         .map_or(0, |card| card + 1);
-    let mut index = vec![u32::MAX; len];
+    let mut definitions = vec![u32::MAX; len];
+    let mut owners = vec![None; len];
     let mut rows = BTreeMap::<&str, u32>::new();
-    for (card, physical) in cards {
-        let Some(slot) = index.get_mut(card.0 as usize) else {
-            continue;
-        };
-        *slot = *rows.entry(&physical.oracle_id).or_insert_with(|| {
+    for (card, physical) in cards.iter() {
+        let row = *rows.entry(&physical.oracle_id).or_insert_with(|| {
             catalog
                 .definition_by_oracle_id(&physical.oracle_id)
                 .and_then(|found| {
@@ -178,19 +222,68 @@ fn definition_index(catalog: &Catalog, cards: &BTreeMap<CardId, Card>) -> Arc<[u
                 .and_then(|row| u32::try_from(row).ok())
                 .unwrap_or(u32::MAX)
         });
+        if let Some(slot) = definitions.get_mut(card.0 as usize) {
+            owners[card.0 as usize] = Some(physical.owner);
+            *slot = row;
+        }
     }
-    index.into()
+    let mut state_triggers = false;
+    let mut has_ascend = false;
+    for &row in rows.values() {
+        if let Some(def) = catalog.definitions.get(row as usize) {
+            if def
+                .capabilities
+                .contains(&mtg_contracts::Capability::StateTriggerV1)
+            {
+                state_triggers = true;
+            }
+            if def.keywords.contains(&KeywordAbility::Ascend)
+                || def
+                    .back_face
+                    .as_ref()
+                    .is_some_and(|b| b.keywords.contains(&KeywordAbility::Ascend))
+                || def
+                    .fused
+                    .as_ref()
+                    .is_some_and(|f| f.keywords.contains(&KeywordAbility::Ascend))
+            {
+                has_ascend = true;
+            }
+            if state_triggers && has_ascend {
+                break;
+            }
+        }
+    }
+    CardIndex {
+        cards: cards.clone(),
+        data: Arc::new(CardIndexData {
+            definitions: definitions.into_boxed_slice(),
+            owners: owners.into_boxed_slice(),
+            state_triggers,
+            has_ascend,
+        }),
+    }
 }
+fn card_owner(txn: &RulesTxn, card: CardId) -> Option<PlayerId> {
+    if Arc::ptr_eq(&txn.state.rules.cards, &txn.card_index.cards)
+        && let Some(&owner) = txn.card_index.data.owners.get(card.0 as usize)
+    {
+        return owner;
+    }
+    txn.state.rules.cards.get(&card).map(|c| c.owner)
+}
+#[inline]
 fn current(txn: &RulesTxn, id: ObjectId) -> Result<&Object, RuleError> {
-    txn.state
-        .rules
-        .objects
-        .get(&id.card)
-        .filter(|o| o.id == id)
-        .ok_or_else(|| "stale or absent object incarnation".into())
+    current_opt(txn, id).ok_or_else(|| "stale or absent object incarnation".into())
 }
+#[inline]
+fn current_opt(txn: &RulesTxn, id: ObjectId) -> Option<&Object> {
+    txn.state.rules.objects.get(&id.card).filter(|o| o.id == id)
+}
+#[inline]
 fn is_battlefield_object(txn: &RulesTxn, id: ObjectId) -> bool {
-    txn.current(id).is_ok_and(|o| o.present_on_battlefield())
+    txn.current_opt(id)
+        .is_some_and(|o| o.present_on_battlefield())
 }
 fn is_battlefield_creature(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
     if !txn.is_battlefield_object(id) {
@@ -215,6 +308,17 @@ fn program_for<'a>(
     stack: &'a StackInstance,
 ) -> Result<&'a SpellProgram, RuleError> {
     if let StackKind::Triggered {
+        ability: EffectiveTriggerAbility::FaceDown { origin, index },
+        ..
+    } = stack.kind
+    {
+        if stack.source_key.is_some() {
+            return Err("face-down program with a printed key".into());
+        }
+        let ability = origin.trigger(txn, index)?;
+        return selected(&ability.program, ability.modal.as_ref(), stack.mode_mask);
+    }
+    if let StackKind::Triggered {
         ability: EffectiveTriggerAbility::Rule { ability },
         ..
     } = &stack.kind
@@ -230,11 +334,11 @@ fn program_for<'a>(
         return selected(&ability.program, ability.modal.as_ref(), stack.mode_mask);
     }
     if let StackKind::Triggered {
-        ability: EffectiveTriggerAbility::Followup { creator },
+        ability: EffectiveTriggerAbility::Followup { creator, cursor },
         ..
     } = stack.kind
     {
-        return Ok(txn.resolution_trigger_program(creator)?);
+        return Ok(txn.resolution_trigger_program(ResolutionTriggerKey { creator, cursor })?);
     }
     if stack.kind.is_spell() {
         return Ok(spell_program(
@@ -244,6 +348,39 @@ fn program_for<'a>(
         )?);
     }
     ability_program(txn, &stack.kind, stack.program_key()?, stack.mode_mask)
+}
+/// CR 113.7a: the face whose program `program_for` reads for an ability;
+/// none for a spell (`stack_definition`), a rule or an emblem ability.
+fn program_face(txn: &RulesTxn, stack: &StackInstance) -> Option<copiable_identity::ValuesKey> {
+    match stack.kind {
+        StackKind::Spell => None,
+        StackKind::Triggered { ability, .. } if ability.emblem_origin(txn).is_some() => None,
+        StackKind::Triggered { ability, .. } => match ability {
+            EffectiveTriggerAbility::FaceDown { .. }
+            | EffectiveTriggerAbility::Rule { .. }
+            | EffectiveTriggerAbility::Emblem { .. } => None,
+            EffectiveTriggerAbility::Granted { key, .. } => Some(key),
+            EffectiveTriggerAbility::Followup { creator, cursor } => txn
+                .resolution_trigger_key(ResolutionTriggerKey { creator, cursor })
+                .ok(),
+            EffectiveTriggerAbility::Gained { .. } | EffectiveTriggerAbility::Intrinsic { .. } => {
+                stack.program_key().ok()
+            }
+        },
+        StackKind::Activated { .. } => stack.program_key().ok(),
+    }
+}
+/// CR 113.7a: the labels of the face `program_for` reads, which an
+/// instruction's `source_block` indexes; none for a rule or emblem ability.
+fn program_labels<'a>(
+    txn: &'a RulesTxn,
+    stack: &'a StackInstance,
+) -> Option<&'a mtg_contracts::SourceLabels> {
+    let definition = match stack.kind {
+        StackKind::Spell => txn.stack_definition(stack).ok()?,
+        _ => txn.face_definition(program_face(txn, stack)?).ok()?,
+    };
+    definition.source_labels.as_ref()
 }
 
 /// CR 113.7a: an ability on the stack is read from the face it was
@@ -258,8 +395,20 @@ pub(in crate::engine) fn ability_program<'a>(
     match kind {
         StackKind::Spell => Err("a spell is not an ability".to_string().into()),
         StackKind::Triggered { ability, .. } => match ability {
-            EffectiveTriggerAbility::Followup { creator } => {
-                Ok(txn.resolution_trigger_program(*creator)?)
+            EffectiveTriggerAbility::Followup { creator, cursor } => Ok(txn
+                .resolution_trigger_program(ResolutionTriggerKey {
+                    creator: *creator,
+                    cursor: *cursor,
+                })?),
+            EffectiveTriggerAbility::Gained { gained: origin } => {
+                if origin.key != source {
+                    return Err("gained trigger program key mismatch".to_string().into());
+                }
+                let a = origin.triggered(txn)?;
+                selected(&a.program, a.modal.as_ref(), mask)
+            }
+            EffectiveTriggerAbility::FaceDown { .. } => {
+                Err("face-down ability cannot have a printed program key".into())
             }
             EffectiveTriggerAbility::Intrinsic { index } => {
                 let ability = txn

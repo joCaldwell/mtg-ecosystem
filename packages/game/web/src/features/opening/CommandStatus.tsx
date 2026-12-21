@@ -16,7 +16,12 @@ function tableLine(command: CommandSnapshot): string | null {
   switch (command.phase) {
     // A stale refusal answered a decision the game has moved past (as a pass
     // the host's autopilot gave first): there is nothing to choose again.
-    case 'ready': return command.disposition === 'rejected' && command.rejection !== 'stale_revision' ? 'Choice refused, choose again' : null;
+    // The host's own reason, short enough for the bar's prompt slot.
+    case 'ready': return command.disposition !== 'rejected' || command.rejection === 'stale_revision' ? null
+      : command.rejection === 'invalid_response' ? 'Refused: not a legal answer'
+      : command.rejection === 'resource_paused' ? 'Refused: the game is paused'
+      : command.rejection === 'already_finished' ? 'Refused: the game is over'
+      : 'Choice refused, choose again';
     // Accepted and pending is the normal path: the table's own busy state says it.
     case 'unresolved': return command.failure === 'transport' ? 'Choice not confirmed' : null;
     case 'blocked': return command.failure === 'binding' ? 'Sending blocked: saved choice is for another table' : 'Sending blocked: browser storage unavailable';

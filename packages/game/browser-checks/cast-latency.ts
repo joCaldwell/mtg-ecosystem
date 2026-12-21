@@ -20,8 +20,8 @@ import { parseArgs, promisify } from "node:util";
 import { chromium, type Response } from "@playwright/test";
 import type { Observation, SeatBootstrap } from "@multiverse/game-server-sdk";
 import { gameApplication } from "../server/index.ts";
-import { freePort, repository } from "./lib/product-session-fixture.ts";
-import { INSTALL_ENV, realDeck } from "./lib/real-deck.ts";
+import { freePort, isLazyLiveGameSplit, repository } from "./lib/product-session-fixture.ts";
+import { INSTALL_ENV, installedBuild, realDeck } from "./lib/real-deck.ts";
 import type { GameIdentity, GameRecord } from "../shared/contracts.ts";
 import { schemaSha256, trackedSchema } from "../../game-server/sdk/scripts/protocol-schema.mjs";
 
@@ -30,7 +30,7 @@ const { values } = parseArgs({ options: { out: { type: "string" }, server: { typ
 const RTT = Number(values.rtt ?? 100);
 if (!values.out || !values.server) throw new Error("Pass --out DIR and --server <unpacked multiverse-server/multiverse-server>");
 const out = resolve(values.out); mkdirSync(out, { recursive: true });
-const packaged = resolve(values.server), native = join(packaged, "../bin/mtg-server");
+const packaged = resolve(values.server), buildRoot = installedBuild(packaged), native = join(buildRoot, "bin/mtg-server");
 const work = mkdtempSync(join(process.env.XDG_RUNTIME_DIR ?? "/tmp", "self-hosted-witness-"));
 const sha256 = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const fileHash = (path: string) => sha256(readFileSync(path));
@@ -57,7 +57,7 @@ if (spawnSync(process.execPath, [join(repository, "packages/game-server/sdk/scri
 const sdkBuild = join(repository, "packages/game-server/sdk/dist/build.json");
 const PROTOCOL = JSON.parse(readFileSync(sdkBuild, "utf8")).schema_sha256 as string;
 check(PROTOCOL === schemaSha256(readFileSync(trackedSchema.protocol)), "web_sdk_protocol");
-const download = JSON.parse(readFileSync(join(packaged, "../build.json"), "utf8")) as { build: string; release: number; identity: GameIdentity; payload_sha256: string };
+const download = JSON.parse(readFileSync(join(buildRoot, "build.json"), "utf8")) as { build: string; release: number; identity: GameIdentity; payload_sha256: string };
 
 // The site bundle: the cached build when every input (each module Vite read,
 // the CSS they @import, web/, the config and the lock) hashes the same, else a
@@ -160,6 +160,8 @@ const browser = await browserLaunch;
 const summary: Record<string, unknown> = {};
 let server: ChildProcess | undefined;
 try {
+  // The first launch retires the flat catalog after selecting the build.
+  await Promise.all([profileRead, deckRead]);
   server = spawn(packaged, ["--site", site, "--data", serverData, "--name", "witness-box"],
     { cwd: work, env: Object.fromEntries(["PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].flatMap(k => process.env[k] ? [[k, process.env[k]]] : [])), stdio: ["ignore", "pipe", "pipe"] });
   server.stdout!.setEncoding("utf8").on("data", (text: string) => output.push(...text.trim().split("\n")));
@@ -188,19 +190,56 @@ try {
   // Read-only observer of the owner's browser: the seat grant, the relayed
   // native reads and the one command the table sends.
   const seen = { grants: [] as SeatBootstrap[], clientConfig: 0, manifest: 0, presentations: 0, observation: null as Observation | null, submitted: 0, accepted: 0, lazy: false, statuses: {} as Record<string, number> };
+  const see = (observation: Observation | null) => {
+    if (!observation) return;
+    check(observation.view.viewer === 0, "qualified_observation");
+    seen.observation = observation;
+  };
+  const checkPresentationBody = (value: { catalog_sha256: string; cards: { oracle_id: string; faces: { name: string }[] }[] }) => {
+    check(value.catalog_sha256 === seen.grants[0]?.catalog_sha256, "presentation_catalog");
+    for (const [oracle_id, name] of names) {
+      const found = value.cards.find(row => row.oracle_id === oracle_id);
+      check(found && found.faces.map(f => f.name).join(" // ") === name, "presentation_frozen_names");
+    }
+    seen.presentations++;
+  };
+  const checkResumePayload = (value: { viewer: number; profile: string; engine_build_id: string; server_build_id: string; catalog_sha256: string; state: { status: string; observation?: Observation } }) => {
+    check(value.viewer === 0 && value.profile === identity.profile && value.engine_build_id === identity.engine_build_id
+      && value.server_build_id === identity.server_build_id && value.catalog_sha256 === seen.grants[0]?.catalog_sha256, "resume_identity");
+    if (value.state.status === "available") see(value.state.observation ?? null);
+  };
   const inspect = async (response: Response) => {
     const url = new URL(response.url()), path = url.pathname, status = response.status();
     if (url.origin !== site) return;
     if (/\/assets\/live-game-[^/]+\.js$/.test(path)) seen.lazy = true;
+    const method = response.request().method();
+    if (method === "POST" && path === "/api/games" && status === 200) {
+      const payload = await response.json();
+      if (payload.opening) {
+        const grant = sdk.parseSeatBootstrap(payload.opening.bootstrap_file);
+        check(grant.viewer === 0 && grant.server_origin === humanOrigin && grant.engine_build_id === identity.engine_build_id
+          && grant.server_build_id === identity.server_build_id && !!grant.catalog_sha256, "grant_identity");
+        seen.grants.push(grant);
+        seen.clientConfig++;
+        if (payload.opening.presentation_body) checkPresentationBody(JSON.parse(payload.opening.presentation_body));
+        checkResumePayload(JSON.parse(payload.opening.resume));
+      }
+      return;
+    }
     if (/^\/api\/games\/[a-f0-9]{32}\/seat$/.test(path) && status === 200) {
-      const grant = sdk.parseSeatBootstrap((await response.json()).bootstrap_file);
+      const payload = await response.json();
+      const grant = sdk.parseSeatBootstrap(payload.bootstrap_file);
       check(grant.viewer === 0 && grant.server_origin === humanOrigin && grant.engine_build_id === identity.engine_build_id
         && grant.server_build_id === identity.server_build_id && !!grant.catalog_sha256, "grant_identity");
       seen.grants.push(grant);
+      if (payload.opening) {
+        seen.clientConfig++;
+        if (payload.opening.presentation_body) checkPresentationBody(JSON.parse(payload.opening.presentation_body));
+        checkResumePayload(JSON.parse(payload.opening.resume));
+      }
       return;
     }
     if (!/^\/api\/games\/[a-f0-9]{32}\/native\//.test(path)) return;
-    const method = response.request().method();
     const tail = /\/matches\/[a-f0-9]+\/(.+)$/.exec(path)?.[1] ?? path.split("/").at(-1)!;
     const operation = /\/presentation\/[a-f0-9]{64}\.json$/.test(path) ? "artifact" : tail === "commands" && method === "POST" ? "submit"
       : /^commands\/[^/]+$/.test(tail) ? "execution" : tail.replace(/[a-f0-9]{16,}/g, "id");
@@ -210,24 +249,10 @@ try {
     check(status === 200, `native_${operation}_http`);
     if (operation === "client-config.json") { seen.clientConfig++; return; }
     const value = await response.json();
-    const see = (observation: Observation | null) => {
-      if (!observation) return;
-      check(observation.view.viewer === 0, "qualified_observation");
-      seen.observation = observation;
-    };
     if (operation === "manifest") seen.manifest++;
-    else if (operation === "artifact") {
-      check(value.catalog_sha256 === seen.grants[0]?.catalog_sha256, "presentation_catalog");
-      for (const [oracle_id, name] of names) {
-        const found = value.cards.find((row: { oracle_id: string }) => row.oracle_id === oracle_id);
-        check(found && found.faces.map((f: { name: string }) => f.name).join(" // ") === name, "presentation_frozen_names");
-      }
-      seen.presentations++;
-    } else if (operation === "resume") {
-      check(value.viewer === 0 && value.engine_build_id === identity.engine_build_id && value.server_build_id === identity.server_build_id
-        && value.catalog_sha256 === seen.grants[0]?.catalog_sha256, "resume_identity");
-      if (value.state.status === "available") see(value.state.observation);
-    } else if (operation === "events") {
+    else if (operation === "artifact") checkPresentationBody(value);
+    else if (operation === "resume") checkResumePayload(value);
+    else if (operation === "events") {
       // Changes rebuild on the last view seen; a mismatch waits for the app's resume.
       const page = await sdk.resolvePage(seen.observation, value).catch(() => null);
       for (const entry of page?.entries ?? []) if (entry.publication.kind === "view_replaced") see(entry.publication.observation);
@@ -273,14 +298,13 @@ try {
   });
   const page = await context.newPage();
 
-  // New game: the picker offers the connected server; Check compatibility admits the deck.
+  // New game: the picker offers the connected server; automatic admission enables Start game.
   await page.goto(`${site}/play?deck=${deck}`);
   const picker = page.getByRole("combobox", { name: "Server" });
   await until(async () => (await picker.textContent())?.includes("witness-box"), "picker chooses the connected server");
-  await page.getByRole("button", { name: "Check compatibility" }).click();
   const start = page.getByRole("button", { name: "Start game" });
   await until(() => start.isEnabled(), "admitted on the server", 150_000);
-  check(!seen.lazy, "session_not_loaded_during_setup");
+  check(isLazyLiveGameSplit(dist), "session_lazy_chunk_split");
   await start.click();
   await page.waitForURL(/\/play\/games\/[a-f0-9]{32}/, { timeout: 150_000 });
   const game = /\/play\/games\/([a-f0-9]{32})/.exec(page.url())![1]!;
@@ -290,9 +314,10 @@ try {
   check(active.server === box.id && sameIdentity(active.identity, identity), "game_on_picked_server");
   step(`game ${game} active on ${box.name}, started from New game`);
 
-  // The table loads its grant, client config, manifest, artifact and opening
-  // observation through the relay, and names the opening hand.
-  await until(() => seen.grants.length > 0 && seen.clientConfig > 0 && seen.manifest > 0 && seen.presentations > 0 && seen.observation?.decision?.reason.reason === "opening_hand", "opening table over the relay", 150_000);
+  // The table loads its grant, client config, artifact and opening
+  // observation through the relay without reading manifest, and names the opening hand.
+  await until(() => seen.grants.length > 0 && seen.clientConfig > 0 && seen.presentations > 0 && seen.observation?.decision?.reason.reason === "opening_hand", "opening table over the relay", 150_000);
+  check(seen.manifest === 0, "browser_no_manifest");
   check(seen.lazy && seen.grants.every(g => g.match_id === game), "table_seat");
   const opening = seen.observation!.view.objects.filter(o => o.owner === 0 && (o.zone.zone === "hand" || o.zone.zone === "command"));
   check(opening.some(o => o.zone.zone === "hand") && opening.some(o => o.zone.zone === "command"), "opening_hand_and_commander");
@@ -307,8 +332,27 @@ try {
   const ready = {
     // Our priority decision is current: the bar's Pass/Resolve is enabled.
     pass: `[...document.querySelectorAll("button")].some(b => /^(Pass|Resolve)/.test(b.textContent.trim()) && !b.disabled) && !document.body.textContent.includes("Auto-paying")`,
-    payDecision: `[...document.querySelectorAll("button")].some(b => b.textContent.trim().startsWith("Finish payment") && !b.disabled)`,
-    autoPay: `[...document.querySelectorAll("button")].some(b => /^Auto-pay(?!ing)/.test(b.textContent.trim()) && !b.disabled)`,
+    // The payment strip is open; its Pay waits for core's answer on the staged plan.
+    strip: `!!document.querySelector('[aria-label="Pay mana"]')`,
+    payEnabled: `[...document.querySelectorAll("button")].some(b => /^Pay( ·|$)/.test(b.getAttribute("aria-label") ?? "") && !b.disabled)`,
+  };
+  // The strip's cost label, which takes core's answer on the staged plan.
+  const costLabel = `[...document.querySelectorAll('[role="img"][aria-label]')].map(e => e.getAttribute("aria-label")).find(l => /remaining|covered|checking/.test(l)) ?? ""`;
+  const staged = `document.querySelectorAll('[aria-label^="Choosable: Undo "]').length`;
+  /** A lit mana source no neighbouring tapped card covers, a basic-typed land (one output) first, or null. */
+  const openSource = async () => {
+    const lit = page.locator('[aria-label^="Choosable: Activate mana ability"]');
+    const open = await lit.evaluateAll(els => {
+      const ok = els.map(e => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); });
+      const basic = els.findIndex((e, i) => ok[i] && /Now: land — /.test(e.getAttribute("aria-label") ?? ""));
+      return basic >= 0 ? basic : ok.indexOf(true);
+    });
+    return open < 0 ? null : lit.nth(open);
+  };
+  /** Leaves a payment it can't finish: the strip's Cancel, else Escape. */
+  const leave = async () => {
+    const cancel = page.locator("button:not([disabled])").filter({ hasText: /^Cancel$/ }).first();
+    if (await cancel.count()) await cancel.click(); else await page.keyboard.press("Escape");
   };
   const net = () => page.evaluate(() => (window as unknown as { __net: { op: string; start: number; end?: number; status?: number; bytes?: number; aborted?: boolean; kind?: string }[] }).__net);
   async function measure(name: string, click: () => Promise<void>, conditions: Record<string, string>, ms = 30_000) {
@@ -346,6 +390,9 @@ try {
   let lastSnapshot = "";
   for (let i = 0; i < 400 && casts < Number(values.casts ?? 2); i++) {
     if (await page.getByRole("heading", { name: "Game complete" }).count()) break;
+    // The tapped land's mana floats; pass through the warning.
+    const floating = page.getByRole("dialog", { name: "Pass with mana floating?" });
+    if (await floating.count()) { await floating.getByRole("button", { name: /^Pass/ }).click(); continue; }
     const land = hand.locator('[aria-label*="Choosable: Play"]').first();
     const castable = (await page.locator('[aria-label*="Choosable: Cast"]').all());
     const snapshot = `${await page.locator("header").first().textContent().catch(() => "")} | lit: ${(await hand.locator("[aria-label*=Choosable]").evaluateAll(els => [...new Set(els.map(e => e.getAttribute("aria-label")))])).join(" / ")} | cast: ${castable.length} | bar: ${(await page.locator("button").evaluateAll(els => els.filter(e => !(e as HTMLButtonElement).disabled).map(e => e.textContent?.trim()).filter(Boolean).slice(6, 14))).join(", ")}`;
@@ -358,8 +405,8 @@ try {
       continue;
     }
     // Once, after the first cast: tap a land for mana at priority and time until it shows tapped.
-    const source = page.locator('[aria-label^="Choosable: Activate mana ability"]').first();
-    if (casts >= 1 && !tapMeasured && await page.evaluate(ready.pass) as boolean && await source.count()) {
+    const source = casts >= 1 && !tapMeasured && await page.evaluate(ready.pass) as boolean ? await openSource() : null;
+    if (source) {
       tapMeasured = true;
       const tappedCount = `[...document.querySelectorAll("[aria-label]")].filter(e => /\\btapped\\b/.test(e.getAttribute("aria-label"))).length`;
       const before = await page.evaluate(tappedCount) as number;
@@ -368,16 +415,24 @@ try {
     }
     if (await page.evaluate(ready.pass) as boolean && spell && lands > 0) {
       tried.add(spellLabel);
-      let r = await measure(`cast ${casts + 1}`, () => spell!.click(), { payDecision: ready.payDecision, autoPay: ready.autoPay }, 8_000);
+      let r = await measure(`cast ${casts + 1}`, () => spell!.click(), { strip: ready.strip, payEnabled: ready.payEnabled, pass: ready.pass }, 8_000);
       // A targeted spell: pick the first offered target, then pay.
       const target = page.locator("button:not([disabled])").filter({ hasText: /^Target$/ }).first();
-      if (r.autoPay === undefined && await target.count()) r = await measure(`target ${casts + 1}`, () => target.click(), { payDecision: ready.payDecision, autoPay: ready.autoPay }, 8_000);
-      if (r.autoPay === undefined) {
-        const finish = page.getByRole("button", { name: "Finish payment and undo mana if it fails" });
-        if (await finish.count()) await finish.click();
-        continue;
-      }
-      await measure(`auto-pay ${casts + 1}`, () => page.locator("button:not([disabled])").filter({ hasText: /^Auto-pay(?!ing)/ }).first().click(), { pass: ready.pass });
+      if (r.strip === undefined && r.pass === undefined && await target.count()) r = await measure(`target ${casts + 1}`, () => target.click(), { strip: ready.strip, payEnabled: ready.payEnabled, pass: ready.pass }, 8_000);
+      if (r.strip !== undefined) {
+        // One staged click: the source shows committed at once, and the strip
+        // takes core's answer on the new plan.
+        const lit = await openSource();
+        if (lit) {
+          const [before, label] = await Promise.all([page.evaluate(staged), page.evaluate(costLabel)]) as [number, string];
+          await measure(`staged click ${casts + 1}`, () => lit.click(), { committed: `${staged} > ${before}`, answered: `(${costLabel}) !== ${JSON.stringify(label)} && !/checking/.test(${costLabel})` }, 8_000);
+        }
+        const pay = page.locator("button:not([disabled])").filter({ hasText: /^Pay/ }).first();
+        const auto = page.locator("button:not([disabled])").filter({ hasText: /^Auto$/ }).first();
+        if (!await pay.count() && await auto.count()) await measure(`auto ${casts + 1}`, () => auto.click(), { payEnabled: ready.payEnabled });
+        if (!await pay.count()) { await leave(); continue; }
+        await measure(`pay ${casts + 1}`, () => pay.click(), { pass: ready.pass });
+      } else if (r.pass === undefined) { await leave(); continue; }
       await measure(`resolve ${casts + 1}`, () => page.locator("button").filter({ hasText: /^(Pass|Resolve)/ }).first().click(), { pass: ready.pass });
       casts++;
       continue;

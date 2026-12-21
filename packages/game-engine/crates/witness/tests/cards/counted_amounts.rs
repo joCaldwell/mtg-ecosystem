@@ -1,5 +1,5 @@
 //! CR 107.1a, 122.6, 608.2h, 613.4c, 614.12: dynamic static counts, evaluated token counts, halves, and entry counters.
-use mtg_contracts::kir::{CounterKind, SetExpr, StaticEffect, Verb, ZoneExpr};
+use mtg_contracts::kir::Verb;
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, run, run_cases, setup};
 
@@ -12,11 +12,19 @@ const ENDLESS_RANKS: &str = record!("69d4ecac-4735-4667-bfc1-c8800b436d08");
 const INFERNAL_CONTRACT: &str = record!("4372205f-45e6-49c7-b1fd-13a41e20d4de");
 const DIREGRAF: &str = record!("fd62ad01-601f-4250-bc2a-8ef3982e45c4");
 const GARGOYLE: &str = record!("a175de44-3a7e-4165-8f9a-8173c0df13d6");
+const GRUMGULLY: &str = record!("fa4afcf7-9cf7-4f67-95b9-1f7fe66bf332");
+const OATH: &str = record!("ea168acc-22a1-4ba5-affd-fb813b93535a");
+const CUSTODI: &str = record!("c7a8daff-9913-4970-8765-52ba9d9d01db");
+const ZEGANA: &str = record!("311e9368-696a-47e7-aa2f-3ef1b1a92e2b");
+const SPECTRAL_DELUGE: &str = record!("bb9bb65e-504f-4edd-8d47-d0efa03e7d17");
+const GUILDGATE: &str = record!("ad1712d8-809f-410c-8b91-ffe6fb8a69a1");
+const MERCURIAL_CHEMISTER: &str = record!("4243baf6-9ac2-4f87-988d-3ebf5e177f3b");
+const DISASTER_RADIUS: &str = record!("3322c865-bb2a-4201-9115-979883cd7894");
 
 fn eval_tokens(d: &Definition) -> bool {
     crate::has_verb(
         d,
-        |v| matches!(v, Verb::CreateTokens { count, .. } if count.as_fixed().is_none()),
+        |v| matches!(v, Verb::CreateTokens { parts, .. } if parts.iter().any(|p| p.count.as_fixed().is_none())),
     )
 }
 
@@ -56,30 +64,145 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
     let ranks = mtg_witness::lower(ENDLESS_RANKS);
     let dbg = format!("{:?}", ranks.triggered);
     assert!(dbg.contains("Half") && !dbg.contains("round_up: true") && eval_tokens(&ranks));
+
+    // CR 608.2h, 701.9a: Chemister binds the discarded card and its mana value.
+    let mut g = setup(
+        &[
+            MERCURIAL_CHEMISTER,
+            record!("19a11c33-269a-45d3-86c7-827965053f26"),
+        ],
+        "0B Mercurial Chemister; 0B Erratic Cyclops; 0H Colossal Dreadmaw; 0H Murder; 0B Swamp*3; 0B Mountain; 1B Colossal Dreadmaw; 1B Grizzly Bears",
+    );
+    exec(&mut g, "act 0.1; t 8; pay 7; pickc 2; req");
+    let view = g.observe_seat(1).view;
+    let bound = view.stack[0].bound.as_ref().unwrap();
+    let dreadmaw = g.handle_for(PlayerId(1), g.obj(2)).unwrap();
     assert!(
-        mtg_witness::lower(GARGOYLE)
-            .static_abilities
-            .iter()
-            .any(|a| matches!(
-                &a.effect,
-                StaticEffect::EntersWithCounters {
-                    kind: CounterKind::PlusOnePlusOne,
-                    per: Some(SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
-                    }),
-                    ..
-                }
-            ))
+        matches!(bound.objects.as_slice(), [o] if o.announced == dreadmaw && o.current.as_ref() == Some(&dreadmaw))
+    );
+    assert_eq!(bound.amount, Some(6.into()));
+    g.checked_recoverable();
+    // CR 701.20a, 608.2h: Disaster Radius shows the revealed Dreadmaw's mana value.
+    let mut radius = setup(
+        &[DISASTER_RADIUS],
+        "empty; 0H Disaster Radius; 0H Colossal Dreadmaw; 1B Grizzly Bears; 1B Colossal Dreadmaw; 0B Mountain*7",
+    );
+    exec(&mut radius, "cast 0; pay 4,5,6,7,8,9,10; pickc 1; req");
+    let view = radius.observe_seat(1).view;
+    assert_eq!(view.stack[0].bound.as_ref().unwrap().amount, Some(6.into()));
+    exec(
+        &mut g,
+        "settle; play 3 t=9 pay=4..=6 check; chk zone 2=G0; chk zone 8=G1; chk zone 9=G1; chk pt 1=3/8",
     );
 
     run_cases(&[
+        (
+            "Door counts its charge counters for friendly Bears",
+            &[record!("9b6d3dcf-aa5a-4516-bd48-a0723e86bfd1")],
+            "0H Door of Destinies; 0B Grizzly Bears; 0B Llanowar Elves; 0H Grizzly Bears; 0B Forest*6",
+            "play 0 pay=4..=7 prio; choice; ctype Bear; settle; chk pt 1=2/2; play 3 pay=8,9 check",
+            "ctr 0:charge=1; pt 1=3/3; pt 3=3/3; pt 2=1/1",
+        ),
+        (
+            "Clamavus counts each friendly creature's own counters",
+            &[
+                record!("d772b16b-31db-48aa-8bb6-da32f45eebe4"),
+                super::entry_x::WALKING_BALLISTA,
+            ],
+            "0B Clamavus; 0H Walking Ballista; 1H Walking Ballista; 0B Island*4; 1B Island*4",
+            "play 1 x=2 pay=3..=6; to_main 1; play 2 x=2 pay=7..=10",
+            "pt 0=3/3; ctr 1:+1=2; pt 1=4/4; ctr 2:+1=2; pt 2=2/2",
+        ),
+        (
+            "Sunsteel recounts opponents after a concession",
+            &[record!("46c77100-ab2e-43eb-b1cb-c22ed114213e")],
+            "0B Blazing Sunsteel; 0B Grizzly Bears; 0B Island*4",
+            "use 0 t=1 pay=2..=5; chk pt 1=5/2; concede 3; req",
+            "pt 1=4/2",
+        ),
+        (
+            "Gatekeeper Gargoyle counts only its controller's Gates",
+            &[GARGOYLE, GUILDGATE],
+            "0H Gatekeeper Gargoyle; 0B Azorius Guildgate*2; 1B Azorius Guildgate; 0B Island*6",
+            "play 0 pay=4..=9 check",
+            "ctr 0:+1=2",
+        ),
+        (
+            // CR 105.1, 601.2h: three colours among four mana.
+            "Crystalline Crawler counts the colours spent to cast it",
+            &[record!("5ea3e672-ae14-49a4-badb-f713497dd126")],
+            "0H Crystalline Crawler; 0B Island; 0B Mountain; 0B Forest*2",
+            "play 0 pay=1..=4 check",
+            "ctr 0:+1=3",
+        ),
+        (
+            // CR 903.8: this cast from the command zone is the first.
+            "The Swarmlord counts its own command-zone cast",
+            &[record!("ead75ea4-025f-443a-824f-26fef9e424db")],
+            "0C! The Swarmlord; 0B Island; 0B Mountain; 0B Forest*4",
+            "play 0 pay=1..=6 check",
+            "ctr 0:+1=2",
+        ),
+        (
+            // CR 608.2h: X counts only your Islands as the return is performed.
+            "Spectral Deluge compares toughness with its controller's Islands",
+            &[SPECTRAL_DELUGE],
+            "0H Spectral Deluge; 0B Island*2; 0B Swamp*4; 1B Island*3; 1B Grizzly Bears; 1B Vampire Nighthawk",
+            "cast 0; pay 1..=6; settle",
+            "zone 10=H1; zone 11=B",
+        ),
+        (
+            "Grumgully cannot grant itself a counter",
+            &[GRUMGULLY],
+            "0H Grumgully, the Generous; 0B Mountain; 0B Forest*2",
+            "play 0 pay=1..=3 check",
+            "zone 0=B; ctr 0:+1=0",
+        ),
+        (
+            "Human Soulbinders counts Grumgully and an opponent's bear without a bonus",
+            &[GRUMGULLY, CUSTODI],
+            "0B Grumgully, the Generous; 1B Grizzly Bears; 0H Custodi Soulbinders; 0B Plains*4",
+            "play 2 pay=3..=6 check",
+            "ctr 2:+1=2; pt 2=2/2",
+        ),
+        (
+            "Grumgully keeps a non-Human Ballista alive at X zero",
+            &[GRUMGULLY, super::entry_x::WALKING_BALLISTA],
+            "0B Grumgully, the Generous; 0H Walking Ballista",
+            "play 1 x=0 check",
+            "zone 1=B; ctr 1:+1=1; pt 1=1/1",
+        ),
+        (
+            "Oath adds to starting loyalty",
+            &[OATH, super::planeswalker::JACE],
+            "0B Oath of Gideon; 0H Jace Beleren; 0B Island*3",
+            "play 1 pay=2..=4 check",
+            "ctr 1:loyalty=4",
+        ),
+        (
+            "Zegana uses greatest friendly power then draws for her own power",
+            &[ZEGANA],
+            "0H Prime Speaker Zegana; 0B Forest*3; 0B Island*3; 0B Grizzly Bears; 1B Colossal Dreadmaw; libs Island*6",
+            "play 0 pay=1..=6 check",
+            "ctr 0:+1=2; pt 0=3/3; hand 0=3",
+        ),
         (
             "Infernal Contract rounds half of 7 up",
             &[INFERNAL_CONTRACT],
             "any; life 0=7; 0H Infernal Contract; 0B Swamp*3",
             "play 0 pay=1..=3 check",
             "life 0=3",
+        ),
+        (
+            // CR 205.2a, 608.2h, 611.3a: card types among your graveyard cards, read by a static and a resolving spell.
+            "Gnarlwood Dryad and Descend upon the Sinful count card types in your graveyard",
+            &[
+                record!("e823639f-1308-47f6-9b51-8fd9a682489a"),
+                record!("9cbf95f4-3510-420b-9355-645450f4493d"),
+            ],
+            "any; 0B Gnarlwood Dryad; 0B Grizzly Bears; 0G Forest; 0G Sol Ring; 0G Lightning Bolt; 1G Glorious Anthem; 0H Murder; 0H Descend upon the Sinful; 0B Swamp*3; 0B Plains*6",
+            "chk pt 0=1/1; play 6 t=1 pay=8..=10 check; chk pt 0=3/3; play 7 pay=11..=16 check",
+            "zone 0=E; zone 7=G0; tok 0:Angel Token=1",
         ),
         (
             "Diregraf Colossus counts own graveyard Zombies",

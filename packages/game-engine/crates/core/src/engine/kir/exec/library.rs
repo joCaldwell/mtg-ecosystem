@@ -28,7 +28,11 @@ impl SearchBounds {
     /// likewise asked whenever the hand holds a card the choice may leave,
     /// so no other seat learns whether a card matched (CR 402.3). A
     /// graveyard choice is asked only when it leaves something to decide.
-    pub fn needs_choice(&self) -> bool {
+    pub fn needs_choice(&self, ordered: bool) -> bool {
+        // CR 401.4: taking the entire hand still leaves its order to decide.
+        if ordered && self.maximum > 1 {
+            return true;
+        }
         if self.public {
             return self.minimum < self.candidates.len();
         }
@@ -39,6 +43,7 @@ impl SearchBounds {
 
 /// What a battlefield search asks next (CR 303.4f, 614.1c). A token copy
 /// asks the same questions while it is created (CR 614.12a, 707.5).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "question", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EntryQuestion {
@@ -54,15 +59,22 @@ pub enum EntryQuestion {
         entrant: ObjectId,
         cards: Vec<ObjectId>,
     },
+    /// CR 508.4: what an entrant put onto the battlefield attacking attacks.
+    Attack {
+        entrant: ObjectId,
+        defenders: Vec<AttackDefender>,
+    },
 }
 
 /// The answer to one [`EntryQuestion`].
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "entry", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EntryAnswer {
     Attach { host: AttachmentHost },
     Pay { pays: bool },
     Reveal { card: Option<ObjectId> },
+    Attack { defender: AttackDefender },
 }
 
 /// CR 701.20a, 614.12: each asked entrant's reveal, `None` when declined.
@@ -191,7 +203,7 @@ impl RulesTxn {
         cause: BatchCause,
         payer: Option<PlayerId>,
         entering: &[(ObjectId, Option<AttachmentHost>)],
-        tapped: bool,
+        entry: (bool, Option<EntryAttack>),
         counters: &[(CounterKind, Quantity)],
         foreign: Option<PlayerId>,
         paid: &[(ObjectId, bool)],
@@ -199,7 +211,7 @@ impl RulesTxn {
         extra: Vec<ProposedEvent>,
     ) -> Result<CommittedBatch, String> {
         commit_entry_group(
-            self, cause, payer, entering, tapped, counters, foreign, paid, revealed, extra,
+            self, cause, payer, entering, entry, counters, foreign, paid, revealed, extra,
         )
     }
 
@@ -412,12 +424,16 @@ fn entry_hosts(
     }
     let definition = txn.copiable_definition(aura)?;
     if RulesTxn::aura_enchants_player(definition) {
-        return Ok(Some(
-            txn.live_players()
-                .into_iter()
-                .map(|player| AttachmentHost::Player { player })
-                .collect(),
-        ));
+        let mut hosts = vec![];
+        for player in txn.live_players() {
+            if !txn
+                .player_keywords(player, None)?
+                .contains(&KeywordAbility::ProtectionFromEverything)
+            {
+                hosts.push(AttachmentHost::Player { player });
+            }
+        }
+        return Ok(Some(hosts));
     }
     // CR 110.2a, 303.4e: "you" is the player it enters under.
     let you = foreign.unwrap_or(txn.state.rules.cards[&aura.card].owner);
@@ -729,7 +745,7 @@ fn commit_entry_group(
     cause: BatchCause,
     payer: Option<PlayerId>,
     entering: &[(ObjectId, Option<AttachmentHost>)],
-    tapped: bool,
+    (tapped, attacking): (bool, Option<EntryAttack>),
     counters: &[(CounterKind, Quantity)],
     foreign: Option<PlayerId>,
     paid: &[(ObjectId, bool)],
@@ -749,15 +765,20 @@ fn commit_entry_group(
     let mut payments = vec![];
     let mut shown = BTreeMap::<PlayerId, Vec<ObjectId>>::new();
     for (object, host) in entering {
-        // CR 110.2a: a card enters under its owner's control unless the
-        // effect puts it onto the battlefield under another player's.
+        // CR 110.2a: a card enters under the control of the player the
+        // effect has put it onto the battlefield; with none named, its owner.
         let owner = txn.state.rules.cards[&object.card].owner;
         let player = payer.unwrap_or(owner);
         let mut controller = foreign.filter(|p| owner != *p);
         if tapped && host.is_none() && controller.is_none() {
+            // Exile is shared (CR 400.1), so it is admitted beside the
+            // owner's own zones; the owner controls the entrant here.
             if !matches!(txn.current(*object)?.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner)
+                && txn.current(*object)?.zone != Zone::Exile
             {
-                return Err("tapped entry outside owner's library, hand or graveyard".into());
+                return Err(
+                    "tapped entry outside owner's library, hand, graveyard or exile".into(),
+                );
             }
             controller = Some(owner);
         }
@@ -782,6 +803,15 @@ fn commit_entry_group(
                     .and_then(|(_, card)| *card);
                 if let Some(card) = card {
                     shown.entry(player).or_default().push(card);
+                    let hand = Zone::Hand { owner: player };
+                    publish::table_events::push_reveal(
+                        txn,
+                        kir::Shown::All,
+                        player,
+                        hand,
+                        &[card],
+                        Some(*object),
+                    )?;
                 }
                 card.is_some()
             }
@@ -792,6 +822,7 @@ fn commit_entry_group(
             || tapped
             || host.is_some()
             || !counters.is_empty()
+            || attacking.is_some()
         {
             overrides.push((
                 *object,
@@ -801,7 +832,9 @@ fn commit_entry_group(
                     attached_to: *host,
                     accepted: (!tapped && choice.is_some()).then_some(accepted),
                     counters,
-                    manifested: false,
+                    attacking,
+                    face_down: None,
+                    exiled_face_down: None,
                 },
             ));
         }
@@ -856,10 +889,41 @@ fn entry_question_decision(
             )
         }
         EntryQuestion::Pay { entrant } => {
-            txn.entry_payment_decision(player, shown.then_some(entrant))
+            txn.optional_effect_decision(player, shown.then_some(entrant))
         }
         EntryQuestion::Reveal { entrant, cards } => {
             txn.entry_reveal_decision(player, shown.then_some(entrant), &cards)
+        }
+        EntryQuestion::Attack { entrant, defenders } => {
+            let subject = shown.then_some(Candidate::Object { object: entrant });
+            let first = u32::from(shown);
+            let mut candidates: Vec<_> = subject.into_iter().collect();
+            candidates.extend(
+                defenders
+                    .iter()
+                    .map(|defender| match defender.planeswalker {
+                        Some(object) => Candidate::Object { object },
+                        None => Candidate::Player {
+                            player: defender.player,
+                        },
+                    }),
+            );
+            txn.decision(
+                player,
+                Reason::AttackDestination,
+                candidates,
+                Shape::Pick {
+                    slots: vec![Slot {
+                        role: SlotRole::Choice,
+                        subject: shown.then_some(0),
+                        allowed: (first..first + defenders.len() as u32).collect(),
+                        min: 1,
+                        max: 1,
+                        repeat: false,
+                    }],
+                    rules: vec![],
+                },
+            )
         }
     }
 }
@@ -885,6 +949,20 @@ fn entry_question_answer(
         EntryQuestion::Reveal { cards, .. } => EntryAnswer::Reveal {
             card: RulesTxn::entry_reveal_answer(input, cards)?,
         },
+        EntryQuestion::Attack { defenders, .. } => {
+            let defender = match *input.one()? {
+                Candidate::Object { object } => {
+                    defenders.iter().find(|d| d.planeswalker == Some(object))
+                }
+                Candidate::Player { player } => defenders
+                    .iter()
+                    .find(|d| d.planeswalker.is_none() && d.player == player),
+                _ => return Err("expected an attack destination".into()),
+            };
+            EntryAnswer::Attack {
+                defender: *defender.ok_or("attack destination is not offered")?,
+            }
+        }
     })
 }
 fn entry_answer_offered(question: &EntryQuestion, answer: &EntryAnswer) -> bool {
@@ -893,6 +971,9 @@ fn entry_answer_offered(question: &EntryQuestion, answer: &EntryAnswer) -> bool 
         (EntryQuestion::Pay { .. }, EntryAnswer::Pay { .. }) => true,
         (EntryQuestion::Reveal { cards, .. }, EntryAnswer::Reveal { card }) => {
             card.is_none_or(|card| cards.contains(&card))
+        }
+        (EntryQuestion::Attack { defenders, .. }, EntryAnswer::Attack { defender }) => {
+            defenders.contains(defender)
         }
         _ => false,
     }

@@ -44,6 +44,7 @@ fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
     Some(match step {
         ast::Effect::Destroy(destroy) => &mut destroy.what,
         ast::Effect::Pump(pump) => &mut pump.what,
+        ast::Effect::SwitchPt(switch) => &mut switch.what,
         ast::Effect::GainAbilities(grant) => match grant.what.as_mut() {
             ast::EffectGainAbilitiesWhat::ObjectRef(what) => what,
             ast::EffectGainAbilitiesWhat::Recipient(_) => return None,
@@ -54,11 +55,28 @@ fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
             &mut phase.what
         }
         ast::Effect::PutCounters(counters) => &mut counters.on,
+        ast::Effect::DoubleCounters(d)
+            if matches!(&*d.counter, ast::EffectDoubleCountersCounter::EachKind)
+                && matches!(&*d.on, ast::ObjectRef::Target(t) if t.up_to.is_none()
+                    && matches!(&*t.count, ast::Amount::Chosen(n) if n.minimum == 0 && n.maximum.is_none())) =>
+        {
+            &mut d.on
+        }
+        ast::Effect::DistributeCounters(d) if plain_distribution(d) => &mut d.among,
         ast::Effect::Exile(exile) => &mut exile.what,
         ast::Effect::ReturnToHand(movement) => &mut movement.what,
         ast::Effect::MoveZone(movement) => &mut movement.what,
+        ast::Effect::ShuffleIntoLibrary(action)
+            if matches!(&*action.who, ast::PlayerRef::You(_)) =>
+        {
+            match action.what.as_mut_slice() {
+                [what] => what,
+                _ => return None,
+            }
+        }
         ast::Effect::Damage(damage) => match damage.to.as_mut() {
             ast::DamageTarget::Object(to) => &mut to.r#ref,
+            ast::DamageTarget::Divided(to) if to.evenly.is_none() => &mut to.among,
             _ => return None,
         },
         ast::Effect::Cant(cant) => &mut cant.what,
@@ -70,18 +88,39 @@ fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
     })
 }
 
-fn group(field: &ast::ObjectRef) -> Option<Group> {
-    let ast::ObjectRef::Target(target) = field else {
-        return None;
-    };
-    let fixed = |amount: &ast::Amount| match amount {
+fn fixed(amount: &ast::Amount) -> Option<u32> {
+    match amount {
         ast::Amount::Fixed(count) => u32::try_from(count.value).ok(),
         _ => None,
+    }
+}
+
+/// The counted occurrence an operand announces. `total` is a divided
+/// amount's fixed total (CR 601.2d): each chosen target receives at least
+/// one, so the occurrence names at most `total` targets, and "any number of
+/// targets" is up to `total` of them. "Up to" and "any number of" allow zero
+/// (CR 115.6); a printed minimum ("one, two, or three") stays.
+fn group(field: &ast::ObjectRef, total: Option<u32>) -> Option<Group> {
+    let (count, up_to, selection) = match field {
+        ast::ObjectRef::Target(target) => (&*target.count, target.up_to, &target.selection_id),
+        // CR 115.4: "N targets" announces N any-target occurrences.
+        ast::ObjectRef::AnyTarget(target)
+            if target.other.is_none()
+                && target.random.is_none()
+                && target.chosen_by.is_none()
+                && target.excluding.is_none() =>
+        {
+            (target.count.as_deref()?, target.up_to, &target.selection_id)
+        }
+        _ => return None,
     };
     // CR 601.2c: "one or two target creatures" announces one or two.
-    let (count, required) = match (&*target.count, target.up_to) {
+    let (count, required) = match (count, up_to) {
         (ast::Amount::Chosen(chosen), None) => {
-            let count = fixed(chosen.maximum.as_deref()?)?;
+            let count = match chosen.maximum.as_deref() {
+                Some(maximum) => fixed(maximum)?,
+                None => total?,
+            };
             let required = u32::try_from(chosen.minimum).ok()?;
             (count, required)
         }
@@ -90,16 +129,78 @@ fn group(field: &ast::ObjectRef) -> Option<Group> {
             (count, if up_to == Some(true) { 0 } else { count })
         }
     };
+    let (count, required) = match total {
+        // CR 601.2d binds each chosen target to at least one, not the count;
+        // with zero chosen (CR 115.6) there is nothing to divide.
+        Some(total) => (count.min(total), required),
+        None => (count, required),
+    };
     (count >= 2 && required <= count).then_some(Group {
         count,
         required,
-        selection: target.selection_id.clone()?,
+        selection: selection.clone()?,
     })
+}
+
+/// CR 601.2d: the fixed total a "divided as you choose" damage step or a
+/// counter distribution divides, `Some(None)` for a total that is not fixed, `None` for a step
+/// that divides nothing.
+fn divided_total(step: &ast::Effect) -> Option<Option<u32>> {
+    match step {
+        ast::Effect::Damage(damage) if matches!(&*damage.to, ast::DamageTarget::Divided(to) if to.evenly.is_none()) => {
+            Some(fixed(&damage.amount))
+        }
+        ast::Effect::DistributeCounters(d)
+            if plain_distribution(d) && matches!(&*d.among, ast::ObjectRef::Target(_)) =>
+        {
+            Some(fixed(&d.count))
+        }
+        _ => None,
+    }
+}
+
+/// CR 601.2d: "distribute N counters among ... target ..." with none of
+/// the optional, chooser, starting, per-count or duration riders.
+pub(crate) fn plain_distribution(d: &ast::EffectDistributeCounters) -> bool {
+    d.optional.is_none() && unqualified_distribution(d)
+}
+
+/// A distribution with no riders beyond a printed "you may" (CR 608.2d).
+pub(crate) fn unqualified_distribution(d: &ast::EffectDistributeCounters) -> bool {
+    d.decided_by.is_none()
+        && d.starting_with.is_none()
+        && d.for_each.is_none()
+        && d.for_each_beyond.is_none()
+        && d.for_each_vote.is_none()
+        && d.duration.is_none()
+}
+
+/// CR 601.2d: a member of a counter division is one counter put on its
+/// one target; its amount becomes the slot's announced share.
+fn distributed_member(step: &mut ast::Effect) {
+    let ast::Effect::DistributeCounters(d) = step else {
+        return;
+    };
+    *step = ast::Effect::PutCounters(Box::new(ast::EffectPutCounters {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        counter: d.counter.clone(),
+        count: Box::new(ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }))),
+        on: d.among.clone(),
+        who: None,
+        up_to: None,
+        max_total: None,
+    }));
 }
 
 /// CR 115.1d: a declared occurrence of a fixed number of objects.
 pub(super) fn counted(object: &ast::ObjectRef) -> bool {
-    group(object).is_some_and(|group| group.required == group.count)
+    group(object, None).is_some_and(|group| group.required == group.count)
 }
 
 /// "The chosen cards": the contextual result of the block's declaration,
@@ -139,20 +240,52 @@ pub(super) fn announce_chosen(
 
 /// Rewrite the operand as the occurrence's `index`th single target.
 fn member(field: &mut ast::ObjectRef, group: &Group, index: u32) -> Result<(), Failure> {
-    let ast::ObjectRef::Target(target) = field else {
-        return Err(operand("target", group.code()));
-    };
-    target.up_to = None;
-    *target.count = ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }));
-    target.selection_id = Some(group.identity(index));
+    let one = || Box::new(ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 })));
+    match field {
+        ast::ObjectRef::Target(target) => {
+            target.up_to = None;
+            target.count = one();
+            target.selection_id = Some(group.identity(index));
+        }
+        ast::ObjectRef::AnyTarget(target) => {
+            target.up_to = None;
+            target.count = None;
+            target.selection_id = Some(group.identity(index));
+        }
+        _ => return Err(operand("target", group.code())),
+    }
     Ok(())
+}
+
+/// CR 115.4, 601.2d: a member of a damage group is dealt damage as its
+/// one-target form: one any target, or one target object.
+fn single_recipient(step: &mut ast::Effect) {
+    let ast::Effect::Damage(damage) = step else {
+        return;
+    };
+    let among = match damage.to.as_ref() {
+        ast::DamageTarget::Divided(to) => &*to.among,
+        ast::DamageTarget::Object(to) => &*to.r#ref,
+        _ => return,
+    };
+    *damage.to = match among {
+        ast::ObjectRef::AnyTarget(target) => {
+            ast::DamageTarget::AnyTarget(Box::new(ast::DamageTargetAnyTarget {
+                random: None,
+                selection_id: target.selection_id.clone(),
+            }))
+        }
+        among => ast::DamageTarget::Object(Box::new(ast::DamageTargetObject {
+            r#ref: Box::new(among.clone()),
+        })),
+    };
 }
 
 /// The occurrence a step's operand announces, with the step rewritten once
 /// per announced object. `None` leaves the step to its own lowerer.
 fn members(step: &ast::Effect) -> Option<(Group, Vec<crate::references::Copied<ast::Effect>>)> {
     let mut probe = step.clone();
-    let group = group(&*field(&mut probe)?)?;
+    let group = group(&*field(&mut probe)?, divided_total(step).flatten())?;
     if group.required == 0 && matches!(step, ast::Effect::Variant105(_)) {
         return None;
     }
@@ -164,6 +297,8 @@ fn members(step: &ast::Effect) -> Option<(Group, Vec<crate::references::Copied<a
                 action.optional = None;
             }
             member(field(&mut copy)?, &group, index).ok()?;
+            single_recipient(&mut copy);
+            distributed_member(&mut copy);
             Some(crate::references::copied(step, copy))
         })
         .collect::<Option<Vec<_>>>()?;
@@ -189,8 +324,15 @@ fn variable_batch(
         _ => return Ok(None),
     };
     // CR 601.2c, 115.6: the slot is optional when the occurrence may be
-    // empty ("any number", "up to X"); "one or more" needs one.
+    // empty ("any number", "up to X"); "one or more" needs one. An X the
+    // sentence binds is not announced: "up to X" reads it once, as the
+    // targets are announced; an exact bound X stays refused.
+    let computed = cx.x.is_some();
     let (variable, optional) = match (&*target.count, target.up_to) {
+        (ast::Amount::X(_), _) if computed && target.up_to != Some(true) => {
+            return Err(unsupported("bindings", "bound X as a target count"));
+        }
+        (ast::Amount::X(_), Some(true)) if computed => (Any, true),
         (ast::Amount::X(_), None) => (X, false),
         (ast::Amount::X(_), Some(true)) => (X, true),
         (ast::Amount::Chosen(count), None) if count.maximum.is_none() && count.minimum <= 1 => {
@@ -203,6 +345,12 @@ fn variable_batch(
     }
     let Some(selection) = target.selection_id else {
         return Ok(None);
+    };
+    let variable = match &*target.count {
+        ast::Amount::X(_) if computed => Computed {
+            count: cx.bound_x().ok_or_else(|| operand("target", "count"))?,
+        },
+        _ => variable,
     };
     member(
         field(&mut step).ok_or_else(|| operand("target", "count"))?,
@@ -331,14 +479,18 @@ fn verb_kind(step: &ast::Effect) -> Option<bool> {
     let simultaneous = matches!(
         step,
         ast::Effect::Variant105(_)
+            | ast::Effect::DoubleCounters(_)
             | ast::Effect::Destroy(_)
             | ast::Effect::Exile(_)
             | ast::Effect::ReturnToHand(_)
+            | ast::Effect::ShuffleIntoLibrary(_)
+            | ast::Effect::MoveZone(_)
     ) || matches!(step, ast::Effect::Variant37(phase)
         if phase.effect == ast::EffectVariant37Effect::PhaseOut);
     let lasting = matches!(
         step,
         ast::Effect::Pump(_)
+            | ast::Effect::SwitchPt(_)
             | ast::Effect::GainAbilities(_)
             | ast::Effect::Become(_)
             | ast::Effect::ModifyCharacteristics(_)
@@ -346,6 +498,15 @@ fn verb_kind(step: &ast::Effect) -> Option<bool> {
             | ast::Effect::Cant(_)
     );
     (simultaneous || lasting).then_some(simultaneous)
+}
+
+/// CR 601.2c: whether `step` is a variable batch over "up to X target"
+/// objects, which reads a sentence's bound X as its computed count.
+pub(super) fn computed_count(step: &ast::Effect) -> bool {
+    let mut step = step.clone();
+    verb_kind(&step).is_some()
+        && matches!(field(&mut step), Some(ast::ObjectRef::Target(target))
+            if matches!(&*target.count, ast::Amount::X(_)) && target.up_to == Some(true))
 }
 
 /// The variable occurrence's one instruction over its legal members. A
@@ -362,13 +523,9 @@ fn occurrence(
         return Ok(instruction);
     }
     let simultaneous = verb_kind(step).ok_or_else(|| operand("target", "count"))?;
-    // CR 601.2c: only a battlefield occurrence takes a variable count.
-    let battlefield = matches!(
-        cx.program.targets.first().map(|target| &target.domain),
-        Some(TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent)
-    );
     if simultaneous {
-        battlefield.then(|| batch(cx, &[leaf])).flatten()
+        batch(cx, &[leaf])
+            .filter(|Instruction::Kernel { node, .. }| cx.program.whole_target_set(node))
     } else {
         over_occurrence(leaf)
     }
@@ -419,14 +576,18 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     step: &ast::Effect,
 ) -> Result<Option<Vec<Instruction>>, Failure> {
+    // CR 601.2d: a divided total is fixed when the division is announced,
+    // and each of its targets receives at least one.
+    let divided = match divided_total(step) {
+        Some(None) => return Err(operand("target", "divided:total")),
+        Some(Some(total)) if total > MAX_GROUP => {
+            return Err(operand("target", format!("divided:{total}")));
+        }
+        divided => divided.flatten(),
+    };
     let Some((group, steps)) = members(step) else {
         return variable_batch(cx, step);
     };
-    // A spell deals its damage to each member; another source's damage
-    // events would be observable one at a time (CR 120.3).
-    if matches!(step, ast::Effect::Damage(_)) && cx.context != Context::Spell {
-        return Err(operand("target", format!("{}:damage_source", group.code())));
-    }
     // CR 608.2f, 603.2c: counters put on each of several targets are one
     // simultaneous placement event over the group's legal members.
     let counters = matches!(step, ast::Effect::PutCounters(_));
@@ -493,8 +654,54 @@ pub(super) fn lower(
         let out: Vec<Instruction> = runs.into_iter().flatten().collect();
         return Ok(Some(vec![placement(cx, &out)?]));
     }
+    if let (Some(total), ast::Effect::DistributeCounters(_)) = (divided, step) {
+        let out: Vec<Instruction> = runs.into_iter().flatten().collect();
+        let verb = divide_counters(&out)?;
+        if cx.program.division.is_some() {
+            return Err(operand("target", "divided:shared"));
+        }
+        if !matches!(
+            cx.program
+                .targets
+                .last()
+                .and_then(mtg_contracts::TargetSpec::route),
+            Some(kir::TargetRoute::Entity | kir::TargetRoute::Object)
+        ) {
+            return Err(operand("target", "divided:route"));
+        }
+        cx.program.division = Some(kir::Division {
+            total: kir::Amount::fixed(i64::from(total)),
+        });
+        return Ok(Some(vec![cx.act(verb)]));
+    }
     // CR 608.2f: each run is one action over the group when it batches.
     let batched: Option<Vec<Instruction>> = runs.iter().map(|run| batch(cx, run)).collect();
+    // Damage dealt to the members apart would be one event per member
+    // (CR 120.3).
+    if matches!(step, ast::Effect::Damage(_)) && batched.is_none() && cx.context != Context::Spell {
+        return Err(operand("target", format!("{}:damage_source", group.code())));
+    }
+    if let Some(total) = divided {
+        let verb = divide(batched.as_deref(), group.count)
+            .ok_or_else(|| operand("target", "divided:shape"))?;
+        if cx.program.division.is_some() {
+            return Err(operand("target", "divided:shared"));
+        }
+        // The division is announced for object and any-target slots only.
+        if !matches!(
+            cx.program
+                .targets
+                .last()
+                .and_then(mtg_contracts::TargetSpec::route),
+            Some(kir::TargetRoute::Entity | kir::TargetRoute::Object)
+        ) {
+            return Err(operand("target", "divided:route"));
+        }
+        cx.program.division = Some(kir::Division {
+            total: kir::Amount::fixed(i64::from(total)),
+        });
+        return Ok(Some(vec![cx.act(verb)]));
+    }
     if matches!(step, ast::Effect::Destroy(action) if action.optional.is_some()) {
         let Some([Instruction::Kernel { node, source_block }]) =
             batched.and_then(|actions| <[Instruction; 1]>::try_from(actions).ok())
@@ -504,6 +711,7 @@ pub(super) fn lower(
         return Ok(Some(vec![Instruction::Kernel {
             node: kir::Node::Optional {
                 chooser: PlayerExpr::you(cx.context),
+                up_to: false,
                 node: Box::new(node),
             },
             source_block,
@@ -512,6 +720,52 @@ pub(super) fn lower(
     Ok(Some(
         batched.unwrap_or_else(|| runs.into_iter().flatten().collect()),
     ))
+}
+
+/// CR 601.2d, 608.2b: the group's one damage event with member `k` dealt
+/// the share announced for slot `k`.
+fn divide(batched: Option<&[Instruction]>, count: u32) -> Option<Verb> {
+    let [instruction] = batched? else {
+        return None;
+    };
+    let Verb::Damage { source, hits } = instruction.verb()? else {
+        return None;
+    };
+    let verb = Verb::Damage {
+        source: *source,
+        hits: (0..count)
+            .zip(hits)
+            .map(|(slot, hit)| kir::DamageHit {
+                to: hit.to.clone(),
+                amount: kir::Amount::Var {
+                    of: kir::Ref::DividedShare { slot },
+                },
+            })
+            .collect(),
+    };
+    verb.batches_targets(count as usize).then_some(verb)
+}
+
+/// CR 601.2d, 608.2f: one placement event; slot `k`'s target gets the share
+/// announced for slot `k`.
+fn divide_counters(members: &[Instruction]) -> Result<Verb, Failure> {
+    let mut parts = vec![];
+    for (index, instruction) in members.iter().enumerate() {
+        let Some(part) = instruction.verb().and_then(Verb::sole_counter_part) else {
+            return Err(operand("target", "divided:counters:leaf"));
+        };
+        if part.on != SetExpr::target(index as u32) || part.amount != kir::Amount::fixed(1) {
+            return Err(operand("target", "divided:counters:leaf"));
+        }
+        parts.push(kir::CounterPart {
+            on: part.on.clone(),
+            counter: part.counter.clone(),
+            amount: kir::Amount::Var {
+                of: kir::Ref::DividedShare { slot: index as u32 },
+            },
+        });
+    }
+    Ok(Verb::PutCounters { parts })
 }
 
 /// CR 608.2b, 608.2f: the per-member placements of one counted occurrence,
@@ -559,7 +813,9 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
             | TargetDomain::OwnGraveyardCard
             | TargetDomain::OwnGraveyardCreatureCard
     );
+    let any_target = cx.program.targets[0].domain == TargetDomain::AnyDamageTarget;
     if !graveyard
+        && !any_target
         && !matches!(
             cx.program.targets[0].domain,
             TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
@@ -572,6 +828,7 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
         slots: (0..count as u32).collect(),
     };
     let effect = |leaf: &Instruction| match leaf.verb()? {
+        verb if any_target && !matches!(verb, Verb::Damage { .. }) => None,
         Verb::Move {
             to: to @ Destination::Battlefield { .. },
             ..
@@ -580,7 +837,10 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
             to: to.clone(),
         }),
         Verb::Move {
-            to: to @ (Destination::Exile { .. } | Destination::OwnerHand),
+            to:
+                to @ (Destination::Exile { .. }
+                | Destination::OwnerHand
+                | Destination::OwnerLibraryShuffled),
             ..
         } => Some(Verb::Move {
             what: what(),
@@ -590,6 +850,16 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
         Verb::Tap { .. } => Some(Verb::Tap { what: what() }),
         Verb::Untap { .. } => Some(Verb::Untap { what: what() }),
         Verb::PhaseOut { .. } => Some(Verb::PhaseOut { what: what() }),
+        // CR 701.10e, 608.2f: one placement across the legal targets.
+        Verb::AddExistingCounters {
+            players: None,
+            amount,
+            ..
+        } if amount.reads_held_kind() => Some(Verb::AddExistingCounters {
+            on: what(),
+            players: None,
+            amount: amount.clone(),
+        }),
         Verb::Destroy {
             regeneration_forbidden: false,
             ..

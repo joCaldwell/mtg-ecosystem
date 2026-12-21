@@ -44,9 +44,16 @@ pub(crate) fn is_mana_activation(ability: &ast::Ability) -> Result<bool, Failure
             | N::Player(ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_))
             | N::DamageTarget(ast::DamageTarget::AnyTarget(_))
             | N::Effect(E::DeclareTarget(_)) => targets = true,
-            N::Effect(E::AddMana(_) | E::DoubleManaPool(_)) => {
+            N::Effect(E::AddMana(added)) => {
                 adds = true;
+                // CR 106.6: a spend rider's delayed trigger is its own ability.
+                for (index, rider) in added.riders.iter().flatten().enumerate() {
+                    if matches!(rider, ast::ManaSpendingRider::DelayedTrigger(_)) {
+                        separate_bodies.push(format!("{path}/riders/{index}/effects"));
+                    }
+                }
             }
+            N::Effect(E::DoubleManaPool(_)) => adds = true,
             N::Effect(E::LookTopMayRevealForMana(_)) => {
                 adds = true;
                 moves_library_card = true;
@@ -175,23 +182,6 @@ fn zero_cost() -> ManaCost {
     }
 }
 
-fn collect_bundles(
-    colors: &[Color],
-    remaining: u32,
-    bundle: &mut Vec<Color>,
-    options: &mut Vec<Vec<Color>>,
-) {
-    if remaining == 0 {
-        options.push(bundle.clone());
-        return;
-    }
-    for (i, &color) in colors.iter().enumerate() {
-        bundle.push(color);
-        collect_bundles(&colors[i..], remaining - 1, bundle, options);
-        bundle.pop();
-    }
-}
-
 /// CR 106.4, 608.2h: a repeated bundle of one mana type counts the set once.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn repeated_production(
@@ -237,6 +227,24 @@ fn paid_counter_production(
     mana: &ast::ManaProduction,
     cost: &RemoveCounterCost,
 ) -> Result<ManaProduction, Failure> {
+    let removed = Amount::Var {
+        of: kir::Ref::CostResult {
+            role: kir::StepRole::Amount,
+        },
+    };
+    // CR 107.3a: "Remove X counters: Add X mana in any combination" or
+    // "of any one color".
+    let printed = match mana {
+        ast::ManaProduction::Combination(combination) => Some(&*combination.amount),
+        ast::ManaProduction::AnyOneColor(any) => Some(&*any.amount),
+        _ => None,
+    };
+    if let Some(amount) = printed {
+        if !matches!(amount, ast::Amount::X(_)) {
+            return Err(operand("amount", "chosen_counter_removal_reference"));
+        }
+        return production(mana, Some(&removed));
+    }
     let ast::ManaProduction::ScaledSymbol(scaled) = mana else {
         return Err(operand("mana", "chosen_counter_removal_output"));
     };
@@ -261,24 +269,36 @@ fn paid_counter_production(
     }
     Ok(ManaProduction::Repeated {
         symbols: vec![mana_symbol(&scaled.symbol)?],
-        count: Box::new(Amount::Var {
-            of: kir::Ref::CostResult {
-                role: kir::StepRole::Amount,
-            },
-        }),
+        count: Box::new(removed),
     })
+}
+
+/// A printed mana count: X is the ability's bound count; without one it
+/// rejects by name.
+fn bound_count(amount: &ast::Amount, x: Option<&Amount>) -> Result<Amount, Failure> {
+    match (amount, x) {
+        (ast::Amount::X(_), Some(x)) => Ok(x.clone()),
+        (ast::Amount::X(_), None) => Err(unsupported("effects.steps", "mana:x_amount")),
+        (amount, _) => Ok(Amount::Fixed {
+            value: fixed_positive_amount(amount)?,
+        }),
+    }
 }
 
 /// CR 106.1a, 106.7: the complete production of the ability's one AddMana
 /// step. A choice lists distinct fixed bundles. A "could produce" over anything but one land
 /// controlled by "you" or "an opponent" rejects.
-fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
+/// `x` is the amount the ability binds to X, read by a combination's count.
+fn production(mana: &ast::ManaProduction, x: Option<&Amount>) -> Result<ManaProduction, Failure> {
     use ast::ManaProduction as M;
     let unsupported_production = || unsupported("mana", "unsupported complete mana production");
     let one = |amount: &ast::Amount| fixed_count(amount) == Some(1);
     Ok(match mana {
         M::Fixed(fixed) if !fixed.symbols.is_empty() => ManaProduction::Fixed {
             symbols: mana_symbols(&fixed.symbols)?,
+        },
+        M::EachColorAmong(each) => ManaProduction::EachColorAmong {
+            set: crate::operands::lower_board_set(&each.among, kir::Context::Activated, false)?,
         },
         M::ScaledSymbol(scaled) => {
             let count = source_counter_amount(&scaled.amount)?;
@@ -309,7 +329,7 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
             let mut colors = vec![];
             let mut chosen = 0;
             for option in &choice.options {
-                match production(option)? {
+                match production(option, None)? {
                     ManaProduction::Fixed { symbols } if symbols.len() == 1 => {
                         if colors.contains(&symbols[0]) || symbols[0] == Color::C {
                             return Err(unsupported_production());
@@ -325,7 +345,7 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
             }
             ManaProduction::Choose {
                 colors,
-                amount: Quantity::from(1),
+                amount: Box::new(Amount::fixed(1)),
                 source_chosen: true,
             }
         }
@@ -348,37 +368,42 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
             if bundles.iter().all(|bundle| bundle.len() == 1) {
                 ManaProduction::Choose {
                     colors: bundles.into_iter().map(|bundle| bundle[0]).collect(),
-                    amount: Quantity::from(1),
+                    amount: Box::new(Amount::fixed(1)),
                     source_chosen: false,
                 }
             } else {
                 ManaProduction::Bundles { options: bundles }
             }
         }
-        // CR 106.1, 107.3: X mana in any combination of colors is a
-        // dynamic production; mana abilities produce a fixed amount.
-        M::Combination(combination) if matches!(*combination.amount, ast::Amount::X(_)) => {
-            return Err(unsupported("effects.steps", "mana:x_amount"));
-        }
-        M::Combination(combination)
-            if *combination.options == ast::ManaProductionCombinationOptions::Colors =>
-        {
-            let amount = fixed_positive_amount(&combination.amount)?;
-            match amount.to_u32() {
-                Some(1) => ManaProduction::AnyColor,
-                Some(n @ 2..=5) => {
-                    let mut options = vec![];
-                    let mut colors = ALL_COLORS;
-                    colors.sort();
-                    collect_bundles(&colors, n, &mut Vec::new(), &mut options);
-                    ManaProduction::Bundles { options }
+        // CR 106.1a, 605.3b, 608.2h: the count is read and the split among
+        // the listed colors chosen as the ability resolves. X is the
+        // ability's bound count; without one it rejects by name.
+        M::Combination(combination) => {
+            let mut colors = match &*combination.options {
+                ast::ManaProductionCombinationOptions::Colors => ALL_COLORS.to_vec(),
+                ast::ManaProductionCombinationOptions::Array(listed) => {
+                    let colors = mana_symbols(listed)?;
+                    if colors.len() < 2
+                        || colors.contains(&Color::C)
+                        || (1..colors.len()).any(|i| colors[..i].contains(&colors[i]))
+                    {
+                        return Err(unsupported_production());
+                    }
+                    colors
                 }
-                _ => return Err(unsupported_production()),
+                ast::ManaProductionCombinationOptions::Types => {
+                    return Err(unsupported_production());
+                }
+            };
+            colors.sort();
+            ManaProduction::Combination {
+                colors,
+                count: Box::new(bound_count(&combination.amount, x)?),
             }
         }
         M::AnyOneColor(any) => ManaProduction::Choose {
             colors: ALL_COLORS.to_vec(),
-            amount: fixed_positive_amount(&any.amount)?,
+            amount: Box::new(bound_count(&any.amount, x)?),
             source_chosen: false,
         },
         M::What(what)
@@ -536,6 +561,7 @@ pub(crate) fn lower_spend_rule(
             };
             Some(ManaSpendEffect::CannotBeCountered { spell: filter })
         }
+        Some([ast::ManaSpendingRider::Entry(rider)]) => Some(entry_counters_rider(rider)?),
         Some([ast::ManaSpendingRider::DelayedTrigger(_)]) => Some(ManaSpendEffect::Trigger {
             ability: trigger
                 .ok_or_else(|| unsupported("mana", "mana-spent trigger outside a mana ability"))?,
@@ -548,6 +574,96 @@ pub(crate) fn lower_spend_rule(
         return Err(unsupported("mana", "unsupported spend predicate"));
     }
     Ok(Some(rule))
+}
+
+/// CR 903.3d: "your commander" as a purchase: a spell that is a commander
+/// the player who casts it owns.
+fn your_commander(purchase: &ast::ManaSpendingUse, context: kir::Context) -> Option<Pred> {
+    matches!(purchase, ast::ManaSpendingUse::CastCommander(cast)
+        if matches!(*cast.whose, ast::PlayerRef::You(_)))
+    .then(|| {
+        Pred(vec![Atom::CommanderOf {
+            player: PlayerExpr::you(context),
+        }])
+    })
+}
+
+/// CR 903.8: the object whose casts from the command zone this game
+/// "the number of times [it]'s been cast from the command zone" counts.
+pub(super) fn command_zone_cast_object(cast: &ast::AmountTimesCast) -> Option<&ast::ObjectRef> {
+    let ast::AmountTimesCast {
+        what,
+        from,
+        during: ast::LitThisGame::ThisGame,
+    } = cast;
+    let ast::AmountTimesCastWhat::ObjectRef(what) = what.as_ref() else {
+        return None;
+    };
+    let command = ast::ZoneRef {
+        zone: ast::Zone::Command,
+        position: None,
+        depth: None,
+        owner: None,
+    };
+    (**from == command).then_some(what)
+}
+
+/// CR 106.6, 614.1c: "If that mana is spent on [spell], that creature
+/// enters with N additional [kind] counters on it." "That creature" or "it"
+/// is the spell's permanent; a filter on it may only restate the purchase.
+/// "Your commander" is a spell that is your commander (CR 903.3d). N is
+/// fixed, or how many times its card has been cast from the command zone
+/// this game (CR 903.8), read as it enters.
+fn entry_counters_rider(rider: &ast::ManaSpendingRiderEntry) -> Result<ManaSpendEffect, Failure> {
+    let reject = || unsupported("mana", "unsupported spend-time rider");
+    let [purchase] = rider.spent_on.as_slice() else {
+        return Err(reject());
+    };
+    let spell = match your_commander(purchase, kir::Context::Spell) {
+        Some(commander) => commander,
+        None => match spend_purchase(purchase)? {
+            ManaSpendPermit::Spell { filter } => filter,
+            _ => return Err(reject()),
+        },
+    };
+    let effect = rider.effect.as_ref();
+    if effect.additional.is_none()
+        || effect.multiplier.is_some()
+        || effect.condition.is_some()
+        || effect.condition_kind.is_some()
+        || effect.bindings.is_some()
+    {
+        return Err(reject());
+    }
+    match effect.what.as_ref() {
+        ast::ObjectRef::It(_) => {}
+        ast::ObjectRef::That(that) if that.plural.is_none() => {
+            let mut filter = that.filter.as_ref().clone();
+            filter.cls = None;
+            let restated = spend_filter(filter, kir::Context::Spell)?;
+            if !restated.0.iter().all(|atom| spell.0.contains(atom)) {
+                return Err(reject());
+            }
+        }
+        _ => return Err(reject()),
+    }
+    let kind =
+        crate::operands::object_counter_kind(&effect.counter.r#type).map_err(|_| reject())?;
+    let amount = match effect.count.as_ref() {
+        ast::Amount::TimesCast(cast)
+            if matches!(command_zone_cast_object(cast), Some(ast::ObjectRef::It(_))) =>
+        {
+            kir::HistoryQuery::source_command_casts().amount()
+        }
+        count => kir::Amount::Fixed {
+            value: fixed_positive_amount(count).map_err(|_| reject())?,
+        },
+    };
+    Ok(ManaSpendEffect::EntryCounters {
+        spell,
+        kind,
+        amount,
+    })
 }
 
 /// "Shares a creature type with your commander" (CR 903.3): the shared
@@ -579,8 +695,79 @@ pub(crate) fn lower_spend_trigger(
     rider: &ast::ManaSpendingRiderDelayedTrigger,
     block: usize,
 ) -> Result<TriggeredAbility, Failure> {
-    let reject = |detail: &str| unsupported("mana", format!("mana-spent trigger: {detail}"));
-    let [ast::ManaSpendingUse::Cast(cast)] = rider.spent_on.as_slice() else {
+    let [purchase] = rider.spent_on.as_slice() else {
+        return Err(spend_trigger_reject("purchase"));
+    };
+    let spell = match your_commander(purchase, kir::Context::Triggered) {
+        Some(commander) => commander,
+        None => spend_trigger_filter(purchase)?,
+    };
+    let condition = TriggerCondition::Event {
+        pattern: EventPattern::ManaSpent { spell },
+        intervening_if: None,
+        match_if: None,
+        once_each_turn: false,
+        action_once_each_turn: false,
+        turn: None,
+    };
+    name_spent_spell(&rider.effects);
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    // CR 603.7a: the delayed trigger is its own ability.
+    super::triggered_effects(
+        &condition,
+        None,
+        &rider.effects,
+        block,
+        &mut program,
+        &VarIds::default(),
+    )?;
+    Ok(TriggeredAbility {
+        chapter: None,
+        modal: None,
+        functioning_zone: FunctioningZone::Battlefield,
+        condition,
+        program,
+    })
+}
+
+/// CR 608.2c: in a rider of one instruction, "it" and "that spell" name the
+/// spell the mana was spent on when the instruction mentions no other
+/// object. The account omits the rider, so nothing else answers for them.
+fn name_spent_spell(effects: &[ast::Sentence]) {
+    let [sentence] = effects else {
+        return;
+    };
+    if sentence.steps.len() != 1 {
+        return;
+    }
+    let mut mentions = vec![];
+    sentence.visit_operands(|_, node| {
+        if let ast::AbilityNode::Object(object) = node {
+            mentions.push(object);
+        }
+    });
+    let names_spell = |object: &&ast::ObjectRef| match object {
+        ast::ObjectRef::It(_) => true,
+        ast::ObjectRef::That(that) => {
+            that.plural.is_none()
+                && that.filter.cls == Some(ast::ObjectFilterCls::Spell)
+                && present_fields(&that.filter) == ["cls"]
+        }
+        _ => false,
+    };
+    if mentions.iter().all(names_spell) {
+        crate::references::name_event_spell(&mentions);
+    }
+}
+
+fn spend_trigger_reject(detail: &str) -> Failure {
+    unsupported("mana", format!("mana-spent trigger: {detail}"))
+}
+
+/// The spell a "when you spend this mana to cast [spell]" trigger watches.
+fn spend_trigger_filter(purchase: &ast::ManaSpendingUse) -> Result<Pred, Failure> {
+    let reject = spend_trigger_reject;
+    let ast::ManaSpendingUse::Cast(cast) = purchase else {
         return Err(reject("purchase"));
     };
     if cast.from.is_some() || cast.filter.cls != Some(ast::ObjectFilterCls::Spell) {
@@ -611,30 +798,7 @@ pub(crate) fn lower_spend_trigger(
     if relations.len() > 1 {
         return Err(reject("spell relation"));
     }
-    let condition = TriggerCondition::Event {
-        pattern: EventPattern::ManaSpent { spell },
-        intervening_if: None,
-        match_if: None,
-        once_each_turn: false,
-        your_turn: false,
-    };
-    let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    // CR 603.7a: the delayed trigger is its own ability.
-    super::triggered_effects(
-        &condition,
-        None,
-        &rider.effects,
-        block,
-        &mut program,
-        &VarIds::default(),
-    )?;
-    Ok(TriggeredAbility {
-        chapter: None,
-        modal: None,
-        functioning_zone: FunctioningZone::Battlefield,
-        condition,
-        program,
-    })
+    Ok(spell)
 }
 
 fn cannot_counter_purchased_spell(effects: &[ast::Sentence]) -> bool {
@@ -709,6 +873,12 @@ fn spend_purchase(purchase: &ast::ManaSpendingUse) -> Result<ManaSpendPermit, Fa
                 battlefield,
             })
         }
+        // CR 107.3: costs that contain {X}; {C} costs stay refused.
+        ManaSpendingUse::PayCostContaining(cost)
+            if matches!(cost.symbol, ast::ManaSpendingUsePayCostContainingSymbol::X) =>
+        {
+            Ok(ManaSpendPermit::CostContainsX {})
+        }
         _ => Err(unsupported("mana", "unsupported spend purchase")),
     }
 }
@@ -752,27 +922,56 @@ fn spend_filter(mut filter: ast::ObjectFilter, context: kir::Context) -> Result<
     Ok(pred)
 }
 
-/// CR 106.4, 106.6, 608.2h: lower one printed production and its unit rule.
+/// One printed production, its unit rule and whether it is kept until end
+/// of turn.
+pub(super) type ManaOutput = (ManaProduction, Option<ManaUnitRule>, bool);
+
+/// CR 106.4, 106.6, 608.2h: lower one printed production, its unit rule and
+/// its retention (CR 500.5, 514.2: "Until end of turn, you don't lose this
+/// mana as steps and phases end" keeps it until the cleanup step ends).
 pub(super) fn lower_mana_output(
     step: &ast::Effect,
     added: &ast::EffectAddMana,
     context: kir::Context,
     trigger: Option<u32>,
     bound_choice: Option<ManaProduction>,
-) -> Result<(ManaProduction, Option<ManaUnitRule>), Failure> {
-    super::verbs::reads_only(step, &["who", "mana", "forEach", "restriction", "riders"])?;
+    x: Option<&Amount>,
+) -> Result<ManaOutput, Failure> {
+    super::verbs::reads_only(
+        step,
+        &[
+            "who",
+            "mana",
+            "forEach",
+            "restriction",
+            "riders",
+            "keptUntil",
+        ],
+    )?;
+    use ast::EffectAddManaKeptUntilDuration as Kept;
+    let kept = match added.kept_until.as_deref().map(|kept| kept.duration) {
+        None => false,
+        Some(Kept::EndOfTurn) => true,
+        // "Until end of combat, you don't lose this mana as steps end."
+        Some(Kept::EndOfCombat) => {
+            return Err(unsupported(
+                "mana",
+                "verb:add-mana:kept-until-end-of-combat",
+            ));
+        }
+    };
     let production = match (bound_choice, &added.for_each) {
         (Some(production), None) => production,
         (Some(_), Some(_)) => return Err(unsupported("mana", "repeated mana choice")),
         (None, Some(filter)) => repeated_production(&added.mana, filter, context)?,
-        (None, None) => production(&added.mana)?,
+        (None, None) => production(&added.mana, x)?,
     };
     let rule = lower_spend_rule(
         added.restriction.as_deref(),
         added.riders.as_deref(),
         trigger,
     )?;
-    Ok((production, rule))
+    Ok((production, rule, kept))
 }
 
 pub(crate) fn lower_mana_ability(
@@ -789,16 +988,29 @@ pub(crate) fn lower_mana_ability(
     {
         return Ok(None);
     }
-    if effects.iter().any(|s| {
-        !s.bindings.as_ref().is_none_or(Vec::is_empty)
-            || s.condition.is_some()
-            || s.condition_kind.is_some()
-    }) {
-        return Err(unsupported(
-            "bindings",
-            "bindings outside spell instructions",
-        ));
+    let outside = || unsupported("bindings", "bindings outside spell instructions");
+    if effects
+        .iter()
+        .any(|s| s.condition.is_some() || s.condition_kind.is_some())
+    {
+        return Err(outside());
     }
+    // CR 107.3, 608.2h: "where X is [a number]" on the producing sentence
+    // binds the count of "X mana in any combination", read as it resolves.
+    let bound_x = match effects {
+        [sentence] => crate::operands::lower_x_binding(
+            sentence.bindings.as_deref().unwrap_or_default(),
+            kir::Context::Activated,
+            &crate::compose::vars::VarIds::default(),
+        )?,
+        _ if effects
+            .iter()
+            .any(|s| !s.bindings.as_ref().is_none_or(Vec::is_empty)) =>
+        {
+            return Err(outside());
+        }
+        _ => None,
+    };
     let mut steps = effects.iter().flat_map(|s| &s.steps).peekable();
     // "Choose a color" by the controller, with nothing else printed.
     let chose_color = matches!(steps.peek(), Some(choice @ ast::Effect::Color(color))
@@ -831,10 +1043,19 @@ pub(crate) fn lower_mana_ability(
     } else {
         None
     };
+    if bound_x.is_some()
+        && !matches!(&*added.mana, ast::ManaProduction::Combination(combination)
+            if matches!(*combination.amount, ast::Amount::X(_)))
+        && !matches!(&*added.mana, ast::ManaProduction::AnyOneColor(any)
+            if matches!(*any.amount, ast::Amount::X(_)))
+    {
+        return Err(outside());
+    }
     let chosen_removal = costs.iter().any(|cost| {
-        matches!(cost, ast::Cost::RemoveCounters(remove)
-            if matches!(&*remove.count, ast::CostRemoveCountersCount::Amount(amount)
-                if matches!(&**amount, ast::Amount::Chosen(_))))
+        removes_x_counters(cost)
+            || matches!(cost, ast::Cost::RemoveCounters(remove)
+                if matches!(&*remove.count, ast::CostRemoveCountersCount::Amount(amount)
+                    if matches!(&**amount, ast::Amount::Chosen(_))))
     });
     let ordinary_output = if chosen_removal {
         None
@@ -845,6 +1066,7 @@ pub(crate) fn lower_mana_ability(
             kir::Context::Activated,
             trigger,
             choice.clone(),
+            bound_x.as_ref(),
         )?)
     };
     if !matches!(*added.who, ast::PlayerRef::You(_)) {
@@ -860,6 +1082,7 @@ pub(crate) fn lower_mana_ability(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let (costs, hybrid_mana, x) = crate::compose::costs::announced_terms(costs)?;
+    let costs = crate::compose::costs::printed_life(costs)?;
     if x > 0 {
         return Err(unsupported("cost", "mana ability with X"));
     }
@@ -877,10 +1100,16 @@ pub(crate) fn lower_mana_ability(
             .retain(|term| !matches!(term, CostTerm::Mana { cost } if *cost == zero_cost()));
     }
     let sacrifices = costs.has_source_object_cost(ChosenCostAction::Sacrifice);
-    let (production, spend_restriction) = if let Some(output) = ordinary_output {
+    let (production, spend_restriction, kept) = if let Some(output) = ordinary_output {
         output
     } else if let Some(removal) = costs.chosen_counter_removal() {
-        if choice.is_some() || !costs.taps_source() || costs.0.len() != 2 || !hybrid_mana.is_empty()
+        // CR 601.2b, 601.2g-h, 602.2b: the removal is announced, then paid
+        // beside the source's tap or a fixed mana cost.
+        if bound_x.is_some()
+            || choice.is_some()
+            || costs.0.len() != 2
+            || !(costs.taps_source() || costs.mana().is_some())
+            || !hybrid_mana.is_empty()
         {
             return Err(unsupported(
                 "cost",
@@ -894,6 +1123,7 @@ pub(crate) fn lower_mana_ability(
             kir::Context::Activated,
             trigger,
             Some(production),
+            None,
         )?
     } else {
         return Err(unsupported(
@@ -901,6 +1131,11 @@ pub(crate) fn lower_mana_ability(
             "missing chosen counter removal for immediate mana",
         ));
     };
+    // CR 106.4: a mana ability carries no retention; only a resolving
+    // instruction's `Verb::AddMana` keeps its mana until end of turn.
+    if kept {
+        return Err(unsupported("mana", "mana-ability:kept-until"));
+    }
     let ability = ManaAbility {
         restriction,
         condition: None,
@@ -923,41 +1158,4 @@ pub(crate) fn lower_mana_ability(
         return Err(unsupported("mana", "rider on a sacrificed mana source"));
     }
     Ok(Some(ability))
-}
-
-#[cfg(test)]
-mod spending_tests {
-    use super::*;
-    use serde_json::json;
-
-    fn lower(uses: serde_json::Value) -> Result<Option<ManaUnitRule>, Failure> {
-        let restriction = typed(&json!({"restriction": "only", "uses": uses}), "restriction")?;
-        lower_spend_rule(Some(&restriction), None, None)
-    }
-
-    #[test]
-    fn purchase_filters_prove_their_characteristics_and_scope() {
-        let rule = lower(json!([
-            {"use": "cast", "filter": {"cls": "spell", "allOf": [{"anyOf": [
-                {"subtypes": ["Dwarf"]}, {"subtypes": ["Equipment"]}, {"subtypes": ["Saga"]}
-            ]}]}},
-            {"use": "activate", "source": {"types": ["artifact"]}}
-        ]))
-        .unwrap()
-        .unwrap();
-        assert!(matches!(
-            rule.permit.as_slice(),
-            [
-                ManaSpendPermit::Spell { filter: Pred(atoms) },
-                ManaSpendPermit::Activation { battlefield: true, .. },
-            ] if matches!(atoms.as_slice(), [Atom::AnyOf { alternatives }] if alternatives.len() == 3)
-        ));
-        for uses in [
-            json!([{"use": "activate", "abilityKeyword": "equip"}]),
-            json!([{"use": "cast", "filter": {"status": ["tapped"]}}]),
-            json!([{"use": "cast", "filter": {"cls": "card"}}]),
-        ] {
-            assert!(lower(uses).is_err());
-        }
-    }
 }

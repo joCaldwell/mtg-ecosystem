@@ -42,8 +42,8 @@ pub struct HistoryAppearance {
     pub controller: PlayerId,
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     pub transforms: u32,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub face_down: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face_down: Option<FaceDown>,
     /// CR 707.2: `ObjectBefore::copy`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy: Option<CopiedValues>,
@@ -57,13 +57,14 @@ impl From<&ObjectBefore> for HistoryAppearance {
             zone: facts.zone,
             controller: facts.controller,
             transforms: facts.transforms,
-            face_down: facts.face_down.is_some(),
+            face_down: facts.face_down,
             copy: facts.copy.clone(),
             characteristics: facts.characteristics.clone(),
         }
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "fact", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryFact {
@@ -93,6 +94,10 @@ pub enum HistoryFact {
         /// CR 400.7j, 603.7c: the committed exile a delayed return captures.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exiling_instruction: Option<ExilingInstruction>,
+        /// CR 704.3, 704.5m: a state-based action made this move, so an
+        /// Aura's host-departure trigger can find the card the Aura became.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        state_based: bool,
     },
     Declared {
         role: HistoryCombatRole,
@@ -144,6 +149,10 @@ pub struct CompletedSpell {
     pub stack_id: StackId,
     pub x: Quantity,
     pub costs: CompletionCosts,
+    /// CR 702.51c, 707.10: the creatures that convoked it, or the original
+    /// of a copy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub convoked_by: Vec<ObjectId>,
 }
 
 /// CR 607.2i, 702.33e: the declaration owner and the choices made from it.
@@ -153,6 +162,66 @@ pub struct CompletionCosts {
     pub oracle_id: String,
     pub face: CardFace,
     pub selected: Vec<String>,
+}
+
+/// CR 400.7d, 607.2i, 707.2: read the actual incarnation's receipt
+/// through its current (or last known) printed values, including spell copies.
+pub(super) fn payments(
+    txn: &RulesTxn,
+    object: &Object,
+    identity: &str,
+    matched_key: Option<copiable_identity::ValuesKey>,
+) -> Result<Quantity, String> {
+    let Some(costs) = &object.completion_costs else {
+        return Ok(Quantity::zero());
+    };
+    // A saved match must still prove what the trigger saw then, even
+    // after the permanent changed its copiable values (CR 603.4).
+    let key = if let Some(key) = matched_key {
+        key
+    } else {
+        let values = txn.copiable_values(CopiableView::Fact {
+            source: object.id,
+            transforms: object.transforms,
+            face_down: object.face_down,
+            copy: txn.effective_copy(object),
+            lock: (object.zone == Zone::Battlefield)
+                .then(|| rooms::LockState::of(&object.designations)),
+        })?;
+        if values.card.is_none() {
+            return Ok(Quantity::zero());
+        }
+        values.key()?
+    };
+    if txn
+        .state
+        .rules
+        .tokens
+        .get(&key.card())
+        .is_some_and(|token| !matches!(token.spec, tokens::TokenTemplate::SpellCopy { .. }))
+    {
+        return Ok(Quantity::zero());
+    }
+    let (owner, face) = completion_owner(
+        txn,
+        ObjectId {
+            card: key.card(),
+            face: key.face(),
+            ..object.id
+        },
+        false,
+    )?;
+    if costs.oracle_id != owner.oracle_id || costs.face != face {
+        return Ok(Quantity::zero());
+    }
+    let n = costs
+        .selected
+        .iter()
+        .filter(|cost| *cost == identity)
+        .count();
+    Ok(Quantity::from(
+        i64::try_from(n).map_err(|_| "payment count exceeds selection limit")?,
+    ))
 }
 
 impl CompletedSpell {
@@ -169,8 +238,9 @@ impl CompletedSpell {
             costs: CompletionCosts {
                 oracle_id: definition.oracle_id.clone(),
                 face,
-                selected: entry.selected_additional_costs.clone().unwrap_or_default(),
+                selected: paid_identities(txn, entry),
             },
+            convoked_by: entry.convoked_by.iter().map(|row| row.object).collect(),
         })
     }
 }
@@ -202,7 +272,7 @@ pub(super) fn completion_owner(
             return Err("completing spell has unordered copy provenance".into());
         }
         source = ObjectId {
-            face: if token.definition.back_face.is_some() {
+            face: if token.generated_definition()?.back_face.is_some() {
                 source.face
             } else {
                 original.face
@@ -329,6 +399,19 @@ impl HistoryLedger {
         })
     }
 
+    /// CR 608.2h, 603.10a: `object` as it last existed on the battlefield,
+    /// in this turn's or the previous turn's rows.
+    pub(super) fn departed_object(&self, object: ObjectId) -> Option<&HistoryAppearance> {
+        self.records.iter().rev().find_map(|row| match &row.fact {
+            HistoryFact::Moved {
+                from: Some(Zone::Battlefield),
+                appearance,
+                ..
+            } if appearance.object == Some(object) => Some(&**appearance),
+            _ => None,
+        })
+    }
+
     /// CR 400.7j: public confirmation of one exact successor, optionally
     /// tied to the occurrence retained by a resolving step.
     pub(super) fn confirms_entry(
@@ -350,6 +433,18 @@ impl HistoryLedger {
                 what: SetExpr::One { .. },
                 ..
             } => Zone::Graveyard { owner },
+            // CR 400.7, 608.2f: each card a mass return moved from its
+            // owner's zone (`kir::mass_return`).
+            Verb::Move {
+                what: SetExpr::Matching { zone, .. },
+                ..
+            } => match zone {
+                mtg_contracts::kir::ZoneExpr::Graveyard { .. }
+                | mtg_contracts::kir::ZoneExpr::Graveyards => Zone::Graveyard { owner },
+                mtg_contracts::kir::ZoneExpr::Hand { .. } => Zone::Hand { owner },
+                mtg_contracts::kir::ZoneExpr::Exile => Zone::Exile,
+                _ => return false,
+            },
             _ => return false,
         };
         self.records.iter().rev().any(|row| {
@@ -432,7 +527,7 @@ impl HistoryLedger {
     }
 }
 
-pub(super) struct HistoryContext<'a> {
+pub struct HistoryContext<'a> {
     pub controller: PlayerId,
     pub source: Option<ObjectId>,
     pub candidate: Option<ObjectId>,
@@ -441,12 +536,16 @@ pub(super) struct HistoryContext<'a> {
     /// CR 608.2h: the member a player filter is testing.
     pub bound_player: Option<PlayerId>,
     pub event: Option<&'a HistoryId>,
+    /// CR 608.2h: the spell of the trigger's event, as its witness froze it.
+    pub event_spell: Option<ObjectId>,
     pub cast: Option<StackId>,
     pub staged_cast: Option<&'a StackInstance>,
+    /// CR 400.7d, 614.12: the prospective entrant for a linked cast test.
+    pub entrant: Option<&'a Object>,
 }
 
 impl HistoryContext<'_> {
-    pub(super) fn for_controller(controller: PlayerId) -> Self {
+    pub fn for_controller(controller: PlayerId) -> Self {
         Self {
             controller,
             source: None,
@@ -455,8 +554,10 @@ impl HistoryContext<'_> {
             event_player: None,
             bound_player: None,
             event: None,
+            event_spell: None,
             cast: None,
             staged_cast: None,
+            entrant: None,
         }
     }
 
@@ -464,7 +565,7 @@ impl HistoryContext<'_> {
         match selection {
             HistoryPlayer::Any => true,
             HistoryPlayer::Controller => player == self.controller,
-            // CR 800.4a: a departed seat's recorded action still happened.
+            // CR 800.4i: keep the departed seat's recorded history.
             HistoryPlayer::Opponents => player != self.controller,
             HistoryPlayer::EventPlayer => Some(player) == self.event_player,
             HistoryPlayer::CandidateController => Some(player) == self.candidate_controller,
@@ -540,8 +641,20 @@ impl RulesTxn {
         left_battlefield_this_turn(self, object)
     }
 
+    /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its
+    /// owner's graveyard when its host left. The source's own move there
+    /// must be in the trigger's batch, or the first move after it and
+    /// state-based. `None` for any other route or a card gone since.
     #[inline]
-    pub(super) fn read_history(
+    pub(super) fn source_successor(
+        &self,
+        entry: &StackInstance,
+    ) -> Result<Option<ObjectId>, String> {
+        source_successor(self, entry)
+    }
+
+    #[inline]
+    pub fn read_history(
         &self,
         query: &HistoryQuery,
         context: HistoryContext<'_>,
@@ -586,6 +699,53 @@ fn left_battlefield_this_turn(txn: &RulesTxn, object: ObjectId) -> Result<bool, 
     }))
 }
 
+fn source_successor(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<ObjectId>, String> {
+    let source = entry.source_id()?;
+    let StackKind::Triggered {
+        event: TriggerOccurrenceId::Batch(trigger),
+        ..
+    } = &entry.kind
+    else {
+        return Err("source successor outside a batch trigger".into());
+    };
+    let owner = txn.state.rules.cards[&source.card].owner;
+    let Some(successor) = txn.graveyard(owner).iter().copied().find(|id| {
+        id.card == source.card && source.incarnation.checked_add(1) == Some(id.incarnation)
+    }) else {
+        return Ok(None);
+    };
+    // The source incarnation's one move off the battlefield.
+    let departure =
+        txn.state
+            .rules
+            .history
+            .records
+            .iter()
+            .find_map(|row| match (&row.id, &row.fact) {
+                (
+                    HistoryId::Actual(event),
+                    HistoryFact::Moved {
+                        from: Some(Zone::Battlefield),
+                        to: Some(Zone::Graveyard { .. }),
+                        appearance,
+                        state_based,
+                        ..
+                    },
+                ) if appearance.object.is_some_and(|prior| {
+                    prior.card == source.card && prior.incarnation == source.incarnation
+                }) =>
+                {
+                    Some((event.occurrence.batch, *state_based))
+                }
+                _ => None,
+            });
+    Ok(match departure {
+        Some((batch, _)) if batch == trigger.batch => Some(successor),
+        Some((batch, true)) if batch > trigger.batch => Some(successor),
+        _ => None,
+    })
+}
+
 fn validate_history_appearance(
     txn: &RulesTxn,
     fact: &HistoryAppearance,
@@ -595,7 +755,7 @@ fn validate_history_appearance(
         return if txn
             .sampled_history_origin
             .is_some_and(|origin| turn <= origin)
-            && !fact.face_down
+            && fact.face_down.is_none()
             && fact.transforms == 0
         {
             Ok(())
@@ -609,10 +769,91 @@ fn validate_history_appearance(
             transforms: fact.transforms,
             face_down: fact.face_down,
             copy: fact.copy.as_ref(),
+            // CR 709.5: any lock state a battlefield Room could have had.
+            lock: None,
         },
         fact.zone,
         &fact.characteristics,
     )
+}
+
+/// CR 400.7d: the receipt stays with this incarnation past history rotation.
+/// While its entry is retained it must be the exact same selection.
+pub(super) fn validate_receipt(
+    txn: &RulesTxn,
+    id: ObjectId,
+    zone: Zone,
+    costs: Option<&CompletionCosts>,
+) -> Result<(), String> {
+    let invalid = "snapshot history completing spell movement invariant";
+    if let Some(costs) = costs {
+        let (owner, face) = completion_owner(txn, id, false)?;
+        if zone != Zone::Battlefield
+            || costs.selected.is_empty()
+            || owner.oracle_id != costs.oracle_id
+            || face != costs.face
+        {
+            return Err(invalid.into());
+        }
+        validate_selections(txn, costs)?;
+    }
+    // Current objects are checked against their entries in the single
+    // history pass below. Only departed source facts need a lookup.
+    if let Ok(live) = txn.current(id) {
+        if live.completion_costs.as_deref() != costs {
+            return Err(invalid.into());
+        }
+    } else if zone == Zone::Battlefield {
+        for row in txn.state.rules.history.records.iter().rev() {
+            if let HistoryFact::Moved {
+                to: Some(Zone::Battlefield),
+                appearance,
+                completing_spell,
+                ..
+            } = &row.fact
+                && appearance.object == Some(id)
+                && completing_spell
+                    .as_ref()
+                    .map(|s| &s.costs)
+                    .filter(|c| !c.selected.is_empty())
+                    != costs
+            {
+                return Err(invalid.into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_selections(txn: &RulesTxn, costs: &CompletionCosts) -> Result<(), String> {
+    let invalid = || "snapshot history completing spell movement invariant".to_owned();
+    let face_down = face_down::face_down_definition();
+    let root = if costs.oracle_id == face_down.oracle_id {
+        face_down
+    } else {
+        txn.prepared
+            .catalog
+            .definition_by_oracle_id(&costs.oracle_id)
+            .ok_or_else(invalid)?
+    };
+    let face = root.face(costs.face).ok_or_else(invalid)?;
+    // CR 702.138b: the escape route is no declared optional cost.
+    let declared: Vec<String> = costs
+        .selected
+        .iter()
+        .filter(|c| !(c.as_str() == mtg_contracts::ESCAPE_COST && face.escape.is_some()))
+        .cloned()
+        .collect();
+    let program = state::spell_program(face, None, Some(&declared)).map_err(|_| invalid())?;
+    optional_costs::validate_cost_selections(
+        program
+            .optional_additional_costs
+            .iter()
+            .chain(&face.alternative_cost),
+        &declared,
+    )
+    .map_err(|_| invalid())?;
+    Ok(())
 }
 
 fn validate_completion(
@@ -624,25 +865,13 @@ fn validate_completion(
 ) -> Result<(), String> {
     let invalid = || "snapshot history completing spell movement invariant".to_owned();
     let costs = &spell.costs;
-    let face_down = face_down::face_down_definition();
-    let root = if costs.oracle_id == face_down.oracle_id {
-        face_down
-    } else {
-        txn.prepared
-            .catalog
-            .definition_by_oracle_id(&costs.oracle_id)
-            .ok_or_else(invalid)?
-    };
-    let face = root.face(costs.face).ok_or_else(invalid)?;
-    let program = state::spell_program(face, None, Some(&costs.selected)).map_err(|_| invalid())?;
-    optional_costs::validate_cost_selections(
-        program
-            .optional_additional_costs
-            .iter()
-            .chain(&face.alternative_cost),
-        &costs.selected,
-    )
-    .map_err(|_| invalid())?;
+    validate_selections(txn, costs)?;
+    let mut convoked = BTreeSet::new();
+    if !spell.convoked_by.iter().all(|&object| {
+        convoked.insert(object) && resolution_triggers::valid_capture_incarnation(txn, object)
+    }) {
+        return Err(invalid());
+    }
     let matches_owner = |definition: &Definition, face: CardFace| {
         definition.oracle_id == costs.oracle_id && face == costs.face
     };
@@ -653,7 +882,7 @@ fn validate_completion(
             .object
             .zip(appearance.object)
             .ok_or_else(invalid)?;
-        let (owner, face) = completion_owner(txn, previous, cast.spell.face_down)?;
+        let (owner, face) = completion_owner(txn, previous, cast.spell.face_down.is_some())?;
         let mana_value = cast.spell.characteristics.stack_mana_value(Some(&spell.x));
         if cast_turn != turn
             || previous.card != entrant.card
@@ -757,8 +986,10 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                                     .and_then(|face| face.triggered.get(units.ability as usize))
                                     .is_some_and(|trigger| {
                                         matches!(
-                                            trigger.condition.pattern(),
-                                            mtg_contracts::kir::EventPattern::ManaSpent { .. }
+                                            trigger.condition.event(),
+                                            Some(
+                                                mtg_contracts::kir::EventPattern::ManaSpent { .. }
+                                            )
                                         )
                                     });
                             start = units.end;
@@ -834,6 +1065,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         completed_cast,
                         completing_spell,
                         exiling_instruction,
+                        ..
                     } if (from == &Some(Zone::Battlefield)) != (to == &Some(Zone::Battlefield))
                         && appearance.zone == Zone::Battlefield
                         && appearance.controller == record.player =>
@@ -868,6 +1100,19 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         if resolved != carrier
                             || (!resolved
                                 && (completed_cast.is_some() || completing_spell.is_some()))
+                        {
+                            return Err(
+                                "snapshot history completing spell movement invariant".into()
+                            );
+                        }
+                        if *to == Some(Zone::Battlefield)
+                            && let Some(object) =
+                                appearance.object.and_then(|id| txn.current(id).ok())
+                            && object.completion_costs.as_deref()
+                                != completing_spell
+                                    .as_ref()
+                                    .map(|s| &s.costs)
+                                    .filter(|c| !c.selected.is_empty())
                         {
                             return Err(
                                 "snapshot history completing spell movement invariant".into()
@@ -943,8 +1188,12 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                                 || !matches!(
                                     binding.role,
                                     Ref::Source
+                                        | Ref::Target { .. }
+                                        | Ref::BoundVar { .. }
                                         | Ref::EventObject {
                                             role: mtg_contracts::kir::EventObjectRole::Entered
+                                                | mtg_contracts::kir::EventObjectRole::Attacked
+                                                | mtg_contracts::kir::EventObjectRole::DealtDamage
                                         }
                                 )
                                 || object.zone != Zone::Battlefield
@@ -1112,11 +1361,7 @@ fn validate_stack_cast_history(txn: &RulesTxn, entry: &StackInstance) -> Result<
                 && entry.source == cast.spell.object
                 && entry.controller == cast.spell.controller
                 && entry.cast_from == cast.from
-                && entry
-                    .selected_additional_costs
-                    .as_deref()
-                    .unwrap_or_default()
-                    == cast.paid_costs
+                && paid_identities(txn, entry) == cast.paid_costs
                 && txn
                     .stack_mana_value(entry)
                     .is_ok_and(|amount| amount == cast.mana_value)
@@ -1184,6 +1429,20 @@ fn record_cast_history(
     txn.rules_mut().history.push(record);
     Ok(())
 }
+/// CR 702.138b: the selected cost identities plus the escape route a cast took.
+pub(super) fn paid_identities(txn: &RulesTxn, entry: &StackInstance) -> Vec<String> {
+    let mut paid = entry.selected_additional_costs.clone().unwrap_or_default();
+    if entry.kind.is_spell()
+        && !txn.is_spell_copy(entry)
+        && entry.uses_printed_graveyard_route()
+        && txn
+            .stack_definition(entry)
+            .is_ok_and(|d| d.escape.is_some())
+    {
+        paid.push(mtg_contracts::ESCAPE_COST.into());
+    }
+    paid
+}
 fn history_cast_facts(
     txn: &RulesTxn,
     entry: &StackInstance,
@@ -1204,7 +1463,7 @@ fn history_cast_facts(
         },
         spent,
         paid_costs: if completed {
-            entry.selected_additional_costs.clone().unwrap_or_default()
+            paid_identities(txn, entry)
         } else {
             vec![]
         },
@@ -1236,6 +1495,19 @@ fn read_history(
                 .temptations
                 .clone());
         }
+        // CR 903.8, 903.3d: one card's casts from the command zone, keyed
+        // by card like the tax, whoever cast it.
+        for (counted, object) in [
+            (HistoryQuery::source_command_casts(), context.source),
+            (HistoryQuery::event_command_casts(), context.event_spell),
+        ] {
+            if *query == counted {
+                let card = object
+                    .ok_or("command casts read without their object")?
+                    .card;
+                return Ok(rules.commanders.casts_of(card));
+            }
+        }
         if !query.command_zone_casts() {
             return Err("history game aggregate has no retained summary".into());
         }
@@ -1243,21 +1515,28 @@ fn read_history(
         return Ok(rules.commanders.casts_from_command(context.controller));
     }
 
-    // CR 702.33d, 707.10: a copy inherits the decisions about
-    // additional and alternative costs. This lookup answers only a
-    // cost-choice query. No copy has a cast or actual mana receipt.
+    // CR 400.7d, 702.33d, 707.10: an entering permanent reads the
+    // linked choices even for a spell copy. A copy still has no cast
+    // or mana receipt. On the stack, read the copy's own choices.
     if let Some(identity) = query.paid_identity()
         && *query == HistoryQuery::paid_cost(identity)
-        && let Some(entry) = context.cast.and_then(|id| txn.entry(id).ok())
-        && txn.is_spell_copy(entry)
     {
-        return Ok(i64::from(
-            entry
-                .selected_additional_costs
-                .as_ref()
-                .is_some_and(|costs| costs.iter().any(|cost| cost == identity)),
-        )
-        .into());
+        if let Some(entrant) = context.entrant {
+            return Ok(
+                i64::from(payments(txn, entrant, identity, None)? > Quantity::zero()).into(),
+            );
+        }
+        if let Some(entry) = context.cast.and_then(|id| txn.entry(id).ok())
+            && txn.is_spell_copy(entry)
+        {
+            return Ok(i64::from(
+                entry
+                    .selected_additional_costs
+                    .as_ref()
+                    .is_some_and(|costs| costs.iter().any(|cost| cost == identity)),
+            )
+            .into());
+        }
     }
 
     let staged;
@@ -1310,6 +1589,7 @@ fn read_history(
     let mut total = Quantity::zero();
     let mut by_player: [Quantity; 4] = Default::default();
     let mut defenders = BTreeSet::new();
+    let mut participants = BTreeSet::new();
     let mut colors = BTreeSet::new();
     for record in records {
         if query.window == HistoryWindow::CommittedCast {
@@ -1328,8 +1608,8 @@ fn read_history(
             HistoryAggregate::Exists {} => return Ok(1.into()),
             HistoryAggregate::Count {} => total.add(&1.into()),
             HistoryAggregate::Sum { field } => total.add(&record.field(*field)?),
-            // CR 119.3, 800.4i: keyed to the player the occurrence belongs
-            // to, live or departed. A life row's player lost or gained it.
+            // CR 119.3, 120.4, 800.4i: life and damage rows are keyed
+            // by the affected player, including one who has left.
             HistoryAggregate::MaxPerPlayer { field } => {
                 let weight = match field {
                     Some(field) => record.field(*field)?,
@@ -1350,6 +1630,20 @@ fn read_history(
                     defenders.insert(player);
                 }
             }
+            // CR 400.7, 608.2i, 701.27: use the declared incarnation
+            // even if it changed faces or left the battlefield.
+            HistoryAggregate::DistinctParticipants {} => {
+                let HistoryFact::Declared { participant, .. } = &record.fact else {
+                    return Err("distinct participants read a non-declaration".into());
+                };
+                let object = participant.object.ok_or_else(|| {
+                    format!(
+                        "history declaration {:?} lacks a participant identity",
+                        record.id
+                    )
+                })?;
+                participants.insert((object.card, object.incarnation));
+            }
             // CR 105.1, 105.2c: the five colours, not colorless.
             HistoryAggregate::Colors {} => {
                 let HistoryFact::Cast { cast } = &record.fact else {
@@ -1366,6 +1660,7 @@ fn read_history(
     }
     Ok(match query.aggregate {
         HistoryAggregate::DistinctDefenders {} => Quantity::from_u64(defenders.len() as u64),
+        HistoryAggregate::DistinctParticipants {} => Quantity::from_u64(participants.len() as u64),
         HistoryAggregate::Colors {} => Quantity::from_u64(colors.len() as u64),
         HistoryAggregate::MaxPerPlayer { .. } => by_player.into_iter().max().unwrap_or_default(),
         _ => total,
@@ -1571,78 +1866,6 @@ impl HistoryRecord {
                 })),
             _ => Err("history occurrence has no selected numeric field".into()),
         }
-    }
-}
-
-#[cfg(all(test, feature = "testkit"))]
-mod tests {
-    use super::*;
-    use crate::testkit::{Board, Driver, FixtureCatalog, assert_recoverable};
-
-    #[test]
-    fn combat_history_contains_attackers_and_blockers_until_combat_ends() {
-        let board = Board::new(
-            FixtureCatalog::Witness.get().clone(),
-            "combat-window-history",
-        )
-        .step(TurnStep::BeginningCombat)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .libraries("Forest", 4);
-        let mut g = Game::new(board.prepare());
-        let (atk, blk) = (Driver::object(&g, 0), Driver::object(&g, 1));
-        let mut q: HistoryQuery = serde_json::from_str(r#"{"window":"combat","player":"any","event":{"event":"combat_declaration","role":"either","participant":[{"atom":"is","object":{"ref":"source"}}],"candidate":false},"aggregate":{"aggregate":"count"}}"#).unwrap();
-        q.check().unwrap();
-        let mut rel: HistoryQuery = serde_json::from_str(r#"{"window":"combat","player":"any","event":{"event":"combat_declaration","role":"attacker","participant":[{"atom":"type","kind":"creature"}],"counterpart":[{"atom":"type","kind":"creature"}],"candidate":true},"aggregate":{"aggregate":"exists"}}"#).unwrap();
-        assert!(rel.check().is_err());
-        let ctx = |s| HistoryContext {
-            source: Some(s),
-            ..HistoryContext::for_controller(PlayerId(0))
-        };
-        let read = |g: &Game, h: &HistoryQuery| {
-            g.read_history(
-                h,
-                HistoryContext {
-                    candidate: Some(atk),
-                    ..HistoryContext::for_controller(PlayerId(0))
-                },
-            )
-            .unwrap()
-        };
-        loop {
-            let d = Driver::request(&mut g, 1);
-            if g.state.rules.turn.step == TurnStep::EndCombat {
-                break;
-            }
-            let ans = match d.reason {
-                Reason::Priority => d
-                    .pick_one(&Candidate::Action {
-                        action: Action::Pass,
-                    })
-                    .unwrap(),
-                Reason::Attackers => d.attack(vec![(atk, PlayerId(1))]),
-                Reason::Blockers => d.block(vec![(blk, atk)]),
-                r => panic!("{r:?}"),
-            };
-            g.respond(d.player, d.id, ans).unwrap();
-        }
-        assert!(
-            g.read_history(&q, ctx(atk)).unwrap() == 1.into()
-                && g.read_history(&q, ctx(blk)).unwrap() == 1.into()
-        );
-        assert_eq!(read(&g, &rel), 1.into());
-        while g.state.rules.turn.step == TurnStep::EndCombat {
-            Driver::pass(&mut g);
-            Driver::request(&mut g, 1);
-        }
-        assert!(g.read_history(&q, ctx(atk)).unwrap() == 0.into() && read(&g, &rel) == 0.into());
-        q.window = HistoryWindow::Turn;
-        assert_eq!(g.read_history(&q, ctx(atk)).unwrap(), 1.into());
-        assert_recoverable((&g).into());
-        g.rules_mut().history.combat = Some(g.state.rules.next_batch_id);
-        assert_eq!(read(&g, &rel), 0.into());
-        rel.window = HistoryWindow::Turn;
-        assert_eq!(read(&g, &rel), 1.into());
     }
 }
 

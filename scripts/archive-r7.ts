@@ -505,7 +505,6 @@ function reportArchive(result: Awaited<ReturnType<typeof verifyR7Archive>>, comp
         name_catalog_names: manifest.nameCatalog.names,
       },
       baseline: manifest.baseline,
-      record_sha256: [],
     },
     rulesSha256: manifest.rules.sha256,
     baseline: manifest.baseline,

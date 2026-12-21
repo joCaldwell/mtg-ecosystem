@@ -17,6 +17,13 @@ export interface DecisionIntent {
   readonly context: CommandContext;
   readonly response: Answer;
 }
+/** Conceding (CR 104.3a), only from the player's explicit confirmation, at
+ * the read the player saw; it needs no decision of theirs. */
+export interface ConcedeIntent {
+  readonly kind: 'concede';
+  readonly source: 'human';
+  readonly revision: string;
+}
 export interface CommandTransport {
   submitExact(exactBody: string, signal: AbortSignal): Promise<SubmissionResult>;
   execution(id: string, signal: AbortSignal): Promise<CommandExecution | null>;
@@ -147,13 +154,15 @@ export class CommandLifecycle {
       if (record && this.#record === record) this.#later(record, 400);
     } else { this.#update({ rejection: result.reason }); this.#resolve(result.reason === 'cancelled' ? 'cancelled' : 'rejected'); }
   }
-  async submitIntent(intent: DecisionIntent): Promise<void> {
-    if (!this.#active() || this.#state.phase !== 'ready' || intent.kind !== 'decision' || intent.source !== 'human'
-      || !sameContext(this.#context(), intent.context)) return;
+  async submitIntent(intent: DecisionIntent | ConcedeIntent): Promise<void> {
+    if (!this.#active() || this.#state.phase !== 'ready' || intent.source !== 'human') return;
+    if (intent.kind === 'decision' ? !sameContext(this.#context(), intent.context) : this.#position()?.revision !== intent.revision) return;
     const step = this.#busy = ++this.#steps;
     try {
-      const prepared = this.#effects.codec.prepare({ protocol_version: this.#effects.protocolVersion, command_id: this.#effects.newId(), expected_revision: intent.context.revision,
-        command: { kind: 'decision', token: intent.context.token, answer: intent.response } });
+      const prepared = this.#effects.codec.prepare({ protocol_version: this.#effects.protocolVersion, command_id: this.#effects.newId(),
+        ...intent.kind === 'decision'
+          ? { expected_revision: intent.context.revision, command: { kind: 'decision', token: intent.context.token, answer: intent.response } }
+          : { expected_revision: intent.revision, command: { kind: 'concede' } } });
       const record: JournalRecord<CommandEnvelope> = immutable({ version: 1, binding: this.#binding, ...prepared });
       this.#record = record; this.#accepted = false; this.#attempts = 0;
       this.#update({ phase: 'sending', commandId: record.envelope.command_id, disposition: null, rejection: null, failure: null });

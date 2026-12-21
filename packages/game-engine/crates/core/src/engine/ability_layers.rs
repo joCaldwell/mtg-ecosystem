@@ -26,12 +26,15 @@
 //! Creature-subtype additions may depend on an earlier resolved animation.
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+mod borrowed;
 use super::history_query::{HistoryContext, HistoryId};
 use super::*;
 use mtg_contracts::kir::{
     Change, ChangeOp, GrantedAbility, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
     Layer, Scope, SpellAbilityGrant, SpellRuleGift, StaticRule, SubtypeFamily,
 };
+
+pub(in crate::engine) use crate::query::GrantedRef;
 
 /// One static ability of one functioning object incarnation, or of one
 /// emblem in the command zone (CR 114.4).
@@ -108,6 +111,9 @@ pub(in crate::engine) fn capture_grant(
                 installers,
             }
         }
+        // CR 113.7a: an activation of one names the card it is printed on
+        // (`copiable_identity::activated_origin`).
+        GrantKey::Borrowed { .. } => return Err("borrowed ability recorded by its grant".into()),
     })
 }
 
@@ -164,13 +170,19 @@ pub(in crate::engine) fn grant_place(grant: GrantKey) -> (u8, u32, u32) {
             static_ability,
             change,
             ..
+        }
+        | GrantKey::Borrowed {
+            static_ability,
+            change,
+            ..
         } => (0, static_ability, change),
         GrantKey::Effect { step, change, .. } => (1, step, change),
     }
 }
 
 /// CR 113.7a, 113.10a: the values of the face a live grant reads: the
-/// static grantor's now, or the face whose program created the effect.
+/// static grantor's now, the face whose program created the effect, or the
+/// face a borrowed ability is printed on.
 pub(in crate::engine) fn grant_face_key(
     txn: &RulesTxn,
     grant: GrantKey,
@@ -178,12 +190,23 @@ pub(in crate::engine) fn grant_face_key(
     match grant {
         GrantKey::Static { grantor, .. } => txn.values_key(grantor),
         GrantKey::Effect { effect, .. } => Ok(grant_effect(txn, effect)?.origin.face_key()),
+        GrantKey::Borrowed { member, .. } => Ok(copiable_identity::ValuesKey::of_card(member)),
+    }
+}
+
+/// CR 113.7: the object that granted the live grant `grant`: a static's
+/// grantor, or the source of the effect that grants it while it lasts.
+pub(in crate::engine) fn grant_source(txn: &RulesTxn, grant: GrantKey) -> Option<ObjectId> {
+    match grant {
+        GrantKey::Static { grantor, .. } | GrantKey::Borrowed { grantor, .. } => Some(grantor),
+        GrantKey::Effect { effect, .. } => Some(grant_effect(txn, effect).ok()?.origin.source),
     }
 }
 
 /// Order a published list of grants that already survived layer 6. The
 /// timestamp and APNAP rank come from the rules layer. A seat's handle
 /// breaks ties only when presenting the surviving abilities (CR 613.7m).
+/// Abilities one change borrows keep the order their cards were exiled in.
 pub(super) fn order_grant_offers<T, H: Ord>(
     txn: &RulesTxn,
     offers: &mut [T],
@@ -199,6 +222,12 @@ pub(super) fn order_grant_offers<T, H: Ord>(
                 grantor,
                 static_ability,
                 change,
+            }
+            | GrantKey::Borrowed {
+                grantor,
+                static_ability,
+                change,
+                ..
             } => {
                 let time = txn.current(grantor).map_or((0, 0), |source| {
                     (source.keyword_timestamp.unwrap_or(0), source.keyword_rank)
@@ -235,10 +264,11 @@ pub(in crate::engine) struct Removal<'a> {
 /// One layer-6 change to an object's abilities (CR 613.1f).
 pub(in crate::engine) enum AbilityRow<'a> {
     Grant(&'a [KeywordAbility]),
+    Qualities(&'a [mtg_contracts::kir::Pred]),
     Remove(&'a [KeywordAbility]),
     RemoveAll,
-    /// A quoted ability and its grant (CR 113.10a).
-    GrantAbility(GrantKey, &'a GrantedAbility),
+    /// A quoted or borrowed ability and its grant (CR 113.10a, 607.2a).
+    GrantAbility(GrantKey, GrantedRef<'a>),
 }
 
 pub(in crate::engine) fn first_layer(changes: &[Change]) -> Option<Layer> {
@@ -255,6 +285,11 @@ pub(super) fn graveyard_grantor(definition: &Definition) -> bool {
 }
 
 impl RulesTxn {
+    #[inline]
+    pub(in crate::engine) fn static_summary(&self) -> state::StaticSummary {
+        static_summary(self)
+    }
+
     #[inline]
     pub(in crate::engine) fn indexed_statics<'a>(
         &'a self,
@@ -426,7 +461,7 @@ impl RulesTxn {
         &'a self,
         object: ObjectId,
         sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<(GrantKey, &'a GrantedAbility)>, String> {
+    ) -> Result<Vec<(GrantKey, GrantedRef<'a>)>, String> {
         granted_abilities(self, object, sources)
     }
 
@@ -501,7 +536,282 @@ fn any_static_change(
             .emblem_statics()
             .map_or(true, |statics| statics.iter().any(|(_, _, e)| changes(e)))
 }
+fn static_summary(txn: &RulesTxn) -> state::StaticSummary {
+    *txn.state
+        .rules
+        .static_summary_cache()
+        .get_or_init(|| compute_static_summary(txn))
+}
+
+fn pred_reads_combat(pred: &mtg_contracts::kir::Pred) -> bool {
+    use mtg_contracts::kir::Atom;
+    pred.0.iter().any(|atom| match atom {
+        Atom::Attacking { .. } | Atom::Unblocked | Atom::Blocking => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_combat),
+        _ => false,
+    })
+}
+
+pub(in crate::engine) fn pred_reads_pt(pred: &mtg_contracts::kir::Pred) -> bool {
+    use mtg_contracts::kir::Atom;
+    pred.0.iter().any(|atom| match atom {
+        Atom::Power { .. }
+        | Atom::Toughness { .. }
+        | Atom::SharesValue { .. }
+        | Atom::History { .. } => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_pt),
+        _ => false,
+    })
+}
+
+fn player_expr_reads_board(expr: &mtg_contracts::kir::PlayerExpr) -> bool {
+    use mtg_contracts::kir::{ControllerRole, PlayerExpr, Ref};
+    match expr {
+        PlayerExpr::EachPlayer
+        | PlayerExpr::Is {
+            who: Ref::AttachedPlayer,
+        }
+        | PlayerExpr::Is {
+            who:
+                Ref::Controller {
+                    role: ControllerRole::StaticController,
+                },
+        }
+        | PlayerExpr::ControllerOf {
+            object: Ref::Source,
+        }
+        | PlayerExpr::OwnerOf {
+            object: Ref::Source,
+        } => false,
+        PlayerExpr::OpponentsOf { player } => player_expr_reads_board(player),
+        PlayerExpr::Union { members } => members.iter().any(player_expr_reads_board),
+        _ => true,
+    }
+}
+
+pub(in crate::engine) fn pred_reads_board(pred: &mtg_contracts::kir::Pred) -> bool {
+    use mtg_contracts::kir::{Atom, Ref};
+    pred.0.iter().any(|atom| match atom {
+        Atom::FaceUp | Atom::FaceDown | Atom::SharesValue { .. } | Atom::History { .. } => true,
+        Atom::Power { value, .. }
+        | Atom::Toughness { value, .. }
+        | Atom::ManaValue { value, .. } => value.as_fixed().is_none(),
+        Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
+            player_expr_reads_board(player)
+        }
+        Atom::Attacking {
+            defender: Some(test),
+        } => test.filter_reads_board(),
+        Atom::Is { object } | Atom::IsNot { object } => {
+            !matches!(object, Ref::Source | Ref::AttachedTo)
+        }
+        Atom::AttachedTo { host } => !matches!(host, Ref::Source | Ref::AttachedTo),
+        Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_board),
+        _ => false,
+    })
+}
+
+pub(in crate::engine) fn is_self_pt_only_continuous(affects: &Scope, changes: &[Change]) -> bool {
+    matches!(affects, Scope::Source)
+        && !changes.is_empty()
+        && changes.iter().all(|change| {
+            matches!(
+                change,
+                Change::PowerToughness { .. }
+                    | Change::SetPowerToughness { .. }
+                    | Change::SwitchPowerToughness
+            )
+        })
+}
+
+fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
+    let mut s = state::StaticSummary::default();
+    let mut record_effect = |effect: &StaticEffect| match effect {
+        StaticEffect::Continuous {
+            affects,
+            changes,
+            condition,
+        } => {
+            if affects.zone().is_some_and(|zone| !zone.is_battlefield()) {
+                s.zoned_continuous = true;
+            }
+            let self_pt_only = is_self_pt_only_continuous(affects, changes);
+            if condition.is_some() && !self_pt_only {
+                s.board_dependent_core_statics = true;
+            }
+            if let Some(filter) = affects.filter() {
+                if pred_reads_combat(&filter) {
+                    s.combat_dependent_core_statics = true;
+                }
+                if pred_reads_pt(&filter) {
+                    s.reads_pt = true;
+                }
+                if pred_reads_board(&filter) {
+                    s.board_dependent_core_statics = true;
+                }
+            }
+            for change in changes {
+                match change.layer() {
+                    Layer::Control => {
+                        s.layer_control = true;
+                        s.board_dependent_core_statics = true;
+                    }
+                    Layer::Type => s.layer_type = true,
+                    Layer::Color => s.layer_color = true,
+                    Layer::Ability => s.layer_ability = true,
+                    Layer::PowerToughnessSet => s.layer_pt_set = true,
+                    Layer::PowerToughnessModify => s.layer_pt_mod = true,
+                    Layer::Copy | Layer::Text => s.board_dependent_core_statics = true,
+                }
+                match change {
+                    Change::Subtypes {
+                        op: ChangeOp::Set,
+                        family: SubtypeFamily::Land,
+                        ..
+                    } => s.land_type_setters = true,
+                    Change::RemoveAllAbilities { .. } => s.ability_removers = true,
+                    Change::RemoveKeywords { .. } => s.remove_keywords = true,
+                    Change::GrantAbility { .. } => s.grant_ability = true,
+                    // CR 607.2a: read from the cards linked to the source.
+                    Change::AbilitiesOf { .. } => {
+                        s.grant_ability = true;
+                        s.board_dependent_core_statics = true;
+                    }
+                    Change::PowerToughness { power, toughness }
+                        if !self_pt_only
+                            && (power.as_fixed().is_none() || toughness.as_fixed().is_none()) =>
+                    {
+                        s.board_dependent_core_statics = true;
+                    }
+                    Change::SetPowerToughness { power, toughness }
+                        if !self_pt_only
+                            && (power.as_ref().is_some_and(|a| a.as_fixed().is_none())
+                                || toughness.as_ref().is_some_and(|a| a.as_fixed().is_none())) =>
+                    {
+                        s.board_dependent_core_statics = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        StaticEffect::DefinePowerToughness { .. } => {}
+        StaticEffect::Rule { rule, condition } => match rule {
+            StaticRule::Combat { affects, .. } => {
+                s.combat_rules = true;
+                if condition.is_some() {
+                    s.board_dependent_core_statics = true;
+                }
+                if let Some(filter) = affects.filter() {
+                    if pred_reads_combat(&filter) {
+                        s.combat_dependent_core_statics = true;
+                    }
+                    if pred_reads_pt(&filter) {
+                        s.reads_pt = true;
+                    }
+                    if pred_reads_board(&filter) {
+                        s.board_dependent_core_statics = true;
+                    }
+                }
+            }
+            StaticRule::ActivationProhibition(ban) => {
+                s.activation_prohibitions = true;
+                if condition.is_some() {
+                    s.board_dependent_core_statics = true;
+                }
+                if let Some(filter) = ban.affects.filter() {
+                    if pred_reads_combat(&filter) {
+                        s.combat_dependent_core_statics = true;
+                    }
+                    if pred_reads_pt(&filter) {
+                        s.reads_pt = true;
+                    }
+                    if pred_reads_board(&filter) {
+                        s.board_dependent_core_statics = true;
+                    }
+                }
+            }
+            StaticRule::PlayerRestriction(_) => {
+                s.player_restrictions = true;
+                if condition.is_some() {
+                    s.board_dependent_core_statics = true;
+                }
+            }
+            StaticRule::PlayerKeywords { .. } => s.player_keywords = true,
+            StaticRule::SpellAbility(_) => s.spell_ability = true,
+            StaticRule::AdditionalLandPlays { .. } => s.additional_land_plays = true,
+            StaticRule::ActivationCost { .. } => s.activation_costs = true,
+            StaticRule::PlayPermission { .. } => s.play_permissions = true,
+            _ => {}
+        },
+        _ => {}
+    };
+
+    for id in txn.static_source_index() {
+        let Some(source) = txn.state.rules.objects.get(id) else {
+            continue;
+        };
+        let (zone, definition) = if source.present_on_battlefield() {
+            match txn.copiable_definition(source.id) {
+                Ok(def) => (FunctioningZone::Battlefield, def),
+                Err(_) => {
+                    s.unresolved = true;
+                    continue;
+                }
+            }
+        } else if matches!(source.zone, Zone::Graveyard { .. }) {
+            match txn.physical_definition(*id) {
+                Ok(def) => (FunctioningZone::Graveyard, def),
+                Err(_) => {
+                    s.unresolved = true;
+                    continue;
+                }
+            }
+        } else {
+            continue;
+        };
+        for ability in &definition.static_abilities {
+            if ability.functioning_zone == zone
+                || matches!(ability.effect, StaticEffect::DefinePowerToughness { .. })
+            {
+                record_effect(&ability.effect);
+            }
+        }
+    }
+    if !txn.state.rules.emblems.is_empty() {
+        match txn.emblem_statics() {
+            Ok(emblems) => {
+                for (_, _, effect) in emblems {
+                    if !matches!(
+                        effect,
+                        StaticEffect::Rule { .. }
+                            | StaticEffect::Continuous {
+                                affects: Scope::Matching {
+                                    zone: mtg_contracts::kir::ZoneExpr::Battlefield,
+                                    ..
+                                },
+                                condition: None,
+                                ..
+                            }
+                    ) {
+                        s.unresolved = true;
+                    }
+                    record_effect(effect);
+                }
+            }
+            Err(_) => {
+                s.unresolved = true;
+            }
+        }
+    }
+    s
+}
+
 fn land_type_setters(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
+    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
+    let summary = txn.static_summary();
+    if !summary.unresolved {
+        return summary.land_type_setters;
+    }
     txn.any_static_change(sources, |c| {
         matches!(
             c,
@@ -514,6 +824,11 @@ fn land_type_setters(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
     })
 }
 fn ability_removers(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
+    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
+    let summary = txn.static_summary();
+    if !summary.unresolved {
+        return summary.ability_removers;
+    }
     txn.any_static_change(sources, |c| matches!(c, Change::RemoveAllAbilities { .. }))
 }
 fn apnap_rank(txn: &RulesTxn, player: PlayerId) -> u8 {
@@ -690,8 +1005,8 @@ fn granted_activated_abilities(
         .granted_abilities(object, None)?
         .into_iter()
         .filter_map(|(grant, ability)| match ability {
-            GrantedAbility::Activated(ability) => Some((grant, ability)),
-            GrantedAbility::Mana(_) | GrantedAbility::Triggered(_) => None,
+            GrantedRef::Activated(ability) => Some((grant, ability)),
+            GrantedRef::Mana(_) | GrantedRef::Triggered(_) => None,
         })
         .collect())
 }
@@ -700,31 +1015,74 @@ fn object_triggered_abilities(
     object: ObjectId,
 ) -> Result<Vec<(EffectiveTriggerAbility, &mtg_contracts::TriggeredAbility)>, String> {
     let mut abilities = vec![];
-    if !txn.printed_abilities_lost(object)? {
-        for (index, ability) in txn
-            .copiable_definition(object)?
-            .triggered
+    let definition = txn.copiable_definition(object)?;
+    if !definition.triggered.is_empty() && !txn.printed_abilities_lost(object)? {
+        // CR 614.12c, 607.2m: an ability an anchor word marks exists only
+        // while that word is this object's entry choice; with no live
+        // object there is no choice, so it does not exist.
+        let anchor = definition
+            .static_abilities
             .iter()
-            .enumerate()
-        {
+            .find_map(|static_ability| match &static_ability.effect {
+                StaticEffect::ChooseOnEntry {
+                    choice: choice @ mtg_contracts::kir::EntryChoiceSpec::Anchor { .. },
+                } => Some(choice),
+                _ => None,
+            });
+        let chosen =
+            anchor.and_then(
+                |_| match txn.current(object).ok()?.entry_selection.as_ref()? {
+                    EntrySelection::Anchor { word } => Some(word.as_str()),
+                    _ => None,
+                },
+            );
+        let face_down = FaceDown::ability_origin(txn, txn.current(object)?)?;
+        for (index, ability) in definition.triggered.iter().enumerate() {
             let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
-            abilities.push((EffectiveTriggerAbility::Intrinsic { index }, ability));
+            if let Some(word) = anchor.and_then(|choice| choice.linked_word(index))
+                && chosen != Some(word)
+            {
+                continue;
+            }
+            let identity = match face_down {
+                Some(origin) => EffectiveTriggerAbility::FaceDown { origin, index },
+                None => EffectiveTriggerAbility::Intrinsic { index },
+            };
+            abilities.push((identity, ability));
         }
     }
-    for (grant, ability) in txn.granted_abilities(object, None)? {
-        if let GrantedAbility::Triggered(ability) = ability {
+    // CR 707.9a, 613.1a: copied abilities exist independently of layer-6 grants.
+    if let Ok(holder) = txn.current(object) {
+        for &origin in txn.gained_abilities(holder) {
+            match origin.resolve(txn)? {
+                copiable_identity::Gained::Activated(_) => {}
+                copiable_identity::Gained::Triggered(a) => {
+                    if !txn.printed_abilities_lost(object)? {
+                        abilities.push((EffectiveTriggerAbility::Gained { gained: origin }, a));
+                    }
+                }
+            }
+        }
+    }
+    let summary = txn.static_summary();
+    if summary.unresolved || summary.grant_ability || !txn.state.rules.effects.is_empty() {
+        for (grant, ability) in txn.granted_abilities(object, None)? {
+            if let GrantedRef::Triggered(ability) = ability {
+                let key = grant_face_key(txn, grant)?;
+                abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
+            }
+        }
+    }
+    if txn.current(object).is_ok_and(|o| o.zone == Zone::Stack) {
+        for (grant, ability) in spell_granted_triggers(txn, object)? {
             let key = grant_face_key(txn, grant)?;
             abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
         }
-    }
-    for (grant, ability) in spell_granted_triggers(txn, object)? {
-        let key = grant_face_key(txn, grant)?;
-        abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
-    }
-    for grant in effect_granted_triggers(txn, object)? {
-        let key = grant_face_key(txn, grant)?;
-        let ability = granted_triggered(txn.face_definition(key)?, grant)?;
-        abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
+        for grant in effect_granted_triggers(txn, object)? {
+            let key = grant_face_key(txn, grant)?;
+            let ability = granted_triggered(txn.face_definition(key)?, grant)?;
+            abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
+        }
     }
     Ok(abilities)
 }
@@ -811,6 +1169,10 @@ fn spell_granted_triggers(
     txn: &RulesTxn,
     object: ObjectId,
 ) -> Result<Vec<(GrantKey, &mtg_contracts::TriggeredAbility)>, String> {
+    let summary = txn.static_summary();
+    if !summary.unresolved && !summary.spell_ability {
+        return Ok(vec![]);
+    }
     let Some((entry, cast)) = cast_spell_entry(txn, object)? else {
         return Ok(vec![]);
     };
@@ -823,7 +1185,8 @@ fn spell_granted_triggers(
         else {
             continue;
         };
-        if txn.static_player(&grant.caster, source.controller, caster)
+        if let SpellRuleGift::Trigger { ability } = &grant.gives
+            && txn.static_player(&grant.caster, source.controller, caster)
             && grant
                 .from
                 .is_none_or(|zone| history_query::zone_matches(zone, Some(cast.from), caster))
@@ -832,13 +1195,13 @@ fn spell_granted_triggers(
                 &grant.spells,
                 entry.id,
                 &facts,
-                source.controller,
+                source.controller.into(),
                 txn.is_live(caster),
                 &|_| None,
             )
             && nth_cast(txn, grant, entry.id, caster, source.controller)?
         {
-            grants.push((key.grant(0)?, &grant.ability));
+            grants.push((key.grant(0)?, ability));
         }
     }
     Ok(grants)
@@ -877,10 +1240,21 @@ fn granted_abilities<'a>(
     txn: &'a RulesTxn,
     object: ObjectId,
     sources: Option<&'a [CardId]>,
-) -> Result<Vec<(GrantKey, &'a GrantedAbility)>, String> {
+) -> Result<Vec<(GrantKey, GrantedRef<'a>)>, String> {
+    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
     if txn
         .current(object)
         .is_ok_and(|o| o.exiled_face_down.is_some())
+    {
+        return Ok(vec![]);
+    }
+    let summary = txn.static_summary();
+    if !summary.unresolved
+        && !summary.grant_ability
+        && !txn.state.rules.effects.iter().any(|e| {
+            matches!(&e.kind, ResolvedEffectKind::Continuous { changes, .. }
+                if changes.iter().any(|c| matches!(c, ResolvedChange::GrantAbility { .. })))
+        })
     {
         return Ok(vec![]);
     }
@@ -897,53 +1271,14 @@ fn granted_abilities<'a>(
     Ok(granted)
 }
 
-/// CR 113.7a, 113.10a: the quoted ability `grant` names in the face
-/// `definition` it reads: a static's change, or the change of a resolving
-/// grant step (`Definition::grant_steps`). It is read from the grant
-/// itself, so it exists after the grantor, effect or recipient is gone.
-pub(in crate::engine) fn granted_ability<O, E>(
-    definition: &Definition,
-    grant: GrantedAbilityId<O, E>,
-) -> Result<&GrantedAbility, String> {
-    let change = match grant {
-        GrantedAbilityId::Static {
-            static_ability,
-            change,
-            ..
-        } => match &definition
-            .static_abilities
-            .get(static_ability as usize)
-            .ok_or("missing granting static")?
-            .effect
-        {
-            mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
-                changes.get(change as usize)
-            }
-            _ => None,
-        },
-        GrantedAbilityId::Effect { step, change, .. } => {
-            match definition.grant_steps().get(step as usize) {
-                Some((_, mtg_contracts::kir::Verb::Continuous { changes, .. })) => {
-                    changes.get(change as usize)
-                }
-                _ => return Err("missing resolving grant step".into()),
-            }
-        }
-    };
-    match change {
-        Some(Change::GrantAbility { ability }) => Ok(ability),
-        _ => Err("grant names no granted ability".into()),
-    }
-}
-
 /// CR 113.7a, 113.10a: the activated ability `grant` names in the face
-/// `definition` (`granted_ability`).
+/// `definition` (`crate::query::granted_ability`).
 pub(in crate::engine) fn granted_activated(
     definition: &Definition,
     grant: GrantKey,
 ) -> Result<&ActivatedAbility, String> {
-    match granted_ability(definition, grant)? {
-        GrantedAbility::Activated(ability) => Ok(ability),
+    match crate::query::granted_ability(definition, &grant)? {
+        GrantedRef::Activated(ability) => Ok(ability),
         _ => Err("grant names no activated ability".into()),
     }
 }
@@ -1001,8 +1336,8 @@ pub fn granted_triggered<O, E>(
         {
             return Ok(ability);
         }
-        return match granted_ability(definition, grant)? {
-            GrantedAbility::Triggered(ability) => Ok(ability),
+        return match crate::query::granted_ability(definition, &grant)? {
+            GrantedRef::Triggered(ability) => Ok(ability),
             _ => Err("grant names no triggered ability".into()),
         };
     };
@@ -1033,7 +1368,10 @@ fn static_granted_triggered(
         mtg_contracts::kir::StaticEffect::Rule {
             rule: StaticRule::SpellAbility(grant),
             ..
-        } if change == 0 => Some(&grant.ability),
+        } if change == 0 => match &grant.gives {
+            SpellRuleGift::Trigger { ability } => Some(ability),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -1043,32 +1381,80 @@ fn ability_rows<'a>(
     object: ObjectId,
     sources: Option<&'a [CardId]>,
 ) -> Result<(Vec<AbilityRow<'a>>, Vec<KeywordAbility>), String> {
+    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
     // (timestamp, static before resolved, then a static removal before
     // a static grant and resolved effects in creation order).
     let mut rows: Vec<((u64, u8, u64), AbilityRow<'a>)> = vec![];
     let mut forbidden: Vec<KeywordAbility> = vec![];
-    for (timestamp, key, change_index, change) in
-        txn.static_changes_keyed(object, Layer::Ability, sources)?
-    {
-        // CR 613.7m: simultaneous sources go in APNAP order (one
-        // controller's ties are rejected at stabilization).
-        let rank = u64::from(txn.source_rank(key.source)) << 1;
-        match change {
-            Change::AddKeywords { keywords } => {
-                rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
+    let summary = txn.static_summary();
+    if summary.unresolved || summary.layer_ability {
+        for (timestamp, key, change_index, change) in
+            txn.static_changes_keyed(object, Layer::Ability, sources)?
+        {
+            // CR 613.7m: simultaneous sources go in APNAP order (one
+            // controller's ties are rejected at stabilization).
+            let rank = u64::from(txn.source_rank(key.source)) << 1;
+            match change {
+                Change::AddKeywords { keywords } => {
+                    rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
+                }
+                // CR 702.16a: a static names its colours (`kir::statics`).
+                Change::QualityProtection { qualities } => {
+                    rows.push(((timestamp, 0, rank | 1), AbilityRow::Qualities(qualities)))
+                }
+                Change::ColorProtection { colors } => {
+                    let outside;
+                    let colors = if matches!(
+                        colors,
+                        mtg_contracts::kir::ColorsValue::OutsideCommanderIdentity {}
+                    ) {
+                        // CR 109.4c, 109.5: "your" follows the static source.
+                        let controller = match key.source {
+                            StaticSource::Object(id) => txn.current(id)?.controller,
+                            StaticSource::Emblem(timestamp) => txn.emblem(timestamp)?.owner,
+                        };
+                        let Some(identity) = crate::query::commander_colors(
+                            txn.state.rules.commanders.records.values(),
+                            controller,
+                        ) else {
+                            continue;
+                        };
+                        outside = [Color::W, Color::U, Color::B, Color::R, Color::G]
+                            .into_iter()
+                            .filter(|c| !identity.contains(c))
+                            .collect::<Vec<_>>();
+                        outside.as_slice()
+                    } else {
+                        colors.listed().ok_or("static chosen colour protection")?
+                    };
+                    for color in colors {
+                        let keyword =
+                            mtg_contracts::fixed_color_protection::keyword_for_color(*color)
+                                .ok_or("protection colour")?;
+                        let grant = AbilityRow::Grant(std::slice::from_ref(keyword));
+                        rows.push(((timestamp, 0, rank | 1), grant));
+                    }
+                }
+                Change::GrantAbility { ability } => rows.push((
+                    (timestamp, 0, rank | 1),
+                    AbilityRow::GrantAbility(key.grant(change_index)?, ability.into()),
+                )),
+                Change::AbilitiesOf { of } => {
+                    let borrowed = borrowed::abilities_of(txn, key, change_index, of)?;
+                    rows.extend(borrowed.into_iter().map(|(grant, ability)| {
+                        let row = AbilityRow::GrantAbility(grant, ability);
+                        ((timestamp, 0, rank | 1), row)
+                    }));
+                }
+                Change::RemoveKeywords { keywords } => {
+                    rows.push(((timestamp, 0, rank), AbilityRow::Remove(keywords)))
+                }
+                Change::RemoveAllAbilities { .. } => {
+                    rows.push(((timestamp, 0, rank), AbilityRow::RemoveAll))
+                }
+                Change::ForbidKeywords { keywords } => forbidden.extend(keywords.iter().copied()),
+                _ => {}
             }
-            Change::GrantAbility { ability } => rows.push((
-                (timestamp, 0, rank | 1),
-                AbilityRow::GrantAbility(key.grant(change_index)?, ability),
-            )),
-            Change::RemoveKeywords { keywords } => {
-                rows.push(((timestamp, 0, rank), AbilityRow::Remove(keywords)))
-            }
-            Change::RemoveAllAbilities { .. } => {
-                rows.push(((timestamp, 0, rank), AbilityRow::RemoveAll))
-            }
-            Change::ForbidKeywords { keywords } => forbidden.extend(keywords.iter().copied()),
-            _ => {}
         }
     }
     let current = txn.current(object).ok();
@@ -1103,8 +1489,18 @@ fn ability_rows<'a>(
     for (effect, index, change) in txn.resolved_effect_changes(object) {
         let order = (effect.timestamp, 1, 0);
         match change {
+            ResolvedChange::QualityProtection { qualities } => {
+                rows.push((order, AbilityRow::Qualities(qualities)))
+            }
             ResolvedChange::AddKeywords { keywords } => {
                 rows.push((order, AbilityRow::Grant(keywords)))
+            }
+            ResolvedChange::RemoveKeywords { keywords } => {
+                rows.push((order, AbilityRow::Remove(keywords)))
+            }
+            // CR 113.11: a prohibition applies even to later grants and counters.
+            ResolvedChange::ForbidKeywords { keywords } => {
+                forbidden.extend(keywords.iter().copied())
             }
             // `except_own_grants` needs no reading here: the effect's
             // own grants follow its removal in change order.
@@ -1119,7 +1515,7 @@ fn ability_rows<'a>(
                 let face = txn.face_definition(effect.origin.face_key())?;
                 rows.push((
                     order,
-                    AbilityRow::GrantAbility(grant, granted_ability(face, grant)?),
+                    AbilityRow::GrantAbility(grant, crate::query::granted_ability(face, &grant)?),
                 ));
             }
             _ => {}

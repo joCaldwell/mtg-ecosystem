@@ -241,6 +241,10 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             }
                     }
                     (
+                        Node::Do(verb @ Verb::Move { .. }),
+                        ResolvedEffectKind::Continuous { targets, .. },
+                    ) => path.is_empty() && valid_entry_effect(txn, e, verb, targets),
+                    (
                         Node::Do(Verb::Continuous {
                             what,
                             changes,
@@ -315,13 +319,13 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         Node::Do(Verb::GrantPlay {
                             what,
                             action,
+                            cost,
                             until,
                         }),
                         ResolvedEffectKind::PlayPermission {
-                            zone,
                             objects,
-                            filter,
                             action: granted,
+                            ..
                         },
                     ) => {
                         action == granted
@@ -329,13 +333,12 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && txn.valid_play_scope(
                                 what,
                                 e.origin.controller,
-                                *zone,
-                                objects,
-                                filter.as_ref(),
+                                &e.kind,
+                                cost.as_ref(),
                                 false,
                             )
                             && objects.len() <= txn.event_group_limit()
-                            && objects.windows(2).all(|pair| pair[0] < pair[1])
+                            && (cost.is_none() || e.target_handles.len() == objects.len() * 4)
                     }
                     (
                         Node::Do(Verb::AdditionalLandPlays { amount, .. }),
@@ -356,6 +359,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             to,
                             by,
                             remaining,
+                            after,
                         },
                     ) => {
                         use mtg_contracts::kir::{
@@ -365,7 +369,9 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             |object: &ObjectId| txn.state.rules.cards.contains_key(&object.card);
                         once && e.duration.until == Until::EndOfTurn
                             && *saved_kind == prevention.kind
+                            && *after == prevention.after
                             && match (&prevention.to, to.as_deref()) {
+                                (Some(DamageTo::Attacked { .. }), _) => false,
                                 (None, None) => true,
                                 (Some(DamageTo::Ref { who: Ref::Target { .. } }), Some([entity])) => {
                                     match entity {
@@ -419,22 +425,33 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                     // CR 608.2h: the players read at resolution, in seat
                     // order; one who has since left stays named.
                     (
-                        Node::Do(Verb::InstallRule {
-                            rule:
-                                rule @ mtg_contracts::kir::InstallableRule::Player(
-                                    mtg_contracts::kir::PlayerRestriction { action, .. },
-                                ),
-                            until,
-                        }),
-                        ResolvedEffectKind::PlayerRestriction {
-                            players,
-                            action: saved,
-                        },
+                        Node::Do(Verb::InstallRule { rule, until }),
+                        saved @ (ResolvedEffectKind::PlayerRestriction { players, .. }
+                        | ResolvedEffectKind::PlayerKeywords { players, .. }
+                        | ResolvedEffectKind::MaximumHandSize { players, .. }),
                     ) => {
+                        use mtg_contracts::kir::InstallableRule;
+                        let same = match (rule, saved) {
+                            (
+                                InstallableRule::Player(r),
+                                ResolvedEffectKind::PlayerRestriction { action, .. },
+                            ) => &r.action == action,
+                            (
+                                InstallableRule::PlayerKeywords { keywords, .. },
+                                ResolvedEffectKind::PlayerKeywords {
+                                    keywords: saved, ..
+                                },
+                            ) => keywords == saved,
+                            (
+                                InstallableRule::MaximumHandSize { change, .. },
+                                ResolvedEffectKind::MaximumHandSize { change: saved, .. },
+                            ) => change == saved,
+                            _ => false,
+                        };
                         let mut seats = txn.state.rules.original_seating.iter();
                         once && *until == e.duration.until
                             && rule.admits_until(until)
-                            && action == saved
+                            && same
                             && !players.is_empty()
                             && players
                                 .iter()
@@ -500,6 +517,10 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                     mtg_contracts::kir::SpellRuleGift::CantBeCountered,
                                     SpellGift::CantBeCountered,
                                 ) => true,
+                                (
+                                    mtg_contracts::kir::SpellRuleGift::TapPayment { keyword },
+                                    SpellGift::TapPayment { keyword: saved },
+                                ) => keyword == saved,
                                 _ => false,
                             }
                             && txn.state.rules.original_seating.contains(caster)
@@ -588,8 +609,28 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         use CombatProhibitionScope as S;
                         once && *until == e.duration.until
                             && affects.admits_until(until)
-                            && restriction == saved_restriction
+                            && match saved_restriction {
+                                mtg_contracts::kir::CombatRequirement::AttackPlayer { player } => {
+                                    *player != e.origin.controller
+                                        && txn.state.rules.original_seating.contains(player)
+                                        && restriction.resolve(Some(*player)).as_ref()
+                                            == Some(saved_restriction)
+                                }
+                                _ => restriction.resolve(None).as_ref() == Some(saved_restriction),
+                            }
                             && match (affects, saved_scope) {
+                                (
+                                    S::Target {
+                                        target:
+                                            SetExpr::Pool {
+                                                pool: Ref::StepResult { step, .. },
+                                            },
+                                    },
+                                    S::Target { target },
+                                ) => {
+                                    e.target_handles.len() == 4
+                                        && created_by_sibling(txn, e, *step, *target)
+                                }
                                 // CR 608.2b: one announced member, or one
                                 // legal member of an announced group or of a
                                 // variable occurrence's sole slot (CR 601.2c).
@@ -856,10 +897,10 @@ fn valid_resolved_changes(
     };
     let base = |amount: &Option<Amount>, value: &Option<Quantity>| match (amount, value) {
         (None, None) => true,
-        (Some(amount), Some(value)) => match derived(amount, announced_x) {
-            Some(expected) => expected == *value,
-            None => !value.is_negative(),
-        },
+        // CR 107.1b, 613.4b: a set base stat keeps its sign.
+        (Some(amount), Some(value)) => {
+            derived(amount, announced_x).is_none_or(|expected| expected == *value)
+        }
         _ => false,
     };
     changes.len() == saved.len()
@@ -940,6 +981,21 @@ fn valid_resolved_changes(
                 ) if op == saved => color_bounds(*var).is_some_and(|(minimum, maximum)| {
                     mtg_contracts::kir::colors_within(colors, minimum, maximum)
                 }),
+                // CR 608.2d, 105.4: the saved keywords name the chosen colours.
+                (
+                    Change::ColorProtection {
+                        colors: ColorsValue::Chosen { var },
+                    },
+                    ResolvedChange::AddKeywords { keywords },
+                ) => keywords
+                    .iter()
+                    .map(|k| k.fixed_protection_color())
+                    .collect::<Option<Vec<_>>>()
+                    .is_some_and(|colors| {
+                        color_bounds(*var).is_some_and(|(minimum, maximum)| {
+                            mtg_contracts::kir::colors_within(&colors, minimum, maximum)
+                        })
+                    }),
                 // CR 113.10a, 611.2c: the saved step is this instruction
                 // on the effect's face.
                 (Change::GrantAbility { .. }, ResolvedChange::GrantAbility { step }) => txn
@@ -979,6 +1035,24 @@ fn variable_occurrence(txn: &RulesTxn, effect: &ResolvedEffect, slots: &[u32]) -
                     )
             })
         })
+}
+
+/// CR 111.1, 611.2c: both effects name original incarnations created by
+/// the same instruction's earlier sibling, even after those tokens left.
+fn created_by_sibling(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    step: u32,
+    target: ObjectId,
+) -> bool {
+    let origin = &effect.origin;
+    target.incarnation == 0 && txn.state.rules.tokens.get(&target.card)
+        .and_then(|token| token.origin.as_ref())
+        .is_some_and(|created| created.stack_id == origin.stack_id
+            && created.key == origin.source_key
+            && created.instruction == origin.cursor
+            && matches!((origin.path.split_last(), created.path.split_last()),
+                (Some((later, a)), Some((earlier, b))) if a == b && *earlier == step && earlier < later))
 }
 
 fn captured_by_sibling(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
@@ -1029,12 +1103,13 @@ fn battlefield_capture(
     };
     path.push(step);
     path.extend(child);
-    if !kir::battlefield_producer(producer, &nodes[..step as usize])
+    let mass_return = kir::mass_return(producer);
+    if !(mass_return || kir::battlefield_producer(producer, &nodes[..step as usize]))
         || root.performed_once_at(&path).is_none()
     {
         return false;
     }
-    if let Verb::CreateTokens { token, .. } = producer {
+    if let Verb::CreateTokens { parts, .. } = producer {
         return resolution_triggers::created_members_match(
             txn,
             &tokens::TokenOrigin {
@@ -1045,10 +1120,57 @@ fn battlefield_capture(
             },
             origin.source,
             origin.controller,
-            token,
+            parts,
             targets,
         );
     }
+    // CR 400.7j, 608.2f: each card a mass return put onto the
+    // battlefield is one confirmed arrival of that one move.
+    if mass_return {
+        return targets
+            .iter()
+            .all(|t| confirmed_arrival(txn, effect, producer, std::slice::from_ref(t)));
+    }
+    confirmed_arrival(txn, effect, producer, targets)
+}
+
+/// CR 611.2e, 400.7: the change belongs only to the successor.
+/// An older incarnation's retired handles are authenticated by replay.
+fn valid_entry_effect(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    verb: &Verb,
+    targets: &[ObjectId],
+) -> bool {
+    let ([id], Some(changes)) = (targets, verb.entry_changes()) else {
+        return false;
+    };
+    effect.duration.until == Until::Indefinite
+        && txn.valid_set_effect_targets(effect, targets)
+        && confirmed_arrival(txn, effect, verb, targets)
+        && characteristics::entry_kind(changes, *id).as_ref() == Ok(&effect.kind)
+        && txn.state.rules.objects.get(&id.card).map_or_else(
+            || !txn.is_live(txn.state.rules.cards[&id.card].owner),
+            |o| {
+                o.id.incarnation > id.incarnation
+                    || (o.id == *id
+                        && o.zone == Zone::Battlefield
+                        && (0..4).all(|v| {
+                            txn.object_handle_id(PlayerId(v), *id)
+                                == Ok(&effect.target_handles[v as usize])
+                        }))
+            },
+        )
+}
+
+/// CR 400.7: check the exact arrival whether the Move itself or a
+/// following instruction applies the effect.
+fn confirmed_arrival(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    producer: &Verb,
+    targets: &[ObjectId],
+) -> bool {
     let [successor] = targets else { return false };
     if successor.incarnation == 0 {
         return false;
@@ -1134,6 +1256,13 @@ fn valid_continuous_capture(
             // CR 115.3, 608.2b: distinct members of the announced group, at
             // most one per slot, or any number from a variable occurrence's
             // sole slot (CR 601.2c).
+            SetExpr::EventMembers { .. } => {
+                targets.len() <= txn.event_group_limit()
+                    && targets
+                        .iter()
+                        .enumerate()
+                        .all(|(i, t)| !targets[..i].contains(t))
+            }
             SetExpr::Targets { slots } => {
                 (targets.len() <= slots.len() || variable_occurrence(txn, effect, slots))
                     && targets
@@ -1151,12 +1280,15 @@ fn valid_continuous_capture(
             SetExpr::Pool {
                 pool:
                     Ref::StepResult {
-                        step: 0,
+                        step,
                         role: StepRole::Objects,
                     },
             } => {
                 targets.windows(2).all(|pair| pair[0] < pair[1])
-                    && txn.captured_by_sibling(effect, targets)
+                    && ((*step == 0 && txn.captured_by_sibling(effect, targets))
+                        || targets
+                            .iter()
+                            .all(|&target| created_by_sibling(txn, effect, *step, target)))
             }
             _ => false,
         }

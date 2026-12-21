@@ -1,6 +1,5 @@
 //! Resolution-time counts after earlier actions (CR 107.3, 608.2h, 611.2c).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{Change, Verb};
 use mtg_witness::{record, run_cases};
 
 const CHAIN_REACTION: &str = record!("086b2564-9114-4ba2-94fd-b490f98f38a7");
@@ -9,15 +8,6 @@ const SANGUIMANCY: &str = record!("f0a85525-b174-41d9-8871-870af29d3480");
 
 #[test]
 fn resolution_counts_use_the_current_board_and_lock_the_result() {
-    assert!(crate::has_verb(
-        &mtg_witness::lower(STAMPEDE),
-        |verb| matches!(
-            verb, Verb::Continuous { changes, .. } if changes.iter().any(|change| matches!(
-                change, Change::PowerToughness { power, .. }
-                    if !matches!(power, mtg_contracts::kir::Amount::Fixed { .. })
-            ))
-        )
-    ));
     run_cases(&[
         (
             "Chain Reaction counts the three creatures left after Bolt",

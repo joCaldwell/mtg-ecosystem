@@ -9,10 +9,13 @@ mod chosen_sacrifice;
 mod options;
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
+pub(in crate::engine) use options::{bound_spend_rule, rider_effect};
 mod query;
 mod resolve;
 use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
+use mtg_contracts::CounterMana;
 use mtg_contracts::kir::{Amount, Node, Ref, SetExpr, Verb};
+pub(super) use resolve::tap_mana_amount;
 
 fn is_zero(n: &u32) -> bool {
     *n == 0
@@ -54,10 +57,9 @@ struct ManaOrder {
     spending: BTreeMap<Color, Quantity>,
     restricted: Vec<RestrictedMana>,
     selected: Vec<ObjectId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    counter_count: Option<Quantity>,
     order: Option<Vec<u8>>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaActivation {
@@ -80,6 +82,10 @@ pub struct ManaActivation {
     /// The announced alternative of each printed hybrid symbol, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hybrid: Vec<HybridPayment>,
+    /// CR 601.2b, 602.2b: the announced number of counters to remove, from
+    /// the counter announcement on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    counter_count: Option<Quantity>,
     /// CR 601.2f, 602.2b, 605.1a: the statics' changes to a priced ability,
     /// locked as the activation begins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,6 +101,18 @@ pub struct ManaActivation {
     preset: Option<Vec<Color>>,
 }
 impl ManaActivation {
+    /// CR 605.3: bind the selected subjects and announced quantities at the order choice.
+    pub(super) fn order_payment(&self, txn: &RulesTxn) -> Result<BoundPayment, String> {
+        txn.bound_mana_payment(self, self.order.as_ref().ok_or("missing mana cost order")?)
+    }
+
+    /// CR 601.2h: objects chosen of the locked count, only at the tap stage.
+    pub(super) fn tap_progress(&self) -> Option<(usize, u32)> {
+        let cost = self.ability.costs.chosen()?;
+        (self.stage == ManaStage::TapObject).then_some(())?;
+        Some((self.chosen_prefix.len(), cost.locked_count().ok()?))
+    }
+
     /// CR 601.2f, 602.2b: the fixed mana cost plus each announced hybrid
     /// color, after the locked changes; none for an ability without mana.
     fn payment_cost(&self) -> Result<Option<ManaCost>, String> {
@@ -131,9 +149,14 @@ impl ManaActivation {
         self.paid.as_deref().map(|paid| &paid.source)
     }
 
-    /// The printed ability's index; none for a granted one.
+    /// The printed ability's index on [`Self::borrowed_from`] or the source;
+    /// none for a quoted or intrinsic one.
     pub(crate) fn printed_index(&self) -> Option<u32> {
         self.slot.printed()
+    }
+    /// CR 607.2a: the exiled card this ability is borrowed from.
+    pub(crate) fn borrowed_from(&self) -> Option<ObjectId> {
+        self.slot.borrowed_from()
     }
     fn slot(&self) -> ManaSlot {
         self.slot
@@ -171,11 +194,30 @@ impl ManaSlot {
     fn is_first_printed(&self) -> bool {
         *self == Self::Printed(0)
     }
+    /// The index of a printed ability, the source's own or borrowed.
     pub(crate) fn printed(self) -> Option<u32> {
+        printed_mana_index(&self.identity())
+    }
+    fn borrowed_from(self) -> Option<ObjectId> {
         match self {
-            Self::Printed(index) => Some(index),
-            Self::Granted(_) => None,
+            Self::Granted(ability_layers::GrantKey::Borrowed { member, .. }) => Some(member),
+            Self::Printed(_) | Self::Granted(_) => None,
         }
+    }
+}
+/// CR 113.7a, 607.2a: the index of a printed mana ability on its own face:
+/// the source's, or that of the exiled card it is borrowed from.
+fn printed_mana_index(ability: &ManaAbilityIdentity<ObjectId, crate::EffectKey>) -> Option<u32> {
+    match *ability {
+        ManaAbilityIdentity::Printed { index }
+        | ManaAbilityIdentity::Granted {
+            grant:
+                ability_layers::GrantKey::Borrowed {
+                    position: mtg_view::BorrowedPosition::Mana { index },
+                    ..
+                },
+        } => Some(index),
+        ManaAbilityIdentity::Intrinsic { .. } | ManaAbilityIdentity::Granted { .. } => None,
     }
 }
 /// CR 602.5b: restriction belongs to the ability on this incarnation, across
@@ -208,6 +250,7 @@ testkit_fields! {
     /// A receipt describes only this activation's production, spending and source
     /// costs. Reverse in LIFO order so a Signet refunds its input before the land
     /// receipt subtracts that mana. Existing zero entries keep their exact shape.
+    #[mtg_de::via_value]
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct ManaActivationReceipt {
@@ -231,6 +274,10 @@ testkit_fields! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub own_tap_facts: Option<Box<ObjectBefore>>,
         pub spent: BTreeMap<Color, Quantity>,
+        /// CR 106.4, 734.1: the units of `spent` that were kept until end
+        /// of turn, whose mark a reversal restores.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        pub spent_kept: BTreeMap<Color, Quantity>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub spent_restricted: Vec<RestrictedMana>,
         pub sacrificed: bool,
@@ -358,10 +405,7 @@ impl ManaActivationReceipt {
     }
 
     fn printed_index(&self) -> Option<u32> {
-        match self.ability {
-            ManaAbilityIdentity::Printed { index } => Some(index),
-            _ => None,
-        }
+        printed_mana_index(&self.ability)
     }
 
     pub(super) fn retain_pending(&mut self, pending: &[PendingTrigger]) {
@@ -445,13 +489,25 @@ impl RulesTxn {
     }
 }
 
+/// CR 113.7a: the face a receipt's printed ability is on: its source's as
+/// it was activated, or that of the exiled card it is borrowed from.
+fn mana_receipt_face<'txn>(
+    txn: &'txn RulesTxn,
+    receipt: &ManaActivationReceipt,
+) -> Result<&'txn Definition, String> {
+    match receipt.ability {
+        ManaAbilityIdentity::Granted {
+            grant: ability_layers::GrantKey::Borrowed { member, .. },
+        } => txn.face_definition(copiable_identity::ValuesKey::of_card(member)),
+        _ => txn.fact_definition(&receipt.source),
+    }
+}
 fn mana_receipt_printed_ability(
     txn: &RulesTxn,
     receipt: &ManaActivationReceipt,
 ) -> Option<ManaAbility> {
-    let before = &receipt.source;
     let index = receipt.printed_index()?;
-    txn.fact_definition(before)
+    mana_receipt_face(txn, receipt)
         .ok()?
         .mana_abilities
         .get(index as usize)
@@ -492,31 +548,15 @@ fn validate_mana_receipt_ability(
                 && receipt.written_taps.is_empty()
                 && receipt.chosen_sacrifice.is_none()
         }
-        // CR 113.7a, 602.2: the grant read from its grantor, never from the
-        // holder, which a sacrifice cost may have moved. A grantor that left
-        // since keeps no definition to compare the holder's sacrifice with.
-        ManaAbilityIdentity::Granted { grant } => {
-            let granted = ability_layers::grant_face_key(txn, grant)
-                .and_then(|key| txn.face_definition(key))
-                .and_then(|definition| ability_layers::granted_ability(definition, grant));
-            let sacrifice = match granted {
-                Ok(mtg_contracts::kir::GrantedAbility::Mana(ability)) => Some(
-                    ability
-                        .costs
-                        .has_source_object_cost(ChosenCostAction::Sacrifice),
-                ),
-                _ => None,
-            };
-            let grantor_left = grant.grantor().is_some_and(|g| txn.current(*g).is_err());
-            sacrifice.map_or(grantor_left, |sacrifice| sacrifice == receipt.sacrificed)
-                && receipt.own_tap.is_some()
-                && receipt.counter_removal.is_none()
-                && receipt.written_taps.is_empty()
-                && receipt.chosen_sacrifice.is_none()
-        }
-        ManaAbilityIdentity::Printed { index } => {
-            let before = &receipt.source;
-            match txn.fact_definition(before) {
+        ManaAbilityIdentity::Printed { index }
+        | ManaAbilityIdentity::Granted {
+            grant:
+                ability_layers::GrantKey::Borrowed {
+                    position: mtg_view::BorrowedPosition::Mana { index },
+                    ..
+                },
+        } => {
+            match mana_receipt_face(txn, receipt) {
                 Ok(definition) => {
                     definition
                         .mana_abilities
@@ -540,13 +580,35 @@ fn validate_mana_receipt_ability(
                         })
                 }
                 // A ceased token keeps no definition to compare with.
-                Err(_) => txn.current(before.object).is_err(),
+                Err(_) => txn.current(receipt.source.object).is_err(),
             }
+        }
+        // CR 113.7a, 602.2: the grant read from its grantor, never from the
+        // holder, which a sacrifice cost may have moved. A grantor that left
+        // since keeps no definition to compare the holder's sacrifice with.
+        ManaAbilityIdentity::Granted { grant } => {
+            let granted = ability_layers::grant_face_key(txn, grant)
+                .and_then(|key| txn.face_definition(key))
+                .and_then(|definition| crate::query::granted_ability(definition, &grant));
+            let sacrifice = match granted {
+                Ok(ability_layers::GrantedRef::Mana(ability)) => Some(
+                    ability
+                        .costs
+                        .has_source_object_cost(ChosenCostAction::Sacrifice),
+                ),
+                _ => None,
+            };
+            let grantor_left = grant.grantor().is_some_and(|g| txn.current(*g).is_err());
+            sacrifice.map_or(grantor_left, |sacrifice| sacrifice == receipt.sacrificed)
+                && receipt.own_tap.is_some()
+                && receipt.counter_removal.is_none()
+                && receipt.written_taps.is_empty()
+                && receipt.chosen_sacrifice.is_none()
         }
     };
     // A use row and condition evidence name a printed ability only: no
-    // admitted grant has an activation restriction or condition, so a
-    // granted activation records neither.
+    // admitted quote has an activation restriction or condition, so a
+    // quoted ability records neither.
     if !named
         || receipt
             .condition
@@ -565,6 +627,11 @@ fn validate_mana_receipt_ability(
 /// The order determines which balance the tap could see. Exact cost events,
 /// forward balances and credited amounts are also authenticated by replay,
 /// including external mana replacements and any triggered mana children.
+/// The paid count, cost events, forward balance and credited colors agree
+/// with the ability's chosen counter removal (CR 601.2b, 601.2h, 602.2b).
+/// With `{T}` the tap's facts see the balance the removal left, if the
+/// removal came first; with a fixed mana cost the spent mana is one more
+/// cost event.
 fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivationReceipt) -> bool {
     let (Some(cost), Some(paid)) = (
         ability.costs.chosen_counter_removal(),
@@ -573,46 +640,69 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
         return ability.costs.chosen_counter_removal().is_none()
             && receipt.counter_removal.is_none();
     };
-    let (Some(color), Some(tap), Some(tap_facts)) = (
-        ability.production.counter_removal_color(),
-        &receipt.own_tap,
-        &receipt.own_tap_facts,
-    ) else {
+    let Some(colors) = ability.production.counter_removal_colors() else {
         return false;
     };
+    let tap = match (
+        ability.taps_source(),
+        &receipt.own_tap,
+        &receipt.own_tap_facts,
+    ) {
+        (true, Some(tap), Some(facts)) => Some((tap, facts)),
+        (false, None, None) => None,
+        _ => return false,
+    };
+    let pays_mana = ability.costs.mana().is_some();
+    let spent = !receipt.spent.is_empty() || !receipt.spent_restricted.is_empty();
     let mut balance = receipt.source.counter_balance(Some(&cost.kind));
     if paid.count < *cost.amount.minimum()
         || paid.count > balance
         || receipt.source.controller != receipt.player
         || receipt.source.zone != Zone::Battlefield
-        || receipt.source.tapped
-        || !receipt.spent.is_empty()
-        || !receipt.spent_restricted.is_empty()
+        || (tap.is_some() && receipt.source.tapped)
+        || (spent && !pays_mana)
     {
         return false;
     }
+    let fixed_events = usize::from(tap.is_some()) + usize::from(spent);
     let valid = match &paid.event {
         None => {
             paid.count == Quantity::zero()
                 && receipt.credits.is_empty()
-                && receipt.cost_events.len() == 1
+                && receipt.cost_events.len() == fixed_events
         }
         Some(event) => {
             if paid.count == Quantity::zero()
-                || event.occurrence == tap.occurrence
-                || event.occurrence.batch != tap.occurrence.batch
+                || tap.is_some_and(|(tap, _)| {
+                    event.occurrence == tap.occurrence
+                        || event.occurrence.batch != tap.occurrence.batch
+                })
                 || !receipt.cost_events.contains(event)
-                || receipt.cost_events.len() != 2
+                || receipt.cost_events.len() != fixed_events + 1
             {
                 return false;
             }
-            if event < tap {
+            if tap.is_some_and(|(tap, _)| event < tap) {
                 balance.subtract(&paid.count);
             }
-            receipt.credits.first().is_some_and(
-                |credit| matches!(credit.buckets.as_slice(), [bucket] if bucket.color == color),
+            // A split or one-color count waits uncredited for its choice.
+            receipt.credits.first().map_or(
+                matches!(
+                    ability.production,
+                    ManaProduction::Combination { .. } | ManaProduction::Choose { .. }
+                ),
+                |credit| {
+                    let mut buckets = credit.buckets.iter().map(|b| b.color);
+                    let first = buckets.clone().next();
+                    !credit.buckets.is_empty()
+                        && buckets.all(|color| {
+                            colors.colors().contains(&color)
+                                && (matches!(colors, CounterMana::EachOf(_))
+                                    || Some(color) == first)
+                        })
+                },
             )
         }
     };
-    valid && tap_facts.counter_balance(Some(&cost.kind)) == balance
+    valid && tap.is_none_or(|(_, facts)| facts.counter_balance(Some(&cost.kind)) == balance)
 }

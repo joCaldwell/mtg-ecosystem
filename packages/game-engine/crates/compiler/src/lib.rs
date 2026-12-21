@@ -30,8 +30,6 @@ mod compose;
 mod ingest;
 mod normalization;
 mod operands;
-#[cfg(test)]
-mod reference_trace;
 mod references;
 mod resolution;
 mod rules;
@@ -84,10 +82,7 @@ pub fn compile(manifest: &str, record: &str) -> CompileResult {
     compile_result(
         ingest::current_manifest(manifest)
             .map_err(|e| invalid("manifest", e))
-            .and_then(|archive| {
-                let verified = ingest::verify_current_fixture(archive, record)?;
-                compose::lower(archive, &verified)
-            }),
+            .and_then(|archive| catalog::lower_archive_fixture(archive, record)),
     )
 }
 

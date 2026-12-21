@@ -30,8 +30,9 @@ Kind: Contract.
 - The acting seat receives its `Decision` inside its `Observation`.
 - Callers never choose a seat; authorization alone binds viewer identity.
 - Transport counters and core quantities encode as exact decimal strings.
-- Each authenticated seat has a private revisioned stream: ≤32 entries per page, ≤20 s long poll.
-- The worker pages each seat's last 64 entries from memory; an older cursor gets the latest publication of each kind and skips forward.
+- Each authenticated seat has a private revisioned stream: ≤64 entries per page, ≤20 s long poll.
+- The worker pages each seat's newest entries, up to 8 MiB (`recent::RING_BYTES`, about four whole games' streams for a human seat), from memory; an older cursor gets the latest publication of each kind and skips forward. Recovery's ring holds only records replayed after the last snapshot.
+- A live view entry always carries `events` (`[]` included); a resume, an older cursor, an entry replayed by recovery or a view too large for them carries none, and readers treat that step as a gap: its events are unknown.
 - A seat's view arrives whole (`view_replaced`) only as its first view, the first of each turn, or for a resume or older cursor. Otherwise `view_changed` carries the changes from that seat's previous permitted view plus the SHA-256 of the new full view's canonical JSON. A client that misses the digest reads `resume`; there are no periodic full sends.
 - Each view is serialised once in the worker; the parent forwards page bytes raw. The site and relay gzip bodies of 1 KiB or more.
 - Stale payment advice returns `409`.
@@ -48,12 +49,12 @@ Kind: Contract.
 - Command idempotency keys on `(match, seat, command_id)`.
 - Registry and worker directories are `0700`; private ledgers and credential files are `0600`.
 - Seat capabilities are stored only as verifier hashes.
-- Durable state: bootstrap, operation records with publication hashes, command and execution rows, viewer heads, and each seat's latest publication per kind.
+- Durable state: bootstrap, operation records, command and execution rows, viewer heads, and each seat's latest publication per kind.
 - SQLite runs WAL; a commit carrying a command result, execution status or publication syncs fully, so power loss never takes back what a client saw. Exception: one broker step (an advance, clock control or autopilot change plus the automated answers it triggers) is one SQLite transaction, synced once before the worker replies; a crash before its commit drops the whole step.
 - A tick that changes no phase writes nothing; the next commit or a planned stop records the elapsed time, and a crash before that refunds it.
 
 ## Exact recovery and history costs
 
 - Persisted matches resume only under matching engine build, server build and catalog identity.
-- Each viewer's `Knowledge` commits its complete ordered permitted-view history through a domain-separated rolling SHA-256 chain (`history_len`, `history_digest`) plus `last_view`; per-op `state_digest` cost and snapshot size grow only with accepted inputs (`audit.journal`), not published views.
-- Recovery starts from the newest state snapshot, stored at a step end at least 64 records after the last one and accepted only if it equals that record's `state_sha256`, and replays only the later records. Replay proves every publication it reruns: each broker step's last record and every record outside a step bind the after-state `state_sha256` (including every viewer's `history_digest`), every record binds `publication_hashes`; stored latest publications must equal replay. `Query::Search` reconstructs complete `PermittedHistory` by replaying `Prepared` and `audit.journal` from boundary zero and verifying `(history_len, history_digest, last_view)`; Search is O(game length).
+- Each viewer's `Knowledge` retains `(history_len, last_view)` rather than every historical view; per-op `state_digest` cost and snapshot size grow only with accepted inputs (`audit.journal`), not published views.
+- Recovery starts from the newest state snapshot, stored at a step end at least 64 records after the last one where every seat's published view matches the committed view and accepted only if it equals that record's `state_sha256`, and replays only the later records. Each broker step's last record and every record outside a step bind the after-state `state_sha256`, every record binds `after_host` (including `viewer_cursors`), and stored latest publications must equal replay. `Query::Search` reconstructs complete `PermittedHistory` by replaying `Prepared` and `audit.journal` from boundary zero and verifying the seat's whole `Knowledge`; Search is O(game length).

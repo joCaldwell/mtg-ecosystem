@@ -8,6 +8,7 @@ use super::*;
 
 /// A measurement read only as an activation begins (CR 602.5); its
 /// filters contain only the atoms [`super::check_cond`] admits for it.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "measure", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Measure {

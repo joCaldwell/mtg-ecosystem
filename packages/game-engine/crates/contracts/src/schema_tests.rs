@@ -1,4 +1,4 @@
-use super::*;
+use mtg_contracts::*;
 use serde_json::{Value, json};
 
 #[test]

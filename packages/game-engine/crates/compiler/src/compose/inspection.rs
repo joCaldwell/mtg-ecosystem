@@ -16,7 +16,9 @@
 //! A choice among inspected cards ("you choose a nonland card from it")
 //! lowers with an empty body too, and takes the following siblings that
 //! read the cards it chose ("that player discards that card") the same
-//! way (CR 608.2d). A choice between instructions is never folded.
+//! way (CR 608.2d). So does a choice of a player ("choose an opponent"),
+//! through the last sibling that reads that player. A choice between
+//! instructions is never folded.
 //!
 //! A sibling whose reads the kernel scan cannot inspect, or a fold that
 //! would readdress a step result read, rejects under
@@ -36,8 +38,20 @@ fn empty(body: &Node) -> bool {
     matches!(body, Node::Seq(members) if members.is_empty())
 }
 
-/// Whether `node` binds cards for the siblings that read them: an
-/// inspection or a choice among objects, before its body is folded.
+/// CR 608.2d: the variable of the player an unfolded player choice
+/// (`rules::verbs::choose_object::decide`) binds.
+fn chosen_player(domain: &kir::ChoiceDomain, body: &Node) -> Option<u32> {
+    match (domain, body) {
+        (kir::ChoiceDomain::Players { .. }, Node::ForEach { var, body, .. }) if empty(body) => {
+            Some(*var)
+        }
+        _ => None,
+    }
+}
+
+/// Whether `node` binds cards or a player for the siblings that read them:
+/// an inspection or a choice among objects or players, before its body is
+/// folded.
 fn unfolded_binder(node: &Node) -> bool {
     match node {
         Node::Inspect { body, .. }
@@ -46,6 +60,7 @@ fn unfolded_binder(node: &Node) -> bool {
             body,
             ..
         } => empty(body),
+        Node::Choose { domain, body, .. } => chosen_player(domain, body).is_some(),
         _ => false,
     }
 }
@@ -63,7 +78,11 @@ fn shown_vars(binder: &Node) -> Result<BTreeSet<u32>, Failure> {
             vars.insert(*var);
             Ok(vars)
         }
-        Node::Choose { var, .. } => Ok(BTreeSet::from([*var])),
+        Node::Choose {
+            var, domain, body, ..
+        } => Ok(BTreeSet::from(
+            [chosen_player(domain, body).unwrap_or(*var)],
+        )),
         _ => unreachable!("a binder"),
     }
 }
@@ -71,6 +90,14 @@ fn shown_vars(binder: &Node) -> Result<BTreeSet<u32>, Failure> {
 /// The body of an [`unfolded_binder`].
 fn binder_body(node: &mut Node) -> &mut Box<Node> {
     match node {
+        Node::Choose {
+            domain: kir::ChoiceDomain::Players { .. },
+            body,
+            ..
+        } => match body.as_mut() {
+            Node::ForEach { body, .. } => body,
+            _ => unreachable!("a bound player"),
+        },
         Node::Inspect { body, .. } | Node::Choose { body, .. } => body,
         _ => unreachable!("a binder"),
     }
@@ -169,15 +196,17 @@ fn fold_members(members: &mut Vec<Node>) -> Result<(), Failure> {
             let end = at + 2 + last;
             // A moved member's step reads resolve against the new body
             // sequence, so any of them would be renumbered; a member left
-            // outside shifts only if it reads a step after the inspection.
+            // outside shifts only if it reads a step after the inspection. A
+            // member sequence numbers its own steps and reads no others.
             let readdressed = |member: &Node, moved: bool| {
-                kir::step_reads(member).is_none_or(|reads| {
-                    if moved {
-                        !reads.is_empty()
-                    } else {
-                        reads.range(at as u32 + 1..).next().is_some()
-                    }
-                })
+                !matches!(member, Node::Seq(_))
+                    && kir::step_reads(member).is_none_or(|reads| {
+                        if moved {
+                            !reads.is_empty()
+                        } else {
+                            reads.range(at as u32 + 1..).next().is_some()
+                        }
+                    })
             };
             if members[at + 1..end]
                 .iter()
@@ -240,12 +269,17 @@ fn ask_unconditionally(var: u32, viewer: &kir::PlayerExpr, body: &mut Node) -> R
             then,
             otherwise: None,
         } = last
-        && let Node::Optional { chooser, node } = then.as_mut()
+        && let Node::Optional {
+            chooser,
+            up_to: false,
+            node,
+        } = then.as_mut()
         && chooser == viewer
         && reads_var(condition, var)?
     {
         let asked = Node::Optional {
             chooser: chooser.clone(),
+            up_to: false,
             node: Box::new(Node::If {
                 condition: condition.clone(),
                 then: std::mem::replace(node, Box::new(Node::Seq(vec![]))),

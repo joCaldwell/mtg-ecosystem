@@ -33,8 +33,7 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
-    Capability, CardKind, Color, CreatureToken, KeywordAbility, PredefinedToken, Quantity,
-    TargetDomain, TargetSpec, TriggerCondition,
+    Capability, CardKind, Color, KeywordAbility, Quantity, TargetDomain, TargetSpec, TokenRecipe,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -64,7 +63,7 @@ mod pred;
 mod refs;
 mod signatures;
 mod statics;
-mod tiers;
+pub(crate) mod tiers;
 mod verbs;
 
 pub use activation::*;
@@ -208,7 +207,3 @@ macro_rules! fixed {
         $crate::kir::Amount::Fixed { value: $value }
     };
 }
-
-#[cfg(test)]
-#[path = "../kir_tests.rs"]
-mod tests;

@@ -1,4 +1,4 @@
-import type { CommandEnvelope, Answer, ExactQuantity, StreamPage, Reason, Publication, RulesResult, RejectionReason, CommandExecutionStatus, PublicManifest, Catalog, Decklist } from '../src/client.ts';
+import type { CommandEnvelope, Answer, ExactQuantity, StreamPage, Reason, Publication, RulesResult, RejectionReason, CommandExecutionStatus, PublicManifest, Decklist } from '../src/client.ts';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
@@ -7,7 +7,7 @@ type ReturnObject = Assert<Equal<Extract<Reason,{reason:'commander_return'}>['ob
 export type WireProofs = [NumberAmount, ReturnObject];
 export function exhaustive(answer: Answer): string {
   switch(answer.answer){
-    case 'pick': case 'order': case 'number': case 'pay': case 'distribute': case 'cancel': return answer.answer;
+    case 'pick': case 'order': case 'number': case 'pay': case 'distribute': case 'cancel': case 'back': return answer.answer;
     default: { const unhandled:never=answer;return unhandled; }
   }
 }
@@ -66,10 +66,12 @@ export function exhaustiveExecution(status: CommandExecutionStatus): string {
 const waitingIsNotExecution: CommandExecutionStatus = { status: 'waiting' };
 void waitingIsNotExecution;
 
-// Catalog and deck data stay concrete generated Rust types throughout consumers.
-export function publicCatalog(manifest: PublicManifest): [Catalog, Decklist] {
-  return [manifest.catalog, manifest.decks[0]];
+// Deck data stays a concrete generated Rust type throughout consumers; catalog IR stays off the wire.
+export function publicManifestSummary(manifest: PublicManifest): [string, Decklist] {
+  return [manifest.catalog_sha256, manifest.decks[0]];
 }
+// @ts-expect-error public manifest never embeds compiled Card IR.
+export type ForbiddenManifestCatalog = PublicManifest['catalog'];
 // @ts-expect-error public manifest never transports the actual match seed.
 export type ForbiddenManifestSeed = PublicManifest['seed'];
 // @ts-expect-error public manifest never transports a hidden profile digest.

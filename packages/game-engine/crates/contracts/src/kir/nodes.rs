@@ -1,15 +1,13 @@
 //! Control nodes: sequencing, guards, choices and repetition.
 use super::*;
-use crate::{
-    CardKind, ChosenCostAction, ChosenObjectCost, ColorHybridSymbol, CostTerm, HybridPayment,
-    ManaCost, ObjectCost, SpellProgram,
-};
+use crate::{CardKind, ColorHybridSymbol, CostTerm, HybridPayment, ManaCost, SpellProgram};
 
 // ---------------------------------------------------------------------------
 // Control
 // ---------------------------------------------------------------------------
 
 /// Conditions evaluated against the current invocation and its results.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "cond", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Cond {
@@ -118,6 +116,7 @@ pub enum StepDecision {
     Unable,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "over", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Domain {
@@ -133,6 +132,10 @@ pub struct ManaRequirement {
     pub colored: Vec<Color>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_mana: Vec<ColorHybridSymbol>,
+    /// CR 106.6, 107.3: the printed cost has an {X}, whoever chose it and
+    /// whatever it is; `generic` holds its amount.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub contains_x: bool,
 }
 
 impl ManaRequirement {
@@ -166,6 +169,7 @@ impl From<ManaCost> for ManaRequirement {
             },
             colored: cost.colored,
             hybrid_mana: vec![],
+            contains_x: false,
         }
     }
 }
@@ -176,21 +180,10 @@ impl ResolutionCost {
     pub fn mana(cost: impl Into<ManaRequirement>) -> Self {
         Self::Mana { cost: cost.into() }
     }
-
-    pub fn chosen(action: ChosenCostAction, count: u32, filter: Pred) -> Self {
-        Self::Object {
-            cost: ObjectCost::Chosen(ChosenObjectCost {
-                action,
-                count,
-                filter,
-                minimum_power: None,
-                another: false,
-            }),
-        }
-    }
 }
 
 /// Who settles a resolving [`Node::Choose`].
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChoiceBy {
@@ -206,6 +199,21 @@ pub enum ChoiceBy {
     /// cast (CR 101.4b). A player who has left casts nothing and their vote
     /// is not reassigned; a ballot cast before its voter left still counts.
     Vote { starting: PlayerExpr },
+    /// CR 101.4, 101.4b: one choice from `domain` for each live player of
+    /// `players`, made in APNAP order (the active player first, then turn
+    /// order). While a member's choice is made, `BoundVar { id: member }` is
+    /// that player; it is decided by `decider`, or else by that player, who sees
+    /// every earlier member's choice. The choices are bound together as
+    /// `var` (CR 101.4: the actions after them happen simultaneously). With
+    /// one `decider` for every member the order is still APNAP: each member's
+    /// choice is independent and known to the one chooser, so no order a
+    /// chooser could take (CR 101.4c) reaches another outcome.
+    Each {
+        member: u32,
+        players: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decider: Option<PlayerExpr>,
+    },
 }
 
 impl ChoiceBy {
@@ -213,16 +221,18 @@ impl ChoiceBy {
         Self::Decision { player }
     }
 
-    /// The one deciding player; a random outcome and a vote have none.
+    /// The one deciding player; a random outcome, a vote and a choice for
+    /// each player have none.
     pub fn decider(&self) -> Option<&PlayerExpr> {
         match self {
             Self::Decision { player } => Some(player),
-            Self::Random { .. } | Self::Vote { .. } => None,
+            Self::Random { .. } | Self::Vote { .. } | Self::Each { .. } => None,
         }
     }
 }
 
 /// CR 608.2d: what a resolving [`Node::Choose`] chooses from.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "domain", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChoiceDomain {
@@ -246,6 +256,25 @@ pub enum ChoiceDomain {
     /// none is, the choice does nothing. The chosen option is performed;
     /// nothing is bound, so the enclosing `Choose`'s body is empty.
     Instructions { options: Vec<Node> },
+    /// One member of `set` with each of `types`, picked in that order
+    /// (CR 101.4c); a type no member has is skipped, and a member already
+    /// picked may be picked again for a later type (Tragic Arrogance and
+    /// Cataclysmic Gearhulk rulings). The picked members are bound as one
+    /// set.
+    PerType {
+        set: SetExpr,
+        types: Vec<CardTypeName>,
+    },
+    /// CR 608.2d: divide `total` (or, when `up_to`, a chosen amount from 0
+    /// to `total`) among any number of members of `among`, each chosen
+    /// member receiving at least one. The chosen members are bound as one
+    /// set, each with its share, read through [`super::Amount::Share`].
+    Division {
+        among: SetExpr,
+        total: Amount,
+        #[serde(default, skip_serializing_if = "is_false")]
+        up_to: bool,
+    },
     /// CR 701.38b: one of two named words, cast as a ballot by each voter
     /// of a [`ChoiceBy::Vote`]. The tally is bound as `var` and read only
     /// through [`super::Amount::Votes`].
@@ -253,6 +282,7 @@ pub enum ChoiceDomain {
 }
 
 /// The kinds of value a resolution choice names.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ValueDomain {
@@ -270,9 +300,13 @@ pub enum ValueDomain {
     Coin { called: bool },
     /// CR 706.1a: one roll of a die with `sides` equally likely outcomes,
     /// numbered 1 to `sides`. Its binding reads as a number through
-    /// [`Amount::Var`]: the CR 706.2 result, which is the natural result
-    /// while no modifier is admitted. Only a random chooser rolls.
-    Die { sides: u32 },
+    /// [`Amount::Var`]: the natural result plus any required modifier
+    /// (CR 706.2). Only a random chooser rolls.
+    Die {
+        sides: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        modifier: Option<Amount>,
+    },
     /// CR 105.4: between `minimum` and `maximum` distinct colors among the
     /// five; colorless is not a color and is never offered. Its binding is
     /// read only through [`ColorsValue::Chosen`].
@@ -389,6 +423,7 @@ impl CardTypeName {
 
 /// A value a player chose (CR 608.2d, 614.12): what an object must have
 /// to be "of the chosen type", or the colors an effect sets.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChosenValue {
@@ -482,6 +517,7 @@ pub struct RevealUntil {
 }
 
 /// CR 701.20a, 701.20e: the cards an [`Node::Inspect`] shows.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InspectSource {
@@ -514,11 +550,20 @@ pub enum InspectVisibility {
 }
 
 /// Control over verbs. A node is performed in written order (CR 608.2c).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Node {
     Do(Verb),
     Seq(Vec<Node>),
+    /// CR 608.2h, 400.7: snapshot the objects counted by the body's
+    /// first instruction. Execute the body once, including for an empty
+    /// pool. Later actions see only surviving incarnations.
+    BindObjects {
+        var: u32,
+        set: SetExpr,
+        body: Box<Node>,
+    },
     /// CR 701.44, 701.50: bind the participant's controller while carrying
     /// out the body, then publish its completion even if no step succeeded.
     Perform {
@@ -536,6 +581,10 @@ pub enum Node {
     /// CR 608.2d: `chooser` decides during resolution whether to perform it.
     Optional {
         chooser: PlayerExpr,
+        /// CR 107.1c, 608.2d: "may draw up to N": `chooser` names any
+        /// count from 0 to the draw's fixed N instead of all or none.
+        #[serde(default, skip_serializing_if = "is_false")]
+        up_to: bool,
         node: Box<Node>,
     },
     /// Performs `body` once per member, binding `BoundVar { id: var }`.
@@ -598,6 +647,11 @@ pub enum Node {
         /// CR 603.7c: the enclosing trigger's battlefield object in this role.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         capture_event_object: Option<EventObjectRole>,
+        /// CR 603.7c: the creator's announced target in this slot, as its
+        /// battlefield incarnation at registration, which the body reads as
+        /// `SetExpr::Captured`. A death watch names its watched slot here.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capture_target: Option<u32>,
         program: Box<SpellProgram>,
     },
     /// CR 603.12: create a separate trigger upon performing an action.
@@ -610,7 +664,9 @@ pub enum Node {
     /// after the body's last step; while it holds, performs `body` again.
     /// Each pass is a new iteration of the body's steps, so its results
     /// and decisions are its own. `more`, read once on entry, caps the
-    /// repeats after the first pass ("repeat this process once"). Without
+    /// repeats after the first pass: a printed count ("repeat this process
+    /// once"), or N - 1 for an action performed a computed N times, where a
+    /// value below zero performs no pass at all (CR 107.1b, 608.2h). Without
     /// it the checker proves every continuing pass shrinks a library
     /// ([`super::check`]); CR 104.4b: the engine never declares a draw.
     Repeat {
@@ -621,6 +677,7 @@ pub enum Node {
     },
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "performed", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReflexiveWhen {
@@ -697,6 +754,7 @@ macro_rules! node_children {
             Node::Optional { node, .. }
             | Node::UnlessPays { node, .. }
             | Node::IfPays { node, .. }
+            | Node::BindObjects { body: node, .. }
             | Node::ForEach { body: node, .. }
             | Node::Perform { body: node, .. }
             | Node::Inspect { body: node, .. }
@@ -714,6 +772,25 @@ macro_rules! node_children {
 }
 
 impl Node {
+    /// CR 608.2c, 611.2c: an If body's list whose instructions all act
+    /// on the enclosing sequence's first capture. Such a list cannot be
+    /// self-contained because even its first instruction reads step zero.
+    pub fn reads_outer_capture(&self) -> bool {
+        let Self::Seq(nodes) = self else { return false };
+        let pool = SetExpr::Pool {
+            pool: Ref::StepResult {
+                step: 0,
+                role: StepRole::Objects,
+            },
+        };
+        !nodes.is_empty()
+            && nodes.iter().all(|node| match node.verb() {
+                Some(Verb::Continuous { what, .. }) => *what == pool,
+                Some(verb) => verb.sole_counter_part().is_some_and(|part| part.on == pool),
+                None => false,
+            })
+    }
+
     /// CR 705.2: a called flip with no branches produces a numeric win indicator.
     pub fn called_choice(&self) -> bool {
         matches!(self, Self::Choose {
@@ -762,6 +839,19 @@ impl Node {
         }
     }
 
+    /// CR 608.2c, 608.2d: "each player may [act]" exposes only the players
+    /// who said yes to later siblings ("for each player who does").
+    pub fn projects_players(&self) -> bool {
+        matches!(
+            self,
+            Self::Choose {
+                chooser: ChoiceBy::Each { .. },
+                domain: ChoiceDomain::Players { .. },
+                ..
+            }
+        )
+    }
+
     /// CR 608.2c: these control steps expose only a number to later siblings.
     pub fn projects_number(&self) -> bool {
         self.called_choice() || self.repeated_flipper().is_some()
@@ -770,23 +860,27 @@ impl Node {
     /// CR 110.2a, 400.7j, 603.7c: the body moves each captured object
     /// under its own owner's control. The producer proves cardinality and zone.
     pub(crate) fn returns_captured_members(&self) -> bool {
-        let Self::ForEach {
-            var,
-            over: Domain::Objects {
-                set: SetExpr::Captured {},
-            },
-            body,
-        } = self
-        else {
-            return false;
-        };
-        matches!(body.as_ref(), Self::Do(Verb::Move {
-            what: SetExpr::One { object: Ref::BoundVar { id: subject } },
-            to: crate::kir::Destination::Battlefield {
-                controller: PlayerExpr::OwnerOf { object: Ref::BoundVar { id: owner_of } },
-                ..
-            },
-        }) if subject == var && owner_of == var)
+        self.returned_to_owners()
+            .is_some_and(|(_, set)| *set == SetExpr::Captured {})
+    }
+
+    /// CR 110.2a, 608.2f: the owner return, which moves every member of its
+    /// set onto the battlefield in one event, each under its owner's
+    /// control: its member variable and set. The one object-distributed
+    /// action that may also be a step of a direct sequence (CR 608.2c).
+    pub fn returned_to_owners(&self) -> Option<(u32, &SetExpr)> {
+        match self {
+            Self::ForEach {
+                var,
+                over: Domain::Objects { set },
+                body,
+            } if matches!(body.as_ref(), Self::Do(Verb::Move { .. }))
+                && distributes_object_actions(*var, body) =>
+            {
+                Some((*var, set))
+            }
+            _ => None,
+        }
     }
 
     /// The final action may create one independent resolution trigger.
@@ -897,7 +991,8 @@ impl Node {
                 domain: ChoiceDomain::Instructions { options },
                 ..
             } if index > 0 => options.get(index as usize - 1),
-            Self::ForEach { body, .. }
+            Self::BindObjects { body, .. }
+            | Self::ForEach { body, .. }
             | Self::Choose { body, .. }
             | Self::Perform { body, .. }
             | Self::Inspect { body, .. }
@@ -921,6 +1016,14 @@ impl Node {
                 && distributes_player_actions(*var, body))
     }
 
+    /// CR 608.2d-f: a single choice binds the entire set distributed by its child.
+    pub fn distributes_selection(&self) -> bool {
+        matches!(self, Self::Choose { var, domain: ChoiceDomain::Players { .. }, body, .. }
+            if body.distributes_tokens() && matches!(&**body, Self::ForEach {
+                over: Domain::Players { players: PlayerExpr::Is { who: Ref::BoundVar { id } } }, ..
+            } if id == var))
+    }
+
     /// The node at `path` beneath this one, by [`Node::child`].
     pub fn at(&self, path: &[u32]) -> Option<&Self> {
         path.iter().try_fold(self, |node, &index| node.child(index))
@@ -932,15 +1035,38 @@ impl Node {
     /// also be a player- or object-distributing `ForEach`, which the kernel
     /// performs as one action across its members (CR 608.2e, 608.2h), or a coin flip's,
     /// die roll's or decided value's body, performed once (CR 705.1, 706.1,
-    /// 608.2d). Other iterating
+    /// 608.2d), or the token creations a choice of exactly one opponent binds
+    /// that player for, through the choice and its `ForEach` together
+    /// (CR 608.2d, 104.2a). Other iterating
     /// and choice bodies (`ForEach`, `Choose`, `Inspect`) bind per member
     /// and are not addressed here. A durable result (a token or a resolved effect)
     /// records this address as its provenance (CR 111.1, 611.2).
     pub fn performed_once_at(&self, path: &[u32]) -> Option<&Self> {
+        self.performed_at(path, false)
+    }
+
+    /// CR 608.2c, 111.1: [`Self::performed_once_at`], also through a
+    /// repeat's passes, when the node there creates tokens from a fixed
+    /// recipe ([`Verb::fixed_token_recipe`]): every pass makes the same
+    /// tokens, so the address names their recipe.
+    pub fn repeated_recipe_at(&self, path: &[u32]) -> Option<&Self> {
+        self.performed_at(path, true)
+            .filter(|node| node.verb().is_some_and(Verb::fixed_token_recipe))
+    }
+
+    fn performed_at(&self, path: &[u32], through_repeat: bool) -> Option<&Self> {
         let mut node = self;
+        let mut chosen = false;
         for (depth, &index) in path.iter().enumerate() {
+            let choice = std::mem::replace(&mut chosen, node.creates_for_chosen_opponent());
             let once = match node {
+                Self::Repeat { .. } => through_repeat,
+                // CR 608.2d: one chosen opponent; the next node is its `ForEach`.
+                Self::Choose { .. } if chosen => true,
+                Self::ForEach { .. } if choice || node.creates_after_controller_declines() => true,
+                Self::Choose { .. } if depth == 0 && self.distributes_selection() => true,
                 Self::Seq(_)
+                | Self::BindObjects { .. }
                 | Self::If { .. }
                 | Self::Optional { .. }
                 | Self::UnlessPays { .. }
@@ -952,9 +1078,10 @@ impl Node {
                     domain: ChoiceDomain::Value { .. },
                     ..
                 } => true,
-                // CR 701.38a: one vote performs its body once.
+                // CR 701.38a: one vote performs its body once; CR 101.4:
+                // so do the choices made for each player.
                 Self::Choose {
-                    chooser: ChoiceBy::Vote { .. },
+                    chooser: ChoiceBy::Vote { .. } | ChoiceBy::Each { .. },
                     ..
                 } => true,
                 Self::ForEach {
@@ -963,13 +1090,20 @@ impl Node {
                     body,
                 } => {
                     depth == 0 && distributes_player_actions(*var, body)
-                        || depth == 1 && matches!(self, Self::Seq(_)) && node.distributes_tokens()
+                        || depth == 1
+                            && (matches!(self, Self::Seq(_)) || self.distributes_selection())
+                            && node.distributes_tokens()
                 }
                 Self::ForEach {
                     var,
                     over: Domain::Objects { .. },
                     body,
-                } => depth == 0 && distributes_object_actions(*var, body),
+                } => {
+                    depth == 0 && distributes_object_actions(*var, body)
+                        || depth == 1
+                            && matches!(self, Self::Seq(_))
+                            && node.returned_to_owners().is_some()
+                }
                 _ => false,
             };
             if !once {
@@ -1003,6 +1137,13 @@ impl Node {
                 if verb.uniform_continuous().is_some() && verb.batches_targets(count)),
             _ => false,
         }
+    }
+
+    /// CR 608.2b-c: the one step of a sequence that reads an announced
+    /// target, whose siblings act without one. `None` when several do.
+    pub fn sole_target_reader(steps: &[Self]) -> Option<&Self> {
+        let mut readers = steps.iter().filter(|step| !target_slots(step).is_empty());
+        readers.next().filter(|_| readers.next().is_none())
     }
 
     /// CR 608.2b-c: a counter placement whose every part naming `slot` puts
@@ -1076,6 +1217,81 @@ impl Node {
         (crate::kir::target_slots(self) == std::collections::BTreeSet::from([slot])).then_some(slot)
     }
 
+    /// CR 107.1c, 608.2d: one pick of any number, tapping just that pool.
+    pub fn tap_choice(&self) -> Option<&PlayerExpr> {
+        let Self::Choose {
+            var,
+            chooser: ChoiceBy::Decision { player },
+            domain:
+                ChoiceDomain::Objects {
+                    set,
+                    minimum,
+                    maximum: Amount::Count { set: counted },
+                },
+            body,
+        } = self
+        else {
+            return None;
+        };
+        (minimum.as_fixed() == Some(&Quantity::zero()) && set == counted &&
+            matches!(body.verb(), Some(Verb::Tap { what: SetExpr::Pool { pool: Ref::BoundVar { id } } }) if id == var)).then_some(player)
+    }
+
+    /// CR 608.2d, 609.3: a single public selection of exactly or up to
+    /// a fixed number of battlefield objects, before capping to availability.
+    pub fn fixed_battlefield_choice(&self) -> Option<(&SetExpr, &Quantity, &Quantity)> {
+        let Self::Choose {
+            chooser: ChoiceBy::Decision { .. },
+            domain:
+                ChoiceDomain::Objects {
+                    set:
+                        set @ SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            ..
+                        },
+                    minimum,
+                    maximum,
+                },
+            ..
+        } = self
+        else {
+            return None;
+        };
+        Some((set, minimum.as_fixed()?, maximum.as_fixed()?))
+    }
+
+    /// CR 701.34a, 608.2d: proliferate's pick of any number of permanents,
+    /// then any number of players, then their counters. Choosing none is
+    /// legal, so it can always be done.
+    pub fn proliferate_choice(&self) -> bool {
+        let Self::Choose {
+            var: objects,
+            chooser: ChoiceBy::Decision { .. },
+            domain: ChoiceDomain::Objects { minimum, .. },
+            body,
+        } = self
+        else {
+            return false;
+        };
+        let Self::Choose {
+            var: players,
+            chooser: ChoiceBy::Decision { .. },
+            domain: ChoiceDomain::Players { minimum: least, .. },
+            body,
+        } = body.as_ref()
+        else {
+            return false;
+        };
+        let zero = Some(&Quantity::zero());
+        minimum.as_fixed() == zero
+            && least.as_fixed() == zero
+            && matches!(body.verb(), Some(Verb::AddExistingCounters {
+                on: SetExpr::Pool { pool: Ref::BoundVar { id: on } },
+                players: Some(PlayerExpr::Is { who: Ref::BoundVar { id: who } }),
+                ..
+            }) if on == objects && who == players)
+    }
+
     /// CR 608.2d, 701.3: the two objects of an attachment, possibly
     /// under singleton choices binding either side of that very action.
     pub fn attachment_operands(&self) -> Option<(Ref, Ref)> {
@@ -1100,7 +1316,7 @@ impl Node {
 
     pub(crate) fn uses_continuation(&self) -> bool {
         match self {
-            Self::Seq(_) => true,
+            Self::Seq(_) | Self::BindObjects { .. } => true,
             Self::Optional { .. }
             | Self::If { .. }
             | Self::ForEach { .. }
@@ -1121,6 +1337,17 @@ impl Node {
 /// at least none ("any number", "up to X"); a required `Any` slot at least
 /// one ("one or more"), a required `X` slot exactly X. Read through
 /// `SpellProgram::target_count_bounds`.
+/// CR 601.2d, 603.3d: the program's sole target occurrence divides
+/// `total` among its announced targets, at least one each, as it is put on
+/// the stack; [`Ref::DividedShare`] reads each slot's share. The division is
+/// not chosen again on resolution (CR 608.2d), and a copy keeps it (CR
+/// 707.10, 115.7f).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Division {
+    pub total: Amount,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum VariableTargetCount {
@@ -1131,5 +1358,11 @@ pub enum VariableTargetCount {
     /// reads its own player as [`Ref::PickPlayer`].
     PerPlayer {
         players: PlayerExpr,
+    },
+    /// CR 601.2c, 107.3: "up to X", where the text defines X. The count is
+    /// read once, as the targets are announced, and never again; it reads
+    /// only what exists then ([`Amount::announcement_readable`]).
+    Computed {
+        count: Amount,
     },
 }

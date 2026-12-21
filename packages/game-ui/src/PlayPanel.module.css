@@ -1,6 +1,6 @@
 /* One 4/8px grid: the bare drawer insets .5rem and every row another .5rem,
-   so text sits 1rem inside the panel on every side. Rows are one fixed
-   height with fixed columns (label, then a summary, then the chevron), and
+   so text sits 1rem inside the panel on every side. Rows share one
+   least height and fixed columns (label, then a summary, then the chevron), and
    lines keep one rhythm a card chip fits inside. */
 .panel {
   display: flex;
@@ -10,6 +10,9 @@
   font-size: var(--game-text-body);
 }
 .panel[data-fit] { --game-panel-label: minmax(0, max-content); }
+/* A label longer than its row wraps, and its count keeps its room. */
+.panel[data-fit] .head .row { grid-template-columns: var(--game-panel-label) minmax(max-content, 1fr) 1rem; padding-block: 4px; }
+.panel[data-fit] .head .label { white-space: normal; }
 .feed {
   flex: 1;
   min-height: 0;
@@ -27,7 +30,7 @@
   align-items: center;
   column-gap: 8px;
   inline-size: 100%;
-  block-size: var(--game-panel-row);
+  min-block-size: var(--game-panel-row);
   margin: 0;
   padding: 0 8px;
   border: 0;
@@ -39,6 +42,8 @@
   font: 500 var(--game-panel-meta)/1.25 var(--game-sans); font-variant-numeric: tabular-nums;
   text-align: start;
 }
+/* A pinned row has no chevron: its summary takes that room. */
+.row > :nth-child(2):last-child { grid-column: 2 / -1; }
 button.row { cursor: pointer; }
 button.row:hover { background: var(--game-panel-tile); color: var(--game-text); }
 button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset: -2px; }
@@ -47,7 +52,8 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
 [aria-expanded="true"] > .chevron { color: var(--game-muted); transform: none; }
 
 .counts, .summary { display: flex; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; }
-.counts { gap: 8px; color: var(--game-faint); }
+/* Counts too wide for one line take a second: none is cut. */
+.counts { flex-wrap: wrap; column-gap: 8px; color: var(--game-faint); }
 .counts b { color: var(--game-soft); font-weight: 600; }
 .summary { display: block; text-overflow: ellipsis; color: var(--game-faint); }
 
@@ -89,6 +95,31 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
   color: var(--game-soft);
   line-height: var(--game-panel-line);
 }
+/* A line that opens: the button fills the row, its text on the same edge and
+   its chevron in the turn rows' column. */
+.lines li.parent { padding: 0; }
+.line {
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0 24px 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: var(--game-panel-line);
+  text-align: start;
+  cursor: pointer;
+}
+.line:hover { background: var(--game-hover); }
+.line:focus-visible { outline: 2px solid var(--game-accent); outline-offset: -2px; }
+.line .chevron { position: absolute; inset-inline-end: 4px; inset-block-start: 4px; }
+.line .chip { cursor: inherit; }
+.digest { color: var(--game-faint); }
+.lines ol.details { padding-block-end: 4px; }
+.lines .details li { padding-inline: 24px 8px; color: var(--game-muted); }
 /* Another player's run: a faint tile in their colour, named once. Text keeps
    the same left edge as the group's own lines. */
 .run {
@@ -99,6 +130,8 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
 }
 .run + ol { margin-block-start: 8px; }
 .run li, .by { padding-inline: 4px; }
+.run .line { padding-inline-start: 4px; }
+.run .details li { padding-inline-start: 20px; }
 .by {
   margin: 0;
   color: var(--game-panel-seat);
@@ -106,7 +139,8 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
   font-weight: 600;
   line-height: var(--game-panel-line);
 }
-.who { color: var(--game-panel-seat); font-weight: 600; }
+/* A seat label moves to the next line whole ("Seat 3"), never split. */
+.who { display: inline-block; color: var(--game-panel-seat); font-weight: 600; }
 .who b { font-weight: 600; }
 
 /* A card in a line: a chip that fits inside the line's rhythm, never taller. */
@@ -126,16 +160,17 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
   line-height: var(--game-panel-chip);
   cursor: default;
 }
-.chip img, .noArt {
+.chip img {
   flex: none;
   inline-size: 1.5rem;
   block-size: 1rem;
   border-radius: 3px;
-  object-fit: cover;
+  object-fit: contain;
   background: var(--game-raised);
 }
+/* No image, no frame: the name alone, padded evenly. */
+.chipName:first-child { margin-inline-start: 4px; }
 .chipName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.name { border-radius: 4px; color: var(--game-text); cursor: default; }
-.chip:hover, .name:hover { background: rgb(255 255 255 / .13); }
+.chip:hover { background: rgb(255 255 255 / .13); }
 
 @media (prefers-reduced-motion: reduce) { .chevron { transition: none; } }

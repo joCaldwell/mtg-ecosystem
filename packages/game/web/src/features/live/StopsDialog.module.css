@@ -52,7 +52,7 @@
 .name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quiet { color: var(--game-muted); }
 .art { flex: none; inline-size: 30px; block-size: 30px; overflow: hidden; border-radius: 4px; background: rgb(255 255 255 / .06); }
-.art img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.art img { inline-size: 100%; block-size: 100%; object-fit: contain; }
 
 .seg { display: inline-flex; flex: none; gap: 2px; padding: 2px; background: var(--game-control-bg); border-radius: 7px; }
 .segOption {
@@ -73,7 +73,7 @@
 .switch::after { content: ''; position: absolute; inset-block-start: 3px; inset-inline-start: 3px; inline-size: 12px; block-size: 12px; border-radius: 50%; background: var(--game-muted); transition: inset-inline-start var(--game-fast); }
 [aria-checked='true'] > .switch { background: var(--game-text); }
 [aria-checked='true'] > .switch::after { inset-inline-start: 15px; background: var(--game-ink); }
-.remove { flex: none; inline-size: 26px; block-size: 26px; min-block-size: 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--game-muted); cursor: pointer; }
+.remove { flex: none; inline-size: 26px; block-size: 26px; min-block-size: 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--game-muted); font-size: 1.125rem; line-height: 1; cursor: pointer; }
 .remove:hover { background: rgb(255 255 255 / .07); color: var(--game-text); }
 
 .foot { display: flex; align-items: center; justify-content: space-between; margin-block-start: 1rem; }
@@ -90,12 +90,6 @@
   cursor: pointer;
 }
 .dialog :focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }
-@media (max-width: 52rem) {
-  .rule { flex-wrap: wrap; }
-  .rule:has(.seg) .name { flex-basis: 14rem; white-space: normal; }
-  .seg { flex-wrap: wrap; max-inline-size: 100%; }
-  .segOption { white-space: normal; }
-}
 @media (forced-colors: active) {
   .box[aria-pressed='true'], .segOption[aria-checked='true'] { outline: 2px solid Highlight; outline-offset: -2px; }
 }

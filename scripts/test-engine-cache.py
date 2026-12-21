@@ -418,5 +418,26 @@ class CacheTests(unittest.TestCase):
             finally:
                 os.close(descriptor)
 
+    def test_evict_drops_superseded_units_before_live_incremental(self):
+        storage = cache.storage_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, target, _, env = self.cargo_target(tmp)
+            for stale in ('release', 'x86_64-unknown-linux-gnu'):
+                for p in sorted((target / stale).rglob('*'), reverse=True):
+                    p.unlink() if p.is_file() else p.rmdir()
+                (target / stale).rmdir()
+            now = __import__('time').time_ns() - 60 * cache.SECOND_NS
+            build = target / 'debug'
+            old = self.unit(build, 'mtg-core', '1' * 16, 'lib-mtg_core', ['deps/libmtg_core-{h}.rlib'], now - 10 * cache.SECOND_NS)
+            (build / f'deps/libmtg_core-{"1" * 16}.rlib').write_bytes(b'x' * (256 * 1024))
+            new = self.unit(build, 'mtg-core', '2' * 16, 'lib-mtg_core', ['deps/libmtg_core-{h}.rlib'], now)
+            env['ENGINE_CACHE_MAX_GIB'] = str((storage.usage(target) - 128 * 1024) / cache.GIB)
+            report = cache.check(repo, env)
+            self.assertEqual([], report['errors'])
+            self.assertEqual({'superseded'}, {row['stage'] for row in report['evicted']})
+            self.assertFalse(old.exists())
+            self.assertTrue(new.exists())
+            self.assertTrue((target / 'debug/incremental/mtg_core-1/s.bin').exists())
+
 if __name__ == '__main__':
     unittest.main()

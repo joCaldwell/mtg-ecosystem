@@ -72,7 +72,7 @@ fn modal_double_faced_land_spell_and_permanent_choices() {
             == (
                 &"Brightclimb Pathway".into(),
                 &"Grimclimb Pathway".into(),
-                Some(CardFace::Front)
+                Some(ViewCardFace::Front)
             )
     );
     let pub1 = g.observe_seat(1);
@@ -116,7 +116,7 @@ fn modal_double_faced_land_spell_and_permanent_choices() {
         .find(|o| o.oracle_id == printed.oracle_id)
         .unwrap();
     assert!(
-        opp.faces.unwrap().active_face == Some(CardFace::Back)
+        opp.faces.unwrap().active_face == Some(ViewCardFace::Back)
             && opp.characteristics.unwrap().printed_mana_value() == 0.into()
     );
     exec(&mut g, "restore; play 1 t=0 pay=2,3,4 check");
@@ -201,7 +201,7 @@ fn modal_double_faced_land_spell_and_permanent_choices() {
     assert_eq!(
         query::matches_atom(
             &facts,
-            PlayerId(0),
+            PlayerId(0).into(),
             &kir::Atom::Named {
                 name: "Infest".into()
             }

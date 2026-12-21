@@ -8,7 +8,7 @@ pub(super) const LIBRARY_SHUFFLE: u8 = 1;
 pub(super) const SEAT_RANDOM: u8 = 2;
 const TABLE: u8 = 3;
 const ORDINAL_LIMIT: u64 = 1 << 48;
-pub(super) fn stream_id(domain: u8, seat: PlayerId, ordinal: u64) -> Result<u64, String> {
+pub fn stream_id(domain: u8, seat: PlayerId, ordinal: u64) -> Result<u64, String> {
     if ordinal >= ORDINAL_LIMIT
         || seat.0 >= 4
         || !matches!(
@@ -86,6 +86,7 @@ impl MatchRandom {
         Ok(rng.next_u32())
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "phase", deny_unknown_fields)]
 pub enum SetupPhase {
@@ -202,6 +203,7 @@ impl MatchState {
         }
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SetupAction {
@@ -230,6 +232,7 @@ pub enum SetupAction {
     },
     Finish,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "actual", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SetupOutcome {
@@ -650,8 +653,8 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             },
         ) if players.first() == Some(player) && i == index && *index > 0 => {
             let sizes = txn.opening_library_sizes;
-            let rules = txn.rules_mut();
-            let library = rules
+            let cold = &mut *txn.rules_mut().cold;
+            let library = cold
                 .libraries
                 .get_mut(player)
                 .ok_or("missing shuffle library")?;
@@ -660,7 +663,7 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             {
                 return Err("invalid shuffle range".into());
             }
-            let state = rules.match_state.as_mut().ok_or("missing match random")?;
+            let state = cold.match_state.as_mut().ok_or("missing match random")?;
             let ordinal = &mut state.library_shuffles[player.0 as usize];
             let stream = stream_id(LIBRARY_SHUFFLE, *player, *ordinal)?;
             let word = state.random.word(stream)?;
@@ -905,7 +908,7 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             txn.stamp_opening_hand_turn_owner(player);
             txn.rules_mut().priority = player;
             let number = txn.state.rules.turn.number;
-            txn.rules_mut().turn = TurnState::new(number, TurnStep::Untap);
+            txn.rules_mut().turn = Shared::new(TurnState::new(number, TurnStep::Untap));
             txn.rules_mut().frame = Frame::EnterStep;
             txn.rules_mut()
                 .match_state

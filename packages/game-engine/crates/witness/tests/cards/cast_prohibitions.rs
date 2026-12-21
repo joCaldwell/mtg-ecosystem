@@ -1,4 +1,4 @@
-//! CR 101.2, 305.1, 500.1, 514.2, 601.3, 604.1, 611.2c, 708.4, 712.8c, 716.3b: cast prohibitions.
+//! CR 101.2, 205.4e, 305.1, 500.1, 514.2, 601.3, 604.1, 611.2c, 708.4, 712.8c, 716.3b: cast prohibitions.
 use mtg_contracts::{
     CardKind, Color,
     kir::{Atom, PlayerAction, Pred, Tiers},
@@ -16,14 +16,15 @@ const MAULER: &str = record!("8d877ee9-1751-48a1-9f2f-02897dae153b");
 const TWINS: &str = record!("105aea98-8eb9-4fb2-a0cb-7c7513317c5b");
 const FLORAHEDRON: &str = record!("53542c79-a62a-4d6a-97db-5296e9c68302");
 const BORROWER: &str = record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
+const RUINOUS_BLAST: &str = record!("978e0d87-3ff2-4a73-916c-ff0dc0ab2797");
+const REBIRTH: &str = record!("8de8027b-072a-474b-b76b-dc49c417cc55");
+const INFERNO: &str = record!("f5f0deb0-070a-45b6-9b81-0bc8143f3040");
+const MOX_OPAL: &str = record!("de2440de-e948-4811-903c-0bbe376ff64d");
 
 fn restricted_to(g: &Game, spells: Pred) -> Vec<bool> {
-    g.observe_seat(0)
-        .view
-        .players
-        .iter()
-        .map(|p| {
-            p.restrictions
+    (0..4)
+        .map(|s| {
+            g.player_restrictions(PlayerId(s))
                 == [PlayerAction::Cast {
                     spells: spells.clone(),
                 }]
@@ -39,6 +40,16 @@ fn cast_prohibitions_turn_based_silence_and_filtered_spell_faces() {
     for raw in [DROMOKA, BARRACUDA, SILENCE, STEEL_GOLEM, LLAWAN] {
         mtg_witness::lower_tiers(raw, Tiers::EXECUTES);
     }
+
+    // CR 205.4e: a legendary artifact doesn't allow a legendary sorcery, a legendary creature does.
+    let mut g = setup(
+        &[RUINOUS_BLAST, REBIRTH, INFERNO, MOX_OPAL],
+        "0H Urza's Ruinous Blast; 0H Isamaru, Hound of Konda; 0B Mox Opal; 0B Plains*6; 1B Grizzly Bears; libs Island*8",
+    );
+    exec(
+        &mut g,
+        "chk can_cast 0=n; play 1 pay=3 check; recover; chk can_cast 0=y; play 0 pay=4,5,6,7,8 check; chk zone 9=E; chk zone 1=B; chk zone 2=B; chk zone 3=B",
+    );
 
     // Dragonlord Dromoka: opponents can't cast on your turn (may still activate); exile lifts restriction.
     let mut cat = mtg_witness::catalog(&[DROMOKA, SWORDS]);
@@ -79,21 +90,13 @@ fn cast_prohibitions_turn_based_silence_and_filtered_spell_faces() {
         &mut g,
         "pass; chk reason=1:Priority; chk can_cast 3=n; chk can_cast_down 4=n",
     );
-    g.pass_until(|g, d| {
-        d.reason == Reason::Priority
-            && d.player == PlayerId(1)
-            && g.state.rules.turn_owner == PlayerId(1)
-            && g.state.rules.turn.step == TurnStep::Upkeep
-    });
+    exec(&mut g, "to_turn 1; chk step=Upkeep");
     assert_eq!(restricted(&g), [false; 4]);
     exec(&mut g, "chk can_cast 3=y; play 3; recover; chk zone 3=B");
-    g.pass_until(|g, d| {
-        d.reason == Reason::Priority
-            && d.player == PlayerId(0)
-            && g.state.rules.turn_owner == PlayerId(1)
-            && g.state.rules.turn.step == TurnStep::Upkeep
-    });
-    exec(&mut g, "chk can_cast 1=y");
+    exec(
+        &mut g,
+        "pass 3; chk reason=0:Priority; chk step=Upkeep; chk can_cast 1=y",
+    );
 
     // Silence: already-stacked Bolt resolves; all opponents forbidden rest of turn, restored next turn.
     let mut g = setup(
@@ -109,12 +112,7 @@ fn cast_prohibitions_turn_based_silence_and_filtered_spell_faces() {
         &mut g,
         "chk can_cast 2=y; pass; chk can_cast 5=n; pass; chk can_cast 8=n; pass; chk can_cast 10=n; pass; req; chk stack=0; chk life 0=37; chk zone 4=G1",
     );
-    g.pass_until(|g, d| {
-        d.reason == Reason::Priority
-            && d.player == PlayerId(1)
-            && g.state.rules.turn_owner == PlayerId(1)
-            && g.state.rules.turn.step == TurnStep::Upkeep
-    });
+    exec(&mut g, "to_turn 1; chk step=Upkeep");
     assert_eq!(restricted(&g), [false; 4]);
     exec(
         &mut g,

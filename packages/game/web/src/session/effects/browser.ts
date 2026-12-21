@@ -1,16 +1,18 @@
 import { GameClient, HttpError, ProtocolError, ViewMismatch, resolvePage, TransportError, parseClientConfig, parseSeatBootstrap, readClientConfig, prepareCommand, parsePreparedCommand, PROTOCOL_VERSION, type ClientConfig } from '@multiverse/game-server-sdk/browser';
-import type { Observation, StreamPage } from '@multiverse/game-server-sdk';
+import type { Observation, PresentationArtifact, SeatResume, StreamPage, ResolvedPage } from '@multiverse/game-server-sdk';
 /** The protocol schema this bundle was built against: an SDK build constant, never server-supplied. */
 export { PROTOCOL_SCHEMA_SHA256 } from '@multiverse/game-server-sdk/browser';
 import { ReadSession, type SessionEffects } from '../controller.ts';
-import { immutable, SessionFailure, type FailureKind } from '../read-state.ts';
+import { immutable, PAGE_ENTRIES, SessionFailure, type FailureKind } from '../read-state.ts';
+import { faceOf } from '../../presentation/live-faces.ts';
+import { ownOriginImages, printedCards } from '../../presentation/live-printings.ts';
 import { IndexedDBCommandJournal } from './command-journal.ts';
 import { acquireSeat, wait } from './ownership.ts';
 import { retryAfterMilliseconds } from '../retry.ts';
 
 /** A page with its view changes applied to `base`, or null when they do not
  *  reach the host's digest (the session then reads a full view). */
-export function resolved(base: Observation | null, page: StreamPage): Promise<StreamPage | null> {
+export function resolved(base: Observation | null, page: StreamPage): Promise<ResolvedPage | null> {
   return resolvePage(base, page).catch((error: unknown) => { if (error instanceof ViewMismatch) return null; throw error; });
 }
 
@@ -19,7 +21,7 @@ function classify(error: unknown): FailureKind {
   if (error instanceof HttpError) {
     if (error.status === 401 || error.status === 403) return 'unauthorized';
     if (error.status === 429) return 'rate-limited';
-    if (error.status === 503) return 'unavailable';
+    if ([502, 503, 504].includes(error.status)) return 'unavailable';
     return 'incompatible';
   }
   if (error instanceof ProtocolError) return 'incompatible';
@@ -38,9 +40,9 @@ async function bounded<T>(signal: AbortSignal, operation: (signal: AbortSignal) 
   finally { clearTimeout(timer); signal.removeEventListener('abort', abort); }
 }
 
-/** The manifest and presentation are fixed for one match build, so a
- * reconnect or a return to the same game reuses them (a relay round trip and
- * up to 183 KB each). Only the last game's reads are kept. */
+/** Presentation is fixed for one match build, so a reconnect or a return to
+ * the same game reuses it (a relay round trip and up to 183 KB). Only the
+ * last game's reads are kept. */
 let fixed = { game: '', reads: new Map<string, unknown>() };
 async function fixedRead<T>(game: string, kind: string, read: () => Promise<T>): Promise<T> {
   if (fixed.game !== game) fixed = { game, reads: new Map() };
@@ -66,18 +68,36 @@ export function sameOriginRead(url: string, requestFetch?: typeof fetch): Promis
   return (requestFetch ?? fetch)(url, { credentials: 'same-origin' });
 }
 
+/** Raw UTF-8 JSON wire payloads bundled with launch or seat delivery. Every
+ * payload still passes through the generated SDK validators verbatim. */
+export interface BundledOpening {
+  readonly client_config: string;
+  readonly resume: string;
+  readonly presentation_descriptor: string | null;
+  readonly presentation_body: string | null;
+}
+
 /** Command-enabled composition requires the explicitly qualified SDK build
  * identity. The app separately gates reviewed opening-hand interactions. */
-export function browserCommandSession(protocolSchemaHash: string, options?: { readonly endpoint: string; readonly requestFetch?: typeof fetch }): ReadSession<File> {
+export function browserCommandSession(protocolSchemaHash: string, options?: {
+  readonly endpoint: string;
+  readonly requestFetch?: typeof fetch;
+  readonly opening?: BundledOpening;
+  readonly cardImages?: string;
+}): ReadSession<File> {
   if (!/^[0-9a-f]{64}$/.test(protocolSchemaHash)) throw new SessionFailure('incompatible');
   if (options && !/^\/api\/games\/[a-f0-9]{1,64}\/native$/.test(options.endpoint)) throw new SessionFailure('incompatible');
-  return makeBrowserSession(protocolSchemaHash, options?.endpoint, options?.requestFetch);
+  return makeBrowserSession(protocolSchemaHash, options?.endpoint, options?.requestFetch, options?.opening, options?.cardImages);
 }
 export function browserReadSession(): ReadSession<File> { return makeBrowserSession(); }
-function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requestFetch?: typeof fetch): ReadSession<File> {
+function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requestFetch?: typeof fetch, opening?: BundledOpening, cardImages?: string): ReadSession<File> {
+  // Consume bundled opening wire payloads at most once; retries and reconnects
+  // always read live from the host.
+  let initialOpening: BundledOpening | undefined = opening;
   const effects: SessionEffects<File> = {
     cancellation() { const abort = new AbortController(); return { signal: abort.signal, abort: () => abort.abort() }; },
     acquire: acquireSeat, wait, classify,
+    httpStatus: error => error instanceof HttpError ? error.status : undefined,
     async authorize(file, signal) {
       // Never retain a File, filename, serialized bootstrap or capability in a
       // snapshot. File I/O and SDK construction belong exclusively to this adapter.
@@ -90,17 +110,68 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
       const origin = window.location.origin;
       const baseURL = `${origin}${endpoint ?? ''}`;
       let retryNotBefore = 0;
+      const oneshot = endpoint ? initialOpening : undefined;
+      initialOpening = undefined;
+      const buffered = new Map<string, { status: number; body: string; auth: boolean }>();
+      if (oneshot && endpoint) {
+        buffered.set(`${endpoint}/client-config.json`, { status: 200, body: oneshot.client_config, auth: false });
+        buffered.set(`${endpoint}/v1/matches/${bootstrap.match_id}/resume`, { status: 200, body: oneshot.resume, auth: true });
+        if (oneshot.presentation_descriptor === null) {
+          buffered.set(`${endpoint}/v1/matches/${bootstrap.match_id}/presentation`, { status: 404, body: '{}', auth: true });
+        } else if (oneshot.presentation_body !== null) {
+          buffered.set(`${endpoint}/v1/matches/${bootstrap.match_id}/presentation`, { status: 200, body: oneshot.presentation_descriptor, auth: true });
+          try {
+            const parsed = JSON.parse(oneshot.presentation_descriptor) as { path?: unknown };
+            if (typeof parsed?.path === 'string' && /^\/presentation\/[a-f0-9]{64}\.json$/.test(parsed.path)) {
+              buffered.set(`${endpoint}${parsed.path}`, { status: 200, body: oneshot.presentation_body, auth: false });
+            }
+          } catch { /* presentationDescriptor will fail closed on malformed JSON */ }
+        }
+      }
       // Only the app-selected same-origin proxy needs account cookies as well as
       // native seat authorization. Keep the standalone SDK's omit policy intact.
       const sessionFetch: typeof fetch = async (input, init) => {
         const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
         if (endpoint && (url.origin !== origin || !url.pathname.startsWith(`${endpoint}/`))) throw new SessionFailure('incompatible');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (method === 'GET' && !url.search && buffered.has(url.pathname)) {
+          const entry = buffered.get(url.pathname)!;
+          buffered.delete(url.pathname);
+          if (!entry.auth || new Headers(init?.headers).get('Authorization') === `Bearer ${bootstrap.capability}`) {
+            return new Response(entry.body, { status: entry.status, headers: { 'content-type': 'application/json' } });
+          }
+        }
         const response = await (requestFetch ?? fetch)(input, endpoint ? { ...init, credentials: 'same-origin' } : init);
         if (response.status === 429) {
           const delay = retryAfterMilliseconds(response.headers.get('Retry-After'));
           if (delay !== null) retryNotBefore = Math.max(retryNotBefore, performance.now() + delay);
         }
         return response;
+      };
+      // Keep references to eager opening-hand preloads until the session ends so
+      // the page's image cache hands them straight to the mounted card faces.
+      const preloads: HTMLImageElement[] = [];
+      let preloadedOpening = false;
+      signal.addEventListener('abort', () => { preloads.length = 0; }, { once: true });
+      const onOpening = (read: SeatResume, metadata: PresentationArtifact | null) => {
+        if (preloadedOpening || !cardImages || typeof Image === 'undefined' || read.state.status !== 'available') return;
+        preloadedOpening = true;
+        const images = ownOriginImages(cardImages);
+        const printed = printedCards(metadata);
+        const { view } = read.state.observation;
+        const urls = new Set<string>();
+        for (const object of view.objects) {
+          if (object.owner !== view.viewer || (object.zone.zone !== 'hand' && object.zone.zone !== 'command')) continue;
+          const src = faceOf(object, printed, images).image;
+          if (src && src.startsWith('/api/card-images/private/grid/')) urls.add(src);
+        }
+        for (const src of urls) {
+          const img = new Image();
+          img.referrerPolicy = 'no-referrer';
+          img.fetchPriority = 'high';
+          img.src = src;
+          preloads.push(img);
+        }
       };
       // A direct session reads its numeric-loopback host through the SDK. The
       // app-selected same-origin proxy is the site's own (HTTPS) origin, which
@@ -134,10 +205,10 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
         },
       } } : {}), transport: {
         retryAfter: () => Math.max(0, retryNotBefore - performance.now()),
-        manifest: readSignal => fixedRead(fixedKey, 'manifest', () => bounded(readSignal, deadline => sdk.manifest({ signal: deadline }))),
         resume: readSignal => bounded(readSignal, deadline => sdk.resume({ signal: deadline })),
+        onOpening,
         poll: async (after, readSignal, base) => {
-          const page = await bounded(readSignal, deadline => sdk.poll({ after, limit: 32, waitMs: 20_000, signal: deadline }));
+          const page = await bounded(readSignal, deadline => sdk.poll({ after, limit: PAGE_ENTRIES, waitMs: 20_000, signal: deadline }));
           return resolved(base, page);
         },
         async checkDraft(request, readSignal) {
@@ -154,11 +225,12 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
             }
           }
         },
-        paymentAdvice: (revision, token, readSignal) => bounded(readSignal, deadline =>
-          sdk.paymentAdvice({ protocol_version: PROTOCOL_VERSION, expected_revision: revision, token }, { signal: deadline })),
-        autopilot: ({ stops, pay }, readSignal) => bounded(readSignal, deadline => sdk.autopilot({ protocol_version: PROTOCOL_VERSION,
-          ...(stops ? { stops: { ...stops, own: [...stops.own], others: [...stops.others] } } : {}),
-          ...(pay ? { pay: { expected_revision: pay.revision, token: pay.token, ...(pay.plan && { plan: pay.plan }) } } : {}) }, { signal: deadline })).then(result => result.paying),
+        paymentAdvice: ({ revision, token, staged }, readSignal) => bounded(readSignal, deadline =>
+          sdk.paymentAdvice({ protocol_version: PROTOCOL_VERSION, expected_revision: revision, token,
+            ...(staged.length && { staged: [...staged] }) }, { signal: deadline })),
+        autopilot: ({ stops, pay, answer }, readSignal) => bounded(readSignal, deadline => sdk.autopilot({ protocol_version: PROTOCOL_VERSION,
+          ...(stops && { stops }), ...(answer && { answer }),
+          ...(pay ? { pay: { expected_revision: pay.revision, token: pay.token, ...(pay.plan && { plan: pay.plan, taps: pay.taps ?? [] }) } } : {}) }, { signal: deadline })),
         async presentation(readSignal) {
           try {
             const { descriptor, artifact } = await fixedRead(fixedKey, 'presentation', () => bounded(readSignal, deadline => sdk.presentation({ signal: deadline })));

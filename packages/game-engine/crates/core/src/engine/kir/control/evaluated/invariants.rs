@@ -7,14 +7,22 @@ impl RulesTxn {
         task: &Task,
         progress: &StepProgress,
         verb: &Verb,
+        resumed: bool,
     ) -> Result<(), String> {
-        validate_sequence(self, task, progress, verb)
+        validate_sequence(self, task, progress, verb, resumed)
     }
 
     /// The saved task a suspended draw or specialist transaction resumes.
     #[inline]
     pub(super) fn specialist_resume(&self, frame: &Frame) -> Option<FrameLink> {
         specialist_resume(self, frame)
+    }
+
+    /// The frame a replacement order replays, with its saved link, or the
+    /// current frame.
+    #[inline]
+    fn replayed_frame(&self) -> Result<(Option<FrameLink>, &Frame), String> {
+        replayed_frame(self)
     }
 
     /// The current frame is the specialist transaction that resumes the task
@@ -132,16 +140,20 @@ fn validate_member_draws(
     Ok(())
 }
 
+/// `resumed`: the current frame resumes this task, which may then hold its
+/// last recorded draw before advancing past it (CR 702.94a).
 fn validate_sequence(
     txn: &RulesTxn,
     task: &Task,
     progress: &StepProgress,
     verb: &Verb,
+    resumed: bool,
 ) -> Result<(), String> {
     let StepProgress::Sequence {
         players,
         at,
         total,
+        chosen,
         settled_counts,
         result,
         last,
@@ -165,6 +177,11 @@ fn validate_sequence(
     if *at >= players.len()
         || settled_counts.len() != players.len()
         || total.is_negative()
+        || (!chosen.is_empty()
+            && (chosen.len() != players.len()
+                || chosen
+                    .iter()
+                    .any(|count| *count <= Quantity::zero() || count > total)))
         || (*total == Quantity::zero() && (scope.is_none() || !unstarted_sequence(progress)))
     {
         return Err("invalid draw sequence position or count".into());
@@ -174,6 +191,7 @@ fn validate_sequence(
     for (index, row) in players.iter().enumerate() {
         let progress = settled_counts[index].as_ref();
         let count = progress.map(|p| &p.originals);
+        let total = chosen.get(index).unwrap_or(total);
         let children = progress.is_some_and(|p| !p.children.is_empty());
         if row.attempted.is_negative()
             || row.failed.is_negative()
@@ -185,7 +203,7 @@ fn validate_sequence(
             || (index < *at && txn.is_live(row.player) && count != Some(&row.attempted))
             || progress.is_some_and(|p| !p.valid())
             || (children && (index != *at || row.attempted == Quantity::zero()))
-            || (index == *at && count == Some(&row.attempted) && !children)
+            || (index == *at && count == Some(&row.attempted) && !children && !resumed)
             || (index > *at && count.is_some())
         {
             return Err("invalid draw sequence prefix".into());
@@ -215,18 +233,25 @@ fn validate_sequence(
     {
         return Err("invalid draw sequence progress".into());
     }
+    // The choices of an optional group or "up to N" draw (`Some(up_to)`).
+    let mut parent = task.clone();
+    let optional = match parent.path.pop() {
+        Some(0) => match txn.node_at(&parent)?.0 {
+            Node::Optional { chooser, up_to, .. } if chooser.is_group() || *up_to => Some(*up_to),
+            _ => None,
+        },
+        _ => None,
+    };
+    // CR 107.1c: only an "up to N" draw keeps each player's own count.
+    if !chosen.is_empty() && optional != Some(true) {
+        return Err("invalid chosen draw counts".into());
+    }
     if let Resolved::Present(expected) = txn.evaluated_players(task, operand)? {
         let mut actual = players
             .iter()
             .filter(|p| txn.is_live(p.player))
             .map(|p| p.player);
-        let mut parent = task.clone();
-        let optional_group = parent.path.pop() == Some(0)
-            && matches!(
-                txn.node_at(&parent)?.0,
-                Node::Optional { chooser, .. } if chooser.is_group()
-            );
-        if optional_group {
+        if optional.is_some() {
             let mut next = actual.next();
             for player in expected {
                 if next == Some(player) {
@@ -260,7 +285,6 @@ fn validate_sequence(
 
 fn specialist_resume(_txn: &RulesTxn, frame: &Frame) -> Option<FrameLink> {
     match frame {
-        Frame::ReplacementOrder { order } => Some(order.resume),
         Frame::SettleBatch { batch } => match &batch.completion {
             BatchCompletion::Evaluated { resume } => Some(*resume),
             _ => None,
@@ -270,9 +294,26 @@ fn specialist_resume(_txn: &RulesTxn, frame: &Frame) -> Option<FrameLink> {
     }
 }
 
+// CR 616.1: a replacement order rolls its step back and replays the frame
+// it saved, which may itself be a specialist over the kernel.
+fn replayed_frame(txn: &RulesTxn) -> Result<(Option<FrameLink>, &Frame), String> {
+    match &txn.state.rules.frame {
+        Frame::ReplacementOrder { order } => {
+            Ok((Some(order.resume), txn.saved_frame(order.resume)?))
+        }
+        frame => Ok((None, frame)),
+    }
+}
+
 fn specialist_resumes(txn: &RulesTxn, depth: usize) -> bool {
-    txn.specialist_resume(&txn.state.rules.frame)
-        .is_some_and(|resume| resume.0 == depth)
+    let Ok((link, frame)) = txn.replayed_frame() else {
+        return false;
+    };
+    let resume = match frame {
+        Frame::Kernel { .. } => link,
+        frame => txn.specialist_resume(frame),
+    };
+    resume.is_some_and(|resume| resume.0 == depth)
         && !matches!(txn.state.rules.frame, Frame::CommanderReturn { .. })
 }
 
@@ -336,6 +377,12 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
     if let Stage::Repeat { iteration, .. } = task.stage {
         order.extend([(0, iteration), (u32::MAX, 0)]);
     }
+    // CR 701.44d: likewise between two members' turns.
+    if let Stage::Order { done, .. } = task.stage
+        && let Some(last) = done.checked_sub(1)
+    {
+        order.extend([(0, last), (u32::MAX, 0)]);
+    }
     // A completion follows every descendant of this action.
     if matches!(
         task.stage,
@@ -350,12 +397,47 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     txn.step_order(task)?;
     if let Some((var, players)) = txn.player_action_scope(task)? {
         match (task.iterations.as_slice(), task.bindings.get(&var)) {
-            ([], None) if task.bindings.is_empty() => return Ok(()),
+            ([], None) => {
+                let (root, _) = txn.resolving_node(txn.kernel_root()?)?;
+                if let Node::Choose {
+                    var,
+                    domain: ChoiceDomain::Players { players, .. },
+                    ..
+                } = root
+                    && root.distributes_selection()
+                {
+                    // CR 608.2d, 800.4a: the selected set is the only outer binding.
+                    let offered = txn.control_players(task, players)?;
+                    if let Some(Binding::Players(chosen)) = task.bindings.get(var)
+                        && task.bindings.len() == 1
+                        && chosen.iter().collect::<BTreeSet<_>>().len() == chosen.len()
+                        && chosen.iter().all(|p| {
+                            offered.contains(p)
+                                || (!txn.is_live(*p)
+                                    && txn.state.rules.original_seating.contains(p))
+                        })
+                    {
+                        return Ok(());
+                    }
+                } else if task.bindings.is_empty() {
+                    return Ok(());
+                }
+            }
             ([ordinal], Some(Binding::Players(members)))
                 if let [player] = members.as_slice()
                     && task.bindings.len() == 1
                     && txn.apnap_seats().nth(*ordinal as usize) == Some(*player)
-                    && matches!(txn.node_at(task)?.0, Node::Do(Verb::Draw { .. }))
+                    && (matches!(txn.node_at(task)?.0, Node::Do(Verb::Draw { .. }))
+                        || if let Some(step) = txn
+                            .node_at(task)?
+                            .0
+                            .verb()
+                            .and_then(Verb::member_result_step)
+                        {
+                            !txn.step_objects(task, step)?.is_empty()
+                        } else {
+                            false
+                        })
                     && (!txn.is_live(*player)
                         || txn.control_players(task, players)?.contains(player)) =>
             {
@@ -378,6 +460,23 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     prefix.path.clear();
     for &index in &task.path {
         match txn.node_at(&prefix)?.0 {
+            Node::BindObjects { var, .. } => {
+                let zone = txn
+                    .counted_zone(task, *var)?
+                    .ok_or("missing counted zone")?;
+                let Some(Binding::Objects(objects)) = task.bindings.get(var) else {
+                    return Err("missing counted binding".into());
+                };
+                if scope.insert(*var, kir::RefKind::Pool).is_some()
+                    || !objects.windows(2).all(|w| w[0].card < w[1].card)
+                    || objects.iter().any(|id| {
+                        !crate::engine::resolution_triggers::valid_capture_incarnation(txn, *id)
+                            || txn.current(*id).is_ok_and(|o| o.zone != zone)
+                    })
+                {
+                    return Err("invalid counted binding".into());
+                }
+            }
             Node::ForEach { var, over, .. } => {
                 if matches!(
                     over,
@@ -393,6 +492,14 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     {
                         return Err("invalid captured object iteration binding".into());
                     }
+                }
+                if matches!(
+                    over,
+                    Domain::Objects {
+                        set: SetExpr::TappedFor { .. }
+                    }
+                ) {
+                    in_turn::validate_turn(txn, task, &prefix, *var)?;
                 }
                 let kind = match over {
                     Domain::Players { .. } => kir::RefKind::Player,
@@ -421,12 +528,12 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 var,
                 domain:
                     ChoiceDomain::Value {
-                        kind: kir::ValueDomain::Die { sides },
+                        kind: kir::ValueDomain::Die { sides, modifier },
                     },
                 ..
             } => {
-                if !matches!(task.bindings.get(var), Some(Binding::Die { sides: held, value })
-                    if held == sides && (1..=*sides).contains(value))
+                if !matches!(task.bindings.get(var), Some(Binding::Die { natural, value })
+                    if (1..=*sides).contains(natural) && *value == super::random_choice::die_result(task, *natural, modifier.as_ref())?)
                 {
                     return Err("invalid die roll binding".into());
                 }
@@ -510,6 +617,16 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 {
                     return Err("invalid random pick binding".into());
                 }
+                // CR 700.3a,c: the saved subset must be drawn entirely
+                // from the public reveal, including after a move has begun.
+                if let Some((pool, subset)) = node.pile_partition()
+                    && !matches!((task.bindings.get(&pool), task.bindings.get(&subset)),
+                        (Some(Binding::Inspected { cards, shown_to: Shown::All }),
+                         Some(Binding::Inspected { cards: chosen, shown_to: Shown::All }))
+                        if chosen.iter().all(|id| cards.contains(id)))
+                {
+                    return Err("pile outside the revealed set".into());
+                }
                 let kind = if matches!(from, SetExpr::Revealed { .. }) {
                     kir::RefKind::Inspected
                 } else {
@@ -517,12 +634,30 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 };
                 scope.insert(*var, kind);
             }
+            // CR 101.4: the kept set of a per-type choice for each player.
+            Node::Choose {
+                var,
+                domain: ChoiceDomain::PerType { .. },
+                ..
+            } => {
+                if !matches!(task.bindings.get(var), Some(Binding::Objects(_))) {
+                    return Err("missing kept set binding".into());
+                }
+                scope.insert(*var, kir::RefKind::Pool);
+            }
             Node::Choose {
                 var,
                 domain: ChoiceDomain::Players { .. },
                 ..
             } => {
                 scope.insert(*var, kir::RefKind::Players);
+            }
+            Node::Choose {
+                var,
+                domain: ChoiceDomain::Division { .. },
+                ..
+            } => {
+                scope.insert(*var, kir::RefKind::Pool);
             }
             // CR 107.3f: a paid body reads the X its payer chose.
             Node::IfPays { x: Some(var), .. } => {
@@ -627,6 +762,17 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 kind == kir::RefKind::Number
             }
             Some(Binding::Ballots { .. }) => kind == kir::RefKind::Votes,
+            // CR 608.2d: distinct members, each given at least one.
+            Some(Binding::Shares(shares)) => {
+                kind == kir::RefKind::Pool
+                    && shares
+                        .iter()
+                        .map(|(object, _)| object)
+                        .collect::<BTreeSet<_>>()
+                        .len()
+                        == shares.len()
+                    && shares.iter().all(|(_, share)| *share >= Quantity::from(1))
+            }
             None => false,
         };
         if !valid {
@@ -650,7 +796,7 @@ fn validate_step_results(txn: &RulesTxn, root: &Task) -> Result<(), String> {
         return Err("invalid result batch boundary".into());
     }
     let mut events = BTreeSet::new();
-    let active = match &txn.state.rules.frame {
+    let active = match txn.replayed_frame()?.1 {
         Frame::Kernel { task } => Some(task.as_ref()),
         frame => match txn.specialist_resume(frame) {
             Some(resume) => match txn.saved_frame(resume)? {
@@ -770,6 +916,18 @@ fn validate_saved_step_results(
                 {
                     return Err("invalid successful repeat count".into());
                 }
+            }
+            continue;
+        }
+        // CR 608.2d, 101.4: the members who said yes, once each, in APNAP order.
+        if node.projects_players() {
+            let mut seats = txn.apnap_seats();
+            if !result.events.is_empty()
+                || !result.objects.is_empty()
+                || result.amount.is_some()
+                || !result.players.iter().all(|p| seats.any(|seat| seat == *p))
+            {
+                return Err("invalid accepted players".into());
             }
             continue;
         }
@@ -1078,6 +1236,15 @@ fn validate_result(
             | EvaluatedVerb::Search
             | EvaluatedVerb::Destroy
     );
+    if verb == EvaluatedVerb::TapStatus
+        && (result.amount != Some(Quantity::from(result.objects.len() as i64))
+            || !result
+                .objects
+                .windows(2)
+                .all(|pair| pair[0].prior < pair[1].prior))
+    {
+        return Err("invalid tap result".into());
+    }
     let rules = &txn.state.rules;
     if result
         .events

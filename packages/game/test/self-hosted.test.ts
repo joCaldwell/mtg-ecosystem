@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -10,9 +11,9 @@ import { approvePairing, createPairing } from "../../deck-builder/src/servers.ts
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER } from "../../deck-builder/test/actors.ts";
 import { gameApplication } from "../server/index.ts";
-import { runBridge } from "../server/self-hosted-bridge.ts";
+import { runBridge, type BridgeOptions } from "../server/self-hosted-bridge.ts";
 import { parseHello, RELAY_LIMITS, validRemoteSeat, type ServerRelease } from "../server/relay-protocol.ts";
-import { installRelease, payloadDigest, readArchive, verifyInstall, verifyPackage } from "../server/self-hosted-update.ts";
+import { installRelease, payloadDigest, prepareInstall, readArchive, verifyInstall, verifyPackage } from "../server/self-hosted-update.ts";
 import type { GameIdentity, GameRecord, GameServersView, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
@@ -37,7 +38,7 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   };
   const { key, server } = pair();
   const calls: string[] = [], stops: string[] = [];
-  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, outcome: null, catalog_sha256: "c".repeat(64) };
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, rule_fault: false, outcome: null, catalog_sha256: "c".repeat(64) };
   const local: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
     async admit(d) { calls.push("admit"); return { state: "supported", identity, decks: d.map(deck => deck.cards) }; },
@@ -60,11 +61,11 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   app.startApplication();
   const relay = new URL("/api/servers/relay", base); relay.protocol = "ws:";
   const bridges = new Set<AbortController>();
-  const logs: string[] = [], updates: [boolean, ServerRelease | null][] = [];
-  function connect(bridgeKey = key, adapter = local) {
+  const logs: string[] = [], updates: [boolean, ServerRelease | null, boolean][] = [];
+  function connect(bridgeKey = key, adapter = local, extra: Partial<BridgeOptions> = {}) {
     const stop = new AbortController(); bridges.add(stop);
-    const done = runBridge({ relay, key: bridgeKey, adapter, human_origin: HUMAN, server_version: "0.1.0", platform: "Linux x64", log: line => logs.push(line), payload_sha256: null, update: (required, release) => updates.push([required, release]),
-      revoked: async () => (await fetch(base + "/api/servers/pairing", { headers: { Authorization: `Bearer ${bridgeKey}` } })).status === 401 }, stop.signal);
+    const done = runBridge({ relay, key: bridgeKey, adapter, human_origin: HUMAN, server_version: "0.1.0", platform: "Linux x64", log: line => logs.push(line), payload_sha256: null, update: (required, release, waiting) => updates.push([required, release, waiting]),
+      revoked: async () => (await fetch(base + "/api/servers/pairing", { headers: { Authorization: `Bearer ${bridgeKey}` } })).status === 401, ...extra }, stop.signal);
     return { stop: () => { stop.abort(); return done; }, done };
   }
   const api = (path: string, init: RequestInit = {}) => fetch(base + path, { ...init, headers: { "Content-Type": "application/json", Origin: base, ...init.headers } });
@@ -89,7 +90,7 @@ test("an owner's game runs on their server over the relay, pauses while it is aw
   try {
     const launch = () => f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_launch_01", server_id: f.server.id }) });
     // Away servers admit nothing; a foreign or malformed server is 404.
-    assert.equal((await launch().then(r => r.json())).admission.reason, "native_unavailable");
+    assert.equal((await launch().then(r => r.json())).admission.reason, "server_offline");
     assert.equal((await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_launch_02", server_id: "f".repeat(32) }) })).status, 404);
     const bridge = f.connect();
     await until(async () => (await launch().then(r => r.json())).game?.state === "active", "launch");
@@ -108,7 +109,7 @@ test("an owner's game runs on their server over the relay, pauses while it is aw
     await until(() => f.record(game.id).state === "paused", "absence pause");
     const paused = f.record(game.id);
     assert.equal(paused.pause, "native_unavailable"); assert.equal(paused.outcome, null); assert.ok(paused.absent_since != null);
-    assert.equal((await f.api(`/api/games/${game.id}/resume`, { method: "POST", body: "{}" }).then(r => r.json())).admission.reason, "native_unavailable");
+    assert.equal((await f.api(`/api/games/${game.id}/resume`, { method: "POST", body: "{}" }).then(r => r.json())).admission.reason, "server_offline");
     await new Promise(resolve => setTimeout(resolve, 60));
 
     // Reconnecting resumes the same match by itself.
@@ -127,6 +128,25 @@ test("an owner's game runs on their server over the relay, pauses while it is aw
     assert.equal(f.record(game.id).outcome, null); assert.equal(f.record(game.id).consumers_stopped, true);
     await again.stop();
     assert.equal(await f.connect().done, "revoked");
+  } finally { await f.close(); }
+});
+
+test("replies to the site's own requests never spend the relay's frame budget", async () => {
+  const f = await fixture({ frames_per_second: 5 });
+  try {
+    const bridge = f.connect();
+    await until(async () => (await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_rate_01", server_id: f.server.id }) }).then(r => r.json())).game?.state === "active", "launch");
+    const game = (await f.api("/api/games").then(r => r.json())).games[0] as GameRecord;
+    // Thirty reads in flight answer far faster than five frames a second,
+    // and so do the late answers to thirty reads the browser gave up on.
+    const echo = f.local.proxy!;
+    f.local.proxy = async (g, request, signal) => { if (request.path.includes("slow")) await new Promise(r => setTimeout(r, 200)); return echo(g, request, signal); };
+    const read = (path = "observation", signal?: AbortSignal) => f.api(`/api/games/${game.id}/native/v1/${path}`, { headers: { Authorization: `Bearer ${"e".repeat(64)}` }, signal }).then(r => r.status, () => 0);
+    await Promise.all(Array.from({ length: 30 }, () => read("slow", AbortSignal.timeout(50))));
+    await new Promise(r => setTimeout(r, 400));
+    for (let round = 0; round < 2; round++) assert.deepEqual(await Promise.all(Array.from({ length: 30 }, () => read())), Array(30).fill(200));
+    assert.ok(!f.logs.some(line => line.startsWith("Lost the connection"))); assert.ok(!f.stops.includes("shutdown"));
+    await bridge.stop();
   } finally { await f.close(); }
 });
 
@@ -188,7 +208,10 @@ test("think time runs on the site's clock, whatever the server's clock says", as
 });
 
 test("the Servers view shows status and games; pause, restart and remove act on one server", async () => {
-  const f = await fixture();
+  const release = { build: "a".repeat(40), release: 100, bytes: 123, sha256: "d".repeat(64),
+    url: "https://github.com/joCaldwell/mtg-ecosystem/releases/download/server-aaaaaaaaaaaa/multiverse-server-linux-x64.tar.gz" };
+  const site = { qualified: true, release };
+  const f = await fixture({ heartbeat_ms: 50 }, site);
   try {
     const view = async () => await f.api("/api/games/servers").then(r => r.json()) as GameServersView;
     const other = f.pair("Laptop");
@@ -226,8 +249,14 @@ test("the Servers view shows status and games; pause, restart and remove act on 
     assert.ok(f.stops.filter(r => r === "shutdown").length > shutdowns);
     await until(async () => (await den()).status === "online" && f.record(id).state === "active", "back after restart");
 
-    // Removing a server ends its games, a paused one included, with no result.
+    // The relay withholds the download during play, then offers it without
+    // a reconnect once the seats stop. A paused game can stay on disk.
+    site.qualified = false;
+    await until(() => f.updates.at(-1)?.[2] === true, "update on hold");
+    assert.deepEqual(f.updates.at(-1), [true, null, true]);
     await f.api(`/api/games/servers/${f.server.id}/pause`, { method: "POST", body: "{}" });
+    await until(() => !!f.updates.at(-1)?.[1], "update offered");
+    assert.deepEqual(f.updates.at(-1), [true, release, false]);
     assert.equal((await f.api(`/api/servers/${f.server.id}`, { method: "DELETE" })).status, 200);
     await until(() => f.record(id).state === "interrupted", "removal ends the paused game");
     assert.equal(f.record(id).outcome, null);
@@ -286,15 +315,22 @@ const sha = (bytes: string | Buffer) => createHash("sha256").update(bytes).diges
 function pack(dir: string, name: string, build: string, release: number, marker: string, tamper?: (root: string) => void, tarArgs: string[] = []) {
   const root = join(dir, name, "multiverse-server");
   mkdirSync(join(root, "bin"), { recursive: true });
-  writeFileSync(join(root, "marker"), marker); writeFileSync(join(root, "bin/mtg-server"), `engine ${marker}`);
-  const files = ["bin/mtg-server", "marker"].map(path => ({ path, sha256: sha(readFileSync(join(root, path))) }));
+  mkdirSync(join(root, "app"));
+  writeFileSync(join(root, "marker"), marker);
+  writeFileSync(join(root, "multiverse-server"), "launcher", { mode: 0o755 });
+  writeFileSync(join(root, "bin/mtg-server"), `engine ${marker}`, { mode: 0o755 });
+  writeFileSync(join(root, "bin/node"), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(root, "app/self-hosted-main.mjs"), marker === "old"
+    ? 'process.on("disconnect", () => process.exit()); process.send({type:"offer", release:JSON.parse(process.argv[2])});'
+    : 'console.log(process.cwd()); process.send({type:"offer", release:null});');
+  const files = ["bin/mtg-server", "marker", "multiverse-server", "bin/node", "app/self-hosted-main.mjs"].map(path => ({ path, sha256: sha(readFileSync(join(root, path))) }));
   writeFileSync(join(root, "build.json"), JSON.stringify({ build, release, identity, payload_sha256: payloadDigest(files), node: "26.11.1", files }));
   tamper?.(root);
   execFileSync("tar", ["--format=ustar", ...tarArgs, "-czf", join(dir, `${name}.tgz`), "-C", join(dir, name), "multiverse-server"]);
   return readFileSync(join(dir, `${name}.tgz`));
 }
 
-test("an update installs only a newer download whose checksum the site gave and whose files match build.json", async () => {
+test("the supervisor verifies the offered archive and restarts in place with the previous build intact", async () => {
   const dir = mkdtempSync(join(tmpdir(), "mv-update-"));
   const build = "d".repeat(40);
   const archives = new Map<string, Buffer>([
@@ -309,24 +345,114 @@ test("an update installs only a newer download whose checksum the site gave and 
   await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
   const address = http.address(); assert.ok(address && typeof address !== "string");
   const offer = (name: string) => ({ build, release: 2_000, url: `http://127.0.0.1:${address.port}/${name}.tar.gz`, sha256: sha(archives.get(name)!), bytes: archives.get(name)!.length });
-  const old = pack(dir, "installed", "c".repeat(40), 1_000, "old");
+  pack(dir, "installed", "c".repeat(40), 1_000, "old");
   const root = join(dir, "multiverse-server");
   execFileSync("tar", ["-xzf", join(dir, "installed.tgz"), "-C", dir]);
-  assert.ok(old.length > 0);
-  const current = verifyInstall(root);
+  const current = verifyInstall(root), inode = statSync(root).ino, launcher = statSync(join(root, "multiverse-server")).ino;
+  prepareInstall(root, root, current);
+  const active = join(root, "current");
   try {
     const good = offer("good");
     for (const [wrong, why] of [[{ sha256: "0".repeat(64) }, /does not match/], [{ bytes: good.bytes - 1 }, /larger/], [{ build: "e".repeat(40) }, /different build/],
       [{ release: 1_000 }, /not newer/], [offer("link"), /link or special/], [offer("extra"), /does not list/], [offer("edited"), /marker does not match/],
       [offer("dotdot"), /unexpected path/], [offer("gnu"), /corrupt tar header|link or special/]] as const) {
-      await assert.rejects(installRelease(root, current, { ...good, ...wrong }, AbortSignal.timeout(5_000), () => {}), why);
-      assert.equal(readFileSync(join(root, "marker"), "utf8"), "old");
+      await assert.rejects(installRelease(root, current, { ...good, ...wrong }, AbortSignal.timeout(5_000)), why);
+      assert.equal(readFileSync(join(active, "marker"), "utf8"), "old");
     }
-    assert.equal(await installRelease(root, current, good, AbortSignal.timeout(5_000), () => {}), null);
-    assert.equal(readFileSync(join(root, "marker"), "utf8"), "new");
-    assert.equal(verifyInstall(root).release, 2_000);
-    assert.ok(!existsSync(join(dir, ".multiverse-server-previous")) && !existsSync(join(dir, ".multiverse-server-dddddddddddd")));
+    // Use a separate foreground supervisor with its cwd inside the install.
+    const run = join(dir, "run.mjs");
+    writeFileSync(run, `
+      import { supervise } from "${new URL("../server/self-hosted-supervisor.ts", import.meta.url)}";
+      import { verifyInstall } from "${new URL("../server/self-hosted-update.ts", import.meta.url)}";
+      import { realpathSync } from "node:fs";
+      process.exitCode = await supervise(process.cwd(), realpathSync("current"), verifyInstall("current"), "update.json");
+    `);
+    const { stdout } = await promisify(execFile)(process.execPath, [run, JSON.stringify(good)], { cwd: root, timeout: 10_000 });
+    assert.ok(stdout.split("\n").includes(root));
+    assert.equal(statSync(root).ino, inode);
+    assert.equal(statSync(join(root, "multiverse-server")).ino, launcher);
+    assert.equal(verifyInstall(active).release, 2_000);
+    assert.equal(verifyInstall(join(root, "builds", current.build)).release, 1_000);
     // publish reads the same build.json from the archive's bytes.
     assert.equal(verifyPackage(readArchive(archives.get("good")!)).build, build);
   } finally { http.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("site caches admission by exact deck content and server identity, expires on hello, and bundles opening", async () => {
+  const f = await fixture();
+  try {
+    const validSeat = (game: GameRecord) => JSON.stringify({
+      bootstrap_version: 1, protocol_version: 2, server_origin: HUMAN, match_id: game.id, viewer: 0,
+      capability: "a".repeat(64), engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, catalog_sha256: "c".repeat(64),
+    });
+    const adapter: NativeGameAdapter = {
+      ...f.local,
+      async humanBootstrap(game) { return validSeat(game); },
+      async proxy(_game, req) {
+        if (req.path === "/client-config.json") return { status: 200, body: JSON.stringify({ client_config_version: 1, server_origin: HUMAN }) };
+        if (req.path.endsWith("/resume")) return { status: 200, body: '{"stub":"resume"}' };
+        if (req.path.endsWith("/presentation")) return { status: 404, body: "{}" };
+        return { status: 404, body: "{}" };
+      },
+    };
+    let bridge = f.connect(f.key, adapter);
+    await f.online(f.server.id);
+    // Automatic background admission populates cache; launch reuses it (no second relay: admit) and bundles opening.
+    assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
+    assert.equal(f.calls.filter(c => c === "admit").length, 1);
+    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "cache_open_launch_01", server_id: f.server.id }) }).then(r => r.json());
+    assert.equal(f.calls.filter(c => c === "admit").length, 1);
+    assert.equal(launched.opening?.resume, '{"stub":"resume"}');
+    assert.equal(launched.opening?.presentation_descriptor, null);
+    const seat = await f.api(`/api/games/${launched.game.id}/seat`, { method: "POST", body: "{}" }).then(r => r.json());
+    assert.equal(seat.opening?.resume, '{"stub":"resume"}');
+    // End game, reconnect (new hello invalidates cache), and verify launch calls admit again.
+    assert.equal((await f.api(`/api/games/${launched.game.id}/end`, { method: "POST", body: "{}" })).status, 200);
+    await bridge.stop();
+    bridge = f.connect(f.key, adapter);
+    await f.online(f.server.id);
+    await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "cache_open_launch_02", server_id: f.server.id }) });
+    assert.equal(f.calls.filter(c => c === "admit").length, 2);
+  } finally { await f.close(); }
+});
+
+test("speculative relay ensure claims in one round trip, evicts on host TTL, and pauses cleanly if claim fails", async () => {
+  const f = await fixture();
+  try {
+    const validSeat = (game: GameRecord) => JSON.stringify({
+      bootstrap_version: 1, protocol_version: 2, server_origin: HUMAN, match_id: game.id, viewer: 0,
+      capability: "a".repeat(64), engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, catalog_sha256: "c".repeat(64),
+    });
+    const adapter: NativeGameAdapter = {
+      ...f.local,
+      async humanBootstrap(game) { return validSeat(game); },
+      async proxy(_game, req) {
+        if (req.path === "/client-config.json") return { status: 200, body: JSON.stringify({ client_config_version: 1, server_origin: HUMAN }) };
+        if (req.path.endsWith("/resume")) return { status: 200, body: '{"stub":"spec-resume"}' };
+        if (req.path.endsWith("/presentation")) return { status: 404, body: "{}" };
+        return { status: 404, body: "{}" };
+      },
+    };
+    const bridge = f.connect(f.key, adapter, { speculative_ttl_ms: 150 });
+    await f.online(f.server.id);
+    assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
+    await until(() => f.calls.some(c => c.startsWith("ensure:")), "speculative ensure");
+    assert.deepEqual((await f.api("/api/games").then(r => r.json())).games, []);
+    const specEnsureCount = f.calls.filter(c => c.startsWith("ensure:")).length;
+    const claimed = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "spec_claim_launch_01", server_id: f.server.id }) }).then(r => r.json());
+    assert.equal(claimed.game.state, "active");
+    assert.equal(claimed.opening?.resume, '{"stub":"spec-resume"}');
+    assert.equal(f.calls.filter(c => c.startsWith("ensure:")).length, specEnsureCount);
+    assert.equal((await f.api(`/api/games/${claimed.game.id}/end`, { method: "POST", body: "{}" })).status, 200);
+    // Simulate a rare race where the host TTL evicts before claim arrives: claim returns false and game interrupts cleanly without re-dealing.
+    const stopsBefore = f.stops.filter(s => s === "owner_deleted").length;
+    assert.equal((await f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ seats: f.seats(), server_id: f.server.id }) }).then(r => r.json())).admission.state, "supported");
+    await until(() => f.stops.filter(s => s === "owner_deleted").length > stopsBefore, "host speculative ttl");
+    const missed = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "spec_claim_launch_02", server_id: f.server.id }) }).then(r => r.json());
+    await until(() => f.record(missed.game.id).state === "interrupted" && f.record(missed.game.id).consumers_stopped, "interrupted and stopped after failed claim");
+    assert.equal(f.record(missed.game.id).pause, "native_unavailable");
+    assert.equal(f.record(missed.game.id).outcome, null);
+    assert.ok(f.stops.includes("native_unavailable"));
+    await bridge.stop();
+  } finally { await f.close(); }
 });

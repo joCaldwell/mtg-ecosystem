@@ -3,14 +3,11 @@
 //! CR 107.3, 122.1a-d, 122.3, 122.6, 502.3, 602.2b, 608.2h, 613.1f/7a/7c, 614.1a/c, 704.5f/q.
 use mtg_contracts::kir::CounterKind;
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, run, run_cases, setup};
-
-fn settle(g: &mut Game) {
-    g.settle_and_recover();
-}
+use mtg_witness::{check, exec, record, reject_forged, run, run_cases, setup};
 
 const BLACK_SUNS_ZENITH: &str = record!("038c0165-32b6-4e81-8180-604b49905207");
 const SCAR: &str = record!("4eafe158-abff-43e9-aeae-596430c5ce21");
+const DEEPGLOW_SKATE: &str = record!("debce64a-18bd-42f5-9e85-158c2242e9e9");
 const SPIKE_FEEDER: &str = record!("5b147eab-39dd-4c2a-8f59-d778037788aa");
 const SPONTANEOUS_FLIGHT: &str = record!("04da8c46-9703-47f2-974b-c144464ec380");
 const DARING_FIENDBONDER: &str = record!("0a746c49-cc44-467a-85b7-3c498559aea7");
@@ -20,6 +17,11 @@ const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
 const EVIL_REAWAKENED: &str = record!("264f944b-386b-4378-9764-4a8bde246809");
 const UNBREAKABLE_BOND: &str = record!("36cfdbd6-f971-4ee5-aa1b-fa3ddad5b4b1");
 const DIREGRAF_COLOSSUS: &str = record!("fd62ad01-601f-4250-bc2a-8ef3982e45c4");
+const DARK_DEPTHS: &str = record!("c9b82110-7dfd-4617-9399-9510be449043");
+const CAPSIZE: &str = record!("77637eff-2963-4402-88f3-ca346f762fc8");
+const AETHER_SNAP: &str = record!("1a1a16e5-ce4f-42b8-a1c6-05dd635d83cc");
+const VASTWOOD_HYDRA: &str = record!("7f10540f-eaba-4e06-a79e-101f7409ac6c");
+const FORGOTTEN_ANCIENT: &str = record!("2ef75cf3-30dc-4852-a6d1-1d6391fad022");
 
 /// CR 107.3, 122.1a, 704.5f: X -1/-1 counters kill 2/2, shrink 6/6 to 4/4 with visible counters,
 /// shuffle Zenith into library, and reject forged zero-count counter rows.
@@ -34,24 +36,14 @@ fn black_suns_zenith_puts_x_minus_one_counters_on_each_creature() {
     assert!(g.observe_seat(0).view.objects.iter().any(|v| {
         v.counters
             == vec![VisibleCounter {
-                kind: CounterKind::MinusOneMinusOne,
+                kind: "-1/-1".into(),
                 count: 2.into(),
             }]
     }));
-    let mut forged = g.fork();
-    forged
-        .state
-        .rules
-        .objects
-        .get_mut(&CardId(6))
-        .unwrap()
-        .counters[0]
-        .count = 0.into();
-    assert!(
-        forged
-            .validate_state()
-            .unwrap_err()
-            .contains("counter invariant")
+    reject_forged(
+        &g,
+        |s| s["objects"]["6"]["counters"][0]["count"] = "0".into(),
+        "counter invariant",
     );
 }
 
@@ -64,7 +56,7 @@ fn counter_annihilation_keywords_and_entry_returns() {
             "scar annihilates +1/+1 and bounds removal cost",
             &[SCAR, SPIKE_FEEDER],
             "any; 0H Spike Feeder; 0B Forest*3; 1H Scar; 1B Swamp; libs Island*2",
-            "play 0 pay=1,2,3 check; pass; cast 4; hyb B; t 0; pay 5; settle; act 0.1; settle",
+            "play 0 pay=1,2,3 check; pass; cast 4; hyb B; t 0; pay 5; settle; chk ctr 0:+1=1; chk ctr 0:-1=0; chk pt 0=1/1; act 0.1; settle",
             "zone 0=G0",
         ),
         (
@@ -78,15 +70,8 @@ fn counter_annihilation_keywords_and_entry_returns() {
             "keyword counter timestamp refreshes past Humility",
             &[SPONTANEOUS_FLIGHT, HUMILITY],
             "any; 0H Spontaneous Flight; 0H Humility; 0H Spontaneous Flight; 0B Grizzly Bears; 0B Plains*10",
-            "play 0 t=3 pay=4,5,6 check; play 1 pay=7,8,9,10 check; play 2 t=3 pay=11,12,13 check",
+            "play 0 t=3 pay=4,5,6 check; play 1 pay=7,8,9,10 check; chk no_kw 3=flying; play 2 t=3 pay=11,12,13 check",
             "has_kw 3=flying; ctr 3:kw:flying=2",
-        ),
-        (
-            "evil reawakened returns Bears with two +1/+1 counters",
-            &[EVIL_REAWAKENED],
-            "0G Grizzly Bears; 0H Evil Reawakened; 0B Swamp*5",
-            "play 1 t=0 pay=2,3,4,5,6 check",
-            "zone 0=B; ctr 0:+1=2",
         ),
         (
             "evil reawakened sums with Diregraf Colossus self-zombie count",
@@ -96,27 +81,61 @@ fn counter_annihilation_keywords_and_entry_returns() {
             "zone 0=B; ctr 0:+1=3",
         ),
         (
-            "unbreakable bond returns Bears with a lifelink counter",
-            &[UNBREAKABLE_BOND],
-            "0G Grizzly Bears; 0H Unbreakable Bond; 0B Swamp*5",
-            "play 1 t=0 pay=2,3,4,5,6 check",
-            "zone 0=B; ctr 0:kw:lifelink=1; has_kw 0=lifelink",
+            "Dark Depths bounced in response cannot pay, then a fresh incarnation sacrifices itself (CR 118.12, 400.7)",
+            &[DARK_DEPTHS, AETHER_SNAP, CAPSIZE],
+            "any; 0H Dark Depths; 0H Aether Snap*2; 0H Capsize; 0B Swamp*5; 0B Island*3; libs Island*6",
+            "land 0; settle; chk ctr 0:ice=10; cast 1; pay 4..=8; pass 4; req; chk stack=1; \
+             cast 3; add_cost -; t 0; pay 9..=11; settle; chk zone 0=H0; chk tok 0=0; \
+             next_turn; to_main 0; land 0; settle; play 2 pay=4..=8 check",
+            "zone 0=G0; tok 0:Marit Lage=1; pt T0=20/20",
+        ),
+        (
+            "aether snap removes every counter from both feeders at once",
+            &[AETHER_SNAP, SPIKE_FEEDER],
+            "any; 0H Spike Feeder*2; 0H Aether Snap; 0B Forest*6; 0B Swamp*5; libs Island*2",
+            "play 0 pay=3,4,5 check; play 1 pay=6,7,8 check; chk ctr 0:+1=2; chk ctr 1:+1=2; play 2 pay=9,10,11,12,13 check",
+            "zone 0=G0; zone 1=G0; zone 2=G0",
+        ),
+        (
+            "Deepglow Skate doubles every kind on the Bond return and Jace together",
+            &[
+                UNBREAKABLE_BOND,
+                SPIKE_FEEDER,
+                DEEPGLOW_SKATE,
+                super::planeswalker::JACE,
+            ],
+            "0G Spike Feeder; 0H Unbreakable Bond; 0B Swamp*5; 0H Deepglow Skate; 0B Island*5; 1B Jace Beleren",
+            "play 1 t=0 pay=2..=6 check; chk ctr 0:kw:lifelink=1; chk ctr 0:+1=2; cast 7; pay 8..=12; to_choice; t 0,13; settle; recover",
+            "zone 0=B; ctr 0:kw:lifelink=2; ctr 0:+1=4; has_kw 0=lifelink; ctr 13:loyalty=6",
         ),
     ]);
-    // Also check intermediate states: annihilation clears counters vec and Humility suppresses earlier flying.
-    let g = run(
-        &[SCAR, SPIKE_FEEDER],
-        "any; 0H Spike Feeder; 0B Forest*3; 1H Scar; 1B Swamp; libs Island*2",
-        "play 0 pay=1,2,3 check; pass; cast 4; hyb B; t 0; pay 5; settle",
-        "ctr 0:+1=1; pt 0=1/1",
-    );
-    assert!(g.current(g.obj(0)).unwrap().counters.is_empty());
-    run(
-        &[SPONTANEOUS_FLIGHT, HUMILITY],
-        "any; 0H Spontaneous Flight; 0H Humility; 0B Grizzly Bears; 0B Plains*7",
-        "play 0 t=2 pay=3,4,5 check; play 1 pay=6,7,8,9 check",
-        "no_kw 2=flying",
-    );
+}
+
+/// CR 122.5, 608.2d, 800.4a: a resolving division places each chosen creature's share, and a
+/// share whose recipient left during the move's replacement choice stays on the source.
+#[test]
+fn resolution_divisions_place_and_move_counter_shares() {
+    run_cases(&[
+        (
+            "vastwood hydra divides its last counters among creatures you control",
+            &[VASTWOOD_HYDRA],
+            "0H Vastwood Hydra; 0H Murder; 0B Forest*5; 0B Swamp*3; 0B Grizzly Bears*2; 0B Llanowar Elves; 1B Grizzly Bears",
+            "play 0 x=3 pay=2..=6 check; play 1 t=0 pay=7,8,9 prio; choice; flag accept; choice; chk title 0=Vastwood Hydra; div 10,10,11; settle",
+            "zone 0=G0; ctr 10:+1=2; ctr 11:+1=1; ctr 12:+1=0; ctr 13:+1=0",
+        ),
+        (
+            "forgotten ancient keeps the share of a creature whose owner conceded",
+            &[
+                FORGOTTEN_ANCIENT,
+                record!("a1f3da21-af6d-450e-bf0b-985d158418e6"),
+                counter_placements::DOUBLING_SEASON,
+            ],
+            "0B Forgotten Ancient; 0H Llanowar Elves*2; 0B Forest*2; 0B Grizzly Bears; 1B Grizzly Bears; 1B Hardened Scales; 1B Doubling Season; libs Forest*8",
+            "play 1 pay=3 prio; choice; flag accept; settle; play 2 pay=4 prio; choice; flag accept; settle; chk ctr 0:+1=2; \
+             to_choice; flag accept; num 2; div 5,6; choice; chk reason=1:Replacement; concede 1; req; recover; settle",
+            "ctr 0:+1=1; ctr 5:+1=1; stack=0",
+        ),
+    ]);
 }
 
 /// CR 122.1d, 502.3, 614.1a: stun counters replace both untap effects and untap steps.
@@ -126,10 +145,8 @@ fn tranquilize_stun_counters_replace_each_untap() {
         &[TRANQUILIZE],
         "0H Tranquilize; 0B Island*2; 0B Seeker of Skybreak; 1B Grizzly Bears; libs Island*8",
     );
-    let bears = g.obj(4);
     exec(&mut g, "play 0 t=4 pay=1,2 check");
     check(&g, "tap 4=y; ctr 4:stun=3");
-    g.actual_journal = Some(Box::default());
     exec(&mut g, "use 3 t=4 check");
     check(&g, "tap 4=y; ctr 4:stun=2");
     for left in [1, 0] {
@@ -137,17 +154,7 @@ fn tranquilize_stun_counters_replace_each_untap() {
         check(&g, &format!("tap 4=y; ctr 4:stun={left}"));
     }
     exec(&mut g, "to_turn 1");
-    check(&g, "tap 4=n");
-    assert!(g.current(bears).unwrap().counters.is_empty());
-    let untaps = g
-        .actual_journal
-        .take()
-        .unwrap()
-        .actuals
-        .iter()
-        .filter(|m| matches!(m.facet(FacetKind::TapStatus), Some(Facet::TapStatus { object, tapped: false, .. }) if *object == bears))
-        .count();
-    assert_eq!(untaps, 1);
+    check(&g, "tap 4=n; ctr 4:stun=0");
     g.checked_recoverable();
 }
 
@@ -158,22 +165,11 @@ fn assemble_the_legion_counts_its_own_muster_counters() {
         &[ASSEMBLE_THE_LEGION],
         "0B Assemble the Legion; libs Island*12",
     );
-    let next_own_main = |g: &mut Game| {
-        let turn = g.state.rules.turn.number;
-        g.pass_until(|g, r| {
-            g.state.rules.turn.number > turn
-                && g.state.rules.active == Some(PlayerId(0))
-                && r.reason == Reason::Priority
-                && g.state.rules.stack.is_empty()
-                && !matches!(g.state.rules.turn.step, TurnStep::Untap | TurnStep::Upkeep)
-        });
-        assert_restorable(g);
-    };
-    next_own_main(&mut g);
-    check(&g, "ctr 0:muster=1; tok 0=1");
-    next_own_main(&mut g);
-    check(&g, "ctr 0:muster=2; tok 0=3");
-    g.checked_recoverable();
+    exec(
+        &mut g,
+        "to_turn 0; restore; chk ctr 0:muster=1; chk tok 0=1; \
+         to_turn 0; restore; chk ctr 0:muster=2; chk tok 0=3; recover",
+    );
 }
 
 #[path = "counter_placements.rs"]

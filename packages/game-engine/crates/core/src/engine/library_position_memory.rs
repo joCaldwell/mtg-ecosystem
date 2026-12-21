@@ -17,6 +17,14 @@ impl RulesTxn {
         remember_revealed_library_top(self, object)
     }
 
+    /// CR 401.4: cards that enter one library together from other zones
+    /// take an order no other seat sees, so none of their positions stay
+    /// known.
+    #[inline]
+    pub(super) fn forget_batched_library_entrants(&mut self, occurrences: &[OccurrenceResult]) {
+        forget_batched_library_entrants(self, occurrences)
+    }
+
     #[inline]
     pub(crate) fn known_library_positions(
         &self,
@@ -48,6 +56,15 @@ impl RulesTxn {
 }
 
 fn update_library_position_memory(txn: &mut RulesTxn, event: &ProposedEvent, actual: &EventFacts) {
+    if txn
+        .state
+        .knowledge
+        .visibility
+        .iter()
+        .all(|k| k.public_tucked_cards.is_empty() && k.looked_library.is_empty())
+    {
+        return;
+    }
     // A found card can leave from an unknown position. Publishing an
     // observed shift would disclose where the hidden selection was.
     let disturbed_library = actual
@@ -95,8 +112,14 @@ fn update_library_position_memory(txn: &mut RulesTxn, event: &ProposedEvent, act
         }
     };
     for knowledge in &mut txn.state.knowledge.visibility {
-        knowledge.public_tucked_cards.retain(retained);
-        knowledge.looked_library.retain(retained);
+        let drop_public = knowledge.public_tucked_cards.iter().any(|id| !retained(id));
+        let drop_looked = knowledge.looked_library.iter().any(|id| !retained(id));
+        if drop_public {
+            knowledge.public_tucked_cards.retain(retained);
+        }
+        if drop_looked {
+            knowledge.looked_library.retain(retained);
+        }
     }
 }
 fn forget_straddled_library_positions(
@@ -104,16 +127,21 @@ fn forget_straddled_library_positions(
     owner: PlayerId,
     placed: &BTreeSet<CardId>,
 ) {
-    let library = txn
+    if txn
         .state
-        .rules
-        .libraries
-        .get(&owner)
-        .cloned()
-        .unwrap_or_default();
+        .knowledge
+        .visibility
+        .iter()
+        .all(|k| k.public_tucked_cards.is_empty() && k.looked_library.is_empty())
+    {
+        return;
+    }
+    let Some(library) = txn.state.rules.libraries.get(&owner) else {
+        return;
+    };
     let mut above = 0;
     let mut forgotten = BTreeSet::new();
-    for card in &library {
+    for card in library {
         if placed.contains(card) {
             above += 1;
             if placed.len() > 1 {
@@ -123,15 +151,76 @@ fn forget_straddled_library_positions(
             forgotten.insert(*card);
         }
     }
+    if forgotten.is_empty() {
+        return;
+    }
     let retained = |id: &ObjectId| !forgotten.contains(&id.card);
     for knowledge in &mut txn.state.knowledge.visibility {
-        knowledge.public_tucked_cards.retain(retained);
-        knowledge.looked_library.retain(retained);
+        let drop_public = knowledge.public_tucked_cards.iter().any(|id| !retained(id));
+        let drop_looked = knowledge.looked_library.iter().any(|id| !retained(id));
+        if drop_public {
+            knowledge.public_tucked_cards.retain(retained);
+        }
+        if drop_looked {
+            knowledge.looked_library.retain(retained);
+        }
     }
 }
 fn remember_revealed_library_top(txn: &mut RulesTxn, object: ObjectId) {
     for knowledge in &mut txn.state.knowledge.visibility {
-        knowledge.public_tucked_cards.insert(object);
+        if !knowledge.public_tucked_cards.contains(&object) {
+            knowledge.public_tucked_cards.insert(object);
+        }
+    }
+}
+fn forget_batched_library_entrants(txn: &mut RulesTxn, occurrences: &[OccurrenceResult]) {
+    if txn
+        .state
+        .knowledge
+        .visibility
+        .iter()
+        .all(|k| k.public_tucked_cards.is_empty() && k.looked_library.is_empty())
+    {
+        return;
+    }
+    let mut entrants: BTreeMap<PlayerId, BTreeSet<ObjectId>> = BTreeMap::new();
+    let moves = occurrences
+        .iter()
+        .flat_map(|o| o.actual.movement.iter().chain(&o.actual.movements));
+    for m in moves {
+        if let (Zone::Library { owner }, false) =
+            (m.destination, matches!(m.from, Zone::Library { .. }))
+        {
+            entrants.entry(owner).or_default().insert(m.successor);
+        }
+    }
+    let forgotten: BTreeSet<_> = entrants
+        .into_values()
+        .filter(|e| e.len() > 1)
+        .flatten()
+        .collect();
+    if forgotten.is_empty() {
+        return;
+    }
+    for knowledge in &mut txn.state.knowledge.visibility {
+        let drop_public = knowledge
+            .public_tucked_cards
+            .iter()
+            .any(|id| forgotten.contains(id));
+        let drop_looked = knowledge
+            .looked_library
+            .iter()
+            .any(|id| forgotten.contains(id));
+        if drop_public {
+            knowledge
+                .public_tucked_cards
+                .retain(|id| !forgotten.contains(id));
+        }
+        if drop_looked {
+            knowledge
+                .looked_library
+                .retain(|id| !forgotten.contains(id));
+        }
     }
 }
 fn known_library_positions(
@@ -140,9 +229,15 @@ fn known_library_positions(
 ) -> Result<Vec<KnownLibraryPosition>, String> {
     let seat = &txn.state.knowledge.visibility[viewer.0 as usize];
     // CR 701.20e: what this seat alone looked at joins what every seat saw.
+    // CR 401.5: private and public tops are live, never remembered here.
+    let tops = txn.visible_tops(viewer)?;
+    if seat.public_tucked_cards.is_empty() && seat.looked_library.is_empty() && tops.is_empty() {
+        return Ok(vec![]);
+    }
     let knowledge: BTreeSet<_> = seat
         .public_tucked_cards
         .union(&seat.looked_library)
+        .chain(&tops)
         .collect();
     let mut rows = Vec::with_capacity(knowledge.len());
     for id in knowledge {
@@ -424,6 +519,15 @@ fn known_hand_cards(txn: &RulesTxn) -> Vec<ObjectId> {
         .collect()
 }
 fn forget_departed_hand_cards(txn: &mut RulesTxn, before: Vec<ObjectId>) -> Result<(), String> {
+    if txn
+        .state
+        .knowledge
+        .visibility
+        .iter()
+        .all(|k| k.revealed_hand.is_empty() && k.looked_hand.is_empty())
+    {
+        return Ok(());
+    }
     let mut departures = vec![];
     for id in before {
         let current = txn.state.rules.objects.get(&id.card);
@@ -443,7 +547,24 @@ fn forget_departed_hand_cards(txn: &mut RulesTxn, before: Vec<ObjectId>) -> Resu
         });
         departures.push((card.owner, public.then(|| card.oracle_id.clone())));
     }
-    let live: Vec<_> = (0..4).map(|p| txn.is_live(PlayerId(p))).collect();
+    let live: [bool; 4] = std::array::from_fn(|p| txn.is_live(PlayerId(p as u8)));
+    let needs_forget = |memory: &BTreeMap<PlayerId, BTreeMap<String, u32>>| {
+        if memory.is_empty() {
+            return false;
+        }
+        if memory
+            .iter()
+            .any(|(owner, rows)| rows.is_empty() || !live[owner.0 as usize])
+        {
+            return true;
+        }
+        departures.iter().any(|(owner, identity)| {
+            memory.get(owner).is_some_and(|rows| match identity {
+                Some(oracle) => rows.contains_key(oracle),
+                None => !rows.is_empty(),
+            })
+        })
+    };
     // CR 701.20e: what one seat looked at is consumed by the same rule.
     let forget = |memory: &mut BTreeMap<PlayerId, BTreeMap<String, u32>>| {
         for (owner, identity) in &departures {
@@ -463,8 +584,14 @@ fn forget_departed_hand_cards(txn: &mut RulesTxn, before: Vec<ObjectId>) -> Resu
         memory.retain(|owner, rows| !rows.is_empty() && live[owner.0 as usize]);
     };
     for knowledge in &mut txn.state.knowledge.visibility {
-        forget(&mut knowledge.revealed_hand);
-        forget(&mut knowledge.looked_hand);
+        let change_revealed = needs_forget(&knowledge.revealed_hand);
+        let change_looked = needs_forget(&knowledge.looked_hand);
+        if change_revealed {
+            forget(&mut knowledge.revealed_hand);
+        }
+        if change_looked {
+            forget(&mut knowledge.looked_hand);
+        }
     }
     Ok(())
 }
@@ -540,6 +667,23 @@ fn remember_looked_hand_cards(
     Ok(())
 }
 fn known_hand_rows(txn: &RulesTxn, viewer: PlayerId) -> Result<Vec<(PlayerId, String)>, String> {
+    let seat = txn
+        .state
+        .knowledge
+        .visibility
+        .get(viewer.0 as usize)
+        .ok_or("invalid viewer")?;
+    if seat.revealed_hand.is_empty()
+        && seat.looked_hand.is_empty()
+        && txn
+            .state
+            .knowledge
+            .visibility
+            .iter()
+            .all(|other| other.revealed_hand.is_empty())
+    {
+        return Ok(vec![]);
+    }
     let mut counts = BTreeMap::<(PlayerId, String), u32>::new();
     for (owner, oracle) in txn.publicly_searched_hand(viewer)? {
         *counts.entry((owner, oracle)).or_default() += 1;

@@ -16,6 +16,7 @@ use std::cell::{Cell, RefCell};
 pub(crate) struct VarIds {
     depth: Cell<u32>,
     named: RefCell<Vec<(String, u32)>>,
+    chosen_opponents: RefCell<std::collections::BTreeMap<String, u32>>,
 }
 
 impl VarIds {
@@ -42,6 +43,21 @@ impl VarIds {
             ids: self,
             id: self.depth.get(),
         }
+    }
+
+    /// Whether this exact lexical member was bound by "choose an opponent".
+    pub(crate) fn chosen_opponent(&self, id: u32) -> bool {
+        self.named
+            .borrow()
+            .iter()
+            .any(|(path, member)| *member == id && self.opponent_at(path) == Some(id))
+    }
+
+    /// CR 608.2d: control wraps the instructions after their lexical ids
+    /// are released. Keep the assignment for the account's exact choice
+    /// path until the block is done. The inspection fold scopes its readers.
+    pub(crate) fn opponent_at(&self, path: &str) -> Option<u32> {
+        self.chosen_opponents.borrow().get(path).copied()
     }
 
     pub(crate) fn named(&self, path: &str) -> Option<u32> {
@@ -75,6 +91,15 @@ impl BoundId<'_> {
         id
     }
 
+    /// Keep the opponent's member in scope for the following instructions.
+    pub(crate) fn name_opponent(&self, path: &str) {
+        self.name(path);
+        self.ids
+            .chosen_opponents
+            .borrow_mut()
+            .insert(path.to_owned(), self.id);
+    }
+
     /// A repeated printed group can name the same proved sequence member.
     pub(crate) fn name(&self, path: &str) {
         self.ids.named.borrow_mut().push((path.to_owned(), self.id));
@@ -89,27 +114,5 @@ impl Drop for BoundId<'_> {
         let depth = self.ids.depth.get().min(self.id);
         self.ids.depth.set(depth);
         self.ids.named.borrow_mut().retain(|(_, id)| *id < depth);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::VarIds;
-
-    #[test]
-    fn nested_ids_differ_and_siblings_reuse() {
-        let vars = VarIds::default();
-        {
-            let outer = vars.bind();
-            let inner = vars.bind();
-            assert_eq!((outer.id(), inner.id()), (0, 1));
-        }
-        let sibling = vars.bind();
-        assert_eq!(sibling.id(), 0);
-        drop(sibling);
-        // A pair dropped front to back still frees both ids.
-        let pair = (vars.bind(), vars.bind());
-        drop(pair);
-        assert_eq!(vars.bind().id(), 0);
     }
 }

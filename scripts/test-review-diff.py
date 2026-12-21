@@ -78,12 +78,13 @@ class ListingTests(unittest.TestCase):
             tags = [{'type': 'object', 'properties': {'kind': {'const': 'fixed'}, field: {'type': 'integer'}}}]
             if extra_tag:
                 tags.append({'type': 'object', 'properties': {'kind': {'const': extra_tag}}})
-            return {'schema': {'protocol_version': 2, 'routes': [],
-                               'command': {'properties': {'verb': {'$ref': '#/definitions/Amount'}},
-                                           'definitions': {'Amount': {'oneOf': tags}}}},
+            return {'schema': {'$schema': 'http://json-schema.org/draft-07/schema#', 'protocol_version': 2, 'routes': [],
+                               'roots': {'command': {'$ref': '#/$defs/CommandEnvelope'}},
+                               '$defs': {'CommandEnvelope': {'properties': {'verb': {'$ref': '#/$defs/Amount'}}},
+                                         'Amount': {'oneOf': tags}}},
                     'bootstrap': {'properties': {'seat': {'enum': ['a', 'b']}}}}
         names = rd.sdk_names(export(), {})
-        self.assertLessEqual({'root:command', 'root:command.verb', 'Amount', 'Amount.kind', 'Amount.kind=fixed',
+        self.assertLessEqual({'root:command', 'root:command.verb', 'CommandEnvelope', 'Amount', 'Amount.kind', 'Amount.kind=fixed',
                               'Amount.amount', 'root:bootstrap.seat=a', 'root:presentation'}, names)
         new = rd.sdk_names(export('var', field='value'), {})
         self.assertEqual((sorted(new - names), sorted(names - new)),
@@ -108,6 +109,28 @@ class MergeBaseTests(unittest.TestCase):
                 rd.merge_base(repo)
             run('update-ref', 'refs/remotes/origin/main', 'work')
             self.assertRegex(rd.merge_base(repo), r'^[0-9a-f]{40}$')
+            schema_dir = repo / 'packages/game-server/sdk/schema'
+            schema_dir.mkdir(parents=True)
+            (schema_dir / 'protocol.schema.json').write_text('{"protocol_version":2}\n')
+            (schema_dir / 'bootstrap.schema.json').write_text('{"properties":{}}\n')
+            run('add', '.')
+            run('commit', '-q', '-m', 'schemas')
+            self.assertEqual(rd.tracked_export('HEAD', cwd=repo), {'schema': {'protocol_version': 2}, 'bootstrap': {'properties': {}}})
+            # --cached reads tracked snapshots directly, ignoring any stale mtg-server and never writing sdk-schema-exports.
+            self.assertEqual(rd.worktree_tracked_export(cwd=repo), {'schema': {'protocol_version': 2}, 'bootstrap': {'properties': {}}})
+            cache = rd.sdk_cache(cwd=repo)
+            self.assertFalse(cache.exists())
+            orig_root, orig_git = rd.ROOT, rd.git
+            try:
+                rd.ROOT = repo
+                rd.git = lambda *a, cwd=repo, check=True: orig_git(*a, cwd=repo, check=check)
+                (repo / 'packages/game-server/tools').mkdir(parents=True)
+                (repo / 'packages/game-server/tools/presentation.schema.json').write_text('{}\n')
+                self.assertEqual(rd.sdk_changes('HEAD', Path('/nonexistent/stale-mtg-server'),
+                                                head_export=rd.worktree_tracked_export(cwd=repo), persist=False), ([], []))
+                self.assertFalse(cache.exists())
+            finally:
+                rd.ROOT, rd.git = orig_root, orig_git
 
 
 if __name__ == '__main__':

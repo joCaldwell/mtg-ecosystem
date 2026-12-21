@@ -1,16 +1,16 @@
 //! Event witnesses identify what happened. The trigger invocation's event
 //! binding owns the captured objects, their frozen facts and their seat handles.
 use super::*;
-mod collect;
+pub mod collect;
 mod invariants;
 mod order_reads;
+pub(in crate::engine) use order_reads::TriggerReads;
 mod placement;
+mod state_triggers;
 mod witness;
-use crate::query::{self, ObjectFacts, Tri};
+use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{
-    self, Atom, EventAmountRole, EventObjectRole, EventPattern, PlayerExpr, Pred, Ref,
-};
+use mtg_contracts::kir::{self, Atom, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref};
 use std::borrow::Cow;
 
 mod grouping;
@@ -23,6 +23,7 @@ pub struct TriggerId(pub u64);
 pub fn is_zero(value: &u64) -> bool {
     *value == 0
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingTrigger {
@@ -51,6 +52,9 @@ pub struct PendingTrigger {
     /// triggered, last known once it leaves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) grantor: Option<Box<actions::GrantorFacts>>,
+    /// CR 303.4m, 603.10a: the host as observed by this event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) enchanted_player: Option<PlayerId>,
     /// CR 603.2d: which additional time this ability triggered on its
     /// occurrence (0 for the first).
     #[serde(default, skip_serializing_if = "crate::engine::state::is_zero_count")]
@@ -68,6 +72,13 @@ impl PendingTrigger {
             witness: &self.witness,
             binding: &self.binding,
         }
+    }
+    /// CR 113.7: whether a granted trigger was granted by the object that
+    /// has it, as recorded when it triggered.
+    pub(super) fn own_grant(&self) -> bool {
+        self.grantor
+            .as_deref()
+            .is_some_and(|grantor| grantor.granted_by(self.source, &self.source_handles))
     }
     fn source_id(&self) -> Result<ObjectId, String> {
         self.source
@@ -91,7 +102,17 @@ impl PendingTrigger {
 }
 
 impl TriggerInstance<'_> {
-    fn validate_binding(&self, txn: &RulesTxn) -> Result<(), String> {
+    fn validate_binding(
+        &self,
+        txn: &RulesTxn,
+        enchanted_player: Option<PlayerId>,
+    ) -> Result<(), String> {
+        if enchanted_player.is_some_and(|p| {
+            !txn.state.rules.original_seating.contains(&p)
+                || !matches!(self.ability, EffectiveTriggerAbility::Intrinsic { .. })
+        }) {
+            return Err("invalid enchanted player evidence".into());
+        }
         let definition = if matches!(self.witness, TriggerEventWitness::Grouped { .. })
             || self.witness.shared_counter_change().is_some()
         {
@@ -102,8 +123,11 @@ impl TriggerInstance<'_> {
         self.binding.validate(
             txn,
             self.witness,
-            definition.as_ref().map(|row| row.condition.pattern()),
-            self.controller,
+            definition.as_ref().and_then(|row| row.condition.event()),
+            PlayerView {
+                you: self.controller,
+                enchanted_player,
+            },
         )
     }
 }
@@ -121,6 +145,7 @@ pub struct TriggerPlacement {
 /// Batch occurrences and completed casts have independent identity domains.
 /// The untagged batch alternative preserves the existing {batch,path} bytes;
 /// cast IDs name the real SpellCast event, not an invented event-group slot.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum TriggerOccurrenceId {
@@ -136,6 +161,14 @@ pub enum TriggerOccurrenceId {
     Activation(ActivationOccurrenceId),
     /// CR 705.2: the identity allocated to the settled random instruction.
     Random(RandomOccurrenceId),
+    /// CR 603.8: a state trigger names its source incarnation, so one
+    /// instance per ability and incarnation is pending or on the stack.
+    State(StateOccurrenceId),
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StateOccurrenceId {
+    pub state_source: ObjectId,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -253,6 +286,18 @@ pub struct TriggerUse {
     pub key: copiable_identity::ValuesKey,
     pub ability: u32,
 }
+/// CR 603.2h: `player` took the action "Do this only once each turn"
+/// indicates this turn, through this incarnation's intrinsic ability on this
+/// face (CR 400.7). The key is [`TriggerUse`]'s plus the source's
+/// controller, so a new controller has a fresh allowance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionUse {
+    pub source: ObjectId,
+    pub key: copiable_identity::ValuesKey,
+    pub ability: u32,
+    pub player: PlayerId,
+}
 testkit_fields! {
     /// Frozen CR 601.2i event facts. The caster is not the active player.
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -365,9 +410,7 @@ impl<'a> SharedValues<'a> {
         characteristic: kir::SharedCharacteristic,
     ) -> Result<Self, String> {
         Ok(match characteristic {
-            kir::SharedCharacteristic::Name => {
-                Self::Names(fact_name(txn, facts)?.into_iter().collect())
-            }
+            kir::SharedCharacteristic::Name => Self::Names(txn.fact_names(facts)?),
             kir::SharedCharacteristic::CreatureType => {
                 let mut types = CreatureTypeSet::default();
                 types.add(&facts.characteristics);
@@ -392,23 +435,16 @@ impl<'a> SharedValues<'a> {
     }
 }
 
-/// CR 707.2, 708.2a: use the recorded battlefield face and copy, even
-/// after the permanent has left. A face-down permanent has no name.
-fn fact_name<'a>(txn: &'a RulesTxn, facts: &ObjectBefore) -> Result<Option<&'a str>, String> {
-    if facts.face_down.is_some() {
-        return Ok(None);
-    }
-    let name = txn.fact_definition(facts)?.name.as_str();
-    Ok((!name.is_empty()).then_some(name))
-}
-
 /// CR 106.6, 903.3: whether a mana-spent trigger's spell predicate holds of
 /// the cast spell. Set comparisons read the witness; every other
 /// atom reads the spell's frozen facts on the stack (CR 601.2i), its mana
 /// value counting each X (CR 202.3e).
 fn spent_on(txn: &RulesTxn, spell: &Pred, cast: &CastOccurrence, you: PlayerId) -> bool {
     // CR 707.12: a cast copy of a card is no card (`token`).
-    let copy = txn.state.rules.tokens.contains_key(&cast.spell.object.card);
+    let spent = || Frozen {
+        live: true,
+        ..txn.frozen_event_fact(&cast.spell)
+    };
     let mana_value = cast.spell.characteristics.stack_mana_value(cast.x.as_ref());
     let identity = |_: &Ref| None;
     let mut comparisons = cast.comparison_types.iter();
@@ -421,14 +457,30 @@ fn spent_on(txn: &RulesTxn, spell: &Pred, cast: &CastOccurrence, you: PlayerId) 
             .is_some_and(|types| types.shared_by(&cast.spell.characteristics)),
         atom => spell_facts_hold(
             &Pred(vec![atom.clone()]),
-            &cast.spell,
+            spent(),
             Some(&mana_value),
-            copy,
-            you,
-            true,
+            you.into(),
             &identity,
         ),
     })
+}
+
+/// CR 102.1, 102.3, 500.1: an event occurring now is in an event trigger's
+/// turn window for `controller`, by the active player. With no active player
+/// (CR 800.4j) no window holds: a player who has left is no one's opponent.
+fn in_turn_window(
+    txn: &RulesTxn,
+    window: Option<mtg_contracts::TurnWindow>,
+    controller: PlayerId,
+) -> bool {
+    let active = txn.state.rules.active;
+    match window {
+        None => true,
+        Some(mtg_contracts::TurnWindow::Controller) => active == Some(controller),
+        Some(mtg_contracts::TurnWindow::Opponent) => {
+            active.is_some_and(|p| p != controller && txn.is_live(p))
+        }
+    }
 }
 
 /// CR 603.7e: the producer a unit's delayed trigger names.
@@ -450,11 +502,9 @@ impl RulesTxn {
 }
 
 fn mana_producer_facts(txn: &RulesTxn, source: ObjectId) -> Result<ObjectBefore, String> {
-    let ledger = &txn.state.rules.mana_origin_facts;
-    match ledger.binary_search_by_key(&source, |fact| fact.object) {
-        Ok(at) => Ok(ledger[at].clone()),
-        Err(_) => txn.object_before(source),
-    }
+    last_known::departed(txn, source)
+        .cloned()
+        .map_or_else(|| txn.object_before(source), Ok)
 }
 
 /// Whether some pool holds a unit whose delayed trigger names `object`.
@@ -467,13 +517,6 @@ pub(crate) fn pools_mana_from(rules: &state::RulesTables, object: ObjectId) -> b
                 .is_some_and(|(_, o)| o == origin)
         })
     })
-}
-
-/// CR 106.4: emptied mana takes its delayed triggers with it.
-pub(crate) fn forget_spent_origins(rules: &mut state::RulesTables) {
-    let mut ledger = std::mem::take(&mut rules.mana_origin_facts);
-    ledger.retain(|fact| pools_mana_from(rules, fact.object));
-    rules.mana_origin_facts = ledger;
 }
 
 fn type_comparison_sets(spell: &Pred) -> impl Iterator<Item = &kir::SetExpr> {
@@ -555,6 +598,10 @@ impl EventBinding {
                     None => observers.object_before(evidence.id)?,
                 },
             };
+            // CR 406.3a: a face-down exiled card is a hidden object, never a successor.
+            if role == EventObjectRole::ZoneChangeSuccessor && facts.exiled_face_down.is_some() {
+                continue;
+            }
             binding.objects.insert(
                 role,
                 EventObjectBinding {
@@ -605,7 +652,7 @@ impl EventBinding {
         &self,
         witness: &TriggerEventWitness,
         pattern: Option<&EventPattern>,
-        controller: PlayerId,
+        controller: PlayerView,
     ) -> bool {
         let (Some(change), Some(pattern)) = (witness.shared_counter_change(), pattern) else {
             return self.amounts == witness.amount_bindings();
@@ -655,12 +702,8 @@ impl EventBinding {
     /// CR 701.54a: likewise the permanent an action chose, as chosen.
     pub(super) fn departure_facts(&self, role: EventObjectRole) -> Option<&ObjectBefore> {
         let facts = self.objects.get(&role)?.facts.as_ref();
-        (matches!(
-            role,
-            EventObjectRole::Died | EventObjectRole::LeftBattlefield | EventObjectRole::Chosen
-        ) && facts.zone == Zone::Battlefield
-            && facts.phased_out.is_none())
-        .then_some(facts)
+        (frozen_role(role) && facts.zone == Zone::Battlefield && facts.phased_out.is_none())
+            .then_some(facts)
     }
 
     /// CR 608.2h: information refers to the object in its expected zone,
@@ -752,7 +795,7 @@ impl EventBinding {
         game: &RulesTxn,
         witness: &TriggerEventWitness,
         pattern: Option<&EventPattern>,
-        controller: PlayerId,
+        controller: PlayerView,
     ) -> Result<(), String> {
         if self.players != witness.player_bindings(self.frozen_controller(witness))
             || !self.valid_amounts(witness, pattern, controller)
@@ -833,6 +876,7 @@ impl EventBinding {
 
 /// The payment a resolving `IfPays` made, read from its committed occurrence
 /// (CR 118.12): the mana paid, the life paid, or the object acted on.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "paid", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PaidResolutionCost {
@@ -908,6 +952,7 @@ impl PaidResolutionCost {
 
 /// Actual trigger-event evidence, independent of whether the event has an object.
 /// Source/controller facts are frozen separately at collection (CR 603.3a).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TriggerEventWitness {
@@ -959,16 +1004,12 @@ pub enum TriggerEventWitness {
         /// CR 702.149a: another creature of greater power was declared too.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         outpowered: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        attached_player: Option<PlayerId>,
     },
     AttackDeclared {
         player: PlayerId,
         attackers: Vec<DeclaredAttacker>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         per_defender: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        attached_player: Option<PlayerId>,
     },
     AttackerUnblocked {
         attacker: Box<ObjectBefore>,
@@ -1030,6 +1071,9 @@ pub enum TriggerEventWitness {
         controller_at_match: PlayerId,
         member: EventId,
     },
+    /// CR 603.8: a state trigger has no event; its condition held for its
+    /// source when the game checked.
+    State,
     /// CR 705.2: only a called flip supplies this witness.
     CoinFlip {
         player: PlayerId,
@@ -1167,6 +1211,7 @@ pub struct GroupMember {
 
 /// The choice made at CR 508.1b for one committed attacker. CR 508.5
 /// identifies the defending player even when the attack names a planeswalker.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AttackDestination {
@@ -1376,7 +1421,8 @@ impl TriggerEventWitness {
             | Self::AbilityActivated { .. }
             | Self::CardDrawn { .. }
             | Self::ResolutionPaid { .. }
-            | Self::ResolutionPerformed { .. } => None,
+            | Self::ResolutionPerformed { .. }
+            | Self::State => None,
         }
     }
     fn binding_evidence<'a>(
@@ -1443,7 +1489,11 @@ impl TriggerEventWitness {
                 return Some(appearance(*object, Zone::Battlefield));
             }
             (Self::ZoneChange { change, .. }, Role::ZoneChangeSuccessor)
-                if self.enters() || self.dies() =>
+                if self.enters()
+                    || self.dies()
+                    // CR 400.7e, 603.6c: a leave's card in public exile;
+                    // the binding never resolves to a face-down card.
+                    || self.leaves() && change.destination == Zone::Exile =>
             {
                 return Some(appearance(change.successor, change.destination));
             }
@@ -1519,6 +1569,21 @@ impl TriggerEventWitness {
         txn: &RulesTxn,
         role: EventObjectRole,
     ) -> Result<Vec<ObjectId>, String> {
+        // CR 508.1m, 611.2c: leaving combat alone does not take an
+        // attacker out of the declaration the trigger observed.
+        if role == EventObjectRole::Attacked
+            && let Self::AttackDeclared {
+                attackers,
+                per_defender: false,
+                ..
+            } = self
+        {
+            return Ok(attackers
+                .iter()
+                .map(|row| row.attacker.object)
+                .filter(|id| txn.is_battlefield_object(*id))
+                .collect());
+        }
         let Self::Grouped { members, .. } = self else {
             return Err("missing grouped event witness".into());
         };
@@ -1599,6 +1664,13 @@ impl TriggerEventWitness {
             (Self::BecameTarget { actor, .. }, Role::TargetingPlayer) => Some(*actor),
             (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
                 Some(attacker.controller)
+            }
+            // CR 508.3e: a planeswalker attack never names its controller here.
+            (Self::AttackDeclared { .. }, Role::DefendingPlayer) => {
+                match self.attack_defender_key()? {
+                    AttackDefenderKey::Player(player) => Some(player),
+                    AttackDefenderKey::Planeswalker(_) => None,
+                }
             }
             (Self::CreatureAttacked { defender, .. }, Role::DefendingPlayer) => {
                 Some(defender.defending_player())
@@ -1691,16 +1763,24 @@ impl TriggerEventWitness {
         matches!(self, Self::PermanentLeftGame { .. })
             || matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && m.destination != Zone::Battlefield)
     }
+    /// CR 603.6c: a leave whose card was put into `to` (none: any zone).
+    /// A permanent leaving the game names no zone.
+    fn leaves_to(&self, to: Option<kir::HistoryZone>, you: PlayerId) -> bool {
+        self.leaves()
+            && to.is_none_or(|to| {
+                matches!(self, Self::ZoneChange { change: m, .. }
+                    if history_query::zone_matches(to, Some(m.destination), you))
+            })
+    }
     /// CR 603.10a: a card moved out of a graveyard.
     pub(super) fn leaves_graveyard(&self) -> bool {
         matches!(self, Self::ZoneChange { change: m, .. } if matches!(m.from, Zone::Graveyard { .. }))
     }
-    /// CR 603.2: a move only [`kir::EventPattern::Moves`] observes: out of a
-    /// graveyard, or into one from anywhere but the battlefield.
-    pub(super) fn moves_off_battlefield(&self) -> bool {
+    /// CR 603.6c, 603.10a: a move into or out of a graveyard.
+    pub(super) fn involves_graveyard(&self) -> bool {
         self.leaves_graveyard()
             || matches!(self, Self::ZoneChange { change: m, .. }
-                if m.from != Zone::Battlefield && matches!(m.destination, Zone::Graveyard { .. }))
+                if matches!(m.destination, Zone::Graveyard { .. }))
     }
     pub(super) fn dies(&self) -> bool {
         matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && matches!(m.destination, Zone::Graveyard { .. }))
@@ -1709,12 +1789,39 @@ impl TriggerEventWitness {
         matches!(self, Self::TokenEntered { .. } | Self::Entered { .. })
             || matches!(self, Self::ZoneChange { change: m, .. } if m.destination == Zone::Battlefield && m.from != Zone::Battlefield)
     }
+
+    /// CR 603.6a, 400.7: read the move's origin even for a face-down entry
+    /// from exile. A permanent cast from a graveyard enters from the stack.
+    /// CR 111.1, 111.13: a created token enters without a zone move; a
+    /// resolving permanent-spell copy moves from the stack, uncreated.
+    fn entry_from_holds(
+        &self,
+        from: Option<kir::HistoryZone>,
+        created: bool,
+        you: PlayerId,
+    ) -> bool {
+        if created
+            && !matches!(
+                self,
+                Self::TokenEntered { .. } | Self::Entered { movement: None, .. }
+            )
+        {
+            return false;
+        }
+        let Some(zone) = from else { return true };
+        let origin = match self {
+            Self::ZoneChange { change, .. } => Some(change.from),
+            Self::Entered { movement, .. } => movement.as_ref().map(|m| m.from),
+            _ => None,
+        };
+        origin.is_some_and(|origin| cast_zone_holds(Some(zone), None, origin, you))
+    }
 }
 /// CR 603.10: the facts an event froze for its object, read as the object
 /// was at that moment: the entering permanent, the declared attacker, the
 /// cast spell or the damage source's battlefield appearance.
 pub(super) struct Frozen<'a> {
-    pub(super) name: Option<&'a str>,
+    pub(super) names: Option<Vec<&'a str>>,
     pub(super) facts: &'a ObjectBefore,
     pub(super) token: bool,
     pub(super) live: bool,
@@ -1725,13 +1832,15 @@ impl ObjectFacts for Frozen<'_> {
     fn zone(&self) -> Zone {
         self.facts.zone
     }
+    // CR 122.1, 603.2, 608.2h: use the recorded appearance even if the object has changed.
+    fn counters(&self, kind: Option<&kir::CounterKind>) -> Option<Quantity> {
+        Some(self.facts.counter_balance(kind))
+    }
     fn owner(&self) -> Option<PlayerId> {
         Some(self.facts.owner)
     }
-    fn commander_for(&self, player: Option<PlayerId>) -> Tri {
-        self.commander
-            .is_some_and(|owner| player.is_none_or(|player| owner == player))
-            .into()
+    fn commander_owner(&self) -> Option<Option<PlayerId>> {
+        Some(self.commander)
     }
     fn controller(&self) -> PlayerId {
         self.facts.controller
@@ -1739,17 +1848,26 @@ impl ObjectFacts for Frozen<'_> {
     fn phased_out(&self) -> bool {
         false
     }
+    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> Tri {
+        self.facts
+            .effective_designations
+            .level_matches(cmp, level)
+            .into()
+    }
     fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
         self.facts.effective_designations.has(designation).into()
     }
-    fn tapped(&self) -> bool {
-        self.facts.tapped
+    fn face_down(&self) -> Tri {
+        self.facts.face_down.is_some().into()
     }
-    fn is_token(&self) -> bool {
-        self.token
+    fn tapped(&self) -> Tri {
+        self.facts.tapped.into()
+    }
+    fn is_token(&self) -> Tri {
+        self.token.into()
     }
     fn names(&self) -> Option<Vec<&str>> {
-        self.name.map(|name| vec![name])
+        self.names.clone()
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
         Some(Cow::Borrowed(&self.facts.characteristics))
@@ -1769,12 +1887,23 @@ impl ObjectFacts for Frozen<'_> {
     fn controller_is_live(&self) -> Tri {
         self.live.into()
     }
-    fn attacking(&self) -> Tri {
-        Tri::Unknown
+    // Last-known facts record no combat (CR 506.4), so a frozen object
+    // never matches an attacking test.
+    fn attacked(&self) -> Option<Option<Attacked>> {
+        None
     }
     fn blocking(&self) -> Tri {
         Tri::Unknown
     }
+}
+
+/// CR 603.10a, 701.54a: the roles a condition reads as the appearance the
+/// event froze; other event objects are measured at each check.
+pub(super) fn frozen_role(role: EventObjectRole) -> bool {
+    matches!(
+        role,
+        EventObjectRole::Died | EventObjectRole::LeftBattlefield | EventObjectRole::Chosen
+    )
 }
 
 /// CR 603.2: whether an event's object `subject` satisfies an event
@@ -1784,12 +1913,12 @@ impl ObjectFacts for Frozen<'_> {
 pub(super) fn holds<F: ObjectFacts>(
     pred: &Pred,
     facts: Option<&F>,
-    you: PlayerId,
+    players: PlayerView,
     subject: ObjectId,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
     predicate_holds(pred, Some(subject), identity, &|atom| {
-        facts.is_some_and(|f| query::matches_atom(f, you, atom) == Tri::Yes)
+        facts.is_some_and(|f| query::matches_atom(f, players, atom) == Tri::Yes)
     })
 }
 
@@ -1800,19 +1929,22 @@ fn mana_producer_holds(
     source: Option<ObjectId>,
     pred: &Pred,
     producer: Frozen<'_>,
-    you: PlayerId,
+    players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
     let subject = producer.facts.object;
     if !pred.0.iter().any(Atom::shares_linked_name) {
-        return holds(pred, Some(&producer), you, subject, identity);
+        return holds(pred, Some(&producer), players, subject, identity);
     }
     let Some(source) = source else { return false };
-    let Ok(Some(name)) = fact_name(txn, producer.facts) else {
+    let Ok(names) = txn.fact_names(producer.facts) else {
         return false;
     };
+    if names.is_empty() {
+        return false;
+    }
     let producer = Frozen {
-        name: Some(name),
+        names: Some(names),
         ..producer
     };
     let names = txn
@@ -1826,7 +1958,7 @@ fn mana_producer_holds(
         if atom.shares_linked_name() {
             comparison.shared_by(&producer)
         } else {
-            query::matches_atom(&producer, you, atom) == Tri::Yes
+            query::matches_atom(&producer, players, atom) == Tri::Yes
         }
     })
 }
@@ -1858,15 +1990,35 @@ fn tap_payment_holds<'a>(
 
 /// CR 601.2i, 202.3e, 708.2: use the spell's frozen appearance and the
 /// mana value of the committed cast, including announced X.
-fn cast_spell_holds(
+pub(super) fn cast_spell_holds(
     txn: &RulesTxn,
-    spell: &Pred,
+    pattern: &EventPattern,
     cast: &CastOccurrence,
-    you: PlayerId,
+    players: PlayerView,
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
-    cast_facts_hold(txn, spell, cast.stack_id, &cast.spell, you, live, identity)
+    let EventPattern::Cast {
+        caster,
+        spell,
+        from,
+        not_from,
+        ..
+    } = pattern
+    else {
+        return false;
+    };
+    player_in(caster, Some(cast.caster), players)
+        && cast_zone_holds(*from, *not_from, cast.cast_from, players.you)
+        && cast_facts_hold(
+            txn,
+            spell,
+            cast.stack_id,
+            &cast.spell,
+            players,
+            live,
+            identity,
+        )
 }
 
 /// [`cast_spell_holds`] for the spell `facts` cast as `stack_id`.
@@ -1875,7 +2027,7 @@ pub(in crate::engine) fn cast_facts_hold(
     spell: &Pred,
     stack_id: StackId,
     facts: &ObjectBefore,
-    you: PlayerId,
+    players: PlayerView,
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
@@ -1887,7 +2039,8 @@ pub(in crate::engine) fn cast_facts_hold(
         .map(|cast| &cast.mana_value);
     // CR 707.12: a cast copy of a card is no card (`token`).
     let copy = txn.state.rules.tokens.contains_key(&facts.object.card);
-    spell_facts_hold(spell, facts, mana_value, copy, you, live, identity)
+    let frozen = cast_facts(facts, copy, live);
+    spell_facts_hold(spell, frozen, mana_value, players, identity)
 }
 
 /// CR 603.2c, 707.10: the copy matches on its stack characteristics as it
@@ -1895,41 +2048,63 @@ pub(in crate::engine) fn cast_facts_hold(
 fn copy_spell_holds(
     spell: &Pred,
     copy: &CopyOccurrence,
-    you: PlayerId,
+    players: PlayerView,
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
     let mana_value = copy.spell.characteristics.stack_mana_value(copy.x.as_ref());
     spell_facts_hold(
         spell,
-        &copy.spell,
+        cast_facts(&copy.spell, true, live),
         Some(&mana_value),
-        true,
-        you,
-        live,
+        players,
         identity,
     )
 }
 
-fn spell_facts_hold(
-    spell: &Pred,
-    facts: &ObjectBefore,
-    mana_value: Option<&Quantity>,
-    copy: bool,
-    you: PlayerId,
-    live: bool,
-    identity: &impl Fn(&Ref) -> Option<ObjectId>,
-) -> bool {
-    let frozen = Frozen {
-        name: None,
+/// A cast or copied spell's facts, whose events no commander atom filters.
+fn cast_facts(facts: &ObjectBefore, copy: bool, live: bool) -> Frozen<'_> {
+    Frozen {
+        names: None,
         facts,
         token: copy,
         commander: None,
         live,
+    }
+}
+
+struct SpellFrozen<'a> {
+    frozen: &'a Frozen<'a>,
+    mana_value: Option<&'a Quantity>,
+}
+
+impl<'a> query::TryObjectFacts for SpellFrozen<'a> {
+    type Error = std::convert::Infallible;
+    type Facts = Frozen<'a>;
+
+    fn base(&self) -> &Self::Facts {
+        self.frozen
+    }
+    fn try_mana_value(&self) -> Result<Option<Quantity>, Self::Error> {
+        Ok(self.mana_value.cloned())
+    }
+}
+
+fn spell_facts_hold(
+    spell: &Pred,
+    frozen: Frozen<'_>,
+    mana_value: Option<&Quantity>,
+    players: PlayerView,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
+    let object = frozen.facts.object;
+    let spell_facts = SpellFrozen {
+        frozen: &frozen,
+        mana_value,
     };
-    predicate_holds(spell, Some(facts.object), identity, &|atom| match atom {
-        Atom::ManaValue { cmp, value } => query::compare(mana_value, *cmp, value),
-        atom => query::matches_atom(&frozen, you, atom) == Tri::Yes,
+    predicate_holds(spell, Some(object), identity, &|atom| {
+        query::try_matches_atom(&spell_facts, players, atom).unwrap_or_else(|never| match never {})
+            == Tri::Yes
     })
 }
 
@@ -1939,7 +2114,7 @@ fn counter_pattern_holds(
     pattern: &EventPattern,
     change: &CounterChange,
     facts: &Frozen<'_>,
-    you: PlayerId,
+    players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
     // CR 109.2, 702.62a: a permanent filter never sees an exiled
@@ -1966,7 +2141,7 @@ fn counter_pattern_holds(
             && change.placed_by.iter().copied().any(|player| {
                 placer
                     .as_ref()
-                    .is_none_or(|who| player_in(who, Some(player), you))
+                    .is_none_or(|who| player_in(who, Some(player), players))
             }) =>
         {
             (object, counter.as_ref())
@@ -1974,7 +2149,7 @@ fn counter_pattern_holds(
         _ => return false,
     };
     counter.is_none_or(|kind| change.counter == *kind)
-        && holds(pred, Some(facts), you, facts.facts.object, identity)
+        && holds(pred, Some(facts), players, facts.facts.object, identity)
 }
 
 pub(super) fn predicate_holds(
@@ -2011,55 +2186,39 @@ fn identity_holds(
     })
 }
 
-/// CR 109.5, 102.3, 800.4j: whether the event's player is in an event
-/// player expression. Each player also matches a turn without an active
-/// player; "you" and "an opponent" need that player.
-fn player_in(expr: &PlayerExpr, player: Option<PlayerId>, you: PlayerId) -> bool {
-    match expr {
-        PlayerExpr::EachPlayer => true,
-        expr if expr.is_opponents_of_you() => player.is_some_and(|p| p != you),
-        PlayerExpr::Is {
-            who: Ref::Controller { .. },
-        } => player == Some(you),
-        _ => false,
-    }
-}
-
 fn attack_defender_holds(
     test: Option<&kir::AttackDefenderTest>,
     defender: AttackDestination,
-    you: PlayerId,
-    attached_player: Option<PlayerId>,
+    players: PlayerView,
 ) -> bool {
     let Some(test) = test else {
         return true;
     };
     match defender {
         AttackDestination::Player { player, most_life } => match &test.player {
-            Some(kir::AttackPlayerTest::Player { who }) => player_in(who, Some(player), you),
-            Some(kir::AttackPlayerTest::AttachedPlayer) => attached_player == Some(player),
+            Some(kir::AttackPlayerTest::Player { who }) => player_in(who, Some(player), players),
             Some(kir::AttackPlayerTest::MostLife) => most_life,
             None => false,
         },
         AttackDestination::Planeswalker { controller, .. } => test
             .planeswalker_controller
             .as_ref()
-            .is_some_and(|who| player_in(who, Some(controller), you)),
+            .is_some_and(|who| player_in(who, Some(controller), players)),
     }
 }
 
-/// CR 508.3c–d: evaluate the whole declaration, independently of how many
+/// CR 508.3a, c–d, 603.2c: evaluate the whole declaration, independently of how many
 /// separate attackers also cause ordinary attack triggers.
 fn attack_declaration_holds<'a>(
     pattern: &EventPattern,
     witness: &'a TriggerEventWitness,
-    you: PlayerId,
-    attached_player: Option<PlayerId>,
+    players: PlayerView,
     facts: impl Fn(&'a ObjectBefore, &Pred) -> bool,
 ) -> bool {
     let EventPattern::AttackDeclaration {
         player,
         attackers: pred,
+        including,
         cmp,
         count,
         defender,
@@ -2077,13 +2236,18 @@ fn attack_declaration_holds<'a>(
     else {
         return false;
     };
-    if per_defender != grouped || !player_in(player, Some(*active), you) {
+    if per_defender != grouped || !player_in(player, Some(*active), players) {
+        return false;
+    }
+    if let Some(required) = including
+        && !attackers.iter().any(|row| facts(&row.attacker, required))
+    {
         return false;
     }
     let matches = attackers
         .iter()
         .filter(|row| {
-            attack_defender_holds(defender.as_ref(), row.defender, you, attached_player)
+            attack_defender_holds(defender.as_ref(), row.defender, players)
                 && facts(&row.attacker, pred)
         })
         .count();
@@ -2117,12 +2281,12 @@ pub(super) fn step_begins(step: BeginningStep, turn: &TurnState) -> bool {
 pub(super) fn step_pattern_holds(
     pattern: &EventPattern,
     witness: &TriggerEventWitness,
-    controller: PlayerId,
+    players: PlayerView,
 ) -> bool {
     matches!((pattern, witness), (
         EventPattern::StepBegins { step, active: player },
         TriggerEventWitness::StepBegan { turn, active, .. },
-    ) if step_begins(*step, turn) && player_in(player, *active, controller))
+    ) if step_begins(*step, turn) && player_in(player, *active, players))
 }
 
 // CR 109.5/603.3a/603.10: an ordinary trigger observes its source's
@@ -2141,9 +2305,9 @@ pub fn damage_matches(
     match_source: Option<&ObjectBefore>,
 ) -> bool {
     let identity = |r: &Ref| (*r == Ref::Source).then_some(source);
-    condition.pattern().alternatives().any(|pattern| {
+    condition.event_alternatives().any(|pattern| {
         let appearance = match_source.map(|facts| Frozen {
-            name: None,
+            names: None,
             facts,
             token: false,
             commander: None,
@@ -2155,7 +2319,7 @@ pub fn damage_matches(
                 kind,
                 damage,
                 (appearance, None),
-                controller,
+                controller.into(),
                 &identity,
             )
     })
@@ -2164,7 +2328,7 @@ pub fn damage_matches(
 /// CR 603.10a: a trigger on an opponent's creature dying freezes that
 /// creature's last controller with the invocation.
 pub(crate) fn binds_death_controller(ability: &TriggeredAbility) -> bool {
-    *ability.condition.pattern() == EventPattern::opponent_creature_dies()
+    ability.condition.event() == Some(&EventPattern::opponent_creature_dies())
 }
 
 /// A resolving modifier can name a public object from the event (CR 603.10).
@@ -2241,14 +2405,27 @@ fn entry_witness(
     })
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EffectiveTriggerAbility {
+    /// CR 708.2, 113.7a: copiable values independent of a printed face.
+    FaceDown {
+        #[serde(rename = "values")]
+        origin: FaceDown,
+        index: u32,
+    },
+    /// CR 707.9a: a quoted trigger belongs to the copy.
+    Gained {
+        gained: AbilityKey,
+    },
     Intrinsic {
         index: u32,
     },
+    /// CR 603.7a: the trigger the creator's instruction at `cursor` made.
     Followup {
         creator: StackId,
+        cursor: u32,
     },
     Rule {
         ability: RuleTriggeredAbility,
@@ -2273,7 +2450,9 @@ impl EffectiveTriggerAbility {
     pub(in crate::engine) fn granted(self) -> Option<ability_layers::GrantKey> {
         match self {
             Self::Granted { grant, .. } => Some(grant),
-            Self::Intrinsic { .. }
+            Self::Gained { .. }
+            | Self::FaceDown { .. }
+            | Self::Intrinsic { .. }
             | Self::Followup { .. }
             | Self::Rule { .. }
             | Self::Emblem { .. } => None,
@@ -2289,9 +2468,30 @@ impl EffectiveTriggerAbility {
     }
 }
 
+impl TriggerEventWitness {
+    fn frozen_bound_charge(&self) -> usize {
+        match self {
+            Self::SpellCast { cast } => cast
+                .announcement
+                .as_ref()
+                .and_then(|a| a.bound.as_ref())
+                .map_or(0, stored_history::payload_charge),
+            _ => 0,
+        }
+    }
+}
+
 pub fn entry_history_charge(entry: &StackInstance) -> usize {
+    let charge = entry
+        .bound
+        .as_ref()
+        .map_or(0, stored_history::payload_charge);
     match &entry.kind {
-        StackKind::Triggered { binding, .. } => stored_history::payload_charge(binding),
-        _ => 0,
+        StackKind::Triggered {
+            binding, witness, ..
+        } => charge
+            .saturating_add(stored_history::payload_charge(binding))
+            .saturating_add(witness.frozen_bound_charge()),
+        _ => charge,
     }
 }

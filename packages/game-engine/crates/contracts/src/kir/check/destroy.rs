@@ -5,21 +5,6 @@ use super::*;
 pub(super) struct Destroy;
 
 impl VerbDesc for Destroy {
-    fn step(&self, verb: &Verb) -> StepFacts {
-        StepFacts {
-            single_departure: match verb {
-                Verb::Sacrifice { player, count, .. } => {
-                    !player.is_group()
-                        && count
-                            .as_ref()
-                            .is_some_and(|count| count.as_fixed() == Some(&Quantity::from(1)))
-                }
-                _ => false,
-            },
-            ..StepFacts::default()
-        }
-    }
-
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::Destroy { what, .. } => walk.set(what),
@@ -59,9 +44,8 @@ impl VerbDesc for Destroy {
                     player,
                     count,
                     what,
-                    greatest_power,
                 },
-            )) => walk.audit_evaluated_sacrifice(&operands, player, count, what, greatest_power),
+            )) => walk.audit_evaluated_sacrifice(&operands, player, count, what),
             Some((
                 _,
                 Evaluated::Destroy {
@@ -101,12 +85,12 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::AttachedTo,
             } => Ok(Tiers::EXECUTES),
-            // CR 120.1, 400.7, 701.8: the dealt-damage event named a
-            // permanent. Destroy its original incarnation if still present.
+            // CR 120.1, 400.7, 603.6a, 701.8: destroy the entering or
+            // damaged permanent only if that incarnation is still present.
             SetExpr::One {
                 object:
                     Ref::EventObject {
-                        role: EventObjectRole::Damaged,
+                        role: EventObjectRole::Entered | EventObjectRole::Damaged,
                     },
             } if self.env.context == Context::Triggered && !regeneration_forbidden => {
                 Ok(Tiers::EXECUTES)
@@ -128,30 +112,27 @@ impl Walk<'_, '_> {
                 ),
                 _ => unaudited("destroy target domain"),
             },
+            _ if !regeneration_forbidden && self.chosen_permanents(what) => Ok(Tiers::EXECUTES),
             SetExpr::Targets { slots } if !regeneration_forbidden => {
                 self.battlefield_target_set(slots)?;
                 Ok(Tiers::EXECUTES)
             }
             // CR 701.8, 608.2h: destroy every battlefield permanent that
             // satisfies the filter as the instruction is performed.
-            // CR 701.19c: forbidding regeneration is audited for the nonland
-            // permanent wave only.
+            // CR 701.19c: each destruction in the batch has the same
+            // regeneration permission.
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => {
                 let ordinary = self.battlefield_set_history(filter)?;
                 let ordinary = self.comparison_terms(&ordinary, false)?;
-                Self::audit_set_filter(
-                    &ZoneExpr::Battlefield,
-                    &self.without_source_exclusion(&self.without_attachment_host(&ordinary))?,
+                self.resolving_board_filter(
+                    &self.without_attachment_host(&ordinary),
                     true,
                     &self.bound,
                 )?;
-                if regeneration_forbidden && *filter != Pred::nonland_permanents() {
-                    return unaudited("regeneration prohibition for this set");
-                }
-                Ok(if *filter == Pred::creatures() {
+                Ok(if *filter == Pred::creatures() && !regeneration_forbidden {
                     Tiers::HOSTING
                 } else {
                     Tiers::EXECUTES
@@ -174,15 +155,11 @@ impl Walk<'_, '_> {
         player: &PlayerExpr,
         count: Option<&Amount>,
         what: &SetExpr,
-        greatest_power: bool,
     ) -> Result<Tiers, KirError> {
         self.audit_evaluated_player(player)?;
         match count {
             Some(Amount::Fixed { value }) if *value >= Quantity::from(1) => {}
             Some(Amount::Fixed { .. }) => return unaudited("sacrifice count"),
-            // CR 701.21a: "sacrifices all" takes every qualifying permanent
-            // each player controls; nobody chooses among them.
-            None if greatest_power => return unaudited("sacrifice all greatest power"),
             _ => {}
         }
         if matches!(what, SetExpr::Captured {}) && count.is_none() {
@@ -190,7 +167,7 @@ impl Walk<'_, '_> {
         }
         let count = count.and_then(Amount::as_fixed);
         if let Some(object) = operands.designated() {
-            if count != Some(&Quantity::from(1)) || greatest_power {
+            if count != Some(&Quantity::from(1)) {
                 return unaudited("designated sacrifice count");
             }
             // CR 113.7a, 400.7: a granted ability's grantor is the exact
@@ -208,19 +185,47 @@ impl Walk<'_, '_> {
         else {
             return unaudited("sacrifice permanent set");
         };
+        let mut measured = false;
         for atom in &filter.0 {
             // CR 608.2c-d: a resolution choice's value is read as the one
             // type atom it names before the candidates are evaluated.
             if matches!(atom, Atom::ChosenValue { .. }) {
                 continue;
             }
+            // CR 608.2h: a computed stat comparison is measured once, as the
+            // sacrifice is performed, before each chooser's candidates are
+            // read.
+            if let Atom::Power { value, .. }
+            | Atom::Toughness { value, .. }
+            | Atom::ManaValue { value, .. } = atom
+                && value.as_fixed().is_none()
+            {
+                Self::audit_set_filter(
+                    &ZoneExpr::Battlefield,
+                    &Pred(vec![atom.clone()]),
+                    true,
+                    &self.bound,
+                    Controllers::Plain,
+                )?;
+                measured = true;
+                continue;
+            }
+            // CR 608.2c: "the rest" excludes an enclosing kept set (core
+            // `pool_exclusions`).
+            if let Atom::IsNot {
+                object: Ref::BoundVar { id },
+            } = atom
+                && self
+                    .bound
+                    .iter()
+                    .any(|(var, kind)| var == id && *kind == RefKind::Pool)
+            {
+                continue;
+            }
             // Top-level source exclusion is evaluated by exact object ID.
             battlefield_target_atom(atom, true, None)?;
         }
-        if greatest_power && *filter != Pred::creatures() {
-            return unaudited("sacrifice greatest power");
-        }
-        if !greatest_power
+        if !measured
             && count == Some(&Quantity::from(1))
             && matches!(
                 self.player_target(player)?,
@@ -257,7 +262,8 @@ fn capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         | SetExpr::Result { .. }
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
-        | SetExpr::LinkedExile {}
+        | SetExpr::LinkedExile { .. }
+        | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. } => {}
     }

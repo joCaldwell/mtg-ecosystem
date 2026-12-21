@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../web/src/api/client.ts";
 import { playtestActions, type TableHost } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
-import { describe, lineText, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
+import { describe, lineText, listedCards, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
 import { DEFAULT_TOGGLES, decodeToggles, nextTurn, stepBack, stepForward, stepTo } from "../web/src/features/playtest/phaseTrack.ts";
 
@@ -16,6 +16,11 @@ const cards: Record<string, TableCard> = {
   instant: { oracle_id: "instant", name: "Test Instant", type_line: "Instant", faces: [] },
   sorcery: { oracle_id: "sorcery", name: "Test Sorcery", type_line: "Sorcery", faces: [] },
   land: { oracle_id: "land", name: "Test Land", type_line: "Land", faces: [] },
+  dual: { oracle_id: "dual", name: "Test Dual", type_line: "Land", oracle_text: "({T}: Add {U} or {B}.)", faces: [] },
+  rock: { oracle_id: "rock", name: "Test Rock", type_line: "Artifact", oracle_text: "{T}: Add {C}{C}.", faces: [] },
+  sage: { oracle_id: "sage", name: "Test Sage", type_line: "Artifact", oracle_text: "{1}, {T}: Add two mana in any combination of colors.", faces: [] },
+  adventurer: { oracle_id: "adventurer", name: "Giant // Stomp", faces: [{ name: "Giant", type_line: "Creature" }, { name: "Stomp", type_line: "Instant — Adventure" }] },
+  room: { oracle_id: "room", name: "Hall // Yard", faces: [{ name: "Hall", type_line: "Enchantment — Room", mana_cost: "{1}{R}" }, { name: "Yard", type_line: "Enchantment — Room", mana_cost: "{4}{R}" }] },
 };
 
 function object(id: string, oracle_id: string, extra: Partial<TableObject> = {}): TableObject {
@@ -51,8 +56,9 @@ function recorder(view: PlaytestView, shown = 0, side = 0, host: Partial<TableHo
     const resolved = typeof action === "function" ? action(view) : action;
     if (resolved) sent.push(resolved);
   }, {
-    openViewer: (zone, search) => opened.push(search ? `${zone} search` : zone),
+    openGallery: (pile) => opened.push(`${pile} gallery`),
     openLibrary: () => opened.push("library panel"),
+    pick: () => {},
     openToken: (seat) => opened.push(`token ${seat}`),
     askAttack: (ids, seat) => opened.push(`attack ${seat}: ${ids.join(" ")}`),
     chooseDeck: (seat) => opened.push(`deck ${seat}`),
@@ -150,9 +156,6 @@ test("a face-down permanent is a numbered 2/2 that shows its real face only to y
   const menu = play.adapter.menu({ id: "down", ids: ["down"], group: ["down"], zone: "battlefield" });
   assert.ok(menu.some((item) => item.label === "Turn face up"));
   assert.ok(!menu.some((item) => item.id === "flip"));
-  const auraMenu = play.adapter.menu({ id: "aura", ids: ["aura"], group: ["aura"], zone: "battlefield" });
-  const hosts = auraMenu.find((item) => item.id === "attach")!.items!.map((item) => item.label);
-  assert.deepEqual(hosts, ["Face-down 1", "Face-down 2", "Test Creature"]);
   play.stepCounter(["down2"], 1);
   // F keeps the menu's guard: a face-down two-faced card does not turn.
   play.flip(["down"]);
@@ -170,13 +173,20 @@ test("any hand card can be exiled face down with or without a Foretell mark", ()
     { hand: ["i"], exile: ["x"] });
   const { play, sent } = recorder(view);
   const menu = play.adapter.menu({ id: "i", ids: ["i"], group: ["i"], zone: "hand" });
-  for (const id of ["foretell", "exile-down"]) menu.find((item) => item.id === id)!.onSelect!();
+  // Without printed foretell, Foretell waits under More.
+  for (const id of ["foretell", "exile-down"]) [...menu, ...menu.find((item) => item.id === "more")!.items!].find((item) => item.id === id)!.onSelect!();
   const move = { type: "move", ids: ["i"], zone: "exile", row: undefined, index: undefined };
   assert.deepEqual(sent, [{ ...move, intent: "foretell" }, { ...move, face_down: true }]);
   const x = cardMaker(view, options)("x");
   // Foretold this turn, it is cast from the next (CR 702.143a): the mark is not lit yet.
   assert.deepEqual([x.faceDown, x.face.name, x.hiddenFace?.name, x.marks?.map((m) => [m.short, m.tone])],
     [true, "Face-down card", "Test Instant", [["Foretold", "neutral"]]]);
+});
+
+test("an Adventure on the stack offers to resolve to exile", () => {
+  const { play, sent } = recorder(table([object("a", "adventurer", { face: 1 })], { stack: ["a"] }));
+  play.adapter.menu({ id: "a", ids: ["a"], group: ["a"], zone: "stack" }).find((item) => item.label === "Resolve to exile")!.onSelect!();
+  assert.deepEqual(sent, [{ type: "move", ids: ["a"], zone: "exile", intent: "resolve" }]);
 });
 
 test("double-click and Play/Cast carry the intent: lands are played, spells go to the stack and resolve to the graveyard", () => {
@@ -230,7 +240,7 @@ test("double-click and Play/Cast carry the intent: lands are played, spells go t
   ]);
 });
 
-test("the library opens its panel; its top shows only when revealed, and never during a look", () => {
+test("the library opens its panel, its search the Gallery, where a drag reorders it; its top shows only when revealed, never during a look", () => {
   const view = table([object("a", "creature"), object("b", "walker")], { library: ["a", "b"] });
   const library = (o = options) => buildModel(view, o).piles.find((p) => p.id === "library")!;
   assert.equal(library().top ?? null, null);
@@ -258,7 +268,11 @@ test("the library opens its panel; its top shows only when revealed, and never d
   assert.deepEqual(sent, [
     { type: "shuffle" }, { type: "draw", count: 1, bottom: true }, { type: "reveal" }, { type: "top-revealed", value: false },
   ]);
-  assert.deepEqual(opened, ["library search", "library panel", "graveyard"]);
+  assert.deepEqual(opened, ["library gallery", "library panel", "graveyard gallery"]);
+  // Only the Gallery's own order takes the library's cards back, where dropped: last is the bottom.
+  assert.equal(play.adapter.canDrop!(["a"], { zone: "library", before: null }), false);
+  play.adapter.move(["a"], { zone: "library", before: null, ordered: true });
+  assert.deepEqual(sent.at(-1), { type: "move", ids: ["a"], zone: "library" });
 });
 test("the log reads by turn with each turn's counts and hides undone steps", () => {
   const view = table([], {});
@@ -328,22 +342,25 @@ test("dragging permanents onto a seat marks them attacking it; the table judges 
   assert.deepEqual(attack?.items?.slice(0, 2).map((item) => item.label), ["Opponent 1", "Opponent 2"]);
   // An opponent's permanent can be taken back; yours can be given away.
   assert.ok(play.adapter.menu({ id: "lent", ids: ["lent"], group: ["lent"], zone: "battlefield" }).some((item) => item.id === "take-control"));
-  assert.deepEqual(menu.find((item) => item.id === "control")?.items?.map((item) => item.label), ["Opponent 1", "Opponent 2"]);
+  assert.ok(menu.some((item) => item.id === "control"));
 });
 test("seats count attackers and track manual life and commander damage edits", () => {
   const view = table([
     object("bear", "creature", { tapped: true, attacking: 2, power: "3", toughness: "3" }),
     object("cmdr", "creature", { role: "commander", tapped: true, attacking: 2, power: "5", toughness: "5" }),
     object("theirs", "creature", { controller: 1, owner: 1, token: true }),
-  ], { battlefield: ["bear", "cmdr", "theirs"] }, [opponent(1), opponent(2, { life: 33, commander_damage: { cmdr: 16 } })]);
+    object("jace", "walker", { controller: 2, owner: 2 }), object("raider", "creature", { attacking: 2, attacking_permanent: { id: "jace", name: "Test Walker" } }),
+  ], { battlefield: ["bear", "cmdr", "theirs", "jace", "raider"] }, [opponent(1), opponent(2, { life: 33, commander_damage: { cmdr: 16 } })]);
   const model = buildModel(view, options);
-  assert.deepEqual(model.battlefield.flat().flatMap((lane) => lane.cards).map((c) => c.id), ["bear", "cmdr"]);
+  assert.deepEqual(model.battlefield.flat().flatMap((lane) => lane.cards).map((c) => c.id), ["bear", "cmdr", "raider"]);
   const [one, two] = model.opponents!;
   assert.deepEqual(one.cards.map((c) => c.id), ["theirs"]);
-  assert.equal(two.attackers, 2);
+  assert.equal(two.attackers, 3);
   assert.deepEqual(two.damage.map((b) => [b.key, b.value, b.tone]), [["damage:cmdr", 16, "bad"]]);
   // Each attacker wears its seat's number in that seat's colour.
   assert.deepEqual(cardMaker(view, options)("bear").attack, { seat: "opponent:2", short: "→ 2", label: "Attacking Opponent 2", tone: 2 });
+  // One attacking a planeswalker names it there.
+  assert.equal(cardMaker(view, options)("raider").attack!.short, "→ Test");
   assert.deepEqual(model.opponents!.map((seat) => seat.tone), [1, 2]);
   // A face-down commander keeps its tally but shows only its public label.
   view.session.frame.objects.cmdr.face_down = true;
@@ -378,6 +395,21 @@ test("the bearer stands apart from identical creatures and the seat shows times 
   const model = buildModel(view, options), [a, b] = model.battlefield[0][0].cards;
   assert.notEqual(a.stackKey, b.stackKey);
   assert.deepEqual([b.marks?.[0]?.key, model.player.counters.find((c) => c.key === "temptations")?.value], ["ring-bearer", 3]);
+});
+test("a Room's door locks by hand: the locked half is marked and unlocks on a click, the log names the door, and Rooms locked apart never group", () => {
+  const view = table([object("r1", "room", { locked: ["right"] }), object("r2", "room")], { battlefield: ["r1", "r2"] });
+  const [locked, open] = buildModel(view, options).battlefield[0][0].cards;
+  assert.deepEqual([locked.doors, open.doors], [[{ name: "Hall", locked: false, cost: "{1}{R}" }, { name: "Yard", locked: true, cost: "{4}{R}" }], undefined]);
+  assert.notEqual(locked.stackKey, open.stackKey);
+  const { play, sent } = recorder(view);
+  assert.deepEqual([play.adapter.door!("r1", 0), play.adapter.door!("r1", 1)], [null, "Unlock Yard"]);
+  play.adapter.openDoor!("r1", 1);
+  assert.deepEqual(sent, [{ type: "door", id: "r1", half: "right", locked: false }]);
+  assert.equal(lineText(describe(view.session, { step: 1, turn: 1, seat: 0, kind: "door", cards: ["room"], count: 1, value: 1, on: true } as LogEntry)), "Unlocked Yard");
+});
+test("a permanent another seat owns carries its owner and says so; your own carries none", () => {
+  const make = cardMaker(table([object("stolen", "creature", { owner: 2 }), object("bear", "creature")], { battlefield: ["stolen", "bear"] }, [opponent(1), opponent(2)]), options);
+  assert.deepEqual([make("stolen").owner, make("stolen").facts, make("bear").owner], [{ seat: "opponent:2", tone: 2 }, ["Owned by Opponent 2"], undefined]);
 });
 test("with no opponents the table is the solo table: no seats, attack actions, attack targets or seat colours", () => {
   const view = table([object("bear", "creature")], { battlefield: ["bear"] });
@@ -544,6 +576,11 @@ test("a permanent that entered this turn says so, and a roll reads as the live l
   assert.equal(cardMaker(view, options)("c").facts![0], "Entered this turn");
   const roll = { step: 1, turn: 1, seat: 1, kind: "roll", roll: { kind: "coin", coins: [{ heads: true, won: true }] } } as LogEntry;
   assert.equal(lineText(describe(view.session, roll)), "Opponent 1 flipped a coin: heads (won)");
+  const made = { step: 1, turn: 1, seat: 0, kind: "token", cards: ["creature"], count: 3, to: "battlefield" } as LogEntry;
+  assert.equal(lineText(describe(view.session, made)), "Created Test Creature ×3");
+  const milled = { step: 1, turn: 1, seat: 0, kind: "mill", cards: ["aura", "creature", "aura"], count: 3 } as LogEntry, parts = describe(view.session, milled);
+  const { head, cards } = listedCards(view.session, { key: "m", parts, text: lineText(parts), seat: 0, entry: milled })!;
+  assert.deepEqual([lineText(head), cards.map((c) => [lineText([c.card]), c.n])], ["Milled 3", [["Test Aura", 2], ["Test Creature", 1]]]);
 });
 test("a drop on an attacker blocks it, the blocker names it, and marked damage steps on the counter panel", () => {
   const view = table([object("x", "creature", { owner: 1, controller: 1, attacking: 0 }), object("b", "walker"), object("c", "walker", { blocking: ["x"], damage: 2 })],
@@ -554,13 +591,15 @@ test("a drop on an attacker blocks it, the blocker names it, and marked damage s
   assert.deepEqual(sent, [{ type: "block", ids: ["b"], attackers: ["x"] }, { type: "damage", ids: ["b"], delta: 1 }]);
   assert.deepEqual(cardMaker(view, options)("c").marks!.map((m) => m.label), ["Damage marked", "Blocking Test Creature"]);
 });
-test("a permanent can attack any other permanent with tapping switched off", () => {
+test("a permanent can attack any other permanent with tapping switched off: its own side's under Your permanents, a land's Ring-bearer under More", () => {
   const view = table([object("bear", "creature"), object("land", "land", { row: "lands" }), object("down", "instant", { controller: 1, face_down: true })],
     { battlefield: ["bear", "land", "down"] }, [opponent(1)]);
   const { play, sent } = recorder(view, 0, 0, { tapAttackers: false });
   const menu = play.adapter.menu({ id: "land", ids: ["land"], group: ["land"], zone: "battlefield" });
-  menu.find((item) => item.id === "ring-bearer")!.onSelect!();
-  menu.find((item) => item.id === "attack")!.items!.find((item) => item.id === "attack-bear")!.onSelect!();
+  const sub = (id: string, list = menu) => list.find((item) => item.id === id)!.items!;
+  sub("more").find((item) => item.id === "ring-bearer")!.onSelect!();
+  assert.deepEqual(sub("attack").map((item) => item.id), ["attack-1", "attack-down", "attack-own"]);
+  sub("attack-own", sub("attack")).find((item) => item.id === "attack-bear")!.onSelect!();
   play.adapter.move(["land"], { zone: "battlefield", card: "down" });
   assert.deepEqual(sent, [{ type: "ring-bearer", seat: 0, id: "land" },
     { type: "attack", ids: ["land"], defender: 0, permanent: "bear" },
@@ -580,4 +619,73 @@ test("a card's printed abilities go on the stack, where one shows its source and
     { type: "ability", source: "a", kind: "activated", text: "{T}: Add {G}." }]);
   const { name, typeLine, text } = cardMaker(view, options)("a").face;
   assert.deepEqual([name, typeLine, text], ["Test Elf: ability", "Activated ability", "{T}: Add {G}."]);
+});
+
+test("a modal spell or ability records its printed modes, in printed order, on the stack", () => {
+  const cards: [string, string][] = [
+    ["charm", "Kicker {2}\nChoose two. You may choose the same mode more than once.\n• Draw a card.\n• Destroy it."],
+    ["retreat", "Landfall — Whenever a land enters, choose one —\n• Gain 1 life.\n• Draw a card.\nFlying"], ["raid", "Spree (Pay.)\n+ {1} — Destroy it."],
+    ["season", "Choose up to five {P} worth of modes.\n{P} — Draw a card.\n{P}{P} — Destroy it."],
+    // Only a trigger's modes, one of which says "choose", and a Saga's chapter: neither spell is modal.
+    ["wizard", "When this enters, choose one —\n• Choose a card.\n• Draw a card."], ["saga", "I, II — Choose one —\n• Draw a card."]];
+  const view = table([object("c", "charm", { modes: ["Destroy it"], copy: true }), object("r", "retreat"), object("s", "raid"), object("p", "season"), object("w", "wizard"), object("g", "saga"),
+    object("a", "retreat", { ability: { kind: "triggered", text: "Landfall — Whenever a land enters, choose one —" }, modes: ["Gain 1 life"] })], { stack: ["c", "r", "s", "p", "w", "g", "a"] });
+  for (const [id, oracle_text] of cards) view.session.cards[id] = { oracle_id: id, name: id, faces: [], oracle_text };
+  const { play, sent } = recorder(view);
+  const modes = (id: string) => play.adapter.menu({ id, ids: [id], group: [id], zone: "stack" }).find((item) => item.id === "modes")?.items;
+  // The spell that carries a modal ability has no modes itself.
+  assert.deepEqual(["r", "w", "g", "s", "p", "a"].map((id) => modes(id)?.map((item) => item.label)), [undefined, undefined, undefined, ["{1} — Destroy it"], ["{P} — Draw a card", "{P}{P} — Destroy it"], ["Gain 1 life", "Draw a card", "Clear modes"]]);
+  // A second click in the open menu adds to the first.
+  const open = modes("c")!;
+  open[1]!.onSelect!();
+  view.session.frame.objects.c.modes = ["Destroy it", "Destroy it"];
+  open[0]!.onSelect!();
+  view.session.frame.objects.c.modes = ["Destroy it"];
+  modes("a")![0]!.onSelect!();
+  assert.deepEqual(sent, [{ type: "modes", id: "c", modes: ["Destroy it", "Destroy it"] }, { type: "modes", id: "c", modes: ["Draw a card", "Destroy it", "Destroy it"] }, { type: "modes", id: "a", modes: [] }]);
+  assert.deepEqual(cardMaker(view, options)("c").onStack?.lines, ["Copy", "Mode: Destroy it"]);
+});
+test("while picking targets, graveyard and face-up exiled cards are candidates and a face-down exiled card is not", () => {
+  const view = table([object("S", "sorcery", { targets: [{ id: "G" }] }), object("G", "creature"), object("E", "creature"),
+    object("D", "creature", { face_down: true })], { stack: ["S"], graveyard: ["G"], exile: ["E", "D"] });
+  const { play, sent } = recorder(view, 0, 0, { picking: { kind: "targets", id: "S" } });
+  assert.deepEqual(["G", "E", "D"].map((id) => play.adapter.candidate?.(id)?.picked ?? null), [true, false, null]);
+  play.adapter.choose?.("E");
+  assert.deepEqual(sent, [{ type: "targets", id: "S", targets: [{ id: "G" }, { id: "E" }] }]);
+  // The arrow to a card in the shown side's pile ends on that pile.
+  assert.equal(buildModel(view, options).stack?.cards[0].onStack?.targets?.[0].pile, "graveyard");
+  // Another seat's piles ride its seat, its ids carrying the seat, and an arrow ends there too.
+  const theirs = buildModel(table([object("S", "sorcery", { targets: [{ id: "O" }] }), object("O", "creature", { owner: 2, controller: 2 })],
+    { stack: ["S"], graveyard: ["O"] }, [opponent(1), opponent(2)]), options);
+  assert.deepEqual(theirs.opponents![1]!.piles!.map((p) => [p.id, p.ids ?? null, p.top?.id ?? null, p.seat]),
+    [["graveyard:opponent:2", ["O"], "O", "opponent:2"], ["exile:opponent:2", [], null, "opponent:2"], ["library:opponent:2", null, null, "opponent:2"]]);
+  assert.equal(theirs.stack?.cards[0].onStack?.targets?.[0].pile, "graveyard:opponent:2");
+});
+
+test("Attach to… picks any other permanent or a seat on the table, and one click attaches and ends the pick", () => {
+  const view = table([object("aura", "creature"), object("bear", "creature"), object("rider", "creature", { attached_to: "aura" })],
+    { battlefield: ["aura", "bear", "rider"] }, [opponent(1)]);
+  const picks: unknown[] = [];
+  const { play, sent } = recorder(view, 0, 0, { picking: { kind: "attach", id: "aura" }, pick: (next) => picks.push(next) });
+  assert.deepEqual(["bear", "opponent:1", "aura", "rider"].map((id) => play.adapter.candidate?.(id)?.label ?? null), ["Attach", "Attach", null, null]);
+  play.adapter.choose?.("opponent:1");
+  assert.deepEqual([sent, picks], [[{ type: "attach", id: "aura", host: null, player: 1 }], [null]]);
+});
+
+test("Add mana offers printed mana first, then every colour; a {T} cost taps in the same step; a combination opens its split", () => {
+  const view = table([object("r", "rock", { controller: 1 }), object("d", "dual"), object("s", "sage")], { battlefield: ["r", "d", "s"] }, [opponent(1)]);
+  const { play, sent } = recorder(view);
+  let closed = 0;
+  const split: unknown[] = [], combine = (total: number, cost: string) => split.push(total, cost);
+  const dual = play.manaChoices("d", () => closed++, combine), rock = play.manaChoices("r", () => closed++, combine);
+  const sage = play.manaChoices("s", () => closed++, combine);
+  assert.deepEqual([dual, rock].map((choices) => choices.map((c) => c.mana.join("") + c.label).join(" ")), ["U B W R G C", "CC W U B R G C"]);
+  rock[0]!.choose();
+  dual[2]!.choose();
+  assert.equal(sage[0]!.label, "{1}, {T} · Any combination · 2");
+  sage[0]!.choose();
+  play.recordMana("s", { G: 1, U: 1 }, "{1}, {T}");
+  assert.deepEqual(sent, [{ type: "batch", actions: [{ type: "mana", delta: { C: 2 }, seat: 1 }, { type: "tap", ids: ["r"], tapped: true }] },
+    { type: "mana", delta: { W: 1 } }, { type: "batch", actions: [{ type: "mana", delta: { G: 1, U: 1 } }, { type: "tap", ids: ["s"], tapped: true }] }]);
+  assert.deepEqual([closed, ...split], [2, 2, "{1}, {T}"]);
 });

@@ -21,10 +21,13 @@ pub mod http;
 pub mod codec;
 pub mod registry;
 
-mod file_lock;
+#[doc(hidden)]
+pub mod file_lock;
 pub mod recent;
-mod recovery_hashes;
-mod resume_reader;
+#[doc(hidden)]
+pub mod recovery_hashes;
+#[doc(hidden)]
+pub mod resume_reader;
 
 /// Engine build identity of this executable, computed by the `mtg-build-id`
 /// build script from the production engine source closure
@@ -66,5 +69,8 @@ pub mod delivery;
 
 pub mod admission;
 pub mod bulk;
+pub mod catalog_service;
+#[doc(hidden)]
+pub mod cli;
 
 pub mod lifecycle;

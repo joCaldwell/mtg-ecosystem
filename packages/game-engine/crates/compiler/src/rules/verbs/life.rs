@@ -60,6 +60,7 @@ fn wrap(cx: &StepCx<'_>, verb: Verb, optional: bool) -> Instruction {
         Instruction::Kernel {
             node: kir::Node::Optional {
                 chooser: PlayerExpr::you(cx.context),
+                up_to: false,
                 node: Box::new(kir::Node::Do(verb)),
             },
             source_block: cx.source_block,

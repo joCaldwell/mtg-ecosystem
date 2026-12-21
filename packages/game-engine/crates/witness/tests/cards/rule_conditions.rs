@@ -99,18 +99,11 @@ fn static_rule_conditions_and_locked_cost_during_payment() {
         &[WINGED_WORDS, ASHNODS_ALTAR],
         "any; seed=29; 0H Winged Words; 0B Storm Crow; 0B Ashnod's Altar; 0B Island; libs Island*8",
     );
-    let locked = mana(1, &[Color::U]);
-    exec(&mut g, "cast 0; req");
-    assert_eq!(g.state.rules.stack.last().unwrap().total_cost, locked);
-    exec(&mut g, "mana 2");
-    assert_eq!(g.req().reason, Reason::SacrificeCost);
-    exec(&mut g, "pickc 1; recover; pay 3");
-    let entry = g.state.rules.stack.last().unwrap();
-    assert_eq!(
-        (&entry.total_cost, &entry.paid),
-        (&locked, &Some(locked.clone()))
+    exec(
+        &mut g,
+        "cast 0; req; chk cost=1+U; mana 2; chk reason=SacrificeCost; pickc 1; recover; pay 3; \
+         chk cost=1+U; chk paid=1+U; settle",
     );
-    exec(&mut g, "settle");
 }
 
 /// CR 122.1, 611.3a: "as long as this has seven or more quest counters" is

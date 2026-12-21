@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, errorWords, type DeckSummary, type GameRecord, type GameServerView } from "../../api/client.ts";
 import { useGameServers } from "../../api/useGameServers.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
+import { gameBrowserHost } from "../../app/game-host.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { ago } from "../../domain/time.ts";
 import { DeckThumbnail } from "../../mtg/index.ts";
@@ -14,13 +15,14 @@ const ended = (game: GameRecord) => game.state === "completed" || game.state ===
 
 function gameState(game: GameRecord): string {
   if (game.outcome?.kind === "draw") return "Draw";
-  if (game.outcome?.kind === "win") return game.outcome.winner === 0 ? "You won" : `Automated seat ${game.outcome.winner + 1} won`;
+  if (game.outcome?.kind === "win") return game.outcome.winner === 0 ? "You won" : `Seat ${game.outcome.winner + 1} won`;
   if (game.pause === "owner_ended") return "Ended by you";
   if (game.state === "completed") return "Complete";
   if (game.state === "interrupted") return "Interrupted";
   if (game.state === "active") return "In progress";
   if (game.state === "provisioning") return "Starting";
   if (game.pause === "owner_paused") return "Paused by you";
+  if (game.pause === "rule_fault") return "Stopped · rules error";
   if (game.pause === "native_unavailable" && game.absent_since != null) return "Waiting for the server";
   return "Paused";
 }
@@ -53,7 +55,7 @@ export function ServersPage({ deckId, server }: { deckId?: number; server?: stri
   async function resume(game: GameRecord) {
     await act(async () => {
       const result = await api.resumeGame(game.id);
-      if (result.game?.state === "active") navigate({ page: "live-game", gameId: game.id });
+      if (result.game?.state === "active") gameBrowserHost.navigateGame(game.id, result.opening);
     }, "Couldn't resume this game.", undefined, () => void resume(game));
   }
   const pause = (server: GameServerView): void => void act(() => api.pauseServer(server.id), `Couldn't pause games on ${server.name}.`, `Paused games on ${server.name}`, () => pause(server));

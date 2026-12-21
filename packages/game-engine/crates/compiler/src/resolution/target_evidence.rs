@@ -146,6 +146,17 @@ impl<'a> Paths<'a> {
         .then(|| format!("{step}/replacement/event/what"))
     }
 
+    /// CR 118.12a: a cost's payer, or its payer-owned zone, in an "unless
+    /// [a player] pays" condition repeats the condition's printed payer.
+    pub(crate) fn condition_payer(&self, path: &str) -> Option<String> {
+        let (cost, field) = path.rsplit_once('/')?;
+        let (condition, index) = cost.rsplit_once("/cost/")?;
+        (matches!(field, "payer" | "zone-owner")
+            && index.parse::<usize>().is_ok()
+            && matches!(self.condition(condition)?, ast::Condition::Pays(_)))
+        .then(|| format!("{condition}/who"))
+    }
+
     pub(crate) fn effect(&self, path: &str) -> Option<&'a ast::Effect> {
         match self.0.get(path)? {
             ast::AbilityNode::Effect(effect) => Some(effect),
@@ -279,6 +290,15 @@ impl<'a> Paths<'a> {
         )
     }
 
+    /// CR 608.2c: a granted ability's recipient ("they gain haste") may
+    /// name an announced target as a later step's occurrence.
+    fn ability_recipient(&self, path: &str) -> bool {
+        matches!(
+            self.0.get(path),
+            Some(ast::AbilityNode::AbilityRecipient(_))
+        )
+    }
+
     fn needs_announced_object(&self, path: &str) -> bool {
         if !self.indirect_object(path) {
             return false;
@@ -378,19 +398,57 @@ impl<'a> Paths<'a> {
         // +1/+1 until end of turn. Untap them."; "Gain control of all
         // artifacts your opponents control until end of turn. Untap
         // them."): the set the effect captured.
+        if result.role == StepResultRole::Group {
+            return field == "what"
+                && matches!(self.object(path), Some(ast::ObjectRef::That(t)) if t.plural.is_some())
+                && ((matches!(self.effect(consumer), Some(ast::Effect::GainAbilities(_)))
+                    && result.step.strip_suffix("/forEach").is_some_and(|step| {
+                        matches!(self.effect(step), Some(ast::Effect::Draw(_)))
+                            && ordered(step, consumer)
+                    }))
+                    || (matches!(self.effect(consumer), Some(ast::Effect::MoveZone(_)))
+                        && result
+                            .step
+                            .strip_suffix("/adjustments/0/amount/of")
+                            .is_some_and(|step| {
+                                matches!(self.effect(step), Some(ast::Effect::RollDice(_)))
+                                    && consumer
+                                        .strip_prefix(step)
+                                        .is_some_and(|rest| rest.starts_with("/table/rows/"))
+                            })));
+        }
         if result.role == StepResultRole::Selection {
             // The selection is the producer's own operand, under its step.
-            let Some((producer, _)) = result.step.rsplit_once('/') else {
+            let Some((producer, operand)) = result.step.rsplit_once('/') else {
                 return false;
             };
-            return matches!(
+            let captured = matches!(
                 (self.effect(consumer), field, self.effect(producer)),
                 (
                     Some(ast::Effect::Variant105(_)),
                     "what",
                     Some(ast::Effect::Pump(_) | ast::Effect::GainControl(_))
                 )
-            ) && self.object(path).and_then(recorded_mention) == Some(true)
+            );
+            // CR 608.2c: the set a step acted on without moving it, read
+            // from one snapshot (`rules::verbs::card_result::acted_selection`).
+            let acted = matches!(
+                (self.effect(producer), operand),
+                (Some(ast::Effect::PutCounters(_)), "on")
+                    | (Some(ast::Effect::Variant105(_)), "what")
+            ) && matches!(
+                (self.effect(consumer), field),
+                (
+                    Some(
+                        ast::Effect::Variant105(_)
+                            | ast::Effect::GainAbilities(_)
+                            | ast::Effect::Pump(_)
+                    ),
+                    "what"
+                ) | (Some(ast::Effect::PutCounters(_)), "on")
+            );
+            return (captured || acted)
+                && self.object(path).and_then(recorded_mention) == Some(true)
                 && ordered(producer, consumer);
         }
         if result.role != StepResultRole::Objects
@@ -482,6 +540,17 @@ pub(super) fn verify(
                 // CR 601.2c: an earlier paragraph of the spell announced
                 // it; the step lowers it from that announced slot.
                 ResolvedRef::SpellTarget(_) => {}
+                // CR 608.2c/h: affected and counted groups read no target.
+                ResolvedRef::LinkedResult(link)
+                    if link.role == StepResultRole::Group
+                        && matches!(paths.object(path), Some(ast::ObjectRef::That(t)) if t.plural.is_some())
+                        && matches!(path.rsplit_once('/'), Some((step,"on")) if matches!(paths.effect(step),Some(ast::Effect::PutCounters(_)))
+                        ) => {}
+                ResolvedRef::LinkedResult(link)
+                    if link.role == StepResultRole::Group
+                        && path.strip_suffix("/what").is_some_and(|step| {
+                            matches!(paths.effect(step), Some(ast::Effect::GainAbilities(_)))
+                        }) => {}
                 // A proved local object result supplies the operand.
                 ResolvedRef::StepResult(result) if paths.step_result(path, result) => {}
                 // A member of a bound set has no last-known facts yet.
@@ -500,14 +569,17 @@ pub(super) fn verify(
             }
             continue;
         };
-        if let Some(subject) = paths.installed_move_subject(path)
+        if let Some(subject) = paths
+            .installed_move_subject(path)
+            .or_else(|| paths.condition_payer(path))
             && block.refs.iter().any(|entry| {
                 matches!(entry, RefEntry::Ref(event)
                 if event.path == subject && event.scope == reference.scope
                     && event.r#ref == reference.r#ref)
             })
         {
-            // The event's own row is checked independently against its slot.
+            // The event's or the printed payer's own row is checked
+            // independently against its slot.
             continue;
         }
         let targets = match (reflexive, reference.scope.as_deref()) {
@@ -532,10 +604,21 @@ pub(super) fn verify(
         // CR 608.2c: an anaphor the account resolved to its slot `k` names
         // the occurrence the account announced as `k` in the same scope;
         // that occurrence's selection must be announced at `k`.
-        let count_owner = paths.count_owner(path);
+        // CR 608.2h: a set's controller and a counted zone's owner
+        // both require the same announced player in this scope and mode.
+        let named_player = paths.count_owner(path)
+            || path.strip_suffix("/to/owner").is_some_and(|step| {
+                matches!(paths.effect(step), Some(ast::Effect::MoveZone(movement))
+                    if movement.to.zone == ast::Zone::Library
+                        && matches!(movement.to.owner.as_deref(), Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ThatPlayer)))
+            })
+            || path
+                .strip_suffix("/control")
+                .and_then(|at| paths.filter(at))
+                .is_some_and(|f| f.control == Some(ast::ObjectFilterControl::ThatPlayer));
         let (mode, _) = mode_split(path);
         let modal_anaphor = !mode.is_empty() && paths.target_anaphor(path);
-        let player_owner = count_owner || (modal_anaphor && paths.their_zone(path));
+        let player_owner = named_player || (modal_anaphor && paths.their_zone(path));
         // CR 608.2c: an "all other" set excludes the occurrence the
         // account resolved its "other" to.
         let set_other = path.strip_suffix("/filter/other").is_some_and(|set| {
@@ -545,7 +628,11 @@ pub(super) fn verify(
             )
         });
         let occurrence = || {
-            (paths.indirect_object(path) || count_owner || modal_anaphor || set_other)
+            (paths.indirect_object(path)
+                || paths.ability_recipient(path)
+                || named_player
+                || modal_anaphor
+                || set_other)
                 .then_some(())?;
             block.refs.iter().find_map(|entry| match entry {
                 RefEntry::Ref(occurrence)
@@ -561,7 +648,7 @@ pub(super) fn verify(
                 _ => None,
             })
         };
-        let announced = if count_owner || modal_anaphor || set_other {
+        let announced = if named_player || modal_anaphor || set_other {
             occurrence()
         } else {
             paths.announced(path, targets).or_else(occurrence)
@@ -574,77 +661,4 @@ pub(super) fn verify(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::{Value, json};
-
-    fn ability(id: &str, kind: &str) -> ast::Ability {
-        let p = format!(
-            "{}/../../tests/fixtures/cards/{id}.json",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        let row: Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
-        let a = row["faces"][0]["result"]["abilities"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|a| a["kind"] == kind)
-            .unwrap();
-        ast::Ability::deserialize(a).unwrap()
-    }
-
-    fn blk(path: &str, scope: Option<&str>) -> BlockResolution {
-        let mut e = json!({"path":path,"ref":{"ref":"target","slot":0}});
-        if let Some(s) = scope {
-            e["scope"] = json!(s);
-        }
-        serde_json::from_value(
-            json!({"refs":[e],"steps":[],"spans":{"certificate":{"bytes":0,"segments":[]}}}),
-        )
-        .unwrap()
-    }
-
-    fn slot(sel: &str, domain: TargetDomain) -> TargetSpec {
-        TargetSpec {
-            slot: 0,
-            selection_id: sel.into(),
-            chooser: Chooser::Controller,
-            stage: EvaluationStage::Announcement,
-            domain,
-            announcement: Default::default(),
-            filter: None,
-        }
-    }
-
-    #[test]
-    fn child_target_scopes_and_zone_owner_follow() {
-        let outer = ability("4457ed35-7c10-48c8-9776-456485fdf070", "spell");
-        let child = ability("1817acd5-5ed0-47b8-8e56-4715a488867e", "triggered");
-        let ot = [slot("line:0:6", TargetDomain::AnyDamageTarget)];
-        let ct = [slot("line:1:21", TargetDomain::AnyDamageTarget)];
-        assert!(verify(&blk("/effects/0/steps/0/to", None), &outer, &ot, None).is_ok());
-        let (sc, p) = (
-            "/effects/1/steps/0",
-            "/effects/1/steps/0/effects/0/steps/0/to",
-        );
-        assert!(verify(&blk(p, Some(sc)), &child, &ot, Some(&ct)).is_ok());
-        assert!(verify(&blk(p, None), &child, &ot, Some(&ct)).is_err());
-        assert!(verify(&blk(p, Some(sc)), &child, &ot, Some(&ot)).is_err());
-
-        let spell = ability("281ea9b6-055a-4274-90b3-c74311a6f863", "spell");
-        let sp = [slot("line:0:0", TargetDomain::AnyPlayer)];
-        let owner = "/effects/0/bindings/0/value/of/zone/owner";
-        let with_who = |path| {
-            let mut b = blk(path, None);
-            b.refs.extend(blk("/effects/0/steps/0/who", None).refs);
-            b
-        };
-        assert!(verify(&with_who(owner), &spell, &sp, None).is_ok());
-        let z = "/effects/0/bindings/0/value/of/zone";
-        assert!(verify(&with_who(z), &spell, &sp, None).is_err());
-        assert!(verify(&blk(owner, None), &spell, &sp, None).is_err());
-    }
 }

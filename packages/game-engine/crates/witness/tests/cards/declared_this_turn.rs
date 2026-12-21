@@ -35,11 +35,10 @@ fn a_filter_reads_whether_the_creature_itself_attacked_or_blocked_this_turn() {
         &CARDS,
         "any; 0B Grizzly Bears; 0H Sizzling Barrage; 0B Mountain*2; 1B Grizzly Bears*2; 0B Mountain",
     );
-    exec(&mut g, "atk 0->1; blk 4->0; cast 1");
-    let d = g.req();
-    assert!(matches!(d.reason, Reason::Targets { .. }));
-    assert_eq!(d.objects_offered(), [g.obj(4)]);
-    exec(&mut g, "t 4; pay 2,3; settle_stack");
+    exec(
+        &mut g,
+        "atk 0->1; blk 4->0; cast 1; chk reason=0:Targets; chk offer_objs=4; t 4; pay 2,3; settle_stack",
+    );
     check(&g, "zone 4=G1");
     assert_recoverable_pending(&g);
 }

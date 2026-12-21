@@ -14,13 +14,15 @@ use std::ops::Deref;
 
 mod queries;
 
-testkit_fields! {
 /// A committed executor only lends its rules for reads. Rule routines receive
 /// an owned, copy-on-write stage. Only this module installs its changes.
 pub struct Game {
     committed: RulesTxn,
-}
-
+    // Debug-only (test/testkit) cached `validate_state().is_ok()` for `committed`.
+    // Private alongside `committed`, so every write path (`from_initial`,
+    // `DerefMut`, `enter_fault`, `transact`) clears or proves it for the exact state.
+    #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+    committed_valid: Option<bool>,
 }
 impl Deref for Game {
     type Target = RulesTxn;
@@ -34,19 +36,38 @@ impl std::ops::DerefMut for Game {
     fn deref_mut(&mut self) -> &mut RulesTxn {
         self.committed.published = None;
         self.committed.priority_cache.take();
+        #[cfg(debug_assertions)]
+        {
+            self.committed_valid = None;
+        }
         &mut self.committed
     }
 }
 
 impl Game {
     pub(in crate::engine) fn from_initial(committed: RulesTxn) -> Self {
-        Self { committed }
+        Self {
+            committed,
+            #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+            committed_valid: None,
+        }
     }
     pub fn new(prepared: Prepared) -> Self {
         Self::from_initial(RulesTxn::new(prepared))
     }
     pub fn with_trace(prepared: Prepared, mode: TraceMode) -> Self {
         Self::from_initial(RulesTxn::with_trace(prepared, mode))
+    }
+    /// Test-only: a fresh `Game` for a replay that ends in a full state or
+    /// state-digest comparison, skipping the debug complete-projection check.
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn for_verified_replay(prepared: Prepared, mode: TraceMode) -> Self {
+        let mut game = Self::with_trace(prepared, mode);
+        #[cfg(debug_assertions)]
+        {
+            game.committed.skip_projection_check = true;
+        }
+        game
     }
     /// Committed cast reversals since admission or snapshot restore. This
     /// executor diagnostic is independent of the trace mode and rule state.
@@ -60,21 +81,62 @@ impl Game {
         }
     }
 
+    /// Live hosting only. Simulations and durable replay use ordinary advances.
+    pub fn advance_with_table_events(
+        &mut self,
+        budget: Budget,
+    ) -> (AdvanceReport, [Vec<VisibleTableEvent>; 4]) {
+        self.collect_table_events(|game| game.advance_with_report(budget))
+    }
+
+    /// A witness script may advance several times before the next frame.
+    #[cfg(feature = "testkit")]
+    pub fn capture_table_events(
+        &mut self,
+        script: impl FnOnce(&mut Self),
+    ) -> [Vec<VisibleTableEvent>; 4] {
+        self.collect_table_events(script).1
+    }
+
+    fn collect_table_events<T>(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> (T, [Vec<VisibleTableEvent>; 4]) {
+        self.committed.table_events = Some(Box::default());
+        let result = run(self);
+        let events = self.committed.table_events.take().unwrap_or_default();
+        (result, events.published)
+    }
+
     pub fn fork(&self) -> Self {
-        Self::from_initial(self.committed.fork())
+        let forked = self.committed.fork();
+        // Committed state is identical, so a warm priority decision can be
+        // reused by `check_player_response` before any mutation runs.
+        if let Some(cached) = self.committed.priority_cache.get() {
+            let _ = forked.priority_cache.set(Arc::clone(cached));
+        }
+        Self {
+            committed: forked,
+            #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+            committed_valid: self.committed_valid,
+        }
     }
     /// A failed step is never a rules outcome: the game keeps its pre-step
     /// state and stops at a fault, typed when a capacity was exhausted.
     pub(in crate::engine) fn enter_fault(&mut self, error: RuleError) -> Advance {
         self.committed.published = None;
         self.committed.priority_cache.take();
+        #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+        {
+            self.committed_valid = None;
+        }
         self.committed.rules_mut().frames.clear();
         self.committed.rules_mut().typed_fault = error.fault().cloned();
         let reason = String::from(error);
         self.committed.rules_mut().frame = Frame::Fault {
             reason: reason.clone(),
         };
-        self.committed.state_token = Arc::new(());
+        self.committed.state_token = crate::engine::next_identity_token();
         self.committed.priority_cache.take();
         Advance::Fault(reason)
     }
@@ -100,7 +162,13 @@ impl RulesTxn {
 }
 
 fn commit_staged_state(txn: &mut RulesTxn, mut staged: RulesTxn) {
+    if let (Some(out), Some(suffix)) = (&mut txn.table_events, &mut staged.table_events) {
+        out.pending.append(&mut suffix.pending);
+        out.controls.append(&mut suffix.controls);
+        out.prepare_copies.append(&mut suffix.prepare_copies);
+    }
     txn.state = staged.state;
+    txn.card_index = staged.card_index;
     txn.trace = staged.trace;
     txn.cast_reversals = staged.cast_reversals;
     txn.actual_journal = staged.actual_journal;
@@ -110,7 +178,7 @@ fn execute_step(txn: &mut RulesTxn, coalesce: bool) -> Result<(), RuleError> {
     txn.in_rule_step = coalesce;
     txn.step_first_batch = Some(txn.state.rules.next_batch_id);
     txn.step()?;
-    let rules = txn.rules_mut();
+    let rules = txn.rules_mut_preserving_layers();
     rules.rule_steps = rules
         .rule_steps
         .checked_add(1)
@@ -118,16 +186,15 @@ fn execute_step(txn: &mut RulesTxn, coalesce: bool) -> Result<(), RuleError> {
     Ok(())
 }
 fn accept_input(txn: &mut RulesTxn, input: PendingInput) -> Result<(), RuleError> {
-    let rules = txn.rules_mut();
+    let charge = stored_history::payload_charge(&input.input);
+    txn.state.audit.journal.push(input.input.clone());
+    let rules = txn.rules_mut_preserving_layers();
     rules.revision = rules
         .revision
         .checked_add(1)
         .ok_or_else(|| RuleError::resource("structural revision resource limit"))?;
-    rules.retained_auxiliary_charge = rules
-        .retained_auxiliary_charge
-        .saturating_add(stored_history::payload_charge(&input.input));
-    txn.state.audit.journal.push(input.input.clone());
-    txn.rules_mut().pending = Some(input);
+    rules.retained_auxiliary_charge = rules.retained_auxiliary_charge.saturating_add(charge);
+    rules.pending = Some(input);
     Ok(())
 }
 
@@ -167,7 +234,7 @@ impl Game {
             };
             let charge = stored_history::payload_charge(&input);
             next.state.audit.external_inputs.push(input);
-            let rules = next.rules_mut();
+            let rules = next.rules_mut_preserving_layers();
             rules.retained_auxiliary_charge =
                 rules.retained_auxiliary_charge.saturating_add(charge);
             rules.pending_concessions.push(player);
@@ -185,7 +252,9 @@ impl Game {
         // satisfy it beforehand (a white-box test's synthetic board) proves
         // nothing either way.
         #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
-        let valid_before = self.validate_state().is_ok();
+        let valid_before = *self
+            .committed_valid
+            .get_or_insert_with(|| self.committed.validate_state().is_ok());
         #[cfg(all(debug_assertions, not(any(test, feature = "testkit"))))]
         let valid_before = true;
         let mut staged = self.committed.fork();
@@ -202,9 +271,21 @@ impl Game {
                 if valid_before && let Err(violation) = staged.validate_state() {
                     panic!("a transaction broke the state invariant: {violation}");
                 }
+                if let Some(mut suffix) = staged.table_events.take() {
+                    suffix.project(&self.committed, &staged);
+                    if let Some(out) = &mut self.committed.table_events {
+                        for (seat, events) in out.published.iter_mut().zip(suffix.published) {
+                            seat.extend(events);
+                        }
+                    }
+                }
                 self.committed.published = staged.published.take();
                 self.committed.commit_staged_state(staged);
-                self.committed.state_token = Arc::new(());
+                #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+                {
+                    self.committed_valid = valid_before.then_some(true);
+                }
+                self.committed.state_token = crate::engine::next_identity_token();
                 self.committed.priority_cache.take();
                 Ok(value)
             }
@@ -244,29 +325,32 @@ fn pre_event(txn: &RulesTxn) -> PreEvent {
         opening_library_sizes: txn.opening_library_sizes,
         prepared: txn.prepared.clone(),
         sampled_history_origin: txn.sampled_history_origin,
-        definition_index: txn.definition_index.clone(),
+        card_index: txn.card_index.clone(),
         state: State {
             rules: txn.state.rules.clone(),
             knowledge: txn.state.knowledge.clone(),
             audit: AuditState {
-                external_inputs: History::default(),
-                journal: History::default(),
+                external_inputs: Shared::default(),
+                journal: Shared::default(),
             },
         },
         cast_reversals: txn.cast_reversals,
         stream_buffer: Vec::new(),
         trace: TraceEvidence::new(TraceMode::Off),
         // A capture answers queries only; it never issues a receipt.
-        executor: txn.executor.clone(),
-        state_token: txn.state_token.clone(),
-        priority_cache: Default::default(),
+        executor: txn.executor,
+        state_token: txn.state_token,
+        priority_cache: std::sync::OnceLock::new(),
         in_rule_step: false,
         published: None,
+        table_events: None,
         actual_journal: None,
         prospective_entry: None,
         step_first_batch: None,
-        replacement_answers: Arc::new([]),
+        replacement_answers: None,
         replacement_request: None,
         quantity_log: vec![],
+        #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+        skip_projection_check: false,
     })
 }

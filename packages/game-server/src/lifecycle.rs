@@ -51,15 +51,19 @@ struct Status<'a> {
     human_decision_token: Option<&'a str>,
     /// The human seat's native clock ran out; the game cannot resume.
     human_clock_expired: bool,
-    /// The worker paused for a resource limit or an automated seat's failure,
-    /// or faulted; the game cannot continue.
+    /// The worker paused for a resource limit or an automated seat's failure;
+    /// the game cannot continue.
     stalled: bool,
+    /// An advance faulted and the worker paused at its last good boundary;
+    /// the game cannot continue.
+    rule_fault: bool,
     outcome: &'a Option<RulesResult>,
 }
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-fn private_dir(path: &Path) -> Result<(), String> {
+#[doc(hidden)]
+pub fn private_dir(path: &Path) -> Result<(), String> {
     private_dir_with_sync(path, |directory| {
         File::open(directory).and_then(|file| file.sync_all())
     })
@@ -168,7 +172,8 @@ fn project(path: &Path, value: &impl Serialize, last: &mut Option<String>) -> Re
     *last = Some(bytes);
     Ok(())
 }
-fn check(binding: &Binding) -> Result<MatchConfig, String> {
+#[doc(hidden)]
+pub fn check(binding: &Binding) -> Result<MatchConfig, String> {
     if binding.version != 1
         || binding.id.len() != 32
         || !binding
@@ -368,7 +373,8 @@ fn generation(root: &Path) -> Result<u64, String> {
         Ok(0)
     }
 }
-fn fenced(root: &Path, alive: &AtomicBool, epoch: u64) -> bool {
+#[doc(hidden)]
+pub fn fenced(root: &Path, alive: &AtomicBool, epoch: u64) -> bool {
     generation(root).ok() != Some(epoch) || !alive.load(Ordering::SeqCst)
 }
 fn now() -> Result<u64, String> {
@@ -379,6 +385,91 @@ fn now() -> Result<u64, String> {
             .as_millis(),
     )
     .map_err(err)
+}
+
+/// Pre-register a dynamic match's binding, config and projected catalog using
+/// an already-loaded resident bulk artifact + provenance offset index so the
+/// subsequent `lifecycle` spawn skips loading the ~170 MiB bulk catalog.
+pub(crate) fn prepare_match(
+    root: &Path,
+    binding: &Binding,
+    artifact: &mtg_contracts::bulk_catalog::BulkArtifact,
+    provenance: &crate::bulk::ProvenanceIndex,
+    catalog_dir: &Path,
+) -> Result<String, String> {
+    if binding.profile != mtg_core::HOSTED_DYNAMIC_PROFILE {
+        return Err("only dynamic profile matches are pre-projected".into());
+    }
+    if binding.catalog_sha256 != artifact.manifest_sha256() {
+        return Err("lifecycle catalog differs".into());
+    }
+    private_dir(root)?;
+    let lease = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(root.join("owner.lock"))
+        .map_err(err)?;
+    let _lease = FileLock::try_lock(lease).map_err(|_| "lifecycle already owned")?;
+    if generation(root)? != binding.generation {
+        return Err("lifecycle stopped".into());
+    }
+    let proposed = check(binding)?;
+    let binding_path = root.join("binding.json");
+    if binding_path.exists() {
+        let mut original: Binding = read(&binding_path)?;
+        original.generation = binding.generation;
+        if original != *binding {
+            return Err("immutable lifecycle binding differs".into());
+        }
+    } else {
+        create(&binding_path, mtg_contracts::canonical(binding)?.as_bytes())?;
+    }
+    let config_path = root.join("config.json");
+    let config: MatchConfig = if config_path.exists() {
+        read(&config_path)?
+    } else {
+        create(
+            &config_path,
+            mtg_contracts::canonical(&proposed)?.as_bytes(),
+        )?;
+        proposed.clone()
+    };
+    let mut expected_config = proposed;
+    expected_config.seed = config.seed;
+    if config != expected_config {
+        return Err("immutable lifecycle configuration differs".into());
+    }
+    let mut registry = MatchRegistry::open(&root.join("registry"))?;
+    let mut matches = registry.load_all_matches()?;
+    if matches.is_empty() {
+        if generation(root)? != binding.generation {
+            return Err("lifecycle stopped".into());
+        }
+        let catalog =
+            crate::bulk::projection_indexed(artifact, provenance, catalog_dir, &config.decks)?;
+        let initializer = |dir: &Path, _: &_, _: &_| {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(dir).map_err(err)
+        };
+        matches.push(registry.create_projected_catalog(
+            &binding.id,
+            &catalog,
+            &config,
+            &root.join("operator.json"),
+            initializer,
+        )?);
+    }
+    if matches.len() != 1 {
+        return Err("lifecycle requires exactly one match".into());
+    }
+    let item = matches.pop().ok_or("missing lifecycle match")?;
+    if item.match_id != binding.id || item.config != config {
+        return Err("lifecycle registry binding differs".into());
+    }
+    Ok(item.metadata.catalog_sha256)
 }
 
 pub async fn run(root: &Path) -> Result<(), String> {
@@ -541,8 +632,11 @@ pub async fn run(root: &Path) -> Result<(), String> {
         .snapshot_auth()?
         .remove(&binding.id)
         .ok_or("missing native auth")?;
-    let manifest =
-        crate::protocol::PublicManifest::new(binding.id.clone(), item.catalog, &item.config)?;
+    let manifest = crate::protocol::PublicManifest::with_catalog_sha256(
+        binding.id.clone(),
+        item.metadata.catalog_sha256.clone(),
+        &item.config,
+    )?;
     // A torn projection from a power loss restarts the wait.
     let mut waiting: Wait = read(&root.join("wait.json")).unwrap_or_default();
     let (mut wait_written, mut status_written) = (None, None);
@@ -565,6 +659,7 @@ pub async fn run(root: &Path) -> Result<(), String> {
     let host = crate::http::Host::new(vec![crate::http::HostedMatch::new(
         auth,
         manifest,
+        item.catalog,
         broker.clone(),
     )?])?;
     let router = host.clone().router_at(address)?;
@@ -584,9 +679,12 @@ pub async fn run(root: &Path) -> Result<(), String> {
     let result = async {
         if fenced(root, &alive, binding.generation) { return Err("lifecycle stopped".into()); }
         if resume_operator {
-            match broker.call(WorkerCommand::Clock { control: ClockControl::Resume }).await.map_err(|_| "native clock unavailable")? {
+            // Each failure names its site and the broker or worker code (no
+            // payloads), so the host's stderr tail says which read gave up.
+            match broker.call(WorkerCommand::Clock { control: ClockControl::Resume }).await.map_err(|e| format!("native clock resume after lifetime pause failed: {e:?}"))? {
                 WorkerReply::Clocked { .. } => save(&root.join("resume-lifetime.json"), &false)?,
-                _ => return Err("native resume unavailable".into()),
+                WorkerReply::Error { code } => return Err(format!("native clock resume after lifetime pause refused: {code:?}")),
+                _ => return Err("native clock resume after lifetime pause refused: unexpected reply".into()),
             }
         }
         let mut ready = false;
@@ -594,15 +692,15 @@ pub async fn run(root: &Path) -> Result<(), String> {
         while !fenced(root, &alive, binding.generation) && !task.is_finished() && !server.is_finished() {
             // Re-read the human view only after its stream commits; the bound
             // keeps fence and exit checks prompt.
-            if let Some(next) = seen && !broker.wait_beyond(0, next, tokio::time::Instant::now() + Duration::from_millis(100)).await.map_err(|_| "native resume unavailable")? { continue; }
-            let resume = broker.resume(0).await.map_err(|_| "native resume unavailable")?;
+            if let Some(next) = seen && !broker.wait_beyond(0, next, tokio::time::Instant::now() + Duration::from_millis(100)).await.map_err(|e| format!("native wait_beyond(0) failed: {e:?}"))? { continue; }
+            let resume = broker.host_resume(0).await.map_err(|e| format!("native resume(0) failed: {e:?}"))?;
             seen = Some(resume.next.get());
             allow_recovery_pause = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::Running | crate::protocol::ExecutionStatus::Waiting | crate::protocol::ExecutionStatus::Applied | crate::protocol::ExecutionStatus::Queued));
             let token = match &resume.state { ResumeState::Available { observation } => observation.decision.as_ref().map(|d| d.id.0.clone()), ResumeState::Pending => None };
             if token != waiting.token { waiting = Wait { since: if token.is_some() { Some(now()?) } else { None }, token }; project(&root.join("wait.json"), &waiting, &mut wait_written)?; }
-            let human_clock_expired = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused)) && broker.clock_expired(0).await.map_err(|_| "native clock unavailable")?;
-            let stalled = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused | crate::protocol::ExecutionStatus::Faulted));
-            project(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), human_clock_expired, stalled, outcome: &resume.outcome }, &mut status_written)?;
+            let paused = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused));
+            let pause = if paused { broker.host_pause(0).await.map_err(|e| format!("native head_pause(0) failed: {e:?}"))? } else { Default::default() };
+            project(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), human_clock_expired: pause.clock_expired, stalled: paused && !pause.rule_fault, rule_fault: pause.rule_fault, outcome: &resume.outcome }, &mut status_written)?;
             if !ready {
                 println!("{}", serde_json::json!({"version":1,"origin":native_origin,"session":epoch.file_name().and_then(|n| n.to_str()).ok_or("invalid session")?,"catalog_sha256":match_catalog}));
                 std::io::stdout().flush().map_err(err)?;
@@ -669,71 +767,4 @@ pub fn profile_info(name: &str) -> Result<(), String> {
         serde_json::json!({"profile": profile.name, "catalog_sha256": profile.catalog_sha256, "engine_build_id":crate::ENGINE_BUILD.id, "server_build_id":*crate::SERVER_BUILD_ID, "decks":profile.decks})
     );
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn binding() -> Binding {
-        let p = match_profile("commander-foundations-v1").unwrap();
-        Binding {
-            version: 1,
-            generation: 0,
-            id: "a".repeat(32),
-            profile: p.name.clone(),
-            engine_build_id: crate::ENGINE_BUILD.id.into(),
-            server_build_id: crate::SERVER_BUILD_ID.clone(),
-            catalog_sha256: p.catalog_sha256.clone(),
-            deck_sha256: "b".repeat(64),
-            decks: p.decks.clone(),
-            human_origin: "http://127.0.0.1:8787".into(),
-        }
-    }
-    #[test]
-    fn lifecycle_exact_identity_and_whole_pod_admission() {
-        assert!(check(&binding()).is_ok());
-        let mut b = binding();
-        b.engine_build_id.push('0');
-        assert!(check(&b).is_err());
-        let mut b = binding();
-        b.server_build_id.push('0');
-        assert!(check(&b).is_err());
-        let mut b = binding();
-        b.catalog_sha256.push('0');
-        assert!(check(&b).is_err());
-        let mut b = binding();
-        b.decks[3].cards[0].count = 0;
-        assert!(check(&b).is_err());
-        let mut b = binding();
-        b.id = "../bad".into();
-        assert!(check(&b).is_err());
-    }
-    #[test]
-    fn lifecycle_stop_generations_fence_old_ensure_but_allow_explicit_recovery() {
-        let mut bytes = [0; 16];
-        getrandom::fill(&mut bytes).unwrap();
-        let path = std::env::temp_dir().join(format!(
-            "mtg-lifecycle-fence-{}",
-            bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
-        ));
-        private_dir(&path).unwrap();
-        let alive = AtomicBool::new(true);
-        assert!(!fenced(&path, &alive, 0));
-        stop(&path).unwrap();
-        assert!(fenced(&path, &alive, 0));
-        assert!(!fenced(&path, &alive, 1));
-        stop(&path).unwrap();
-        assert!(fenced(&path, &alive, 1));
-        assert!(!fenced(&path, &alive, 2));
-        alive.store(false, Ordering::SeqCst);
-        assert!(fenced(&path, &alive, 2));
-        assert_eq!(
-            fs::metadata(path.join("generation.json"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
-    }
 }

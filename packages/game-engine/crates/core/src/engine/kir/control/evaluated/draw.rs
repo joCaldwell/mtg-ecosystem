@@ -7,18 +7,28 @@ impl RulesTxn {
         task: Task,
         players: Vec<PlayerId>,
         amount: Quantity,
+        chosen: Vec<Quantity>,
         result: StepResult,
     ) -> Result<(), String> {
-        begin_draw_sequence(self, task, players, amount, result)
+        begin_draw_sequence(self, task, players, amount, chosen, result)
     }
 
     #[inline]
     pub(in crate::engine::kir::control) fn perform_optional_draws(
         &mut self,
         task: Task,
-        players: Vec<PlayerId>,
+        choices: Vec<(PlayerId, Quantity)>,
+        up_to: bool,
     ) -> Result<(), String> {
-        perform_optional_draws(self, task, players)
+        perform_optional_draws(self, task, choices, up_to)
+    }
+
+    #[inline]
+    pub(in crate::engine::kir::control) fn optional_draw_count(
+        &self,
+        task: &Task,
+    ) -> Result<Quantity, String> {
+        optional_draw_count(self, task)
     }
 
     #[inline]
@@ -78,6 +88,7 @@ fn begin_draw_sequence(
     mut task: Task,
     players: Vec<PlayerId>,
     amount: Quantity,
+    chosen: Vec<Quantity>,
     result: StepResult,
 ) -> Result<(), String> {
     let settled_counts = vec![None; players.len()];
@@ -92,6 +103,7 @@ fn begin_draw_sequence(
             .collect(),
         at: 0,
         total: amount,
+        chosen,
         settled_counts,
         result,
         last: None,
@@ -99,10 +111,26 @@ fn begin_draw_sequence(
     txn.step_sequence(task)
 }
 
+/// CR 107.1c, 608.2d: the cards an optional draw's chooser may take, read
+/// as the choices are made. `task` is the `Optional` node's.
+fn optional_draw_count(txn: &RulesTxn, task: &Task) -> Result<Quantity, String> {
+    let draw = task.child(0);
+    let Node::Do(Verb::Draw { amount, .. }) = txn.node_at(&draw)?.0 else {
+        return Err("optional draw has no draw body".into());
+    };
+    Ok(match txn.evaluated_amount(&draw, amount)? {
+        Resolved::Present(amount) => amount.max(Quantity::zero()),
+        _ => Quantity::zero(),
+    })
+}
+
+/// CR 121.2c: the players who chose to draw, in APNAP order; one who chose
+/// 0 drops out. An "up to N" draw keeps each player's own count.
 fn perform_optional_draws(
     txn: &mut RulesTxn,
     task: Task,
-    mut players: Vec<PlayerId>,
+    choices: Vec<(PlayerId, Quantity)>,
+    up_to: bool,
 ) -> Result<(), String> {
     let Node::Do(Verb::Draw { amount, .. }) = txn.node_at(&task)?.0 else {
         return Err("optional draw group has no draw body".into());
@@ -110,7 +138,10 @@ fn perform_optional_draws(
     let Resolved::Present(amount) = txn.evaluated_amount(&task, amount)? else {
         return txn.return_kernel(task.resume);
     };
-    players.retain(|&player| txn.is_live(player));
+    let (players, chosen): (Vec<_>, Vec<_>) = choices
+        .into_iter()
+        .filter(|(player, count)| *count > Quantity::zero() && txn.is_live(*player))
+        .unzip();
     if players.is_empty() || amount <= Quantity::zero() {
         return txn.return_kernel(task.resume);
     }
@@ -118,6 +149,7 @@ fn perform_optional_draws(
         task,
         players,
         amount,
+        if up_to { chosen } else { Vec::new() },
         StepResult {
             amount: Some(Quantity::zero()),
             ..StepResult::default()
@@ -155,6 +187,7 @@ fn step_sequence(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let Stage::Step(StepProgress::Sequence {
         at,
         total,
+        chosen,
         settled_counts,
         ..
     }) = &mut task.stage
@@ -164,7 +197,8 @@ fn step_sequence(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     if settled_counts[*at].is_none() {
         // CR 121.2a, 121.6a: settle this player's count once, before
         // inspecting the library or offering an individual replacement.
-        settled_counts[*at] = Some(txn.settle_draw_instruction(cause, player, total.clone())?);
+        let count = chosen.get(*at).unwrap_or(total).clone();
+        settled_counts[*at] = Some(txn.settle_draw_instruction(cause, player, count)?);
     }
     txn.commit_draw(task)
 }

@@ -1,6 +1,7 @@
 //! Public-API adversarial and closed-pool admission proofs using `crate::support` only.
 use crate::support::{
-    Fixture, complete, fixture_catalog, observe, pass_default, request, settle_budget, submit,
+    Fixture, cmd, complete, finish_pay, fixture_catalog, gy, hand, lib, observe, pass_default,
+    pick, q, request, settle_budget, submit,
 };
 use mtg_contracts::{Catalog, Color, Definition, Instruction, Quantity};
 use mtg_core::{
@@ -89,15 +90,6 @@ fn reject(g: &Game, actor: PlayerId, token: DecisionToken, response: Answer) {
     }
     panic!("rejection did not finish")
 }
-fn q(n: i64) -> Quantity {
-    n.into()
-}
-fn hand(s: u8) -> Zone {
-    Zone::Hand { owner: P(s) }
-}
-fn cmd(s: u8) -> Zone {
-    Zone::Command { owner: P(s) }
-}
 fn zone_of(g: &Game, card: u32) -> Option<Zone> {
     g.zone(g.object_id(C(card)).unwrap())
 }
@@ -146,18 +138,8 @@ fn flag_a(g: &Game, flag: Flag) -> Answer {
 fn pick_flag(g: &mut Game, flag: Flag) {
     vd_in(g, |d| d.select(Candidate::Flag { flag }));
 }
-fn pick_a(i: u32) -> Answer {
-    Answer::Pick {
-        picks: vec![vec![i]],
-    }
-}
-fn fin_a(undo_on_failure: bool) -> Answer {
-    Answer::Pay {
-        pay: PayAnswer::Finish { undo_on_failure },
-    }
-}
 fn pass_n(g: &mut Game, n: usize) {
-    (0..n).for_each(|_| input(g, pick_a(0)));
+    (0..n).for_each(|_| input(g, pick(0)));
 }
 fn until(g: &mut Game, want: impl Fn(&Game, &Decision<Viewer>) -> bool) -> Decision<Viewer> {
     for _ in 0..250 {
@@ -301,7 +283,7 @@ fn complete_declarations_reject_duplicates_foreign_defenders_and_stale_tokens() 
     ] {
         reject(&g, actor, tok.clone(), vd.block(bad));
     }
-    reject(&g, actor, tok, pick_a(0));
+    reject(&g, actor, tok, pick(0));
     input(&mut g, vd.block(vec![]));
     assert_eq!(request(&g).0, P(2));
 }
@@ -340,7 +322,6 @@ fn ordered_draws_and_cleanup_discard_preserve_hidden_information() {
         }
         if g.turn().number == 5 && g.turn().step == PrecombatMain {
             assert!(discarded && observe(&g, P(3)).view.players[3].hand_count == 7);
-            let lib = |s| Zone::Library { owner: P(s) };
             for (card, z) in [(6, hand(0)), (4, lib(0)), (16, hand(2)), (15, lib(2))] {
                 assert_eq!(zone_of(&g, card), Some(z));
             }
@@ -376,7 +357,7 @@ fn command_tax_freeze_and_departure_invalidating_accepted_return_receipts() {
             let fh = json!({"zone": "hand", "owner": 0});
             reject_forged(&prep, &ann, |v| v["state"]["stack"][0]["cast_from"] = fh);
             tap_land(&mut g, 0);
-            input(&mut g, fin_a(false));
+            input(&mut g, finish_pay(false));
             assert!(request(&g).1.reason == Reason::Priority && tax(&g, 0, 0) == q(2));
             let done = g.snapshot().unwrap();
             assert!(Game::restore(prep.clone(), &done).is_ok());
@@ -393,7 +374,7 @@ fn command_tax_freeze_and_departure_invalidating_accepted_return_receipts() {
             cast_h(&mut g, sp);
             let cands = request(&g).1.objects_offered();
             vd_in(&mut g, |d| d.targets(cands));
-            input(&mut g, fin_a(true));
+            input(&mut g, finish_pay(true));
             pass_n(&mut g, 4);
         } else {
             g.concede(P(1)).unwrap();
@@ -427,14 +408,16 @@ fn lethal_damage_graveyard_return_uses_a_separate_wave_and_decline_is_one_shot()
     let is_ret =
         |_: &Game, r: &Decision<Viewer>| matches!(r.reason, Reason::CommanderReturn { .. });
     until(&mut g, is_ret);
-    assert_eq!(zone_of(&g, 0), Some(Zone::Graveyard { owner: P(0) }));
-    assert_eq!(zone_of(&g, 14), Some(Zone::Graveyard { owner: P(1) }));
+    assert_eq!(zone_of(&g, 0), Some(gy(0)));
+    assert_eq!(zone_of(&g, 14), Some(gy(1)));
     assert_eq!(g.object_id(C(0)).unwrap().incarnation, 1);
     for to_cmd in [false, true] {
         let mut br = g.fork();
         pick_flag(&mut br, if to_cmd { CommandZone } else { Destination });
         let inc = if to_cmd { 2 } else { 1 };
         assert_eq!(br.object_id(C(0)).unwrap().incarnation, inc);
+        assert_eq!(zone_of(&br, 0), Some(if to_cmd { cmd(0) } else { gy(0) }));
+        assert!(zone_of(&br, 14) == Some(gy(1)) && request(&br).1.reason == Reason::Priority);
         tap_land(&mut br, 0);
         assert!(request(&br).1.reason == Reason::Priority && tax(&br, 0, 0) == q(0));
         replay_equal(&br, &prep, TraceMode::Detailed);
@@ -453,8 +436,14 @@ fn declined_tuck_has_hidden_draw_replacement_then_exactly_one_draw_and_recast() 
     let tgt = find_obj(&g, 0, is_isa);
     vd_in(&mut g, |d| d.targets(vec![tgt]));
     (0..3).for_each(|_| tap_land(&mut g, 0));
-    input(&mut g, fin_a(true));
+    input(&mut g, finish_pay(true));
     pass_n(&mut g, 4);
+    let (owner, top) = request(&g);
+    let to_lib = matches!(&top.reason, Reason::CommanderReturn { object: Some(h), designation, destination, .. } if *h == old && *designation == desig && *destination == lib(1));
+    assert!(owner == P(1) && to_lib);
+    let mut tuck = g.fork();
+    pick_flag(&mut tuck, CommandZone);
+    assert!(lib_order(&tuck, 1) == [C(10), C(11)] && zone_of(&tuck, 4) == Some(cmd(1)));
     pick_flag(&mut g, Destination);
     assert_eq!(lib_order(&g, 1), [C(4), C(10), C(11)]);
     let is_hr = |_: &Game, r: &Decision<Viewer>| {
@@ -476,12 +465,13 @@ fn declined_tuck_has_hidden_draw_replacement_then_exactly_one_draw_and_recast() 
         let ok = |o: &VisibleObject| {
             !matches!(o.zone, Zone::Library { .. }) && o.oracle_id != ISAMARU && o.handle != old
         };
-        assert!(view.objects.iter().all(ok) && view.players[1].library_count == 3);
+        let hidden = view.objects.iter().all(ok) && view.priority.is_none();
+        assert!(hidden && view.players[1].library_count == 3);
     }
     [0, 2, 3]
         .into_iter()
         .for_each(|s| reject(&g, P(s), tok.clone(), flag_a(&g, CommandZone)));
-    reject(&g, P(1), tok.clone(), pick_a(u32::MAX));
+    reject(&g, P(1), tok.clone(), pick(u32::MAX));
     for to_cmd in [false, true] {
         let mut br = g.fork();
         let f = if to_cmd { CommandZone } else { Destination };
@@ -514,7 +504,7 @@ fn declined_tuck_has_hidden_draw_replacement_then_exactly_one_draw_and_recast() 
         cast_h(&mut br, card);
         assert!(matches!(&request(&br).1.shape, Shape::Pay { cost, .. } if cost.generic == q(0)));
         tap_land(&mut br, 1);
-        input(&mut br, fin_a(true));
+        input(&mut br, finish_pay(true));
         assert!(
             tax(&br, 4, 1) == q(if to_cmd { 2 } else { 0 }) && lib_order(&br, 1) == [C(10), C(11)]
         );
@@ -551,7 +541,9 @@ fn pod_normalization_constructs_exact_four_hundred_cards_without_scenario_overri
         a.identity_digest("").unwrap(),
         b.identity_digest("").unwrap()
     );
-    assert!(phys == b.physical_config() && phys.cards.len() == 400);
+    assert!(
+        phys == b.physical_config() && phys.cards.len() == 400 && phys.mode == Mode::CommanderMatch
+    );
     assert_eq!(phys.commanders, [C(0), C(100), C(200), C(300)]);
     let uniq: BTreeSet<_> = phys.cards.iter().map(|x| x.id).collect();
     assert_eq!(uniq.len(), 400);
@@ -559,7 +551,7 @@ fn pod_normalization_constructs_exact_four_hundred_cards_without_scenario_overri
         let cards: Vec<_> = phys.cards.iter().filter(|x| x.owner == P(s)).collect();
         let nz = |z| cards.iter().filter(|x| x.zone == z).count();
         assert!(cards.len() == 100 && cards.iter().all(|x| x.controller == P(s)));
-        assert!(nz(cmd(s)) == 1 && nz(Zone::Library { owner: P(s) }) == 99);
+        assert!(nz(cmd(s)) == 1 && nz(lib(s)) == 99);
     }
     assert!(Prepared::admit(cat, phys.clone()).is_err());
 }
@@ -578,7 +570,12 @@ fn setup_determinism_views_mulligans_bottom_order_and_forgeries() {
         Advance::Suspended { .. }
     ));
     assert_restore(&a, &prep);
-    await_dec(settle_budget(&mut a, 1));
+    let mut adv = a.advance(Budget::new(1));
+    while matches!(adv, Advance::Suspended { .. }) {
+        assert!(unavail(a.observe(P(0), Budget::new(1))));
+        adv = a.advance(Budget::new(1));
+    }
+    await_dec(adv);
     let settled = |p: &Prepared| {
         let mut g = Game::with_trace(p.clone(), TraceMode::Off);
         await_dec(settle_budget(&mut g, 4096));

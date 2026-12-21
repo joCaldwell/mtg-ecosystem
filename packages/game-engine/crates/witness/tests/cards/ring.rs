@@ -6,15 +6,15 @@ pub(super) const ESCAPE: &str = record!("4f958678-2a32-4a30-8fe7-47df9ada6b2f");
 const CALL: &str = record!("9fcb920c-b8d7-4a79-a335-f63050182cca");
 
 #[test]
-fn mandatory_choice_loses_its_only_candidate() {
+fn mandatory_choice_loses_every_candidate() {
     const TREASON: &str = record!("9d08af23-9f4a-4097-9abc-3b17475ab744");
     let mut g = setup(
         &[ESCAPE, TREASON, CALL],
-        "0H Act of Treason; 0H Birthday Escape; 1B Grizzly Bears; 0B Call of the Ring; 0B Mountain*3; 0B Island; libs Forest*6",
+        "0H Act of Treason*2; 0H Birthday Escape; 1B Grizzly Bears*2; 0B Call of the Ring; 0B Mountain*6; 0B Island; libs Forest*6",
     );
     exec(
         &mut g,
-        "play 0 t=2 pay=4..=6; cast 1; pay 7; choice; chk has_offer=2; recover",
+        "play 0 t=3 pay=6..=8; play 1 t=4 pay=9..=11; cast 2; pay 12; choice; chk has_offer=3; recover",
     );
     let v = g.observe_seat(2).view;
     assert_eq!(v.emblems[0].name.as_deref(), Some("The Ring"));
@@ -34,7 +34,7 @@ fn choosing_again_counts_without_a_second_grant() {
     );
     exec(
         &mut g,
-        "cast 0; pay 4; choice; pickc 2; choice; recover; pick 0; settle; cast 1; pay 5; choice; pickc 2; choice; pick 0; settle; recover; chk life 0=36",
+        "cast 0; pay 4; choice; recover; pick 0; settle; cast 1; pay 5; choice; pick 0; settle; recover; chk life 0=36",
     );
     let v = g.observe_seat(1).view;
     assert_eq!(v.players[0].temptations, 2.into());
@@ -55,7 +55,7 @@ fn earned_abilities_bind_each_blocker_at_declaration() {
     );
     exec(
         &mut g,
-        "cast 0; t 6; pay 7..=9; choice; pickc 3; settle; cast 1; pay 10; choice; pickc 3; settle; cast 2; pay 11; choice; pickc 3; settle; recover",
+        "cast 0; t 6; pay 7..=9; settle; cast 1; pay 10; settle; cast 2; pay 11; settle; recover",
     );
     assert_eq!(g.observe_seat(2).view.emblems[0].abilities.len(), 3);
     assert!(g.derived_characteristics(g.obj(3)).unwrap().legendary);
@@ -63,7 +63,7 @@ fn earned_abilities_bind_each_blocker_at_declaration() {
     let mut hit = g.fork();
     exec(
         &mut hit,
-        "cast 20; pay 21; choice; pickc 3; settle; atk 3->1; choice; pickc 19; settle; blk -; to Main2; chk life 1=35; chk life 2=37; chk life 3=37; recover",
+        "cast 20; pay 21; settle; atk 3->1; choice; pickc 19; settle; blk -; to Main2; chk life 1=35; chk life 2=37; chk life 3=37; recover",
     );
     exec(&mut g, "atk 3->1; req");
     let v = g.observe_seat(0).view;

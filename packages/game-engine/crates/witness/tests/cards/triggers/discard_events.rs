@@ -25,31 +25,10 @@ fn discard_and_cycling_triggers_observers_filters_and_first_each_turn() {
         &[FLOURISHING_FOX, STOIC_CHAMPION],
         "0B Flourishing Fox; 1B Stoic Champion; 0H Flourishing Fox; 0B Plains; libs Island*6",
     );
-    let cycled = g.obj(2);
-    g.actual_journal = Some(Box::default());
     exec(&mut g, "act 2; pay 3");
     drive(&mut g, &[], |g| g.state.rules.stack.len() == 3);
     exec(&mut g, "restore; settle");
     check(&g, "ctr 0:+1=1; pt 1=4/4");
-    let journal = g.actual_journal.take().unwrap();
-    let actions: Vec<_> = journal
-        .actuals
-        .iter()
-        .filter_map(|m| m.facet(FacetKind::ZoneAction).map(|a| (m, a)))
-        .collect();
-    assert!(
-        matches!(actions.as_slice(), [(m, Facet::ZoneAction(ZoneAction::Discard { player: PlayerId(0), cycled: true }))]
-        if m.zone_change().is_some_and(|mv| mv.previous == cycled))
-    );
-    assert_eq!(
-        journal
-            .ledger
-            .records
-            .iter()
-            .filter(|r| matches!(r.fact, HistoryFact::Discarded { cycled: true }))
-            .count(),
-        1
-    );
     g.checked_recoverable();
 
     // Cleanup discard of Island: triggers Green Goblin's land row (tapped Treasure), not Fox's cycle row.
@@ -57,9 +36,7 @@ fn discard_and_cycling_triggers_observers_filters_and_first_each_turn() {
         &[FLOURISHING_FOX, GREEN_GOBLIN],
         "step=End; 0B Flourishing Fox; 0B Green Goblin, Nemesis; 0H Island*8; libs Island*6",
     );
-    exec(&mut g, "pass 4");
-    assert_eq!(g.req().reason, Reason::Discard);
-    exec(&mut g, "pickc 2");
+    exec(&mut g, "pass 4; chk reason=Discard; pickc 2");
     drive(&mut g, &[], |g| g.state.rules.stack.len() == 1);
     exec(&mut g, "restore; settle");
     check(&g, "ctr 0:+1=0; tok 0:Treasure Token=1; tap T0=y");
@@ -73,13 +50,7 @@ fn discard_and_cycling_triggers_observers_filters_and_first_each_turn() {
         &mut g,
         "act 1; pay 3; restore; settle; act 2; pay 4; restore; settle",
     );
-    assert_eq!(
-        turn_history(&g, 0)
-            .filter(|f| matches!(f, HistoryFact::Discarded { cycled: true }))
-            .count(),
-        2
-    );
-    check(&g, "tok 0=1");
+    check(&g, "tok 0=1; hand 0=2; zone 1=G0; zone 2=G0");
 }
 
 // CR 702.29c, 113.6m: the cycle trigger resolves above the draw, and

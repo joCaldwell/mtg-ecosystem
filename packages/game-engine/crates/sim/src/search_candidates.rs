@@ -206,14 +206,9 @@ pub fn cast_cost(
             .iter()
             .find(|c| c.oracle_id == object.oracle_id && c.history.owner == object.owner)
             .ok_or("command source has no permitted designation history")?;
-        let casts = commander
-            .history
-            .command_casts
-            .get(&observation.view.viewer)
-            .cloned()
-            .unwrap_or_default();
-        cost.generic.add(&casts);
-        cost.generic.add(&casts);
+        if object.owner == observation.view.viewer {
+            cost.generic.add(&commander.next_tax);
+        }
     }
     Ok(cost)
 }
@@ -562,8 +557,8 @@ mod tests {
             o
         };
         obs.view.objects = vec![
-            obj("artifact", Some(CardKind::Artifact)),
-            obj("creature", Some(CardKind::Creature)),
+            obj("artifact", Some("artifact".into())),
+            obj("creature", Some("creature".into())),
             obj("unknown", None),
         ];
         let mut p = SpellProgram::instructions(mtg_contracts::SpellTiming::Instant);

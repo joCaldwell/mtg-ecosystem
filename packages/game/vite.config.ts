@@ -4,10 +4,19 @@ import { upstreamOrigin, localRequestAllowed, apiRouteAllowed } from './scripts/
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import pins from '../game-server/tools/pool-symbols.json' with { type: 'json' };
+
+const symbols = new Map(Object.entries(pins).map(([path, digest]) => {
+  const bytes = readFileSync(new URL('../game-ui/src/symbols/' + path, import.meta.url));
+  if (createHash('sha256').update(bytes).digest('hex') !== digest) throw Error('Unexpected mana symbol');
+  return ['/' + path, bytes] as const;
+}));
 
 // Configured by the local operator, never derived from a credential file.
 const upstream = process.env.MTG_CLIENT_UPSTREAM ? upstreamOrigin(process.env.MTG_CLIENT_UPSTREAM) : null;
-const csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://cards.scryfall.io https://svgs.scryfall.io; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+const csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 const headers = { 'Content-Security-Policy': csp, 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
 function guard(port: number, production: boolean): Connect.NextHandleFunction {
   return (req, res, next) => {
@@ -15,6 +24,11 @@ function guard(port: number, production: boolean): Connect.NextHandleFunction {
     const site = req.headers['sec-fetch-site'];
     if (!localRequestAllowed(req.headers.host, origin, typeof site === 'string' ? site : undefined, port)) {
       res.writeHead(403, { 'Cache-Control': 'no-store' }); res.end(); return;
+    }
+    const symbol = symbols.get(req.url ?? '');
+    if (symbol && (req.method === 'GET' || req.method === 'HEAD')) {
+      res.writeHead(200, { ...headers, 'Content-Type': 'image/svg+xml' });
+      res.end(req.method === 'GET' ? symbol : undefined); return;
     }
     if (req.url === '/client-config.json') {
       if (req.method !== 'GET' || !upstream) { res.writeHead(503, { 'Cache-Control': 'no-store' }); res.end(); return; }
@@ -37,6 +51,9 @@ function guard(port: number, production: boolean): Connect.NextHandleFunction {
 }
 const delivery: Plugin = {
   name: 'local-opening-delivery',
+  generateBundle() {
+    for (const [path, source] of symbols) this.emitFile({ type: 'asset', fileName: path.slice(1), source });
+  },
   configureServer(server) { server.middlewares.use(guard(server.config.server.port ?? 5173, false)); },
   configurePreviewServer(server) { server.middlewares.use(guard(server.config.preview.port ?? 4179, true)); },
 };

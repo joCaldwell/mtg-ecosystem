@@ -28,14 +28,8 @@ pub(super) fn lower(
         (Some(_), Some(_)) => return Err(operand("forEach", "bound_x")),
         (Some(for_each), None) => {
             // CR 608.2h: the count is read once, as the effect begins.
-            let count = if for_each.characteristic_relations.is_some() {
-                Amount::Count {
-                    set: SetExpr::battlefield(pilot_filter_relative(cx, for_each, None)?),
-                }
-            } else {
-                let one = ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }));
-                lower_for_each(for_each, &one, cx.context)?
-            };
+            let one = ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }));
+            let count = board_for_each(cx, for_each, &one)?;
             (per_object(power, &count)?, per_object(toughness, &count)?)
         }
         (None, bound) => (
@@ -60,13 +54,15 @@ fn recipients(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Fai
         kir::SetExpr::source()
     } else if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         SetExpr::One { object }
+    } else if let Some(set) = referent::event_members(what)? {
+        set
     } else if let Some(set) = referent::pronoun(cx, what)? {
         set
     } else if let Some(set) = referent::target_group(cx, what)? {
         // CR 608.2b: "they each get" names the announced group.
         set
     } else {
-        kir::SetExpr::target(printed_target(cx, what, TargetRequirement::Permanent)?)
+        printed_set(cx, what, TargetRequirement::Permanent)?
     })
 }
 
@@ -111,6 +107,24 @@ pub(super) fn multiply(
     Ok(cx.act(continuous::effect(
         set,
         vec![kir::Change::PowerToughness { power, toughness }],
+        until,
+    )))
+}
+
+/// CR 613.4d: "switch its power and toughness", over a pump's recipients.
+/// The checker admits only the source or announced permanents, until end of
+/// turn.
+pub(super) fn switch(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    duration: &ast::Duration,
+) -> Result<Instruction, Failure> {
+    let until = continuous::until(cx, Some(duration), None)
+        .ok_or_else(|| operand("duration", variant(duration)))?;
+    let set = recipients(cx, what)?;
+    Ok(cx.act(continuous::effect(
+        set,
+        vec![kir::Change::SwitchPowerToughness],
         until,
     )))
 }

@@ -26,6 +26,7 @@ pub enum SharedCharacteristic {
 /// are the object's current ones (CR 205, 613.1d); colors are current colors
 /// (CR 105, 613.1e); power, toughness and keywords are fully derived
 /// (CR 613.4, 613.1f).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "atom", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Atom {
@@ -58,6 +59,9 @@ pub enum Atom {
     Basic,
     #[serde(deserialize_with = "no_operands")]
     NotBasic,
+    /// CR 107.3, 202.1: the object's mana cost contains `{X}`, read from
+    /// the printed cost, whatever X was announced.
+    ManaCostX {},
     /// CR 201.2a: one of the object's names is this printed Oracle name. A
     /// name changes only in layer 1 (CR 613.1a); an object with no name
     /// (CR 708.2a) is named nothing.
@@ -102,6 +106,11 @@ pub enum Atom {
         characteristic: SharedCharacteristic,
         set: SetExpr,
     },
+    /// CR 717.2a,d: the permanent’s current level.
+    ClassLevel {
+        cmp: Cmp,
+        level: u8,
+    },
     Designated {
         designation: ObjectDesignation,
     },
@@ -109,11 +118,27 @@ pub enum Atom {
     Tapped,
     #[serde(deserialize_with = "no_operands")]
     Untapped,
-    /// CR 506.4: an attacking creature.
+    /// CR 110.5, 708.2: status of the permanent, independent of its copiable values.
     #[serde(deserialize_with = "no_operands")]
-    Attacking,
+    FaceUp,
+    #[serde(deserialize_with = "no_operands")]
+    FaceDown,
+    /// CR 506.4: an attacking creature; with `defender`, one attacking a
+    /// player or planeswalker that passes the test (CR 506.2, 508.1b). A
+    /// creature whose planeswalker was removed from combat attacks no one
+    /// (CR 506.4c).
+    Attacking {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defender: Option<AttackDefenderTest>,
+    },
     #[serde(deserialize_with = "no_operands")]
     Blocking,
+    /// CR 509.1h: an attacking creature with no creatures declared as
+    /// blockers for it, from the declare blockers step until combat ends
+    /// (CR 508.4d, 506.3d: one put onto the battlefield attacking after
+    /// blockers are declared is unblocked too).
+    #[serde(deserialize_with = "no_operands")]
+    Unblocked,
     #[serde(deserialize_with = "no_operands")]
     Token,
     #[serde(deserialize_with = "no_operands")]
@@ -170,15 +195,64 @@ pub enum Atom {
     },
 }
 
+/// CR 122.1: a nonnegative threshold for a supported kind or for all counters.
+pub(super) fn counter_test_valid(kind: Option<&CounterKind>, value: &Quantity) -> bool {
+    !value.is_negative() && kind.is_none_or(CounterKind::admitted)
+}
+
+const COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 impl Atom {
+    /// CR 105.2a: exactly one of the five colors.
+    pub fn monocolored() -> Self {
+        Atom::AnyOf {
+            alternatives: COLORS
+                .map(|only| {
+                    Pred(
+                        COLORS
+                            .map(|color| {
+                                if color == only {
+                                    Atom::Color { color }
+                                } else {
+                                    Atom::NotColor { color }
+                                }
+                            })
+                            .into(),
+                    )
+                })
+                .into(),
+        }
+    }
+    /// CR 105.2b: at least one pair of distinct colors.
+    pub fn multicolored() -> Atom {
+        let alternatives = COLORS
+            .iter()
+            .enumerate()
+            .flat_map(|(index, &first)| {
+                COLORS[index + 1..].iter().map(move |&second| {
+                    Pred(vec![
+                        Atom::Color { color: first },
+                        Atom::Color { color: second },
+                    ])
+                })
+            })
+            .collect();
+        Atom::AnyOf { alternatives }
+    }
+
+    /// An attacking test no object reader answers
+    /// ([`AttackDefenderTest::filter_readable`]); every admission rejects it.
+    pub fn unreadable_attack(&self) -> bool {
+        matches!(self, Self::Attacking { defender: Some(test) } if !test.filter_readable())
+    }
+
     /// CR 607.2a: comparison with any member of this source's linked exile.
     pub fn shares_linked_name(&self) -> bool {
         matches!(
             self,
             Atom::SharesValue {
                 characteristic: SharedCharacteristic::Name,
-                set: SetExpr::LinkedExile {}
-            }
+                set: SetExpr::LinkedExile { filter }
+            } if filter.is_empty()
         )
     }
 
@@ -220,6 +294,7 @@ impl Atom {
             Self::NotLegendary => !c.legendary,
             Self::Basic => c.basic,
             Self::NotBasic => !c.basic,
+            Self::ManaCostX {} => c.mana_cost_x > 0,
             Self::Color { color } => c.colors.contains(color),
             Self::NotColor { color } => !c.colors.contains(color),
             _ => return None,
@@ -240,7 +315,8 @@ impl Atom {
             | Self::Legendary
             | Self::NotLegendary
             | Self::Basic
-            | Self::NotBasic => true,
+            | Self::NotBasic
+            | Self::ManaCostX {} => true,
             Self::AnyOf { alternatives } => {
                 !alternatives.is_empty() && alternatives.iter().all(Pred::characteristics_only)
             }
@@ -251,6 +327,7 @@ impl Atom {
 
 /// A conjunction of atoms. The empty predicate admits every object of the
 /// zone it is evaluated in.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -258,6 +335,65 @@ impl Atom {
 pub struct Pred(pub Vec<Atom>);
 
 impl Pred {
+    /// CR 702.16a: the quality as printed and shown in prevention choices.
+    pub fn protection_name(&self) -> Option<String> {
+        let mut words = vec![];
+        let mut atoms = self.0.as_slice();
+        if let [Atom::Type { kind }, rest @ ..] = atoms {
+            let noun = match kind {
+                CardKind::Land => "lands",
+                CardKind::Creature => "creatures",
+                CardKind::Instant => "instants",
+                CardKind::Sorcery => "sorceries",
+                CardKind::Enchantment => "enchantments",
+                CardKind::Artifact => "artifacts",
+                CardKind::Planeswalker => "planeswalkers",
+                CardKind::Kindred => "kindreds",
+            };
+            words.push(noun.to_owned());
+            atoms = rest;
+        }
+        for atom in atoms.iter().rev() {
+            words.push(match atom {
+                Atom::Legendary => "legendary".into(),
+                Atom::Basic => "basic".into(),
+                Atom::Subtype { subtype } if words.is_empty() => match subtype.as_str() {
+                    "Elf" => "Elves".into(),
+                    "Dwarf" => "Dwarves".into(),
+                    "Plains" | "Fish" | "Sheep" => subtype.clone(),
+                    _ => format!("{subtype}s"),
+                },
+                Atom::Subtype { subtype } => subtype.clone(),
+                Atom::NotSubtype { subtype } if !words.is_empty() => format!("non-{subtype}"),
+                Atom::AnyOf { .. } if *atom == Atom::multicolored() => "multicolored".into(),
+                Atom::AnyOf { .. } if *atom == Atom::monocolored() => "monocolored".into(),
+                _ => return None,
+            });
+        }
+        words.reverse();
+        (!words.is_empty()).then(|| words.join(" "))
+    }
+
+    /// CR 702.16a,g: fixed characteristic qualities. A lone color has
+    /// its own keyword. Even inside an alternative, X is outside this surface.
+    pub fn valid_protection(qualities: &[Self]) -> bool {
+        fn fixed(pred: &Pred) -> bool {
+            !pred.is_empty()
+                && pred.0.iter().all(|atom| match atom {
+                    Atom::ManaCostX {} => false,
+                    Atom::AnyOf { alternatives } => alternatives.iter().all(fixed),
+                    _ => true,
+                })
+        }
+        !qualities.is_empty()
+            && qualities.iter().enumerate().all(|(i, q)| {
+                q.characteristics_only()
+                    && fixed(q)
+                    && !matches!(q.0.as_slice(), [Atom::Color { .. }])
+                    && !qualities[..i].contains(q)
+            })
+    }
+
     /// True when the predicate has no atoms and admits every object.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -336,6 +472,15 @@ impl Pred {
         self.0.iter().all(Atom::is_characteristic)
     }
 
+    /// Whether the predicate tests the creature type its source chose.
+    pub fn reads_source_type(&self) -> bool {
+        self.0.iter().any(|atom| match atom {
+            Atom::SourceChosenCreatureType {} => true,
+            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::reads_source_type),
+            _ => false,
+        })
+    }
+
     /// CR 607.2d: the predicate with the source's linked "as this enters,
     /// choose a creature type" answer read in, through [`ChosenValue::atom`].
     /// A source with no answer is of no chosen type, so the term matches
@@ -362,6 +507,7 @@ impl Pred {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ZoneExpr {
@@ -421,8 +567,23 @@ pub enum ResultZone {
     Exile,
     /// CR 400.7h: the spell a casting effect put onto the stack.
     Stack,
+    /// CR 701.17c, 400.7j: each card a mill moved, in the public zone its
+    /// own move reached (its owner's graveyard, or exile when a replacement
+    /// sent it there, CR 614.1a), while it is still that object there.
+    MillDestination,
 }
 
+/// A cost paid by tapping permanents whose payers an ability reads.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TapCost {
+    /// CR 702.51c: each creature that convoked the spell.
+    Convoke,
+}
+
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "set", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SetExpr {
@@ -445,7 +606,15 @@ pub enum SetExpr {
     /// CR 607.2a, 607.3, 400.7: the cards now in exile that the linked
     /// exile instruction of this object put there, read by the invocation's
     /// source incarnation; every such card, and none of an earlier object.
-    LinkedExile {},
+    /// `filter` narrows them by their own characteristics and is read only
+    /// by [`Change::AbilitiesOf`]; every other reader refuses one.
+    LinkedExile {
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        filter: Pred,
+    },
+    /// CR 400.7, 702.51c: the exact permanents tapped to pay this cost of
+    /// the spell, or of the spell that became this permanent.
+    TappedFor { cost: TapCost },
     /// CR 400.7j: live successors that reached this public destination,
     /// and that match `filter` as the verb is performed (CR 608.2h).
     LiveResult {
@@ -489,6 +658,13 @@ pub enum Stat {
 }
 
 impl Pred {
+    /// CR 608.2h: a controller read from the resolving frame must remain
+    /// at the top level of its own set. AnyOf tests only candidate facts.
+    pub fn needs_controller_binding(&self) -> bool {
+        self.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player }
+            if !player.is_you() && !player.is_opponents_of_you() && *player != PlayerExpr::EachPlayer))
+    }
+
     /// "Lands you control" (CR 205.2a, 109.5).
     pub fn lands_you_control(context: Context) -> Self {
         Self(vec![
@@ -602,7 +778,16 @@ impl SetExpr {
     }
 }
 
-/// CR 601.2b-c: the invocation's X binds this top-level target term.
-pub fn mana_value_at_most_announced_x(atom: &Atom) -> bool {
-    matches!(atom, Atom::ManaValue { cmp: Cmp::AtMost, value } if value.is_announced_x())
+/// CR 107.3a, 601.2b–c: a power, toughness or mana-value comparison
+/// reads the invocation's X, including a strict inequality's offset.
+/// `computed_bounds` supplies the comparisons under every alternative.
+pub(crate) fn bound_reads_announced_x(value: &Amount) -> bool {
+    match value {
+        Amount::Sum { terms } => terms.iter().any(bound_reads_announced_x),
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => bound_reads_announced_x(minuend) || bound_reads_announced_x(subtrahend),
+        _ => value.is_announced_x(),
+    }
 }

@@ -73,7 +73,7 @@ for (const [w, h, deck] of OUT ? [[1440, 900, 3], [1280, 800, 4]] : [[1440, 900,
   await search.waitFor();
   await page.bringToFront();
   await page.getByRole('button', { name: 'Game', exact: true }).click();
-  await page.getByRole('button', { name: /^New game/ }).click();
+  await page.getByRole('menuitem', { name: /^New game/ }).click();
   await page.getByRole('button', { name: 'Mulligans: Practice' }).waitFor();
   await other.getByRole('button', { name: 'Mulligans: Practice' }).waitFor();
   assert.equal(await search.count(), 0, 'the other tab closes its library search');

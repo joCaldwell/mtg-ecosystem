@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, effectBoard, groupEffects, candidateCount, fitLane, groupCards, guardAdapter, tappedParts, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
+import { commanderShort, spokenMana } from "../src/play-model.ts";
+import { guardAdapter, readOnlyAdapter, viewerModel } from "../src/play-adapter.ts";
+import { effectBoard } from "../src/play-effect-model.ts";
+import { attachmentTree, candidateCount, fitLane, groupCards, pileCandidates, tappedParts } from "../src/play-groups.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -13,7 +16,8 @@ test("a chip counts the host's candidates on its board, attachments included", (
   const offered = new Set(["B", "A", "x"]);
   const host = { candidate(id) { return offered.has(id) ? { label: "Target", picked: id === "A" } : null; } };
   const cards = [card("C", [card("B", [card("A")]), card("D")]), card("E")];
-  assert.equal(candidateCount(cards, host), 2);
+  // B, attached under C, counts; A, already picked, no longer does.
+  assert.equal(candidateCount(cards, host), 1);
   assert.equal(candidateCount(cards, {}), 0);
   assert.equal(candidateCount([], host), 0);
   // A card holding two of the host's choices, such as two triggers of one permanent, counts both.
@@ -22,6 +26,9 @@ test("a chip counts the host's candidates on its board, attachments included", (
   // A quiet offer, such as a land that only taps for mana, is not counted.
   const quiet = { candidate(id) { return id === "E" ? { label: "Activate mana ability", quiet: true } : id === "D" ? { label: "Activate" } : null; } };
   assert.equal(candidateCount(cards, quiet), 1);
+  // Its piles count the host's candidates among their cards, quiet ones aside.
+  const piles = [{ id: "g", label: "Graveyard", count: 3, ids: ["x", "E", "y"] }, { id: "l", label: "Library", count: 9 }];
+  assert.equal(pileCandidates(piles, { candidate: (id) => id === "x" ? { label: "Target" } : id === "E" ? { label: "Mana", quiet: true } : null }), 1);
 });
 test("a stack with some cards tapped stays one slot, its tapped and untapped parts each a stack", () => {
   const forest = (id, tapped) => ({ id, face: { name: "Forest" }, stackKey: "forest", tapped });
@@ -33,8 +40,8 @@ test("a stack with some cards tapped stays one slot, its tapped and untapped par
   assert.deepEqual([up.ids, up.card.id, down.ids, down.card.id], [["b", "d"], "d", ["a", "c"], "c"]);
   assert.equal(tappedParts(bear), null);
   assert.equal(tappedParts(groupCards([forest("f", true), forest("g", true)])[0]), null);
-  // The slot is a tapped card wide, with a stack's edges.
-  assert.deepEqual(fitLane(cards), { slots: 2, tapped: 1, tucked: 0, attached: 0, stacked: 1 });
+  // The slot is a tapped card wide, with a stack's edges and room for the tapped part's badges.
+  assert.deepEqual(fitLane(cards), { slots: 2, tapped: 1, tucked: 0, attached: 0, stacked: 1, split: 1, afterTapped: 0 });
 });
 
 const zone = (id, cards = []) => ({ id, label: id, cards });
@@ -143,13 +150,14 @@ test("a payload mixing cards the viewer may and may not act on is refused, and a
 test("Space takes the prompt's primary action only inside the table, bare and with no dialog open", async () => {
   const { takesPrimaryKey } = await import("../src/prompt-key.ts");
   const doc = { open: false, querySelector: (q) => (q === "dialog[open]" && doc.open ? {} : null) };
-  const el = (inside, control = false) => ({ closest: () => (control ? {} : null), inside });
-  const scope = { ownerDocument: doc, isConnected: true, contains: (t) => !!t.inside };
+  const el = (inside, control = false, wraps = false, tabIndex = 0) => ({ closest: () => (control ? {} : null), contains: () => wraps, inside, tabIndex });
+  const main = { contains: (t) => t.tabIndex !== undefined };
+  const scope = { ownerDocument: doc, isConnected: true, contains: (t) => !!t.inside, closest: () => main };
   const press = (target, extra = {}) => ({ key: " ", repeat: false, defaultPrevented: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, target, ...extra });
   assert.equal(takesPrimaryKey(press(el(true)), scope), true);
   assert.equal(takesPrimaryKey(press(el(false)), scope), false, "focus elsewhere on the page");
-  doc.body = el(false);
-  assert.equal(takesPrimaryKey(press(doc.body), scope), true, "focus on nothing: a played card left its zone");
+  assert.equal(takesPrimaryKey(press(el(false, false, true)), scope), true, "focus around the table: the body, or a route's focused main");
+  assert.equal(takesPrimaryKey(press(el(false, false, false, -1)), scope), true, "a route's focused heading beside the table");
   assert.equal(takesPrimaryKey(press(el(true, true)), scope), false, "a button or field answers Space itself");
   for (const mod of ["shiftKey", "altKey", "ctrlKey", "metaKey", "repeat", "defaultPrevented"])
     assert.equal(takesPrimaryKey(press(el(true), { [mod]: true }), scope), false, mod);
@@ -158,19 +166,23 @@ test("Space takes the prompt's primary action only inside the table, bare and wi
   doc.open = true;
   assert.equal(takesPrimaryKey(press(el(true)), scope), false, "a native host dialog is open");
 });
-test("effects group by when they end, in a fixed order, and find the board that shows them", () => {
+test("an effect finds the board that shows its cards, a pile's too", () => {
   const fx = (id, ends, endsLabel, more = {}) => ({ id, text: id, source: { name: "S" }, ends, endsLabel, duration: endsLabel, ...more });
-  const groups = groupEffects([fx("a", "ongoing", "Ongoing"), fx("b", "turn", "This turn"), fx("c", "until", "Until your next turn"),
-    fx("d", "turn", "This turn"), fx("e", "turn", "Until end of turn 6")]);
-  assert.deepEqual(groups.map(({ label, effects }) => [label, effects.map(({ id }) => id)]),
-    [["This turn", ["b", "d"]], ["Until end of turn 6", ["e"]], ["Until your next turn", ["c"]], ["Ongoing", ["a"]]]);
   const lane = (...cards) => [{ key: "l", cards }];
   const model = { player: { id: "seat:0" }, battlefield: [lane(card("mine", [card("aura")]))], opponents: [
-    { id: "seat:1", battlefield: [lane(card("theirs"))] }, { id: "seat:2", battlefield: [lane()], out: true }, { id: "seat:3" }] };
+    { id: "seat:1", battlefield: [lane(card("theirs"))], piles: [{ top: card("gone") }] }, { id: "seat:2", battlefield: [lane()], out: true }, { id: "seat:3" }] };
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { cards: ["theirs"] })), "seat:1");
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { cards: ["aura"] })), null);
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { source: { name: "S", id: "theirs" } })), "seat:1");
+  assert.equal(effectBoard(model, fx("x", "turn", "This turn", { source: { name: "S", id: "gone" } })), "seat:1", "a source in an opponent's pile");
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:2", "seat:1"] })), "seat:1");
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:0"] })), null);
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:3"] })), undefined);
+});
+test("a commander's short name is each partner's name before its first comma", () => {
+  assert.equal(commanderShort("Thrasios, Triton Hero & Tymna the Teacher"), "Thrasios & Tymna the Teacher");
+});
+test("mana symbols read as words in accessible names, never braces", () => {
+  assert.equal(spokenMana("{3}{B}, −{2} from Price of Fame, {1}{B}"), "3 generic, black, −2 generic from Price of Fame, 1 generic, black");
+  assert.equal(spokenMana("({T}: Add {G/W} or {B/P}.)"), "(tap: Add green or white or black or 2 life.)");
 });

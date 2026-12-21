@@ -24,9 +24,15 @@ pub(in crate::ingest) struct ArchivedResult {
 #[serde(deny_unknown_fields)]
 pub(in crate::ingest) struct ArchivedLine {
     #[serde(skip)]
-    recorded_costs: std::collections::BTreeMap<usize, std::ops::Range<usize>>,
+    recorded_costs: std::collections::BTreeMap<String, std::ops::Range<usize>>,
     #[serde(skip)]
     node_starts: std::collections::BTreeMap<String, Option<usize>>,
+    #[serde(skip)]
+    node_ends: std::collections::BTreeMap<String, usize>,
+    #[serde(skip)]
+    reminders: Vec<String>,
+    #[serde(skip)]
+    printed_names: Vec<(std::ops::Range<usize>, String)>,
     text: String,
     pub(in crate::ingest) ok: bool,
     pub(in crate::ingest) ability: Option<Value>,
@@ -72,6 +78,9 @@ impl ArchivedResult {
                     ability: line.ability.clone().unwrap_or(Value::Null),
                     recorded_costs: line.recorded_costs.clone(),
                     node_starts: line.node_starts.clone(),
+                    node_ends: line.node_ends.clone(),
+                    reminders: line.reminders.clone(),
+                    printed_names: line.printed_names.clone(),
                 })
                 .collect(),
         })
@@ -241,6 +250,44 @@ fn verify_face(
         } else {
             [n_start as u32, (n_start + legacy.text.len()) as u32]
         };
+        // CR 207.2: the reminder text removed from this block's lines.
+        legacy.reminders = face
+            .removed_reminders
+            .iter()
+            .filter(|reminder| {
+                matches!(
+                    face.edits.get(reminder.edit_index as usize),
+                    Some(Edit::Gap(gap)) if (span[0]..=span[1]).contains(&gap.n.0[0])
+                )
+            })
+            .filter_map(|reminder| {
+                let [start, end] = reminder.o.0;
+                original
+                    .get(start as usize..end as usize)
+                    .map(str::to_owned)
+            })
+            .collect();
+        // CR 201.5c: the block's self-references, to be shown as printed.
+        legacy.printed_names = face
+            .edits
+            .iter()
+            .filter_map(|edit| match edit {
+                Edit::SelfName(EditSelfName { n, o, .. })
+                | Edit::Pronoun(EditPronoun { n, o, .. }) => Some((n, o)),
+                _ => None,
+            })
+            .filter(|(n, _)| span[0] <= n.0[0] && n.0[1] <= span[1])
+            .map(|(n, o)| {
+                let printed = original.get(o.0[0] as usize..o.0[1] as usize);
+                let printed = printed
+                    .ok_or_else(|| reject("P6", "self-reference outside the printed text"))?;
+                Ok((
+                    n.0[0] as usize - n_start..n.0[1] as usize - n_start,
+                    printed.to_owned(),
+                ))
+            })
+            .collect::<Result<_, Failure>>()?;
+        legacy.printed_names.sort_by_key(|(n, _)| n.start);
         match block {
             PrintedBlock::Read(block)
                 if legacy.ok
@@ -256,6 +303,7 @@ fn verify_face(
                 facts::verify(&block.facts, &nodes, &lines, first..end)?;
                 legacy.recorded_costs = nodes.recorded_costs(first, n_start, &lines);
                 legacy.node_starts = nodes.starts(n_start, &lines);
+                legacy.node_ends = nodes.ends(n_start, &lines);
             }
             PrintedBlock::Failed(block)
                 if !legacy.ok

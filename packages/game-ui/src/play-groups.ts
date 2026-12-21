@@ -1,0 +1,166 @@
+import type { FitLane } from './play-fit.ts';
+import type { PlayAdapter } from './play-adapter.ts';
+import type { PlayAttackCount, PlayCard, PlayPile, PlayPlayer, PlaySeat, PlayTableModel } from './play-model.ts';
+
+/** Every card attached to this one, directly or through a chain, host-first. */
+export function attachmentTree(card: PlayCard): PlayCard[] {
+  return (card.attachments ?? []).flatMap((attached) => [attached, ...attachmentTree(attached)]);
+}
+
+/** Slot handles are encoded so a handle with spaces survives the attribute. */
+export function encodeHandles(ids: readonly string[]): string {
+  return ids.map(encodeURIComponent).join(' ');
+}
+export function decodeHandles(value: string | undefined): string[] {
+  return (value ?? '').split(' ').filter(Boolean).map(decodeURIComponent);
+}
+
+/** Equal stack keys in a lane share one slot at the first card's position;
+ * the last card not committed to a payment is on top. A stack whose cards attack different seats
+ * counts each seat's attackers. */
+export interface PlayCardGroup {
+  /** The card shown on top: the group's last. */
+  readonly card: PlayCard;
+  readonly cards: readonly PlayCard[];
+  readonly ids: string[];
+  readonly attacks: PlayAttackCount[];
+  /** How many of its cards are committed to a cost being paid. */
+  readonly spent: number;
+}
+
+function cardGroup(cards: readonly PlayCard[]): PlayCardGroup {
+  const attacks = new Map<string, PlayAttackCount>();
+  for (const { attack } of cards) if (attack) {
+    const known = attacks.get(attack.seat);
+    attacks.set(attack.seat, { attack, count: (known?.count ?? 0) + 1 });
+  }
+  // A committed card stays in its place, under any copy still free.
+  const free = cards.filter((card) => !card.committed);
+  return { card: (free.length ? free : cards).at(-1)!, cards, ids: cards.map((card) => card.id),
+    attacks: [...attacks.values()].sort((a, b) => a.attack.tone - b.attack.tone), spent: cards.length - free.length };
+}
+
+/** What else must match for equal stack keys to group, such as the host's
+ * offer for each card. */
+export type PlayStackSplit = (card: PlayCard) => string;
+
+/** Splits stacks by the host's advertised offer for each card, so a chosen
+ * copy (an attacker, a target) leaves its stack and the next copy stays
+ * choosable on its own. Quiet and grouped offers (a land that only taps
+ * for mana, a source paying a cost) split nothing: tapped and untapped copies still share a slot. Undefined when the
+ * host offers nothing. */
+export function candidateSplit(adapter: Pick<PlayAdapter, 'candidate' | 'amount'>): PlayStackSplit | undefined {
+  const offer = adapter.candidate?.bind(adapter);
+  return offer && ((card) => {
+    // A card holding its own amount stands alone.
+    if (adapter.amount?.(card.id)) return card.id;
+    const candidate = offer(card.id);
+    return candidate && !candidate.quiet && !candidate.grouped ? JSON.stringify(candidate) : '';
+  });
+}
+
+/** A lane's cards with equal stack keys gathered, in order of each stack's
+ * first card. Tapping does not split a stack (see `tappedParts`). */
+export function groupCards(cards: readonly PlayCard[], split?: PlayStackSplit): PlayCardGroup[] {
+  const groups: PlayCard[][] = [], byKey = new Map<string, PlayCard[]>();
+  for (const card of cards) {
+    const key = card.stackKey && split ? JSON.stringify([card.stackKey, split(card)]) : card.stackKey;
+    const existing = key ? byKey.get(key) : undefined;
+    if (existing) { existing.push(card); continue; }
+    const group = [card];
+    if (key) byKey.set(key, group);
+    groups.push(group);
+  }
+  return groups.map(cardGroup);
+}
+
+/** A stack holding both tapped and untapped cards as its two parts, the
+ * untapped first; each part taps, counts and drags as a stack of its own.
+ * Null when every card in it is alike. */
+export function tappedParts(group: PlayCardGroup): readonly [PlayCardGroup, PlayCardGroup] | null {
+  const up = group.cards.filter((card) => !card.tapped), down = group.cards.filter((card) => card.tapped);
+  return up.length && down.length ? [cardGroup(up), cardGroup(down)] : null;
+}
+
+/** A chip in the band above the battlefield. */
+export interface BandSeat {
+  /** Its totals, and the permanents on its board. */
+  readonly seat: PlaySeat;
+  /** The viewer's own chip: counters step in place. */
+  readonly self: boolean;
+  /** The chip of `model.player`, the side whose board the field shows by default. */
+  readonly player: boolean;
+  /** Its board is the one the field shows. */
+  readonly shown: boolean;
+  /** The seat handle its edits name; undefined edits the viewer's own side. */
+  readonly handle: string | undefined;
+}
+
+/** Every player's chip, in an order that never changes: the viewer's first
+ * (or where `seatOrder` puts it). `shown` is the seat whose board the field
+ * shows in place of the player's. While the opening hand is chosen only the
+ * player's chip shows. */
+export function bandSeats(model: PlayTableModel, shown: string | undefined, opening = false): BandSeat[] {
+  const opponents = model.opponents ?? [];
+  const viewer = model.viewer !== undefined && opponents.some((seat) => seat.id === model.viewer) ? model.viewer : undefined;
+  const own = viewer === undefined;
+  const cards = model.battlefield.flatMap((row) => row.flatMap((lane) => lane.cards));
+  const player: BandSeat = { seat: { ...playerSeat(model.player, cards), piles: model.piles }, self: own, player: true, shown: shown === undefined,
+    handle: own ? undefined : model.player.id };
+  if (opening) return [player];
+  const others = opponents.map((seat): BandSeat => seat.id === viewer
+    // The viewer's chip returns to the side's board, so it counts none of its own.
+    ? { seat: { ...withoutBoard(seat), cards: [], piles: [] }, self: true, player: false, shown: seat.id === shown, handle: seat.id }
+    : { seat, self: false, player: false, shown: seat.id === shown, handle: seat.id });
+  const all = own ? [player, ...others] : [...others, player], order = model.seatOrder;
+  if (!order) return all;
+  const rank = ({ seat }: BandSeat) => { const i = order.indexOf(seat.id); return i < 0 ? order.length : i; };
+  return all.sort((a, b) => rank(a) - rank(b));
+}
+
+/** How many choices the host offers among these cards, attachments
+ * included (a card holding several counts each), quiet and chosen ones
+ * aside: a chip whose board is not shown counts its own. */
+export function candidateCount(cards: readonly PlayCard[], adapter: Pick<PlayAdapter, 'candidate'>): number {
+  const offer = adapter.candidate?.bind(adapter);
+  if (!offer) return 0;
+  return cards.reduce((sum, card) => sum + [card, ...attachmentTree(card)].reduce((n, { id }) => {
+    const candidate = offer(id);
+    return n + (candidate && !candidate.quiet && !candidate.picked ? Math.max(1, candidate.count ?? 1) : 0);
+  }, 0), 0);
+}
+
+/** How many choices the host still offers among these piles' cards, quiet and chosen ones aside. */
+export function pileCandidates(piles: readonly PlayPile[] | undefined, adapter: Pick<PlayAdapter, 'candidate'>): number {
+  const offer = adapter.candidate?.bind(adapter);
+  if (!offer || !piles) return 0;
+  return piles.reduce((sum, pile) => sum + (pile.ids ?? []).filter((id) => { const c = offer(id); return c && !c.quiet && !c.picked; }).length, 0);
+}
+
+/** A lane's cards as the fit counts them. */
+export function fitLane(cards: readonly PlayCard[], split?: PlayStackSplit): FitLane {
+  const groups = groupCards(cards, split);
+  return {
+    slots: groups.length,
+    // A stack with any card tapped is as wide as a tapped card.
+    tapped: groups.filter(({ cards }) => cards.some((card) => card.tapped)).length,
+    tucked: Math.max(0, ...groups.map(({ card }) => attachmentTree(card).length)),
+    attached: groups.reduce((sum, { card }) => sum + attachmentTree(card).length, 0),
+    stacked: groups.filter(({ ids }) => ids.length > 1).length,
+    split: groups.filter((group) => tappedParts(group)).length,
+    afterTapped: groups.filter((_, i) => i > 0 && groups[i - 1]!.card.tapped && !tappedParts(groups[i - 1]!)).length,
+  };
+}
+
+function withoutBoard({ battlefield: _, ...seat }: PlaySeat): PlaySeat { return seat; }
+
+/** A player as a band chip: their totals and their permanents. */
+function playerSeat(player: PlayPlayer, cards: readonly PlayCard[]): PlaySeat {
+  return {
+    id: player.id ?? 'player', name: player.name, life: player.life, counters: player.counters, damage: player.damage ?? [],
+    keywords: player.keywords ?? [], designations: player.designations, cards, attackers: player.attackers ?? 0,
+    ...(player.hint ? { hint: player.hint } : {}), ...(player.tone !== undefined ? { tone: player.tone } : {}),
+    ...(player.active ? { active: true } : {}), ...(player.commander ? { commander: player.commander } : {}),
+    ...(player.out ? { out: player.out } : {}),
+  };
+}

@@ -1,11 +1,11 @@
-use mtg_contracts::{canonical, strict_read};
-use mtg_core::{
-    BuildIdentity, DynamicAdmissionIdentity, DynamicMatchConfig, DynamicPodTemplate, PlayerId,
-};
-use mtg_sim::{
+use crate::{
     play,
     pods::{Options, PodSource, USAGE, bulk_input, run},
     policy::Policy,
+};
+use mtg_contracts::{canonical, strict_read};
+use mtg_core::{
+    BuildIdentity, DynamicAdmissionIdentity, DynamicMatchConfig, DynamicPodTemplate, PlayerId,
 };
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::BufReader, path::Path, time::Instant};
@@ -125,7 +125,7 @@ pub fn match_command(build: BuildIdentity, args: &[String]) -> Result<(), String
                 pod: pod.normalized_config().clone(),
                 admission: pod.identity,
             };
-            crate::recorded_game(Path::new(journal_dir), |record| {
+            crate::cli::recorded_game(Path::new(journal_dir), |record| {
                 play::run_prepared(
                     build,
                     template.catalog().catalog(),
@@ -261,7 +261,7 @@ pub fn pair(build: BuildIdentity, args: &[String]) -> Result<(), String> {
         .map(|s| number(s))
         .transpose()?
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(32)));
-    let report = mtg_sim::paired::run(
+    let report = crate::paired::run(
         build,
         &base,
         focal,

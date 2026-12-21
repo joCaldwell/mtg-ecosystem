@@ -117,6 +117,7 @@ fn rather_than_mana_cost(
         return Err(reject("spells"));
     }
     let (terms, hybrid, x) = costs::announced_terms(costs).map_err(|_| reject("cost"))?;
+    let terms = costs::printed_life(terms).map_err(|_| reject("cost"))?;
     if x > 0
         || !hybrid.is_empty()
         || terms.0.iter().any(|term| {
@@ -156,7 +157,7 @@ fn announced(clause: &ast::Condition, path: &str) -> Result<kir::Cond, Failure> 
         resolved: None,
         event_pattern: None,
         set: &set,
-        amount: &|_| Err(refuse("amount")),
+        amount: &|_, _| Err(refuse("amount")),
         reject: &refuse,
         object: None,
         at: condition::ReadAt::SpellAnnouncement,
@@ -165,7 +166,3 @@ fn announced(clause: &ast::Condition, path: &str) -> Result<kir::Cond, Failure> 
     };
     condition::lower_checked(&site, path, clause, kir::CondSite::SpellAnnouncement)
 }
-
-#[cfg(test)]
-#[path = "printed_alternative_tests.rs"]
-mod tests;

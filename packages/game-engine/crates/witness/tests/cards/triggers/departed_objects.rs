@@ -1,6 +1,6 @@
 //! Departed trigger objects: self/aura dies-return to hand & battlefield (stolen, opponent, token,
 //! commander, owner concedes), LKI counter read after bounce, persist/undying/Unholy Indenture, and
-//! cards moved into or out of a graveyard off the battlefield.
+//! cards moved into or out of a graveyard.
 //! CR 110.2a, 111.8, 122.6, 400.7e, 603.2, 603.4, 603.6c, 603.10a, 608.2h, 702.79a, 702.93a, 800.4a, 903.9a.
 use super::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
@@ -17,6 +17,8 @@ const YOUNG_WOLF: &str = record!("8b492764-10b6-4506-be11-22daa9220a91");
 const SYR_KONRAD: &str = record!("14c3ff84-1e82-4606-a433-869fc52cc382");
 const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 const SCAVENGING_OOZE: &str = record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67");
+const ANGELIC_DESTINY: &str = record!("8ba36878-0816-44c7-b543-8ebfc28c2ecd");
+const RIVER_KELPIE: &str = record!("ef5c93ae-91e0-4edb-b8a3-1171a3694bb8");
 
 #[test]
 fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
@@ -51,6 +53,30 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "zone 0=H0; hand 0=1",
         ),
         (
+            "Aura put into the graveyard by 704.5m returns itself, across restore (CR 400.7f, 603.6e)",
+            &[ANGELIC_DESTINY],
+            "0H Angelic Destiny; 0B Grizzly Bears; 0H Murder; 0B Plains*4; 0B Swamp*3; libs Island*6",
+            "play 0 t=1 pay=3,4,5,6 check; play 2 t=1 pay=7,8,9 prio; pass 4; req; chk stack=1; restore; settle",
+            "zone 0=H0; zone 1=G0",
+        ),
+        (
+            "Aura destroyed by a later step of the spell that killed its host stays (CR 400.7f)",
+            &[
+                ANGELIC_DESTINY,
+                record!("a97e760a-99c8-47ea-a875-451aca913ee7"),
+            ],
+            "0H Angelic Destiny; 0B Grizzly Bears; 0H Collective Effort; 0B Llanowar Elves; 0B Plains*7; libs Island*6",
+            "play 0 t=1 pay=4,5,6,7 check; cast 2; mode 0,1; t 1 | 0; mana 8; mana 9; mana 10; finish_undo; req; chk reason=0:ChosenObjectCost; pickc 3; settle",
+            "zone 0=G0; zone 1=G0",
+        ),
+        (
+            "Aura returns from your graveyard enchanting another creature (CR 303.4f, 400.7f)",
+            &[record!("a3b3b9ae-1e48-481d-80a5-7e2a26cf2f50")],
+            "0H Screams from Within; 1B Grizzly Bears; 1B Colossal Dreadmaw; 0H Lightning Bolt; 0B Swamp*3; 0B Mountain; libs Island*6",
+            "play 0 t=1 pay=4,5,6 check; play 3 t=1 pay=7 prio; to_choice; chk reason=0:EntryAttachment; pickc 2; settle",
+            "zone 0=B; attach 0=2; zone 1=G1; pt 2=5/5",
+        ),
+        (
             "Fungal Fortitude returns stolen Bears under owner tapped",
             &[FUNGAL_FORTITUDE],
             "0H Fungal Fortitude; 0H Lightning Bolt; 0B Forest; 0B Swamp; 0B Mountain; 1>0B Grizzly Bears; libs Island*6",
@@ -63,6 +89,37 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "0H Fool's Demise; 0H Lightning Bolt; 0B Island*5; 0B Mountain; 1B Grizzly Bears; libs Island*6",
             "play 0 t=8 pay=2,3,4,5,6 check; play 1 t=8 pay=7 prio; settle_order",
             "zone 8=B; ctrl 8=0; tap 8=n",
+        ),
+        (
+            "the opponent's graveyard receives their stolen Bears and a token, only the card counts",
+            &[
+                record!("11a28f60-2456-4ed5-b1cc-03c395f55e59"), // Vulturous Zombie
+                record!("68418069-f615-40ef-ae0d-764192acae00"), // Krenko, Mob Boss
+                record!("e4bcd4ea-e7cd-4471-8f3b-18bb51d3d70c"), // Pyroclasm
+            ],
+            "0B Vulturous Zombie; 1>0B Grizzly Bears; 1B Krenko, Mob Boss; 0H Pyroclasm; 0B Mountain*2; libs Island*6",
+            "pass; use 2; settle; chk tok 1=1; play 3 pay=4,5 prio; pass 4; req; chk stack=1; restore; settle",
+            "zone 1=G1; tok 1=0; ctr 0:+1=1",
+        ),
+        (
+            "one Spirit when the Bog exiles three cards together (CR 603.2c, 603.10a)",
+            &[
+                record!("28b64167-b7ea-4b4f-8434-061298050366"), // Quintorius, Field Historian
+                record!("04b7362d-0490-4cb0-b5d7-2a7732f659ce"), // Bojuka Bog
+            ],
+            "0B Quintorius, Field Historian; 0H Bojuka Bog; 0G Island*3; libs Island*6",
+            "land 1; t p0; pass 4; req; chk stack=1; restore; settle",
+            "zone 2=E; zone 3=E; zone 4=E; tok 0=1",
+        ),
+        (
+            "one Plant when two land cards are milled together (CR 603.2c, 701.17a)",
+            &[
+                record!("23d7d8ba-5237-4ffc-bd5f-b07ff9ec73af"), // Turntimber Sower
+                record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7"), // Thought Scour
+            ],
+            "0B Turntimber Sower; 0H Thought Scour; 0B Island; libs Island*6",
+            "play 1 t=p0 pay=2 prio; pass 4; req; chk stack=1; restore; settle",
+            "gy 0=3; tok 0=1",
         ),
         (
             "milled creature cards each trigger the put-into-a-graveyard move",
@@ -148,21 +205,23 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
     exec(&mut g, "choice; opt y; settle");
     check(&g, &format!("zone 0=H0; lib 0={}", lib0 - 1));
 
-    // Persist (Safehold Elite -> -1/-1), undying (Young Wolf -> +1/+1) stay dead on 2nd death;
-    // Unholy Indenture steals opponent's Bears with +1/+1.
-    for (raw, name, ctr) in [
-        (SAFEHOLD_ELITE, "Safehold Elite", "-1"),
-        (YOUNG_WOLF, "Young Wolf", "+1"),
-    ] {
-        let mut g = setup(
-            &[raw],
-            &format!("0B {name}; 0H Lightning Bolt*2; 0B Mountain*2; libs Island*6"),
-        );
-        exec(&mut g, "play 1 t=0 pay=3 check");
-        check(&g, &format!("zone 0=B; ctrl 0=0; ctr 0:{ctr}=1"));
-        exec(&mut g, "play 2 t=0 pay=4 check");
-        check(&g, "zone 0=G0");
-    }
+    // Undying returns Young Wolf once with a +1/+1 counter.
+    let mut g = setup(
+        &[YOUNG_WOLF],
+        "0B Young Wolf; 0H Lightning Bolt*2; 0B Mountain*2; libs Island*6",
+    );
+    exec(&mut g, "play 1 t=0 pay=3 check");
+    check(&g, "zone 0=B; ctrl 0=0; ctr 0:+1=1");
+    exec(&mut g, "play 2 t=0 pay=4 check");
+    check(&g, "zone 0=G0");
+    // CR 603.6a, 400.7: "enters from a graveyard" reads the entry's origin: the land played
+    // from hand draws nothing, the persist return draws one, and persist stays dead on 2nd death.
+    mtg_witness::run(
+        &[RIVER_KELPIE, SAFEHOLD_ELITE],
+        "0B River Kelpie; 0B Safehold Elite; 0H Lightning Bolt*2; 0H Mountain; 0B Mountain*2; libs Island*6",
+        "land 4; play 2 t=1 pay=5 check; settle; play 3 t=1 pay=6 check; settle",
+        "zone 1=G0; hand 0=1; lib 0=5",
+    );
     mtg_witness::run(
         &[UNHOLY_INDENTURE],
         "1B Grizzly Bears; 0H Lightning Bolt; 0H Unholy Indenture; 0B Mountain; 0B Swamp*3; libs Island*6",

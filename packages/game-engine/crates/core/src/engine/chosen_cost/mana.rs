@@ -2,6 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::payments::ManaUse;
+use crate::query::production::{BoardReads, moves_no_counter};
 
 pub(in crate::engine) struct ChosenFunding<'a> {
     pub player: PlayerId,
@@ -37,6 +38,7 @@ struct ManaShortfall {
 struct FundingOption {
     units: Vec<(Color, Quantity)>,
     sacrifices_source: bool,
+    taps_source: bool,
 }
 
 impl ManaShortfall {
@@ -100,7 +102,7 @@ fn search_chosen_funding(
         eligible,
         reserved_tap,
     } = funding;
-    let Some(can_spend) = eligible.len().checked_sub(cost.count as usize) else {
+    let Some(can_spend) = eligible.len().checked_sub(cost.least_count()) else {
         return Ok(FundingVerdict::Shortfall);
     };
     let initial = ManaShortfall::new(mana, &txn.mana_payment_pool(player, use_on)?.available());
@@ -201,40 +203,101 @@ fn search_chosen_funding(
 }
 
 fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
-    use mtg_contracts::{ManaReplacementCondition, kir::StaticEffect};
+    Ok(board_interference(txn, true, false)?.is_none())
+}
 
+/// CR 601.2g-h, 605.3, 611.3a: what the board lets a payment change, or
+/// `None` when an effect can change production mid-payment. `proof` also
+/// refuses what the funding proof reads exactly but the ceiling bounds:
+/// a move replacement, and battlefield-read productions next to costs
+/// that change the facts they count. `counters_move` says a source the
+/// caller counts has a cost that moves counters (CR 122.1, 602.2b).
+pub(super) fn board_interference(
+    txn: &RulesTxn,
+    proof: bool,
+    counters_move: bool,
+) -> Result<Option<BoardReads>, String> {
+    use crate::engine::ResolvedChange;
+    use crate::query::production::{damage_moves_counters, mana_reads_pt, static_interference};
     use effects::ResolvedEffectKind;
+    use mtg_contracts::{
+        ManaReplacementCondition,
+        kir::{Change, GrantedAbility, StaticEffect, Until},
+    };
 
-    // A hidden-zone permission cannot change a battlefield payment. Only
-    // examine resolved changes that name a still-present permanent.
-    if txn
+    let mut board = BoardReads {
+        counters_move,
+        haste_matters: true,
+        ..BoardReads::default()
+    };
+    // CR 611.2c: resolved characteristic and control changes already
+    // have fixed recipients, but a condition can end the effect mid-payment.
+    for effect in txn
         .state
         .rules
         .effects
         .iter()
         .chain(&txn.state.rules.pending_effects)
-        .any(|effect| match &effect.kind {
-            ResolvedEffectKind::Continuous { targets, .. } => targets
-                .iter()
-                .any(|&target| txn.is_battlefield_object(target)),
-            ResolvedEffectKind::MoveReplacement { .. } => true,
-            _ => false,
-        })
     {
-        return Ok(true);
+        match &effect.kind {
+            ResolvedEffectKind::Continuous {
+                targets, changes, ..
+            } => {
+                if matches!(effect.duration.until, Until::AsLongAs { .. })
+                    && targets
+                        .iter()
+                        .any(|&target| txn.is_battlefield_object(target))
+                {
+                    return Ok(None);
+                }
+                // A resolved grant is opaque here: it may read P/T.
+                board.reads_pt |= changes
+                    .iter()
+                    .any(|change| matches!(change, ResolvedChange::GrantAbility { .. }));
+            }
+            ResolvedEffectKind::MoveReplacement { .. } if proof => return Ok(None),
+            // CR 615.5: a prevention follow-up can put counters.
+            ResolvedEffectKind::PreventDamage { after, .. } => {
+                board.counters_move |= after.is_some();
+            }
+            _ => {}
+        }
     }
-    // Read the rules-visible battlefield. In particular a face-down object
+    // Read the rules-visible battlefield once. In particular a face-down object
     // has its copiable face-down definition, including for its controller.
+    // One pass collects what the board reads, the next what may change it.
+    let mut battlefield: Vec<(&Object, &Definition, Vec<&ManaAbility>)> = Vec::new();
+    for card in txn.state.rules.battlefield_cards() {
+        let Some(object) = txn.state.rules.objects.get(card) else {
+            continue;
+        };
+        if !object.present_on_battlefield() {
+            continue;
+        }
+        let definition = txn.copiable_definition(object.id)?;
+        // CR 607.2a: borrowed abilities are read where they are now, since
+        // their static doesn't name them.
+        let mut abilities: Vec<&ManaAbility> = definition.mana_abilities.iter().collect();
+        for (grant, ability) in txn.granted_mana_abilities(object.id)? {
+            if matches!(grant, ability_layers::GrantKey::Borrowed { .. }) {
+                abilities.push(ability);
+            }
+        }
+        board.reads_pt |= abilities.iter().any(|ability| mana_reads_pt(ability));
+        for effect in txn.static_abilities_in(object, FunctioningZone::Battlefield)? {
+            board.counters_move |= damage_moves_counters(effect);
+            if let StaticEffect::Continuous { changes, .. } = effect {
+                board.reads_pt |= changes.iter().any(|change| {
+                    matches!(change, Change::GrantAbility { ability: GrantedAbility::Mana(mana) }
+                        if mana_reads_pt(mana))
+                });
+            }
+        }
+        battlefield.push((object, definition, abilities));
+    }
     let mut reads_battlefield = false;
     let mut changes_counted_facts = false;
-    for object in txn
-        .state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.present_on_battlefield())
-    {
-        let definition = txn.copiable_definition(object.id)?;
+    for (object, definition, abilities) in battlefield {
         if definition
             .triggered
             .iter()
@@ -242,28 +305,25 @@ fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
             || txn
                 .static_abilities_in(object, FunctioningZone::Battlefield)?
                 .any(|effect| {
-                    matches!(
-                        effect,
-                        StaticEffect::Continuous { .. } | StaticEffect::Rule { .. }
-                    )
+                    // Every source may be a producer in the unbounded ceiling.
+                    static_interference(effect, true, board, |_| Some(())).unwrap_or(true)
                 })
         {
-            return Ok(true);
+            return Ok(None);
         }
-        // The checked replacement reads battlefield membership, control,
-        // type, subtype or power. Independent taps preserve these facts
-        // unless power itself is defined by a changing game quantity.
-        reads_battlefield |= definition.mana_abilities.iter().any(|ability| {
+        // Costs can remove a color or change a replacement's count.
+        // Only combine independent offers when those reads stay valid.
+        reads_battlefield |= abilities.iter().any(|ability| {
             matches!(
                 ability.production,
-                ManaProduction::Instead {
-                    condition: ManaReplacementCondition::Controlled { .. },
-                    ..
-                }
+                ManaProduction::EachColorAmong { .. }
+                    | ManaProduction::Instead {
+                        condition: ManaReplacementCondition::Controlled { .. },
+                        ..
+                    }
             )
         });
-        changes_counted_facts |= definition
-            .mana_abilities
+        changes_counted_facts |= abilities
             .iter()
             .any(|ability| ability.costs.has_source_object_cost(Sacrifice))
             || definition
@@ -271,7 +331,7 @@ fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
                 .iter()
                 .any(|ability| matches!(ability.effect, StaticEffect::DefinePowerToughness { .. }));
     }
-    Ok(reads_battlefield && changes_counted_facts)
+    Ok((!(proof && reads_battlefield && changes_counted_facts)).then_some(board))
 }
 
 fn chosen_funding_options(
@@ -292,12 +352,14 @@ fn chosen_funding_options(
                 .map(|color| FundingOption {
                     units: vec![(color, one.clone())],
                     sacrifices_source: false,
+                    taps_source: true,
                 }),
         );
     }
     for (slot, ability) in txn.current_mana_abilities(source)? {
         let sacrifices_source = ability.costs.has_source_object_cost(Sacrifice);
-        let consumes_source = ability.taps_source() || sacrifices_source;
+        let taps_source = ability.taps_source();
+        let consumes_source = taps_source || sacrifices_source;
         if reserved && consumes_source {
             continue;
         }
@@ -312,6 +374,7 @@ fn chosen_funding_options(
             continue;
         }
         if !consumes_source
+            || !moves_no_counter(&ability.costs)
             || ability.condition.is_some()
             || ability.restriction.is_some()
             || ability.spend_restriction.is_some()
@@ -343,17 +406,30 @@ fn chosen_funding_options(
             continue;
         }
 
-        let bundles = match txn.active_mana_production(player, Some(source), &ability.production)? {
+        let bundles = match txn
+            .active_mana_production(player, Some(source), &ability.production)?
+            .as_ref()
+        {
             ManaProduction::Fixed { symbols } => vec![symbols.clone()],
             ManaProduction::Bundles { options } => options.clone(),
+            ManaProduction::Combination { colors, count } => match count.as_fixed().and_then(|n| {
+                ManaProduction::combinations(colors, n, mtg_contracts::MAX_MANA_BUNDLES)
+            }) {
+                Some(bundles) => bundles,
+                None => return Ok(None),
+            },
             ManaProduction::Choose {
                 colors,
                 amount,
                 source_chosen: false,
             } => {
+                let Some(amount) = amount.as_fixed() else {
+                    return Ok(None);
+                };
                 options.extend(colors.iter().map(|&color| FundingOption {
                     units: vec![(color, amount.clone())],
                     sacrifices_source,
+                    taps_source,
                 }));
                 continue;
             }
@@ -370,8 +446,26 @@ fn chosen_funding_options(
                     .map(|color| (color, one.clone()))
                     .collect(),
                 sacrifices_source,
+                taps_source,
             }
         }));
     }
+    // CR 605.3a: a permanent can tap for one ability, then sacrifice
+    // itself for another that doesn't tap it.
+    let both: Vec<_> = options
+        .iter()
+        .filter(|tap| tap.taps_source && !tap.sacrifices_source)
+        .flat_map(|tap| {
+            options
+                .iter()
+                .filter(|sac| !sac.taps_source)
+                .map(|sac| FundingOption {
+                    units: tap.units.iter().chain(&sac.units).cloned().collect(),
+                    sacrifices_source: true,
+                    taps_source: true,
+                })
+        })
+        .collect();
+    options.extend(both);
     Ok(Some(options))
 }

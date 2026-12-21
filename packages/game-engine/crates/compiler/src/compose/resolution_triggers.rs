@@ -1,6 +1,7 @@
 //! Resolution-created abilities (CR 400.7j, 603.7, 603.12).
 //! Delayed step triggers lower a one-shot body through the shared verb lowerer,
 //! or move the objects the immediately preceding creation made (CR 603.7c).
+//! Turn watches follow a targeted permanent dying or the next matching cast.
 //! A reflexive trigger after a resolution payment is that payment's body
 //! (`control::peel`); one after an action reads that action's result.
 //! Departure-trigger returns require a captured object and are rejected until
@@ -30,12 +31,37 @@ pub(crate) fn delayed(
     let event = match effect.duration.as_deref() {
         None => delayed_step(effect, context, false)?,
         Some(ast::Duration::ThisTurn(_)) => {
-            if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
-                || effect.next_only.is_some()
-            {
-                return Err(reject("occurrence"));
+            // CR 603.7b, d–e: "next" consumes the watch once even with
+            // a duration. A repeating cast watch has no representation.
+            if let ast::Trigger::Cast(cast) = effect.trigger.as_ref() {
+                if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Next
+                    || effect.next_only.is_none()
+                {
+                    return Err(reject("occurrence"));
+                }
+                if !matches!(cast.who.as_ref(), ast::PlayerRef::You(_))
+                    || effect
+                        .trigger
+                        .first_unread_field(&["who", "what", "from", "notFrom"])
+                        .is_some()
+                {
+                    return Err(reject("trigger"));
+                }
+                DelayedEvent {
+                    pattern: crate::rules::cast_trigger(cast, context)?,
+                    next_turn_only: false,
+                    this_turn: true,
+                }
+            } else {
+                if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+                    || effect.next_only.is_some()
+                {
+                    return Err(reject("occurrence"));
+                }
+                DelayedEvent::target_dies_this_turn(
+                    watched_target.ok_or_else(|| reject("duration"))?,
+                )
             }
-            DelayedEvent::target_dies_this_turn(watched_target.ok_or_else(|| reject("duration"))?)
         }
         Some(_) => return Err(reject("duration")),
     };
@@ -71,6 +97,23 @@ pub(crate) fn opening_hand(
     )
 }
 
+/// CR 400.7e: the "it" or "that card" a death left, returned to a hand or
+/// the battlefield.
+fn died_card(child: &ast::Effect) -> Option<&ast::ObjectRef> {
+    let what = match child {
+        ast::Effect::ReturnToHand(step) if step.from.is_none() => step.what.as_ref(),
+        ast::Effect::MoveZone(movement) => movement.what.as_ref(),
+        _ => return None,
+    };
+    (match what {
+        ast::ObjectRef::It(_) => true,
+        ast::ObjectRef::That(that) => that.filter.cls == Some(ast::ObjectFilterCls::Card),
+        _ => false,
+    } && crate::references::object(what).and_then(|entry| entry.event_object_role())
+        == Some(kir::EventObjectRole::Died))
+    .then_some(what)
+}
+
 fn delayed_on(
     effect: &ast::EffectCreateDelayedTrigger,
     event: DelayedEvent,
@@ -89,17 +132,18 @@ fn delayed_on(
         scope.event = crate::operands::EventRoles::of(&event.pattern);
         scope.spell_source = context == Context::Spell;
         None
+    } else if died_card(child).is_some() {
+        // The card a death left is captured below, from the event.
+        None
     } else if let ast::Effect::MoveZone(movement) = child {
-        // CR 400.7j, 603.7c: the owner return names the actual exile of
-        // the immediately preceding announced target.
+        // CR 400.7j, 603.7c: the owner return names the actual exiles of
+        // the immediately preceding battlefield exile.
         let producer = crate::references::objects_result_instruction(&movement.what)
             .filter(|index| index.checked_add(1) == Some(enclosing.instructions.len()))
             .and_then(|index| {
                 let instruction = &enclosing.instructions[index];
                 (instruction.source_block() == source_block
-                    && instruction
-                        .battlefield_exile_target(&enclosing.targets)
-                        .is_some())
+                    && instruction.battlefield_exile_set(&enclosing.targets))
                 .then_some(index)
             });
         if event != DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, false)
@@ -112,7 +156,7 @@ fn delayed_on(
                 .map_err(|_| reject("unproved_capture"))?,
         )
     } else {
-        created_result(child, enclosing, context)?
+        captured_result(child, enclosing, context, source_block)?
     };
     scope.captured_result = capture_from;
     let capture_operand = match child {
@@ -134,19 +178,10 @@ fn delayed_on(
         }
         scope.captured_event_object = Some(role);
     }
-    // CR 400.7e, 603.7c: "return it to its owner's hand" after a death
-    // names the card the permanent became, in the zone the trigger saw.
-    if !event.this_turn
-        && let ast::Effect::ReturnToHand(step) = child
-        && step.from.is_none()
-        && match step.what.as_ref() {
-            ast::ObjectRef::It(_) => true,
-            ast::ObjectRef::That(that) => that.filter.cls == Some(ast::ObjectFilterCls::Card),
-            _ => false,
-        }
-        && crate::references::object(&step.what).and_then(|entry| entry.event_object_role())
-            == Some(kir::EventObjectRole::Died)
-    {
+    // CR 400.7e, 603.7c: "return it / that card" (to its owner's hand or
+    // to the battlefield) after a death names the card the permanent
+    // became, in the zone the trigger saw.
+    if !event.this_turn && died_card(child).is_some() {
         if context != Context::Triggered
             || !enclosing_roles.supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
         {
@@ -155,6 +190,18 @@ fn delayed_on(
         scope.captured_event_object = Some(kir::EventObjectRole::ZoneChangeSuccessor);
     }
     let capture_event_object = scope.captured_event_object;
+    // CR 603.7c: otherwise the body may name the creator's sole
+    // announced target, which registration captures.
+    let candidate = match enclosing.targets.as_slice() {
+        [target]
+            if !event.this_turn && capture_from.is_none() && capture_event_object.is_none() =>
+        {
+            crate::references::slot_of_selection(&target.selection_id)
+                .map(|slot| (target.slot, slot))
+        }
+        _ => None,
+    };
+    scope.captured_target = candidate.map(|(_, slot)| slot);
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     direct_sentence(sentence)?;
     let body = std::slice::from_ref(sentence);
@@ -168,11 +215,19 @@ fn delayed_on(
         // CR 603.7, 603.12: the created trigger is its own ability.
         &VarIds::default(),
     )?;
+    let reads_capture = program.instructions.iter().any(|instruction| {
+        matches!(instruction, Instruction::Kernel { node, .. } if kir::reads_capture(node))
+    });
+    // A death watch captures the target it watches.
+    let capture_target = event
+        .watched_target()
+        .or_else(|| candidate.filter(|_| reads_capture).map(|(slot, _)| slot));
     Ok(Instruction::Kernel {
         node: Node::Delayed {
             event,
             capture_from,
             capture_event_object,
+            capture_target,
             program: Box::new(program),
         },
         source_block,
@@ -267,13 +322,13 @@ fn delayed_step(
     }
 }
 
-/// The instruction whose created objects the delayed `step` acts on: the
-/// account resolves its object to the result of the step lowered to the
-/// enclosing program's last instruction, a token creation (CR 111.1, 608.2c).
-fn created_result(
+/// CR 111.1, 400.7j, 603.7c: the account names an earlier battlefield
+/// move or the immediately preceding creation by this controller.
+fn captured_result(
     step: &ast::Effect,
     enclosing: &SpellProgram,
     context: Context,
+    source_block: u32,
 ) -> Result<Option<u32>, Failure> {
     let what = match step {
         ast::Effect::Exile(step) => &step.what,
@@ -281,9 +336,16 @@ fn created_result(
         ast::Effect::Sacrifice(step) => &step.what,
         _ => return Ok(None),
     };
-    let Some(producer) = crate::references::objects_result_instruction(what) else {
+    let Some(producer) = crate::references::capture_instruction(what) else {
         return Ok(None);
     };
+    if enclosing
+        .instructions
+        .get(producer..)
+        .is_some_and(|range| Instruction::captures_battlefield_move(range, source_block))
+    {
+        return Ok(u32::try_from(producer).ok());
+    }
     if producer.checked_add(1) != Some(enclosing.instructions.len()) {
         return Ok(None);
     }

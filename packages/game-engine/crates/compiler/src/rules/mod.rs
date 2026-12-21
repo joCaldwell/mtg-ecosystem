@@ -6,6 +6,7 @@ mod activations;
 mod procedures;
 mod statics;
 mod triggers;
+mod type_changes;
 mod verbs;
 pub(crate) use activations::*;
 pub(crate) use procedures::*;
@@ -14,5 +15,5 @@ pub(crate) use triggers::*;
 pub(crate) use verbs::{
     MoveExile, StepCx, append_spell_effects, attach_to_result, card_result, cast_keyword_name,
     cast_keyword_operands, each_other_player, exile_until_cast, gained_keyword,
-    listed_player_group, move_exile, reveal,
+    listed_player_group, move_exile, plain_distribution, reveal, tap_x, unqualified_distribution,
 };

@@ -81,19 +81,6 @@ impl RulesTxn {
         end_durations(self)
     }
 
-    // CR 702.16e,h/616.1: the existing each-color grant is represented
-    // by one candidate for matching prepared damage. Printed named-color
-    // protection uses separate identities and consumed damage-time facts.
-    /// CR 702.16e, 616.1: a resolved grant of protection from each color
-    /// to the damaged permanent, from a colored source.
-    #[inline]
-    pub(super) fn grant_prevents_damage(
-        kind: &ResolvedEffectKind,
-        damage: &PreparedDamage,
-    ) -> bool {
-        grant_prevents_damage(kind, damage)
-    }
-
     // CR 702.16e,g and 616.1: separate printed qualities have separate
     // candidate identities even when a multicolored source matches both.
     #[inline]
@@ -121,9 +108,9 @@ impl RulesTxn {
         damage_offer(self, tx)
     }
 
-    /// One effect applies without a choice, except that a CR 615.7 shield
-    /// offered for several simultaneous events lets the recipient choose
-    /// which damage it prevents.
+    /// One effect, or only protections, apply without a choice, except that
+    /// a CR 615.7 shield offered for several simultaneous events lets the
+    /// recipient choose which damage it prevents.
     #[inline]
     pub(in crate::engine) fn automatic_damage_pair(&self, pairs: &[DamageEffectCandidate]) -> bool {
         automatic_damage_pair(self, pairs)
@@ -140,7 +127,7 @@ impl RulesTxn {
         event: &ProposedEvent,
         common: Option<&Self>,
     ) -> Result<EventFacts, String> {
-        apply_effect_event(self, event, common)
+        apply_effect_event(self, event, common, None)
     }
 
     #[inline]
@@ -206,8 +193,7 @@ fn prepare_combat_damage(txn: &mut RulesTxn, damage: Vec<DamageOccurrence>) -> R
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    txn.rules_mut().damage_choices.clear();
-    txn.rules_mut().defender_damage_choices.clear();
+    txn.clear_damage_choices();
     txn.propose_damage(
         DamageKind::Combat,
         entries,
@@ -284,24 +270,44 @@ fn expire_at_step_start(
     // CR 701.15a, 800.4m: each dated goad ends at its own next turn,
     // even while phased out or if that turn would have been skipped.
     if new_turn {
-        for o in txn.rules_mut().objects.values_mut() {
-            o.designations.goaders.retain(|p| distance(*p) > boundary);
+        let goaded: Vec<CardId> = txn
+            .state
+            .rules
+            .objects
+            .iter()
+            .filter_map(|(card, o)| {
+                (!o.designations.goaders.is_empty()
+                    && o.designations
+                        .goaders
+                        .iter()
+                        .any(|p| distance(*p) <= boundary))
+                .then_some(card)
+            })
+            .collect();
+        if !goaded.is_empty() {
+            let objects = &mut txn.rules_mut().objects;
+            for card in goaded {
+                if let Some(o) = objects.get_mut(&card) {
+                    o.designations.goaders.retain(|p| distance(*p) > boundary);
+                }
+            }
         }
     }
+    if txn.state.rules.effects.is_empty() {
+        return vec![];
+    }
     let live: [bool; 4] = std::array::from_fn(|p| txn.is_live(PlayerId(p as u8)));
-    let mut ended = vec![];
-    txn.rules_mut().effects.retain(|effect| {
+    let expires = |effect: &ResolvedEffect| -> (bool, bool) {
         let controller = effect.origin.controller;
         // CR 500.4, 800.4j: the step begins in a turn its controller owns.
         if let Until::ControllerNextStep { step: bound } = effect.duration.until
             && owner == controller
             && crate::engine::triggers::step_begins(bound, &next_turn)
         {
-            ended.push(effect.id);
-            return false;
+            return (true, true);
         }
         if !new_turn {
-            return true;
+            return (false, false);
         }
         let passed_over = match effect.duration.until {
             Until::ControllerNextTurn => true,
@@ -313,7 +319,24 @@ fn expire_at_step_start(
             }
             _ => false,
         };
-        !passed_over || distance(controller) > boundary
+        (passed_over && distance(controller) <= boundary, false)
+    };
+    if !txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .any(|effect| expires(effect).0)
+    {
+        return vec![];
+    }
+    let mut ended = vec![];
+    txn.rules_mut().effects.retain(|effect| {
+        let (remove, record) = expires(effect);
+        if record {
+            ended.push(effect.id);
+        }
+        !remove
     });
     ended
 }
@@ -359,21 +382,6 @@ fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
     Ok(true)
 }
 
-fn grant_prevents_damage(kind: &ResolvedEffectKind, damage: &PreparedDamage) -> bool {
-    let ResolvedEffectKind::Continuous {
-        targets, changes, ..
-    } = kind
-    else {
-        return false;
-    };
-    matches!(damage.recipient, DamageRecipient::Permanent { object } if targets.contains(&object))
-        && changes.iter().any(|change| {
-            matches!(change, ResolvedChange::AddKeywords { keywords }
-                    if keywords.contains(&KeywordAbility::ProtectionFromEachColor))
-        })
-        && RulesTxn::has_color(&damage.source.characteristics)
-}
-
 fn intrinsic_protection_keys(
     txn: &RulesTxn,
     recipient: &DamageRecipient,
@@ -387,15 +395,24 @@ fn intrinsic_protection_keys(
     {
         return Ok(vec![]);
     }
-    let mut keys: Vec<_> = txn
-        .effective_protection_colors(object)?
+    let held = attachments::current_abilities(txn, object, None)?;
+    let mut keys: Vec<_> = held
+        .keywords
+        .into_iter()
+        .filter_map(KeywordAbility::fixed_protection_color)
         .map(|color| EffectKey::IntrinsicProtectionFromColor {
             source: object,
             color,
         })
         .collect();
+    if !held.qualities.is_empty() {
+        keys.push(EffectKey::IntrinsicProtectionFromQuality { source: object });
+    }
     if txn.printed_protection_from_everything(object)? {
         keys.push(EffectKey::IntrinsicProtectionFromEverything { source: object });
+    }
+    if txn.current(object)?.counter_count(&CounterKind::Shield) > Quantity::zero() {
+        keys.push(EffectKey::ShieldCounter { object });
     }
     Ok(keys)
 }
@@ -419,6 +436,7 @@ fn damage_application(
     let mut qualification = None;
     let mut recipient_after = None;
     let (after, prevented) = match &pair.effect {
+        EffectKey::Delayed { .. } => return Err("non-damage effect in choice".into()),
         EffectKey::IntrinsicProtectionFromEverything { source } => {
             if d.recipient != (DamageRecipient::Permanent { object: *source })
                 || !txn
@@ -431,8 +449,31 @@ fn damage_application(
             // CR 615, 702.16e: the protector as it prevented the damage is
             // kept, so a later read never asks the recipient as it is now.
             qualification = Some(Box::new(DamageReplacementQualification {
+                quality: None,
                 effect_source: txn.object_before(*source)?,
                 damage_source: txn.damage_source_appearance(d)?,
+            }));
+            (Quantity::zero(), d.amount.clone())
+        }
+        EffectKey::IntrinsicProtectionFromQuality { source } => {
+            if d.recipient != (DamageRecipient::Permanent { object: *source })
+                || !txn
+                    .current(*source)
+                    .is_ok_and(|o| o.present_on_battlefield())
+            {
+                return Err("wrong quality protection recipient".into());
+            }
+            // CR 702.16e,g: multiple matching qualities prevent the same damage.
+            let damage_source = txn.damage_source_appearance(d)?;
+            let quality = attachments::current_abilities(txn, *source, None)?
+                .qualities
+                .into_iter()
+                .find(|q| q.matches_characteristics(&damage_source.characteristics) == Some(true))
+                .ok_or("damage source outside protection qualities")?;
+            qualification = Some(Box::new(DamageReplacementQualification {
+                quality: Some(quality),
+                effect_source: txn.object_before(*source)?,
+                damage_source,
             }));
             (Quantity::zero(), d.amount.clone())
         }
@@ -452,6 +493,7 @@ fn damage_application(
                 return Err("damage source outside fixed-color protection".into());
             }
             qualification = Some(Box::new(DamageReplacementQualification {
+                quality: None,
                 effect_source: txn.object_before(*source)?,
                 damage_source,
             }));
@@ -466,18 +508,39 @@ fn damage_application(
                 .find(|e| e.id == *id)
                 .ok_or("missing resolved effect")?;
             match &effect.kind {
-                kind if RulesTxn::grant_prevents_damage(kind, d) => {
-                    (Quantity::zero(), d.amount.clone())
-                }
                 ResolvedEffectKind::PreventDamage { .. } => {
                     txn.resolved_prevention_application(tx, d, effect)?
                 }
 
+                kind if kind.protects_player(&d.recipient) => (Quantity::zero(), d.amount.clone()),
                 _ => return Err("resolved effect not applicable".into()),
+            }
+        }
+        EffectKey::ShieldCounter { object } => {
+            if d.recipient != (DamageRecipient::Permanent { object: *object })
+                || !txn
+                    .current(*object)
+                    .is_ok_and(|o| o.present_on_battlefield())
+                || txn.current(*object)?.counter_count(&CounterKind::Shield) <= Quantity::zero()
+            {
+                return Err("wrong shield counter recipient".into());
+            }
+            qualification = Some(Box::new(DamageReplacementQualification {
+                quality: None,
+                effect_source: txn.object_before(*object)?,
+                damage_source: txn.damage_source_appearance(d)?,
+            }));
+            // CR 615.12: unpreventable damage still applies the effect,
+            // which prevents nothing but still removes its counter.
+            if txn.damage_unpreventable(tx.kind, d)? {
+                (d.amount.clone(), Quantity::zero())
+            } else {
+                (Quantity::zero(), d.amount.clone())
             }
         }
         EffectKey::StaticAbility { source, ability } => {
             qualification = Some(Box::new(DamageReplacementQualification {
+                quality: None,
                 effect_source: txn.object_before(*source)?,
                 damage_source: txn.damage_source_appearance(d)?,
             }));
@@ -575,6 +638,24 @@ fn automatic_damage_pair(txn: &RulesTxn, pairs: &[DamageEffectCandidate]) -> boo
     let Some(first) = pairs.first() else {
         return false;
     };
+    // CR 616.1, 702.16e: when every offered effect is a protection, each
+    // prevents the same whole hit, so the order changes nothing; the first
+    // in offer order applies. An offered pair already matches its hit.
+    let protection = |pair: &DamageEffectCandidate| match pair.effect {
+        EffectKey::IntrinsicProtectionFromColor { .. }
+        | EffectKey::IntrinsicProtectionFromQuality { .. }
+        | EffectKey::IntrinsicProtectionFromEverything { .. } => true,
+        EffectKey::Resolved { id } => txn
+            .state
+            .rules
+            .effects
+            .iter()
+            .any(|e| e.id == id && matches!(e.kind, ResolvedEffectKind::PlayerKeywords { .. })),
+        _ => false,
+    };
+    if pairs.iter().all(protection) {
+        return true;
+    }
     let shield = match first.effect {
         EffectKey::Resolved { id } => txn.state.rules.effects.iter().any(|e| {
             e.id == id
@@ -603,10 +684,24 @@ fn reserve_effect_slot(txn: &mut RulesTxn) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn install_entry_effect(
+    txn: &mut RulesTxn,
+    effect: ResolvedEffect,
+    successor: ObjectId,
+) -> Result<Box<ResolvedEffect>, String> {
+    let event = ProposedEvent::CreateEffect {
+        effect: Box::new(effect),
+    };
+    apply_effect_event(txn, &event, None, Some(successor))?
+        .effect
+        .ok_or_else(|| "missing entrant effect".into())
+}
+
 fn apply_effect_event(
     txn: &mut RulesTxn,
     event: &ProposedEvent,
     common: Option<&RulesTxn>,
+    entrant: Option<ObjectId>,
 ) -> Result<EventFacts, String> {
     match event {
         ProposedEvent::CreateEffect { effect } => {
@@ -663,6 +758,22 @@ fn apply_effect_event(
             let valid = match (instruction, &effect.kind) {
                 (
                     Instruction::Kernel {
+                        node: Node::Do(verb @ Verb::Move { .. }),
+                        source_block,
+                    },
+                    kind,
+                ) => {
+                    if let (Some(id), Some(changes)) = (entrant, verb.entry_changes()) {
+                        *source_block == effect.origin.source_block
+                            && effect.origin.path.is_empty()
+                            && txn.current(id)?.zone == Zone::Battlefield
+                            && characteristics::entry_kind(changes, id)? == *kind
+                    } else {
+                        false
+                    }
+                }
+                (
+                    Instruction::Kernel {
                         node: Node::Do(verb),
                         source_block,
                     },
@@ -695,12 +806,9 @@ fn apply_effect_event(
                         && txn.continuous_kind(frame, verb)?.as_ref() == Some(kind)
                 }
                 (
-                    kernel!(GrantPlay { what, action, until } @ source_block),
+                    kernel!(GrantPlay { what, action, cost, until } @ source_block),
                     ResolvedEffectKind::PlayPermission {
-                        zone,
-                        objects,
-                        filter,
-                        action: granted,
+                        action: granted, ..
                     },
                 ) => {
                     txn.is_live(effect.origin.controller)
@@ -710,9 +818,8 @@ fn apply_effect_event(
                         && txn.valid_play_scope(
                             what,
                             effect.origin.controller,
-                            *zone,
-                            objects,
-                            filter.as_ref(),
+                            &effect.kind,
+                            cost.as_ref(),
                             true,
                         )
                 }
@@ -731,12 +838,14 @@ fn apply_effect_event(
                 ) => {
                     *source_block == effect.origin.source_block
                         && txn
-                            .combat_prohibition_kinds(frame, affects, *restriction)?
+                            .combat_prohibition_kinds(frame, member, affects, *restriction)?
                             .contains(kind)
                 }
                 (
                     kernel!(InstallRule { rule, until } @ source_block),
                     kind @ (ResolvedEffectKind::PlayerRestriction { .. }
+                    | ResolvedEffectKind::PlayerKeywords { .. }
+                    | ResolvedEffectKind::MaximumHandSize { .. }
                     | ResolvedEffectKind::DamageCantBePrevented { .. }
                     | ResolvedEffectKind::ActivationProhibition { .. }
                     | ResolvedEffectKind::UntapSkip { .. }
@@ -744,7 +853,9 @@ fn apply_effect_event(
                 ) => {
                     rule.admits_until(until)
                         && *source_block == effect.origin.source_block
-                        && txn.installed_rule_kind(frame, member, rule)?.as_ref() == Some(kind)
+                        && txn
+                            .installed_rule_kinds(frame, member, rule)?
+                            .contains(kind)
                 }
                 _ => false,
             };
@@ -801,7 +912,7 @@ fn apply_effect_event(
         }
         ProposedEvent::CleanupEffects => {
             let (owner, turn) = (txn.state.rules.turn_owner, txn.state.rules.turn.number);
-            let expired = txn
+            let expired: Vec<_> = txn
                 .state
                 .rules
                 .effects
@@ -809,22 +920,46 @@ fn apply_effect_event(
                 .filter(|e| !e.survives_cleanup(owner, turn))
                 .map(|e| e.id)
                 .collect();
-            txn.rules_mut()
-                .effects
-                .retain(|e| e.survives_cleanup(owner, turn));
+            if !expired.is_empty() {
+                txn.rules_mut()
+                    .effects
+                    .retain(|e| e.survives_cleanup(owner, turn));
+            }
             // CR 514.2, 611.2a, 613.7: an entry copy made "until end of
             // turn" ends; the copy it covered is in effect again.
-            for object in txn.rules_mut().objects.values_mut() {
-                if let Some(CopyEnd { then }) = object.copy_ends.take() {
-                    object.copy = then;
-                }
-            }
-            let previous = txn
-                .rules_mut()
+            if txn
+                .state
+                .rules
                 .objects
-                .values_mut()
-                .filter_map(|o| o.clear_damage(true).map(|amount| (o.id, amount)))
-                .collect();
+                .values()
+                .any(|o| o.copy_ends.is_some())
+            {
+                txn.rules_mut().objects.mutate_where(
+                    |o| o.copy_ends.is_some(),
+                    |object| {
+                        if let Some(CopyEnd { then }) = object.copy_ends.take() {
+                            object.copy = then;
+                        }
+                    },
+                );
+            }
+            let mut previous = Vec::new();
+            if txn
+                .state
+                .rules
+                .objects
+                .values()
+                .any(|o| o.marked_damage.is_positive() || o.deathtouch_damage)
+            {
+                txn.rules_mut().objects.mutate_where(
+                    |o| o.marked_damage.is_positive() || o.deathtouch_damage,
+                    |o| {
+                        if let Some(amount) = o.clear_damage(true) {
+                            previous.push((o.id, amount));
+                        }
+                    },
+                );
+            }
             Ok(EventFacts {
                 expired_effects: expired,
                 cleared_damage: previous,

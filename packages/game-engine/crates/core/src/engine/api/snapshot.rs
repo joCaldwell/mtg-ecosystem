@@ -45,9 +45,7 @@ fn snapshot_ref<'a>(txn: &'a RulesTxn, state_sha256: &'a str) -> SnapshotRef<'a>
     }
 }
 fn snapshot_with_digest(txn: &RulesTxn) -> Result<(String, String), String> {
-    let state_sha256 = txn.state_digest()?;
-    let json = snapshot_codec::encode(&txn.snapshot_ref(&state_sha256))?;
-    Ok((json, state_sha256))
+    snapshot_codec::encode_with_digest(&txn.snapshot_ref(""))
 }
 fn write_snapshot<W: std::io::Write>(
     txn: &RulesTxn,
@@ -60,6 +58,27 @@ fn write_snapshot<W: std::io::Write>(
         snapshot_sha256: raw.sha256,
         state_sha256,
     })
+}
+
+/// CR 601.2c, 700.2c: the announced program fixes each target occurrence and
+/// the mode it belongs to. A save's copy is compared with it, never trusted.
+fn saved_targets_match_program(txn: &RulesTxn) -> Result<(), String> {
+    let rules = &txn.state.rules;
+    let Some(saved) = rules.pending.as_ref().map(|input| &input.decision.reason) else {
+        return Ok(());
+    };
+    if !matches!(saved, Reason::Targets { .. }) || matches!(rules.frame, Frame::Fault { .. }) {
+        return Ok(());
+    }
+    if let Frame::Stabilize { resume, .. } = &rules.frame {
+        let mut resumed = txn.fork();
+        resumed.rules_mut().frame = txn.saved_frame(*resume)?.clone();
+        return saved_targets_match_program(&resumed);
+    }
+    if txn.frame_decision()?.is_none_or(|d| d.reason != *saved) {
+        return Err("target occurrences differ from their program".into());
+    }
+    Ok(())
 }
 
 impl Game {
@@ -92,26 +111,30 @@ impl Game {
         let game = RulesTxn {
             sampled_history_origin: None,
             opening_library_sizes: prepared.config.initial_library_sizes(),
-            definition_index: RulesTxn::definition_index(&prepared.catalog, &s.state.rules.cards),
+            card_index: RulesTxn::card_index(&prepared.catalog, &s.state.rules.cards),
             prepared: Arc::new(prepared),
             state: s.state,
             trace: s.trace,
             cast_reversals: 0,
             stream_buffer: Vec::new(),
-            executor: Arc::new(()),
-            state_token: Arc::new(()),
-            priority_cache: Default::default(),
+            executor: crate::engine::next_identity_token(),
+            state_token: crate::engine::next_identity_token(),
+            priority_cache: std::sync::OnceLock::new(),
             in_rule_step: false,
             published: None,
+            table_events: None,
             actual_journal: None,
             prospective_entry: None,
             step_first_batch: None,
-            replacement_answers: Arc::new([]),
+            replacement_answers: None,
             replacement_request: None,
             quantity_log: vec![],
+            #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+            skip_projection_check: false,
         };
         game.validate_stack_links()?;
         game.validate_state()?;
+        saved_targets_match_program(&game)?;
         Ok((Self::from_initial(game), s.state_sha256))
     }
     pub(in crate::engine) fn prove_decoded_snapshot(

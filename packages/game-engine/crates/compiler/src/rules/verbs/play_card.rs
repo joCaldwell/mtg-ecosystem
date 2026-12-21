@@ -3,17 +3,15 @@
 //! card at a time from a set read once; each cast follows 601.2a-i, its X
 //! is 0, and the resolution then continues.
 //! Supported sets: a characteristic match in your hand or graveyard, an
-//! announced target in your graveyard, and the cards an earlier local step
-//! exiled. Other owners' graveyards, other holders, paid costs, timing and
-//! cost riders, conditions and plays of lands reject by name.
+//! announced target in your graveyard, the cards an earlier local step
+//! exiled and the source's linked exile. "Play" also offers lands (CR
+//! 305.2a). Other owners' graveyards, other holders, paid costs, timing and
+//! cost riders reject by name; a condition is peeled as an "if" sentence.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-pub(super) fn lower(
-    cx: &mut StepCx<'_>,
-    effect: &ast::EffectPlayCard,
-) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
+/// CR 118.9, 608.2g: an optional play by you, free and without riders.
+pub(super) fn free(effect: &ast::EffectPlayCard) -> Result<&ast::CardPlayInstruction, Failure> {
     let ast::EffectPlayCard {
         optional,
         decided_by,
@@ -40,10 +38,10 @@ pub(super) fn lower(
     }
     let ast::CardPlayInstruction {
         who,
-        action,
-        what,
-        from,
-        from_among,
+        action: _,
+        what: _,
+        from: _,
+        from_among: _,
         alternative_cost,
         optional_alternative_cost,
         required_if_able,
@@ -88,10 +86,23 @@ pub(super) fn lower(
         Some(other) => return Err(operand("play_card_cost", variant(other))),
         None => return Err(operand("play_card_cost", "mana_cost")),
     }
-    // CR 305.2a: playing a land during a resolution is not represented.
-    let action = match action {
+    Ok(instruction)
+}
+
+pub(super) fn lower(
+    cx: &mut StepCx<'_>,
+    effect: &ast::EffectPlayCard,
+) -> Result<Instruction, Failure> {
+    let instruction = free(effect)?;
+    let (what, from, from_among) = (
+        &instruction.what,
+        &instruction.from,
+        &instruction.from_among,
+    );
+    // CR 305.2a: "play" also offers a land, played during the resolution.
+    let action = match instruction.action {
         ast::CardPlayInstructionAction::Cast => kir::PlayAction::Cast,
-        ast::CardPlayInstructionAction::Play => return Err(operand("play_card", "play_land")),
+        ast::CardPlayInstructionAction::Play => kir::PlayAction::Play,
     };
     let (what, any_number) = match (&**what, from.as_deref(), from_among.as_deref()) {
         // "a spell ... from your hand/graveyard"
@@ -152,10 +163,24 @@ pub(super) fn lower(
                 depth: None,
                 owner: zone.owner.clone(),
             }));
-            let slot = bind_graveyard_target(cx.program, cx.slots, &printed, true)?;
+            let slot = graveyard_target(cx, &printed, true)?;
             (
                 SetExpr::One {
                     object: Ref::Target { slot },
+                },
+                false,
+            )
+        }
+        // CR 607.2a: "the exiled card" a linked ability reads.
+        (exiled, None, None) if crate::compose::linked_exile::read(exiled) => {
+            if !matches!(exiled, ast::ObjectRef::Related(related)
+                if related.number == ast::ObjectRefCopyResultNumber::Singular)
+            {
+                return Err(operand("play_card_subject", "linked_exile_cards"));
+            }
+            (
+                SetExpr::LinkedExile {
+                    filter: kir::Pred::default(),
                 },
                 false,
             )
@@ -373,11 +398,8 @@ pub(super) fn lower_move_exile(
     effect: &ast::EffectCreateReplacement,
 ) -> Result<Instruction, Failure> {
     let subject = move_exile(effect).map_err(|code| step("create-replacement", code))?;
-    if !matches!(subject, MoveExile::CastSpell) {
-        uncounted(cx)?;
-        if cx.context != Context::Spell {
-            return Err(step("create-replacement", "move_context"));
-        }
+    if !matches!(subject, MoveExile::CastSpell) && cx.context != Context::Spell {
+        return Err(step("create-replacement", "move_context"));
     }
     let mut producer = None;
     let filter = match subject {

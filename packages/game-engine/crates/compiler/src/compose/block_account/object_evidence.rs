@@ -41,7 +41,10 @@ pub(super) fn evaluated(what: &ObjectRef) -> bool {
 }
 
 /// The event whose one selected object "the sacrificed creature", "the
-/// exiled card" or "the revealed card" names (CR 701.21a, 118.8, 701.20a).
+/// exiled card", "the revealed card" or "the discarded card" names
+/// (CR 701.21a, 118.8, 701.20a, 701.9a). A discard selects only when its
+/// player chooses the card (CR 701.9b) and it is not optional, repeated or
+/// done for each of a group; the lowering reads it only when one card moved.
 pub(super) fn selected_event(
     cost: Option<&Cost>,
     effect: Option<&Effect>,
@@ -52,8 +55,23 @@ pub(super) fn selected_event(
         (Some(Cost::Exile(cost)), _) => evaluated(&cost.what).then_some(Event::Exile),
         (Some(Cost::Reveal(cost)), _) => evaluated(&cost.what).then_some(Event::Reveal),
         (_, Some(Effect::Sacrifice(effect))) => evaluated(&effect.what).then_some(Event::Sacrifice),
+        (Some(Cost::Discard(cost)), _) => {
+            chosen_discard(&cost.what, cost.random).then_some(Event::Discard)
+        }
+        (_, Some(Effect::Discard(effect)))
+            if effect.optional.is_none()
+                && effect.for_each.is_none()
+                && effect.for_each_beyond.is_none()
+                && effect.for_each_vote.is_none() =>
+        {
+            chosen_discard(&effect.what, effect.random).then_some(Event::Discard)
+        }
         _ => None,
     }
+}
+
+fn chosen_discard(what: &ast::CostDiscardWhat, random: Option<bool>) -> bool {
+    random != Some(true) && matches!(what, ast::CostDiscardWhat::ObjectRef(what) if evaluated(what))
 }
 
 fn is_source(what: &ObjectRef) -> bool {
@@ -87,6 +105,20 @@ fn effect_moves_source(effect: &Effect) -> bool {
         }
         _ => false,
     }
+}
+
+/// CR 603.6e, 603.10a: the trigger is the enchanted permanent dying or
+/// leaving the battlefield, which an Aura's own trigger looks back on.
+pub(super) fn host_departure(trigger: &Trigger) -> bool {
+    let what = match trigger {
+        Trigger::Dies(trigger) => &trigger.what,
+        Trigger::Leaves(trigger) => &trigger.what,
+        _ => return false,
+    };
+    matches!(
+        &**what,
+        ast::ObjectRef::Variant29(host) if host.r#ref == ast::ObjectRefVariant29Ref::Enchanted
+    )
 }
 
 pub(super) fn departure(trigger: &Trigger) -> bool {
@@ -206,6 +238,16 @@ pub(super) fn hides(effect: &Effect) -> bool {
 /// (CR 701.70a).
 pub(super) fn introduces(effect: &Effect) -> bool {
     matches!(effect, Effect::CreateToken(_) | Effect::Mill(_))
+}
+
+/// Instructions whose cards no operand of theirs names, so a later "that
+/// card" may mean one ("draw a card", "look at the top card", "mill two
+/// cards", "reveal cards until you reveal a land card").
+pub(super) fn finds(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::Draw(_) | Effect::LookAt(_) | Effect::Mill(_) | Effect::ScanLibrary(_)
+    )
 }
 
 /// A zone change or phasing out leaves an earlier name without a proved

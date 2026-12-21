@@ -1,6 +1,6 @@
 use super::*;
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{Cond as KirCond, CondSite, check_cond};
+use mtg_contracts::kir::{Amount, Cond as KirCond, CondSite, check_cond};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -315,6 +315,10 @@ fn activated_condition(
         ActivatedAbilityIdentity::Granted { grant } => {
             ability_layers::granted_activated(txn.face_definition(defining)?, grant)?
         }
+        ActivatedAbilityIdentity::Exception {
+            static_index,
+            exception_index,
+        } => copiable_identity::exception_activation(txn, defining, static_index, exception_index)?,
         ActivatedAbilityIdentity::Gained { .. } => {
             return Err("a gained ability's condition is read as printed".into());
         }
@@ -600,8 +604,9 @@ fn announce_ability(
     let cost = txn.object_activated(object, ability)?.cost.clone();
     let cast_from = txn.current(object)?.zone;
     let source_handles = txn.capture_trigger_source_handles(object)?;
-    // CR 113.7a: a granted ability keeps its grantor's face and facts.
-    let grantor = match ability.granted() {
+    // CR 113.7a: a granted ability keeps its grantor's face and facts; a
+    // borrowed one is printed on the card `defining` names (CR 607.2a).
+    let grantor = match stacked.granted() {
         Some(grant) => Some(Box::new(actions::GrantorRecord {
             key: ability_layers::grant_face_key(txn, *grant)?,
             grantor: ability_layers::capture_grant(txn, *grant)?,
@@ -621,11 +626,21 @@ fn announce_ability(
     let activated = txn.object_activated(object, ability)?;
     // CR 107.3a, 107.4e-f, 602.2b: hybrid symbols, then X, are announced
     // before targets and the mana window.
-    let announces = activated.x_mana > 0
+    let announces = activated.announces_x()
         || !activated.hybrid_mana.is_empty()
         || activated.cost.chosen_counter_removal().is_some();
     // CR 602.2b, 700.2a: modes are chosen first, then their targets.
     let targeted = !activated.program.targets.is_empty() || activated.modal.is_some();
+    let source_facts = txn.object_before(object)?;
+    // CR 602.2a, 113.7a: the activated values, fixed as it is put on the
+    // stack (CR 701.27g): a face-down holder has none (CR 708.2a), and a
+    // granted ability runs its grantor's (CR 113.10a); a gained or borrowed
+    // ability's are the face it is printed on (CR 607.2a, 707.9a).
+    let source_key = match (ability, stacked) {
+        (ActivatedAbilityIdentity::Printed { .. }, _)
+        | (_, ActivatedAbilityIdentity::Granted { .. }) => txn.fact_key(&source_facts)?,
+        _ => Some(defining),
+    };
     let entry = StackInstance {
         target_update: None,
         target_triggers: vec![],
@@ -637,11 +652,15 @@ fn announce_ability(
         selected_additional_costs: None,
 
         x: None,
+        divided: vec![],
         counter_removal: None,
         death_controller: None,
         chosen_payment: vec![],
+        bound: None,
+        paid_costs: None,
+        convoked_by: vec![],
         effect_source_handles: vec![],
-        source_facts: { Some(txn.object_before(object)?) },
+        source_facts: Some(source_facts),
         entity_targets: vec![],
         announced_entity_targets: vec![],
         kind: StackKind::Activated {
@@ -650,13 +669,7 @@ fn announce_ability(
             source_handles,
             condition,
         },
-        // CR 602.2a, 113.7a: the activated values, fixed as it is put on
-        // the stack (CR 701.27g); a gained ability's are the face it is
-        // printed on (CR 707.9a).
-        source_key: Some(match ability {
-            ActivatedAbilityIdentity::Gained { .. } => defining,
-            _ => txn.values_key(object)?,
-        }),
+        source_key,
         source_transforms: txn.current(object)?.transforms,
         stack_targets: vec![],
         announced_stack_targets: vec![],
@@ -670,6 +683,7 @@ fn announce_ability(
         announced_targets: vec![vec![]; 4],
         paid: None,
         mana_uncounterable: false,
+        mana_entry_counters: Vec::new(),
         play_cost: PlayCost::Printed,
         cast_children: vec![],
         departure: StackDeparture::Unchanged,
@@ -678,6 +692,9 @@ fn announce_ability(
         cast_from,
     };
     txn.rules_mut().stack.push(entry);
+    if let Some(events) = &mut txn.table_events {
+        events.push(publish::table_events::Beat::Push(id));
+    }
     let cast = Casting {
         look_tops: txn.look_tops(None)?,
         sacrifices: vec![],
@@ -689,7 +706,7 @@ fn announce_ability(
         stack_id: id,
         original_object: object,
         graveyard_slot: None,
-        prior_passes: txn.state.rules.passes.clone(),
+        prior_passes: txn.state.rules.passes.to_vec(),
         mana_activations: vec![],
         undo_mana: false,
         revealed_hand_consumed: false,
@@ -730,10 +747,11 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
     let entry = txn.top()?;
     txn.rules_mut().frame = if activated.modal.is_some() && entry.mode_mask.is_none() {
         Frame::ChooseModes { cast }
+    } else if activated.announces_x() && entry.x.is_none() {
+        // CR 601.2b, 602.2b: X before the hybrid symbols' payments.
+        Frame::AnnounceX { cast }
     } else if !activated.hybrid_mana.is_empty() && entry.hybrid_colors.is_empty() {
         Frame::HybridCost { cast }
-    } else if activated.x_mana > 0 && entry.x.is_none() {
-        Frame::AnnounceX { cast }
     } else if activated.cost.chosen_counter_removal().is_some() && entry.counter_removal.is_none() {
         Frame::AnnounceCounterRemoval { cast }
     } else if !txn.program_for(entry)?.targets.is_empty() {
@@ -873,7 +891,7 @@ fn validate_activated_entry(
     let announcing = match stage {
         Frame::HybridCost { cast } | Frame::AnnounceX { cast }
             if cast.stack_id == entry.id
-                && activated.x_mana == 0
+                && !activated.announces_x()
                 && activated.hybrid_mana.is_empty() =>
         {
             return Err("snapshot activation announcement invariant".into());
@@ -885,6 +903,7 @@ fn validate_activated_entry(
         | Frame::Targets { cast }
         | Frame::PlayerTargets { cast }
         | Frame::EntityTargets { cast }
+        | Frame::Divide { cast }
         | Frame::StackTargets { cast }
         | Frame::Mana { cast }
         | Frame::SacrificeCost { cast }
@@ -964,21 +983,26 @@ fn validate_activated_entry(
             .as_ref()
             .ok_or("missing hand activation source facts")?;
         // CR 602.2b, 601.2h: the source card is the cost, so an unpaid
-        // entry keeps it in place and a paid entry has moved it away.
+        // entry keeps it in place and a paid entry has moved it away; a
+        // revealed one (CR 701.20b, 702.49a) stays in hand.
+        let reveals = activated
+            .cost
+            .has_source_object_cost(ChosenCostAction::Reveal);
         let shape = if activated
             .cost
             .has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
         {
             activated.functioning_zone == FunctioningZone::Graveyard
-        } else if activated
-            .cost
-            .has_source_object_cost(ChosenCostAction::Discard)
+        } else if reveals
+            || activated
+                .cost
+                .has_source_object_cost(ChosenCostAction::Discard)
         {
-            hand_discard_activation(activated)
+            activated.functioning_zone == FunctioningZone::Hand
         } else {
-            // CR 113.6m, 702.84a: a graveyard move of its own card pays mana;
-            // the card stays until resolution.
-            activated.moves_own_graveyard_card()
+            // CR 113.6m, 702.84a: a graveyard or hand move of its own card
+            // pays mana; the card stays until resolution.
+            activated.moves_own_zone_card()
         };
         if !shape
             || fact.object != entry.source_id()?
@@ -991,7 +1015,8 @@ fn validate_activated_entry(
                     entry.source_id()?,
                 ))
             || (entry.paid.is_some()
-                && !activated.moves_own_graveyard_card()
+                && !activated.moves_own_zone_card()
+                && !reveals
                 && txn.current(entry.source_id()?).is_ok())
         {
             return Err("snapshot hand activation cost/source invariant".into());
@@ -1003,11 +1028,13 @@ fn validate_activated_entry(
 /// CR 602.2b, 601.2h–i, 707.10: a copy keeps the source and original
 /// payer. Of these terms only the departure writes history, immediately
 /// before the completed activation. Its successor may since have moved.
+/// The entry's values may be another card's (CR 607.2a, 707.9a), so they
+/// prove nothing about the source.
 fn validate_source_exile(
     txn: &RulesTxn,
     entry: &StackInstance,
     activator: PlayerId,
-    terms: &ActivationCost,
+    terms: &ActivationCost<Amount>,
 ) -> Result<(), String> {
     let source = entry.source_id()?;
     let fact = entry
@@ -1020,7 +1047,6 @@ fn validate_source_exile(
         || fact.zone != Zone::Battlefield
         || fact.controller != activator
         || fact.phased_out.is_some()
-        || txn.fact_key(fact)? != entry.source_key
         || rules
             .cards
             .get(&source.card)
@@ -1029,7 +1055,7 @@ fn validate_source_exile(
         return Err("snapshot battlefield exile source invariant".into());
     }
     if entry.paid.is_none() {
-        return txn.check_activation_source_terms(activator, source, terms);
+        return txn.stack_source_terms_check(entry, activator, source)?;
     }
 
     let before = history_query::HistoryAppearance::from(fact);
@@ -1125,10 +1151,22 @@ fn validate_counter_removal_binding(
 
 fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     let retargeted = spell_copy::validate_live_target_update(txn, entry)?;
-    if entry.mana_uncounterable && (!entry.kind.is_spell() || entry.paid.is_none()) {
+    if (entry.mana_uncounterable || !entry.mana_entry_counters.is_empty())
+        && (!entry.kind.is_spell() || entry.paid.is_none() || txn.is_spell_copy(entry))
+    {
         return Err("spending rider requires a paid spell".into());
     }
+    // CR 106.6a, 614.12: an unevaluated rider amount of an admitted shape,
+    // for at least one unit.
+    if entry
+        .mana_entry_counters
+        .iter()
+        .any(|row| row.units <= Quantity::zero() || !ManaUnitRule::entry_amount(&row.amount))
+    {
+        return Err("snapshot entry-counter rider invariant".into());
+    }
     txn.validate_paid_chosen_cost(entry)?;
+    payment_receipt::validate(txn, entry)?;
     // CR 601.2a, 702.34a, 903.8: a spell is cast by its owner from that
     // owner's own hand, from the command zone as that owner's commander,
     // or from that owner's own graveyard with a supported permission. No other
@@ -1152,7 +1190,10 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                 .is_some();
         // CR 608.2g: an effect cast it while resolving, under that
         // effect's permission, from the zone the effect named.
-        let consistent = if resolution_cast {
+        let d = txn.stack_definition(entry)?;
+        let consistent = if resolution_cast
+            || entry.play_permission == Some(casting::PlayPermissionId::Prepare)
+        {
             !transformed_back && txn.valid_stack_play_permission(entry)?
         } else {
             entry.controller == owner
@@ -1170,7 +1211,6 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                     }
                     Zone::Graveyard { owner: from } => {
                         from == owner && {
-                            let d = txn.stack_definition(entry)?;
                             if entry.play_permission.is_some() {
                                 !transformed_back && txn.valid_stack_play_permission(entry)?
                             } else {
@@ -1182,7 +1222,8 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                     Zone::Battlefield | Zone::Stack => false,
                 }
         };
-        if !consistent {
+        if !consistent || !casting::allows_cast_origin(entry.source_id()?.face, d, entry.cast_from)
+        {
             return Err("snapshot spell casting origin invariant".into());
         }
     }
@@ -1200,10 +1241,14 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     {
         return Err("unexpected casting permission".into());
     }
-    // CR 614.1a: a departure stamp is exactly what its cast fixed: the
-    // printed graveyard route, or an effect that cast it while resolving.
+    // CR 614.1a, 702.127a: a resolution rider cannot weaken a
+    // replacement that already applies to every stack departure.
     let departure_consistent = match entry.departure {
-        StackDeparture::ExileInsteadOfGraveyard => entry.kind.is_spell() && resolution_cast,
+        StackDeparture::ExileInsteadOfGraveyard => {
+            entry.kind.is_spell()
+                && resolution_cast
+                && txn.printed_departure(entry) == StackDeparture::Unchanged
+        }
         printed => printed == txn.printed_departure(entry),
     };
     if !departure_consistent {
@@ -1219,16 +1264,16 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     // CR 107.3a, 602.2b: a spell or activated ability announces its X.
     let x_spell = match entry.kind {
         StackKind::Spell => txn.stack_definition(entry)?.cost_announces_x(),
-        StackKind::Activated { .. } => txn.entry_activated(entry)?.x_mana > 0,
+        StackKind::Activated { .. } => txn.entry_activated(entry)?.announces_x(),
         _ => false,
     };
     let announcing_x =
         matches!(&txn.state.rules.frame, Frame::AnnounceX { cast } if cast.stack_id == entry.id);
-    // CR 601.2b: optional additional costs and hybrid symbols are
-    // announced before X, so X stays unbound through those stages.
+    // CR 601.2b: modes and optional additional costs are announced before
+    // X, so X stays unbound through those stages.
     let before_x = announcing_x
         || matches!(&txn.state.rules.frame,
-                Frame::ChooseModes { cast } | Frame::AdditionalCosts { cast } | Frame::HybridCost { cast } if cast.stack_id == entry.id);
+                Frame::ChooseModes { cast } | Frame::AdditionalCosts { cast } if cast.stack_id == entry.id);
     let x_bound = x_spell && !before_x;
     // A game can end (CR 104.2a) while a spell is still being announced;
     // its unpaid entry then keeps whatever it had announced.
@@ -1246,7 +1291,10 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     {
         return Err("snapshot X/death LKI binding invariant".into());
     }
-    validate_counter_removal_binding(txn, entry, before_x, unfinished)?;
+    // Counter removal is announced after the hybrid symbols too.
+    let before_counters = before_x
+        || matches!(&txn.state.rules.frame, Frame::HybridCost { cast } if cast.stack_id == entry.id);
+    validate_counter_removal_binding(txn, entry, before_counters, unfinished)?;
     let program = txn.program_for(entry)?;
     let stack_domain = program
         .targets

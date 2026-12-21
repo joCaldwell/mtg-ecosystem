@@ -165,7 +165,7 @@ fn main() {
         );
     }
     generated += "]; profiles.sort_by(|a, b| a.name.cmp(&b.name)); profiles });\n";
-    generated += "pub(crate) const BANNED_LISTS: &[&str] = &[\n";
+    generated += "pub const BANNED_LISTS: &[&str] = &[\n";
     for raw in banned_files.values() {
         generated += &format!("{raw:?},\n");
     }

@@ -1,6 +1,66 @@
 .page {
-  display: grid;
-  place-items: center;
-  min-height: 100%;
-  padding: var(--s-8) var(--s-6);
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-8);
+  overflow: auto;
+  padding: clamp(var(--s-7), 6vw, calc(var(--s-9) * 2));
+  background: var(--bg);
+}
+.page::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, var(--scrim), transparent 76%),
+    linear-gradient(0deg, var(--bg), var(--art-overlay-top) 48%, transparent 80%);
+}
+.message { margin-block: auto; max-width: 100%; }
+.status, .status span { display: flex; align-items: center; gap: var(--s-5); }
+.status { font-weight: var(--weight-heading); color: var(--brand); }
+.status span { color: var(--text); font-weight: normal; }
+.status span::before { content: ""; width: var(--s-8); height: 1px; background: var(--glass-rule); }
+.message h1 {
+  margin: var(--s-6) 0 var(--s-8);
+  font: var(--weight-heading) clamp(var(--text-display), 7vw, 6rem)/0.98 var(--font-heading);
+  letter-spacing: var(--tracking-heading);
+  max-width: 10ch;
+  text-wrap: balance;
+  text-shadow: 0 var(--s-1) var(--s-5) var(--scrim);
+}
+.actions {
+  --action: var(--on);
+  --action-hover: var(--on-hover);
+  --action-ink: var(--on-ink);
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.credit {
+  align-self: flex-end;
+  background: var(--glass);
+  backdrop-filter: var(--glass-filter);
+  border-radius: var(--r-pill);
+  font-size: var(--text-sm);
+  padding: var(--s-2) var(--s-5);
+}
+@media (min-width: 720px) and (max-width: 1099px) {
+  .page:not([data-guest]) { min-height: calc(100dvh - var(--tablet-bar-outer-h)); }
+}
+@media (max-width: 1099px) {
+  .actions a { min-height: var(--tap); padding-inline: var(--s-5); }
+}
+@media (max-width: 719px) {
+  .page:not([data-guest]) { min-height: calc(100dvh - var(--phone-bar-h) - var(--phone-tabs-h) - env(safe-area-inset-bottom)); }
+  .page::before { background: linear-gradient(0deg, var(--bg), var(--art-caption-scrim) 34%, transparent 75%); }
+  .message { margin-block: auto 0; }
+  .message h1 { font-size: clamp(var(--text-display), 13vw, 4rem); }
+  .credit { align-self: flex-start; }
+}
+
+@media (max-height: 480px) {
+  .page { padding-block: var(--s-6); gap: var(--s-5); }
+  .message h1 { font-size: var(--text-display); margin-block: var(--s-5); }
 }

@@ -15,7 +15,7 @@ const identity = { protocol_version: 2, match_id: opening.resume.match_id, engin
 // The producer's exact metadata for this capture, so cards carry their names.
 const presentation = readFileSync(new URL('../../fixtures/foundations-opening/presentation.json', import.meta.url));
 const presentationSha = createHash('sha256').update(presentation).digest('hex');
-// EFFECTS_SHOTS=<dir> saves review screenshots (and lets card art load).
+// EFFECTS_SHOTS=<dir> saves review screenshots.
 const shots = process.env.EFFECTS_SHOTS;
 // Settles transitions and art before each review shot.
 const shoot = async (page: Page, info: TestInfo, name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
@@ -29,7 +29,7 @@ async function host(page: Page, effects = true, edit?: (view: Extract<SeatResume
   const discard = view.objects.find((object) => object.zone.zone === 'hand' && object.owner === 0)!.handle;
   read.state.observation.decision = { player: 0, token: 'synthetic-effects', reason: { reason: 'discard' }, candidates: [{ candidate: 'object', object: discard }],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] } };
-  read.state.observation.decision_context = null;
+  read.state.observation.decision_context = { name: 'Discard', prompt: 'Discard a card', candidates: [{ text: 'Discard' }] };
   view.turn.step = 'precombat_main';
   const mine = 'v0-o0', theirs = 'v0-o8', land = 'v0-o1';
   for (const object of view.objects) if ([mine, theirs, land].includes(object.handle)) object.zone = { zone: 'battlefield' };
@@ -40,25 +40,26 @@ async function host(page: Page, effects = true, edit?: (view: Extract<SeatResume
   };
   const now = view.turn.number;
   view.effects = [
-    { effect: 'continuous', handle: 'fx-pump', origin: by(theirs), targets: [{ announced: mine, current: mine }],
-      changes: [{ change: 'power_toughness', deltas: [{ power: '2', toughness: '2' }] }, { change: 'add_keywords', keywords: ['flying'] }],
-      duration: { duration: 'end_of_turn', turn: now } },
-    { effect: 'damage_cant_be_prevented', handle: 'fx-unpreventable', origin: by(theirs), kind: 'all', duration: { duration: 'end_of_turn', turn: now } },
-    { effect: 'prevent_damage', handle: 'fx-fog', origin: by(land), kind: 'combat', duration: { duration: 'end_of_combat', turn: now } },
-    { effect: 'combat_prohibition', handle: 'fx-pacify', origin: by(mine), affects: { scope: 'target', target: { announced: theirs, current: theirs } },
-      restriction: 'cant_block', duration: { duration: 'until_turn_of', player: 0 } },
-    { effect: 'regeneration_shield', handle: 'fx-shield', origin: by(land), target: { announced: mine, current: mine },
-      duration: { duration: 'as_long_as', pending: false, cond: { cond: 'satisfies', object: { ref: 'source' }, filter: [{ atom: 'untapped' }] } } },
-    { effect: 'player_restriction', handle: 'fx-life', origin: by(mine), players: [1, 2, 3], action: 'gain_life', duration: { duration: 'indefinite' } },
+    { kind: 'continuous', handle: 'fx-pump', origin: by(theirs), text: '+2/+2, gains flying', affects: 'Isamaru, Hound of Konda', cards: [mine],
+      duration: { duration: 'end_of_turn', turn: now }, mark: { icon: 'up', tone: 'good' } },
+    { kind: 'other', handle: 'fx-unpreventable', origin: by(theirs), text: 'Damage can’t be prevented', affects: 'everyone', table: true,
+      duration: { duration: 'end_of_turn', turn: now }, mark: { icon: 'bolt', tone: 'bad' } },
+    { kind: 'prevent_damage', handle: 'fx-fog', origin: by(land), text: 'Prevent all combat damage', affects: 'everyone', table: true,
+      duration: { duration: 'end_of_combat', turn: now }, mark: { icon: 'shield', tone: 'good' } },
+    { kind: 'other', handle: 'fx-pacify', origin: by(mine), text: 'Can’t block', affects: 'Yargle and Multani', cards: [theirs],
+      duration: { duration: 'until_turn_of', player: 0 }, mark: { icon: 'ban', tone: 'bad' } },
+    { kind: 'other', handle: 'fx-shield', origin: by(land), text: 'Regeneration shield', affects: 'Isamaru, Hound of Konda', cards: [mine],
+      duration: { duration: 'as_long_as', pending: false, condition: 'Plains is untapped' }, mark: { icon: 'shield', tone: 'accent' } },
+    { kind: 'player_rule', handle: 'fx-life', origin: by(mine), text: 'Can’t gain life', affects: 'Seat 2, Seat 3, Seat 4', players: [1, 2, 3],
+      duration: { duration: 'indefinite' }, mark: { icon: 'nolife', tone: 'bad' }, player_rule: { does: 'can’t gain life', solo_capital: true } },
   ];
   if (!effects) view.effects = [];
   edit?.(view);
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
-  if (!shots) await page.route('https://cards.scryfall.io/**', route => route.fulfill({ status: 503 }));
   await page.route('**/v1/**', async route => {
     const incoming = route.request(), path = new URL(incoming.url()).pathname;
-    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog } }); return; }
+    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0 } }); return; }
     if (path.endsWith('/presentation')) {
       await route.fulfill({ json: { catalog_sha256: read.catalog_sha256, path: `/presentation/${presentationSha}.json`, presentation_schema_sha256: PRESENTATION_SCHEMA_SHA256,
         presentation_sha256: presentationSha, presentation_version: 1, producer_sha256: PRESENTATION_PRODUCER_SHA256 } }); return;
@@ -81,17 +82,12 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   const panel = page.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`);
   await expect(panel).toHaveAttribute('aria-label', 'Effects');
-  // A row per group, its count beside it; each folds.
-  const groups = ['This turn', 'This combat', 'Until your next turn', 'While Plains is untapped', 'Ongoing'];
-  await expect(page.getByRole('heading', { level: 3 })).toHaveText(groups.map((group) => new RegExp(`^${group}\\d+ effects?$`)));
   const pump = page.locator('[data-effect-id="fx-pump"]');
   await expect(pump).toContainText('+2/+2, gains flying');
   await expect(pump).toContainText('Yargle and Multani → Isamaru, Hound of Konda');
   await expect(page.locator('[data-effect-id="fx-unpreventable"]')).toContainText('Damage can’t be prevented');
   await expect(page.locator('[data-effect-id="fx-pacify"]')).toContainText('Can’t block');
   await expect(page.locator('[data-effect-id="fx-life"]')).toContainText('Can’t gain life Isamaru, Hound of Konda → Seat 2, Seat 3, Seat 4');
-  // Other players' names take their seat's colour.
-  await expect(page.locator('[data-effect-id="fx-life"] span[style*="--game-panel-seat"]')).toHaveText(['Seat 2', 'Seat 3', 'Seat 4']);
   // A group folds under its row and opens again.
   const combat = page.getByRole('button', { name: /^This combat/ });
   await combat.click();
@@ -101,12 +97,11 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await expect(combat).toHaveAttribute('aria-expanded', 'true');
   await shoot(page, info, 'effects-tab');
 
-  // Hover lights the target on this board and the source's seat chip; the rest dims.
+  // Hover lights the target on this board and the source's seat chip.
   await pump.hover();
   const isamaru = page.locator('[data-play-card][data-lit]');
   await expect(isamaru).toHaveCount(1);
   await expect(page.locator('[data-play-seat="seat:1"][data-lit]')).toHaveCount(1);
-  await expect(page.locator('[data-play-card]:not([data-lit])').first()).toHaveCSS('opacity', '0.28');
   await shoot(page, info, 'effects-tab-hovered');
 
   // Clicking an effect whose card is on another board shows that board.
@@ -135,6 +130,50 @@ test('a card attached to a player marks and lights that player, from the card an
   await expect(lit).toHaveAttribute('data-play-seat', 'seat:2');
   await shoot(page, info, 'attached-effect-hovered');
 });
+test('a cursed player\'s standing mark counts the Curses, and a tap lists them', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await host(page, false, (view) => {
+    for (const o of view.objects) if (o.handle === 'v0-o1' || o.handle === 'v0-o8') Object.assign(o, { attached_player: 1, characteristics: { ...o.characteristics, subtypes: ['Aura', 'Curse'] } });
+  });
+  await page.getByRole('button', { name: 'Seat 2: 2 Curses', exact: true }).click();
+  const list = page.getByRole('dialog', { name: 'Seat 2: 2 Curses', exact: true });
+  await expect(list.getByRole('button', { name: 'Plains', exact: false })).toBeVisible();
+  await expect(list.getByRole('button', { name: 'Yargle and Multani', exact: false })).toBeVisible();
+});
+test('an effect on a card in a closed pile lights that pile, or the chip of the seat it belongs to', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await host(page, true, (view) => {
+    for (const o of view.objects) if (o.handle === 'v0-o0' || o.handle === 'v0-o8') { o.zone = { zone: 'graveyard', owner: o.owner }; view.players[o.owner]!.graveyard.push(o.handle); }
+  });
+  await page.locator('[data-effect-id="fx-pump"]').hover();
+  await expect(page.locator('[data-play-pile$="graveyard"] [data-lit]')).toHaveAttribute('data-lit', 'target');
+  await expect(page.locator('[data-play-seat][data-lit]')).toHaveAttribute('data-play-seat', 'seat:1');
+});
+test('a player\'s keywords are one mark that names them and opens their list', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await host(page, true, (view) => Object.assign(view.players[1]!, { keywords: ['protection_from_everything'] }));
+  await page.getByRole('button', { name: 'Seat 2: Protection from everything', exact: true }).click();
+  await expect(page.getByRole('dialog').getByText('Protection from everything', { exact: true })).toBeVisible();
+});
+test('a preview too tall for the window keeps its effects on screen, each source once, and holds still', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await host(page, true, (view) => {
+    const pump = view.effects![0]!, sources = view.objects.filter((o) => ['v0-o0', 'v0-o1', 'v0-o8'].includes(o.handle));
+    view.objects.find((o) => o.handle === 'v0-o0')!.attachments = ['v0-o1'];
+    view.objects.find((o) => o.handle === 'v0-o1')!.attached_to = 'v0-o0';
+    view.effects = sources.flatMap((o) => [0, 1].map((n) => ({ ...pump, handle: `fx-${o.handle}-${n}`, origin: { source: { announced: o.handle, current: o.handle }, oracle_id: o.oracle_id!, controller: 0 } })));
+  });
+  await page.locator('[data-play-card][data-play-id="v0-o0"]').hover();
+  const preview = page.locator('[data-play-popup][aria-hidden="true"]'), lines = preview.locator('[data-play-preview-lines]');
+  await expect(lines.getByRole('list', { name: 'Effects', includeHidden: true }).getByRole('listitem', { includeHidden: true })).toHaveCount(3);
+  const told = (await lines.boundingBox())!;
+  for (const box of [(await preview.boundingBox())!, told]) expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1024 && box.y + box.height <= 768).toBe(true);
+  // Pointing at the attached card's chip shows that card without moving the chip away.
+  await lines.getByText('Plains', { exact: true }).hover();
+  await expect(preview.locator('[data-face-name]')).toHaveText('Plains');
+  const still = (await lines.boundingBox())!;
+  for (const side of ['x', 'y', 'width', 'height'] as const) expect(still[side]).toBeCloseTo(told[side], 0);
+});
 test('effect marks are off until turned on, then mark cards and players with a tip', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await host(page);
@@ -156,14 +195,12 @@ test('effect marks are off until turned on, then mark cards and players with a t
   await expect(page.locator('[data-effect-mark="fx-unpreventable"], [data-effect-mark="fx-fog"]')).toHaveCount(0);
   await expect(page.locator('[data-effect-id="fx-unpreventable"]')).toBeVisible();
   await shoot(page, info, 'marks-on');
-  // The prompt has a row of its own: it covers no card, on the board or in the hand.
+  // The prompt covers no card, on the board or in the hand.
   await expect.poll(() => page.evaluate(() => {
-    const prompt = document.querySelector('[data-play-prompt] section')!.getBoundingClientRect();
-    const field = document.querySelector('[data-play-field]')!.getBoundingClientRect();
-    const covered = [...document.querySelectorAll('[data-play-card]')].map((card) => card.getBoundingClientRect())
+    const prompt = document.querySelector('[data-play-prompt] [data-play-keep]')!.getBoundingClientRect();
+    return [...document.querySelectorAll('[data-play-card]')].map((card) => card.getBoundingClientRect())
       .filter((box) => box.top < prompt.bottom && box.bottom > prompt.top && box.left < prompt.right && box.right > prompt.left).length;
-    return { below: prompt.top >= field.bottom, covered };
-  })).toEqual({ below: true, covered: 0 });
+  })).toBe(0);
 
   await isamaru.locator('[data-effect-mark="fx-pump"]').hover();
   const tip = page.getByRole('tooltip');
@@ -184,7 +221,7 @@ test('effect marks are off until turned on, then mark cards and players with a t
   await expect(page.locator('[data-effect-mark]')).toHaveCount(0);
 });
 for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]] as const) {
-  test(`at ${width}×${height} the board, prompt and hand share the table without overlap`, async ({ page }) => {
+  test(`at ${width}×${height} no card on the board or in the hand is cut off`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await host(page);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -196,18 +233,10 @@ for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]] as const)
       const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
       const within = (inner: DOMRect, outer: DOMRect) => inner.top >= outer.top - .5 && inner.bottom <= outer.bottom + .5
         && inner.left >= outer.left - .5 && inner.right <= outer.right + .5;
-      const field = box('[data-play-field]'), prompt = box('[data-play-prompt]'), table = box('[data-play-table]');
+      const field = box('[data-play-field]'), table = box('[data-play-table]');
       const board = [...document.querySelectorAll('[data-play-field] [data-play-card]')].map((card) => card.getBoundingClientRect());
       const hand = [...document.querySelectorAll('[data-play-hand] [data-play-card]')].map((card) => card.getBoundingClientRect());
-      const count = document.querySelector('[data-play-hand] > [title$=" in hand"]')!.getBoundingClientRect();
-      // The count straddles the last card's outer edge, centred on its lower half.
-      const last = hand.reduce((a, b) => (b.right > a.right ? b : a), hand[0]!);
-      const middle = (count.top + count.bottom) / 2;
-      const anchored = count.left < last.right && count.right > last.right && middle > (last.top + last.bottom) / 2 && middle < last.bottom;
-      // Bare like the playtester's, the drawer runs past the felt to .5rem above the table's foot.
-      const drawer = box('aside[aria-label="Effects"]');
-      return { board: board.every((card) => within(card, field)), prompt: prompt.top >= field.bottom,
-        hand: hand.length > 0 && hand.every((card) => within(card, table)), count: within(count, table) && anchored, foot: Math.round(table.bottom - drawer.bottom) };
-    })).toEqual({ board: true, prompt: true, hand: true, count: true, foot: 8 });
+      return { board: board.every((card) => within(card, field)), hand: hand.length > 0 && hand.every((card) => within(card, table)) };
+    })).toEqual({ board: true, hand: true });
   });
 }

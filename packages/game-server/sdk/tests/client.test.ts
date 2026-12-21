@@ -70,7 +70,7 @@ test('long polling preserves exact cursor and rejects reordered, duplicate, miss
   for (const invalid of [page(['1', '1']), page(['2', '1']), { ...page(['1']), next: '2' }, { ...page([], '0'), next: '1' }, { ...page(['1']), protocol_version: 1 }, { ...page(['1']), raw_state: {} }]) {
     assert.throws(() => stream(invalid, '0'), ProtocolError);
   }
-  await assert.rejects(sdk.poll({ after: '0', limit: 33 }), /bounds/);
+  await assert.rejects(sdk.poll({ after: '0', limit: 65 }), /bounds/);
   await assert.rejects(sdk.poll({ after: '0', waitMs: 20_001 }), /bounds/);
 });
 

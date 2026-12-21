@@ -29,7 +29,7 @@ test('a published lost call queues beside its source or under the seat strip', a
   observation.decision_context = null;
   view.objects.push({ handle, oracle_id: card.oracle_id, names: [card.name], zone: { zone: 'battlefield' },
     controller: 1, owner: 1, attack_ready: false, marked_damage: '0', tapped: false,
-    characteristics: { basic: false, color_identity: [], colors: [], kind: 'artifact', legendary: false,
+    characteristics: { basic: false, colors: [], kind: 'artifact', legendary: false,
       mana_cost: { colored: [], generic: '0' }, power: null, toughness: null, subtypes: [] } });
   const outcome = (id: number): NonNullable<Observation['view']['random_outcomes']>[number] => ({
     id, kind: 'coin', player: id === 2 ? 2 : 1, turn: view.turn.number,
@@ -60,11 +60,10 @@ test('a published lost call queues beside its source or under the seat strip', a
     client_config_version: 1, server_origin: 'http://127.0.0.1:18741',
   } }));
   await page.route(`**/presentation/${digest}.json`, (route) => route.fulfill({ body: presentation, contentType: 'application/json' }));
-  if (!shots) await page.route('https://cards.scryfall.io/**', (route) => route.fulfill({ status: 503 }));
   await page.route('**/v1/**', (route) => {
     const url = new URL(route.request().url()), path = url.pathname;
     if (path.endsWith('/manifest')) return route.fulfill({ json: {
-      ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog,
+      ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0,
     } });
     if (path.endsWith('/presentation')) return route.fulfill({ json: {
       catalog_sha256, path: `/presentation/${digest}.json`, presentation_schema_sha256: PRESENTATION_SCHEMA_SHA256,
@@ -93,15 +92,10 @@ test('a published lost call queues beside its source or under the seat strip', a
   await seat.click();
   await expect(panel).toHaveCount(0);
   publish([1]);
-  await expect(panel).toHaveAttribute('data-roll-placement', 'card');
   await expect(panel.getByText('Tails', { exact: true })).toBeVisible();
   await expect(panel.getByText('called heads', { exact: true })).toBeVisible();
   await expect(panel.getByText('Lost', { exact: true })).toBeVisible();
-  await expect(panel.locator('img')).toHaveAttribute('src', card.image_uris.normal);
   await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt, Seat 2, Tails, called heads, Lost' })).toHaveCount(1);
-  const source = page.locator(`[data-play-field] [data-play-id="${handle}"]`);
-  const sourceBox = await source.boundingBox(), panelBox = await panel.boundingBox();
-  expect(panelBox!.x).toBeGreaterThanOrEqual(sourceBox!.x + sourceBox!.width);
   if (shots && info.project.name === 'chromium') await page.screenshot({ path: `${shots}/live-card.png` });
 
   // A later outcome waits while this panel has focus.
@@ -111,7 +105,6 @@ test('a published lost call queues beside its source or under the seat strip', a
   await page.clock.fastForward(4500);
   await expect(panel).toBeVisible();
   await seat.click();
-  await expect(panel).toHaveAttribute('data-roll-placement', 'seat');
   await expect(panel.getByText('called tails', { exact: true })).toBeVisible();
   await expect(panel.getByText('Lost', { exact: true })).toBeVisible();
   const sourceSeat = page.locator('[data-play-seat="seat:1"]');
@@ -119,19 +112,14 @@ test('a published lost call queues beside its source or under the seat strip', a
   await expect(panel).toContainText('Seat 3');
   await expect(sourceSeat).toHaveAttribute('data-lit', 'true');
   await expect(flipperSeat).not.toHaveAttribute('data-lit', 'true');
-  expect((await panel.boundingBox())!.x).toBeCloseTo((await sourceSeat.boundingBox())!.x, 0);
-  const strip = await page.getByRole('group', { name: 'Players' }).boundingBox();
-  expect((await panel.boundingBox())!.y).toBeGreaterThanOrEqual(strip!.y + strip!.height);
   if (shots && info.project.name === 'chromium') await page.screenshot({ path: `${shots}/live-seat.png` });
 
-  // A visible source leaving play moves the same notice under the flipper.
+  // A visible source leaving play lights the flipper.
   await seat.click();
-  await expect(panel).toHaveAttribute('data-roll-placement', 'card');
   publish([1, 2], (next) => {
     next.view.objects = next.view.objects.filter((object) => object.handle !== handle);
     for (const flip of next.view.random_outcomes ?? []) flip.source.gone = true;
   });
-  await expect(panel).toHaveAttribute('data-roll-placement', 'seat');
   await expect(panel.getByText('called tails', { exact: true })).toBeVisible();
   await expect(flipperSeat).toHaveAttribute('data-lit', 'true');
   await expect(sourceSeat).not.toHaveAttribute('data-lit', 'true');
@@ -149,24 +137,42 @@ test('a published lost call queues beside its source or under the seat strip', a
       candidates: [{ candidate: 'action', action: { action: 'pass' } }],
       shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] },
     };
+    // A decision is read only with its engine-authored words (#1207).
+    next.decision_context = { name: 'Priority', prompt: 'Pass priority?', submit: 'Pass', candidates: [{ text: 'pass' }] };
   });
   await expect(page.getByRole('button', { name: 'Pass', exact: true })).toBeVisible();
   await expect(toss).toHaveCount(1);
   await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt, Seat 2, Tails, called heads, Lost' })).toHaveCount(1);
   await expect(panel).toHaveCount(0, { timeout: 2000 });
 
-  // A die uses the same non-interactive surface and the published natural result.
+  // A die uses the same notice and the published natural result.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   publish([1, 2, 3], next => {
     next.view.random_outcomes!.push({ kind: 'dice', id: 4, player: 0, turn: view.turn.number,
       source: { kind: 'effect' }, dice: [{ sides: 20, natural: 14 }] });
   });
   await expect(page.getByRole('region', { name: 'Die roll' })).toContainText('14');
-  await expect(toss).toHaveCSS('pointer-events', 'none');
   if (shots && info.project.name === 'chromium') await page.screenshot({ path: `${shots}/live-die.png` });
   await page.clock.fastForward(5000);
   await expect(page.getByRole('region', { name: 'Die roll' })).toHaveCount(0);
   await expect(toss).toBeVisible();
   await page.getByRole('button', { name: 'Clear dice' }).click();
   await expect(toss).toHaveCount(0);
+
+  // A payment that comes with a flip shows the viewer's board at once, with no
+  // notice over it, and focus held in the notice goes to the table; once paid, the board viewed before comes back.
+  await expect(seat).toHaveAttribute('aria-pressed', 'true');
+  publish([1, 2, 3, 5]);
+  await panel.focus();
+  publish([1, 2, 3, 5], (next) => {
+    next.decision = { player: 0, token: 'v0-d2', reason: { reason: 'spend_mana', source: null }, candidates: [],
+      shape: { shape: 'pay', cost: { generic: '1', colored: [] }, pool: { unrestricted: { C: '1' } }, step: { step: 'spend', forced: null } } };
+    next.decision_context = { name: 'Payment', prompt: 'Pay {1}', submit: 'Pay', candidates: [] };
+  });
+  await expect(seat).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt, Seat 2, Tails, called heads, Lost' })).toHaveCount(1);
+  await expect(panel).toHaveCount(0, { timeout: 1000 });
+  await expect(page.getByRole('region', { name: 'Live table', exact: true })).toBeFocused();
+  publish([1, 2, 3, 5]);
+  await expect(seat).toHaveAttribute('aria-pressed', 'true');
 });

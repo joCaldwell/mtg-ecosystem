@@ -2,28 +2,44 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 const sdk = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.join(sdk, 'generated');
-fs.mkdirSync(output, { recursive: true });
 const logPath = path.join(output, 'verification.log');
-const log = fs.openSync(logPath, 'w');
 const steps = [];
 const testFiles = fs.readdirSync(path.join(sdk, 'tests')).filter(p => p.endsWith('.test.ts')).sort().map(p => `tests/${p}`);
-try {
-  for (const [name, args] of [
-    ['generate', ['scripts/generate.mjs']],
-    ['browser-package', ['scripts/build-browser.mjs']],
-    ['typescript-strict', ['node_modules/typescript/bin/tsc', '--noEmit']],
-    ['node-tests', ['--test', '--test-reporter=tap', ...testFiles]],
-  ]) {
-    fs.writeSync(log, `\nSTEP ${name}\n`);
-    const env = { ...process.env }; delete env.MTG_SERVER_OUTPUT;
-    const result = spawnSync(process.execPath, args, { cwd: sdk, env, stdio: ['ignore', log, log] });
-    steps.push({ name, args, exit_code: result.status, signal: result.signal });
-    if (result.error || result.status !== 0) throw new Error(`SDK ${name} failed; see generated/verification.log`);
-  }
-} finally { fs.closeSync(log); }
+const baseEnv = { ...process.env };
+delete baseEnv.MTG_SERVER_OUTPUT;
+const runStep = (name, args) => new Promise((resolve, reject) => {
+  const proc = spawn(process.execPath, args, { cwd: sdk, env: baseEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  proc.stdout.on('data', chunk => { out += chunk; });
+  proc.stderr.on('data', chunk => { out += chunk; });
+  proc.once('error', reject);
+  proc.once('close', (status, signal) => resolve({ name, args, exit_code: status, signal, out }));
+});
+// Build first (digest-checked; skips redundant regeneration when check-sdk-qualification just built it).
+const buildStep = await runStep('build', ['scripts/build.mjs']);
+fs.mkdirSync(output, { recursive: true });
+const writeLog = entries => {
+  fs.writeFileSync(logPath, entries.map(e => `\nSTEP ${e.name}\n${e.out}`).join(''));
+};
+if (buildStep.exit_code !== 0) {
+  writeLog([buildStep]);
+  throw new Error(`SDK ${buildStep.name} failed; see generated/verification.log`);
+}
+// Typecheck and test suite both read the built SDK and run in parallel.
+const checkSteps = await Promise.all([
+  runStep('typescript-strict', ['node_modules/typescript/bin/tsc', '--noEmit']),
+  runStep('node-tests', ['--test', '--test-reporter=tap', ...testFiles]),
+]);
+const allSteps = [buildStep, ...checkSteps];
+writeLog(allSteps);
+for (const step of allSteps) {
+  steps.push({ name: step.name, args: step.args, exit_code: step.exit_code, signal: step.signal });
+}
+const failed = allSteps.find(step => step.exit_code !== 0);
+if (failed) throw new Error(`SDK ${failed.name} failed; see generated/verification.log`);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const sources = [];
 function walk(directory) {
@@ -39,10 +55,10 @@ walk(sdk); sources.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0
 const generationBytes = fs.readFileSync(path.join(output, 'generation.json'));
 const generation = JSON.parse(generationBytes);
 const schemas = JSON.parse(fs.readFileSync(path.join(output, 'protocol.schema.json')));
-const expectedAnswers = ['cancel', 'distribute', 'number', 'order', 'pay', 'pick'];
-const actualAnswers = schemas.command.definitions.Answer.oneOf.map(row => row.properties.answer.const).sort();
+const expectedAnswers = ['back', 'cancel', 'distribute', 'number', 'order', 'pay', 'pick'];
+const actualAnswers = schemas.$defs.Answer.oneOf.map(row => row.properties.answer.const).sort();
 if (JSON.stringify(actualAnswers) !== JSON.stringify(expectedAnswers)) throw new Error('Review exhaustive hosted answer variants');
-const executionVariants = schemas.execution.definitions.CommandExecutionStatus.oneOf.length;
+const executionVariants = schemas.$defs.CommandExecutionStatus.oneOf.length;
 const logBytes = fs.readFileSync(logPath);
 const tests = Number(/^# tests (\d+)$/m.exec(logBytes.toString('utf8'))?.[1]);
 if (!Number.isInteger(tests) || tests < 1 || executionVariants !== 5 || schemas.routes.length !== 11) throw new Error('Expected test/response contract counters missing');

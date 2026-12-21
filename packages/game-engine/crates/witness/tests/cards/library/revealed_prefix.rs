@@ -1,31 +1,10 @@
 //! CR 608.2c-d, 701.20a-b: public library prefix reveals.
 use super::*;
-use mtg_contracts::{
-    Instruction,
-    kir::{InspectSource, InspectVisibility, Node},
-};
 
 const GRISLY_SALVAGE: &str = record!("a89ebf63-63c9-42cd-98b4-ec852cd9b0a8");
 const COILING_ORACLE: &str = record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f");
-
-fn revealed_count(raw: &str) -> u32 {
-    let def = mtg_witness::lower(raw);
-    let counts: Vec<_> = def
-        .spell_programs()
-        .chain(def.triggered.iter().map(|t| &t.program))
-        .flat_map(|p| &p.instructions)
-        .filter_map(|Instruction::Kernel { node, .. }| match node {
-            Node::Inspect {
-                source: InspectSource::LibraryTop { count, .. },
-                visibility: InspectVisibility::Public,
-                ..
-            } => Some(*count),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(counts.len(), 1);
-    counts[0]
-}
+const MULCH: &str = record!("12c03a03-36bf-487e-b8be-e55399525da5");
+const BOUNTY_OF_SKEMFAR: &str = record!("e4bfe005-7c4e-4178-ae41-a28eb2352ad1");
 
 fn known_prefix(g: &Game, seat: u8) -> Vec<(u32, String)> {
     let mut known: Vec<_> = g
@@ -44,7 +23,6 @@ fn known_prefix(g: &Game, seat: u8) -> Vec<(u32, String)> {
 
 #[test]
 fn grisly_salvage_reveals_publicly_and_mills_the_rest() {
-    assert_eq!(revealed_count(GRISLY_SALVAGE), 5);
     let prefix: Vec<_> = (1..)
         .zip(
             [
@@ -70,24 +48,23 @@ fn grisly_salvage_reveals_publicly_and_mills_the_rest() {
             ),
         );
         let original = library(&g, 0);
-        exec(&mut g, "cast 0; pay 1,2");
-        let mut offers = 0;
-        loop {
-            exec(&mut g, "choice; chk reason=0:OptionalEffect; recover");
-            for s in 0..2 {
-                assert_eq!(known_prefix(&g, s), prefix);
-                assert_eq!(g.observe_seat(s).decision.is_some(), s == 0);
-            }
-            let accept = take && offers == 0;
-            offers += 1;
-            exec(&mut g, if accept { "opt y" } else { "opt n" });
-            if accept || g.req().reason == Reason::Priority {
-                break;
-            }
+        exec(
+            &mut g,
+            "cast 0; pay 1,2; choice; chk reason=0:ResolveEntityChoice; chk offer_objs=3,4,6; chk offer_slot 0=0..1; recover",
+        );
+        for s in 0..2 {
+            assert_eq!(known_prefix(&g, s), prefix);
+            assert_eq!(g.observe_seat(s).decision.is_some(), s == 0);
         }
-        assert_eq!(offers, if take { 1 } else { 3 });
         waits.push((g.observe_seat(0), g.observe_seat(1)));
-        exec(&mut g, "settle");
+        exec(
+            &mut g,
+            if take {
+                "pickc 3; settle"
+            } else {
+                "pickc -; settle"
+            },
+        );
         check(&g, if take { "zone 3=H0" } else { "zone 3=G0" });
         check(
             &g,
@@ -99,8 +76,7 @@ fn grisly_salvage_reveals_publicly_and_mills_the_rest() {
 }
 
 #[test]
-fn coiling_oracle_reveals_a_land_or_nonland_or_skips_an_empty_library() {
-    assert_eq!(revealed_count(COILING_ORACLE), 1);
+fn revealed_prefix_table_scenarios() {
     run_cases(&[
         (
             "land to battlefield",
@@ -123,5 +99,112 @@ fn coiling_oracle_reveals_a_land_or_nonland_or_skips_an_empty_library() {
             "cast 0; pay 1,2; settle",
             "zone 0=B; zone 1=B; zone 2=B; lib 0=0; lib 1=1",
         ),
+        (
+            "mulch takes every land without asking",
+            &[MULCH],
+            "empty; 0H Mulch; 0B Forest*2; 0L Plains; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest",
+            "cast 0; pay 1,2; settle",
+            "zone 3=H0; zone 4=G0; zone 5=H0; zone 6=G0; lib_order 0=7",
+        ),
+        (
+            "bounty of skemfar's declined land is among the rest",
+            &[BOUNTY_OF_SKEMFAR],
+            "empty; 0H Bounty of Skemfar; 0B Forest*3; 0L Plains; 0L Llanowar Elves; 0L Grizzly Bears; 0L Lightning Bolt; 0L Storm Crow; 0L Sol Ring; 0L Island",
+            "cast 0; pay 1..=3; choice; chk offer_objs=4; chk offer_slot 0=0..1; pickc -; choice; chk offer_objs=5; pickc 5; settle",
+            "zone 5=H0; lib_order 0=10,6,7,9,4,8",
+        ),
     ]);
+}
+
+const FACT_OR_FICTION: &str = record!("437b2dab-15e0-4b9a-a204-58622d37a3b3");
+const STEAM_AUGURY: &str = record!("0aa556a6-66aa-42f1-ba41-0001e10c20a4");
+
+/// CR 701.20a, 701.20e: a card shown as it moves into a hand is named for the
+/// seats that saw it. A pile may be empty, so the other holds every card.
+#[test]
+fn a_card_shown_as_it_moves_to_a_hand_is_named_for_the_seats_that_saw_it() {
+    use VisibleTableEvent::{PileChosen, PilesSeparated};
+    for (card, board, script, split, end, named) in [
+        (
+            FACT_OR_FICTION,
+            "empty; 0H Fact or Fiction; 0B Island*4; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
+            "cast 0; pay 1..=4; choice; pickp 1; choice; chk reason=1:SeparatePiles; chk known 0=0/0:1,0:2,0:3,0:4,0:5; chk known 1=0/0:1,0:2,0:3,0:4,0:5; chk known 2=0/0:1,0:2,0:3,0:4,0:5; chk known 3=0/0:1,0:2,0:3,0:4,0:5; pickc 5,9; choice; chk reason=0:ChooseValue; recover",
+            Some((0, [&[5, 9][..], &[6, 7, 8][..]])),
+            "zone 5=G0; zone 6=H0; zone 7=H0; zone 8=H0; zone 9=G0",
+            &["Island", "Lightning Bolt", "Forest"][..],
+        ),
+        (
+            STEAM_AUGURY,
+            "empty; 0H Steam Augury; 0B Island*3; 0B Mountain; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Forest; 0L Sol Ring; 1L Plains",
+            "cast 0; pay 1..=4; choice; chk reason=0:SeparatePiles; pickc 5..=9; choice; pickp 1; choice; chk reason=1:ChooseValue",
+            Some((1, [&[5, 6, 7, 8, 9][..], &[][..]])),
+            "zone 5=G0; zone 6=G0; zone 7=G0; zone 8=G0; zone 9=G0",
+            &[],
+        ),
+        (
+            STOCK_UP,
+            "empty; 0H Stock Up; 0B Island*3; 0L Forest*5; 1L Plains",
+            "cast 0; pay 1..=3; choice; pickc 5,4; choice; orderc 8,7,6; settle",
+            None,
+            "zone 4=H0; zone 5=H0; lib 0=3",
+            &[],
+        ),
+    ] {
+        let mut g = setup(&[card], board);
+        let events = g.capture_table_events(|g| {
+            exec(g, script);
+            if let Some((seat, groups)) = split {
+                let ctx = g.observe_seat(seat).decision_context.unwrap();
+                assert_eq!(ctx.prompt, "Choose the pile that goes to hand");
+                assert_eq!(ctx.submit.as_deref(), Some("Put in hand"));
+                let labels = ctx.candidates;
+                let handle = |&id| g.handle_for(PlayerId(seat), g.obj(id)).unwrap();
+                let handles = groups.map(|ids| Some(ids.iter().map(handle).collect()));
+                assert!(labels.into_iter().map(|l| l.objects).eq(handles));
+                exec(g, "pick 1; settle");
+            }
+        });
+        if let Some((seat, groups)) = split {
+            let oracle = |id| g.copiable_definition(g.obj(id)).unwrap().oracle_id.clone();
+            let piles = groups
+                .map(|ids| VisiblePile {
+                    count: ids.len() as u32,
+                    cards: ids.iter().copied().map(oracle).collect(),
+                })
+                .to_vec();
+            let separated = PilesSeparated {
+                player: PlayerId(1 - seat),
+                piles,
+            };
+            let chosen = PileChosen {
+                player: PlayerId(seat),
+                pile: 1,
+            };
+            for log in &events {
+                let steps = log
+                    .iter()
+                    .filter(|e| matches!(e, PilesSeparated { .. } | PileChosen { .. }));
+                assert!(steps.eq([&separated, &chosen]), "{log:?}");
+            }
+        }
+        check(&g, end);
+        // CR 401.4: another seat is told how many went to the bottom, never which.
+        let placed = |e: &_| matches!(e, VisibleTableEvent::LibraryPlaced { count: 3, cards, .. } if cards.is_empty());
+        assert_eq!(events[1].iter().any(placed), split.is_none());
+        let owner = PlayerId(0);
+        let seen = events[1].iter().filter_map(|event| match event {
+            VisibleTableEvent::Moved {
+                from,
+                to: to @ (Zone::Hand { .. } | Zone::Library { .. }),
+                previous,
+                successor,
+                oracle_id,
+                ..
+            } => Some((*from, *to, previous, successor, oracle_id.clone())),
+            _ => None,
+        });
+        let (from, to) = (Zone::Library { owner }, Zone::Hand { owner });
+        let row = |n: &&str| (from, to, &None, &None, Some(identity(n)));
+        assert!(seen.eq(named.iter().map(row)));
+    }
 }

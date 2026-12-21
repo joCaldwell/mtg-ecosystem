@@ -6,19 +6,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
 import { openGame } from "../shared/open-game.ts";
-import type { GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
+import type { GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
 import { exportAccount, accountScopes } from "../../deck-builder/src/accounts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
-function fixture(diagnostic?: GameDiagnosticSink) {
+function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinatorOptions> = {}) {
   const db = testDb(), id = newDeck(db);
   add(db, id, "id-atraxa", { role: "commander" }); add(db, id, "id-solring");
   const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(id) as { revision: number }).revision;
   const seats = (r = revision()) => Array.from({ length: 4 }, () => ({ deck_id: id, revision: r }));
   const matches = new Set<string>(), ensured: GameRecord[] = [], stops: string[] = [];
-  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, outcome: null, catalog_sha256: "c".repeat(64) };
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, rule_fault: false, outcome: null, catalog_sha256: "c".repeat(64) };
   let admitHook: (() => void | Promise<void>) | undefined;
   let ensureHook: (() => void | Promise<void>) | undefined;
   let clock = 500;
@@ -31,7 +31,7 @@ function fixture(diagnostic?: GameDiagnosticSink) {
     async humanBootstrap() { return "human-seat-only"; },
     validateHumanBootstrap: bytes => bytes === "human-seat-only",
   };
-  const coordinator = createGameCoordinator(applicationPorts(db), { native: adapter, diagnostic, browser_session_qualified: true, operation_timeout_ms: 15, human_think_time_ms: 100, game_lifetime_ms: 1000, now: () => clock });
+  const coordinator = createGameCoordinator(applicationPorts(db), { native: adapter, diagnostic, browser_session_qualified: true, operation_timeout_ms: 15, human_think_time_ms: 100, game_lifetime_ms: 1000, now: () => clock, ...extra });
   return { db, id, revision, seats, adapter, coordinator, matches, ensured, stops, setStatus: (s: Partial<NativeGameStatus>) => { status = { ...status, ...s }; }, setAdmit: (fn: typeof admitHook) => { admitHook = fn; }, setEnsure: (fn: typeof ensureHook) => { ensureHook = fn; }, advance: (ms: number) => { clock += ms; } };
 }
 const key = "launch_request_0001";
@@ -105,6 +105,9 @@ test("uncertain create is durable and recovers the same key across coordinator r
     assert.equal(JSON.stringify(first).includes("operator-secret"), false);
     await f.coordinator.close(); f.setEnsure(undefined);
     successor = createGameCoordinator(applicationPorts(f.db), { native: f.adapter, browser_session_qualified: true, now: () => 500 });
+    f.setAdmit(() => { throw new Error("operator-secret"); });
+    assert.deepEqual((await successor.resume(OWNER, first.game!.id)).admission, { state: "unavailable", reason: "native_unavailable" });
+    f.setAdmit(undefined);
     const resumed = await successor.resume(OWNER, first.game!.id);
     assert.equal(resumed.game!.state, "active"); assert.equal(f.matches.size, 1);
     assert.equal(f.ensured.every(game => game.id === first.game!.id), true);
@@ -296,4 +299,57 @@ test("public presentation artifact still requires owner UI, active identity and 
       await assert.rejects(f.coordinator.nativeProxy(OWNER, game.id, request), { status: change === "owner" ? 404 : 503 });
     } finally { await f.coordinator.close(); f.db.close(); }
   }
+});
+test("speculative pre-creation requires all-bot opponents, seals state until launch, starts clocks at claim, and evicts on change or TTL", async () => {
+  const f = fixture(undefined, { speculative_ttl_ms: 80, operation_timeout_ms: 200 });
+  try {
+    const specEnsures: string[] = [], claims: string[] = [];
+    f.setStatus({ human_waiting_since: 500 });
+    f.adapter.ensureWithStatus = async (game, opts) => {
+      if (opts.speculative) specEnsures.push(game.id);
+      f.ensured.push(game);
+      return {
+        status: await f.adapter.status(game, AbortSignal.timeout(100)),
+        opening: { bootstrap_file: "human-seat-only", client_config: '{"v":1}', resume: '{"ok":true}', presentation_descriptor: null, presentation_body: null },
+      };
+    };
+    f.adapter.claim = async id => { claims.push(id); return true; };
+    const s = f.seats();
+    const botSeats = (r?: number) => f.seats(r).map((seat, i) => ({ ...seat, controller: i === 0 ? "human" as const : "bot" as const }));
+    // Fail-closed fairness gate: missing or non-bot opponent controllers turn speculation off.
+    assert.equal((await f.coordinator.admission(OWNER, s)).state, "supported");
+    assert.equal((await f.coordinator.admission(OWNER, [s[0], { ...s[1], controller: "human" }, { ...s[2], controller: "bot" }, { ...s[3], controller: "bot" }])).state, "supported");
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(specEnsures.length, 0);
+    // Explicit all-bot opponents trigger background speculation, sealed off from list/get until Start.
+    const bots = botSeats();
+    assert.equal((await f.coordinator.admission(OWNER, bots)).state, "supported");
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(specEnsures.length, 1);
+    assert.deepEqual(await f.coordinator.list(OWNER), []);
+    await assert.rejects(f.coordinator.get(OWNER, specEnsures[0]), { status: 404 });
+    // Launch claims without a second ensure, starting created_at and human_waiting_since at claim.
+    f.advance(25);
+    const launched = await f.coordinator.launch(OWNER, bots, key);
+    assert.equal(launched.game!.id, specEnsures[0]);
+    assert.equal(launched.game!.created_at, 525);
+    assert.equal(launched.game!.human_waiting_since, 525);
+    assert.equal(launched.opening?.resume, '{"ok":true}');
+    assert.equal(f.ensured.length, 1);
+    assert.deepEqual(claims, [specEnsures[0]]);
+    await f.coordinator.tick();
+    assert.equal((await f.coordinator.get(OWNER, specEnsures[0])).human_waiting_since, 525);
+    // End game, speculate again, then verify deck change replaces and TTL evicts with owner_deleted.
+    await f.coordinator.endGame(OWNER, specEnsures[0]);
+    assert.equal((await f.coordinator.admission(OWNER, bots)).state, "supported");
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(specEnsures.length, 2);
+    add(f.db, f.id, "id-seedborn");
+    assert.equal((await f.coordinator.admission(OWNER, botSeats())).state, "supported");
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(specEnsures.length, 3);
+    assert.equal(f.stops.filter(r => r === "owner_deleted").length, 1);
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(f.stops.filter(r => r === "owner_deleted").length, 2);
+  } finally { await f.coordinator.close(); f.db.close(); }
 });

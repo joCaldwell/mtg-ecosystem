@@ -1,4 +1,4 @@
-import type { Observation, PublicManifest, SeatBootstrap, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
+import type { Observation, SeatBootstrap, SeatResume, StreamPage, ResolvedPage, VisibleTableEvent } from '@multiverse/game-server-sdk';
 
 /** Capability-free authorization identity. Never pass the imported file to views. */
 export type ReadBinding = Readonly<Omit<SeatBootstrap, 'capability' | 'bootstrap_version'>>;
@@ -19,24 +19,24 @@ export function immutable<T>(value: T): T {
   return value;
 }
 
-function sameIdentity(binding: ReadBinding, value: PublicManifest | SeatResume): void {
+function sameIdentity(binding: ReadBinding, value: SeatResume): void {
   for (const key of ['protocol_version', 'match_id', 'engine_build_id', 'server_build_id', 'catalog_sha256'] as const) {
     if (value[key] !== binding[key]) throw new SessionFailure('incompatible');
   }
 }
-export function checkManifest(binding: ReadBinding, manifest: PublicManifest): void {
-  sameIdentity(binding, manifest);
-  if (!READ_PROFILES.some(profile => profile === manifest.profile)) throw new SessionFailure('incompatible');
-}
 function checkObservation(binding: ReadBinding, observation: Observation): void {
   if (observation.view.viewer !== binding.viewer
     || (observation.decision !== null && observation.decision.player !== binding.viewer)) throw new SessionFailure('incompatible');
+  const { decision, decision_context: context } = observation;
+  if (decision && (!context?.name || !context.prompt || (context.candidates?.length ?? 0) !== decision.candidates.length
+    || !!decision.cancel !== !!context.cancel)) throw new SessionFailure('unavailable');
 }
 
 /** A resume is installed atomically. Pending/lifecycle-only reads cannot erase a
  * previously committed view in the same authorization. No command disposition is inferred. */
 export function resumeRead(binding: ReadBinding, previous: SeatResume | null, incoming: SeatResume): SeatResume {
   sameIdentity(binding, incoming);
+  if (!READ_PROFILES.some(profile => profile === incoming.profile)) throw new SessionFailure('incompatible');
   if (incoming.viewer !== binding.viewer || (previous && BigInt(incoming.next) < BigInt(previous.next))) throw new SessionFailure('incompatible');
   if (incoming.state.status === 'available') checkObservation(binding, incoming.state.observation);
   return immutable({ ...incoming, state: incoming.state.status === 'pending' && previous ? previous.state : incoming.state });
@@ -45,7 +45,7 @@ export function resumeRead(binding: ReadBinding, previous: SeatResume | null, in
 /** SDK owns wire/cursor validation; session also binds every replacement to its
  * authorization. Validate the entire page before publishing any of it. */
 export function streamRead(binding: ReadBinding, previous: SeatResume, page: StreamPage): SeatResume {
-  if (page.protocol_version !== binding.protocol_version || page.entries.length > 32 || (!page.entries.length && page.has_more)) throw new SessionFailure('incompatible');
+  if (page.protocol_version !== binding.protocol_version || page.entries.length > PAGE_ENTRIES || (!page.entries.length && page.has_more)) throw new SessionFailure('incompatible');
   let next = previous;
   for (const entry of page.entries) {
     if (BigInt(entry.cursor) <= BigInt(next.next)) throw new SessionFailure('incompatible');
@@ -64,16 +64,20 @@ export function streamRead(binding: ReadBinding, previous: SeatResume, page: Str
   return immutable(next);
 }
 
-/** A committed observation and the cursor it was published at. */
-export interface TrailStep { readonly cursor: string; readonly observation: Observation }
-/** Two full stream pages: views stay in order while a render skips a snapshot. */
-export const TRAIL_STEPS = 64;
+/** A committed observation, the cursor it was published at and core's events
+ * for it; none when they are unknown (a resume, a skipped stretch). */
+export interface TrailStep { readonly cursor: string; readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }
+/** Entries a poll asks for: the host's page cap (`recent::PAGE_ENTRIES`). */
+export const PAGE_ENTRIES = 64;
+/** Two full stream pages. React renders after each publish and a publish adds
+ * at most one page, so readers that fold at render still see every step. */
+export const TRAIL_STEPS = 2 * PAGE_ENTRIES;
 /** Every view this session committed, newest last, not only a page's last
  * one, for readers that compare consecutive views (the table's log). A
  * resume adds its view at its cursor; cursors never repeat or go back. */
-export function extendTrail(trail: readonly TrailStep[], read: SeatResume, page?: StreamPage): readonly TrailStep[] {
+export function extendTrail(trail: readonly TrailStep[], read: SeatResume, page?: ResolvedPage): readonly TrailStep[] {
   const steps: TrailStep[] = page
-    ? page.entries.flatMap((entry) => entry.publication.kind === 'view_replaced' ? [{ cursor: entry.cursor, observation: entry.publication.observation }] : [])
+    ? page.entries.flatMap((entry) => entry.publication.kind === 'view_replaced' ? [{ cursor: entry.cursor, observation: entry.publication.observation, ...(entry.events ? { events: entry.events } : {}) }] : [])
     : read.state.status === 'available' ? [{ cursor: read.next, observation: read.state.observation }] : [];
   const last = trail.at(-1)?.cursor;
   const added = last === undefined ? steps : steps.filter((step) => BigInt(step.cursor) > BigInt(last));

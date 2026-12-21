@@ -19,17 +19,16 @@
 //! so they apply in instance order without a question.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use batch_settlement::RegenerationPermission;
 use mtg_contracts::QuantityModification;
 use mtg_contracts::kir::PlayerAction;
 use mtg_contracts::kir::{
     CounterKind, CounterRecipients, EntryChoiceSpec, QuantityEvent, ReplacementOrigin, StaticRule,
 };
 mod movement;
+mod tokens;
 pub use movement::MoveOffer;
-pub(super) use movement::{
-    copy_enters_tapped, paid_move_destination, settle_move, settle_token_entry,
-};
+pub(super) use movement::{entry_rules, paid_move_destination, settle_move};
+pub(super) use tokens::{TokenRow, token_quantities};
 
 /// Choose one of the effects eligible for this member of the event (CR
 /// 614.5, 616.1e). The caller offers the applicable effects for the current
@@ -58,88 +57,6 @@ pub(super) fn next_replacement<C, K: PartialEq>(
     Ok(Some(eligible.swap_remove(index)))
 }
 
-fn shield_target(effect: &ResolvedEffect) -> Option<ObjectId> {
-    match effect.kind {
-        ResolvedEffectKind::RegenerationShield { target } => Some(target),
-        _ => None,
-    }
-}
-
-impl RulesTxn {
-    /// Preserve the separate rule boundary for a wave with a live shield. No
-    /// per-member choice needs storing because all shields on one object are
-    /// equivalent and the batch will select from its common prior.
-    #[inline]
-    pub(super) fn destruction_wave_has_shield(
-        &self,
-        leaves: &[ProposedEvent],
-    ) -> Result<bool, String> {
-        destruction_wave_has_shield(self, leaves)
-    }
-
-    /// CR 616.1g: settle destruction before considering any replacement of
-    /// the contained move. All admitted shields on this incarnation have
-    /// the same result and expiry, so use the oldest equivalent instance.
-    #[inline]
-    pub(super) fn settle_destruction(
-        &self,
-        object: ObjectId,
-        permission: Option<RegenerationPermission>,
-        before: Option<&PreEventFacts>,
-    ) -> Result<Option<EffectId>, String> {
-        settle_destruction(self, object, permission, before)
-    }
-}
-
-fn destruction_wave_has_shield(txn: &RulesTxn, leaves: &[ProposedEvent]) -> Result<bool, String> {
-    let targets: BTreeSet<_> = leaves
-        .iter()
-        .filter_map(regeneration::destruction_object)
-        .collect();
-    for object in txn.state.rules.effects.iter().filter_map(shield_target) {
-        if targets.contains(&object)
-            && txn.current(object)?.present_on_battlefield()
-            && !txn.has_keyword(object, KeywordAbility::Indestructible)?
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-fn settle_destruction(
-    txn: &RulesTxn,
-    object: ObjectId,
-    permission: Option<RegenerationPermission>,
-    before: Option<&PreEventFacts>,
-) -> Result<Option<EffectId>, String> {
-    let live = txn
-        .state
-        .rules
-        .effects
-        .iter()
-        .find(|effect| shield_target(effect) == Some(object));
-    let Some(live) = live else {
-        return Ok(None);
-    };
-    if !permission
-        .ok_or("regeneration requires its prepared destruction wave")?
-        .allows()
-    {
-        return Ok(None);
-    }
-    let prior = before.ok_or("missing common-prior regeneration shield")?;
-    let candidates = prior
-        .effects
-        .iter()
-        .filter(|effect| shield_target(effect) == Some(object))
-        .map(|effect| effect.id);
-    let settled = next_replacement(candidates, &[], |id| *id, |_| Ok(0))?;
-    if settled != Some(live.id) {
-        return Err("missing common-prior regeneration shield".into());
-    }
-    Ok(settled)
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(super) enum QuantityMember<'a> {
     DrawCards {
@@ -166,10 +83,6 @@ pub(super) enum QuantityMember<'a> {
         counter: &'a CounterKind,
         shown: Option<ObjectId>,
         damage_source: Option<ObjectId>,
-    },
-    /// CR 111.1: the tokens one event creates under `controller`'s control.
-    Tokens {
-        controller: PlayerId,
     },
     /// A positive bucket from a proved own-tap mana activation (CR 106.12).
     Mana {
@@ -201,6 +114,7 @@ impl OrderRequest {
 
 /// CR 616.1: distinguish simultaneous gains by source, just as for
 /// damage counters. A draw is always a single event for its chooser.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "member", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuantityOrder {
@@ -215,8 +129,11 @@ pub enum QuantityOrder {
         source: Option<ObjectId>,
     },
     Draw,
+    /// CR 111.1: one creation's tokens, ordered by their creator.
+    Tokens,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplacementChoice {
@@ -248,8 +165,15 @@ pub enum ReplacementChoice {
     EntryQuestion {
         question: kir::EntryQuestion,
     },
+    /// CR 616.1: which of a regeneration shield, the permanent's shield
+    /// counters (CR 122.1c) and the static rules protecting it (CR 701.19b,
+    /// 702.89a) replaces its destruction.
+    Destroy {
+        offered: Vec<EffectKey>,
+    },
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplacementAnswer {
@@ -258,6 +182,7 @@ pub enum ReplacementAnswer {
     EntryCopy { original: Option<ObjectId> },
     Move { key: Option<MoveReplacementKey> },
     EntryQuestion { given: kir::EntryAnswer },
+    Destroy { effect: EffectKey },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,9 +268,6 @@ fn applies(rule: &LiveRule<'_>, member: &QuantityMember<'_>, produced_by_effect:
         (QuantityEvent::DrawFromEmptyLibrary, QuantityMember::DrawCard { player, empty, .. }) => {
             *player == rule.controller && *empty
         }
-        (QuantityEvent::CreateTokens { origin: o }, QuantityMember::Tokens { controller }) => {
-            *controller == rule.controller && origin(o)
-        }
         (QuantityEvent::ProduceMana, QuantityMember::Mana { activator, .. }) => {
             *activator == rule.controller
         }
@@ -397,7 +319,7 @@ impl RulesTxn {
         original: &Quantity,
         produced_by_effect: bool,
     ) -> Result<QuantityApplication, RuleError> {
-        replace_quantity(self, member, original, produced_by_effect)
+        replace_quantity(self, member, original, produced_by_effect, None)
     }
 
     /// CR 119.10: settle one source's positive gain against the prior and
@@ -422,7 +344,10 @@ impl RulesTxn {
 
     /// The recorded answer or a request to suspend the unwritten step.
     #[inline]
-    fn replacement_answer(&self, request: OrderRequest) -> Result<ReplacementAnswer, RuleError> {
+    pub(super) fn replacement_answer(
+        &self,
+        request: OrderRequest,
+    ) -> Result<ReplacementAnswer, RuleError> {
         replacement_answer(self, request)
     }
 
@@ -557,52 +482,74 @@ impl RulesTxn {
     }
 }
 
-fn live_quantity_rules(txn: &RulesTxn) -> Result<Vec<LiveRule<'_>>, String> {
+/// The functioning unconditional battlefield rules `pick` selects, with
+/// their instance and controller, in instance order (CR 604.1, 611.3a).
+pub(super) fn live_rules<'t, T>(
+    txn: &'t RulesTxn,
+    pick: impl Fn(&'t StaticRule) -> Option<T>,
+) -> Result<Vec<(ReplacementKey, PlayerId, T)>, String> {
     let mut rules = vec![];
     for holder in txn.battlefield_static_sources(None) {
         let abilities = &txn.copiable_definition(holder.id)?.static_abilities;
-        if !abilities.iter().any(|a| {
-            matches!(
-                &a.effect,
-                StaticEffect::Rule {
-                    rule: StaticRule::ModifyQuantity { .. },
-                    ..
-                }
-            )
-        }) || txn.printed_abilities_lost(holder.id)?
+        if !abilities
+            .iter()
+            .any(|a| matches!(&a.effect, StaticEffect::Rule { rule, .. } if pick(rule).is_some()))
+            || txn.printed_abilities_lost(holder.id)?
         {
             continue;
         }
         for (index, ability) in abilities.iter().enumerate() {
             if let StaticEffect::Rule {
-                rule: StaticRule::ModifyQuantity { event, change },
+                rule,
                 condition: None,
             } = &ability.effect
                 && ability.functioning_zone == FunctioningZone::Battlefield
+                && let Some(picked) = pick(rule)
             {
-                rules.push(LiveRule {
-                    key: ReplacementKey {
-                        source: holder.id,
-                        ability: u32::try_from(index).map_err(|_| "static ability index")?,
-                    },
-                    controller: holder.controller,
-                    event,
-                    change,
-                });
+                let key = ReplacementKey {
+                    source: holder.id,
+                    ability: u32::try_from(index).map_err(|_| "static ability index")?,
+                };
+                rules.push((key, holder.controller, picked));
             }
         }
     }
-    rules.sort_by_key(|rule| rule.key);
+    rules.sort_by_key(|rule| rule.0);
     Ok(rules)
+}
+fn live_quantity_rules(txn: &RulesTxn) -> Result<Vec<LiveRule<'_>>, String> {
+    Ok(live_rules(txn, |rule| match rule {
+        StaticRule::ModifyQuantity { event, change } => Some((event, change)),
+        _ => None,
+    })?
+    .into_iter()
+    .map(|(key, controller, (event, change))| LiveRule {
+        key,
+        controller,
+        event,
+        change,
+    })
+    .collect())
 }
 fn has_quantity_rules(txn: &RulesTxn) -> Result<bool, String> {
     Ok(!txn.live_quantity_rules()?.is_empty())
 }
-fn replace_quantity(
+pub(super) fn replace_quantity(
     txn: &RulesTxn,
     member: QuantityMember<'_>,
     original: &Quantity,
     produced_by_effect: bool,
+    entry_addition: Option<&Quantity>,
+) -> Result<QuantityApplication, RuleError> {
+    settle_quantity(txn, member, original, produced_by_effect, entry_addition)
+}
+
+fn settle_quantity(
+    txn: &RulesTxn,
+    member: QuantityMember<'_>,
+    original: &Quantity,
+    produced_by_effect: bool,
+    entry_addition: Option<&Quantity>,
 ) -> Result<QuantityApplication, RuleError> {
     let mut amount = original.clone();
     let inherited = match member {
@@ -612,6 +559,18 @@ fn replace_quantity(
     let mut applied: Vec<ReplacementKey> = vec![];
     if *original > Quantity::zero() {
         let rules = txn.live_quantity_rules()?;
+        // CR 616.1e: the placement already includes the external addition.
+        // Refuse a real order choice until it can participate in the offer.
+        if let Some(amount) = entry_addition {
+            let add = QuantityModification::Add {
+                amount: amount.clone(),
+            };
+            if rules.iter().any(|rule| {
+                applies(rule, &member, produced_by_effect) && !rule.change.commutes_with(&add)
+            }) {
+                return Err("entry counter addition requires replacement ordering".into());
+            }
+        }
         loop {
             // CR 614.16: an effect-only rule can apply after another
             // replacement puts counters, even if the original event wasn't an effect.
@@ -713,7 +672,6 @@ fn replace_quantity(
         QuantityMember::Counters {
             holder, counter, ..
         } => (Some(holder), Some(counter.clone()), None),
-        QuantityMember::Tokens { .. } => (None, None, None),
         QuantityMember::DrawCards { player, .. } | QuantityMember::DrawCard { player, .. } => {
             (None, None, Some(player))
         }
@@ -775,6 +733,8 @@ fn replacement_answer(
 ) -> Result<ReplacementAnswer, RuleError> {
     if let Some(answer) = txn
         .replacement_answers
+        .as_deref()
+        .unwrap_or(&[])
         .iter()
         .find(|answer| answer.request == request)
     {
@@ -868,6 +828,8 @@ fn recorded_token_entry_answer(
 ) -> Option<kir::EntryAnswer> {
     let request = token_entry_request(holder, chooser, question);
     txn.replacement_answers
+        .as_deref()
+        .unwrap_or(&[])
         .iter()
         .find(|answer| answer.request == request)
         .and_then(|answer| match &answer.chosen {
@@ -905,6 +867,13 @@ fn replacement_candidates(
         } => mtg_contracts::kir::CreatureType::all()
             .map(|kind| Candidate::CreatureType { kind })
             .collect(),
+        // CR 614.12c: one candidate per printed anchor word, in print order.
+        ReplacementChoice::Entry {
+            spec: EntryChoiceSpec::Anchor { options },
+        } => (0..options.len())
+            .map(|index| u8::try_from(index).map(|index| Candidate::Instruction { index }))
+            .collect::<Result<_, _>>()
+            .map_err(|_| "too many anchor words")?,
         ReplacementChoice::Entry {
             spec: EntryChoiceSpec::Player { opponent },
         } => txn
@@ -920,6 +889,12 @@ fn replacement_candidates(
             txn.unshown_entry_question_decision(request.chooser, question.clone())
                 .candidates
         }
+        ReplacementChoice::Destroy { offered } => offered
+            .iter()
+            .map(|&effect| Candidate::Replacement {
+                choice: ReplacementOption::Destroy { effect },
+            })
+            .collect(),
     })
 }
 fn distinct_sources(offered: &[ReplacementKey]) -> Result<Vec<ObjectId>, String> {
@@ -1085,9 +1060,25 @@ fn order_answer(request: &OrderRequest, input: &PendingInput) -> Result<OrderAns
         ) if !opponent || *player != request.chooser => ReplacementAnswer::Entry {
             selection: EntrySelection::Player { player: *player },
         },
+        (
+            ReplacementChoice::Entry {
+                spec: EntryChoiceSpec::Anchor { options },
+            },
+            Candidate::Instruction { index },
+        ) if usize::from(*index) < options.len() => ReplacementAnswer::Entry {
+            selection: EntrySelection::Anchor {
+                word: options[usize::from(*index)].word.clone(),
+            },
+        },
         (ReplacementChoice::EntryQuestion { question }, _) => ReplacementAnswer::EntryQuestion {
             given: RulesTxn::entry_question_answer(question, input)?,
         },
+        (
+            ReplacementChoice::Destroy { offered },
+            Candidate::Replacement {
+                choice: ReplacementOption::Destroy { effect },
+            },
+        ) if offered.contains(effect) => ReplacementAnswer::Destroy { effect: *effect },
         _ => return Err("invalid replacement answer".into()),
     };
     Ok(OrderAnswer {
@@ -1123,7 +1114,11 @@ fn replacement_order_step(txn: &mut RulesTxn, mut order: PendingOrder) -> Result
         return Ok(());
     }
     txn.rules_mut().pending = order.deferred.map(|deferred| deferred.input);
-    txn.replacement_answers = order.answers.into();
+    txn.replacement_answers = if order.answers.is_empty() {
+        None
+    } else {
+        Some(order.answers.into())
+    };
     txn.step_frame(resume)
 }
 fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
@@ -1142,6 +1137,7 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
     let live = |key: &ReplacementKey| rules.iter().any(|rule| rule.key == *key);
     order.answers.retain_mut(|answer| {
         let request = &mut answer.request;
+        let holder = request.object();
         txn.is_live(request.chooser)
             && request
                 .shown
@@ -1165,6 +1161,15 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
                 (ReplacementChoice::Move { .. }, ReplacementAnswer::Move { .. }) => request
                     .object()
                     .is_some_and(|object| txn.current(object).is_ok()),
+                // CR 616.1: a replacement that left is offered no more. With
+                // one left, the replay applies it without asking.
+                (ReplacementChoice::Destroy { offered }, ReplacementAnswer::Destroy { effect }) => {
+                    holder.is_some_and(|object| {
+                        let live = destruction::live_keys(txn, object).unwrap_or_default();
+                        offered.retain(|key| live.contains(key));
+                        offered.len() > 1 && offered.contains(effect)
+                    })
+                }
                 // CR 303.4g: a chosen host or revealed card that left is
                 // asked about again on the replay.
                 (
@@ -1180,6 +1185,14 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
                     kir::EntryAnswer::Attach {
                         host: AttachmentHost::Player { player },
                     } => txn.is_live(*player),
+                    // CR 508.4a: a chosen defender that left is asked about
+                    // again on the replay.
+                    kir::EntryAnswer::Attack { defender } => {
+                        txn.is_live(defender.player)
+                            && defender
+                                .planeswalker
+                                .is_none_or(|object| txn.current(object).is_ok())
+                    }
                     _ => true,
                 },
                 _ => false,
@@ -1291,6 +1304,10 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                     && request.shown.is_none()
                     && !matches!(detail, QuantityOrder::GainLife { amount, .. } if *amount <= Quantity::zero())
             }
+            ReplacementChoice::Destroy { offered } => match request.object() {
+                Some(object) => destruction::offer_is_live(txn, object, offered)?,
+                None => false,
+            },
             _ => request.object().is_some(),
         };
         if !valid || requests.contains(&request) {
@@ -1299,7 +1316,12 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
         requests.push(request);
     }
     if let Some(request) = &order.request {
-        let rules = txn.live_quantity_rules()?;
+        let mut rules: Vec<_> = txn
+            .live_quantity_rules()?
+            .into_iter()
+            .map(|rule| rule.key)
+            .collect();
+        rules.extend(tokens::live_token_keys(txn)?);
         if !txn.is_live(request.chooser) || txn.replacement_candidates(request)?.is_empty() {
             return Err("invalid replacement chooser or offer".into());
         }
@@ -1314,7 +1336,7 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
             && (offered
                 .iter()
                 .chain(applied)
-                .any(|key| !rules.iter().any(|rule| rule.key == *key))
+                .any(|key| !rules.contains(key))
                 || offered.iter().any(|key| applied.contains(key)))
         {
             return Err("invalid replacement order".into());
@@ -1352,6 +1374,14 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
             ) => true,
             (
                 ReplacementChoice::Entry {
+                    spec: EntryChoiceSpec::Anchor { options },
+                },
+                ReplacementAnswer::Entry {
+                    selection: EntrySelection::Anchor { word },
+                },
+            ) => options.iter().any(|option| option.word == *word),
+            (
+                ReplacementChoice::Entry {
                     spec: EntryChoiceSpec::Player { opponent },
                 },
                 ReplacementAnswer::Entry {
@@ -1373,6 +1403,9 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                 ReplacementChoice::EntryQuestion { question },
                 ReplacementAnswer::EntryQuestion { given: answer },
             ) => RulesTxn::entry_answer_offered(question, answer),
+            (ReplacementChoice::Destroy { offered }, ReplacementAnswer::Destroy { effect }) => {
+                offered.contains(effect)
+            }
             _ => false,
         };
         if !valid {

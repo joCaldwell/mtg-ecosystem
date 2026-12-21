@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { GameClient, parseSeatBootstrap } from "@multiverse/game-server-sdk";
+import { GameClient } from "@multiverse/game-server-sdk";
 import type { GameRecord, GameIdentity, NativeGameStatus } from "../shared/contracts.ts";
 import { nativeDiagnostics, nativeFailureCause, monotonicStamp, type NativeDiagnosticCause, type NativeFileDetail, type NativeTimingDetail } from "./native-diagnostics.ts";
 import type { NativeFileObserver } from "./native-private.ts";
@@ -10,7 +10,9 @@ export async function nativeStatus(game: GameRecord, signal: AbortSignal, input:
   identity: GameIdentity;
   state?: { child: { exitCode: number | null; signalCode: string | null }; stopping: boolean; origin?: string;
     live?: boolean; catalog?: string };
-  bootstrap(observe?: NativeFileObserver): string;
+  /** The lifecycle's issued operator file; its capability reads seat 0 on a
+   * reserved permit, so relayed browser reads never starve supervision. */
+  operator(observe?: NativeFileObserver): string;
   readStatus(observe?: NativeFileObserver): string;
   diagnostic: ReturnType<typeof nativeDiagnostics>;
 }): Promise<NativeGameStatus> {
@@ -41,11 +43,11 @@ export async function nativeStatus(game: GameRecord, signal: AbortSignal, input:
     cause = "identity_failure";
     if (!["catalog_sha256", "profile", "engine_build_id", "server_build_id"].every(key => game.identity[key as keyof GameIdentity] === input.identity[key as keyof GameIdentity])) throw new Error("Native lifecycle unavailable");
     cause = "private_file";
-    const bytes = input.bootstrap(detail => { fileDetail = detail; });
+    const bytes = input.operator(detail => { fileDetail = detail; });
     cause = "schema_failure";
-    const seat = parseSeatBootstrap(bytes);
+    const capability = operatorCapability(bytes, game.id);
     const originalFetch = globalThis.fetch;
-    const sdk = new GameClient({ baseURL: state.origin!, matchId: game.id, capability: seat.capability,
+    const sdk = new GameClient({ baseURL: state.origin!, matchId: game.id, capability,
       fetch: async function (this: typeof globalThis, ...args: Parameters<typeof fetch>) {
         mark("timing_request_ms");
         const response = await Reflect.apply(originalFetch, this, args);
@@ -68,13 +70,13 @@ export async function nativeStatus(game: GameRecord, signal: AbortSignal, input:
       const statusBytes = input.readStatus(detail => { fileDetail = { ...detail, file_scope: "status" }; });
       timing.timing_phase = "status_decode"; mark("timing_decode_ms");
       cause = "status_decode";
-      const row = JSON.parse(statusBytes) as { version: number; human_waiting_since: number | null; human_decision_token: string | null; human_clock_expired: boolean; stalled: boolean };
-      if (row.version !== 1 || typeof row.human_clock_expired !== "boolean" || typeof row.stalled !== "boolean" || (row.human_waiting_since !== null && (!Number.isSafeInteger(row.human_waiting_since) || row.human_waiting_since < 0))) throw new Error("Native lifecycle unavailable");
+      const row = JSON.parse(statusBytes) as { version: number; human_waiting_since: number | null; human_decision_token: string | null; human_clock_expired: boolean; stalled: boolean; rule_fault: boolean };
+      if (row.version !== 1 || typeof row.human_clock_expired !== "boolean" || typeof row.stalled !== "boolean" || typeof row.rule_fault !== "boolean" || (row.human_waiting_since !== null && (!Number.isSafeInteger(row.human_waiting_since) || row.human_waiting_since < 0))) throw new Error("Native lifecycle unavailable");
       const token = resume.state.status === "available" ? resume.state.observation.decision?.token ?? null : null;
       timing.timing_phase = "compare"; mark("timing_compare_ms");
       // Timestamp is still bound to the exact human decision. Diagnostics do
       // not change the four attempts, 100ms waits or final fail-closed rejection.
-      if (row.human_decision_token === token) return { identity: { ...input.identity }, catalog_sha256: catalog, consumers: row.stalled ? ["failed", "failed", "failed"] : ["running", "running", "running"], human_waiting_since: row.human_waiting_since, human_clock_expired: row.human_clock_expired, outcome: resume.outcome ? resume.outcome.outcome === "win" ? { kind: "win", winner: resume.outcome.player as 0 | 1 | 2 | 3 } : { kind: "draw" } : null };
+      if (row.human_decision_token === token) return { identity: { ...input.identity }, catalog_sha256: catalog, consumers: row.stalled ? ["failed", "failed", "failed"] : ["running", "running", "running"], human_waiting_since: row.human_waiting_since, human_clock_expired: row.human_clock_expired, rule_fault: row.rule_fault, outcome: resume.outcome ? resume.outcome.outcome === "win" ? { kind: "win", winner: resume.outcome.player as 0 | 1 | 2 | 3 } : { kind: "draw" } : null };
       input.diagnostic(game.id, "status", "token_mismatch", (attempt + 1) as 1 | 2 | 3 | 4, undefined, summary());
       timing.timing_phase = "retry_wait";
       await delay(100, undefined, { signal });
@@ -85,4 +87,12 @@ export async function nativeStatus(game: GameRecord, signal: AbortSignal, input:
     input.diagnostic(game.id, "status", nativeFailureCause(error, signal, cause), undefined, fileDetail, summary());
     throw error;
   } finally { signal.removeEventListener("abort", aborted); }
+}
+
+/** game-server registry.rs IssuedFile, purpose "create". */
+function operatorCapability(bytes: string, matchId: string): string {
+  const file = JSON.parse(bytes) as { purpose?: unknown; match_id?: unknown; initial?: { operator?: unknown } };
+  const operator = file.initial?.operator;
+  if (file.purpose !== "create" || file.match_id !== matchId || typeof operator !== "string" || !/^[0-9a-f]{64}$/.test(operator)) throw new Error("Native lifecycle unavailable");
+  return operator;
 }

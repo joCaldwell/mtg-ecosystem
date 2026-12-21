@@ -1,0 +1,474 @@
+import { useMemo, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayTableModel } from '@multiverse/game-ui';
+import { seenFaceDown } from '@multiverse/game-ui/badges';
+import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
+import { costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, lockedSlot, offerNote, offeredPass, openingTableDraft, promptTableOptions, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
+import { voteProgress } from '../../presentation/live-log-panel.ts';
+import type { LiveTableModel } from '../../presentation/live-play.ts';
+import type { PrintedSource, View } from '../../presentation/live-printings.ts';
+import type { CommandSnapshot } from '../../session/command.ts';
+import type { LiveDecisionDraft } from '../../session/live-decision.ts';
+import type { useDraftCheck } from '../decisions/useDraftCheck.ts';
+import { commandMessage } from '../opening/CommandStatus.tsx';
+import { answersSoFar, waitingTitle } from './choosing.ts';
+import { liveForm } from './live-form.tsx';
+import { livePicture, liveThumb } from './live-media.tsx';
+import { listNames, PAIR_WORDS, sourceName, type BrowseState, type DraftState, type DraftStep } from './live-table-model.ts';
+import { PaymentCost } from './PaymentStrip.tsx';
+import type { StackDecision } from './StackDecision.tsx';
+import type { LiveAutopilot } from './use-live-autopilot.ts';
+import type { LiveFormState } from './use-live-form.tsx';
+import type { LivePayment } from './use-live-payment.ts';
+import type { LiveStage } from './use-live-stage.tsx';
+import styles from './LivePlayTable.module.css';
+
+type DraftCheck = ReturnType<typeof useDraftCheck>;
+
+/** Choices the row lists get a find field from this many. */
+const FIND_FROM = 10;
+/** Zones off the table, whose cards' choices name them. */
+const OFF_TABLE: ReadonlySet<string> = new Set(['library', 'graveyard', 'exile', 'command']);
+
+/** The library panel's commit: core's empty answer label while nothing is
+ * picked ("Find nothing"), else its commit ("Find"), which core always sends
+ * for every library pick. */
+function libraryLabel(submit: string | null | undefined, empty: string | null | undefined, none: boolean): { label: string } {
+  return { label: none && empty ? empty : submit ?? 'Confirm' };
+}
+
+/** The bar's way between the Gallery and the table. */
+function galleryToggle(noun: string, open: boolean, onSelect: () => void): RowAction {
+  return { id: 'view', label: open ? 'View table' : `Return to ${noun}`, onSelect };
+}
+
+/** One button of the decision bar. */
+export interface RowAction {
+  readonly id: string;
+  readonly label: string;
+  readonly disabled?: boolean;
+  /** Why the action is unavailable, or what it does. */
+  readonly title?: string | undefined;
+  /** A toggle, such as a candidate drafted into the answer. */
+  readonly pressed?: boolean;
+  /** A small picture before the label, such as the card the action names. */
+  readonly media?: ReactNode;
+  /** Its place in an order, once placed. */
+  readonly badge?: number;
+  /** The slot the next click fills, such as the second of two targets. */
+  readonly current?: boolean;
+  /** The seat colour of the card's owner, for a card in another seat's pile. */
+  readonly owner?: number;
+  /** The card it names that the table no longer shows, for its preview. */
+  readonly card?: PlayCard;
+  /** Said before it, over the options from it on. */
+  readonly heading?: string;
+  readonly onSelect: () => void;
+}
+export interface RowGroup {
+  readonly id: string;
+  readonly heading?: string;
+  readonly label: string;
+  readonly media: ReactNode;
+  readonly members: readonly RowAction[];
+}
+export type RowOption = RowAction | RowGroup;
+
+/** What the decision bar asks now (TableDecisionBar): L the source's
+ * `name`, the `progress` slot and core's `prompt` (`about` in full on
+ * hover); C the `options`; R the `commits`, `primary` last on Space.
+ * `alert` is red: only a refused answer, a failed check or a cost core
+ * proves unpayable every way. Every button stays from open to close;
+ * `busy` while an answer is on its way. */
+export interface Row {
+  readonly name: string;
+  readonly progress?: ReactNode;
+  readonly prompt?: string | null;
+  readonly about?: string | null | undefined;
+  /** What the choice does, under the prompt. */
+  readonly note?: string | null;
+  readonly alert?: string | null;
+  readonly options: readonly RowOption[];
+  readonly commits: readonly RowAction[];
+  readonly primary?: string | null;
+  /** Other commits Space may press: they keep its hint's room from open. */
+  readonly keyed?: readonly string[];
+  /** The commit Space presses now, when not the primary. */
+  readonly space?: string | null;
+  readonly busy: boolean;
+  /** A form's steppers or sections in C, before any options. */
+  readonly content?: ReactNode;
+  /** The options open in the tray from the start. */
+  readonly trayed?: boolean;
+  /** The tray's toggle, such as the slot's name: "Modes". */
+  readonly trayLabel?: string;
+  /** A find field before the options, filtering a long list of them. */
+  readonly find?: { readonly text: string; readonly count: number; readonly onChange: (text: string) => void };
+  /** The viewer's mulligans, as the pile mark in the progress slot (TableSetAsideMark). */
+  readonly aside?: number;
+  /** Changes when options arrive mid-decision, so the bar measures again. */
+  readonly layout?: string;
+}
+
+function payLine({ cost, life, pool }: PayShape): string {
+  return `${costText(cost)}${life && life !== '0' ? ` · ${life} life` : ''}; pool ${poolText(pool)}`;
+}
+
+export interface DecisionRowInput {
+  readonly own: string;
+  readonly model: LiveTableModel;
+  readonly ordered: PlayTableModel;
+  readonly view: View;
+  readonly request: DecisionRequest | null;
+  readonly asked: DecisionRequest | null;
+  readonly draft: LiveDecisionDraft | null;
+  readonly binding: DecisionBinding | null;
+  readonly explanation: DecisionContext | null;
+  readonly labels: readonly Label[];
+  readonly current: boolean;
+  readonly catching: boolean;
+  readonly identity: string;
+  readonly requestKey: string;
+  readonly command: CommandSnapshot;
+  readonly over: string | null;
+  readonly answeredFor: RefObject<string>;
+  readonly cardAt: (id: string) => PlayCard | undefined;
+  readonly chipNames: ReadonlyMap<string, string>;
+  readonly opponentCards: ReadonlyMap<string, string>;
+  readonly seatName: (player: number) => string;
+  readonly printed: ReadonlyMap<string, PrintedSource>;
+  readonly departed?: ((handle: string, oracle?: string | null, name?: string) => PlayCard | undefined) | undefined;
+  readonly reachable: ReadonlySet<string>;
+  readonly pick: TablePick | null;
+  readonly pairing: TablePairing | null;
+  readonly declaring: TablePairing | null;
+  readonly declaration: DraftCheck;
+  readonly state: DraftState;
+  readonly draftStep: (next: Partial<DraftStep>) => void;
+  readonly stepBack: () => boolean;
+  readonly take: (options: readonly TableOption[]) => void;
+  readonly takes: (options: readonly TableOption[]) => boolean;
+  readonly offered: (handle: string) => readonly TableOption[];
+  readonly openingAction: boolean;
+  readonly browse: BrowseState | null;
+  readonly setBrowse: Dispatch<SetStateAction<BrowseState | null>>;
+  readonly send: (picks: TableDraft) => boolean;
+  readonly respond: (response: DecisionCompletion['response']) => boolean;
+  readonly pilot?: Pilot | undefined;
+  readonly autopilot: LiveAutopilot;
+  readonly payment: LivePayment;
+  readonly stage: LiveStage;
+  readonly stackDecision: StackDecision;
+  readonly form: LiveFormState;
+}
+
+/** Computes the active decision bar row (`Row`), refusal text and step note. */
+export function useDecisionRow({
+  own, model, ordered, view, request, asked, draft, binding, explanation, labels,
+  current, catching, identity, requestKey, command, over, answeredFor,
+  cardAt, chipNames, opponentCards, seatName, printed, departed, reachable, pick, pairing, declaring,
+  declaration, state, draftStep, stepBack, take, takes, offered, openingAction, browse, setBrowse,
+  send, respond, pilot, autopilot, payment, stage, stackDecision, form,
+}: DecisionRowInput) {
+  const thumb = (object: string | null | undefined, oracle: string | null | undefined) => liveThumb(cardAt, printed, object, oracle);
+  const media = (option: Option | TableOption) => option.color
+    ? <PlayManaSymbol symbol={option.color} /> : thumb(option.object, option.oracle);
+  // Each card in another seat's graveyard or exile by its owner's colour.
+  const pileOwner = useMemo(() => new Map((model.opponents ?? []).flatMap((seat) =>
+    (seat.piles ?? []).flatMap((pile) => (pile.ids ?? []).map((id) => [id, seat.tone ?? 1] as const)))), [model.opponents]);
+  const holder = (option: Option) => option.object ? chipNames.get(opponentCards.get(option.object) ?? model.player.id ?? own) ?? null : null;
+  const stepNote = autopilot.step === 'player' ? 'Auto-pass not accepted' : null;
+  // A refused answer says so in the bar's prompt slot; a stale one closes it.
+  // Only a refusal of an answer to this decision; a later decision starts clean.
+  const refusal = command.phase === 'ready' && answeredFor.current === requestKey ? commandMessage(command, true, true) : null;
+  // Whether core admits declaring nothing, read while the draft was empty:
+  // "No attacks" is enabled from open and disabled only once core says no.
+  const [noneOk, setNoneOk] = useState<{ identity: string; ok: boolean } | null>(null);
+  if (declaring && state.picks.every((slot) => !slot.length) && !declaration.pending && declaration.result
+    && (noneOk?.identity !== identity || noneOk.ok !== declaration.result.admissible)) setNoneOk({ identity, ok: declaration.result.admissible });
+  const [found, setFound] = useState({ key: '', text: '' });
+  const words = explanation && { name: explanation.name, prompt: asked && !stage.galleryOpen ? askedPrompt(asked, explanation) : explanation.prompt,
+    about: explanation.detail ?? explanation.instruction?.text ?? explanation.source?.text ?? null };
+  const answers = answersSoFar(view, chipNames);
+
+  /** Keep or mulligan (CR 103.5), as the playtester's opening row. */
+  function openingRow(reason: { mulligans_taken: number; bottom_if_mulligan: number }, choice: TablePick): Row | null {
+    const flag = (name: string) => choice.options.find((option) => {
+      const c = asked?.candidates[option.index];
+      return c?.candidate === 'flag' && c.flag === name;
+    });
+    const keep = flag('keep'), mulligan = flag('mulligan');
+    if (!keep || !words) return null;
+    return { ...words, aside: reason.mulligans_taken, busy: !current, primary: 'keep', options: [], commits: [
+      ...(mulligan ? [{ id: 'mulligan', label: mulligan.label, disabled: !current, onSelect: () => take([mulligan]) } as const] : []),
+      { id: 'keep', label: keep.label, disabled: !current, onSelect: () => take([keep]) },
+    ] };
+  }
+  /** CR 103.6, one card per answer until the player finishes. */
+  function openingActionRow(choice: TablePick): Row | null {
+    if (!words || !explanation?.empty) return null;
+    return { ...words, busy: !current, primary: null,
+      options: choice.options.map((option): RowAction => ({ id: String(option.index), label: `${option.verb} ${option.label}`,
+        media: thumb(option.object, option.oracle), disabled: !current, onSelect: () => take([option]) })),
+      commits: [{ id: 'none', label: explanation.empty, disabled: !current, onSelect: () => send(emptyTableDraft(asked!)) }] };
+  }
+  /** While opening hands are chosen and nothing is the viewer's to answer. */
+  function setupRow(): Row | null {
+    const setup = view.setup;
+    if (!setup) return null;
+    const mine = setup.players.find((p) => p.player === view.viewer);
+    const choosing = setup.players.filter((p) => p.player !== view.viewer && !p.kept).map((p) => seatName(p.player));
+    const kept = mine?.kept ? `You kept ${ordered.hand.cards.length}` : null;
+    const wait = choosing.length ? `Waiting for ${listNames(choosing)}` : 'Starting the game';
+    return { name: 'Opening hands', prompt: [kept, wait].filter(Boolean).join(', '), aside: mine && !mine.kept ? mine.mulligans_taken : 0, options: [], commits: [], busy: false };
+  }
+  /** Declaring attackers or blockers: click a creature, then what it attacks or blocks. */
+  function pairRow(): Row | null {
+    if (!pairing || !asked || !explanation || !words) return null;
+    const armed = state.armed !== null ? pairing.slots[state.armed] ?? null : null;
+    const pairs = draftedPairs(pairing, state.picks);
+    const empty = !pairs.length;
+    const gesture = PAIR_WORDS[pairing.role];
+    const declare = !current || !tableDraftComplete(asked, state.picks) || (!!explanation.empty && empty)
+      || (pairing.role !== 'pair' && declaration.blocked);
+    const short = current && pairing.role !== 'pair' && declaration.result?.admissible === false
+      ? declaration.result.reason ?? null : null;
+    const none = !current || (pairing.role !== 'pair' && (empty ? !declaration.pending && declaration.result?.admissible === false
+      : noneOk?.identity === identity && !noneOk.ok));
+    const set = (next: TableDraft | null, armedSlot: number | null) => { if (next) draftStep({ picks: next, armed: armedSlot }); };
+    const unreachable = (end: PairEnd) => end.handle === null || !reachable.has(end.handle);
+    const options: RowAction[] = pairing.slots.filter((slot) => slot.allowed.length && unreachable(slot.subject)).map((slot): RowAction => ({
+      id: `arm:${slot.slot}`, label: slot.subject.label, title: slot.requirement ?? undefined, disabled: !current, pressed: state.armed === slot.slot || (state.picks[slot.slot]?.length ?? 0) > 0,
+      onSelect: () => draftStep({ armed: state.armed === slot.slot ? null : slot.slot }),
+    }));
+    if (armed) options.push(...armed.allowed.filter(unreachable).map((end): RowAction => ({
+      id: `pair:${armed.slot}:${end.index}`, label: `${gesture.partner}: ${end.label}`, disabled: !current,
+      pressed: state.picks[armed.slot]?.includes(end.index) ?? false,
+      onSelect: () => set(pairTablePick(asked, state.picks, armed.slot, end.index), armed.slot),
+    })));
+    const most = tableMost(asked);
+    const commits: RowAction[] = [
+      ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => draftStep({ picks: emptyTableDraft(asked), armed: null }) }] : []),
+      ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none, onSelect: () => send(emptyTableDraft(asked)) }] : []),
+      ...(most && explanation.submit ? [{ id: 'confirm', label: explanation.submit, disabled: declare && !declaration.retry,
+        title: declaration.pending && !empty ? 'Checking declaration…' : undefined,
+        onSelect: () => { if (declaration.retry) declaration.retry(); else if (!declare) send(state.picks); } }] : []),
+    ];
+    return { ...words, ...(short ? { prompt: short, about: short } : {}), progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
+      alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
+      ...(most && explanation.empty ? { keyed: ['none'], space: empty && !none ? 'none' : null } : {}),
+      layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
+  }
+  /** Spending from the pool by hand: a stepper per colour, then Spend. */
+  function spendForm(commits: RowAction[]): Partial<Row> {
+    const built = form.control && form.formDraft && asked ? liveForm({ request: asked, labels, context: explanation, control: form.control, draft: form.formDraft,
+      onDraft: form.setFormDraft, onSend: respond, media, disabled: !payment.ready }) : null;
+    if (!built) return {};
+    const answer = built.answer;
+    commits.unshift({ id: 'spend', label: explanation!.submit!, disabled: !payment.ready || !answer, onSelect: () => { if (answer) respond(answer); } });
+    return { progress: built.progress, content: built.options, trayed: built.trayed, primary: pilot ? 'pay' : 'spend' };
+  }
+  /** Declaration production and spending from the pool. */
+  function payRow(): Row | null {
+    if (!asked || !draft || !request || !words || !explanation || asked.shape.shape !== 'pay') return null;
+    const shape = asked.shape;
+    if (payment.production) {
+      const staged = payment.manual[0];
+      const commits: RowAction[] = [
+        { id: 'undo', label: 'Undo', disabled: !payment.undo, onSelect: () => payment.undo?.() },
+        { id: 'finish', label: payment.production.finish, disabled: !payment.production.exit && !!staged,
+          onSelect: () => respond(finishAnswer(true)) },
+        { id: 'activate', label: payment.production.activate, title: staged?.effect || undefined, disabled: !staged || !!payment.chooser,
+          onSelect: () => { if (staged) payment.activate(staged.plan); } },
+        // Core's plan for the whole cost, with any land staged by hand.
+        ...(pilot ? [{ id: 'auto', label: 'Auto-pay', disabled: !payment.payable, onSelect: payment.pay }] : []),
+      ];
+      return { ...words, alert: payment.attention, options: [], commits, busy: !payment.ready, primary: 'activate',
+        ...(!payment.production.exit && { keyed: ['finish'], space: staged ? 'activate' : 'finish' }),
+        name: staged?.effect || words.name, about: payLine(shape),
+        content: <PaymentCost shape={shape} paid={payment.paid} committed={payment.committed} projected={payment.projected} /> };
+    }
+    const only = shape.step.step === 'spend' ? shape.step.forced : undefined;
+    const commits: RowAction[] = only?.step === 'spend'
+      ? [{ id: 'spend', label: explanation.submit!, onSelect: () => respond({ answer: 'pay', pay: only }) }]
+      : pilot ? [{ id: 'pay', label: 'Auto-pay', disabled: !payment.advised, onSelect: () => { if (payment.advised) payment.runPlan(payment.advised, false); } }] : [];
+    return { ...words, about: payLine(shape), alert: payment.attention, options: [], commits,
+      primary: commits[0]?.id ?? null, busy: !payment.ready, ...(only ? {} : spendForm(commits)) };
+  }
+  /** A decision answered in the bar's form: amounts, a split or sections. */
+  function formRow(): Row | null {
+    if (!words || !explanation || !asked) return null;
+    if (form.splitAt) return { ...words, options: [], commits: [], busy: !current };
+    const built = form.control && form.formDraft && asked ? liveForm({ request: asked, labels, context: explanation, control: form.control, draft: form.formDraft,
+      onDraft: form.setFormDraft, onSend: respond, media, owner: holder, disabled: !current, inPlace: form.splitOn?.inPlace,
+      cost: asked.reason.reason === 'announce_x' ? xCost(explanation?.source, cardAt(explanation?.source?.object ?? '')?.face.manaCost) : null }) : null;
+    if (!built || !form.control) return { ...words, options: [], commits: [], busy: !current };
+    const combat = asked?.reason.reason === 'combat_damage';
+    const done = !!built.answer && (!combat || (form.damageCheck.result?.admissible === true && !form.damageCheck.pending));
+    const empty = built.answer?.answer === 'pick' && !!explanation.empty && built.answer.picks.every(p => !p.length);
+    const commits: RowAction[] = form.control.kind === 'choice' || !explanation.submit ? [] : [{ id: 'confirm', label: explanation.submit, disabled: !current || empty || (!done && !(combat && form.damageCheck.retry)),
+      ...(combat && form.damageCheck.pending && built.answer ? { title: 'Checking damage…' } : {}),
+      onSelect: () => { if (combat && form.damageCheck.retry) form.damageCheck.retry(); else if (done && built.answer) respond(built.answer); } }];
+    if (explanation.empty) commits.unshift({ id: 'none', label: explanation.empty, disabled: !current, onSelect: () => send(emptyTableDraft(asked)) });
+    return { ...words, progress: stepProgress(asked, explanation.progress, built.progress), content: built.options, trayed: built.trayed, options: [], commits,
+      primary: commits.at(-1)?.id ?? null, busy: !current };
+  }
+
+  const ownRow: Row | null = (() => {
+    // Browsing a pile: the decision's row returns as it was on Close.
+    const browsedCount = stage.browsed ? model.pileCards.get(stage.browsed.id)?.length ?? 0 : 0;
+    if (browse && stage.browsed) return { name: 'Browsing', progress: `${browsedCount} card${browsedCount === 1 ? '' : 's'}`, prompt: stage.pileTitle(stage.browsed),
+      options: [galleryToggle(stage.browsed.label.toLowerCase(), browse.open, () => setBrowse({ ...browse, open: !browse.open }))],
+      commits: [{ id: 'close', label: 'Close', onSelect: () => setBrowse(null) }], primary: 'close', busy: false, layout: 'browse' };
+    // While catching up, a payment's row stays, busy, so its buttons hold still.
+    if (!request || !asked || !draft || !binding || autopilot.passing || autopilot.forcing || (catching && !payment.sources)) return setupRow();
+    if (!explanation || !words) return null;
+    const ballots = asked.reason.reason === 'choose_value' && asked.reason.kind === 'vote' ? voteProgress(view, chipNames) : null;
+    if (payment.produce && !payment.production) return null;
+    if (payment.follow) return { ...words, name: payment.nameOf(payment.follow), options: [], commits: [], busy: !current };
+    if (payment.orderAt) return { ...words, options: [], commits: [], busy: !current };
+    if (pairing) return pairRow();
+    if (stage.onStage && stage.stageAs && stage.shelved && stage.shelfDraft) {
+      const { onStage, stageAs, shelved, shelfDraft, carried, lone, stageSource, toggleStage, libraryDone, setShelf } = stage;
+      const viewAction = { id: 'view', label: shelved.hidden ? 'Show cards' : 'View table', onSelect: toggleStage };
+      const rows = onStage.mode === 'arrange' ? onStage.rows : [];
+      const moves = lone.length === 1 ? rows.map((r) => ({ id: `put:${r.id}`, label: r.put ?? r.short, disabled: !current || !!carried,
+        onSelect: () => libraryDone(Object.fromEntries(rows.map((to) => [to.id, to === r ? lone : []]))) })) : null;
+      const counted = stageAs.title !== null;
+      if (onStage.mode === 'arrange' && onStage.piles) {
+        const first = shelved.placement.pile1 ?? [], none = !current || !!carried;
+        return { ...words, prompt: null, progress: stepProgress(asked, explanation.progress, null), busy: none, primary: 'done', options: [viewAction], commits: [
+          { id: 'clear', label: 'Clear', disabled: none || !first.length, onSelect: () => setShelf({ ...shelved, placement: onStage.start }) },
+          ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none, onSelect: () => libraryDone(onStage.start) }] : []),
+          { id: 'done', label: explanation.submit ?? 'Confirm', disabled: none || !first.length || !tableDraftComplete(asked, shelfDraft), onSelect: () => libraryDone() }] };
+      }
+      return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
+        progress: stepProgress(asked, explanation.progress, moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen)), busy: !current || !!carried,
+        primary: moves ? moves[0]!.id : 'done', options: [viewAction],
+        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
+    }
+    if (payment.halvesPick) return { ...words, options: [], commits: [], busy: true };
+    if (asked.shape.shape === 'pay') return payRow();
+    if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
+    if (pick && openingAction) return openingActionRow(pick);
+    if (stackDecision.shown) return { ...words, prompt: null, options: stackDecision.view ? [stackDecision.view] : [], busy: !current, primary: 'confirm',
+      commits: [{ id: 'confirm', label: explanation.submit!, disabled: !current, onSelect: () => send([[...stackDecision.shown!].reverse()]) }] };
+    if (!pick) return formRow();
+    const focusId = state.focus;
+    const focused = focusId ? offered(focusId) : null;
+    const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
+    const short = asked.mana_hint?.kind === 'cost_outcomes' ? asked.mana_hint.short : [];
+    const unpayable = short.length > 0 && pick.options.every((option) => option.index === pick.pass || short.includes(option.index));
+    const button = (option: TableOption): RowAction => {
+      const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
+      const owner = option.handle ? pileOwner.get(option.handle) : undefined;
+      const left = hasLeft(asked, option, view.objects);
+      const name = explanation.candidates?.[option.index]?.text;
+      const gone = left ? departed?.(option.handle!, option.oracle, name) : undefined;
+      return { id: String(option.index), label: option.label, title: option.detail || option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: left ? livePicture(gone?.face.image) : media(option),
+        ...(owner !== undefined ? { owner } : {}), ...(gone ? { card: gone } : {}),
+        ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option]) };
+    };
+    const complete = tableDraftComplete(asked, state.picks);
+    const most = tableMost(asked);
+    const barPass = pick.pass !== null && pick.pass === offeredPass(asked);
+    const listed = promptTableOptions(pick, (handle) => reachable.has(handle))
+      .filter((option) => option.index !== pick.pass && !(stage.galleryOn && option.handle && stage.galleryIds.includes(option.handle)) && !(stackDecision.view && option.hit));
+    const slots = pick.single || pick.ordered ? null : targetSlots(asked, explanation);
+    const active = slots ? state.armed ?? tableSlotOrder(asked, state.picks)[0] ?? null : null;
+    const slotButtons: RowOption[] = (slots ?? []).map(({ slot, name }, i) => ({ id: `slot:${slot}`, label: name, disabled: !current,
+      current: slot === active, ...(state.picks[slot]?.length ? { badge: i + 1 } : {}), onSelect: () => draftStep({ armed: slot }) }));
+    const group = (option: TableOption) => explanation.candidates?.[option.index]?.group;
+    const groups = new Map<number, TableOption[]>();
+    const visible = listed.filter((option) => {
+      const set = group(option);
+      if (!set) return true;
+      const members = groups.get(set.first) ?? [];
+      members.push(option);
+      groups.set(set.first, members);
+      return set.first === option.index;
+    });
+    const decline = visible.findIndex(({ index }) => {
+      const c = asked.candidates[index];
+      return c?.candidate === 'flag' && c.flag === 'decline';
+    });
+    if (pick.single && decline > 0) visible.unshift(...visible.splice(decline, 1));
+    const findable = !focused?.length && visible.length >= FIND_FROM;
+    const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
+    const matching = needle ? visible.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : visible;
+    const passOption = pick.pass !== null && !barPass ? pick.options.find((option) => option.index === pick.pass) : undefined;
+    const cardsListed = new Set(matching.flatMap((option) => option.handle ? [option.handle] : [])).size > 1;
+    const offTable = (handle: string) => OFF_TABLE.has(view.objects.find((o) => o.handle === handle)?.zone.zone ?? '');
+    const named = (option: TableOption): TableOption => {
+      const said = explanation.candidates?.[option.index]?.text, held = option.handle ? cardAt(option.handle) : undefined, card = held && (seenFaceDown(held) ?? held.face).name;
+      const says = (name?: string) => !!name && said!.includes(name);
+      if (!said || !card || !(cardsListed || offTable(option.handle!)) || says(card) || says(held?.otherFace?.name) || !option.label.startsWith(said)) return option;
+      const label = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : said.includes(': ') ? `${said} · ${card}` : `${said} ${card}`;
+      return { ...option, label: label + option.label.slice(said.length) };
+    };
+    const asButtons = (list: readonly TableOption[]): RowOption[] => list.map(named).map<RowOption>((option) => {
+      const set = group(option);
+      if (set) return { id: `group:${set.first}`, label: `${explanation.candidates![set.first]!.text} ×${set.count}`,
+        media: media(option), members: groups.get(set.first)!.map(button) };
+      const same = option.handle ? offered(option.handle).filter((other) => other.index === option.index) : [option];
+      return same.length > 1 ? { ...button(option), id: option.handle!, pressed: same.some(picked), disabled: !current || short.includes(option.index) || !takes(same), onSelect: () => take(same) } : button(option);
+    });
+    const printedRows = !focused?.length && (asked.reason.reason === 'choose_modes'
+      || (asked.reason.reason === 'additional_costs' && !pick.single));
+    const choices = printedRows ? <>
+      {explanation.detail && <span className={styles.choiceNote}><PlayManaText text={explanation.detail} /></span>}
+      {pick.options.filter((option, i, all) => option.index !== pick.pass && all.findIndex((other) => other.index === option.index) === i).map((option) => {
+        const slot = asked.shape.shape === 'pick' ? asked.shape.slots[option.slot] : undefined;
+        const said = explanation.candidates?.[option.index];
+        const held = state.picks[option.slot]?.filter((index) => index === option.index).length ?? 0;
+        const cost = said?.mana ? <PlayManaText text={costText(said.mana)} /> : null;
+        const text = said?.text ?? option.label;
+        return <TableChoiceRow key={option.index} label={text} cost={cost} disabled={!current}
+          {...(slot?.repeat && !pick.single ? { count: { value: held, down: held > 0, up: admitsTablePick(asked, state.picks, option),
+            onChange: (n: number) => draftStep({ picks: countTablePick(asked, state.picks, option, n) }) } }
+            : asked.reason.reason === 'additional_costs' && slot && lockedSlot(slot) ? { locked: true }
+            : { pressed: held > 0, onToggle: () => take([option]),
+              ...(!held && !pick.single && !admitsTablePick(asked, state.picks, option) ? { disabled: true } : {}) })}>
+          <PlayManaText text={text} />
+        </TableChoiceRow>;
+      })}
+    </> : null;
+    const options: RowOption[] = focused?.length ? focused.map(button)
+      : choices ? []
+      : [
+        ...slotButtons,
+        ...(stage.galleryShown ? [galleryToggle(stage.galleryShown.noun, stage.galleryOpen, stage.toggleGallery)] : []),
+        ...asButtons(matching.filter((option) => !hasLeft(asked, option, view.objects))),
+        ...asButtons(matching.filter((option) => hasLeft(asked, option, view.objects))).map((option, i) => i ? option : { ...option, heading: 'Left the battlefield' }),
+      ];
+    const empty = state.picks.every((slot) => !slot.length);
+    const opening = openingTableDraft(asked);
+    const untouched = state.picks.every((picks, i) => picks.length === (opening[i]?.length ?? 0));
+    const back = focused?.length;
+    const confirmLabel = (!pick.single || stage.galleryOn) && most > 0 ? explanation.submit ?? 'Confirm' : null;
+    const announced: RowAction[] = asked.back ? [{ id: 'undo', label: 'Undo', disabled: !current, onSelect: () => respond({ answer: 'back' }) }] : [];
+    const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
+      ...announced,
+      ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || untouched, onSelect: () => draftStep({ picks: opening }) }] : []),
+      ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current || !tableDraftComplete(asked, opening), onSelect: () => send(opening) }] : []),
+      ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
+      ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
+    ];
+    if (barPass && !options.length && !stepNote && !refusal) return null;
+    const progress = ballots ?? (back ? null : stepProgress(asked, explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
+    const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
+    return { ...words, progress,
+      note: stage.galleryShown ? null : offerNote(asked, explanation), ...(unpayable ? { alert: "Can't pay any cost" } : {}),
+      ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
+      ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
+      ...(stackDecision.view ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary, busy: !current };
+  })();
+
+  // While a "you may" goes round, what the players before answered reads
+  // beside the question, and to those who wait under its source's name.
+  const row: Row | null = ownRow ? answers && !ownRow.progress && !stage.browsed ? { ...ownRow, progress: answers } : ownRow
+    : answers && !request && over === null ? { name: sourceName(autopilot.topCard?.face.name) ?? 'Choosing', progress: answers, prompt: waitingTitle(view, chipNames), options: [], commits: [], busy: false } : null;
+
+  return { row, refusal, stepNote };
+}

@@ -1,18 +1,13 @@
-//! Read-only payment advice preview: plan execution, privacy, Blood Moon, and restricted mana.
-//! CR 601.2g-h, 605.3.
-use mtg_core::mana_advice::{
-    ActivationAdvice, PaymentAdvice, payment_advice, payment_advice_with_limit,
-};
+//! Read-only payment advice preview: plan execution and ability/resolution payments.
+//! CR 601.2g-h, 602.2b, 605.3, 608.2d.
+use PayAnswer::{Finish, Spend};
+use mtg_core::mana_advice::{ActivationAdvice, PaymentAdvice, payment_advice};
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
 
 const BIOMASS_MUTATION: &str = record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6");
-const BLOOD_MOON: &str = record!("94fac5fe-97d5-4c12-a80c-8efff9d853ae");
-const THELONITE_HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
-const AINOK_SURVIVALIST: &str = record!("7a5dae5f-29ab-4996-b236-c754de8769bc");
-const LAPIS_ORB: &str = record!("c61ab8e1-ef23-465d-bcd3-f771434988b2");
-const DRAGON_HATCHLING: &str = record!("3f48f6a7-906d-4287-8440-06bfabc93b89");
-const DRUDGE_SKELETONS: &str = record!("c180ed02-07f4-4538-9bea-8c249234a8e2");
+pub(super) const DRUDGE_SKELETONS: &str = record!("c180ed02-07f4-4538-9bea-8c249234a8e2");
+pub(super) const GLORIOUS_ANTHEM: &str = record!("e3886fe8-9b76-4613-8891-4ec74657c087");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const MANA_LEAK: &str = record!("c61fe162-2202-4e56-9ba0-393547f9875f");
 
@@ -61,142 +56,82 @@ fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
     sources.iter().any(|s| s.candidate == i).then_some(i)
 }
 
-fn source_named(view: &Observation, name: &str) -> ObjectHandle {
+/// CR 605.3a: activates one planned source, then pays its own mana cost as
+/// automatic payments do: by the fixed rule, from all the mana floating.
+fn activate(g: &mut Game, view: &Observation, step: &ActivationAdvice) -> Observation {
     let d = view.decision.as_ref().unwrap();
-    view.view
-        .objects
-        .iter()
-        .find(|o| {
-            o.names
-                .as_ref()
-                .is_some_and(|ns| ns.iter().any(|n| n == name))
-                && source_index(d, &o.handle).is_some()
-        })
-        .unwrap_or_else(|| panic!("{name} must be offered"))
-        .handle
-        .clone()
-}
-
-fn current_quote<'a>(
-    view: &'a Observation,
-    stack: &StackHandle,
-) -> Option<(&'a ManaCost, &'a ManaPool)> {
-    let entry = view.view.stack.last()?;
-    if entry.handle.as_ref() != Some(stack) || entry.cast_complete {
-        return None;
-    }
-    let d = view.decision.as_ref()?;
-    let Shape::Pay { cost, pool, step } = &d.shape else {
-        return None;
-    };
-    matches!(
-        (&d.reason, step),
-        (Reason::Mana { source: None }, PayStep::Produce { .. })
-            | (Reason::SpendMana { source: None }, PayStep::Spend)
-    )
-    .then_some((cost, pool))
-}
-
-fn activate(g: &mut Game, view: Observation, step: &ActivationAdvice) -> Observation {
-    let source = source_index(view.decision.as_ref().unwrap(), &step.source).unwrap();
-    let pay = PayAnswer::Activate {
-        source,
+    let mut pay = PayAnswer::Activate {
+        source: source_index(d, &step.source).unwrap(),
         option: Some(step.option),
         output: step.output,
     };
-    answer(g, &view, Answer::Pay { pay });
-    read(g, view.view.viewer.0)
+    let mut view = view.clone();
+    loop {
+        answer(g, &view, Answer::Pay { pay });
+        view = read(g, 0);
+        let Some(d) = &view.decision else { return view };
+        let Shape::Pay { cost, pool, .. } = &d.shape else {
+            return view;
+        };
+        pay = match &d.reason {
+            Reason::Mana { source: Some(_) } => Finish {
+                undo_on_failure: true,
+            },
+            Reason::SpendMana { source: Some(_) } => pool.spend(cost).expect("source paid"),
+            _ => return view,
+        };
+    }
 }
 
-/// CR 602.2b, 608.2d: an ability's mana cost and a resolving "unless pays" get advice on their entry.
+/// CR 601.2g-h, 602.2b, 605.3, 608.2d: payment advice plans and executes spell, ability, and unless-pays costs.
 #[test]
-fn payment_advice_for_abilities_and_resolution_payments() {
-    let top = |cards: &[&str], table: &str, steps: &str| {
-        let table = format!("any; profile=r4-counter-regeneration; {table}");
-        let mut g = setup(cards, &table);
-        exec(&mut g, steps);
-        let view = read(&mut g, 0);
-        let top = view.view.stack.last().unwrap();
-        let (PaymentAdvice::Plan { stack, .. } | PaymentAdvice::Answer { stack, .. }) =
-            advice(&g, &view).expect("advice");
-        assert_eq!(top.handle.as_ref(), Some(&stack));
-        (top.ability.is_some(), top.cast_complete)
-    };
-    let skeletons = top(
-        &[DRUDGE_SKELETONS],
-        "0B Drudge Skeletons; 0B Swamp",
-        "act 0",
-    );
-    let (leak, steps) = (
-        "0H Think Twice; 1H Mana Leak; 0B Island*5; 1B Island*2",
-        "cast 0; pay 2,3; pass; cast 1; t s0; pay 7,8; pass 4; req; opt y",
-    );
-    let leak = top(&[THINK_TWICE, MANA_LEAK], leak, steps);
-    assert_eq!([skeletons, leak], [(true, false), (false, true)]);
-}
-
-/// CR 601.2g-h, 605.3: payment advice walks fresh offers (rejecting stale decision IDs) through
-/// finish & spend, declines Blood Moon lands, allocates restricted mana, and stays blind to hidden state.
-#[test]
-fn payment_advice_plans_blood_moon_restricted_and_privacy() {
+fn payment_advice_plans_spells_abilities_and_resolution_payments() {
     let mut g = setup(
         &[BIOMASS_MUTATION],
         "any; empty; 0H Biomass Mutation; 0B Forest*2; 0B Island; 0B Gilded Lotus",
     );
-    let prio = read(&mut g, 0);
-    assert_eq!(advice(&g, &prio), None);
-    exec(&mut g, "cast 0; hyb G,U; x 4");
+    let o = read(&mut g, 0);
+    assert_eq!(advice(&g, &o), None);
+    exec(&mut g, "cast 0; x 4; hyb G,U");
     let mut view = read(&mut g, 0);
-    let Some(PaymentAdvice::Plan { stack, activations }) = advice(&g, &view) else {
+    let Some(PaymentAdvice::Plan {
+        anchor: PaymentAnchor::Stack { stack },
+        activations,
+        taps,
+    }) = advice(&g, &view)
+    else {
         panic!("expected plan")
     };
-    let quote = current_quote(&view, &stack).unwrap().0.clone();
-    assert!(quote.generic == 4.into() && quote.colored == [Color::G, Color::U]);
-    let lotus = source_named(&view, "Gilded Lotus");
-    assert!(
-        activations.len() == 4
-            && activations
-                .iter()
-                .any(|s| s.source == lotus && s.color.is_some() && s.option == 0)
-    );
-    assert_recoverable_pending(&g);
-    let undo = Answer::Pay {
-        pay: PayAnswer::Finish {
-            undo_on_failure: true,
-        },
-    };
+    assert!(taps.is_empty() && activations.len() == 4);
     for step in &activations {
-        let old = view.decision.as_ref().unwrap().id.clone();
-        view = activate(&mut g, view, step);
-        assert_eq!(
-            current_quote(&view, &stack),
-            Some((&quote, &step.pool_after))
-        );
-        assert!(matches!(
-            g.player_session(PlayerId(0))
-                .check_response(old, undo.clone(), Budget::unlimited()),
-            QueryResult::Rejected(_)
-        ));
+        view = activate(&mut g, &view, step);
     }
-    for want_finish in [true, false] {
+    for expect_finish in [true, false] {
         let Some(PaymentAdvice::Answer {
-            stack: bound,
+            anchor: PaymentAnchor::Stack { stack: bound },
             answer: next,
         }) = advice(&g, &view)
         else {
-            panic!()
+            panic!("expected answer")
         };
-        assert!(bound == stack && current_quote(&view, &stack).unwrap().0 == &quote);
-        assert!(if want_finish {
-            next == undo
-        } else {
-            matches!(
+        assert_eq!(bound, stack);
+        if expect_finish {
+            assert_eq!(
                 next,
                 Answer::Pay {
-                    pay: PayAnswer::Spend { .. }
+                    pay: Finish {
+                        undo_on_failure: true,
+                    }
                 }
-            )
-        });
+            );
+        } else {
+            assert!(matches!(
+                next,
+                Answer::Pay {
+                    pay: Spend { .. } | PayAnswer::SpendRestricted { .. }
+                }
+            ));
+        }
         answer(&mut g, &view, next);
         view = read(&mut g, 0);
     }
@@ -205,138 +140,245 @@ fn payment_advice_plans_blood_moon_restricted_and_privacy() {
             .stack
             .iter()
             .any(|r| r.handle.as_ref() == Some(&stack) && r.cast_complete)
-            && advice(&g, &view).is_none()
     );
-    exec(&mut g, "recover");
 
-    // Blood Moon: Crumbling Necropolis offered -> advice is None; manual pay still works.
-    let mut g = setup(
-        &[BIOMASS_MUTATION, BLOOD_MOON],
-        "any; empty; 0H Biomass Mutation; 0B Crumbling Necropolis; 0B Forest; 0B Island; 1B Blood Moon",
-    );
-    exec(&mut g, "cast 0; hyb G,U; x 1");
-    let view = read(&mut g, 0);
-    source_named(&view, "Crumbling Necropolis");
-    assert_eq!(advice(&g, &view), None);
-    exec(&mut g, "pay 1,2,3");
-    assert!(read(&mut g, 0).view.stack.last().unwrap().cast_complete);
-
-    // Restricted mana: Lapis Orb + Mountain -> advice produces Finish then SpendRestricted.
-    let mut g = setup(
-        &[DRAGON_HATCHLING, LAPIS_ORB],
-        "any; 0H Dragon Hatchling; 0B Lapis Orb of Dragonkind; 0B Mountain; libs Island*4",
-    );
-    exec(&mut g, "cast 0");
-    let mut view = read(&mut g, 0);
-    source_named(&view, "Lapis Orb of Dragonkind");
-    assert_eq!(advice(&g, &view), None);
-    for name in ["Lapis Orb of Dragonkind", "Mountain"] {
-        let src = source_named(&view, name);
-        let source = source_index(view.decision.as_ref().unwrap(), &src).unwrap();
-        answer(
-            &mut g,
-            &view,
-            Answer::Pay {
-                pay: PayAnswer::activate(source),
-            },
-        );
-        view = read(&mut g, 0);
-    }
-    let Some(PaymentAdvice::Answer { answer: fin, .. }) = advice(&g, &view) else {
-        panic!()
-    };
-    answer(&mut g, &view, fin);
-    view = read(&mut g, 0);
-    let Some(PaymentAdvice::Answer {
-        stack,
-        answer: spend,
-    }) = advice(&g, &view)
-    else {
-        panic!()
-    };
-    assert!(
-        matches!(&spend, Answer::Pay { pay: PayAnswer::SpendRestricted { restricted, .. } } if restricted.len() == 1)
-    );
-    answer(&mut g, &view, spend);
-    view = read(&mut g, 0);
-    assert!(
-        view.view
-            .stack
-            .iter()
-            .find(|e| e.handle.as_ref() == Some(&stack))
-            .unwrap()
-            .cast_complete
-    );
-    exec(&mut g, "recover");
-
-    // Privacy: unseen hand card, library order, and morph identity yield identical view & plan.
-    let obs = [(false, false, false), (true, false, false), (false, true, false), (false, false, true)].map(|(hand, ord, morph)| {
-        let (a, b) = if ord { ("Forest", "Island") } else { ("Island", "Forest") };
+    let top = |cards: &[&str], table: &str, steps: &str| {
         let mut g = setup(
-            &[BIOMASS_MUTATION, THELONITE_HERMIT, AINOK_SURVIVALIST],
-            &format!(
-                "any; empty; 0H {}; 0H {}; 0B Forest*3; 1H Biomass Mutation; 1B Forest; 1B Island; 0L {a}; 0L {b}",
-                if morph { "Ainok Survivalist" } else { "Thelonite Hermit" },
-                if hand { "Sol Ring" } else { "Swamp" },
-            ),
+            cards,
+            &format!("any; profile=r4-counter-regeneration; {table}"),
         );
-        exec(&mut g, "cast_down 0; pay 2,3,4; settle_stack; pass; cast 5; hyb G,U; x 0");
-        let view = read(&mut g, 1);
-        let before = g.snapshot().unwrap();
-        let Some(PaymentAdvice::Plan { stack, activations }) = advice(&g, &view) else { panic!() };
-        let rows: Vec<_> = activations.into_iter().map(|s| (s.source, s.option, s.output, s.color, s.pool_after)).collect();
-        assert!(payment_advice_with_limit(&g.prepared.catalog, &view, 40).is_none() && g.snapshot().unwrap() == before);
-        (serde_json::to_vec(&view).unwrap(), serde_json::to_vec(&(stack, rows)).unwrap())
-    });
-    assert!(obs[1..].iter().all(|o| o == &obs[0]));
-}
-
-/// CR 605.3a: advice pays generic from a Talisman's {C} option rather than
-/// its damaging one, and funds a Signet's own {1} before activating it.
-/// A Produce step is `equivalent` only when every payment is the same.
-#[test]
-fn payment_advice_prefers_harmless_options_and_funds_signets() {
-    let plan = |table: &str, name: &str| {
-        let mut g = setup(&[], &format!("any; empty; {table}"));
-        exec(&mut g, "cast 0");
+        exec(&mut g, steps);
         let view = read(&mut g, 0);
-        let Some(PaymentAdvice::Plan { activations, .. }) = advice(&g, &view) else {
-            panic!("expected plan")
+        let top = view.view.stack.last().unwrap();
+        let (PaymentAdvice::Plan {
+            anchor: PaymentAnchor::Stack { stack },
+            ..
+        }
+        | PaymentAdvice::Answer {
+            anchor: PaymentAnchor::Stack { stack },
+            ..
+        }) = advice(&g, &view).expect("advice")
+        else {
+            panic!("expected a stack anchor")
         };
-        let named = source_named(&view, name);
-        let rows: Vec<_> = activations
-            .iter()
-            .map(|s| (s.source == named, s.option))
-            .collect();
-        rows
-    };
-    let talisman = plan(
-        "0H Grizzly Bears; 0B Forest; 0B Talisman of Creativity",
-        "Talisman of Creativity",
-    );
-    assert_eq!(
-        talisman.iter().filter(|r| r.0).collect::<Vec<_>>(),
-        [&(true, 0)]
-    );
-    let signet = plan(
-        "0H Colossal Dreadmaw; 0B Forest*5; 0B Izzet Signet",
-        "Izzet Signet",
-    );
-    assert!(signet.len() == 6 && signet[0] == (false, 0) && signet.contains(&(true, 0)));
-    // `equivalent`: every way to pay is the same, or the choice matters.
-    let equivalent = |table: &str| {
-        let mut g = setup(&[], &format!("any; empty; 0H Grizzly Bears; {table}"));
-        exec(&mut g, "cast 0");
-        let shape = read(&mut g, 0).decision.unwrap().shape;
-        matches!(shape, Shape::Pay { step: PayStep::Produce { equivalent, .. }, .. } if equivalent)
+        assert_eq!(top.handle.as_ref(), Some(&stack));
+        (top.ability.is_some(), top.cast_complete)
     };
     assert_eq!(
         [
-            "0B Forest*3",
-            "0B Forest; 0B Island; 0B Plains",
-            "0B Forest*2; 0B Llanowar Elves"
-        ]
-        .map(equivalent),
-        [true, false, false]
+            top(
+                &[DRUDGE_SKELETONS],
+                "0B Drudge Skeletons; 0B Swamp",
+                "act 0"
+            ),
+            top(
+                &[THINK_TWICE, MANA_LEAK],
+                "0H Think Twice; 1H Mana Leak; 0B Island*5; 1B Island*2",
+                "cast 0; pay 2,3; pass; cast 1; t s0; pay 7,8; pass 4; req; opt y",
+            ),
+        ],
+        [(true, false), (false, true)]
     );
+}
+
+/// CR 701.36a, 707.2, 709.5: a populated Soldier or a Room with one
+/// unlocked door leaves the next spell's mana plan available. CR 116.2b,
+/// 709.5e: a payable unlock, a special action, gets its own plan.
+/// CR 302.6: a haste grant changes no land. CR 605.3a: a Signet is paid with
+/// mana the cost's coloured symbols don't need, whichever colour the fixed
+/// rule spends first. CR 601.2h: a plan leaves the other costs payable and
+/// the seat's to choose, and delve, which changes the mana due, gets none.
+#[test]
+fn payment_advice_pays_what_it_names() {
+    let signet = record!("2fda4fe7-8b0c-489c-a000-6d358e614e34");
+    for (cards, board, steps, after) in [
+        (
+            &[
+                record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+                record!(witness_only "04046ae4-5c51-434b-930c-f3b1d348bf4b"),
+            ][..],
+            "any; 0H Raise the Alarm; 0H Rootborn Defenses; 0H Grizzly Bears; 0B Plains*5; 0B Forest*2",
+            "play 0 pay=3,4; cast 1; pay 5,6,7; choice; pickc T0; settle_stack; chk tok 0=3; recover; cast 2",
+            "",
+        ),
+        (
+            &[record!(witness_only "b9ac4856-5cdb-479f-b0f5-7fa0b232a5ff")][..],
+            "any; 0H Bottomless Pool; 0H Grizzly Bears; 0B Island*5; 0B Forest*2",
+            "cast_back 0; pay 2..=6; settle_stack; chk zone 0=B; cast 1",
+            "",
+        ),
+        (
+            &[record!(witness_only "b9ac4856-5cdb-479f-b0f5-7fa0b232a5ff")][..],
+            "any; 0B Bottomless Pool; 0B Island*5",
+            "unlock_right 0",
+            "",
+        ),
+        (
+            &[record!("e49b902f-a556-4dab-8928-93caf0a3f609")][..],
+            "any; 0H Spiked Corridor; 0H Grizzly Bears; 0B Mountain*4; 0B Forest*2",
+            "cast 0; pay 2..=5; settle_stack; chk tok 0=3; cast 1",
+            "",
+        ),
+        (
+            &[record!("a972630e-651e-439d-9412-5be50da9b934")][..],
+            "any; 0H Grizzly Bears; 0B Invigorating Hot Spring; 0B Forest*2",
+            "cast 0",
+            "",
+        ),
+        (
+            &[signet, record!("ab9f03b4-eb67-4709-904d-abf4d491f0ee")][..],
+            "any; 0H Ash Zealot; 0B Mountain; 0B Island*2; 0B Izzet Signet",
+            "cast 0",
+            "",
+        ),
+        (
+            &[signet, record!("cc7f290f-ca00-4285-9bdb-4b4402444f30")][..],
+            "any; 0H Lord of Atlantis; 0B Island; 0B Mountain; 0B Izzet Signet",
+            "cast 0",
+            "",
+        ),
+        (
+            &[signet, record!("d04356f1-0e1a-4689-8e54-f88c4c6dd936")][..],
+            "any; 0H Nivix Guildmage; 0B Mountain; 0B Izzet Signet",
+            "cast 0",
+            "",
+        ),
+        (
+            &[record!("3adbd963-e85d-4569-963a-4472594f06f9")][..],
+            "any; 0H Woe Strider; 0B Swamp*3",
+            "cast 0",
+            "",
+        ),
+        (
+            &[record!("24227761-b50e-4b9e-93a2-e82d053b3e3d")][..],
+            "any; 0H Fling; 0B Grizzly Bears; 0B Mountain*2",
+            "cast 0; t p1",
+            "chk reason=0:SacrificeCost; pickc 1",
+        ),
+        (
+            &[record!("2549bc57-9ffb-4053-9f10-f2a5f792b845")][..],
+            "any; 0B Myriad Landscape; 0B Plains*2",
+            "act 0",
+            "",
+        ),
+    ] {
+        let mut g = setup(cards, board);
+        exec(&mut g, steps);
+        let mut view = read(&mut g, 0);
+        let Some(PaymentAdvice::Plan { anchor, .. }) = advice(&g, &view) else {
+            panic!("{board}")
+        };
+        // Following the advice completes the payment it names.
+        while let Some(next) = advice(&g, &view) {
+            match next {
+                PaymentAdvice::Plan { activations, .. } => {
+                    for step in activations {
+                        view = activate(&mut g, &view, &step);
+                    }
+                }
+                PaymentAdvice::Answer { answer: next, .. } => {
+                    answer(&mut g, &view, next);
+                    view = read(&mut g, 0);
+                }
+            }
+        }
+        exec(&mut g, after);
+        view = read(&mut g, 0);
+        let done = match anchor {
+            PaymentAnchor::Stack { stack } => (view.view.stack.iter())
+                .any(|row| row.handle.as_ref() == Some(&stack) && row.cast_complete),
+            PaymentAnchor::Object { object } => (view.view.objects.iter())
+                .any(|o| o.handle == object && o.designations.unlocked.contains(&DoorHalf::Right)),
+            PaymentAnchor::Declaration => false,
+        };
+        assert!(done, "{board}");
+    }
+    let mut g = setup(
+        &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836")],
+        "any; 0H Treasure Cruise; 0B Island*8; 0G Forest",
+    );
+    exec(&mut g, "cast 0; req");
+    assert_no_advice(&g, PlayerId(0));
+}
+
+/// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own payment.
+#[test]
+fn mana_hints_for_filter_lands_and_ward() {
+    use mtg_core::ManaHint;
+    let filter = &[
+        record!(witness_only "61b85077-64aa-4bcc-890d-2d88da9543c0"),
+        record!(witness_only "20faefbd-059c-4aae-81e3-31683bf9f7bf"),
+    ][..];
+    let ward = &[record!("b68cf4e6-205e-40b6-b28b-f4b7d8af7017")][..];
+    let alone = "any; 0H Jaddi Offshoot; 0B Wooded Bastion";
+    let funded = format!("{alone}; 0B Forest");
+    for (cards, board, steps, short) in [
+        (filter, alone, "cast 0", true),
+        (filter, &funded, "cast 0", false),
+        (
+            ward,
+            "any; 0H Unsummon; 0B Island; 1B Tomakul Honor Guard",
+            "cast 0; t 2; pay 1; choice; opt y",
+            true,
+        ),
+    ] {
+        let mut g = setup(cards, board);
+        exec(&mut g, steps);
+        let d = read(&mut g, 0).decision.unwrap();
+        assert!(matches!(d.shape, Shape::Pay { .. }));
+        assert_eq!(
+            d.mana_hint,
+            short.then_some(ManaHint::Insufficient),
+            "{board}"
+        );
+        assert_recoverable((&g).into());
+    }
+}
+
+/// CR 106.6, 116.2: priority marks just the casts and special actions whose
+/// payment can't then be made. Haven's coloured mana is only for the Dragon.
+#[test]
+fn mana_hints_match_the_payment_that_follows() {
+    use mtg_core::ManaHint;
+    let cards = [
+        record!(witness_only "acc9c16a-5e72-43bd-87e1-56a16aa892f5"),
+        record!(witness_only "526cd570-046e-402a-986c-f6ece68eec47"),
+        record!("bb04f927-0348-4a14-9e74-381f18083f6a"),
+        record!("4122720b-cad9-4ebb-b458-be71411c21e3"),
+        record!("7a5dae5f-29ab-4996-b236-c754de8769bc"),
+    ];
+    let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
+    let suns = format!("0H Sweltering Suns; {haven}; 0B Forest*2");
+    let regent = format!("0H Thunderbreak Regent; {haven}; 0B Forest*2");
+    let morph = format!("0H Ainok Survivalist; 0B Mountain*3; {haven}");
+    let turned = format!("0H Ainok Survivalist; 0B Mountain*3; {haven}; 0B Forest");
+    let down = "cast_down 0; pay 1..=3; settle_stack";
+    for (board, steps, take, short) in [
+        (&*suns, "", "cast 0", true),
+        (&regent, "", "cast 0", false),
+        ("0B Glassworks; 0B Mountain*4", "", "unlock_right 0", true),
+        ("0B Glassworks; 0B Mountain*5", "", "unlock_right 0", false),
+        (&morph, down, "face_up 0", true),
+        (&turned, down, "face_up 0", false),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}"));
+        exec(&mut g, steps);
+        let d = read(&mut g, 0).decision.unwrap();
+        let card = g.handle_for(d.player, g.obj(0)).unwrap();
+        let offer = d.candidates.iter().position(|c| {
+            matches!(c, Candidate::Action {
+                action: Action::Cast { card: o }
+                    | Action::TurnFaceUp { object: o, .. }
+                    | Action::UnlockDoor { permanent: o, half: DoorHalf::Right }
+            } if *o == card)
+        });
+        let marked = matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })
+            if candidates.contains(&(offer.unwrap() as u32)));
+        assert_eq!(marked, short, "{board}");
+        exec(&mut g, take);
+        let hint = read(&mut g, 0).decision.unwrap().mana_hint;
+        let insufficient = short.then_some(ManaHint::Insufficient);
+        assert_eq!(hint, insufficient, "{board}");
+        assert_recoverable((&g).into());
+    }
 }

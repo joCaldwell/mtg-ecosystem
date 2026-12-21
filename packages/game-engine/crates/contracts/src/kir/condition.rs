@@ -155,6 +155,14 @@ fn require(ok: bool, what: &str) -> Result<(), KirError> {
     if ok { Ok(()) } else { Err(unread(what)) }
 }
 
+/// CR 601.2a, 113.7a: the source of an own-cast trigger is a spell, and the
+/// trigger may outlive it. The trigger's condition reader has no facts of a
+/// spell, so a condition about that source is refused. One about the cast
+/// itself ("if it was kicked") reads the turn's history instead.
+fn trigger_source(pattern: &EventPattern) -> Result<(), KirError> {
+    require(!pattern.casts_source(), "own_cast_source")
+}
+
 struct Checker<'a> {
     site: CondSite<'a>,
     vars: Vec<u32>,
@@ -208,8 +216,8 @@ impl Checker<'_> {
                 set: SetExpr::One {
                     object: Ref::Source,
                 },
-            } if matches!(self.site, CondSite::Trigger { .. }) => Ok(()),
-            Cond::Exists { set } => match (self.site, attached_to_source(set)) {
+            } if let CondSite::Trigger { pattern } = self.site => trigger_source(pattern),
+            Cond::Exists { set } => match (self.site, attachment_condition(set, self.site)) {
                 (CondSite::Static | CondSite::Rule { source: true }, Some(rest)) => self.set(&rest),
                 _ => self.set(set),
             },
@@ -235,15 +243,38 @@ impl Checker<'_> {
                 _ => self.player(players),
             },
             Cond::Among { player, players } => match self.site {
+                // CR 508.5, 603.4: one recorded defender per attacker.
+                // A grouped declaration need not name that player.
+                CondSite::Trigger { pattern }
+                    if *player == PlayerExpr::event(EventPlayerRole::DefendingPlayer)
+                        && *players == PlayerExpr::you(Context::Triggered) =>
+                {
+                    require(
+                        pattern.alternatives().all(|event| {
+                            matches!(
+                                event,
+                                EventPattern::Attacks { .. }
+                                    | EventPattern::AttacksUnblocked { .. }
+                                    | EventPattern::BecomesBlocked { .. }
+                            )
+                        }),
+                        "player",
+                    )
+                }
                 CondSite::Resolution { scope } => scope.membership(player, players, negated),
                 _ => Err(unread("player_membership")),
             },
-            // CR 726.3: the holder set is read at every admitting site; it
-            // may be empty, a definite false (CR 726.1). Activation and
-            // entry have no consumer; a duration's (Garland, Royal
-            // Kidnapper's "as long as they're the monarch") reads an event
-            // player the effect does not bind yet (CAP-5 PR 3).
-            Cond::Designated { players, .. } => match self.site {
+            // CR 726.3, 702.131c, 602.5: at activation test only the activator.
+            Cond::Designated {
+                players,
+                designation,
+            } => match self.site {
+                CondSite::Activation { .. } => match designation {
+                    PlayerDesignation::Monarch | PlayerDesignation::CitysBlessing => require(
+                        *players == PlayerExpr::you(Context::Activated),
+                        "designation",
+                    ),
+                },
                 CondSite::Static | CondSite::Rule { .. } => {
                     require(super::statics::player_is_bound(players), "designation")
                 }
@@ -252,10 +283,9 @@ impl Checker<'_> {
                     players.is_you() || designation_domain(players),
                     "designation",
                 ),
-                CondSite::Activation { .. }
-                | CondSite::Entry
-                | CondSite::Duration { .. }
-                | CondSite::SpellAnnouncement => Err(unread("designation")),
+                CondSite::Entry | CondSite::Duration { .. } | CondSite::SpellAnnouncement => {
+                    Err(unread("designation"))
+                }
             },
             Cond::Satisfies { object, filter } => {
                 let absent = self.satisfies(object, filter)?;
@@ -289,6 +319,9 @@ impl Checker<'_> {
     /// an event participant the core records for this pattern.
     fn player(&self, player: &PlayerExpr) -> Result<(), KirError> {
         let bound = match player {
+            PlayerExpr::Is {
+                who: Ref::AttachedPlayer,
+            } => return require(false, "enchanted player in condition"),
             _ if player.is_you() => true,
             PlayerExpr::Is {
                 who: Ref::BoundVar { id },
@@ -439,12 +472,22 @@ impl Checker<'_> {
                     self.player(of)?;
                     require(card_pred(filter), "graveyard_filter")
                 }
+                // CR 107.3m, 603.4: a self-entry trigger reads the X of the
+                // spell that became its source, zero for any other entry.
+                value
+                    if value.is_announced_x()
+                        && matches!(self.site, CondSite::Trigger { pattern }
+                        if *pattern == EventPattern::self_enters()) =>
+                {
+                    Ok(())
+                }
                 // CR 608.2h, 702.30a: the source's control interval, absent
                 // when "you" no longer control it.
                 Amount::UpkeepsInControl {
                     object: Ref::Source,
                     player,
-                } if matches!(self.site, CondSite::Trigger { .. }) => {
+                } if let CondSite::Trigger { pattern } = self.site => {
+                    trigger_source(pattern)?;
                     self.player(player)?;
                     return Ok(true);
                 }
@@ -550,8 +593,9 @@ impl Checker<'_> {
                 }
                 // CR 607.2a, 406.3: the cards in exile linked to the source
                 // of a mana ability; a face-down card is counted, unseen.
-                SetExpr::LinkedExile {}
-                    if matches!(self.site, CondSite::Activation { source: true }) =>
+                SetExpr::LinkedExile { filter }
+                    if filter.is_empty()
+                        && matches!(self.site, CondSite::Activation { source: true }) =>
                 {
                     Ok(())
                 }
@@ -583,6 +627,18 @@ impl Checker<'_> {
     fn satisfies(&self, object: &Ref, filter: &Pred) -> Result<bool, KirError> {
         require(!filter.0.is_empty(), "satisfies")?;
         match (self.site, object) {
+            // CR 717.2a: the bar and its grant read only the source's level.
+            (CondSite::Static | CondSite::Activation { source: true }, Ref::Source)
+                if matches!(
+                    filter.0.as_slice(),
+                    [Atom::ClassLevel {
+                        cmp: Cmp::Exactly | Cmp::AtLeast,
+                        level: 1..
+                    }]
+                ) =>
+            {
+                Ok(false)
+            }
             // CR 701.37b, 110.5: a persistent marker or the tap status,
             // independent of continuous layers.
             (CondSite::Static, Ref::Source)
@@ -602,7 +658,8 @@ impl Checker<'_> {
             // match the source may have left the battlefield.
             // CR 702.62b: and its own counters of one kind, read live in
             // the zone it functions in ("if this card is suspended").
-            (CondSite::Trigger { .. }, Ref::Source) => {
+            (CondSite::Trigger { pattern }, Ref::Source) => {
+                trigger_source(pattern)?;
                 let rest = Pred(
                     filter
                         .0
@@ -617,6 +674,18 @@ impl Checker<'_> {
                 require(
                     rest.0.is_empty() || facts_pred(&rest, 0, Subject::Source),
                     "source_filter",
+                )?;
+                Ok(true)
+            }
+            // CR 603.4, 608.2h: an event object every branch binds on the
+            // battlefield, measured as it is now or as it last existed at
+            // both checks, against fixed or source-stat bounds.
+            (CondSite::Trigger { pattern }, Ref::EventObject { role })
+                if pattern.supplies_battlefield_object(*role) =>
+            {
+                require(
+                    facts_pred(filter, 0, Subject::EventObject),
+                    "event_object_filter",
                 )?;
                 Ok(true)
             }
@@ -708,18 +777,25 @@ impl Checker<'_> {
             CondSite::Static => require(query.static_read(), "history"),
             // CR 903.8: casts from the command zone, or a turn window.
             CondSite::Rule { .. } if query.command_zone_casts() => Ok(()),
-            // CR 608.2h: read as the resolving condition is checked; only
-            // rows the sampled world keeps, for the controller or a filter's
-            // member. Opponent and any-player reads keep departed seats'
-            // rows (CR 800.4a) and stay refused.
+            // CR 608.2i, 800.4i: damage already dealt to one opponent
+            // still counts if they left the game before resolution.
             CondSite::Resolution { .. } => {
                 require(
                     query.window == HistoryWindow::Turn
                         && query.event.sampled()
                         && match query.player {
                             HistoryPlayer::Controller | HistoryPlayer::BoundVar { .. } => true,
+                            HistoryPlayer::Opponents => {
+                                matches!(query.event, HistoryEvent::Damage { .. })
+                                    && matches!(
+                                        query.aggregate,
+                                        HistoryAggregate::Exists {}
+                                            | HistoryAggregate::MaxPerPlayer {
+                                                field: Some(HistoryField::Amount {})
+                                            }
+                                    )
+                            }
                             HistoryPlayer::Any
-                            | HistoryPlayer::Opponents
                             | HistoryPlayer::EventPlayer
                             | HistoryPlayer::CandidateController => false,
                         },
@@ -803,8 +879,13 @@ impl Cond {
             return None;
         };
         let (query, value) = committed_cast(left, *cmp, right)?;
-        (*query == HistoryQuery::own_cast_from(HistoryZone::OwnHand) && *value == Quantity::from(1))
-            .then_some((query, positive))
+        ((*query == HistoryQuery::own_cast_from(HistoryZone::OwnHand)
+            || (positive
+                && query
+                    .paid_identity()
+                    .is_some_and(|id| *query == HistoryQuery::paid_cost(id))))
+            && *value == Quantity::from(1))
+        .then_some((query, positive))
     }
 }
 
@@ -841,6 +922,26 @@ fn departure_role(pattern: &EventPattern, role: super::EventObjectRole) -> Resul
     )
 }
 
+/// CR 107.1b, 208.3: a fixed value, or the source's power or toughness
+/// (signed or not), or a sum of those.
+fn source_bound(value: &Amount, depth: usize) -> bool {
+    match value {
+        Amount::Fixed { .. } => true,
+        Amount::StatOf {
+            object: Ref::Source,
+            stat,
+        }
+        | Amount::SignedStatOf {
+            object: Ref::Source,
+            stat,
+        } => matches!(stat, super::Stat::Power | super::Stat::Toughness),
+        Amount::Sum { terms } => {
+            depth == 0 && (2..=4).contains(&terms.len()) && terms.iter().all(|t| source_bound(t, 1))
+        }
+        _ => false,
+    }
+}
+
 fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {
     for atom in &filter.0 {
         if let Atom::ControlledBy { player } = atom {
@@ -849,9 +950,9 @@ fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {
     }
 }
 
-/// A battlefield set whose filter names the source as its one top-level
-/// attachment host, without that atom; `None` for any other set.
-fn attached_to_source(set: &SetExpr) -> Option<SetExpr> {
+/// CR 301.5a, 303.4b: strip the one top-level attachment relation
+/// answered by the static source. Only battlefield rules read its host.
+fn attachment_condition(set: &SetExpr, site: CondSite<'_>) -> Option<SetExpr> {
     let SetExpr::Matching {
         zone: ZoneExpr::Battlefield,
         filter,
@@ -859,7 +960,18 @@ fn attached_to_source(set: &SetExpr) -> Option<SetExpr> {
     else {
         return None;
     };
-    let host = |atom: &Atom| matches!(atom, Atom::AttachedTo { host: Ref::Source });
+    let host = |atom: &Atom| {
+        matches!(atom, Atom::AttachedTo { host: Ref::Source })
+            || matches!(
+                (site, atom),
+                (
+                    CondSite::Rule { source: true },
+                    Atom::Is {
+                        object: Ref::AttachedTo
+                    }
+                )
+            )
+    };
     (filter.0.iter().filter(|atom| host(atom)).count() == 1).then(|| {
         SetExpr::battlefield(Pred(
             filter
@@ -877,15 +989,19 @@ fn attached_to_source(set: &SetExpr) -> Option<SetExpr> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Subject {
     Board,
-    DurationBoard { recipient: Option<u32> },
+    DurationBoard {
+        recipient: Option<u32>,
+    },
     Source,
     Departure,
+    /// A live event object, which may also be bounded by the source's stats.
+    EventObject,
 }
 
 /// CR 301.5, 303.4b, 611.2c: an attachment atom names a host only at the
 /// top level of a duration's battlefield set, where that host is the
 /// effect's captured recipient, or of a static's battlefield Exists, where
-/// it is the source ([`attached_to_source`] strips that one before this).
+/// it is the source ([`attachment_condition`] strips that one before this).
 fn attachment_hosts(filter: &Pred, subject: Subject) -> Result<(), KirError> {
     fn nested(filter: &Pred) -> bool {
         filter.0.iter().any(|atom| match atom {
@@ -918,17 +1034,24 @@ fn attachment_hosts(filter: &Pred, subject: Subject) -> Result<(), KirError> {
 fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
     filter.0.len() <= 16
         && filter.0.iter().all(|atom| match atom {
+            Atom::ClassLevel { .. } => false,
             Atom::Type { .. }
             | Atom::NotType { .. }
             | Atom::Legendary
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            | Atom::ManaCostX {}
             | Atom::Color { .. }
             | Atom::NotColor { .. } => true,
             Atom::AnyType { kinds } => !kinds.is_empty(),
             Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
                 crate::cast_subtype::subtype_spelling(subtype)
+            }
+            Atom::Power { value, .. } | Atom::Toughness { value, .. }
+                if subject == Subject::EventObject =>
+            {
+                source_bound(value, 0)
             }
             Atom::Power { value, .. }
             | Atom::Toughness { value, .. }
@@ -944,13 +1067,22 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             // trigger's source incarnation.
             Atom::IsNot {
                 object: Ref::Source,
-            } if subject == Subject::Departure => true,
-            // The frozen departure domain is limited to characteristics.
-            _ if subject == Subject::Departure => false,
+            } if matches!(subject, Subject::Departure | Subject::EventObject) => true,
+            Atom::FaceUp | Atom::FaceDown => matches!(subject, Subject::Board | Subject::Departure),
+            // CR 603.10a, 608.2h: only a departure retains the last-known
+            // keywords in ObjectBefore for both intervening-if reads.
+            _ if subject == Subject::EventObject
+                || (subject == Subject::Departure
+                    && !matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. })) =>
+            {
+                false
+            }
+            atom if atom.unreadable_attack() => false,
             Atom::Designated { .. }
             | Atom::Tapped
             | Atom::Untapped
-            | Atom::Attacking
+            | Atom::Attacking { .. }
+            | Atom::Unblocked
             | Atom::Blocking
             | Atom::Token
             | Atom::NotToken
@@ -999,7 +1131,7 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
 pub(crate) fn object_facts_pred(filter: &Pred) -> bool {
     fn combat(filter: &Pred) -> bool {
         filter.0.iter().any(|atom| match atom {
-            Atom::Attacking | Atom::Blocking => true,
+            Atom::Attacking { .. } | Atom::Unblocked | Atom::Blocking => true,
             Atom::AnyOf { alternatives } => alternatives.iter().any(combat),
             _ => false,
         })
@@ -1037,6 +1169,7 @@ fn permanent_atom(atom: &Atom) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::ManaCostX {}
         | Atom::Named { .. }
         | Atom::NotNamed { .. }
         | Atom::Color { .. }
@@ -1046,6 +1179,8 @@ fn permanent_atom(atom: &Atom) -> bool {
         | Atom::Designated { .. }
         | Atom::Tapped
         | Atom::Untapped
+        | Atom::FaceUp
+        | Atom::FaceDown
         | Atom::Keyword {
             keyword: KeywordAbility::Flying,
         } => true,

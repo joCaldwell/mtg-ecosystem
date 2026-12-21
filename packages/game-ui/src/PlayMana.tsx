@@ -1,11 +1,7 @@
-import { useState } from 'react';
-import { amountIsZero, PLAY_MANA, type PlayAmount, type PlayManaColor, type PlayManaPool } from './play-model.ts';
+import { SYMBOL_BASE } from './symbol-base.ts';
+import { useState, type CSSProperties } from 'react';
+import { amountIsZero, MANA_NAMES, PLAY_MANA, spokenMana, type PlayAmount, type PlayManaColor, type PlayManaPool } from './play-model.ts';
 import styles from './PlayMana.module.css';
-
-const NAMES: Record<PlayManaColor, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
-// Scryfall's own symbol drawings, as the deck builder shows them. The
-// coloured disc under each stays when one cannot load.
-const SYMBOLS = 'https://svgs.scryfall.io/card-symbols/';
 
 interface Slot {
   readonly color: PlayManaColor;
@@ -28,33 +24,78 @@ function slots(pool: PlayManaPool): Slot[] {
 
 /** "2 Red mana", then each restricted part on its own line with its use. */
 function slotTitle(slot: Slot): string {
-  return [`${slot.total} ${NAMES[slot.color]} mana`, ...slot.restricted.map((unit) => `${unit.amount} restricted: ${unit.label}`)].join('\n');
+  return [`${slot.total} ${MANA_NAMES[slot.color]} mana`, ...slot.restricted.map((unit) => `${unit.amount} restricted: ${unit.label}`)].join('\n');
 }
 
-export function PlayManaSymbol({ color }: { color: PlayManaColor }) {
-  const [loaded, setLoaded] = useState(false), [failed, setFailed] = useState(false);
-  return <span className={styles.symbol} data-color={color} data-loaded={loaded || undefined} aria-hidden="true">
-    {!failed && <img src={`${SYMBOLS}${color}.svg`} alt="" width={16} height={16} decoding="async" draggable={false}
-      onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />}
+/** A mana symbol's file name: a cost token without braces or slashes,
+ * as `G`, `GW` (from `G/W`), `2W`, `BP`, `X` or `12`. */
+export function manaSymbolCode(token: string): string {
+  return token.replace(/[{}/]/g, '').toUpperCase();
+}
+
+/** One real mana symbol (the vendored set). `state` shows on the symbol:
+ * `on` chosen or paid (bright), `owed` still to pay (dim), `no` not
+ * payable (greyed). If the file cannot load, a disc in the symbol's first
+ * colour stays, with the token written on it unless it is one colour. */
+export function PlayManaSymbol({ symbol, state, label }: {
+  symbol: string;
+  state?: 'on' | 'owed' | 'no' | undefined;
+  /** Names the symbol for assistive technology; hidden without it. */
+  label?: string | undefined;
+}) {
+  const code = manaSymbolCode(symbol);
+  const [loaded, setLoaded] = useState(false), [failed, setFailed] = useState<string | null>(null);
+  const color = PLAY_MANA.find((c) => c === code[0]);
+  return <span className={styles.symbol} data-color={color} data-state={state} data-loaded={(loaded && failed !== code) || undefined}
+    {...label ? { role: 'img', 'aria-label': label, title: label } : { 'aria-hidden': true }}>
+    {failed !== code ? <img key={code} src={`${SYMBOL_BASE}${code}.svg`} alt="" width={16} height={16} decoding="async" draggable={false}
+      onLoad={() => setLoaded(true)} onError={() => setFailed(code)} />
+      : code.length > 1 || !color ? <span className={styles.number}>{code}</span> : null}
   </span>;
 }
 
-/** A cost keeps its own symbol as contributions fill the disc. */
+/** Text with each `{…}` cost token drawn as its real symbol, as an
+ * engine label like `{G}` or `Pay {2}{U}`. Other text stays as written. */
+export function PlayManaText({ text }: { text: string }) {
+  // A run of symbols ("{3}{U}") is one cost and never wraps inside.
+  const parts = text.split(/((?:\{[^{}]+\})+)/g).filter(Boolean);
+  if (parts.length === 1 && !parts[0]!.startsWith('{')) return <>{text}</>;
+  return <span className={styles.text} aria-label={spokenMana(text)} role="img">
+    {parts.map((part, i) => /^(?:\{[^{}]+\})+$/.test(part)
+      ? <span key={i} className={styles.run}>{part.match(/\{[^{}]+\}/g)!.map((symbol, j) => <PlayManaSymbol key={j} symbol={symbol} />)}</span>
+      : <span key={i} aria-hidden="true">{part}</span>)}
+  </span>;
+}
+
+/** A colour indicator (CR 204.1): a disc per colour, as printed beside the
+ * type line. `hidden` when a text face beside it already says so. */
+export function PlayColorIndicator({ colors, className, hidden = false }: { colors: readonly PlayManaColor[]; className?: string | undefined; hidden?: boolean }) {
+  return <span className={`${styles.indicator} ${className ?? ''}`} style={{ '--game-colors': colors.length } as CSSProperties}
+    {...hidden ? { 'aria-hidden': true } : { role: 'img', 'aria-label': `Color indicator: ${colors.map((c) => MANA_NAMES[c]).join(', ')}` }}>
+    {colors.map((c) => <i key={c} data-color={c} />)}
+  </span>;
+}
+
+/** A cost symbol, as the real symbol for any token (`3`, `G`, `G/W`, `X`):
+ * dim while owed, bright once paid. A generic symbol paid in part shows its
+ * contributions as a bar under it, one colour each. */
 export function PlayCostPip({ symbol, fill, dotted }: {
   symbol: string;
   fill?: readonly { color: PlayManaColor; percent: number }[];
   dotted?: boolean;
 }) {
+  const paid = fill?.reduce((sum, part) => sum + part.percent, 0) ?? null;
+  const state = paid === null ? undefined : paid >= 100 ? 'on' : 'owed';
   return <span className={styles.pip} data-suggested={dotted || undefined} aria-hidden="true">
-    {!!fill?.length && <span className={styles.fill}>
-      {fill.map(({ color, percent }) => <i key={color} data-color={color} style={{ width: `${percent}%` }} />)}
+    <PlayManaSymbol symbol={symbol} state={state} />
+    {paid !== null && paid > 0 && paid < 100 && <span className={styles.fill}>
+      {fill!.map(({ color, percent }) => <i key={color} data-color={color} style={{ width: `${percent}%` }} />)}
     </span>}
-    <span>{symbol}</span>
   </span>;
 }
 
 function SlotBody({ slot }: { slot: Slot }) {
-  return <><PlayManaSymbol color={slot.color} /><span className={styles.count}>{slot.total}</span></>;
+  return <><PlayManaSymbol symbol={slot.color} /><span className={styles.count}>{slot.total}</span></>;
 }
 
 /** A player's whole pool in six fixed slots, W U B R G then C: zeros dim
@@ -101,6 +142,11 @@ export function PlayManaChips({ pool, owner }: { pool: PlayManaPool | undefined;
     {held.map((slot) => <span key={slot.color} className={styles.chip} data-restricted={slot.restricted.length > 0 || undefined}
       title={slotTitle(slot)} role="img" aria-label={slotTitle(slot)}><SlotBody slot={slot} /></span>)}
   </span>;
+}
+
+/** What a pool holds, in words: "2 Red mana, 1 Green mana". */
+export function poolWords(pool: PlayManaPool): string {
+  return slots(pool).filter((slot) => !amountIsZero(slot.total)).map(slotTitle).join(', ');
 }
 
 /** Whether a pool holds any mana. */

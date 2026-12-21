@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { testThreads, engineCheckPlans, expectedTestTargets, parseCheckArguments, runCheckPhases, measuredCommand, nativeEnvironment, nativeLock, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
-import { cargoRuntimeEnv, changedPaths, gateSelection, parsePackageId, runFastGate } from "./check-engine-fast-gate.ts";
+import { cargoRuntimeEnv, changedPaths, clippyExclusions, gateSelection, parsePackageId, runFastGate, rustGateCacheKey } from "./check-engine-fast-gate.ts";
 
 const commitArgs = ["-c", "commit.gpgsign=false", "-c", "user.name=Focused test", "-c", "user.email=focused@example.invalid", "commit", "--quiet", "-m", "fixture"];
 
@@ -16,13 +16,14 @@ test("plans: one feature shape, cache admission under the lock, harness suites i
   assert.throws(() => parseCheckArguments(["--gat"]), /Unknown/);
   assert.throws(() => parseCheckArguments(["--gate", "--check"]), /exactly one/);
   const shape = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
+  const checkShape = ["--locked", "--workspace", "--features", "mtg-core/testkit,mtg-witness/scenario-capture"];
   const production = ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"];
   const cargo = (name: keyof typeof engineCheckPlans) => engineCheckPlans[name].phases.filter(phase => phase.command === "cargo").map(phase => phase.args);
-  assert.deepEqual(cargo("check"), [["check", ...shape, "--all-targets"], production]);
+  assert.deepEqual(cargo("check"), [["check", ...checkShape, "--lib", "--bins", "--tests", "--examples"], production]);
   assert.deepEqual(cargo("gate"), [
-    ["clippy", ...shape, "--all-targets", "--", "-D", "warnings"],
+    ["clippy", ...checkShape, "--lib", "--bins", "--tests", "--examples", "--", "-D", "warnings"],
     ["test", ...shape, "--tests", "--", testThreads],
-    ["test", ...shape, "--doc", "--", testThreads],
+    ["test", "--locked", "-p", "mtg-core", "--features", "mtg-core/testkit", "--doc", "--", testThreads],
   ]);
   assert.deepEqual(cargo("slow"), [
     production,
@@ -36,7 +37,7 @@ test("plans: one feature shape, cache admission under the lock, harness suites i
     "check-cached-tests", "deck-harness-tests", "rework-sweep-tests", "review-diff-tests", "archive-cut-tests", "stage-deck-tests",
     "blocker-probe-tests", "documentation-tests"];
   assert.deepEqual(labels("check"), ["cache-preflight", ...guards, "format", "rust-check", "production-check"]);
-  assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "archive-parser", "format", "clippy", "workspace-tests", "review-diff", "doc-tests", ...suites]);
+  assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "archive-parser", "client-typecheck", "format", "clippy", "workspace-tests", "review-diff", "doc-tests", ...suites]);
   assert.deepEqual(labels("slow"), ["cache-preflight", ...guards, "production-check", ...suites, "slow-sim-tests", "full-recovery-tests"]);
   assert.deepEqual(labels("tooling"), [...suites, ...guards]);
   for (const [mode, plan] of Object.entries(engineCheckPlans)) {
@@ -282,7 +283,7 @@ test("cancellation cannot become success when a command handles the signal", asy
 });
 
 test("Cargo must execute each named harness and both authority doctests", async () => {
-  const names = ["cards", "host", "mtg_compiler", "mtg_contracts", "mtg_core", "mtg_env", "mtg_observe", "mtg_view", "mtg_server", "mtg_sim", "recovery", "rules"];
+  const names = ["cards", "host", "mtg_compiler", "mtg_env", "mtg_sim", "recovery", "rules"];
   const summary = (passed: number, ignored = 0) =>
     `test result: ok. ${passed} passed; 0 failed; ${ignored} ignored; 0 measured; 0 filtered out`;
   const harness = (name: string, passed = 1) => [
@@ -331,6 +332,17 @@ test("gate selection: guards always run; Rust and other phases run only when the
   assert.deepEqual([...engine.run], [...guards, "clippy", "workspace-tests", "review-diff", "doc-tests", "rework-sweep-tests"]);
   assert.ok(gateSelection(["packages/oracle-parser/src/a.ts"]).run.has("archive-parser"));
   assert.ok(gateSelection(["scripts/test-inputs.py"]).run.has("frozen-input-store"));
+  assert.ok(gateSelection(["packages/game-server/sdk/schema/protocol.schema.json"]).run.has("client-typecheck"));
+  assert.equal(gateSelection(["packages/game-server/sdk/schema/protocol.schema.json"]).rust, true);
+  assert.equal(gateSelection(["packages/game-server/sdk/src/index.ts"]).rust, false);
+  assert.ok(gateSelection(["packages/game-server/sdk/src/index.ts"]).run.has("client-typecheck"));
+  assert.deepEqual(clippyExclusions(null), []);
+  assert.deepEqual(clippyExclusions(["Cargo.toml"]), []);
+  assert.ok(clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-oracle-ast"));
+  assert.ok(!clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-core"));
+  assert.ok(!clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-server"));
+  // A forced uncached gate stores its pass under the same key a later cached rerun looks up.
+  assert.equal(rustGateCacheKey(process.cwd(), { ...process.env, MTG_ENGINE_GATE_NO_CACHE: "1" }), rustGateCacheKey(process.cwd(), process.env));
 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "mtg-engine-selection-"));
   const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: directory }).status, 0);
@@ -469,7 +481,7 @@ process.exit(0);
     assert.equal(diffFail.res.failed, "review-diff");
 
     // 4. The inventory is keyed by package: a missing or relocated target fails before tests run.
-    for (const [extra, failed] of [[{ TEST_OMIT_BIN: "recovery" }, "missing:mtg-core/recovery"], [{ TEST_MOVE_BIN: "rules" }, "missing:mtg-core/rules"]] as const) {
+    for (const [extra, failed] of [[{ TEST_OMIT_BIN: "recovery" }, "missing:mtg-core-tests/recovery"], [{ TEST_MOVE_BIN: "rules" }, "missing:mtg-core-tests/rules"]] as const) {
       const run = await runOnce(extra);
       assert.equal(run.res.code, 1);
       assert.equal(run.res.failed, failed);
@@ -484,6 +496,6 @@ process.exit(0);
     try { crash = await runOnce({ TEST_CRASH_BIN: "recovery" }); } finally { process.stderr.write = write; }
     assert.equal(crash.res.code, 143);
     assert.equal(crash.res.failed, "test:recovery");
-    assert.match(shown.join(""), /FAILED harness mtg-core\/recovery \(SIGTERM\)[\s\S]*stack overflow/);
+    assert.match(shown.join(""), /FAILED harness mtg-core-tests\/recovery \(SIGTERM\)[\s\S]*stack overflow/);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });

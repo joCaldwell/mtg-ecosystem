@@ -113,7 +113,7 @@ fn rakdos_guildmage_and_doubling_season_created_captures() {
                         .unwrap()
                         .values_mut()
                         .next()
-                        .unwrap()["capture"]["created"]
+                        .unwrap()[0]["capture"]["created"]
                         .as_array_mut()
                         .unwrap();
                     assert_eq!(c.len(), 2);
@@ -162,7 +162,7 @@ fn tidal_wave_sacrifices_controlled_walls_after_spell_leaves() {
                         .unwrap()
                         .values_mut()
                         .next()
-                        .unwrap()["creator_program"]["mode"] = 1.into();
+                        .unwrap()[0]["creator_program"]["mode"] = 1.into();
                 },
                 "missing resolution trigger creator program",
             );

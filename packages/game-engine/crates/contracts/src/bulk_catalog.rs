@@ -65,23 +65,24 @@ fn write_definitions(
     mut output: impl Write,
     value: impl Fn(&Definition) -> serde_json::Result<Value>,
 ) -> serde_json::Result<()> {
+    let output: &mut dyn Write = &mut output;
     let write = |output: &mut dyn Write, bytes: &[u8]| {
         output.write_all(bytes).map_err(serde_json::Error::io)
     };
-    write(&mut output, br#"{"definitions":["#)?;
+    write(output, br#"{"definitions":["#)?;
     for (index, definition) in catalog.definitions.iter().enumerate() {
         if index > 0 {
-            write(&mut output, b",")?;
+            write(output, b",")?;
         }
-        serde_json::to_writer(&mut output, &value(definition)?)?;
+        serde_json::to_writer(&mut *output, &value(definition)?)?;
     }
-    write(&mut output, br#"],"rules_edition":"#)?;
-    serde_json::to_writer(&mut output, &catalog.rules_edition)?;
-    write(&mut output, br#","rules_sha256":"#)?;
-    serde_json::to_writer(&mut output, &catalog.rules_sha256)?;
-    write(&mut output, br#","schema_version":"#)?;
-    serde_json::to_writer(&mut output, &catalog.schema_version)?;
-    write(&mut output, b"}")
+    write(output, br#"],"rules_edition":"#)?;
+    serde_json::to_writer(&mut *output, &catalog.rules_edition)?;
+    write(output, br#","rules_sha256":"#)?;
+    serde_json::to_writer(&mut *output, &catalog.rules_sha256)?;
+    write(output, br#","schema_version":"#)?;
+    serde_json::to_writer(&mut *output, &catalog.schema_version)?;
+    write(output, b"}")
 }
 
 /// One bulk definition's source text, in catalog order: the archive source
@@ -196,17 +197,18 @@ pub fn write_provenance_canonical(
     catalog: &Catalog,
     mut output: impl Write,
 ) -> serde_json::Result<()> {
+    let output: &mut dyn Write = &mut output;
     let write = |output: &mut dyn Write, bytes: &[u8]| {
         output.write_all(bytes).map_err(serde_json::Error::io)
     };
-    write(&mut output, br#"{"definitions":["#)?;
+    write(output, br#"{"definitions":["#)?;
     for (index, definition) in catalog.definitions.iter().enumerate() {
         if index > 0 {
-            write(&mut output, b",")?;
+            write(output, b",")?;
         }
-        serde_json::to_writer(&mut output, &detach(&mut definition.clone()))?;
+        serde_json::to_writer(&mut *output, &detach(&mut definition.clone()))?;
     }
-    write(&mut output, b"]}")
+    write(output, b"]}")
 }
 
 /// Immutable, validated IR and its canonical digest for sharing in-process.
@@ -293,6 +295,7 @@ pub struct BulkCardFacts {
 }
 
 /// CR 702.124a, h-m: a partner ability, read from its exact Oracle keyword line.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PartnerAbility {
@@ -457,6 +460,7 @@ impl BulkCardFacts {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BulkIndexRow {
@@ -488,6 +492,7 @@ impl BulkIndex {
     }
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BulkManifest {
@@ -757,61 +762,4 @@ fn validate_index_with(
         return Err("bulk index and manifest outcomes differ".into());
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{canonical, sha256};
-
-    #[test]
-    fn stage1d_streaming_bulk_catalog_matches_canonical_bytes_and_digest() {
-        let mut catalog = Catalog::read(include_str!(
-            "../../../tests/fixtures/expected-match-ir.json"
-        ))
-        .unwrap();
-        for count in [catalog.definitions.len(), 2, 0] {
-            catalog.definitions.truncate(count);
-            let expected = canonical(&catalog).unwrap();
-            let mut bytes = Vec::new();
-            write_catalog_canonical(&catalog, &mut bytes).unwrap();
-            assert_eq!(bytes, expected.as_bytes());
-            let validated = ValidatedCatalog::new(catalog.clone()).unwrap();
-            assert_eq!(validated.digest(), sha256(&bytes));
-            assert!(Arc::ptr_eq(
-                &validated.shared_catalog(),
-                &validated.clone().shared_catalog()
-            ));
-        }
-    }
-
-    #[test]
-    fn provenance_sidecar_detaches_source_text_and_rejects_tampering() {
-        let full = Catalog::read(include_str!(
-            "../../../tests/fixtures/expected-match-ir.json"
-        ))
-        .unwrap();
-        let mut detached = full.clone();
-        let sidecar = BulkProvenance::detach(&mut detached);
-        let (mut catalog_bytes, mut sidecar_bytes) = (Vec::new(), Vec::new());
-        write_detached_catalog_canonical(&full, &mut catalog_bytes).unwrap();
-        write_provenance_canonical(&full, &mut sidecar_bytes).unwrap();
-        assert_eq!(catalog_bytes, canonical(&detached).unwrap().as_bytes());
-        assert_eq!(sidecar_bytes, canonical(&sidecar).unwrap().as_bytes());
-        // Loaders accept only detached catalogs; sidecar readers get the source back.
-        assert!(ValidatedCatalog::detached(detached.clone()).is_ok());
-        assert!(ValidatedCatalog::detached(full.clone()).is_err());
-        assert!(ValidatedCatalog::new(detached.clone()).is_err());
-        let mut attached = detached.clone();
-        sidecar.clone().attach(&mut attached).unwrap();
-        assert_eq!(attached, full);
-        let mut tampered = sidecar;
-        tampered.definitions[0].source_json =
-            tampered.definitions[0]
-                .source_json
-                .replacen("\"name\":\"", "\"name\":\"X", 1);
-        let mut attached = detached;
-        tampered.attach(&mut attached).unwrap();
-        assert!(attached.validate().is_err());
-    }
 }

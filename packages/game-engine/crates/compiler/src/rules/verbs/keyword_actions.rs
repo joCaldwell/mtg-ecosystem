@@ -1,6 +1,7 @@
 //! Resolving keyword actions (CR 701.14, 701.16, 701.34, 701.36).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::compose::vars::BoundId;
 
 /// CR 701.41a: support defines its targets at announcement.
 pub(super) fn support(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instruction, Failure> {
@@ -33,6 +34,67 @@ pub(super) fn support(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
     )))
 }
 
+/// CR 701.39a: bolster N chooses, as it resolves, one creature its
+/// controller controls whose toughness is least or tied for least among
+/// them, and puts N +1/+1 counters on it. Not targeted; a tie is the
+/// controller's choice and with no creature nothing happens.
+pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instruction, Failure> {
+    let count = crate::operands::fixed_positive_amount(amount)?;
+    let you = PlayerExpr::you(cx.context);
+    let yours = || {
+        Pred(vec![
+            Atom::Type {
+                kind: CardKind::Creature,
+            },
+            Atom::ControlledBy {
+                player: you.clone(),
+            },
+        ])
+    };
+    let chosen = cx.vars.bind();
+    let member = cx.vars.bind();
+    let least = Amount::Least {
+        var: member.id(),
+        over: kir::Domain::Objects {
+            set: SetExpr::Matching {
+                zone: kir::ZoneExpr::Battlefield,
+                filter: yours(),
+            },
+        },
+        of: Box::new(Amount::StatOf {
+            object: Ref::BoundVar { id: member.id() },
+            stat: kir::Stat::Toughness,
+        }),
+    };
+    let mut filter = yours();
+    filter.0.push(Atom::Toughness {
+        cmp: Cmp::AtMost,
+        value: least,
+    });
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node: kir::Node::Choose {
+            var: chosen.id(),
+            chooser: kir::ChoiceBy::decision(you.clone()),
+            domain: kir::ChoiceDomain::Objects {
+                set: SetExpr::Matching {
+                    zone: kir::ZoneExpr::Battlefield,
+                    filter,
+                },
+                minimum: Amount::fixed(1),
+                maximum: Amount::fixed(1),
+            },
+            body: Box::new(kir::Node::Do(Verb::put_counters(
+                SetExpr::Pool {
+                    pool: Ref::BoundVar { id: chosen.id() },
+                },
+                kir::CounterKind::PlusOnePlusOne,
+                Amount::Fixed { value: count },
+            ))),
+        },
+    })
+}
+
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     action: &str,
@@ -50,7 +112,6 @@ pub(super) fn lower(
     // address (core `TokenOrigin`). A later performance chooses anew and sees
     // what the earlier ones did; nothing is checked between them, since
     // state-based actions wait until the ability has resolved (CR 704.3).
-    // "X times", "that many times" and a computed count stay refused by name.
     let count = match times {
         None => 1,
         Some(ast::Amount::Fixed(n)) if n.value >= 2 => usize::try_from(n.value)
@@ -58,8 +119,24 @@ pub(super) fn lower(
         Some(ast::Amount::Fixed(_)) => {
             return Err(step("keyword-action", &format!("{action}:count")));
         }
-        Some(_) => {
-            return Err(step("keyword-action", &format!("{action}:count_not_fixed")));
+        // CR 608.2c, 608.2h, 107.1b: a computed count ("X times", "that many
+        // times") is read once as the action begins; the repeat performs one
+        // pass and then N - 1 more, each pass complete before the next, and
+        // N <= 0 performs none.
+        Some(n) => {
+            let n = pilot_amount(cx, n)?;
+            let body = once(cx);
+            return Ok(Instruction::Kernel {
+                source_block: cx.source_block,
+                node: kir::Node::Repeat {
+                    body: Box::new(kir::Node::Seq(vec![body])),
+                    again: kir::Cond::All { conditions: vec![] },
+                    more: Some(Amount::Difference {
+                        minuend: Box::new(n),
+                        subtrahend: Box::new(Amount::fixed(1)),
+                    }),
+                },
+            });
         }
     };
     let mut nodes: Vec<kir::Node> = (0..count).map(|_| once(cx)).collect();
@@ -131,9 +208,9 @@ pub(super) fn time_travel(cx: &mut StepCx<'_>) -> kir::Node {
                             Amount::fixed(1),
                         )),
                         Node::Do(Verb::RemoveCounters {
-                            from: object,
-                            counter: CounterKind::Time,
-                            amount: 1.into(),
+                            from: SetExpr::One { object },
+                            counter: Some(CounterKind::Time),
+                            amount: Some(1.into()),
                         }),
                     ],
                 },
@@ -150,11 +227,12 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
     match action {
         Action::Investigate => kir::Node::Do(Verb::CreateTokens {
             controller: player,
-            count: Amount::fixed(1),
-            token: kir::TokenSpec::Predefined {
-                kind: PredefinedToken::Clue,
-            },
+            parts: vec![kir::TokenPart {
+                count: Amount::fixed(1),
+                token: kir::TokenSpec::Recipe(PredefinedToken::Clue.recipe().clone()),
+            }],
             tapped: false,
+            attacking: None,
         }),
         // CR 701.36a-b, 608.2d: choose a creature token you control, then
         // create a token that's a copy of it; with none, nothing happens.
@@ -178,11 +256,15 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                 },
                 body: Box::new(kir::Node::Do(Verb::CreateTokens {
                     controller: player,
-                    count: Amount::fixed(1),
-                    token: kir::TokenSpec::Copy {
-                        original: kir::Ref::BoundVar { id: chosen.id() },
-                    },
+                    parts: vec![kir::TokenPart {
+                        count: Amount::fixed(1),
+                        token: kir::TokenSpec::Copy {
+                            original: kir::Ref::BoundVar { id: chosen.id() },
+                            exceptions: vec![],
+                        },
+                    }],
                     tapped: false,
+                    attacking: None,
                 })),
             }
         }
@@ -244,9 +326,9 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                         on: SetExpr::Pool {
                             pool: Ref::BoundVar { id: objects.id() },
                         },
-                        players: PlayerExpr::Is {
+                        players: Some(PlayerExpr::Is {
                             who: Ref::BoundVar { id: players.id() },
-                        },
+                        }),
                         amount: Amount::fixed(1),
                     })),
                 }),
@@ -307,6 +389,31 @@ fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Fai
     }
 }
 
+/// The variable each member of a group is bound to, and the group.
+type Group<'a> = Option<(BoundId<'a>, SetExpr)>;
+
+/// The one permanent that performs a keyword action, or the variable bound
+/// to each member of the group that does.
+fn performer<'a>(cx: &mut StepCx<'a>, what: &ast::ObjectRef) -> Result<(Ref, Group<'a>), Failure> {
+    let Some(set) = referent::tapped_for(cx, what) else {
+        return Ok((pilot_object(cx, what)?, None));
+    };
+    let member = cx.vars.bind();
+    Ok((Ref::BoundVar { id: member.id() }, Some((member, set))))
+}
+
+/// CR 701.44d, 701.50c: a group's members act one at a time.
+fn each_in_turn(group: Group<'_>, once: kir::Node) -> kir::Node {
+    match group {
+        None => once,
+        Some((member, set)) => kir::Node::ForEach {
+            var: member.id(),
+            over: kir::Domain::Objects { set },
+            body: Box::new(once),
+        },
+    }
+}
+
 /// CR 701.44a–c: reveal in place. With no land (even an empty library)
 /// the permanent gets its counter before the optional graveyard move.
 pub(super) fn explore(
@@ -315,7 +422,7 @@ pub(super) fn explore(
     times: Option<&ast::Amount>,
 ) -> Result<Instruction, Failure> {
     use kir::{Cond, Destination, InspectSource, InspectVisibility, Node};
-    let object = pilot_object(cx, what)?;
+    let (object, group) = performer(cx, what)?;
     let acting = cx.vars.bind();
     let actor = acting.id();
     let viewer = PlayerExpr::Is {
@@ -354,6 +461,7 @@ pub(super) fn explore(
                 )),
                 Node::Optional {
                     chooser: viewer,
+                    up_to: false,
                     node: Box::new(Node::Do(Verb::Move {
                         what: other,
                         to: Destination::OwnerGraveyard,
@@ -369,7 +477,8 @@ pub(super) fn explore(
         body: Box::new(body),
     };
     let node = match times {
-        None => once,
+        None => each_in_turn(group, once),
+        Some(_) if group.is_some() => return Err(step("explore", "times")),
         Some(n) => {
             let n = crate::operands::fixed_count(n)
                 .filter(|n| *n > 0)
@@ -390,7 +499,7 @@ pub(super) fn connive(
     count: Option<&ast::Amount>,
 ) -> Result<Instruction, Failure> {
     use kir::Node;
-    let object = pilot_object(cx, what)?;
+    let (object, group) = performer(cx, what)?;
     let acting = cx.vars.bind();
     let actor = acting.id();
     let player = PlayerExpr::Is {
@@ -430,12 +539,13 @@ pub(super) fn connive(
     let node = if amount == Amount::fixed(0) {
         Node::Seq(vec![])
     } else {
-        Node::Perform {
+        let once = Node::Perform {
             actor,
             participant: object,
             action: kir::KeywordAction::Connive,
             body: Box::new(body),
-        }
+        };
+        each_in_turn(group, once)
     };
     Ok(Instruction::Kernel {
         source_block: cx.source_block,

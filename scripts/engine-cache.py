@@ -2,8 +2,9 @@
 """Select, inspect and bound per-worktree Cargo caches and their native locks.
 
 `check` admits a native command. When the target exceeds its budget it evicts
-inside that target only, while holding the target's lock: incremental state
-first, then profile directories the gate does not use, then the whole target.
+inside that target only, while holding the target's lock: profile directories
+the gate does not use first, then superseded sessions and units, then live
+incremental state, then the whole target.
 `prune` runs after each build: it drops superseded rustc sessions and Cargo
 units. `idle` evicts incremental state once no compile has started for
 ENGINE_CACHE_IDLE_MINUTES; `reap` is the background waiter that prune starts.
@@ -32,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GIB = 1024 ** 3
 # Inside the worktree: removing the checkout reclaims it and no cache is shared.
 DEFAULT_TARGET = Path('target/engine')
-DEFAULT_MAX_GIB = '8'
+DEFAULT_MAX_GIB = '16'
 # The single debug/test profile directory every gate command shares.
 GATE_PROFILE = 'debug'
 
@@ -335,6 +336,29 @@ def evict(target, maximum):
         for index in range(3):
             if usage_at(target) <= maximum:
                 break
+            if index == 1:
+                # Reclaim superseded incremental sessions and superseded units
+                # before deleting live debug/incremental (which would force a
+                # full non-incremental rebuild of the workspace).
+                now_ns = time.time_ns()
+                tracked = not os.fstatvfs(target).f_flag & os.ST_NOATIME
+                for bpath in build_directories(target):
+                    build = open_relative(target, bpath)
+                    try:
+                        sessions, _ = prune_sessions(build, now_ns, 24 * HOUR * SECOND_NS)
+                        if sessions:
+                            removed.append({'stage': 'superseded', 'path': '/'.join((*bpath, 'incremental'))})
+                        if tracked:
+                            outputs = unit_outputs(build)
+                            rows = units(build, outputs)
+                            for row, _reason in stale_units(rows, now_ns, 0, int(DEFAULT_UNUSED_DAYS) * 24 * HOUR * SECOND_NS):
+                                with contextlib.suppress(OSError):
+                                    remove_unit(build, row, outputs)
+                                removed.append({'stage': 'superseded', 'path': '/'.join((*bpath, '.fingerprint', row['unit']))})
+                    finally:
+                        os.close(build)
+                if usage_at(target) <= maximum:
+                    break
             # Each stage lists what remains after the previous one.
             stage, candidates = eviction_stages(target)[index]
             for path in candidates:
@@ -467,7 +491,7 @@ def check(root=ROOT, environ=None):
 
 SECOND_NS = 10 ** 9
 HOUR = 3600
-DEFAULT_IDLE_MINUTES = '1440'
+DEFAULT_IDLE_MINUTES = '240'
 DEFAULT_STALE_HOURS = '6'
 DEFAULT_UNUSED_DAYS = '7'
 # Cargo 1.99 flocks these in each build directory (debug/, release/) while it
@@ -937,7 +961,7 @@ SEED_LINKED = ('.rlib', '.rmeta', '.so')
 CARGO_TAG_TEXT = (CARGO_TAG + b'\n# This file is a cache directory tag created by cargo.\n'
                   b'# For information about cache directory tags see https://bford.info/cachedir/\n')
 KEY_FILES = ('Cargo.lock', 'rust-toolchain.toml', 'Cargo.toml', '.cargo/config.toml')
-KEY_ENVIRONMENT = ('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_WRAPPER')
+KEY_ENVIRONMENT = ('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_WRAPPER', 'PYO3_PYTHON')
 
 
 def seed_root(env):

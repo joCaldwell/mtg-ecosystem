@@ -1,13 +1,15 @@
-import type { PlayAmount, PlayBadge, PlayCard, PlayEffect, PlayFace, PlayTableModel } from './play-model.ts';
+import { playerAttachments, type PlayEffect } from './play-effect-model.ts';
+import type { PlayAmount, PlayBadge, PlayCard, PlayFace, PlayTableModel } from './play-model.ts';
+export { attachedKind, attackedShort, commanderShort } from './play-model.ts';
 
 /** Badges and faces both tables build the same way; each host supplies its
  * own numbers and names. */
 
 /** A counter on a card. Keys are canonical counter kinds: `p1p1`, `m1m1`,
  * `loyalty` and `shield` have their own tone or icon; any other key is a
- * plain badge named `label`. */
+ * plain badge named `label`, the kind's own name ("1 Charge counter"). */
 export function counterBadge(key: string, label: string, value: PlayAmount, adjustable = false): PlayBadge {
-  const base = { key, value, adjustable, label: `${label} counters` };
+  const base = { key, value, adjustable, label: `${label} ${String(value) === '1' ? 'counter' : 'counters'}` };
   if (key === 'p1p1') return { ...base, short: label, tone: 'good' };
   if (key === 'm1m1') return { ...base, short: label, tone: 'bad' };
   if (key === 'loyalty') return { ...base, short: '', icon: 'loyalty', tone: 'loyalty' };
@@ -15,12 +17,10 @@ export function counterBadge(key: string, label: string, value: PlayAmount, adju
   return { ...base, short: label };
 }
 
-const times = (value: PlayAmount, n: number): PlayAmount => typeof value === 'number' ? value * n : String(BigInt(value) * BigInt(n));
-
-/** CR 903.8: a commander costs {2} more for each previous cast from the
- * command zone. Shown from the first cast on; until then there is no tax. */
-export function commanderTaxMark(casts: PlayAmount): PlayBadge | null {
-  return Number(casts) > 0 ? { key: 'tax', short: 'Tax', label: 'Commander tax', value: times(casts, 2), icon: 'tax', tone: 'accent' } : null;
+/** Commander tax (CR 903.8) as the host states it, such as a stack entry's
+ * locked tax; none while it is zero. */
+export function commanderTaxMark(tax: PlayAmount): PlayBadge | null {
+  return Number(tax) > 0 ? { key: 'tax', short: 'Tax', label: 'Commander tax', value: tax, icon: 'tax', tone: 'accent' } : null;
 }
 
 /** Commander damage one commander dealt a player (CR 903.10a), named by the
@@ -43,9 +43,27 @@ export function blockingBadge(names: readonly string[]): PlayBadge {
 /** The permanent's designation, also named in its preview facts. */
 export const RING_BEARER: PlayBadge = { key: 'ring-bearer', short: 'Ring', label: 'Ring-bearer' };
 
+/** CR 723.3a: a permanent with the prepared designation. */
+export const PREPARED: PlayBadge = { key: 'prepared', short: 'Prepared', label: 'Prepared' };
+
+/** CR 717.2b: a Class above level 1 (level 1 is what the card prints). */
+export function classLevelMark(level: number): PlayBadge {
+  return { key: 'class-level', short: `Level ${level}`, label: `Level ${level}` };
+}
+
 /** Times the Ring has tempted a player, even when they have no bearer. */
 export function temptationsBadge(value: PlayAmount, adjustable = false): PlayBadge {
   return { key: 'temptations', short: 'Ring', label: 'Times tempted by the Ring', value, adjustable };
+}
+
+/** CR 702.131c. A public designation shared by live and manual seats. */
+export function citysBlessingBadge(active: boolean) {
+  return { key: 'citys_blessing', short: "City's blessing", label: "The city's blessing", icon: 'citys_blessing' as const, active };
+}
+
+/** CR 708.2: public abilities in the supplied values, including on face-up copies. */
+export function faceDownAbilityMarks(lines: readonly string[] = []): PlayBadge[] {
+  return lines.map((label, index) => ({ key: `face-down-ability-${index}`, short: label, label }));
 }
 
 /** Current abilities on a player, with no counter total or stepper. */
@@ -77,10 +95,16 @@ export function facePair(faces: readonly PlayFace[], shown: number): Pick<PlayCa
 export const EXILED_FACE_DOWN: PlayFace = { name: 'Face-down card' };
 
 /** A card exiled face down (CR 406.3): its face is no one's to see but a
- * viewer who may look at it, and then only in the hover preview. */
+ * viewer who may look at it. */
 export function exiledFaceDown(card: PlayCard, look: boolean): PlayCard {
   return { ...card, face: EXILED_FACE_DOWN, otherFace: null, faceDown: true, hiddenFace: look ? card.face : null,
     manualStats: null, liveStats: null, stackKey: null };
+}
+
+/** The face of a card exiled face down that the viewer may look at
+ * (CR 406.3), shown face up and marked; null shows its back. */
+export function seenFaceDown(card: PlayCard): PlayFace | null {
+  return card.faceDown && card.face === EXILED_FACE_DOWN ? card.hiddenFace ?? null : null;
 }
 
 /** The foretold designation (CR 702.143c): a card foretold on `turn` may be
@@ -112,15 +136,8 @@ export function rollLine(roll: RollRecord): string {
  * both the card and the player's chip. */
 export function withPlayerAttachments<M extends PlayTableModel>(model: M): M {
   const names = new Map([[model.player.id ?? 'player', model.player.name], ...(model.opponents ?? []).map((seat) => [seat.id, seat.name] as const)]);
-  const added: PlayEffect[] = [];
-  const add = (card: PlayCard) => {
-    const seat = card.enchanting?.seat;
-    if (seat !== undefined) added.push({ id: `attached:${card.id}`, text: 'Attached', source: { name: card.face.name, image: card.face.image ?? null, id: card.id },
-      affects: names.get(seat) ?? card.enchanting!.label, ends: 'while', endsLabel: 'While attached', duration: 'while attached', seats: [seat],
-      mark: { icon: 'link', tone: 'neutral' } });
-    card.attachments?.forEach(add);
-  };
-  for (const row of model.battlefield) for (const lane of row) lane.cards.forEach(add);
-  for (const seat of model.opponents ?? []) for (const row of seat.battlefield ?? []) for (const lane of row) lane.cards.forEach(add);
+  const added = playerAttachments(model).map(({ card, seat }): PlayEffect => ({ id: `attached:${card.id}`, text: 'Attached',
+    source: { name: card.face.name, image: card.face.image ?? null, id: card.id }, affects: names.get(seat) ?? card.enchanting!.label,
+    ends: 'while', endsLabel: 'While attached', duration: 'while attached', seats: [seat], mark: { icon: 'link', tone: 'neutral' } }));
   return added.length ? { ...model, effects: [...model.effects ?? [], ...added] } : model;
 }

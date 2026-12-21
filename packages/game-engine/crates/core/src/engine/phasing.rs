@@ -322,7 +322,7 @@ fn validate_phasing_state(txn: &RulesTxn) -> Result<(), String> {
 fn apply_phase_out(txn: &mut RulesTxn, objects: &[ObjectId]) -> Result<EventFacts, String> {
     let members = txn.phase_out_members(objects)?;
     for &(id, _) in &members {
-        txn.retain_source_lki(id)?;
+        txn.retain_source_lki(id, false)?;
     }
     for &(id, status) in &members {
         txn.rules_mut()
@@ -364,5 +364,8 @@ fn phase_in_for_next_untap(
         }
     }
     txn.reconcile_controllers()?;
+    for &id in &ids {
+        tokens::settle_entry(txn, id, tokens::Entry::PhasedIn)?;
+    }
     Ok(ids)
 }

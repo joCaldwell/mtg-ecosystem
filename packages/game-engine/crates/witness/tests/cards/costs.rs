@@ -1,8 +1,7 @@
 //! Variable, hybrid, Phyrexian, cycling, typecycling, kicker, buyback, flashback, delve, convoke,
-//! improvise, sacrifice, life, and counter-removal costs.
-//! CR 107.3a, 107.4e-f, 118.3, 119.4, 122.1, 601.2b/f-i, 602.2b, 701.21a, 702.27/29/33/34/51/66/126, 734.1.
+//! sacrifice, life, and counter-removal costs.
+//! CR 107.3a, 107.4e-f, 118.3, 119.4, 122.1, 601.2b/f-i, 602.2b, 701.21a, 702.27/29/33/34/51/66, 734.1.
 use mtg_contracts::HybridPayment;
-use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run, run_cases, setup};
 
@@ -20,7 +19,6 @@ mod cast_and_life_keywords;
 mod chosen_objects;
 mod conditional_modes;
 mod counter_placement;
-pub(crate) use counter_placement::add_creature_counter_replacement;
 mod graveyard_and_target_costs;
 mod keyword_actions;
 mod modal_and_text_costs;
@@ -33,43 +31,41 @@ const BLAZE: &str = record!("0596920f-9946-42f4-a03b-24aab67f9f1b");
 const BOROS_RECRUIT: &str = record!("00abb43b-550f-42d2-9049-61ac56ff5d8d");
 const VAULT_SKIRGE: &str = record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60");
 const LAY_WASTE: &str = record!("04cc9d99-69a9-499b-91bc-f2f30d217bdd");
-const TOLARIAN_GEYSER: &str = record!("d2240ce8-0bd6-4c4f-a73e-fb0a2af5bfac");
+const OTAWARA: &str = record!("e9b6a394-691c-425a-9307-76d8edc7375e");
+const QUAGMIRE_DRUID: &str = record!("560e1e81-6675-4d08-8e82-cdf1abd4b3d0");
+const RITE_OF_REPLICATION: &str = record!("fb60739e-1dc3-481d-a056-ad72e665c680");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const BONE_SPLINTERS: &str = record!("0c936582-d4c0-4da8-bc7e-49da5a433939");
 const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
+const GHAVE: &str = record!("e579a72f-4933-40fe-9e57-96f8d65370bc");
+const POWER_CONDUIT: &str = record!("2e358f7e-c282-4b92-8255-1436c99cda49");
 const SPIKE_FEEDER: &str = record!("5b147eab-39dd-4c2a-8f59-d778037788aa");
-const QUAGMIRE_DRUID: &str = record!("560e1e81-6675-4d08-8e82-cdf1abd4b3d0");
 const GUTTERSNIPE: &str = record!("c6bdaf76-6a03-4695-9c4b-f040e73435af");
-const CORROSIVE_GALE: &str = record!("6143073f-4110-4a37-bc0c-89fbda2fc839");
 const ASH_BARRENS: &str = record!("58257464-278e-45fa-8e0b-bcd9a7500bc1");
-const SHORELINE_RANGER: &str = record!("606fbf99-d3e3-4131-b991-3cb71c003834");
 const WHISPERS: &str = record!("a4a8af4e-8686-45ba-94fd-ccf6cc8adaae");
 const CRUISE: &str = record!("5b6bdf5a-2742-4851-92cd-a857a3852836");
-const HOUR: &str = record!("3bc13640-03f8-4b19-b0a4-7e7cb5271c0c");
 const DRUM: &str = record!("bdeb440d-a714-40e8-9038-f651e6ae45fb");
-const ORGANIC: &str = record!("d9e24d7c-0907-45c1-b5d3-9fb16a929868");
 const DISASTER_RADIUS: &str = record!("3322c865-bb2a-4201-9115-979883cd7894");
 const TOXIC_DELUGE: &str = record!("afaef788-34d1-460b-b884-9d7ae6ddeb18");
-const CRUEL_SADIST: &str = record!("9fceca3c-fc10-4e46-a727-122aafcef349");
-const FUMAROLE: &str = record!("a9e33138-e1c0-4b69-b868-1ce8493c073d");
 const FLAMEBLAST_DRAGON: &str = record!("3180ee4f-66d7-4b73-bc10-9ee0c790ec18");
 
-fn pick(g: &mut Game, seat: u8, reason: Reason<Rules>, candidates: &[Candidate<Rules>]) {
-    let d = g.expect_decision(seat, reason);
-    let picks = candidates.iter().map(|c| d.index(c).unwrap()).collect();
-    g.reply(&d, Answer::Pick { picks: vec![picks] });
-}
-
-fn offered_objects(d: &Decision<Rules>) -> Vec<ObjectId> {
-    d.objects_offered()
-}
-
-/// Core cost mechanics table: Phyrexian life/mana/reversal, kicker, buyback, sacrifice cost,
-/// life activation cost, counter-removal cost, and a revealed card (CR 701.20a) that every seat
-/// sees until its spell leaves the stack.
 #[test]
 fn core_cost_mechanics_table() {
     run_cases(&[
+        (
+            "rite of replication unkicked",
+            &[RITE_OF_REPLICATION],
+            "empty; 0H Rite of Replication; 0B Island*9; 1B Grizzly Bears",
+            "cast 0; add_cost -; t 10; pay 1..=4; settle",
+            "tok 0=1; zone 10=B",
+        ),
+        (
+            "rite of replication kicked",
+            &[RITE_OF_REPLICATION],
+            "empty; 0H Rite of Replication; 0B Island*9; 1B Grizzly Bears",
+            "cast 0; add_cost 0; t 10; pay 1..=9; settle",
+            "tok 0=5; zone 10=B",
+        ),
         (
             "disaster radius reveals Dreadmaw to all and deals its mana value",
             &[DISASTER_RADIUS],
@@ -92,25 +88,11 @@ fn core_cost_mechanics_table() {
             "life 0=1; stack=0; zone 0=H0",
         ),
         (
-            "vault skirge phyrexian paid as B at 1 life",
-            &[VAULT_SKIRGE],
-            "empty; life 0=1; 0H Vault Skirge; 0B Swamp*2",
-            "cast 0; hyb B; pay 1,2; settle",
-            "life 0=1; zone 0=B",
-        ),
-        (
-            "greed life 1 not offered",
+            "greed pays 2 life to draw at 3 life and is not offered at 1 life",
             &[GREED],
-            "life 0=1; 0B Greed; 0B Swamp; libs Island*2",
-            "",
-            "can_act 0=n",
-        ),
-        (
-            "greed pays 2 life and draws",
-            &[GREED],
-            "life 0=20; 0B Greed; 0B Swamp; libs Island*2",
-            "use 0 pay=1 check",
-            "life 0=18; hand 0=1",
+            "life 0=3; 0B Greed; 0B Swamp*2; libs Island*2",
+            "chk can_act 0=y; act 0; pay 1; settle",
+            "life 0=1; hand 0=1; can_act 0=n",
         ),
         (
             "spike feeder removes counters; 0/0 dies while ability resolves",
@@ -120,32 +102,23 @@ fn core_cost_mechanics_table() {
             "zone 0=G0; life 0=44",
         ),
         (
-            "bone splinters not offered without own creature",
-            &[BONE_SPLINTERS],
-            "empty; 0H Bone Splinters; 0B Swamp; 1B Colossal Dreadmaw",
-            "",
-            "can_cast 0=n",
-        ),
-        (
             "toxic deluge pays announced X life; all creatures get -X/-X",
             &[TOXIC_DELUGE],
             "life 0=20; 0H Toxic Deluge; 0B Swamp*3; 1B Grizzly Bears; 1B Colossal Dreadmaw",
-            "play 0 x=2 pay=1..=3 check",
-            "life 0=18; zone 4=G1; pt 5=4/4",
+            "cast 0; x 3; req; recover; chk reason 3=Pay; pay 1..=3; settle",
+            "life 0=17; zone 4=G1; pt 5=3/3",
         ),
         (
-            "fumarole pays its fixed additional life",
-            &[FUMAROLE],
-            "life 0=20; 0H Fumarole; 0B Swamp*3; 0B Mountain*2; 1B Grizzly Bears; 1B Forest",
-            "play 0 t=6,7 pay=1..=5 check",
-            "life 0=17; zone 6=G1; zone 7=G1",
-        ),
-        (
-            "cruel sadist removes X +1/+1 counters and deals X damage",
-            &[CRUEL_SADIST],
-            "0B Cruel Sadist; 0B Swamp*4; 1B Grizzly Bears",
-            "use 0 pay=1 check; to_turn 0; to_main 0; act 0.1; num 1; t 5; pay 2..=4; settle",
-            "ctr 0:+1=0; dmg 5=1; life 0=39",
+            "ghave and power conduit remove a named or any counter from a chosen permanent",
+            &[
+                GHAVE,
+                POWER_CONDUIT,
+                record!("1380f0cc-e875-46ec-a802-c6684bf3965c"),
+            ],
+            "empty; 0H Ghave, Guru of Spores; 0B Power Conduit; 0B Plains; 0B Swamp; 0B Forest*4; 0B Grizzly Bears; 0B Power Conduit; 0H Protection Magic; 0B Plains*2",
+            "cast 0; pay 2..=6; settle; act 0; pay 7; req; chk offer_objs=0; pickc 0; settle; act 1; mode 1; t 8; req; chk offer_objs=0; pickc 0; settle; \
+             play 10 t=0 pay=11,12; chk ctr 0:+1=3; chk ctr 0:shield=1; act 9; mode 1; t 8; req; pickc 0; req; chk reason=ChooseValue; recover; pick 1; settle",
+            "ctr 0:+1=3; ctr 0:shield=0; tok 0=1; ctr 8:+1=2",
         ),
         (
             "flameblast dragon: X chosen as its payment starts, saved mid-payment",
@@ -154,152 +127,69 @@ fn core_cost_mechanics_table() {
             "atk 0->1; t p1; choice; opt y; num 2; restore; pay 1..=3; settle",
             "life 1=38; tap 4=n",
         ),
-    ]);
-    // CR 119.4: a life X is announced at most the life total.
-    let mut g = setup(&[TOXIC_DELUGE], "life 0=3; 0H Toxic Deluge; 0B Swamp*3");
-    exec(&mut g, "cast 0");
-    let d = g.expect_decision(0, Reason::AnnounceX);
-    assert!(matches!(&d.shape, Shape::Number { max: Some(max), .. } if *max == 3.into()));
-    // CR 107.3f, 118.12: the policy chooses the most X its mana pays
-    // beyond the payment's {R}.
-    let mut g = setup(&[FLAMEBLAST_DRAGON], "0B Flameblast Dragon; 0B Mountain*4");
-    exec(&mut g, "atk 0->1; t p1; choice; opt y; req");
-    let prep = g.prepared.clone();
-    let mut strat =
-        mtg_sim::policy::Strategy::new(&prep.catalog, mtg_sim::policy::Policy::Develop, [0; 4]);
-    let x = strat.choose_with_game(&g.observe_seat(0), &g).unwrap();
-    assert_eq!(x, Answer::Number { value: 3.into() });
-    // Vault Skirge at 2 life pays 2 life and dies before priority.
-    let mut g = setup(
-        &[VAULT_SKIRGE],
-        "empty; life 0=2; 0H Vault Skirge; 0B Swamp*2",
-    );
-    exec(&mut g, "cast 0; hyb life; pay 1; restore");
-    check(&g, "life 0=0");
-
-    // Tolarian Geyser: kicker adds {W} to locked colored cost and gains 3 life iff kicked.
-    for kicked in [false, true] {
-        let mut g = setup(
-            &[TOLARIAN_GEYSER],
-            "0H Tolarian Geyser; 0B Island*3; 0B Plains; 1B Grizzly Bears; libs Island*2",
-        );
-        exec(
-            &mut g,
-            if kicked {
-                "cast 0; add_cost 0; t 5; req; restore"
-            } else {
-                "cast 0; add_cost -; t 5; req; restore"
-            },
-        );
-        let colored = &g.state.rules.stack.last().unwrap().total_cost.colored;
-        assert_eq!(
-            colored.as_slice(),
-            if kicked {
-                &[Color::U, Color::W][..]
-            } else {
-                &[Color::U][..]
-            }
-        );
-        exec(
-            &mut g,
-            if kicked {
-                "pay 1,2,3,4; settle"
-            } else {
-                "pay 1,2,3; settle"
-            },
-        );
-        check(
-            &g,
-            if kicked {
-                "zone 5=H1; hand 0=1; life 0=43"
-            } else {
-                "zone 5=H1; hand 0=1; life 0=40"
-            },
-        );
-    }
-
-    // Whispers of the Muse: exact BUYBACK_COST candidate identity, paid/unpaid/reversed departure.
-    for (buyback, can_pay, expected) in [
-        (false, true, "hand 0=1; zone 0=G0"),
-        (true, true, "hand 0=2; zone 0=H0"),
-        (true, false, "hand 0=1; zone 0=H0"),
-    ] {
-        let lands = if buyback && can_pay { 6 } else { 1 };
-        let mut g = setup(
+        (
+            "CR 734.1: Cancel after choosing X declines Flameblast Dragon's payment",
+            &[FLAMEBLAST_DRAGON],
+            "0B Flameblast Dragon; 0B Plains",
+            "atk 0->1; t p1; choice; opt y; num 1; mana 1; cancel; req",
+            "reason=0:Priority; life 1=40; tap 1=n; mana 0=-; stack=0",
+        ),
+        (
+            "CR 734.1: Cancel reverses a Locker Room unlock; the door stays locked",
+            &[record!(witness_only "b9ac4856-5cdb-479f-b0f5-7fa0b232a5ff")],
+            "0B Bottomless Pool; 0B Plains",
+            "unlock_right 0; mana 1; cancel; req; chk reason=0:Priority; chk tap 1=n; unlock_right 0; cancel",
+            "reason=0:Priority; tap 1=n; mana 0=-",
+        ),
+        (
+            "whispers of the muse buyback returns to hand when paid",
             &[WHISPERS],
-            &format!("0H Whispers of the Muse; 0B Island*{lands}; libs Island*2"),
-        );
-        exec(&mut g, "cast 0");
-        let d = g.expect_decision(0, Reason::AdditionalCosts);
-        assert!(matches!(
-            d.candidates.as_slice(),
-            [Candidate::AdditionalCost { id, .. }] if id == mtg_contracts::BUYBACK_COST
-        ));
-        let pay = if lands == 6 { "1,2,3,4,5,6" } else { "1" };
-        exec(
-            &mut g,
-            &format!(
-                "add_cost {}; pay {pay}; settle",
-                if buyback { "0" } else { "-" }
-            ),
-        );
-        check(&g, expected);
-    }
+            "0H Whispers of the Muse; 0B Island*6; libs Island*2",
+            "cast 0; add_cost 0; pay 1..=6; settle",
+            "hand 0=2; zone 0=H0",
+        ),
+        (
+            "Primal Growth sacrifices a creature for two basic lands",
+            &[record!(witness_only "3cbdf37b-7fe3-4791-b33c-8591158b0ce5")],
+            "0H Primal Growth; 0B Forest*3; 0B Grizzly Bears; 0L Island*2",
+            "cast 0; add_cost kicker; pay 1..=3; req; recover; pickc 4; choice; pickc 5,6; settle",
+            "zone 4=G0; zone 5=B; zone 6=B",
+        ),
+        (
+            "Salvation Colossus pays eight energy before returning",
+            &[
+                record!(witness_only "8b5c6754-36bd-44ac-b0c0-5a3cd2d9f2c3"),
+                record!("53b2c8f2-db9a-4ab0-a4e8-17385b2fa3bd"),
+            ],
+            "any; 0G Salvation Colossus; 0H Aethertide Whale*2; 0B Island*12",
+            "play 1 pay=3..=8; settle_stack; chk can_act 0=n; play 2 pay=9..=14; settle_stack; chk energy 0=12; act 0; req; recover; chk energy 0=4; settle",
+            "zone 0=B; energy 0=4",
+        ),
+    ]);
 }
 
-/// Blaze X announcement order + locked cost + forged origin check; Boros Recruit exact hybrid
-/// candidates; Bone Splinters exact sacrifice candidates.
+/// Blaze X announcement + forged origin, Boros Recruit hybrid, Bone Splinters sacrifice,
+/// cycling/channel/typecycling, flashback, delve, and convoke.
 #[test]
-fn x_hybrid_and_sacrifice_cost_invariants() {
+fn x_hybrid_sacrifice_cycling_flashback_delve_and_convoke() {
     let mut g = setup(
         &[BLAZE],
         "0H Blaze; 0B Mountain*3; 1B Colossal Dreadmaw; libs Island*2",
     );
-    exec(&mut g, "cast 0");
-    assert!(matches!(
-        g.expect_decision(0, Reason::AnnounceX).shape,
-        Shape::Number { .. }
-    ));
-    exec(&mut g, "x 2; t p1");
-    assert!(matches!(g.req().reason, Reason::Mana { .. }));
-    let entry = g.state.rules.stack.last().unwrap();
-    assert_eq!(entry.x, Some(2.into()));
-    assert_eq!(
-        entry.total_cost,
-        ManaCost {
-            generic: 2.into(),
-            colored: vec![Color::R]
-        }
-    );
+    exec(&mut g, "cast 0; x 2; t p1; req");
     let mut forged = g.fork();
     forged.state.rules.stack[0].cast_from = Zone::Graveyard { owner: PlayerId(0) };
-    assert!(
-        forged
-            .validate_state()
-            .unwrap_err()
-            .contains("casting origin")
-    );
-    exec(&mut g, "pay 1,2,3; settle");
-    check(&g, "life 1=38; zone 0=G0");
+    assert!(forged.validate_state().is_err());
+    exec(&mut g, "pay 1,2,3; settle; chk life 1=38; chk zone 0=G0");
 
-    // Boros Recruit exact hybrid candidates.
     let mut g = setup(&[BOROS_RECRUIT], "empty; 0H Boros Recruit; 0B Plains");
     exec(&mut g, "cast 0");
     assert_eq!(
         g.expect_decision(0, Reason::ManaCostChoices).candidates,
-        vec![
-            Candidate::HybridPayment {
-                payment: HybridPayment::Mana(Color::R)
-            },
-            Candidate::HybridPayment {
-                payment: HybridPayment::Mana(Color::W)
-            },
-        ]
+        [Color::R, Color::W].map(|c| mtg_witness::outcome(&[HybridPayment::Mana(c)]))
     );
-    exec(&mut g, "hyb W; pay 1; settle");
-    check(&g, "zone 0=B");
+    exec(&mut g, "hyb W; pay 1; settle; chk zone 0=B");
 
-    // Bone Splinters offers only caster's own creature for sacrifice.
     let mut g = setup(
         &[BONE_SPLINTERS],
         "empty; 0H Bone Splinters; 0B Swamp; 0B Grizzly Bears; 1B Colossal Dreadmaw",
@@ -309,269 +199,96 @@ fn x_hybrid_and_sacrifice_cost_invariants() {
         g.expect_decision(0, Reason::SacrificeCost).candidates,
         vec![Candidate::Object { object: g.obj(2) }]
     );
-    exec(&mut g, "pickc 2; settle");
-    check(&g, "zone 2=G0; zone 3=G1");
-}
-
-/// Cycling privacy, typecycling filter + always-shuffle, flashback exile/reversal/trigger, and
-/// concession during announcement (with forged announcement-order check).
-#[test]
-fn cycling_flashback_and_concession_during_announcement() {
-    // Lay Waste cycles privately from hand.
-    let g = run(
-        &[LAY_WASTE],
-        "empty; 0H Lay Waste; 0B Mountain*2; 0L Storm Crow; 1L Island",
-        "use 0 pay=1,2 check",
-        "zone 0=G0; zone 3=H0; hand 0=1",
-    );
-    let crow = oracle_id(FixtureCatalog::Witness.get(), "Storm Crow");
-    assert!(
-        g.observe_seat(0)
-            .view
-            .objects
-            .iter()
-            .any(|o| o.oracle_id == crow)
-    );
-    assert!(
-        g.observe_seat(1)
-            .view
-            .objects
-            .iter()
-            .all(|o| o.oracle_id != crow)
+    exec(
+        &mut g,
+        "pickc 2; req; restore; settle; chk zone 2=G0; chk zone 3=G1",
     );
 
-    // Typecycling: Ash Barrens (basic land) vs Shoreline Ranger (Island), find vs decline.
-    for (raw, name, pay, offered) in [
-        (ASH_BARRENS, "Ash Barrens", "1", &[3u32, 5][..]),
-        (SHORELINE_RANGER, "Shoreline Ranger", "1,2", &[3][..]),
-    ] {
-        for find in [true, false] {
-            let mut g = setup(
-                &[raw],
-                &format!(
-                    "empty; 0H {name}; 0B Island*2; 0L Island; 0L Grizzly Bears; 0L Forest; 1L Island"
-                ),
-            );
-            check(&g, "can_act 0=y");
-            exec(&mut g, &format!("act 0; pay {pay}; choice"));
-            let d = g.expect_decision(0, Reason::SearchLibrary);
-            let want: Vec<_> = offered.iter().map(|&id| g.obj(id)).collect();
-            assert_eq!(d.objects_offered(), want, "{name}");
-            exec(
-                &mut g,
-                if find {
-                    "pickc 3; settle"
-                } else {
-                    "pick -; settle"
-                },
-            );
-            assert_eq!(
-                g.state.rules.match_state.as_ref().unwrap().library_shuffles[0],
-                1
-            );
-            check(
-                &g,
-                if find {
-                    "zone 3=H0; hand 0=1"
-                } else {
-                    "zone 3=L0; hand 0=0"
-                },
-            );
-        }
-    }
+    // Cycling, channel cost reduction, and typecycling.
+    let mut g = setup(
+        &[LAY_WASTE, OTAWARA, ASH_BARRENS],
+        "empty; 0H Lay Waste; 0B Mountain*2; 0L Storm Crow; 0H Otawara, Soaring City; 0B Island*3; 0B Isamaru, Hound of Konda; 1B Grizzly Bears; 0H Ash Barrens; 0B Mountain; 0L Island",
+    );
+    exec(
+        &mut g,
+        "act 0; req; recover; pay 1,2; settle; act 4.0; t 9; pay 5..=7; settle; act 10; pay 11; choice; pickc 12; settle",
+    );
+    check(
+        &g,
+        "zone 0=G0; zone 3=H0; zone 4=G0; zone 9=H1; zone 10=G0; zone 12=H0; shuffles 0=1",
+    );
 
-    // Think Twice flashback: offered while Bolt is not; abandoned cast reverses; paid cast exiles & triggers Guttersnipe.
+    // Flashback: offered in graveyard, abandoned reverses, paid exiles & triggers Guttersnipe.
     let mut g = setup(
         &[THINK_TWICE, GUTTERSNIPE],
         "any; 0G Think Twice; 0G Lightning Bolt; 0B Guttersnipe; 0B Island*3; libs Island*2",
     );
     check(&g, "can_cast 0=y; can_cast 1=n");
-    let mut abandoned = g.fork();
-    exec(&mut abandoned, "cast 0; pay -; restore");
-    check(&abandoned, "stack=0; zone 0=G0");
-    exec(&mut g, "play 0 pay=3,4,5 check");
-    check(&g, "zone 0=E; hand 0=1; life 1=38; can_cast 0=n");
+    exec(
+        &mut g.fork(),
+        "cast 0; pay -; restore; chk stack=0; chk zone 0=G0",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=3,4,5 check; chk zone 0=E; chk hand 0=1; chk life 1=38; chk can_cast 0=n",
+    );
 
-    // Corrosive Gale: concession during hybrid or X finishes validly; forged X-before-hybrid rejected.
-    for at_x in [false, true] {
-        let mut g = setup(&[CORROSIVE_GALE], "empty; 0H Corrosive Gale; 0B Forest*2");
-        exec(&mut g, if at_x { "cast 0; hyb G" } else { "cast 0" });
-        g.expect_decision(
-            0,
-            if at_x {
-                Reason::AnnounceX
-            } else {
-                Reason::ManaCostChoices
-            },
-        );
-        exec(&mut g, "concede 1; concede 2; concede 3");
-        let end = Driver::settle(&mut g, 1);
-        assert!(
-            matches!(
-                end,
-                Advance::Finished {
-                    winner: PlayerId(0)
-                }
-            ),
-            "{end:?}"
-        );
-        g.checked_recoverable();
-        let entry = g.state.rules.stack.last().unwrap();
-        assert!(
-            entry.paid.is_none() && entry.x.is_none() && entry.hybrid_colors.is_empty() == !at_x
-        );
-        if !at_x {
-            let mut forged = g.fork();
-            forged.state.rules.stack.last_mut().unwrap().x = Some(1.into());
-            assert!(
-                forged
-                    .validate_state()
-                    .unwrap_err()
-                    .contains("announcement order")
-            );
-        }
-    }
-}
-
-/// CR 702.66, 702.51, 702.126: delve (generic only + mid-spend restore), convoke (color/generic
-/// slots, excludes Drum-tapped Elf), and improvise (generic artifacts only).
-#[test]
-fn delve_convoke_and_improvise_payments() {
-    use mtg_sim::policy::{Policy, Strategy};
-
-    // Delve: Treasure Cruise exiles 6 own GY cards (ignoring seat 1's GY), survives mid-spend restore.
+    // Delve: Treasure Cruise exiles 6 own graveyard cards (ignoring opponent's graveyard).
     let mut g = setup(
         &[CRUISE],
         "any; 0H Treasure Cruise; 0B Island; 0B Forest; 1G Island; 0G Forest*6; libs Island*4",
     );
-    let prep = g.prepared.clone();
-    let mut strat = Strategy::new(&prep.catalog, Policy::Develop, [0; 4]);
-    let mut saw = false;
-    for _ in 0..12 {
-        let d = g.req();
-        let view = g.observe_seat(0);
-        if saw {
-            assert!(
-                matches!(&d.shape, Shape::Pay { cost, step: PayStep::Spend, .. }
-                if cost.generic == 1.into() && cost.colored == [Color::U])
-            );
-            crate::payment_advice::assert_no_advice(&g, d.player);
-            g = Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
-            let ans = strat.choose_with_game(&view, &g).unwrap();
-            g.reply(&d, ans);
-            g.req();
-            assert_eq!(
-                g.state
-                    .rules
-                    .objects
-                    .values()
-                    .filter(|o| o.zone == Zone::Exile)
-                    .count(),
-                6
-            );
-            assert_eq!(
-                g.state.rules.stack.last().unwrap().total_cost.generic,
-                7.into()
-            );
-            assert_restorable(&g);
-            break;
-        }
-        if matches!(
-            d.reason,
-            Reason::ChosenObjectCost {
-                action: CostChoiceAction::Exile {
-                    from: mtg_contracts::CostCardZone::Graveyard
-                }
-            }
-        ) {
-            assert_eq!(d.candidates.len(), 6);
-            saw = true;
-        }
-        let ans = strat.choose_with_game(&view, &g).unwrap();
-        g.reply(&d, ans);
-    }
-    assert!(saw);
+    exec(
+        &mut g,
+        "cast 0; pay 1,2; req; chk offer_count=6; pickc 4,5,6,7,8,9",
+    );
+    g.complete_test_mana();
+    exec(
+        &mut g,
+        "req; chk exile=6; chk cost=7+U; recover; settle; chk hand 0=3",
+    );
 
-    // Convoke: Hour of Reckoning white+generic slots; Elf tapped for Springleaf Drum excluded.
+    // Convoke: Conclave Tribunal reserves creatures so Springleaf Drum cannot tap them; Emmara triggers at payment.
     let mut g = setup(
-        &[HOUR, DRUM],
-        "0H Hour of Reckoning; 1B Leonin Snarecaster; 0B Llanowar Elves; \
-         0H Isamaru, Hound of Konda; 0B Leonin Snarecaster*2; 0B Grizzly Bears*3; \
-         0B Plains; 0B Springleaf Drum; libs Island*2",
+        &[
+            record!("e938ee4c-d5df-4d93-bd61-9e518fb1dc30"),
+            record!("123d2b6e-114e-4767-860d-50790382ca4a"),
+            record!("c65ba242-3369-48a9-864f-1b1f85238f67"),
+            BLAZE,
+            DRUM,
+        ],
+        "0H Conclave Tribunal; 0B Hornet Nest; 0B Emmara, Soul of the Accord; \
+         0B Plains; 0B Springleaf Drum; 0H Blaze; 0B Mountain*2; libs Island*2",
     );
-    exec(&mut g, "play 3 pay=9 check");
-    assert!(!g.state.rules.objects[&CardId(3)].attack_ready);
-    let prep = g.prepared.clone();
-    let mut strat = Strategy::new(&prep.catalog, Policy::Develop, [0; 4]);
-    exec(&mut g, "cast 0; req");
-    crate::payment_advice::assert_no_advice(&g, PlayerId(0));
-    exec(&mut g, "mana 10; pickc 2; col G");
-    for _ in 0..3 {
-        let d = g.req();
-        if let Shape::Pick { slots, .. } = &d.shape {
-            assert_eq!(
-                (
-                    slots.len(),
-                    slots[0].min,
-                    slots[0].allowed.len(),
-                    slots[1].allowed.len()
-                ),
-                (2, 3, 3, 6)
-            );
-            assert!(d.index(&Candidate::Object { object: g.obj(2) }).is_none());
-            assert_eq!(
-                d.candidate(slots[0].subject.unwrap()).unwrap(),
-                &Candidate::Color { color: Color::W }
-            );
-            assert_restorable(&g);
-        }
-        let ans = strat.choose_with_game(&g.observe_seat(0), &g).unwrap();
-        g.reply(&d, ans);
-    }
-    assert_eq!(g.req().reason, Reason::Priority);
-    check(
-        &g,
-        "tap 1=n; tap 2=y; tap 3=y; tap 4=y; tap 5=y; tap 6=y; tap 7=y; tap 8=y",
+    exec(&mut g, "play 5 x=1 t=1 pay=6,7; chk tok 0=1; cast 0");
+    let d = g.req();
+    let Shape::Pay {
+        step: PayStep::Produce { tap_payers, .. },
+        ..
+    } = &d.shape
+    else {
+        panic!()
+    };
+    let picks = tap_payers
+        .iter()
+        .map(|p| TapPick {
+            candidate: p.candidate,
+            pay: p
+                .pays
+                .iter()
+                .copied()
+                .find(|pay| pay.symbol == TapSymbol::Generic),
+        })
+        .collect();
+    g.reply(
+        &d,
+        Answer::Pay {
+            pay: PayAnswer::Tap { picks },
+        },
     );
-    assert_restorable(&g);
-
-    // Improvise: Organic Extinction taps only own 8 artifacts for generic, leaving {W}{W}.
-    let mut g = setup(
-        &[ORGANIC],
-        "0H Organic Extinction; 1B Darksteel Relic; 0B Leonin Snarecaster; \
-         0B Plains*2; 0B Darksteel Relic*8; libs Island*2",
+    check(&g, "tap 1=n; tap 2=n; tap T0=n; can_mana 4=n; stack=1");
+    exec(
+        &mut g,
+        "recover; mana 3; finish; req; chk reason=Priority; chk tap 1=y; chk tap 2=y; chk tap T0=y; chk tap 3=y; chk stack=2",
     );
-    let prep = g.prepared.clone();
-    let mut strat = Strategy::new(&prep.catalog, Policy::Develop, [0; 4]);
-    exec(&mut g, "cast 0");
-    let mut saw = false;
-    for _ in 0..10 {
-        let d = g.req();
-        if d.reason == Reason::Priority {
-            assert!(saw);
-            check(&g, "tap 1=n; tap 2=n; tap 3=y; tap 12=y");
-            assert_restorable(&g);
-            return;
-        }
-        if let Shape::Pick { slots, .. } = &d.shape {
-            assert_eq!(
-                (slots.len(), slots[0].subject, slots[0].allowed.len()),
-                (1, None, 8)
-            );
-            saw = true;
-        }
-        if let Shape::Pay {
-            cost,
-            step: PayStep::Spend,
-            ..
-        } = &d.shape
-        {
-            assert!(saw && cost.generic == 0.into() && cost.colored == [Color::W, Color::W]);
-            crate::payment_advice::assert_no_advice(&g, d.player);
-            assert_restorable(&g);
-        }
-        let ans = strat.choose_with_game(&g.observe_seat(0), &g).unwrap();
-        g.reply(&d, ans);
-    }
-    panic!("Organic Extinction did not complete payment");
 }

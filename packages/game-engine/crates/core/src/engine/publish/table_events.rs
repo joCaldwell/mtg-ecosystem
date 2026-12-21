@@ -1,0 +1,978 @@
+//! One host advance's animation facts. Only a successful transaction can
+//! project its private suffix, against the two handle maps at that boundary.
+use crate::engine::*;
+use VisibleTableEvent as Event;
+
+mod facts;
+mod library;
+
+#[derive(Default)]
+pub struct TableEvents {
+    pub(in crate::engine) pending: Vec<Queued>,
+    pub(in crate::engine) published: [Vec<Event>; 4],
+    /// CR 110.2: control changes core made since the last settled batch:
+    /// object, previous and new controller. Never saved.
+    pub(in crate::engine) controls: Vec<(ObjectId, PlayerId, PlayerId)>,
+    /// CR 723.3c: creator, exile copy and prepared permanent, pending settlement.
+    pub(in crate::engine) prepare_copies: Vec<(PlayerId, ObjectId, ObjectId)>,
+    /// Batches being applied; never saved.
+    open: u32,
+}
+
+/// A beat with the cause of the batch it settled in. A beat pushed outside
+/// [`TableEvents::settled`] has none: its event stands on its own.
+pub(in crate::engine) struct Queued {
+    cause: Option<Arc<Settled>>,
+    beat: Beat,
+}
+
+/// A batch's cause and, for mana made while a resolving object asks for a
+/// payment, that object (CR 605.3a, 608.2g). Never saved.
+struct Settled {
+    cause: BatchCause,
+    paid_for: Option<StackId>,
+}
+
+pub(in crate::engine) enum Exit {
+    Resolved,
+    Countered(StackId),
+    Fizzled,
+    Removed,
+    Withdrawn,
+}
+
+pub(in crate::engine) enum Beat {
+    PrivateOrder(Vec<Queued>),
+    EffectStarted,
+    Push(StackId),
+    Resolving(StackId, Vec<PlayerId>),
+    OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
+    Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
+    /// The seats shown the card as it moved, whether it was sacrificed,
+    /// and the library end it went to when proven.
+    Move(
+        Zone,
+        Zone,
+        ObjectId,
+        ObjectId,
+        Option<ZoneRedirect>,
+        [bool; 4],
+        bool,
+        Option<LibraryEnd>,
+    ),
+    /// CR 401.4: owner, end, count and each seat's already shown names.
+    Placed(PlayerId, LibraryEnd, u32, Box<[Vec<String>; 4]>),
+    Shuffled(PlayerId),
+    /// CR 701.26: one occurrence's permanents and their new status.
+    Tap(Vec<ObjectId>, bool),
+    Token(PlayerId, ObjectId),
+    PrepareCopy(PlayerId, ObjectId, ObjectId),
+    Designated(PlayerId, ObjectId, mtg_contracts::kir::ObjectDesignation),
+    Counters(CounterChange),
+    Damage(Box<ActualDamage>, DamageKind),
+    /// CR 615.1a: one hit's summed prevented amount, to that recipient.
+    Prevented(Box<ActualDamage>, DamageKind),
+    /// CR 701.8, 614.8: a permanent kept from destruction, and what kept it.
+    Kept(ObjectId, Undestroyed),
+    /// CR 110.2: object, previous and new controller.
+    Control(ObjectId, PlayerId, PlayerId),
+    Phased(Vec<ObjectId>, bool),
+    /// CR 707.2: a resolved copy effect's recipient and the values it took.
+    BecameCopy(ObjectId, CopiedValues),
+    Draw(PlayerId),
+    Life(LifeChange),
+    Reveal(Reveal),
+    /// CR 701.1: who completed the action, and the objects it names.
+    KeywordAction(
+        PlayerId,
+        TableKeywordAction,
+        Vec<ObjectId>,
+        Option<Box<[Option<publish::StoredObjectHandle>; 4]>>,
+    ),
+    PilesSeparated(PlayerId, kir::Shown, Vec<VisiblePile>),
+    PileChosen(PlayerId, u8),
+    Attacks(Vec<(ObjectId, PlayerId, Option<ObjectId>)>),
+    Blocks(Vec<(ObjectId, ObjectId)>),
+    /// CR 800.4a: a player's owned objects outside the stack leave the game
+    /// together, with the count of those that were on the battlefield.
+    Left(PlayerId, Vec<(ObjectId, Zone)>, u32),
+}
+
+pub(in crate::engine) struct Reveal {
+    audience: kir::Shown,
+    player: PlayerId,
+    from: Zone,
+    cards: Vec<String>,
+    source: Option<ObjectId>,
+}
+
+/// CR 701.20a, 701.20e, 708.9: queue one reveal action of `player`'s
+/// `cards` from `from`, in rules order, for the seats `audience` names. The
+/// only constructor of [`Beat::Reveal`]; knowledge writes stay with callers.
+pub(in crate::engine) fn push_reveal(
+    txn: &mut RulesTxn,
+    audience: kir::Shown,
+    player: PlayerId,
+    from: Zone,
+    cards: &[ObjectId],
+    source: Option<ObjectId>,
+) -> Result<(), String> {
+    if txn.table_events.is_none() || cards.is_empty() || audience == kir::Shown::Nobody {
+        return Ok(());
+    }
+    let cards = cards
+        .iter()
+        .map(|id| Ok(txn.card_definition(id.card)?.oracle_id.clone()))
+        .collect::<Result<_, String>>()?;
+    if let Some(events) = &mut txn.table_events {
+        events.push(Beat::Reveal(Reveal {
+            audience,
+            player,
+            from,
+            cards,
+            source,
+        }));
+    }
+    Ok(())
+}
+
+/// CR 700.3a,c,d: keep each pile in look order, including an empty pile.
+pub(in crate::engine) fn push_piles(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    audience: kir::Shown,
+    offered: &[ObjectId],
+    chosen: &[ObjectId],
+) -> Result<(), String> {
+    if txn.table_events.is_none() {
+        return Ok(());
+    }
+    let mut piles = vec![
+        VisiblePile {
+            count: 0,
+            cards: Vec::new()
+        };
+        2
+    ];
+    for id in offered {
+        let pile = &mut piles[usize::from(!chosen.contains(id))];
+        // The decision already bounded the offered count to u32.
+        pile.count += 1;
+        pile.cards
+            .push(txn.card_definition(id.card)?.oracle_id.clone());
+    }
+    if let Some(events) = &mut txn.table_events {
+        events.push(Beat::PilesSeparated(player, audience, piles));
+    }
+    Ok(())
+}
+
+impl TableEvents {
+    pub(in crate::engine) fn push(&mut self, beat: Beat) {
+        self.pending.push(Queued { cause: None, beat });
+    }
+
+    pub(in crate::engine) fn settled(
+        &mut self,
+        before: &RulesTxn,
+        cause: &BatchCause,
+        occurrences: &[OccurrenceResult],
+        actuals: &[Vec<Actual>],
+    ) {
+        // CR 605.3a, 608.2g: mana made for a resolving object's payment,
+        // read from the payment its mana ability resumes.
+        let paid_for = matches!(
+            cause,
+            BatchCause::ManaActivation { .. } | BatchCause::TriggeredMana { .. }
+        )
+        .then(|| {
+            frame::retained_effect_frame(&before.state.rules.frames, &before.state.rules.frame)
+        })
+        .and_then(|frame| match frame {
+            Frame::ResolutionPayment { frame, .. } => Some(frame.stack_id),
+            _ => None,
+        });
+        let batch = Arc::new(Settled {
+            cause: cause.clone(),
+            paid_for,
+        });
+        let mut push = |beat| {
+            let cause = Some(Arc::clone(&batch));
+            self.pending.push(Queued { cause, beat });
+        };
+        // CR 701.6a-b. Prevention leaves the target in place. Abilities
+        // have a stack receipt but no movement facet.
+        // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+        for occurrence in occurrences {
+            if let ProposedEvent::CounterStackObject {
+                target, countering, ..
+            } = occurrence.proposed
+                && occurrence.actual.stack.is_some()
+                && !occurrence.actual.prevented
+            {
+                let movement = occurrence.actual.movement.as_ref();
+                push(Beat::Depart(
+                    target,
+                    Exit::Countered(countering),
+                    movement.map(|m| m.destination),
+                    movement.map(|m| m.successor),
+                ));
+                self.settle_batch_controls(&batch, cause);
+                return;
+            }
+        }
+        // CR 508.1, 509.1: a declaration is its own event, before any
+        // trigger it causes. Blocking by effect is not a declaration.
+        for occurrence in occurrences {
+            if !occurrence.actual.attacks.is_empty() {
+                push(Beat::Attacks(occurrence.actual.attacks.clone()));
+            }
+            if !occurrence.declared_blocks().is_empty() {
+                push(Beat::Blocks(occurrence.declared_blocks().to_vec()));
+            }
+        }
+        let spell = |object| {
+            before
+                .state
+                .rules
+                .stack
+                .iter()
+                .find(|s| s.kind.is_spell() && s.source == Some(object))
+        };
+        // CR 701.20a, 701.20e: an inspection shows a card until its body is
+        // done, but never into a library. CR 708.9: every seat sees a face-down
+        // permanent as it leaves, a library included; CR 401.4 hides only the
+        // order, which `PrivateOrder` keeps.
+        let shown = |m: &MoveOutcome| {
+            let library = matches!(m.destination, Zone::Library { .. });
+            let revealed = m.from == Zone::Battlefield && before.is_face_down(m.previous);
+            std::array::from_fn(|seat| {
+                revealed
+                    || (!library && before.inspection_visible(PlayerId(seat as u8), m.previous))
+            })
+        };
+        // CR 800.4a: one departure is one event, before its stack objects
+        // leave and before anything exiled after it.
+        if let BatchCause::Departure { player } = cause {
+            let members: Vec<_> = actuals
+                .iter()
+                .flatten()
+                .flat_map(|actual| &actual.facets)
+                .filter_map(|facet| match facet {
+                    Facet::LeftGame { object, from, .. } if *from != Zone::Stack => {
+                        Some((*object, *from))
+                    }
+                    _ => None,
+                })
+                .collect();
+            if !members.is_empty() {
+                let permanents = members
+                    .iter()
+                    .filter(|(_, from)| *from == Zone::Battlefield)
+                    .count() as u32;
+                push(Beat::Left(*player, members, permanents));
+            }
+        }
+        for (facts, occurrence) in occurrences.iter().zip(actuals) {
+            // CR 702.26b-c, 502.1: a status change in place, phasing out
+            // before phasing in; 702.26g attachments are already members.
+            let phased_in = facts.actual.turn.as_ref().map(|t| &t.phased_in);
+            let phased_out: Vec<_> = facts.actual.phased.iter().map(|&(id, _)| id).collect();
+            for (ids, out) in [(Some(&phased_out), true), (phased_in, false)] {
+                if let Some(ids) = ids.filter(|ids| !ids.is_empty()) {
+                    push(Beat::Phased(ids.clone(), out));
+                }
+            }
+            // No facet records a created effect; this one changes what the
+            // object is (CR 707.2).
+            if let ProposedEvent::CreateEffect { effect } = &facts.proposed {
+                if let ResolvedEffectKind::Copy { target, values } = &effect.kind {
+                    push(Beat::BecameCopy(*target, values.clone()));
+                } else if matches!(cause, BatchCause::Instruction { .. }) {
+                    push(Beat::EffectStarted);
+                }
+            }
+            if let ProposedEvent::DesignateObject {
+                controller,
+                object,
+                designation,
+            } = facts.proposed
+            {
+                use mtg_contracts::kir::ObjectDesignation::*;
+                match designation {
+                    Unlocked { .. } | Goaded | Monstrous => {
+                        push(Beat::Designated(controller, object, designation));
+                    }
+                    // CR 701.54a: Tempt names the chosen creature.
+                    RingBearer => {}
+                    // CR 723.3c: PrepareCopyCreated names the prepared permanent.
+                    Prepared => {}
+                }
+            }
+            for beat in facts::beats(facts)
+                .into_iter()
+                .chain(library::beats(before, cause, facts, occurrence))
+                .chain(facts::scry(facts))
+            {
+                push(beat);
+            }
+            // CR 120.4b-c: damage is dealt before it is processed into its
+            // results (counters, life loss, lifelink) in the same occurrence.
+            for actual in occurrence {
+                if let Some(Facet::Damage { hit, kind, .. }) = actual.facet(FacetKind::Damage) {
+                    push(Beat::Damage(hit.clone(), *kind));
+                }
+            }
+            for actual in occurrence {
+                if let Some(Facet::Draw {
+                    player,
+                    status: DrawStatus::Completed,
+                }) = actual.facet(FacetKind::Draw)
+                {
+                    push(Beat::Draw(*player));
+                    continue;
+                }
+                // CR 701.21a: the sacrifice and its move share one member.
+                let sacrificed = matches!(
+                    actual.facet(FacetKind::ZoneAction),
+                    Some(Facet::ZoneAction(ZoneAction::Sacrifice { .. }))
+                );
+                for facet in &actual.facets {
+                    let beat = match facet {
+                        Facet::LeftGame {
+                            from: Zone::Stack,
+                            object,
+                            ..
+                        } => {
+                            let Some(entry) = spell(*object) else {
+                                continue;
+                            };
+                            Beat::Depart(entry.id, Exit::Removed, None, None)
+                        }
+                        Facet::Moved { change: m, .. } if m.from == Zone::Stack => {
+                            let Some(entry) = spell(m.previous) else {
+                                continue;
+                            };
+                            let outcome = match cause {
+                                BatchCause::SpellCompletion { resolved: true, .. } => {
+                                    Exit::Resolved
+                                }
+                                // CR 608.2b. A failed intervening condition applies only to abilities.
+                                BatchCause::SpellCompletion {
+                                    resolved: false, ..
+                                } => Exit::Fizzled,
+                                BatchCause::Instruction { stack_id, .. }
+                                    if *stack_id == entry.id =>
+                                {
+                                    Exit::Resolved
+                                }
+                                _ => Exit::Removed,
+                            };
+                            Beat::Depart(entry.id, outcome, Some(m.destination), Some(m.successor))
+                        }
+                        // A cast from a hand or library links through its Pushed alone. One
+                        // from a public zone (CR 400.2), face-down exile included, also
+                        // publishes its move so every seat links the exiled card to the spell.
+                        Facet::Moved { change: m, .. }
+                            if m.destination != Zone::Stack
+                                || !matches!(m.from, Zone::Hand { .. } | Zone::Library { .. }) =>
+                        {
+                            Beat::Move(
+                                m.from,
+                                m.destination,
+                                m.previous,
+                                m.successor,
+                                m.redirect.clone(),
+                                shown(m),
+                                sacrificed,
+                                library::position(&facts.proposed, m),
+                            )
+                        }
+                        Facet::Created { creator, .. } => {
+                            let Some(id) = actual.entrant() else { continue };
+                            Beat::Token(*creator, id)
+                        }
+                        Facet::Counters(c) if c.previous != c.current => Beat::Counters(c.clone()),
+                        Facet::Life(l) if l.previous != l.current => Beat::Life(l.clone()),
+                        // CR 701.17c: a milled card is found in the public zone
+                        // it reached, which a replacement may have changed.
+                        Facet::Mill { player, count } if *count > 0 => {
+                            let milled = occurrence
+                                .iter()
+                                .filter_map(Actual::zone_change)
+                                .filter(|m| m.from == Zone::Library { owner: *player })
+                                .filter(|m| {
+                                    !matches!(
+                                        m.destination,
+                                        Zone::Hand { .. } | Zone::Library { .. }
+                                    )
+                                })
+                                .map(|m| m.successor)
+                                .collect();
+                            let count = *count as u32;
+                            Beat::KeywordAction(
+                                *player,
+                                TableKeywordAction::Mill { count },
+                                milled,
+                                None,
+                            )
+                        }
+                        Facet::KeywordAction {
+                            player,
+                            action,
+                            completion,
+                        } => {
+                            // CR 701.50b, 707.10: read the resolving entry, including
+                            // a copy, before it leaves the stack. Never retain handles.
+                            let (named, receipt) = match completion.as_deref() {
+                                Some(CompletedAction::Object { binding, .. }) => {
+                                    let id = binding.participant.object;
+                                    let row =
+                                        before.entry(binding.origin.stack).ok().and_then(|entry| {
+                                            entry.convoked_by.iter().find(|row| row.object == id)
+                                        });
+                                    (Some(id), row.map(|row| Box::new(row.handles.clone())))
+                                }
+                                Some(CompletedAction::Player { chosen, .. }) => (*chosen, None),
+                                None => (None, None),
+                            };
+                            Beat::KeywordAction(
+                                *player,
+                                (*action).into(),
+                                named.into_iter().collect(),
+                                receipt,
+                            )
+                        }
+                        _ => continue,
+                    };
+                    push(beat);
+                }
+            }
+        }
+        self.settle_batch_controls(&batch, cause);
+    }
+
+    // CR 401.4, 402.3. A random bottom order is an ordered batch with one
+    // settlement per card. Hide the order across those settlements as well
+    // as within simultaneous groups. Separate instructions keep their order.
+    pub(in crate::engine) fn finish_batch(&mut self, start: usize, group: &EventGroup) {
+        // A simultaneous search result can be one child of an ordered
+        // group that also shuffles the library.
+        fn has_simultaneous(group: &EventGroup) -> bool {
+            match group {
+                EventGroup::Occurrence { .. } => false,
+                EventGroup::Ordered { children } => children.iter().any(has_simultaneous),
+                EventGroup::Simultaneous { .. } => true,
+            }
+        }
+        library::unproven_after_shuffle(&mut self.pending[start..]);
+        let private = |queued: &Queued| match &queued.beat {
+            Beat::Move(_, Zone::Library { .. }, ..) => true,
+            Beat::Move(Zone::Hand { .. } | Zone::Library { .. }, ..)
+            | Beat::Move(_, Zone::Hand { .. }, ..) => has_simultaneous(group),
+            _ => false,
+        };
+        if self.pending.len() > start + 1 && self.pending[start..].iter().any(private) {
+            let group = self.pending.split_off(start);
+            self.push(Beat::PrivateOrder(group));
+        }
+    }
+
+    pub(in crate::engine) fn project(&mut self, before: &RulesTxn, after: &RulesTxn) {
+        self.settle_controls();
+        let mut marked = [const { None }; 4];
+        for queued in self.pending.drain(..) {
+            for (seat, (events, marked)) in self.published.iter_mut().zip(&mut marked).enumerate() {
+                let viewer = PlayerId(seat as u8);
+                if let Beat::PrivateOrder(group) = &queued.beat {
+                    // CR 402.3. Use each viewer's already allocated handles, including
+                    // ties and face-down arrivals. Never echo library or search order.
+                    let mut rows: Vec<_> = group.iter().collect();
+                    rows.sort_by_key(|row| match &row.beat {
+                        Beat::Move(_, Zone::Library { .. }, id, ..) => {
+                            before.object_handle_id(viewer, *id).ok()
+                        }
+                        Beat::Move(_, _, previous, next, ..) => after
+                            .object_handle_id(viewer, *next)
+                            .ok()
+                            .or_else(|| before.object_handle_id(viewer, *previous).ok()),
+                        Beat::Counters(CounterChange {
+                            holder: CounterHolder::Object { object: id, .. },
+                            ..
+                        }) => after.object_handle_id(viewer, *id).ok(),
+                        _ => None,
+                    });
+                    // CR 701.17a, 701.24a: keyword actions and shuffles go last,
+                    // after every move. The sort is stable.
+                    rows.sort_by_key(|row| {
+                        matches!(row.beat, Beat::KeywordAction(..) | Beat::Shuffled(_))
+                    });
+                    for row in rows {
+                        row.publish(before, after, viewer, events, marked);
+                    }
+                } else {
+                    queued.publish(before, after, viewer, events, marked);
+                }
+            }
+        }
+    }
+}
+
+impl Queued {
+    /// Append what `seat` sees of this beat. `marked` is the seat's last marker
+    /// in this projection. Ordinary results are filtered first, so a seat that sees
+    /// nothing is never told that something hidden happened.
+    fn publish(
+        &self,
+        before: &RulesTxn,
+        after: &RulesTxn,
+        seat: PlayerId,
+        events: &mut Vec<Event>,
+        marked: &mut Option<VisibleBatchCause>,
+    ) {
+        let project = |settled: &Settled| {
+            visible_cause(&settled.cause, settled.paid_for, |id| {
+                let old = before.stack_handle_for(seat, id);
+                old.or_else(|_| after.stack_handle_for(seat, id)).ok()
+            })
+        };
+        // CR 611.2: every seat already sees every live effect. Only its
+        // start can stand alone, never a hidden step of resolution. A reveal
+        // can separate this effect from a previous result of the same cause.
+        if matches!(self.beat, Beat::EffectStarted) {
+            if let Some(cause @ VisibleBatchCause::Resolution { .. }) =
+                self.cause.as_deref().map(project)
+            {
+                if !matches!(events.last(), Some(Event::Batch { cause: last }) if *last == cause) {
+                    events.push(Event::Batch {
+                        cause: cause.clone(),
+                    });
+                }
+                *marked = Some(cause);
+            }
+            return;
+        }
+        let Some(event) = self.beat.visible(before, after, seat) else {
+            return;
+        };
+        if let Some(cause) = &self.cause
+            && !matches!(event, Event::Departed { .. })
+        {
+            let cause = project(cause);
+            if marked.as_ref() != Some(&cause) {
+                *marked = Some(cause.clone());
+                events.push(Event::Batch { cause });
+            }
+        }
+        if let Event::Drawn { player, .. } = &event
+            && let Some(Event::Drawn {
+                player: last,
+                count,
+            }) = events.last_mut()
+            && player == last
+        {
+            count.add(&Quantity::from(1));
+        } else {
+            events.push(event);
+        }
+    }
+}
+
+/// The published cause of a batch. `stack` finds the seat's handle for a stack
+/// object; a cause without one is `Other`, never a missing or wrong link.
+fn visible_cause(
+    cause: &BatchCause,
+    paid_for: Option<StackId>,
+    stack: impl Fn(StackId) -> Option<StackHandle>,
+) -> VisibleBatchCause {
+    use VisibleBatchCause as Cause;
+    match *cause {
+        BatchCause::ManaActivation { .. } | BatchCause::TriggeredMana { .. }
+            if let Some(stack_id) = paid_for =>
+        {
+            stack(stack_id).map_or(Cause::Other, |stack| Cause::Resolution { stack })
+        }
+        BatchCause::Instruction { stack_id, .. }
+        | BatchCause::InstructionDraw { stack_id, .. }
+        | BatchCause::SpellCompletion { stack_id, .. } => {
+            stack(stack_id).map_or(Cause::Other, |stack| Cause::Resolution { stack })
+        }
+        BatchCause::Payment { stack_id, .. } | BatchCause::AbilityActivation { stack_id, .. } => {
+            stack(stack_id).map_or(Cause::Other, |stack| Cause::Cost { stack })
+        }
+        BatchCause::Combat => Cause::Combat,
+        BatchCause::StateBased | BatchCause::DeathtouchCheck | BatchCause::CommanderReturn => {
+            Cause::StateBased
+        }
+        BatchCause::UntapStep
+        | BatchCause::DrawStep { .. }
+        | BatchCause::PrecombatMainLore
+        | BatchCause::Cleanup
+        | BatchCause::TurnProgression => Cause::Turn,
+        BatchCause::Setup
+        | BatchCause::LinkedReturn
+        | BatchCause::LandPlay { .. }
+        | BatchCause::ManaActivation { .. }
+        | BatchCause::TriggeredMana { .. }
+        | BatchCause::Casting { .. }
+        | BatchCause::CastReversal { .. }
+        | BatchCause::Departure { .. }
+        | BatchCause::SpecialAction { .. }
+        | BatchCause::ControlReconciliation
+        | BatchCause::PreventionFollowUp { .. }
+        | BatchCause::RevealAsDrawn { .. }
+        | BatchCause::Fixture => Cause::Other,
+    }
+}
+
+impl Beat {
+    fn visible(&self, before: &RulesTxn, after: &RulesTxn, seat: PlayerId) -> Option<Event> {
+        let old = |id| before.handle_for(seat, id).ok();
+        let new = |id| after.handle_for(seat, id).ok();
+        let stack = |id| before.stack_handle_for(seat, id).ok();
+        // A hand handle is present only while this viewer can see the card.
+        // Never link a move to a transient search or look into a library.
+        let hidden = |zone| matches!(zone, Zone::Library { .. });
+        Some(match *self {
+            Self::PrivateOrder(_) | Self::EffectStarted => return None,
+            Self::Push(id) => {
+                let handle = after.stack_handle_for(seat, id).ok()?;
+                let entry = after.entry(id).ok()?;
+                let (spell, ability, triggered, copy) =
+                    super::visibility::stack_identity(after, seat, entry).ok()?;
+                Event::Pushed {
+                    handle,
+                    controller: entry.controller,
+                    spell,
+                    ability: ability.map(Box::new),
+                    triggered: triggered.map(Box::new),
+                    copy,
+                }
+            }
+            Self::Resolving(id, ref passed) => Event::Resolving {
+                handle: stack(id)?,
+                passed: passed.clone(),
+            },
+            Self::OptionalAnswered(player, accepted, id, ref answer, only) => {
+                if only.is_some_and(|viewer| viewer != seat) {
+                    return None;
+                }
+                Event::OptionalAnswered {
+                    answer: answer.clone(),
+                    player,
+                    accepted,
+                    source: stack(id),
+                }
+            }
+            Self::Depart(id, ref exit, destination, next) => Event::Departed {
+                handle: stack(id)?,
+                outcome: match exit {
+                    Exit::Resolved => VisibleStackOutcome::Resolved,
+                    Exit::Countered(by) => VisibleStackOutcome::Countered { by: stack(*by)? },
+                    Exit::Fizzled => VisibleStackOutcome::Fizzled,
+                    Exit::Removed => VisibleStackOutcome::Removed,
+                    Exit::Withdrawn => VisibleStackOutcome::Withdrawn,
+                },
+                destination,
+                successor: next
+                    .filter(|_| !destination.is_some_and(hidden))
+                    .and_then(new),
+            },
+            Self::Move(from, to, prev, next, ref redirect, shown, sacrificed, position) => {
+                let previous = old(prev).filter(|_| !hidden(from));
+                let successor = new(next).filter(|_| !hidden(to));
+                // The card that moved, read where it has left, so a face-down
+                // permanent names its card and a plain token none.
+                let oracle_id = shown[seat.0 as usize]
+                    .then(|| after.visible_ability_oracle_id(prev).ok())
+                    .flatten()
+                    .filter(|oracle| !oracle.is_empty())
+                    .map(str::to_owned);
+                if previous.is_none() && successor.is_none() && oracle_id.is_none() {
+                    return None;
+                }
+                Event::Moved {
+                    from,
+                    to,
+                    previous,
+                    successor,
+                    oracle_id,
+                    sacrificed,
+                    replaced: redirect.as_ref().map(|r| VisibleMoveReplacement {
+                        proposed: r.proposed_destination,
+                        by: r
+                            .applied
+                            .iter()
+                            .map(|key| move_reason(before, after, seat, key))
+                            .collect(),
+                    }),
+                    position,
+                }
+            }
+            Self::Placed(owner, end, count, ref names) => Event::LibraryPlaced {
+                owner,
+                end,
+                count,
+                cards: names[seat.0 as usize].clone(),
+            },
+            Self::Shuffled(player) => Event::Shuffled { player },
+            // CR 400.2: on the battlefield by the handle this seat has now or
+            // had; a face-down one stays unnamed and one without a handle drops.
+            Self::Tap(ref ids, tapped) => {
+                let mut objects: Vec<_> = ids
+                    .iter()
+                    .filter_map(|&id| {
+                        let new = after.object_handle_id(seat, id);
+                        new.or_else(|_| before.object_handle_id(seat, id)).ok()
+                    })
+                    .collect();
+                if objects.is_empty() {
+                    return None;
+                }
+                objects.sort();
+                Event::TapChanged {
+                    objects: objects.into_iter().map(ObjectHandle::from).collect(),
+                    tapped,
+                }
+            }
+            Self::Token(creator, id) => Event::TokenCreated {
+                creator,
+                object: new(id)?,
+            },
+            Self::PrepareCopy(creator, id, source) => Event::PrepareCopyCreated {
+                creator,
+                object: new(id)?,
+                source: new(source)?,
+            },
+            Self::Designated(player, id, designation) => Event::ObjectDesignated {
+                player,
+                object: new(id).or_else(|| old(id))?,
+                designation: designation.into(),
+            },
+            Self::Counters(ref c) => Event::CountersChanged {
+                holder: match c.holder {
+                    CounterHolder::Player { player } => PlayerTargetEntity::Player { player },
+                    CounterHolder::Object { object, .. } => PlayerTargetEntity::Object {
+                        object: new(object).or_else(|| old(object))?,
+                    },
+                },
+                counter: mtg_view::counter_kind_label(&c.counter),
+                previous: c.previous.clone(),
+                current: c.current.clone(),
+            },
+            // CR 120.4b, 400.2: a source is named only from a public zone, by
+            // the handle the seat has now or had before. Its card is read from
+            // the state that gave the handle, never for a face-down one (708.2).
+            Self::Damage(ref hit, kind) => {
+                let (source, oracle_id, recipient) = facts::hit_names(before, after, seat, hit)?;
+                Event::DamageDealt {
+                    source,
+                    oracle_id,
+                    controller: hit.controller,
+                    recipient,
+                    amount: hit.amount.clone(),
+                    combat: kind == DamageKind::Combat,
+                }
+            }
+            Self::Prevented(ref hit, kind) => {
+                let (source, oracle_id, recipient) = facts::hit_names(before, after, seat, hit)?;
+                Event::DamagePrevented {
+                    source,
+                    oracle_id,
+                    controller: hit.controller,
+                    recipient,
+                    amount: hit.amount.clone(),
+                    combat: kind == DamageKind::Combat,
+                }
+            }
+            Self::Kept(object, by) => return facts::kept(before, after, seat, object, by),
+            // CR 110.2, 400.2: by the handle this seat has now or had; one
+            // without a handle drops.
+            Self::Control(object, previous, controller) => Event::ControlChanged {
+                object: new(object).or_else(|| old(object))?,
+                previous,
+                controller,
+            },
+            // CR 400.2: phasing happens on the battlefield, so every seat
+            // reads it; a member with no handle is dropped.
+            Self::Phased(ref ids, out) => {
+                let objects: Vec<_> = ids
+                    .iter()
+                    .filter_map(|&id| new(id).or_else(|| old(id)))
+                    .collect();
+                match (objects.is_empty(), out) {
+                    (true, _) => return None,
+                    (false, true) => Event::PhasedOut { objects },
+                    (false, false) => Event::PhasedIn { objects },
+                }
+            }
+            Self::BecameCopy(id, ref values) => Event::BecameCopy {
+                object: new(id).or_else(|| old(id))?,
+                copied_oracle_id: after.copied_name(seat, id, values).ok()?,
+            },
+            Self::Draw(player) => Event::Drawn {
+                player,
+                count: 1.into(),
+            },
+            Self::Life(ref l) => Event::LifeChanged {
+                player: l.player,
+                previous: l.previous.clone(),
+                current: l.current.clone(),
+            },
+            // A row missing any handle is dropped whole; an empty event is not
+            // sent. The planeswalker follows view.combat's filter.
+            Self::Attacks(ref rows) => {
+                let removed = |attacker| {
+                    after
+                        .state
+                        .rules
+                        .combat
+                        .iter()
+                        .any(|a| a.attacker == attacker && a.defender_removed)
+                };
+                let attacks: Vec<_> = rows
+                    .iter()
+                    .filter_map(|&(attacker, defender, walker)| {
+                        let shown = walker.filter(|&w| {
+                            !removed(attacker) && after.is_battlefield_planeswalker(w)
+                        });
+                        Some(VisibleAttack {
+                            attacker: new(attacker).or_else(|| old(attacker))?,
+                            defender,
+                            planeswalker: match shown {
+                                Some(w) => Some(new(w).or_else(|| old(w))?),
+                                None => None,
+                            },
+                        })
+                    })
+                    .collect();
+                if attacks.is_empty() {
+                    return None;
+                }
+                Event::AttackersDeclared { attacks }
+            }
+            Self::Blocks(ref rows) => {
+                let blocks: Vec<_> = rows
+                    .iter()
+                    .filter_map(|&(blocker, attacker)| {
+                        Some(VisibleBlock {
+                            blocker: new(blocker).or_else(|| old(blocker))?,
+                            attacker: new(attacker).or_else(|| old(attacker))?,
+                        })
+                    })
+                    .collect();
+                if blocks.is_empty() {
+                    return None;
+                }
+                Event::BlockersDeclared { blocks }
+            }
+            Self::PilesSeparated(player, audience, ref piles) => {
+                let shown = audience == kir::Shown::All || audience == kir::Shown::Only(seat);
+                let piles = piles
+                    .iter()
+                    .map(|pile| VisiblePile {
+                        count: pile.count,
+                        cards: if shown {
+                            pile.cards.clone()
+                        } else {
+                            Vec::new()
+                        },
+                    })
+                    .collect();
+                Event::PilesSeparated { player, piles }
+            }
+            Self::PileChosen(player, pile) => Event::PileChosen { player, pile },
+            Self::Reveal(ref r) => {
+                if r.audience != kir::Shown::All && r.audience != kir::Shown::Only(seat) {
+                    return None;
+                }
+                // A source is named by its handle outside a hidden zone: its
+                // current object after the advance, else the object as it
+                // stood before it. Never a hand or library handle.
+                let public = |txn: &RulesTxn, id| {
+                    txn.zone(id).is_some_and(|zone| {
+                        !matches!(zone, Zone::Hand { .. } | Zone::Library { .. })
+                    })
+                };
+                let source = r.source.and_then(|src| match after.object_id(src.card) {
+                    Some(cur) if public(after, cur) => new(cur),
+                    _ if public(before, src) => old(src),
+                    _ => None,
+                });
+                Event::Revealed {
+                    player: r.player,
+                    from: r.from,
+                    cards: r.cards.clone(),
+                    source,
+                    looked: matches!(r.audience, kir::Shown::Only(_)),
+                }
+            }
+            // CR 701.17a: in this seat's handle order, never the library's.
+            Self::KeywordAction(player, action, ref ids, ref receipt) => {
+                let mut objects: Vec<_> = ids
+                    .iter()
+                    .filter_map(|&id| {
+                        let new = after.object_handle_id(seat, id);
+                        new.or_else(|_| before.object_handle_id(seat, id))
+                            .ok()
+                            .or_else(|| receipt.as_ref()?[seat.0 as usize].as_ref())
+                    })
+                    .collect();
+                objects.sort();
+                Event::KeywordAction {
+                    player,
+                    action,
+                    objects: objects.into_iter().map(ObjectHandle::from).collect(),
+                }
+            }
+            // CR 402.3, 708.9: in this seat's handle order, never the rules
+            // order (decklist position would tell face-down cards apart), and
+            // never a library card or a hand card this seat could not see.
+            Self::Left(player, ref members, permanents) => {
+                let mut objects: Vec<_> = members
+                    .iter()
+                    .filter(|(_, from)| !hidden(*from))
+                    .filter_map(|&(id, _)| {
+                        Some((before.object_handle_id(seat, id).ok().cloned()?, old(id)?))
+                    })
+                    .collect();
+                objects.sort_by(|a, b| a.0.cmp(&b.0));
+                Event::PlayerLeft {
+                    player,
+                    objects: objects.into_iter().map(|(_, handle)| handle).collect(),
+                    permanents,
+                }
+            }
+        })
+    }
+}
+
+/// CR 122.1h, 702.84a, 903.9b name their rule. An effect's source goes
+/// through the decision wording's mapping and the viewer's handles.
+fn move_reason(
+    before: &RulesTxn,
+    after: &RulesTxn,
+    seat: PlayerId,
+    key: &MoveReplacementKey,
+) -> VisibleMoveReason {
+    let effect = match *key {
+        MoveReplacementKey::Finality => return VisibleMoveReason::Finality,
+        MoveReplacementKey::ExileOnLeave => return VisibleMoveReason::ExileOnLeave,
+        MoveReplacementKey::Commander => return VisibleMoveReason::Commander,
+        MoveReplacementKey::Static {
+            source, ability, ..
+        } => Some(EffectKey::StaticAbility { source, ability }),
+        MoveReplacementKey::Resolved { effect } => Some(EffectKey::Resolved { id: effect }),
+        MoveReplacementKey::StackDeparture { .. }
+        | MoveReplacementKey::Buyback { .. }
+        | MoveReplacementKey::Adventure { .. }
+        | MoveReplacementKey::Rebound { .. } => None,
+    };
+    VisibleMoveReason::Effect {
+        source: effect.and_then(|effect| {
+            after
+                .effect_source_handle(seat, &effect)
+                .or_else(|| before.effect_source_handle(seat, &effect))
+        }),
+    }
+}

@@ -8,56 +8,14 @@ use mtg_core::{
 use serde::{Deserialize, Serialize};
 mod entry_choice;
 mod generic_policy;
-use mtg_core::mana_advice as mana_policy;
-#[cfg(test)]
-mod mana_policy_tests;
 use crate::mana_spend::payment;
 pub(crate) use mana_policy::available_tap;
+use mtg_core::mana_advice as mana_policy;
 
 /// CR 702.26b: a phased-out permanent is treated as though it doesn't
 /// exist, so only a battlefield object that is phased in is in play.
 pub(crate) fn in_play(object: &mtg_core::VisibleObject) -> bool {
     object.zone == Zone::Battlefield && !object.phased_out
-}
-
-#[cfg(test)]
-fn insert_mana_fixture(catalog: &mut Catalog, definition: mtg_contracts::Definition) {
-    let id = definition.oracle_id.clone();
-    catalog.definitions.retain(|d| d.oracle_id != id);
-    catalog.definitions.push(definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    assert!(catalog.definition_by_oracle_id(&id).is_some());
-}
-
-#[cfg(test)]
-fn empty_policy_view() -> mtg_core::PermittedView {
-    let cat = mtg_compiler::catalog::embedded_catalog("match").unwrap();
-    let cfg = mtg_core::MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(3))
-        .unwrap();
-    let mut g = mtg_core::Game::new(mtg_core::Prepared::admit_pod(cat, cfg).unwrap());
-    g.advance(mtg_core::Budget::unlimited());
-    let mtg_core::QueryResult::Complete(mtg_core::QueryValue::Observation(mut o)) =
-        g.observe(PlayerId(3), mtg_core::Budget::unlimited())
-    else {
-        panic!()
-    };
-    o.view.objects.clear();
-    o.view.stack.clear();
-    o.view.commanders.clear();
-    o.view
-}
-
-#[cfg(test)]
-fn visible_card(c: &Catalog, name: &str, owner: u8, zone: Zone) -> mtg_core::VisibleObject {
-    let d = c.definitions.iter().find(|d| d.name == name).unwrap();
-    assert!(c.definition_by_oracle_id(&d.oracle_id).is_some());
-    serde_json::from_value(serde_json::json!({
-        "handle": name, "oracle_id": d.oracle_id, "owner": owner, "controller": owner, "zone": zone,
-        "tapped": false, "attack_ready": true, "marked_damage": "0", "plus_one_counters": "0",
-        "loyalty_counters": "0", "keywords": d.keywords, "characteristics": d.characteristics, "names": [d.name],
-    })).unwrap()
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -179,6 +137,9 @@ fn delve_mana_due(
 }
 
 fn definition<'a>(catalog: &'a Catalog, id: &str) -> Result<&'a mtg_contracts::Definition, String> {
+    if id.is_empty() {
+        return Err("public definition missing ".into());
+    }
     let found = catalog.definition_by_oracle_id(id);
     // Policy tests deliberately exercise catalogs with permuted definitions.
     #[cfg(test)]
@@ -188,8 +149,37 @@ fn definition<'a>(catalog: &'a Catalog, id: &str) -> Result<&'a mtg_contracts::D
 // One distinct card per color. Reassign flexible cards when a later slot
 // has no other candidate. The search depth is bounded by the five colors.
 
+#[derive(Default)]
+struct FnvHasher(u64);
+impl std::hash::Hasher for FnvHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+#[derive(Default, Clone, Copy)]
+struct FnvBuildHasher;
+impl std::hash::BuildHasher for FnvBuildHasher {
+    type Hasher = FnvHasher;
+    #[inline]
+    fn build_hasher(&self) -> FnvHasher {
+        FnvHasher(0xcbf29ce484222325)
+    }
+}
+
 pub struct Strategy<'a> {
     catalog: &'a Catalog,
+    oracle_index:
+        Option<std::collections::HashMap<&'a str, &'a mtg_contracts::Definition, FnvBuildHasher>>,
     policy: Policy,
     memory: PolicyMemory,
 }
@@ -210,8 +200,9 @@ pub struct PolicyMemory {
     /// The activations the pending priority decision offers, when one is
     /// published; Develop never selects an activation outside them.
     offered_activations: Option<Vec<Action<Viewer>>>,
-    /// CR 508.1h: the turn this seat last declared attacks with a cost.
-    taxed_declaration: Option<u64>,
+    /// CR 508.1h, 509.1d: retry a failed declaration without offering to
+    /// pay again. Extra combats and the other declaration remain independent.
+    taxed_declaration: Option<(u64, usize, TurnStep, PlayerId)>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PaymentAction {
@@ -253,14 +244,37 @@ impl PaymentAttempt {
 
 impl<'a> Strategy<'a> {
     pub fn new(catalog: &'a Catalog, policy: Policy, mulligans: [u8; 4]) -> Self {
+        let mut map = std::collections::HashMap::with_capacity_and_hasher(
+            catalog.definitions.len(),
+            FnvBuildHasher,
+        );
+        for d in &catalog.definitions {
+            map.insert(d.oracle_id.as_str(), d);
+        }
+        let oracle_index = Some(map);
         Self {
             catalog,
+            oracle_index,
             policy,
             memory: PolicyMemory {
                 mulligans,
                 ..Default::default()
             },
         }
+    }
+
+    #[inline]
+    pub(super) fn def(&self, id: &str) -> Result<&'a mtg_contracts::Definition, String> {
+        if id.is_empty() {
+            return Err("public definition missing ".into());
+        }
+        if let Some(index) = &self.oracle_index {
+            return index
+                .get(id)
+                .copied()
+                .ok_or_else(|| format!("public definition missing {id}"));
+        }
+        definition(self.catalog, id)
     }
 }
 impl PolicyMemory {
@@ -306,6 +320,7 @@ impl PolicyMemory {
     ) -> Result<Answer, String> {
         let mut strategy = Strategy {
             catalog,
+            oracle_index: None,
             policy,
             memory: std::mem::take(self),
         };
@@ -415,6 +430,53 @@ impl Strategy<'_> {
             Candidate::Object { object } => Ok(object.clone()),
             _ => Err("expected object".to_owned()),
         };
+        let declaration = (
+            v.turn.number,
+            v.turn.schedule.combats(),
+            v.turn.step,
+            v.viewer,
+        );
+        let retry = self.memory.taxed_declaration == Some(declaration);
+        let fund_declaration =
+            |game: &mtg_core::Game, answer: &Answer, reserved: &[&ObjectHandle]| {
+                let quote = game.quote_declaration_cost(v.viewer, answer).ok()?;
+                if quote.is_free() {
+                    return Some(None);
+                }
+                if retry {
+                    return None;
+                }
+                // A repeated symbol can appear once per creature. Fund
+                // colored choices incrementally instead of enumerating all
+                // subsets of a large declaration.
+                let fund = |cost: &ManaCost| {
+                    mana_policy::plan_with_reservations(self.catalog, v, cost, None, &[], reserved)
+                };
+                let mut cost = quote.mana;
+                let mut plan = fund(&cost)?;
+                let mut choices = Vec::new();
+                let mut life = Quantity::zero();
+                for symbol in quote.hybrid_mana {
+                    let (choice, (due, paid)) =
+                        mana_policy::first_announcement(v, &[symbol], |choice| {
+                            let mut due = cost.clone();
+                            choice[0].add_to(&mut due);
+                            let paid = fund(&due)?;
+                            Some((due, paid))
+                        })?;
+                    if choice[0] == mtg_contracts::HybridPayment::PayTwoLife {
+                        life.add(&2.into());
+                        if life > v.players.iter().find(|p| p.player == v.viewer)?.life {
+                            return None;
+                        }
+                    }
+                    choices.push(choice[0]);
+                    cost = due;
+                    plan = paid;
+                }
+                Some(Some((choices, cost, plan)))
+            };
+        let mut declaration_plan = None;
         let answer = match (&d.reason, &d.shape) {
             (Reason::Priority, _) => d.pick_one(&Candidate::Action {
                 action: self.priority_with_game(o, game)?,
@@ -454,16 +516,20 @@ impl Strategy<'_> {
             (Reason::OptionalEffect, _)
                 if d.candidates
                     .iter()
-                    .any(|c| matches!(c, Candidate::HybridPayment { .. })) =>
+                    .any(|c| matches!(c, Candidate::CostOutcome { .. })) =>
             {
                 let payable = game.and_then(|game| {
                     [false, true].into_iter().find_map(|allow_sacrifice| {
                         d.candidates.iter().find_map(|candidate| {
-                            let Candidate::HybridPayment { payment } = candidate else {
+                            let Candidate::CostOutcome { cost, .. } = candidate else {
                                 return None;
                             };
+                            let [color] = cost.colored[..] else {
+                                return None;
+                            };
+                            let payment = mtg_contracts::HybridPayment::Mana(color);
                             let cost = game
-                                .quote_resolution_hybrid_payment(v.viewer, *payment)
+                                .quote_resolution_hybrid_payment(v.viewer, payment)
                                 .ok()?;
                             mana_policy::plan_quotes(
                                 self.catalog,
@@ -494,6 +560,23 @@ impl Strategy<'_> {
             {
                 flag(d, Flag::Decline)?
             }
+            // CR 107.1c: an "up to N" draw takes all or none.
+            (Reason::OptionalResolution { .. }, Shape::Number { min, max }) => Answer::Number {
+                value: match max {
+                    Some(max)
+                        if self.optional_effect(
+                            v,
+                            o.decision_context
+                                .as_ref()
+                                .and_then(|c| c.instruction.as_ref())
+                                .map(|i| i.source_block),
+                        ) =>
+                    {
+                        max.clone()
+                    }
+                    _ => min.clone(),
+                },
+            },
             (Reason::OptionalEffect | Reason::OptionalResolution { .. }, _) => flag(
                 d,
                 if self.optional_effect(
@@ -510,7 +593,7 @@ impl Strategy<'_> {
             )?,
             (
                 Reason::ChooseValue {
-                    kind: mtg_contracts::kir::ValueKind::CreatureType,
+                    kind: mtg_core::ChooseValueKind::CreatureType,
                 },
                 Shape::Pick { slots, .. },
             ) => {
@@ -523,7 +606,7 @@ impl Strategy<'_> {
             // linked colour choice is.
             (
                 Reason::ChooseValue {
-                    kind: mtg_contracts::kir::ValueKind::Colors,
+                    kind: mtg_core::ChooseValueKind::Colors,
                 },
                 Shape::Pick { slots, .. },
             ) => {
@@ -541,10 +624,10 @@ impl Strategy<'_> {
             (
                 Reason::ChooseValue {
                     kind:
-                        mtg_contracts::kir::ValueKind::CounterKind
-                        | mtg_contracts::kir::ValueKind::CardType
-                        | mtg_contracts::kir::ValueKind::Instruction
-                        | mtg_contracts::kir::ValueKind::Vote,
+                        mtg_core::ChooseValueKind::CounterKind
+                        | mtg_core::ChooseValueKind::CardType
+                        | mtg_core::ChooseValueKind::Instruction
+                        | mtg_core::ChooseValueKind::Vote,
                 },
                 Shape::Pick { .. },
             ) => d.pick_one(d.candidates.first().ok_or("no value offered")?)?,
@@ -570,7 +653,7 @@ impl Strategy<'_> {
                     v.objects
                         .iter()
                         .find(|o| &o.handle == object)
-                        .and_then(|o| definition(self.catalog, o.values_oracle_id()).ok())
+                        .and_then(|o| self.def(o.values_oracle_id()).ok())
                         .is_some_and(|definition| {
                             definition.static_abilities.iter().any(|a| {
                                 matches!(
@@ -648,6 +731,34 @@ impl Strategy<'_> {
             (_, Shape::Order { items, min, .. }) => Answer::Order {
                 order: items.iter().take(*min as usize).copied().collect(),
             },
+            // CR 106.1a: a combination split goes wholly to the planned color.
+            (
+                Reason::ManaColor { .. },
+                Shape::Distribute {
+                    total,
+                    default_amounts,
+                    ..
+                },
+            ) => {
+                let preferred = self.memory.mana_color.take();
+                let index = d.candidates.iter().position(
+                    |c| matches!(c, Candidate::Color { color } if Some(*color) == preferred),
+                );
+                Answer::Distribute {
+                    amounts: match index {
+                        Some(index) => (0..default_amounts.len())
+                            .map(|i| {
+                                if i == index {
+                                    total.clone()
+                                } else {
+                                    Quantity::zero()
+                                }
+                            })
+                            .collect(),
+                        None => default_amounts.clone(),
+                    },
+                }
+            }
             (
                 _,
                 Shape::Distribute {
@@ -665,8 +776,12 @@ impl Strategy<'_> {
                 },
                 Shape::Pay {
                     cost,
-                    step: PayStep::Produce { .. },
+                    step:
+                        PayStep::Produce {
+                            tap_payers, tapped, ..
+                        },
                     pool,
+                    ..
                 },
             ) => {
                 let outer = mana_ability_source.is_none();
@@ -675,7 +790,18 @@ impl Strategy<'_> {
                     .then(|| self.top_program(v))
                     .flatten()
                     .map(|(definition, _)| definition);
-                let (due, reserved) = if spell.is_some_and(|d| d.convoke) {
+                // Produce already deducted staged taps. They cannot fund the
+                // remaining cost again as either tap payers or mana sources.
+                let staged: Vec<_> = tapped
+                    .iter()
+                    .filter_map(|pick| match d.candidates.get(pick.candidate as usize) {
+                        Some(Candidate::Object { object }) => Some(object),
+                        _ => None,
+                    })
+                    .collect();
+                let (due, reserved) = if !staged.is_empty() {
+                    (cost.clone(), staged.clone())
+                } else if spell.is_some_and(|d| d.convoke) {
                     tap_payment_plan(v, cost, CardKind::Creature)
                 } else if spell.is_some_and(|d| d.improvise) {
                     tap_payment_plan(v, cost, CardKind::Artifact)
@@ -689,8 +815,17 @@ impl Strategy<'_> {
                 {
                     game.quote_finish_spell_mana(v.viewer)?
                 } else {
-                    payment(cost, &available).is_some() || payment(&due, &available).is_some()
+                    payment(cost, &available).is_some()
+                        || (spell.is_some_and(|d| d.delve) && payment(&due, &available).is_some())
                 };
+                if !payable
+                    && !tap_payers.is_empty()
+                    && let Some(picks) = d.shape.funding_taps()
+                {
+                    return Ok(Answer::Pay {
+                        pay: PayAnswer::Tap { picks },
+                    });
+                }
                 if outer && self.memory.payment.announced_cost.as_ref() != Some(cost) {
                     // Modes, X, tax and additional costs can change the final
                     // price. Nested activations consume the outer plan in order.
@@ -709,7 +844,7 @@ impl Strategy<'_> {
                                 mana_policy::FundingQuote {
                                     reserved_energy: self.memory.payment.reserved_energy.as_ref(),
                                     cost,
-                                    reserved: &[],
+                                    reserved: &staged,
                                 },
                             ],
                             true,
@@ -749,11 +884,12 @@ impl Strategy<'_> {
                 Shape::Pay {
                     cost,
                     pool,
-                    step: PayStep::Spend,
+                    step: PayStep::Spend { .. },
+                    ..
                 },
             ) => crate::mana_spend::pool_spend_answer(cost, pool)
                 .ok_or("cannot spend announced cost")?,
-            (Reason::Targets { specs }, Shape::Pick { slots, rules }) => {
+            (Reason::Targets { .. }, Shape::Pick { slots, rules }) => {
                 let (definition, program) =
                     self.target_program(o).ok_or("missing target program")?;
                 let mut picks = Vec::<Vec<u32>>::new();
@@ -763,7 +899,8 @@ impl Strategy<'_> {
                     let mtg_core::SlotRole::Target { spec } = slot.role else {
                         return Err("target slot without a spec".into());
                     };
-                    let spec = specs
+                    let spec = program
+                        .targets
                         .iter()
                         .find(|s| s.slot == spec)
                         .ok_or("missing target spec")?;
@@ -819,9 +956,13 @@ impl Strategy<'_> {
                     // remains; an X of zero announces none (CR 601.2c).
                     let mut allowed = allowed;
                     let mut chosen_slot = vec![];
-                    let up_to_x = program.variable_target_count()
-                        == Some(&mtg_contracts::kir::VariableTargetCount::X)
-                        && program.has_optional_targets();
+                    let up_to_x = matches!(
+                        program.variable_target_count(),
+                        Some(
+                            mtg_contracts::kir::VariableTargetCount::X
+                                | mtg_contracts::kir::VariableTargetCount::Computed { .. }
+                        )
+                    ) && program.has_optional_targets();
                     let count = if up_to_x {
                         slot.max
                     } else {
@@ -902,11 +1043,6 @@ impl Strategy<'_> {
                 Answer::Pick { picks }
             }
             (Reason::Attackers, Shape::Pick { slots, rules }) => {
-                // CR 508.1h: after a taxed declaration this turn was not
-                // paid (and the game returned to the declaration), declare
-                // only attacks that cost nothing.
-                let retry = self.memory.taxed_declaration == Some(v.turn.number);
-                let mut plan = None;
                 let wants = |n: usize| {
                     let Some(subject) = slots[n].subject.and_then(|i| object(i).ok()) else {
                         return false;
@@ -939,13 +1075,6 @@ impl Strategy<'_> {
                     let answer = Answer::Pick {
                         picks: picks.to_vec(),
                     };
-                    let Ok(cost) = game.quote_attack_cost(v.viewer, &answer) else {
-                        return false;
-                    };
-                    if cost.generic == Quantity::zero() && cost.colored.is_empty() {
-                        plan = None;
-                        return true;
-                    }
                     let attackers = picks
                         .iter()
                         .zip(slots)
@@ -953,26 +1082,12 @@ impl Strategy<'_> {
                         .filter_map(|(_, slot)| object(slot.subject?).ok())
                         .collect::<Vec<_>>();
                     let reserved = attackers.iter().collect::<Vec<_>>();
-                    if !retry
-                        && let Some(paid) = mana_policy::plan_with_reservations(
-                            self.catalog,
-                            v,
-                            &cost,
-                            None,
-                            &[],
-                            &reserved,
-                        )
-                    {
-                        plan = Some((cost, paid));
-                        return true;
-                    }
-                    false
+                    let Some(plan) = fund_declaration(game, &answer, &reserved) else {
+                        return false;
+                    };
+                    declaration_plan = plan;
+                    true
                 });
-                if let Some((cost, plan)) = plan {
-                    self.memory.taxed_declaration = Some(v.turn.number);
-                    self.memory.mana_plan = plan;
-                    self.memory.payment.announced_cost = Some(cost);
-                }
                 Answer::Pick { picks }
             }
             (Reason::Blockers, Shape::Pick { slots, rules }) => {
@@ -1038,15 +1153,12 @@ impl Strategy<'_> {
                             .iter()
                             .find(|o| &o.handle == blocker_handle)
                             .ok_or("missing public blocker")?;
-                        let bd = definition(self.catalog, blocker.values_oracle_id()).ok();
-                        let bd_keywords = blocker.keywords.as_slice();
+                        let bd = self.def(blocker.values_oracle_id()).ok();
                         let toughness = blocker
                             .characteristics
                             .as_ref()
-                            .or_else(|| bd.map(|d| &d.characteristics))
-                            .ok_or("missing public blocker characteristics")?
-                            .toughness
-                            .as_ref()
+                            .and_then(|c| c.toughness.as_ref())
+                            .or_else(|| bd.and_then(|d| d.characteristics.toughness.as_ref()))
                             .ok_or("missing blocker toughness")?;
                         for attacker in attackers {
                             if blocked.contains(attacker) {
@@ -1057,25 +1169,24 @@ impl Strategy<'_> {
                                 .iter()
                                 .find(|o| &o.handle == attacker)
                                 .ok_or("missing public attacker")?;
-                            let ad = definition(self.catalog, a.values_oracle_id()).ok();
-                            let ad_keywords = a.keywords.as_slice();
+                            let ad = self.def(a.values_oracle_id()).ok();
                             let power = a
                                 .characteristics
                                 .as_ref()
-                                .or_else(|| ad.map(|d| &d.characteristics))
-                                .ok_or("missing public attacker characteristics")?
-                                .power
-                                .clone()
+                                .and_then(|c| c.power.clone())
+                                .or_else(|| ad.and_then(|d| d.characteristics.power.clone()))
                                 .unwrap_or_default()
                                 .max(Quantity::zero());
                             let mut marked = blocker.marked_damage.clone();
                             marked.add(&power);
                             let survives = marked < *toughness
                                 && (power == Quantity::zero()
-                                    || !ad_keywords
-                                        .contains(&mtg_contracts::KeywordAbility::Deathtouch));
+                                    || !a.has_keyword_ability(
+                                        mtg_contracts::KeywordAbility::Deathtouch,
+                                    ));
                             if survives
-                                || bd_keywords.contains(&mtg_contracts::KeywordAbility::Deathtouch)
+                                || blocker
+                                    .has_keyword_ability(mtg_contracts::KeywordAbility::Deathtouch)
                             {
                                 blocks.push((blocker_handle.clone(), attacker.clone()));
                                 blocked.push(attacker.clone());
@@ -1113,7 +1224,7 @@ impl Strategy<'_> {
                     }
                 }
 
-                Answer::Pick {
+                let answer = Answer::Pick {
                     picks: legal_attackers
                         .iter()
                         .map(|(blocker_handle, _)| {
@@ -1127,10 +1238,21 @@ impl Strategy<'_> {
                                 .collect()
                         })
                         .collect(),
+                };
+                // CR 509.1c–e: no payment is compulsory. A chosen blocker
+                // may tap for mana once the declaration has been locked.
+                if let Some(game) = game {
+                    let Some(plan) = fund_declaration(game, &answer, &[]) else {
+                        return Ok(Answer::Pick {
+                            picks: vec![vec![]; slots.len()],
+                        });
+                    };
+                    declaration_plan = plan;
                 }
+                answer
             }
             (
-                Reason::Sacrifice | Reason::SacrificeCost | Reason::ForcedSacrifice { .. },
+                Reason::Sacrifice | Reason::SacrificeCost | Reason::ForcedSacrifice,
                 Shape::Pick { slots, .. },
             ) => {
                 let candidates = slots[0]
@@ -1151,11 +1273,20 @@ impl Strategy<'_> {
             }
             (Reason::ManaCostChoices, Shape::Pick { slots, .. }) => {
                 let mut choices = std::mem::take(&mut self.memory.hybrid_choices);
-                if choices.len() != slots.len() {
+                let slot = slots.first().ok_or("missing hybrid slot")?;
+                if choices.is_empty() && v.stack.is_empty() {
+                    // A resumed declaration may have no remembered quote.
+                    // The first outcome pays each symbol's first (mana)
+                    // half; the following Pay decision provides the
+                    // complete locked mana amount.
+                    self.memory.taxed_declaration = Some(declaration);
+                    let first = slot.allowed.first().ok_or("missing hybrid outcome")?;
+                    return Ok(Answer::Pick {
+                        picks: vec![vec![*first]],
+                    });
+                }
+                if choices.is_empty() {
                     let (definition, _) = self.top_program(v).ok_or("missing public spell")?;
-                    if definition.characteristics.hybrid_mana.len() != slots.len() {
-                        return Err("unplanned hybrid announcement".into());
-                    }
 
                     let printed = &definition.characteristics.mana_cost;
                     let hybrid = &definition.characteristics.hybrid_mana;
@@ -1171,6 +1302,7 @@ impl Strategy<'_> {
                             .iter()
                             .find(|o| &o.handle == card)
                             .and_then(|o| o.faces.as_ref()?.active_face)
+                            .map(mtg_contracts::CardFace::from)
                             .unwrap_or(mtg_contracts::CardFace::Front);
                         game.is_some_and(|game| {
                             game.cast_cost_reduced_by_targets(v.viewer, card, face)
@@ -1194,15 +1326,18 @@ impl Strategy<'_> {
                     choices = planned;
                     self.memory.mana_plan = plan;
                 }
+                let outcome = mtg_contracts::HybridOutcome::of(choices);
+                let pick = slot
+                    .allowed
+                    .iter()
+                    .copied()
+                    .find(|i| {
+                        matches!(&d.candidates[*i as usize],
+                            Candidate::CostOutcome { cost, life } if outcome.announces(cost, life))
+                    })
+                    .ok_or("missing hybrid outcome")?;
                 Answer::Pick {
-                    picks: choices
-                        .into_iter()
-                        .map(|payment| {
-                            d.index(&Candidate::HybridPayment { payment })
-                                .map(|i| vec![i])
-                                .ok_or("missing hybrid choice")
-                        })
-                        .collect::<Result<_, _>>()?,
+                    picks: vec![vec![pick]],
                 }
             }
             (Reason::ManaAbility { .. }, Shape::Pick { slots, .. }) => {
@@ -1262,12 +1397,15 @@ impl Strategy<'_> {
                 }
             }
             // CR 701.23a, 608.2d: find or choose as many of the offered
-            // cards as allowed, in the offered order.
+            // cards as allowed, in the offered order; CR 101.4: keep as many
+            // permanents as a choice for each player allows.
             (
                 Reason::SearchLibrary
                 | Reason::SearchSplitBattlefield
                 | Reason::ChooseInspected
-                | Reason::ResolveCardChoice,
+                | Reason::SeparatePiles
+                | Reason::ResolveCardChoice
+                | Reason::ChooseForEach { .. },
                 Shape::Pick { slots, .. },
             ) => Answer::Pick {
                 picks: slots
@@ -1290,12 +1428,8 @@ impl Strategy<'_> {
                                 .iter()
                                 .copied()
                                 .filter(|i| {
-                                    // The permitted id is "<stack handle>/cost/<identity>".
                                     matches!(&d.candidates[*i as usize],
-                                        Candidate::AdditionalCost { id, .. }
-                                            if planned.as_ref().is_some_and(|p| {
-                                                id.rsplit_once("/cost/").map(|(_, cost)| cost) == Some(p.as_str())
-                                            }))
+                                        Candidate::AdditionalCost { id, .. } if planned.as_ref() == Some(id))
                                 })
                                 .take(1)
                                 .collect()
@@ -1328,62 +1462,40 @@ impl Strategy<'_> {
                     picks: vec![vec![*pick]],
                 }
             }
-            (
-                Reason::ChosenObjectCost {
-                    action: mtg_core::CostChoiceAction::Tap,
-                },
-                Shape::Pick { slots, rules },
-            ) if self
-                .top_program(v)
-                .is_some_and(|(d, _)| d.convoke || d.improvise) =>
-            {
-                Answer::Pick {
-                    picks: mtg_core::distinct_payment_choices(
-                        slots,
-                        mtg_core::payment_choice_minimum(rules),
-                        mtg_core::payment_choice_minimum(rules),
-                    )
-                    .ok_or("missing legal convoke allocation")?,
-                }
-            }
-            // Funded spell plans quote an ordinary mode at CR 601.2f.
-            // Keep those plans on a free selection when choices have fees.
-            (Reason::ChooseModes, Shape::Pick { slots, .. })
-                if v.stack.last().is_some_and(|entry| entry.spell.is_some())
-                    && let Some((definition, _)) = self.top_program(v)
-                    && let Some(modal) = &definition.modal_spell
-                    && modal.mode_cost.is_some() =>
-            {
-                let pick = slots[0]
-                    .allowed
-                    .iter()
-                    .find(|index| {
-                        matches!(d.candidates[**index as usize],
-                                Candidate::Modes { mask, .. }
-                                    if modal.selected_cost_terms(mask, false).is_ok_and(|terms| terms.is_empty()))
-                    })
-                    .ok_or("no free legal mode selection")?;
-                Answer::Pick {
-                    picks: vec![vec![*pick]],
-                }
+            // CR 601.2f: the two admitted fees (entwine and escalate)
+            // are both avoided by a minimum-size legal selection.
+            (Reason::ChooseModes, Shape::Pick { .. }) => {
+                d.mode_answers()
+                    .into_iter()
+                    .min_by_key(|(modes, _)| modes.len())
+                    .ok_or("no legal mode selection")?
+                    .1
             }
             // CR 701.22a, 701.25a: keep every looked-at card on top.
             (
                 Reason::Discard
                 | Reason::ChosenObjectCost { .. }
                 | Reason::ResolveDiscard
-                | Reason::ChooseModes
                 | Reason::LibraryPartition { .. }
                 | Reason::ResolveEntityChoice,
-                Shape::Pick { slots, .. },
-            ) => Answer::Pick {
-                picks: slots
-                    .iter()
-                    .map(|s| s.allowed.iter().take(s.min as usize).copied().collect())
-                    .collect(),
-            },
+                Shape::Pick { slots, rules },
+            ) => {
+                let mut picks = vec![vec![]; slots.len()];
+                for i in 0..slots.len() {
+                    if !mtg_core::first_legal_pick(slots, rules, &mut picks, i) {
+                        return Err("no legal choice".into());
+                    }
+                }
+                Answer::Pick { picks }
+            }
             _ => return Err("unrecognized policy decision".into()),
         };
+        if let Some((choices, cost, plan)) = declaration_plan {
+            self.memory.taxed_declaration = Some(declaration);
+            self.memory.hybrid_choices = choices;
+            self.memory.mana_plan = plan;
+            self.memory.payment.announced_cost = Some(cost);
+        }
         Ok(answer)
     }
 }
@@ -1395,7 +1507,9 @@ fn optional_object(candidate: &Candidate<Viewer>) -> bool {
         candidate,
         Candidate::Object { .. }
             | Candidate::Action {
-                action: Action::Cast { .. } | Action::CastBackFace { .. },
+                action: Action::Cast { .. }
+                    | Action::CastBackFace { .. }
+                    | Action::CastFused { .. },
             }
     )
 }

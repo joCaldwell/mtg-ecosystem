@@ -2,7 +2,7 @@
 //! "if" recheck contrast, forged match_condition proof rejection, and grouped-damage per-group reads.
 //! CR 301.7b, 509.3a, 510.3a, 603.2, 603.4, 603.10.
 use super::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, reject_forged, setup};
 
 const RAVENING_WARG: &str = record!("8060d231-7477-441d-b249-8e75aa1d7791");
 const HEIR_OF_THE_WILDS: &str = record!("35cb88aa-6ed9-4a2d-9bbc-5937e1df4f4a");
@@ -14,32 +14,18 @@ const THORN: &str = record!("a7894a81-8c0a-4015-8bc1-2698cf5306d1");
 const HEROES: &str = record!("9f2f12cc-0adb-482d-bbce-05e4ce8850c4");
 const AUTOMATON: &str = record!("d50b1d2e-1825-432a-ab73-068fdc356f50");
 
-fn assert_forged_match_refused(g: &Game, source: ObjectId) {
-    for (passed, clear) in [(false, false), (true, true)] {
-        let mut forged = g.fork();
-        let ck = forged
-            .state
-            .rules
-            .stack
-            .iter_mut()
-            .find_map(|e| match &mut e.kind {
-                StackKind::Triggered {
-                    match_condition: Some(c),
-                    ..
-                } if e.source == Some(source) => Some(c),
-                _ => None,
-            })
-            .expect("match evidence");
-        ck.passed = passed;
-        if clear {
-            ck.observed.clear();
-        }
-        assert!(
-            forged
-                .validate_state()
-                .unwrap_err()
-                .contains("invalid trigger match condition proof")
-        );
+fn assert_forged_match_refused(g: &Game, source: u32) {
+    for clear in [false, true] {
+        let tamper = |s: &mut serde_json::Value| {
+            let stack = s["stack"].as_array_mut().unwrap();
+            let e = stack.iter_mut().find(|e| e["source"]["card"] == source);
+            let ck = &mut e.expect("match evidence")["kind"]["match_condition"];
+            ck["passed"] = clear.into();
+            if clear {
+                ck["observed"] = serde_json::json!([]);
+            }
+        };
+        reject_forged(g, tamper, "invalid trigger match condition proof");
     }
 }
 
@@ -80,7 +66,7 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
         g.state.rules.stack.len() == 2 && matches!(g.state.rules.frame, Frame::Priority)
     });
     check(&g, "zone 2=G0");
-    assert_forged_match_refused(&g, warg);
+    assert_forged_match_refused(&g, 0);
     exec(&mut g, "recover; settle");
     check(&g, "life 0=42; pt 1=2/2");
     assert_eq!(intervening(&g, warg), [(true, true)]);
@@ -119,7 +105,7 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
     });
     assert!(triggered(&g));
     assert_recoverable_pending(&g);
-    assert_forged_match_refused(&g, captain);
+    assert_forged_match_refused(&g, 0);
     let hand1 = g.hand_cards(1).len() as i64;
     exec(&mut g, "settle");
     check(&g, &format!("life 1={}", 40 - hand1));
@@ -129,7 +115,10 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
     for monarch in [true, false] {
         let mut heroes = mtg_witness::lower(HEROES);
         let mtg_contracts::TriggerCondition::Event { match_if, .. } =
-            &mut heroes.triggered[0].condition;
+            &mut heroes.triggered[0].condition
+        else {
+            unreachable!("Heroes in a Half Shell prints an event trigger")
+        };
         *match_if = Some(mtg_contracts::kir::Cond::Designated {
             players: mtg_contracts::kir::PlayerExpr::you(mtg_contracts::kir::Context::Triggered),
             designation: mtg_contracts::kir::PlayerDesignation::Monarch,
@@ -160,4 +149,30 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
         assert_eq!(intervening(&g, heroes_id), [(true, monarch); 2]);
         check(&g, &format!("hand 0={}", before + 2 * usize::from(monarch)));
     }
+}
+
+// CR 702.131b–d, 602.5. The entering Saproling is already 3/3 when
+// Elemental Bond looks, and sacrificing the Throne leaves only nine.
+#[test]
+fn ascend_before_triggers_and_activation() {
+    mtg_witness::run_cases(&[
+        (
+            "the tenth permanent triggers Bond and the bonus persists below ten",
+            &[
+                record!("a336c10a-b5bd-47ff-ba2d-31e27af1e15a"),
+                ELEMENTAL_BOND,
+                THRONE_OF_THE_HIGH_CITY,
+            ],
+            "any; step=Untap; 0B Tendershoot Dryad; 0B Elemental Bond; 0B Throne of the High City; 0B Forest*6; libs Island*6",
+            "to Upkeep; settle; chk hand 0=1; chk pt T0=3/3; chk monarch=-; use 2 pay=3..=6 prio; recover; settle",
+            "zone 2=G0; pt T0=3/3; monarch=0",
+        ),
+        (
+            "the Arch offers its draw only once the activator has the blessing",
+            &[record!("3bb518ff-399b-4ce7-b9ad-a1d563dd7792")],
+            "any; 0B Arch of Orazca; 0B Forest*8; 0H Forest; libs Island*6",
+            "chk can_act 0=n; land 9; req; chk can_act 0=y; act 0; recover; pay 1..=5; settle",
+            "hand 0=1; tap 0=y; monarch=-",
+        ),
+    ]);
 }

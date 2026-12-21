@@ -1,0 +1,413 @@
+//! A staged partial payment judged from the producing decision alone: what
+//! the staged activations pay, what remains, the nested cost still owed,
+//! core's suggested completion and the one output a click on each source
+//! commits. CR 106.6, 601.2g-h, 602.2b, 605.3.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use crate::{Action, Candidate, Decision, ManaOption, ManaPool, PayAnswer, PayStep, Shape, Viewer};
+use crate::{ManaSource, ObjectHandle, TapPick, TapSymbol};
+use mtg_contracts::mana_spend::{PAYMENT_ORDER, spend};
+use mtg_contracts::{Color, HybridPayment, ManaCost, Quantity, mana_announcements};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// One planned activation: `option` and `output` index the source's
+/// `ManaSource.options` and that option's `outputs` as last offered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlannedMana {
+    pub source: ObjectHandle,
+    pub option: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<u32>,
+    /// CR 107.4e: the announced half of each of the option's `hybrid`
+    /// symbols; empty leaves the announcement to the seat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hybrid: Vec<HybridPayment>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManaAmount {
+    pub color: Color,
+    pub amount: Quantity,
+}
+
+/// What a plan pays of the decision's cost.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PaymentProgress {
+    /// The pool after the plan pays the whole cost, and no source waits on funding.
+    pub covered: bool,
+    /// Per `cost.colored` symbol, in order: paid.
+    pub colored: Vec<bool>,
+    /// The generic part paid, by color in payment order.
+    pub generic: Vec<ManaAmount>,
+    pub remaining: ManaCost,
+    /// The mana cost of the newest planned source its earlier mana can't fund yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub funding: Option<ManaCost>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StagedPayment {
+    /// The staged activations alone.
+    pub paid: PaymentProgress,
+    /// Core's suggested activations after the staged ones: the advised plan
+    /// minus staged sources, pruned to what the cost still needs.
+    pub fill: Vec<PlannedMana>,
+    /// Full replacement reservations for this fill, including existing taps.
+    /// Empty leaves reservations unchanged.
+    pub taps: Vec<TapPick>,
+    /// The staged activations followed by the proposed fill and taps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projected: Option<PaymentProgress>,
+    /// Per offered source not yet staged: the one activation a click
+    /// commits. None for a tie, a side effect, mana chosen on activation,
+    /// or restricted mana this purchase can't spend.
+    pub recommended: Vec<PlannedMana>,
+}
+
+/// The staged plan's progress, fill and per-source recommendation for the
+/// viewer's producing decision; none for another step or an unknown step.
+pub fn staged_payment(
+    decision: &Decision<Viewer>,
+    staged: &[PlannedMana],
+    advice: &[PlannedMana],
+    advised_taps: &[TapPick],
+) -> Option<StagedPayment> {
+    let Shape::Pay {
+        cost,
+        pool,
+        step: PayStep::Produce {
+            sources, tapped, ..
+        },
+        ..
+    } = &decision.shape
+    else {
+        return None;
+    };
+    let offers = sources
+        .iter()
+        .filter_map(
+            |offer| match decision.candidates.get(offer.candidate as usize)? {
+                Candidate::Action {
+                    action: Action::ActivateMana { object },
+                } => Some((object, offer)),
+                _ => None,
+            },
+        )
+        .collect::<Vec<_>>();
+    let payment = Payment { cost, pool, offers };
+    let paid = payment.progress(staged, &[])?;
+    // The decision cost already reflects the reserved prefix. A staged
+    // activation takes precedence over using that same permanent to tap.
+    let mut extra = advised_taps
+        .strip_prefix(tapped.as_slice())
+        .unwrap_or_default()
+        .to_vec();
+    extra.retain(|pick| {
+        matches!(
+            decision.candidates.get(pick.candidate as usize),
+            Some(Candidate::Object { object }) if !staged.iter().any(|step| step.source == *object)
+        )
+    });
+    let mut plan = payment.fill(staged, advice, &extra)?;
+    if !extra.is_empty() {
+        if payment.progress(&plan, &extra)?.covered {
+            for i in (0..extra.len()).rev() {
+                let pick = extra.remove(i);
+                if !payment.progress(&plan, &extra)?.covered {
+                    extra.insert(i, pick);
+                }
+            }
+        } else {
+            // Never suggest a partial tap reservation with an unrelated fill.
+            extra.clear();
+            plan = payment.fill(staged, advice, &extra)?;
+        }
+    }
+    let projected = match plan.len() > staged.len() || !extra.is_empty() {
+        true => Some(payment.progress(&plan, &extra)?),
+        false => None,
+    };
+    let taps = if advised_taps.starts_with(tapped) && projected.as_ref().unwrap_or(&paid).covered {
+        [tapped.as_slice(), &extra].concat()
+    } else {
+        vec![]
+    };
+    let recommended = payment.recommended(staged, &paid);
+    Some(StagedPayment {
+        fill: plan.split_off(staged.len()),
+        taps,
+        paid,
+        projected,
+        recommended,
+    })
+}
+
+/// CR 601.2h: the Spend answer when the unrestricted pool allows exactly
+/// one: each colored symbol takes its color, and the generic part takes
+/// the whole remainder or the only color left. None with restricted mana,
+/// when the pool cannot pay, or when the generic part has a choice.
+pub fn only_spend(cost: &ManaCost, pool: &ManaPool) -> Option<PayAnswer> {
+    if !pool.restricted.is_empty() {
+        return None;
+    }
+    let mut left = pool.unrestricted.clone();
+    let mut spent = BTreeMap::<Color, Quantity>::new();
+    let one = Quantity::from(1);
+    for color in &cost.colored {
+        let have = left.get_mut(color).filter(|have| **have >= one)?;
+        have.subtract(&one);
+        spent.entry(*color).or_default().add(&one);
+    }
+    left.retain(|_, amount| *amount > Quantity::zero());
+    let mut total = Quantity::zero();
+    left.values().for_each(|amount| total.add(amount));
+    let generic = &cost.generic;
+    if total < *generic || (*generic > Quantity::zero() && total != *generic && left.len() > 1) {
+        return None;
+    }
+    for (color, amount) in left {
+        let take = if total == *generic {
+            amount
+        } else {
+            generic.clone()
+        };
+        if take > Quantity::zero() {
+            spent.entry(color).or_default().add(&take);
+        }
+    }
+    Some(PayAnswer::Spend {
+        unrestricted: spent,
+    })
+}
+
+/// CR 107.4e, 602.2b: `option`'s mana cost once `hybrid` announces each of
+/// its hybrid symbols; None when it announces them otherwise or not at all,
+/// so an unannounced filter is never free.
+fn announced(option: &ManaOption, hybrid: &[HybridPayment]) -> Option<Option<ManaCost>> {
+    mana_announcements(option.cost.as_ref(), &option.hybrid)
+        .into_iter()
+        .find_map(|(cost, chosen)| (chosen == hybrid).then_some(cost))
+}
+
+struct Payment<'a> {
+    cost: &'a ManaCost,
+    pool: &'a ManaPool,
+    offers: Vec<(&'a ObjectHandle, &'a ManaSource)>,
+}
+
+/// One activation as offered: the option and the mana its output adds
+/// (none when the color is chosen as the ability resolves).
+struct Production<'a> {
+    option: &'a ManaOption,
+    mana: &'a [Color],
+    /// The option's own mana cost with the step's hybrid announcement.
+    cost: Option<ManaCost>,
+}
+
+impl Production<'_> {
+    /// Damage, life, a sacrifice or other rider, or an irreversible activation.
+    fn harmful(&self) -> bool {
+        !self.option.effects.is_empty() || !self.option.reversible
+    }
+}
+
+impl<'a> Payment<'a> {
+    fn production(&self, step: &PlannedMana) -> Option<Production<'a>> {
+        let (_, offer) = self
+            .offers
+            .iter()
+            .find(|(object, _)| **object == step.source)?;
+        let option = offer.options.get(step.option as usize)?;
+        let mana = match step.output {
+            Some(output) => option.outputs.get(output as usize)?.as_slice(),
+            None => &[],
+        };
+        Some(Production {
+            option,
+            mana,
+            cost: announced(option, &step.hybrid)?,
+        })
+    }
+
+    fn fill(
+        &self,
+        staged: &[PlannedMana],
+        advice: &[PlannedMana],
+        taps: &[TapPick],
+    ) -> Option<Vec<PlannedMana>> {
+        let mut plan = staged.to_vec();
+        for step in advice {
+            if self.progress(&plan, taps)?.covered {
+                break;
+            }
+            if !plan.iter().any(|p| p.source == step.source) {
+                plan.push(step.clone());
+            }
+        }
+        for i in (staged.len()..plan.len()).rev() {
+            let removed = plan.remove(i);
+            if !self.progress(&plan, taps)?.covered {
+                plan.insert(i, removed);
+            }
+        }
+        Some(plan)
+    }
+
+    /// Runs the plan in order. A source whose own mana cost the pool can't
+    /// pay waits, and later mana funds it first (CR 605.3a). Only
+    /// unrestricted mana funds those nested costs; restricted mana pays the
+    /// decision's cost when this purchase may spend it (CR 106.6).
+    fn progress(&self, plan: &[PlannedMana], taps: &[TapPick]) -> Option<PaymentProgress> {
+        let mut general = self.pool.unrestricted.clone();
+        let mut scoped = BTreeMap::<Color, Quantity>::new();
+        // CR 702.51a, 702.126a: taps pay only the outer cost. Credit
+        // matching symbols in place to keep the original colored indices.
+        let mut due = self.cost.generic.clone();
+        for tap in taps {
+            match tap.pay?.symbol {
+                TapSymbol::Generic => due.subtract(&1.into()),
+                TapSymbol::Color(c) => scoped.entry(c).or_default().add(&1.into()),
+            }
+        }
+        for bucket in &self.pool.restricted {
+            scoped.entry(bucket.color).or_default().add(&bucket.amount);
+        }
+        let mut pending = Vec::new();
+        for step in plan {
+            pending.push(self.production(step)?);
+            while let Some(top) = pending.last() {
+                if let Some(cost) = &top.cost {
+                    let Some(used) = spend(cost, &general) else {
+                        break;
+                    };
+                    for (color, amount) in used {
+                        general.entry(color).or_default().subtract(&amount);
+                    }
+                }
+                let into = match (top.option.restricted, top.option.eligible) {
+                    (false, _) => Some(&mut general),
+                    (true, true) => Some(&mut scoped),
+                    (true, false) => None,
+                };
+                if let Some(into) = into {
+                    for color in top.mana {
+                        into.entry(*color).or_default().add(&1.into());
+                    }
+                }
+                pending.pop();
+            }
+        }
+        for (color, amount) in scoped {
+            general.entry(color).or_default().add(&amount);
+        }
+        let one = Quantity::from(1);
+        let mut missing = vec![];
+        let colored = (self.cost.colored.iter())
+            .map(|color| {
+                let have = general.entry(*color).or_default();
+                let paid = *have >= one;
+                if paid {
+                    have.subtract(&one);
+                } else {
+                    missing.push(*color);
+                }
+                paid
+            })
+            .collect();
+        let mut generic = vec![];
+        for color in PAYMENT_ORDER {
+            let amount = general
+                .get(&color)
+                .cloned()
+                .unwrap_or_default()
+                .min(due.clone());
+            if amount > Quantity::zero() {
+                due.subtract(&amount);
+                generic.push(ManaAmount { color, amount });
+            }
+        }
+        Some(PaymentProgress {
+            covered: missing.is_empty() && due == Quantity::zero() && pending.is_empty(),
+            colored,
+            generic,
+            remaining: ManaCost {
+                generic: due,
+                colored: missing,
+            },
+            funding: pending.last().and_then(|top| top.cost.clone()),
+        })
+    }
+
+    /// Still-needed symbols first, then no side effect, then no cost or
+    /// restriction. Restricted mana this purchase can't spend is never needed,
+    /// and a nested cost is funded only from unrestricted mana.
+    fn recommended(&self, staged: &[PlannedMana], paid: &PaymentProgress) -> Vec<PlannedMana> {
+        let need = paid
+            .funding
+            .as_ref()
+            .unwrap_or(&paid.remaining)
+            .colored
+            .as_slice();
+        let spendable = |p: &Production<'_>| {
+            !p.option.restricted || (p.option.eligible && paid.funding.is_none())
+        };
+        let rank = |p: &Production<'_>| {
+            let useful = spendable(p) && p.mana.iter().any(|color| need.contains(color));
+            (if useful { 0 } else { 4 })
+                + (if p.harmful() { 2 } else { 0 })
+                + (if p.cost.is_some() || p.option.restricted {
+                    1
+                } else {
+                    0
+                })
+        };
+        let mut picks = vec![];
+        for (object, offer) in &self.offers {
+            if staged.iter().any(|step| step.source == **object) {
+                continue;
+            }
+            let mut choices = (0u32..)
+                .zip(&offer.options)
+                .flat_map(|(option, ability)| {
+                    let outputs = (0u32..)
+                        .zip(&ability.outputs)
+                        .map(move |(output, mana)| (Some(output), mana.as_slice()));
+                    let unlisted = ability.outputs.is_empty().then_some((None, &[][..]));
+                    let announced = mana_announcements(ability.cost.as_ref(), &ability.hybrid);
+                    outputs.chain(unlisted).flat_map(move |(output, mana)| {
+                        announced.clone().into_iter().map(move |(cost, hybrid)| {
+                            let step = PlannedMana {
+                                source: (*object).clone(),
+                                option,
+                                output,
+                                hybrid,
+                            };
+                            let production = Production {
+                                option: ability,
+                                mana,
+                                cost,
+                            };
+                            (step, production)
+                        })
+                    })
+                })
+                .map(|(step, production)| (rank(&production), step, production))
+                .collect::<Vec<_>>();
+            choices.sort_by_key(|(rank, ..)| *rank);
+            let Some((best, step, production)) = choices.first() else {
+                continue;
+            };
+            let tie = choices.get(1).is_some_and(|(next, ..)| next <= best);
+            if spendable(production) && !production.harmful() && !production.mana.is_empty() && !tie
+            {
+                picks.push(step.clone());
+            }
+        }
+        picks
+    }
+}

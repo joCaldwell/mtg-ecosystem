@@ -71,23 +71,14 @@ pub(super) fn lower(
                 }
                 let Some(ast::ZoneRef {
                     zone: ast::Zone::Hand,
-                    owner: Some(owner),
+                    owner: Some(_),
                     position: None,
                     depth: None,
                 }) = filter.zone.as_deref()
                 else {
                     return Err(step("discard", "whole_hand_filter"));
                 };
-                use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-                let same_hand = match owner.as_ref() {
-                    Owner::Your => matches!(who.as_ref(), ast::PlayerRef::You(_)),
-                    Owner::Their | Owner::ThatPlayer => {
-                        !player.is_group()
-                            && referent::zone_owner(cx, filter)?.as_ref() == Some(&player)
-                    }
-                    _ => false,
-                };
-                if !same_hand {
+                if !referent::mover_matches(cx, who, &player, object)? {
                     return Err(step("discard", "whole_hand_filter"));
                 }
                 None

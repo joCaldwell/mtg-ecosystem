@@ -12,11 +12,16 @@
 //! equal, so every test proves the incremental path against its definition.
 use super::*;
 
-mod handles;
+pub mod handles;
+mod paid_costs;
+mod reads;
+pub(in crate::engine) use reads::{AmountRead, ObjectRead, PaymentReads, StackBound};
+pub(in crate::engine) mod table_events;
 pub(in crate::engine) use handles::HandleId;
 pub type StoredObjectHandle = HandleId<b'o'>;
 pub mod permitted_history;
 mod reuse;
+mod static_rows;
 pub mod stored_history;
 pub mod visibility;
 
@@ -25,7 +30,7 @@ pub use reuse::Published;
 impl RulesTxn {
     /// Publishes the current rules state to all four viewers.
     #[inline]
-    pub(crate) fn refresh_visibility(&mut self) -> Result<(), String> {
+    pub fn refresh_visibility(&mut self) -> Result<(), String> {
         refresh_visibility(self)
     }
 
@@ -49,18 +54,32 @@ impl RulesTxn {
     fn assert_matches_complete_publication(
         &self,
         reference: RulesTxn,
+        previous: Option<&Published>,
         published: &Result<(), String>,
     ) {
-        assert_matches_complete_publication(self, reference, published)
+        assert_matches_complete_publication(self, reference, previous, published)
     }
 }
 
 fn refresh_visibility(_txn: &mut RulesTxn) -> Result<(), String> {
     #[cfg(debug_assertions)]
-    let reference = _txn.complete_publication();
+    let check_projection = {
+        #[cfg(any(test, feature = "testkit"))]
+        {
+            !_txn.skip_projection_check
+        }
+        #[cfg(not(any(test, feature = "testkit")))]
+        {
+            true
+        }
+    };
+    #[cfg(debug_assertions)]
+    let reference = check_projection.then(|| (_txn.complete_publication(), _txn.published.clone()));
     let published = _txn.publish();
     #[cfg(debug_assertions)]
-    _txn.assert_matches_complete_publication(reference, &published);
+    if let Some((reference, previous)) = reference {
+        _txn.assert_matches_complete_publication(reference, previous.as_deref(), &published);
+    }
     published
 }
 fn publish(txn: &mut RulesTxn) -> Result<(), String> {
@@ -91,6 +110,7 @@ fn complete_publication(txn: &RulesTxn) -> RulesTxn {
 fn assert_matches_complete_publication(
     txn: &RulesTxn,
     mut reference: RulesTxn,
+    previous: Option<&Published>,
     published: &Result<(), String>,
 ) {
     // The reference publishes nothing incrementally and builds each view
@@ -146,5 +166,17 @@ fn assert_matches_complete_publication(
                 .map_or(0, |view| view.standalone_retention_charge()),
             "last view retention charge differs from the complete projection for viewer {v}"
         );
+        if let Some(prev_view) = previous.and_then(|p| p.last_view_for(v))
+            && let Some(curr_view) = incremental.last_view.as_ref()
+            && !prev_view.shares_data(curr_view)
+        {
+            let mut synced = prev_view.to_public();
+            curr_view.sync_public_view(prev_view, &mut synced);
+            assert_eq!(
+                synced,
+                curr_view.to_public(),
+                "incremental sync_public_view differs from full projection for viewer {v}"
+            );
+        }
     }
 }

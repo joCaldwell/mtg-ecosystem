@@ -48,7 +48,21 @@ fn untap_step_statics_join_limits_and_skips() {
     );
     exec(&mut g, "play 0 t=1 pay=2,6,7; settle_stack");
     check(&g, "tap 1=y");
-    exec(&mut g, "atk 3->1,4->1; to_main 1; to_main 0; recover");
+    let events = g.capture_table_events(|g| exec(g, "atk 3->1,4->1; to_main 1"));
+    // CR 120.3a, 504.1, 402.3: combat damage and the draw-step draw, public in every stream.
+    for seat in events {
+        use VisibleTableEvent::{Drawn, LifeChanged};
+        let kept: Vec<_> = seat
+            .iter()
+            .filter(|e| matches!(e, LifeChanged { .. } | Drawn { .. }))
+            .collect();
+        assert!(
+            matches!(kept[..], [LifeChanged { player: PlayerId(1), previous, current }, Drawn { player: PlayerId(1), count }]
+                if *previous == 40.into() && *current == 32.into() && *count == 1.into()),
+            "{seat:?}"
+        );
+    }
+    exec(&mut g, "to_main 0; recover");
     check(&g, "tap 1=y; tap 2=y; tap 3=y; tap 4=n; tap 6=n; tap 7=n");
     exec(&mut g, "use 2 pay=6,7,8; settle_stack");
     check(&g, "tap 2=n");
@@ -83,7 +97,12 @@ fn untap_step_statics_join_limits_and_skips() {
     assert_eq!(untap_question(&mut g), None);
     check(&g, "tap 2=n; tap 3=y; tap 4=n");
 
-    exec(&mut g, "mana 2; col U; use 5 t=0 pay=6; settle_stack");
+    for seat in g.capture_table_events(|g| exec(g, "mana 2; col U; use 5 t=0 pay=6; settle_stack"))
+    {
+        assert!(seat.iter().any(|e| matches!(e,
+            VisibleTableEvent::Pushed { controller: PlayerId(0), ability: Some(a), .. }
+                if a.oracle_id == "3608f1f7-8dc5-4dd1-ae91-c830e1de9529" && a.source.current.is_some())));
+    }
     check(&g, "tap 0=y; tap 2=y; tap 3=y; tap 5=y; tap 6=y");
     assert_eq!(untap_question(&mut g), Some(set(&g, &[2, 3])));
     exec(&mut g, "pickc 3");

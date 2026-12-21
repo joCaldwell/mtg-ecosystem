@@ -57,9 +57,9 @@ fn intrinsic_mana_colors(txn: &RulesTxn, source: ObjectId) -> Result<Vec<Color>,
     if !object.present_on_battlefield() {
         return Ok(vec![]);
     }
-    // CR 305.6-7: the intrinsic ability follows the current land types;
+    // CR 305.6-7: the intrinsic ability follows the current land types (layer 4);
     // only a layer-6 removal takes it away (CR 613.1f).
-    let c = txn.characteristics(source)?;
+    let c = txn.structural_characteristics(source)?;
     if !c.has_type(CardKind::Land) || txn.intrinsic_mana_lost(source)? {
         return Ok(vec![]);
     }
@@ -98,7 +98,9 @@ fn validate_simple_tap_mana(
         || !o.present_on_battlefield()
         || o.controller != player
         || o.tapped
-        || (txn.characteristics(source)?.has_type(CardKind::Creature)
+        || (txn
+            .structural_characteristics(source)?
+            .has_type(CardKind::Creature)
             && !o.attack_ready
             && !txn.has_keyword(source, KeywordAbility::Haste)?)
     {
@@ -129,8 +131,9 @@ fn mana_resume_player(txn: &RulesTxn, resume: &Frame, player: PlayerId) -> bool 
         Frame::SpecialAction { payment } => {
             payment.stage == face_down::SpecialStage::Mana && payment.player == player
         }
-        Frame::AttackPayment { payment } => {
-            payment.stage == attack_cost::AttackPaymentStage::Mana && payment.player == player
+        Frame::DeclarationPayment { payment } => {
+            payment.stage == declaration_cost::DeclarationPaymentStage::Mana
+                && payment.player == player
         }
         Frame::Mana { .. } => txn.top().is_ok_and(|s| s.controller == player),
         Frame::ManaAbility { activation } => {

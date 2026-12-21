@@ -197,6 +197,18 @@ impl RulesTxn {
         damage_target_legal(self, target, controller, planeswalker_only, characteristics)
     }
 
+    /// CR 704.5m-p: check a single candidate permanent already screened by
+    /// the stabilization sweep, preserving exact object-table order.
+    #[inline]
+    pub(crate) fn attachment_sba_for(
+        &self,
+        object: &Object,
+        current: &Characteristics,
+        occurrences: &mut Vec<ProposedEvent>,
+    ) -> Result<(), String> {
+        attachment_sba_for(self, object, current, occurrences)
+    }
+
     #[inline]
     pub(crate) fn attachment_sbas(
         &self,
@@ -260,11 +272,14 @@ fn validate_aura_entry(
                         .current(target)
                         .is_ok_and(|o| o.present_on_battlefield() && txn.is_live(o.controller))
                     && (chosen || txn.targetable_by(target, source.controller)?)
-                    && !txn.protected_from(target, &characteristics)?
+                    && !txn.protected_from(target, txn.color_layer(object)?.as_ref())?
             }
             AttachmentHost::Player { player } => {
                 RulesTxn::aura_enchants_player(txn.copiable_definition(object)?)
                     && txn.is_live(player)
+                    && !txn
+                        .player_keywords(player, None)?
+                        .contains(&KeywordAbility::ProtectionFromEverything)
                     && (chosen || txn.player_targetable_by(player, source.controller)?)
             }
         }
@@ -443,17 +458,40 @@ fn current_keywords_with_sources(
     object: ObjectId,
     sources: Option<&[CardId]>,
 ) -> Result<Vec<KeywordAbility>, String> {
+    Ok(current_abilities(txn, object, sources)?.keywords)
+}
+
+#[derive(Default)]
+pub(super) struct CurrentAbilities {
+    pub keywords: Vec<KeywordAbility>,
+    pub qualities: Vec<mtg_contracts::kir::Pred>,
+}
+
+/// CR 613.1f, 613.7: both forms of protection share the same timestamp fold.
+pub(super) fn current_abilities(
+    txn: &RulesTxn,
+    object: ObjectId,
+    sources: Option<&[CardId]>,
+) -> Result<CurrentAbilities, String> {
     use ability_layers::AbilityRow;
     if txn
         .current(object)
         .is_ok_and(|o| o.exiled_face_down.is_some())
     {
-        return Ok(vec![]);
+        return Ok(CurrentAbilities::default());
     }
     let present = txn
         .current(object)
         .is_ok_and(|o| o.zone == Zone::Battlefield);
-    let mut keywords = if present && txn.printed_abilities_lost_with_sources(object, sources)? {
+    let lost = present && txn.printed_abilities_lost_with_sources(object, sources)?;
+    let mut qualities = if present && !lost {
+        txn.copiable_definition(object)?
+            .protection_qualities
+            .clone()
+    } else {
+        vec![]
+    };
+    let mut keywords = if lost {
         vec![]
     } else {
         txn.copiable_keywords(object)?
@@ -465,7 +503,10 @@ fn current_keywords_with_sources(
             .current(object)
             .is_ok_and(|o| matches!(o.zone, Zone::Stack | Zone::Exile))
     {
-        return Ok(keywords);
+        return Ok(CurrentAbilities {
+            keywords,
+            qualities,
+        });
     }
     let (rows, forbidden) = txn.ability_rows(object, sources)?;
     for row in rows {
@@ -478,12 +519,25 @@ fn current_keywords_with_sources(
                 }
             }
             AbilityRow::Remove(removed) => keywords.retain(|k| !removed.contains(k)),
-            AbilityRow::RemoveAll => keywords.clear(),
+            AbilityRow::Qualities(grants) => {
+                for quality in grants {
+                    if !qualities.contains(quality) {
+                        qualities.push(quality.clone());
+                    }
+                }
+            }
+            AbilityRow::RemoveAll => {
+                keywords.clear();
+                qualities.clear();
+            }
             AbilityRow::GrantAbility(..) => {}
         }
     }
     keywords.retain(|k| !forbidden.contains(k));
-    Ok(keywords)
+    Ok(CurrentAbilities {
+        keywords,
+        qualities,
+    })
 }
 fn has_restriction(
     txn: &RulesTxn,
@@ -506,15 +560,17 @@ fn creature_restrictions_with_sources<'a>(
     use mtg_contracts::kir::CombatRequirement as R;
     Ok(txn
         .combat_requirements(object, sources)?
-        .filter_map(|rule| match rule {
+        .filter_map(|(_, rule)| match rule {
             R::CantAttack => Some(CreatureRestriction::CantAttack),
             R::CantBlock => Some(CreatureRestriction::CantBlock),
             R::CantAttackOrBlock => Some(CreatureRestriction::CantAttackOrBlock),
             R::CantBeBlocked => Some(CreatureRestriction::CantBeBlocked),
             R::Designated(_)
             | R::AttackEachCombat
+            | R::AttackPlayer { .. }
             | R::AttackAsThoughNoDefender
             | R::AssignCombatDamageWithToughness
+            | R::AssignAsThoughUnblocked
             | R::AdditionalBlocks(_)
             | R::UnlimitedBlocks => None,
         }))
@@ -541,8 +597,11 @@ fn player_targetable_by(
 ) -> Result<bool, String> {
     // CR 702.11c: in Commander every other player is an opponent.
     let keywords = txn.player_keywords(player, None)?;
-    Ok(!keywords.contains(&KeywordAbility::Shroud)
-        && (player == controller || !keywords.contains(&KeywordAbility::Hexproof)))
+    Ok(
+        !keywords.contains(&KeywordAbility::ProtectionFromEverything)
+            && !keywords.contains(&KeywordAbility::Shroud)
+            && (player == controller || !keywords.contains(&KeywordAbility::Hexproof)),
+    )
 }
 fn targetable_players(txn: &RulesTxn, controller: PlayerId) -> Result<Vec<PlayerId>, String> {
     let mut players = txn.live_players();
@@ -611,50 +670,69 @@ fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Resu
         // CR 704.5m-p: classify by current types; a permanent that is no
         // longer an Aura or Equipment (CR 205.1a) becomes unattached.
         let current = txn.structural_characteristics(o.id)?;
-        let attachment = |name: &str| current.subtypes.iter().any(|s| s == name);
-        let (aura, equipment) = (attachment("Aura"), attachment("Equipment"));
-        if !aura && !equipment {
-            if o.attached_to.is_some() {
-                occurrences.push(ProposedEvent::Attach {
-                    object: o.id,
-                    target: None,
-                });
-            }
-            continue;
-        }
-        let printed = &txn.copiable_definition(o.id)?.characteristics;
-        let subtypes = &printed.subtypes;
-        let legal = match o.attached_to {
-            Some(AttachmentHost::Player { player }) => {
-                aura && RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
-                    && txn.is_live(player)
-            }
-            Some(AttachmentHost::Object(target)) => {
-                target != o.id
-                    && txn
-                        .current(target)
-                        .is_ok_and(|t| t.present_on_battlefield() && txn.is_live(t.controller))
-                    && txn.attachment_legal(o.id, target)?
-                    && !txn.protected_from(target, txn.color_layer(o.id)?.as_ref())?
-            }
-            None => false,
-        };
-        if legal {
-            continue;
-        }
-        if printed.has_supported_aura_subtypes() && aura {
-            occurrences.push(ProposedEvent::Move {
-                object: o.id,
-                destination: Zone::Graveyard {
-                    owner: txn.state.rules.cards[&o.id.card].owner,
-                },
-            });
-        } else if subtypes == &["Equipment"] && equipment && o.attached_to.is_some() {
+        attachment_sba_for(txn, o, &current, occurrences)?;
+    }
+    Ok(())
+}
+
+fn attachment_sba_for(
+    txn: &RulesTxn,
+    o: &Object,
+    current: &Characteristics,
+    occurrences: &mut Vec<ProposedEvent>,
+) -> Result<(), String> {
+    if o.attached_to.is_none()
+        && !current.has_type(CardKind::Enchantment)
+        && !current.has_type(CardKind::Artifact)
+    {
+        return Ok(());
+    }
+    let attachment = |name: &str| current.subtypes.iter().any(|s| s == name);
+    let (aura, equipment) = (attachment("Aura"), attachment("Equipment"));
+    if !aura && !equipment {
+        if o.attached_to.is_some() {
             occurrences.push(ProposedEvent::Attach {
                 object: o.id,
                 target: None,
             });
         }
+        return Ok(());
+    }
+    let printed = &txn.copiable_definition(o.id)?.characteristics;
+    let subtypes = &printed.subtypes;
+    let legal = match o.attached_to {
+        Some(AttachmentHost::Player { player }) => {
+            aura && RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
+                && txn.is_live(player)
+                && !txn
+                    .player_keywords(player, None)?
+                    .contains(&KeywordAbility::ProtectionFromEverything)
+        }
+        Some(AttachmentHost::Object(target)) => {
+            target != o.id
+                && txn
+                    .current(target)
+                    .is_ok_and(|t| t.present_on_battlefield() && txn.is_live(t.controller))
+                && txn.attachment_legal(o.id, target)?
+                && !txn.protected_from(target, txn.color_layer(o.id)?.as_ref())?
+        }
+        None => false,
+    };
+    if legal {
+        return Ok(());
+    }
+    if printed.has_supported_aura_subtypes() && aura {
+        occurrences.push(ProposedEvent::Move {
+            object: o.id,
+            destination: Zone::Graveyard {
+                owner: txn.card_owner(o.id.card).ok_or("missing aura owner")?,
+            },
+        });
+    } else if subtypes == &["Equipment"] && equipment && o.attached_to.is_some() {
+        occurrences.push(ProposedEvent::Attach {
+            object: o.id,
+            target: None,
+        });
     }
     Ok(())
 }

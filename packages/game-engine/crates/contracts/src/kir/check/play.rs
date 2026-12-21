@@ -5,6 +5,25 @@ use super::*;
 
 pub(super) struct Play;
 
+// CR 702.34a: one conjunct must require instant or sorcery in every branch.
+fn spell_types(kinds: &[CardKind]) -> bool {
+    !kinds.is_empty()
+        && kinds
+            .iter()
+            .all(|kind| matches!(kind, CardKind::Instant | CardKind::Sorcery))
+}
+
+fn requires_instant_or_sorcery(filter: &Pred) -> bool {
+    filter.0.iter().any(|atom| match atom {
+        Atom::Type { kind } => spell_types(std::slice::from_ref(kind)),
+        Atom::AnyType { kinds } => spell_types(kinds),
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(requires_instant_or_sorcery)
+        }
+        _ => false,
+    })
+}
+
 impl VerbDesc for Play {
     /// CR 400.7h, 608.2g: the spell one resolution cast put onto the stack.
     fn step(&self, verb: &Verb) -> StepFacts {
@@ -60,6 +79,7 @@ impl VerbDesc for Play {
             Evaluated::GrantPlay {
                 what,
                 action,
+                cost,
                 until,
             } => {
                 let exile = matches!(
@@ -102,6 +122,33 @@ impl VerbDesc for Play {
                         }
                         _ => false,
                     };
+                if let Some(cost) = cost {
+                    if !cost.own_mana_flashback() {
+                        return unaudited("play permission cost");
+                    }
+                    if !graveyard || action != PlayAction::Cast {
+                        return unaudited("flashback requires a graveyard cast until end of turn");
+                    }
+                    let eligible = match what {
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        } => walk.env.targets[*slot as usize]
+                            .filter
+                            .as_ref()
+                            .is_some_and(|filter| {
+                                spell_types(&filter.types)
+                                    || filter
+                                        .predicate
+                                        .as_ref()
+                                        .is_some_and(requires_instant_or_sorcery)
+                            }),
+                        SetExpr::Matching { filter, .. } => requires_instant_or_sorcery(filter),
+                        _ => false,
+                    };
+                    if !eligible {
+                        return unaudited("flashback requires instant or sorcery cards");
+                    }
+                }
                 if !exile && !graveyard {
                     return unaudited("play permission subject or duration");
                 }
@@ -109,7 +156,8 @@ impl VerbDesc for Play {
             }
             // CR 608.2g, 400.7: the cards are the live exiled results of an
             // earlier step, an announced target, the controller's own hand or
-            // graveyard, or a linked pool; each is read as it is offered.
+            // graveyard, a linked pool or the source's linked exile; each is
+            // read as it is offered.
             // A cast paying its own mana cost is not executed yet; free and
             // alternative-cost casts are (CR 118.9).
             Evaluated::Play {
@@ -128,11 +176,16 @@ impl VerbDesc for Play {
                         filter,
                     } => of.is_you() && Walk::audited_filter(&ZoneExpr::Graveyards, filter).is_ok(),
                     SetExpr::Pool { .. } | SetExpr::One { .. } => true,
+                    // CR 607.2a, 406.3a-b: a linked ability plays the cards
+                    // its pair exiled, face up or face down.
+                    SetExpr::LinkedExile { .. } => {
+                        matches!(walk.env.context, Context::Triggered | Context::Activated)
+                    }
                     SetExpr::Matching { .. }
                     | SetExpr::Revealed { .. }
                     | SetExpr::Captured {}
-                    | SetExpr::LinkedExile {}
                     | SetExpr::EventMembers { .. }
+                    | SetExpr::TappedFor { .. }
                     | SetExpr::Result { .. }
                     | SetExpr::Union { .. } => false,
                 };

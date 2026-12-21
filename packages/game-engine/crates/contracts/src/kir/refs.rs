@@ -143,6 +143,7 @@ pub enum StepRole {
 
 /// The closed reference vocabulary. Every operand that is not a literal is
 /// built from these, and the reference binder emits exactly these.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -165,6 +166,18 @@ pub enum Ref {
     /// CR 301.5, 303.4: the permanent the source is attached to.
     #[serde(deserialize_with = "no_operands")]
     AttachedTo,
+    /// CR 303.4m: the player the source enchants at the event or static read.
+    #[serde(deserialize_with = "no_operands")]
+    AttachedPlayer,
+    /// CR 603.7c, 608.2h: the creator's target a delayed ability captured
+    /// (`Node::Delayed::capture_target`), read only as its controller.
+    #[serde(deserialize_with = "no_operands")]
+    Captured,
+    /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its
+    /// owner's graveyard when its host left, read by the Aura's
+    /// host-departure trigger.
+    #[serde(deserialize_with = "no_operands")]
+    SourceSuccessor,
     EventObject {
         role: EventObjectRole,
     },
@@ -175,8 +188,9 @@ pub enum Ref {
         step: u32,
         role: StepRole,
     },
-    /// CR 601.2h, 602.2b, 608.2h: the actual single selected object
-    /// sacrificed to pay an activation cost, its payer, or the number paid.
+    /// CR 601.2h, 602.2b, 608.2h: the actual single selected object a cost
+    /// moved (sacrificed, discarded, exiled or returned) or otherwise paid
+    /// with, its payer, or the number paid.
     CostResult {
         role: StepRole,
     },
@@ -184,9 +198,16 @@ pub enum Ref {
     BoundVar {
         id: u32,
     },
-    /// CR 107.3, 601.2b: the value announced for X.
+    /// CR 107.3, 601.2b: the value announced for X. In a cast trigger,
+    /// the X announced for the cast spell (CR 107.3e).
     #[serde(deserialize_with = "no_operands")]
     AnnouncedX,
+    /// CR 601.2d, 608.2d: the share of the program's divided amount
+    /// announced for target slot `slot` as it was put on the stack; zero
+    /// for a slot no target was announced for.
+    DividedShare {
+        slot: u32,
+    },
     /// CR 603.2, 608.2h: the number the triggering event carried, such as
     /// the damage dealt or the life gained ("that much", "that many").
     #[serde(deserialize_with = "no_operands")]
@@ -215,6 +236,7 @@ pub enum Ref {
     PickPlayer,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "player", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlayerExpr {

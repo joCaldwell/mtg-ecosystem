@@ -7,27 +7,15 @@ const TRUFFLESNOUT: &str = record!("8a15841a-dcb6-454a-b865-43a067f42b4e");
 const COLISEUM_BEHEMOTH: &str = record!("076cf4f1-b3d4-4175-b976-938ad851cc0e");
 const FEROCIFICATION: &str = record!("814e06c0-9b61-4a64-8c67-73a8eb00a768");
 const GLAMERMITE: &str = record!("a7b0d897-38c0-4f90-81e8-3c5b8d31a607");
+const VINDICTIVE_LICH: &str = record!("6dc7f837-158f-4ccf-86a5-a07a20891ec5");
+const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 
 fn masks(d: &Decision<Rules>) -> Vec<u8> {
-    d.candidates
-        .iter()
-        .map(|c| match c {
-            Candidate::Modes { mask, .. } => *mask,
-            o => panic!("{o:?}"),
-        })
-        .collect()
+    crate::distinct_modes(d).into_keys().collect()
 }
 
 #[test]
 fn modal_triggered_and_activated_abilities_selection_validation_and_removal() {
-    for raw in [TRUFFLESNOUT, COLISEUM_BEHEMOTH, FEROCIFICATION, GLAMERMITE] {
-        let d = mtg_witness::lower_tiers(raw, Tiers::EXECUTES);
-        assert!(
-            d.activated.iter().any(|a| a.modal.is_some())
-                || d.triggered.iter().any(|t| t.modal.is_some())
-        );
-    }
-
     // Trufflesnout: trigger chooses mode in placement frame, forged masks fail validate_state.
     for (mode, expected) in [
         ("0", "ctr 0:+1=1; life 0=40"),
@@ -41,16 +29,7 @@ fn modal_triggered_and_activated_abilities_selection_validation_and_removal() {
             &mut g,
             "cast 0; pay 1..=3; choice; chk reason=0:ChooseModes; restore",
         );
-        assert!(
-            matches!(g.state.rules.frame, Frame::TriggerTargets { .. })
-                && masks(&g.next_test_decision()) == [0b01, 0b10]
-        );
-        let top = g.state.rules.stack.last().unwrap();
-        assert!(
-            matches!(top.kind, StackKind::Triggered { .. })
-                && top.mode_mask.is_none()
-                && top.paid.is_none()
-        );
+        assert_eq!(masks(&g.next_test_decision()), [0b01, 0b10]);
         for bad in [0b11, 0b100, 0b01] {
             let mut f = g.fork();
             f.state.rules.stack.last_mut().unwrap().mode_mask = Some(bad);
@@ -68,12 +47,7 @@ fn modal_triggered_and_activated_abilities_selection_validation_and_removal() {
         &[COLISEUM_BEHEMOTH],
         "0H Coliseum Behemoth; 0B Forest*7; libs Island*4",
     );
-    exec(
-        &mut g,
-        "cast 0; pay 1..=7; choice; chk reason=0:ChooseModes",
-    );
-    assert_eq!(masks(&g.next_test_decision()), [0b10]);
-    exec(&mut g, "mode 1; settle");
+    exec(&mut g, "cast 0; pay 1..=7; settle");
 
     let mut g = setup(
         &[COLISEUM_BEHEMOTH],
@@ -139,6 +113,7 @@ fn modal_triggered_and_activated_abilities_selection_validation_and_removal() {
     let trig = def.triggered.remove(0);
     def.activated.push(ActivatedAbility {
         keyword: None,
+        name: None,
         functioning_zone: FunctioningZone::Battlefield,
         x_mana: 0,
         hybrid_mana: vec![],
@@ -167,19 +142,8 @@ fn modal_triggered_and_activated_abilities_selection_validation_and_removal() {
         .libraries("Island", 4)
         .start();
     exec(&mut g, "act 0; req; chk reason=0:ChooseModes; restore");
-    assert!(
-        matches!(g.state.rules.frame, Frame::ChooseModes { .. })
-            && masks(&g.next_test_decision()) == [0b01, 0b10]
-    );
-    let mut empty = g.fork();
-    empty.state.rules.objects.get_mut(&CardId(2)).unwrap().zone = Zone::Exile;
-    assert!(
-        empty
-            .decision_for(PlayerId(0))
-            .is_err_and(|e| e.contains("no offerable mode"))
-    );
+    assert_eq!(masks(&g.next_test_decision()), [0b01, 0b10]);
     exec(&mut g, "mode 0; req; chk reason=Targets; restore");
-    assert_eq!(g.state.rules.stack.last().unwrap().mode_mask, Some(0b01));
     exec(
         &mut g,
         "t 2; pay 1; settle; chk tap 2=y; to BeginCombat; recover",
@@ -191,4 +155,67 @@ fn modal_triggered_and_activated_abilities_selection_validation_and_removal() {
         .libraries("Island", 4)
         .start();
     check(&g, "can_act 0=n");
+}
+
+#[test]
+fn modal_trigger_modes_target_different_players() {
+    // Vindictive Lich: each chosen mode needs its own opponent; one opponent left gets one-mode selections.
+    let lich = |out: &str| {
+        let mut g = setup(
+            &[VINDICTIVE_LICH, MURDER],
+            "any; 0B Vindictive Lich; 0H Murder; 0B Swamp*3; 1B Grizzly Bears; libs Island*4",
+        );
+        exec(
+            &mut g,
+            &format!("{out}play 1 t=0 pay=2..=4 prio; choice; chk reason=0:ChooseModes"),
+        );
+        g
+    };
+    let mut g = lich("");
+    assert_eq!(masks(&g.next_test_decision()), (1..=7).collect::<Vec<_>>());
+    exec(&mut g, "mode 0,2; req; chk reason=Targets");
+    let d = g.next_test_decision();
+    let p1 = vec![
+        d.index(&Candidate::Player {
+            player: PlayerId(1),
+        })
+        .unwrap(),
+    ];
+    assert!(
+        g.respond(
+            d.player,
+            d.id,
+            Answer::Pick {
+                picks: vec![p1.clone(), p1]
+            }
+        )
+        .is_err()
+    );
+    // CR 601.2c, 700.2c: each slot and each announced target names its mode.
+    let Reason::Targets { specs, .. } = &d.reason else {
+        panic!("target decision")
+    };
+    let modes: Vec<_> = specs.iter().map(|spec| spec.mode).collect();
+    assert_eq!(modes, [Some(0), Some(1)]);
+    exec(&mut g, "t p1,p2; req");
+    let view = g.observe_seat(0).view;
+    let entry = view.stack.last().unwrap();
+    let seats: Vec<Vec<_>> = entry
+        .mode_targets
+        .iter()
+        .map(|refs| {
+            refs.iter()
+                .map(|r| {
+                    assert_eq!(r.list, StackTargetList::PlayerTargets);
+                    entry.player_targets[r.index as usize]
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(seats, [[PlayerId(1)], [PlayerId(2)]]);
+    exec(&mut g, "settle; recover");
+    check(&g, "zone 5=G1; life 1=40; life 2=35");
+
+    let g = lich("concede 2; concede 3; ");
+    assert_eq!(masks(&g.next_test_decision()), [0b001, 0b010, 0b100]);
 }

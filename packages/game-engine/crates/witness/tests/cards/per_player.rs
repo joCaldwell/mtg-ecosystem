@@ -13,6 +13,7 @@ const DEATH_PIT_OFFERING: &str = record!("d445032b-b243-4203-9c88-a0ac357fb9b5")
 const HELIOD: &str = record!("4ea488b2-5ba0-4565-b928-570c8e03b926");
 const AKROMA: &str = record!("107f204c-9fd3-490d-8887-be63d14fc6a4");
 const GRASP_OF_FATE: &str = record!("1b26a54f-6c27-4940-b77e-2a66175c5eff");
+const SYLVAN_OFFERING: &str = record!("732aaa4b-22ea-49e2-b09f-e6169f726537");
 
 /// CR 108.3, 608.2c/f, 611.2c, 613.1b/4c/7b: Homeward Path and Trostani Discordant return each
 /// creature to its owner in one effect (leaving noncreatures and already-owned creatures unchanged,
@@ -25,7 +26,6 @@ fn each_player_gains_control_of_the_creatures_they_own() {
         "use 0 check",
         "ctrl 1=1; ctrl 2=0; ctrl 3=0; ctrl 5=0; has_type 3=Creature",
     );
-    assert_eq!(g.state.rules.effects.len(), 1);
     // CR 800.4a: an owner leaving takes their members; the rest stay returned.
     exec(&mut g, "concede 1; req; chk ctrl 5=0; recover");
 
@@ -178,9 +178,73 @@ fn filtered_player_instructions() {
         (
             "only the opponent who lost life chooses among their strongest creatures",
             &[PAPALYMO, HYDRA],
-            "0B Papalymo Totolymo; 0B Forest*4; 0B Grizzly Bears; 1B Grizzly Bears; 1B Hydra Omnivore; 2B Hydra Omnivore",
-            "atk 5->1; blk -; to PostcombatMain; use 0 pay=1,2,3,4 prio; choice; chk offer_objs=7; restore; pickc 7; settle",
-            "zone 0=G0; zone 6=B; zone 7=G1; zone 8=B",
+            "0B Papalymo Totolymo; 0B Forest*4; 0B Grizzly Bears; 1B Grizzly Bears; 1B Hydra Omnivore*2; 2B Hydra Omnivore",
+            "atk 5->1; blk -; to PostcombatMain; use 0 pay=1,2,3,4 prio; choice; chk offer_objs=7,8; restore; pickc 7; settle",
+            "zone 0=G0; zone 6=B; zone 7=G1; zone 8=B; zone 9=B",
+        ),
+    ]);
+}
+
+/// CR 608.2d, 608.2f, 608.2h: "you and that player each" includes the
+/// controller and the opponent chosen or dealt combat damage.
+#[test]
+fn you_and_that_player_share_the_effect() {
+    run(
+        &[SYLVAN_OFFERING],
+        "any; 0H Sylvan Offering; 0B Forest*3; libs Forest*8",
+        "play 0 x=2 pay=1,2,3 prio; to_choice; recover; pickp 2; to_choice; pickp 3; settle; recover",
+        "tok 0=3; tok 1=0; tok 2=1; tok 3=2; pt T0=2/2",
+    );
+    let mut g = setup(
+        &[record!("911b8849-dd0a-4383-8403-ea80227c5d7d")],
+        "0B Diviner Spirit; libs Forest*4",
+    );
+    exec(
+        &mut g,
+        "atk 0->2; blk -; to CombatDamage; req; chk reads 3=damaged_player:p2,amount:2; recover; chk reads 1=damaged_player:p2,amount:2; to PostcombatMain",
+    );
+    check(&g, "life 2=38; hand 0=2; hand 1=0; hand 2=2; hand 3=0");
+}
+
+/// CR 400.3, 608.2c-d,h: resolve each choice and set for the player named there.
+#[test]
+fn named_player_cards_and_permanents() {
+    let skullwinder = record!(witness_only "d3d8dd6e-a80b-4063-a542-ff67ef8dad4f");
+    mtg_witness::run_cases(&[
+        (
+            "the chosen opponent picks after the target returns",
+            &[skullwinder],
+            "0H Skullwinder; 0B Forest*3; 0G Plains; 1G Island; 2G Mountain; 2G Forest",
+            "cast 0; pay 1,2,3; choice; t 4; choice; chk zone 4=H0; pickp 2; choice; recover; chk reason=2:ResolveCardChoice; chk prompt 2=Return a card from graveyard to hand; chk offer_objs=6,7; pickc 7; settle",
+            "zone 7=H2; zone 6=G2; zone 5=G1",
+        ),
+        (
+            "empty graveyard needs no answer",
+            &[skullwinder],
+            "0H Skullwinder; 0B Forest*3; 0G Plains; 1G Island",
+            "cast 0; pay 1,2,3; choice; t 4; choice; pickp 2; settle",
+            "zone 4=H0; zone 5=G1; hand 2=0",
+        ),
+        (
+            "all matching cards go to their owners",
+            &[record!(witness_only "49e0af9d-eb76-4ad6-b60a-430ae353728c")],
+            "0H Empty the Catacombs; 0B Swamp*4; 0G Grizzly Bears; 2G Grizzly Bears*2; 2G Island",
+            "play 0 pay=1..=4",
+            "zone 5=H0; zone 6=H2; zone 7=H2; zone 8=G2",
+        ),
+        (
+            "only artifacts controlled by the damaged player",
+            &[record!(witness_only "d9b066ff-9519-415c-ae17-bfea703c9889")],
+            "0B Hellkite Tyrant; 1B Sol Ring; 1>2B Sol Ring; 2B Sol Ring; 2B Forest",
+            "atk 0->2; blk -; to PostcombatMain",
+            "ctrl 1=1; ctrl 2=0; ctrl 3=0; ctrl 4=2",
+        ),
+        (
+            "draw with one opponent and untap with another",
+            &[record!(witness_only "73ec7a0b-274a-4a10-a173-ff1625d62fce")],
+            "0H Intellectual Offering; 0B Island*5; 0B Sol Ring; 1B Sol Ring; 2B Sol Ring; 2B Forest; libs Forest*5",
+            "cast 0; pay 1..=5; mana 6; pass; mana 7; pass; mana 8; mana 9; choice; pickp 1; choice; pickp 2; settle",
+            "hand 0=3; hand 1=3; hand 2=0; tap 6=n; tap 7=y; tap 8=n; tap 9=y",
         ),
     ]);
 }

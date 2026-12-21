@@ -43,10 +43,26 @@ impl CommanderLedger {
     pub fn history(&self, card: CardId) -> Option<&CommanderHistory> {
         self.records.get(&card)
     }
+    /// CR 903.3, 903.3d: whose commander a spell cast as `card` is. A cast
+    /// copy of a card (CR 707.12) has its own identity and is none.
+    pub(super) fn owner(&self, card: CardId) -> Option<PlayerId> {
+        self.history(card).map(|history| history.owner)
+    }
     pub(super) fn casts_from_command(&self, caster: PlayerId) -> Quantity {
         self.records
             .values()
             .filter_map(|history| history.command_casts.get(&caster))
+            .fold(Quantity::zero(), |mut total, count| {
+                total.add(count);
+                total
+            })
+    }
+    /// CR 903.8: every cast of `card` from the command zone this game.
+    pub(super) fn casts_of(&self, card: CardId) -> Quantity {
+        self.records
+            .get(&card)
+            .into_iter()
+            .flat_map(|history| history.command_casts.values())
             .fold(Quantity::zero(), |mut total, count| {
                 total.add(count);
                 total
@@ -115,6 +131,14 @@ impl CommanderLedger {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
+    }
+    pub fn has_lethal_commander_damage(&self, player: PlayerId) -> bool {
+        let threshold = Quantity::from(21);
+        self.records.values().any(|h| {
+            h.combat_damage
+                .get(&player)
+                .is_some_and(|n| *n >= threshold)
+        })
     }
 }
 
@@ -228,6 +252,14 @@ fn all_live_passed(txn: &RulesTxn) -> bool {
         .all(|p| txn.state.rules.passes.contains(p))
 }
 fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
+    if let Some(events) = &mut txn.table_events
+        && let Some(top) = txn.state.rules.stack.last()
+    {
+        events.push(publish::table_events::Beat::Resolving(
+            top.id,
+            txn.state.rules.passes.to_vec(),
+        ));
+    }
     txn.rules_mut().passes.clear();
     if txn.state.rules.stack.is_empty() {
         txn.rules_mut().frame = Frame::Transition;
@@ -482,6 +514,7 @@ fn apply_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
 }
 fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
     txn.refresh_controllers(player)?;
+    txn.grant_ascend()?;
     txn.refresh_action_choice()?;
     // A departure can remove a legend or change a controller while choices
     // are pending. Recompute the entire SBA wave; no stale keep survives.
@@ -541,6 +574,13 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     // until the step commits, and after that only while a frame resumes it.
     for id in &lost_stack {
         if let Some(index) = txn.state.rules.stack.iter().position(|s| s.id == *id) {
+            // Spell departures are recorded by their movement or leave-game facet.
+            if let Some(events) = &mut txn.table_events
+                && !txn.state.rules.stack[index].kind.is_spell()
+            {
+                use publish::table_events::{Beat, Exit};
+                events.push(Beat::Depart(*id, Exit::Removed, None, None));
+            }
             txn.unstack(index)?;
         }
     }
@@ -610,7 +650,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
                     .filter(|p| live.contains(p))
                     .collect()
             } else {
-                vec![]
+                SmallPlayers::new()
             };
         }
     }
@@ -626,6 +666,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
                 | Frame::AnnounceX { .. }
                 | Frame::AnnounceCounterRemoval { .. }
                 | Frame::EntityTargets { .. }
+                | Frame::Divide { .. }
                 | Frame::Targets { .. }
                 | Frame::StackTargets { .. }
                 | Frame::PlayerTargets { .. }
@@ -647,14 +688,12 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
         let no_domain = proposing && !txn.top_has_target_domain()?;
         let source_bad = cast.origin == AnnouncementOrigin::Activated
             && (matches!(txn.state.rules.frame, Frame::EntityTargets { .. })
-                || txn.stack_cost_terms(txn.top()?).is_some_and(|terms| {
-                    txn.top().is_ok_and(|entry| {
-                        entry.source.is_some_and(|source| {
-                            txn.check_activation_source_terms(entry.controller, source, terms)
-                                .is_err()
-                        })
-                    })
-                }))
+                || match txn.top()?.source {
+                    Some(source) => txn
+                        .stack_source_terms_check(txn.top()?, txn.top()?.controller, source)?
+                        .is_err(),
+                    None => false,
+                })
             && txn.current(txn.top()?.source_id()?).is_err();
         // CR 601.2e/601.6: proposal legality is checked before the
         // mana/payment stages (601.2f-h). A prohibition that appears
@@ -672,11 +711,10 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
             txn.reverse_departure_cast(cast)?;
         }
     }
-    txn.revalidate_sacrifice_departure()?;
     txn.revalidate_chosen_cost_departure()?;
     txn.revalidate_payment_order_departure()?;
     txn.revalidate_special_action_departure()?;
-    txn.revalidate_attack_payment_departure()?;
+    txn.revalidate_declaration_payment_departure()?;
     // A departure can invalidate a pending mode, priority cast or mana
     // activation before its rule step. Keep the input journal, discard
     // only the stale proposal, and leave valid pending actions intact.
@@ -685,7 +723,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
         Frame::Priority
             | Frame::ResolutionPayment { .. }
             | Frame::SpecialAction { .. }
-            | Frame::AttackPayment { .. }
+            | Frame::DeclarationPayment { .. }
             | Frame::Mana { .. }
             | Frame::SacrificeCost { .. }
             | Frame::ChosenObjectCost { .. }
@@ -763,6 +801,17 @@ impl Game {
         mode: TraceMode,
     ) -> Result<Self, String> {
         let mut game = Self::with_trace(prepared, mode);
+        game.extend_replay(journal, boundary)?;
+        Ok(game)
+    }
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn replay_to_verified(
+        prepared: Prepared,
+        journal: &ReplayJournal,
+        boundary: Option<u64>,
+        mode: TraceMode,
+    ) -> Result<Self, String> {
+        let mut game = Self::for_verified_replay(prepared, mode);
         game.extend_replay(journal, boundary)?;
         Ok(game)
     }
@@ -853,48 +902,5 @@ impl Game {
             return Err(reason);
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod history_key_tests {
-    use super::*;
-
-    #[test]
-    fn history_map_keys_reject_aliases_ranges_duplicates_and_wrong_shapes() {
-        let h = CommanderHistory {
-            owner: PlayerId(2),
-            color_identity: vec![Color::W],
-            command_casts: [(PlayerId(2), 1.into()), (PlayerId(255), 3.into())].into(),
-            combat_damage: [(PlayerId(0), 22.into()), (PlayerId(3), 2.into())].into(),
-        };
-        let original = mtg_contracts::canonical(&h).unwrap();
-        for key in [
-            "", "+2", "02", "-0", "-1", "256", " 2", "2 ", "2.0", "2e0", "２",
-        ] {
-            let bad = original.replace(
-                "\"2\":\"1\"",
-                &format!("{}:\"1\"", serde_json::to_string(key).unwrap()),
-            );
-            assert!(
-                serde_json::from_str::<CommanderHistory>(&bad).is_err(),
-                "{key}"
-            );
-        }
-        assert!(
-            serde_json::from_str::<CommanderHistory>(
-                &original.replace("\"2\":\"1\"", "\"2\":\"1\",\"2\":\"2\"")
-            )
-            .is_err()
-        );
-        for value in [
-            serde_json::json!([]),
-            serde_json::json!(null),
-            serde_json::json!(2),
-        ] {
-            let mut bad = serde_json::to_value(&h).unwrap();
-            bad["combat_damage"] = value;
-            assert!(serde_json::from_value::<CommanderHistory>(bad).is_err());
-        }
     }
 }

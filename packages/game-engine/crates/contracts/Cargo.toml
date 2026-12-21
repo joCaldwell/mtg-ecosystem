@@ -6,17 +6,22 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+mtg-de.workspace = true
 serde.workspace = true
+serde_core.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
+memchr.workspace = true
 num-bigint.workspace = true
+num-integer.workspace = true
 num-traits.workspace = true
 sha2.workspace = true
 
+[build-dependencies]
+syn.workspace = true
+
+[lib]
+test = false
+
 [lints]
 workspace = true
-
-# The published Catalog JSON Schema is validated by the host's pinned validator
-# (already locked for mtg-server); test-only, never a runtime dependency.
-[dev-dependencies]
-jsonschema = { version = "=0.58.6", default-features = false }

@@ -16,17 +16,11 @@ fn repeat_process_loops_and_conditional_if_you_do_reads() {
         "any; empty; 0H Primal Surge; 0B Forest*10; 0L Sol Ring; 0L Glorious Anthem; \
          0L Grizzly Bears; 0L Forest; 0L Lightning Bolt; 0L Island; 1L Island",
     );
-    exec(&mut g, "play 0 pay=1,2,3,4,5,6,7,8,9,10 prio");
-    let mut offers = 0;
-    g.resolve_with(|_, d| {
-        assert_eq!(
-            (d.player, &d.reason),
-            (PlayerId(0), &Reason::OptionalEffect)
-        );
-        offers += 1;
-        d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap()
-    });
-    assert_eq!(offers, 4);
+    let accept = "to_choice; chk reason=0:OptionalEffect; opt y; ".repeat(4);
+    exec(
+        &mut g,
+        &format!("play 0 pay=1,2,3,4,5,6,7,8,9,10 prio; {accept}settle"),
+    );
     check(
         &g,
         "zone 11=B; zone 12=B; zone 13=B; zone 14=B; zone 15=E; zone 16=L0; zone 0=G0",
@@ -38,33 +32,11 @@ fn repeat_process_loops_and_conditional_if_you_do_reads() {
         &[ZIMONE_AND_DINA],
         "any; 0B Zimone and Dina; 0B Grizzly Bears; 0B Forest*7; 0H Forest*2; libs Island*6",
     );
-    exec(&mut g, "act 0; pickc 1");
-    let mut asked = vec![];
-    g.resolve_with(|_, d| {
-        assert_eq!(d.player, PlayerId(0));
-        asked.push(d.reason.clone());
-        if matches!(d.reason, Reason::Targets { .. }) {
-            d.pick_one(&Candidate::Player {
-                player: PlayerId(1),
-            })
-            .unwrap()
-        } else {
-            let obj = d
-                .candidates
-                .iter()
-                .find_map(|c| match c {
-                    Candidate::Object { object } => Some(*object),
-                    _ => None,
-                })
-                .unwrap();
-            Answer::Pick {
-                picks: vec![vec![d.index(&Candidate::Object { object: obj }).unwrap()]],
-            }
-        }
-    });
-    assert_eq!(asked.len(), 3);
-    assert!(asked[..2].iter().all(|r| *r == Reason::ResolveCardChoice));
-    assert!(matches!(asked[2], Reason::Targets { .. }));
+    let pick = "to_choice; chk reason=0:ResolveCardChoice; pick 0; ".repeat(2);
+    exec(
+        &mut g,
+        &format!("act 0; pickc 1; {pick}to_choice; chk reason=0:Targets; t p1; settle"),
+    );
     let land_count = g
         .state
         .rules
@@ -86,19 +58,13 @@ fn repeat_process_loops_and_conditional_if_you_do_reads() {
             &[FORCE_AWAY],
             "any; 0H Force Away; 0H Lightning Bolt; 0B Island*2; 1B Grizzly Bears; 0B Colossal Dreadmaw; libs Island*4",
         );
-        let bolt = g.obj(1);
-        exec(&mut g, "play 0 t=4 pay=2,3 prio");
-        let mut asked = 0;
-        g.resolve_with(|_, d| {
-            asked += 1;
-            if d.reason == Reason::OptionalEffect {
-                let flag = if accept { Flag::Accept } else { Flag::Decline };
-                d.pick_one(&Candidate::Flag { flag }).unwrap()
-            } else {
-                d.pick_one(&Candidate::Object { object: bolt }).unwrap()
-            }
-        });
-        assert_eq!(asked, if accept { 2 } else { 1 });
+        let answer = if accept { "y; to_choice; pickc 1" } else { "n" };
+        exec(
+            &mut g,
+            &format!(
+                "play 0 t=4 pay=2,3 prio; to_choice; chk reason=0:OptionalEffect; opt {answer}; settle"
+            ),
+        );
         check(
             &g,
             &format!(

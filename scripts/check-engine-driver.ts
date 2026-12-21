@@ -79,19 +79,15 @@ function executableIdentity(command: string, options: { cwd: string; env?: NodeJ
   throw new Error(`Executable not found: ${command}`);
 }
 
-export const ordinaryHarnesses = ["cards", "host", "mtg_compiler", "mtg_contracts", "mtg_core", "mtg_env", "mtg_observe", "mtg_view", "mtg_server", "mtg_sim", "recovery", "rules"] as const;
+export const ordinaryHarnesses = ["cards", "host", "mtg_compiler", "mtg_env", "mtg_sim", "recovery", "rules"] as const;
 // Every test target `cargo test --tests` builds, keyed by package: a target
 // name alone could be satisfied by another package's target of that name.
 export const expectedTestTargets = [
   ["mtg-compiler", "mtg_compiler"], ["mtg-compiler", "printed_decoder"],
-  ["mtg-contracts", "mtg_contracts"],
-  ["mtg-core", "mtg_core"], ["mtg-core", "recovery"], ["mtg-core", "rules"],
+  ["mtg-core-tests", "recovery"], ["mtg-core-tests", "rules"],
   ["mtg-env", "mtg_env"],
-  ["mtg-observe", "mtg_observe"],
-  ["mtg-oracle-ast", "field_inventory"],
-  ["mtg-server", "host"], ["mtg-server", "mtg_server"],
-  ["mtg-sim", "mtg-sim"], ["mtg-sim", "mtg_sim"],
-  ["mtg-view", "mtg_view"],
+  ["mtg-server", "host"],
+  ["mtg-sim", "mtg_sim"],
   ["mtg-witness", "cards"],
 ] as const;
 export const expectedTestBinaries = expectedTestTargets.map(([, target]) => target);
@@ -289,9 +285,13 @@ export function pinnedRust(root: string) {
 }
 
 // One feature shape for every debug Cargo command, so check, Clippy and tests
-// share one compiled engine. A separate metadata-only check of the host without
-// `testkit` keeps dead-code warnings visible to the production feature set.
+// share one compiled engine. `CHECK_SHAPE` also enables the leaf
+// `mtg-witness/scenario-capture` binary so check and Clippy still cover it
+// without forcing every `cargo test` run to link that 80 MB binary. A separate
+// metadata-only check of the host without `testkit` keeps dead-code warnings
+// visible to the production feature set.
 const SHAPE = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
+const CHECK_SHAPE = ["--locked", "--workspace", "--features", "mtg-core/testkit,mtg-witness/scenario-capture"];
 // `cargo fmt --all -- --check`, rerun only when a Rust source, manifest or rustfmt changes.
 const format: CheckPhase = { label: "format", command: "python3", args: ["-B", "scripts/check-cached.py", "format"] };
 const productionCheck: CheckPhase = { label: "production-check", command: "cargo", args: ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"] };
@@ -302,6 +302,9 @@ const archiveAgreement: CheckPhase = { label: "archive-parser", command: "node",
 const parserTypecheck: CheckPhase = { label: "parser-typecheck", command: "python3", args: ["-B", "scripts/check-cached.py", "parser-typecheck"] };
 // Guardrail rows against the merge base with origin/main (a rise fails), plus the
 // KIR variants and SDK names added and removed. It reads the test build's mtg-server.
+// The client type-checks against the SDK built from the tracked schema; the
+// fast gate runs it only when the SDK's inputs change, after the SDK guard.
+export const clientTypecheck: CheckPhase = { label: "client-typecheck", command: "node", args: ["scripts/check-client-typecheck.ts"] };
 export const reviewDiff: CheckPhase = { label: "review-diff", command: "python3", args: ["-B", "scripts/review_diff.py", "--built"] };
 
 export const testThreads = `--test-threads=${Math.min(os.availableParallelism(), 16)}`;
@@ -310,20 +313,22 @@ export const engineCheckPlans = {
   check: {
     needsCargo: true,
     phases: [cachePreflight, ...liveGuards, format,
-      { label: "rust-check", command: "cargo", args: ["check", ...SHAPE, "--all-targets"] },
+      { label: "rust-check", command: "cargo", args: ["check", ...CHECK_SHAPE, "--lib", "--bins", "--tests", "--examples"] },
       productionCheck],
     coverage: "Live structure/documentation/generated-AST guards and cache admission, Rust formatting, all-target workspace compilation (testkit shape), production host/simulator compilation.",
     omitted: "Clippy; all tests; parser typecheck and archive agreement; verifier harness self-tests (run check:engine:gate).",
   },
   gate: {
     needsCargo: true,
-    phases: [cachePreflight, ...liveGuards, parserTypecheck, archiveAgreement, format,
-      { label: "clippy", command: "cargo", args: ["clippy", ...SHAPE, "--all-targets", "--", "-D", "warnings"] },
+    phases: [cachePreflight, ...liveGuards, parserTypecheck, archiveAgreement, clientTypecheck, format,
+      { label: "clippy", command: "cargo", args: ["clippy", ...CHECK_SHAPE, "--lib", "--bins", "--tests", "--examples", "--", "-D", "warnings"] },
       { label: "workspace-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads] },
       reviewDiff,
-      { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads] },
+      // Only mtg-core holds doctests (enforced by engine-structure-check.py);
+      // unified workspace features let `-p mtg-core --doc` reuse the workspace build.
+      { label: "doc-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-core", "--features", "mtg-core/testkit", "--doc", "--", testThreads] },
       ...harnessSelfTests],
-    coverage: "Live guards, cache admission and Rust formatting always; then, selected by the paths changed since the merge base with origin/main: Clippy with warnings denied, every workspace unit, doc and integration test and guardrail rows at or below the merge base (any Rust input changed), the parser typecheck and archive agreement, and each verifier harness self-test whose inputs changed.",
+    coverage: "Live guards, cache admission and Rust formatting always; then, selected by the paths changed since the merge base with origin/main: Clippy with warnings denied, every workspace unit, doc and integration test and guardrail rows at or below the merge base (any Rust input changed), the parser typecheck and archive agreement, the client typecheck against the rebuilt SDK (SDK schema, scripts or sources changed), and each verifier harness self-test whose inputs changed.",
     omitted: "Phases whose inputs equal origin/main's; production host/simulator check (check:engine, slow tier); opt-in host witnesses that need external services; whole-archive coverage; release builds; deck benches (engine:decks).",
   },
   // Daily and at milestones: the `#[ignore = "slow tier"]` simulator games,

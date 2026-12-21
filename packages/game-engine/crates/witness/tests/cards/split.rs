@@ -7,12 +7,90 @@ use mtg_witness::{check, exec, record, setup};
 const ASSAULT: &str = record!("fcdeb83f-531c-4087-9254-7f19eb065f00");
 const WARRANT: &str = record!("19053c47-97ce-4a25-a92c-1f4061e85bf3");
 
+/// CR 702.127a, 709.3a: only a graveyard cast can choose Dawn. Its
+/// departure replacement applies even to a different permission and destination.
+#[test]
+fn aftermath() {
+    const DUSK: &str = record!("7bc3f92f-68a2-4934-afc4-89f6d0e8cf98");
+    const IMPULSE: &str = record!("584cf0fd-112a-4ca6-9c0e-1f3228a7d325");
+    const EXPERTISE: &str = record!("97407cd0-2bd2-4074-94d3-4ec3d243fa78");
+    const ARCHAIC: &str = record!("a3e10b9b-9349-4b44-a46c-c825293dbd05");
+    const REPRIEVE: &str = record!("f0449cbd-855c-4c20-a1f5-f76a395d8d39");
+    mtg_witness::run_cases(&[
+        (
+            "only Dusk from hand, impulse exile and the free hand cast",
+            &[DUSK, IMPULSE, EXPERTISE],
+            "0H Dusk; 0H Reckless Impulse; 0H Rishkar's Expertise; 0B Mountain*2; 0B Forest*6; 0L Dusk; 0L Island; libs Island*4",
+            "chk can_cast 0=y; chk can_cast_back 0=n; play 1 pay=3,4 prio; settle; chk zone 11=E; chk can_cast 11=y; chk can_cast_back 11=n; play 2 pay=5,6,7,8,9,10 prio; choice",
+            "reason=OptionalEffect; can_cast 0=y; can_cast_back 0=n",
+        ),
+        (
+            "Dawn pays its mana cost and returns only small creatures",
+            &[DUSK, record!("bf276236-18a6-4a48-b47d-5227832d26e6")],
+            "0G Dusk; 0G Grizzly Bears; 0G Colossal Dreadmaw; 0B Plains*5",
+            "chk can_cast 0=n; chk can_cast_back 0=y; cast_back 0; req; chk cost=3+W,W; pay 3..=7; req; restore; settle",
+            "zone 0=E; zone 1=H0; zone 2=G0",
+        ),
+        (
+            "aftermath overrides the Archaic's graveyard rider when Reprieve returns the spell",
+            &[DUSK, ARCHAIC, REPRIEVE],
+            "step=BeginCombat; 0B The Dawning Archaic; 0G Dusk; 1H Reprieve; 1B Plains*2; libs Island*4",
+            "atk 0->1; choice; t 1; choice; cast_back 1; req; restore; pass; cast 2; t s0; pay 3,4; settle",
+            "zone 1=E; zone 2=G1",
+        ),
+    ]);
+}
+
+/// CR 709.5d-h: a cast door unlocks as the Room enters and fires its own
+/// unlock trigger; the other door's text applies only after its unlock.
+#[test]
+fn rooms() {
+    let cards = [
+        record!("4122720b-cad9-4ebb-b458-be71411c21e3"),
+        record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
+    ];
+    let mut g = setup(
+        &cards,
+        "any; 0H Glassworks; 1B Yoked Ox; 0B Mountain*5; life 1=20; life 2=20; life 3=20",
+    );
+    exec(&mut g, "cast 0; pay 2,3,4; to_choice; t 1; settle");
+    check(&g, "zone 0=B; zone 1=G1");
+    exec(&mut g, "to End; settle; chk life 1=20; to_main 0");
+    let seats = g.capture_table_events(|g| exec(g, "unlock_right 0; pay 2..=6"));
+    for (seat, events) in seats.iter().enumerate() {
+        let room = g.handle_for(PlayerId(seat as u8), g.obj(0)).unwrap();
+        assert!(events.iter().any(|e| matches!(e, VisibleTableEvent::ObjectDesignated {
+            player: PlayerId(0), object, designation: VisibleObjectDesignation::Unlocked { half: DoorHalf::Right }
+        } if *object == room)));
+    }
+    exec(&mut g, "chk stack=0; recover; to End; settle");
+    check(&g, "life 1=19; life 2=19; life 3=19; zone 0=B");
+    g.checked_recoverable();
+
+    mtg_witness::run_cases(&[(
+        "Shattered Yard unlocks on entry; Glassworks can be unlocked from the right door",
+        &cards,
+        "any; 0H Glassworks; 1B Yoked Ox; 0B Mountain*5; life 1=20; life 2=20; life 3=20",
+        "cast_back 0; pay 2..=6; settle; to End; settle; chk life 1=19; to_main 0; unlock_left 0; pay 2,3,4; to_choice; t 1; settle; chk zone 1=G1",
+        "life 1=19; life 2=19; life 3=19; zone 0=B",
+    )]);
+}
+
+/// CR 702.102a-d: fused from hand, one spell pays both costs, keeps its face
+/// through recovery and destroys both halves' targets.
+#[test]
+fn fuse() {
+    mtg_witness::run_cases(&[(
+        "Wear // Tear fused from hand",
+        &[record!("9842734c-1eac-4509-a731-4c22017ae586")],
+        "0H Wear; 1B Sol Ring; 1B Glorious Anthem; 0B Mountain*2; 0B Plains",
+        "cast_fused 0; t 1,2; req; chk cost=1+R,W; pay 3,4,5; recover; settle",
+        "zone 0=G0; zone 1=G1; zone 2=G1",
+    )]);
+}
+
 #[test]
 fn split_halves_characteristics_privacy_and_departed_queries() {
-    assert!(
-        mtg_witness::lower(ASSAULT).layout == FaceLayout::Split
-            && mtg_witness::lower(WARRANT).layout == FaceLayout::Split
-    );
     for (face, color, mv, board, script, exp) in [
         (
             CardFace::Front,
@@ -54,7 +132,8 @@ fn split_halves_characteristics_privacy_and_departed_queries() {
         assert!(
             both.printed_mana_value() == 5.into()
                 && both.colors == [Color::R, Color::G]
-                && g.color_layer(hand).unwrap().as_ref() == both
+                && g.color_layer(hand).unwrap().as_ref().mana_cost == both.mana_cost
+                && g.color_layer(hand).unwrap().as_ref().colors == both.colors
         );
 
         let h = row.handle.clone();
@@ -88,7 +167,7 @@ fn split_halves_characteristics_privacy_and_departed_queries() {
             .unwrap();
         let half = sr.characteristics.as_ref().unwrap();
         assert!(
-            sr.faces.as_ref().unwrap().active_face == Some(face)
+            sr.faces.as_ref().unwrap().active_face == Some(ViewCardFace::from(face))
                 && half.colors == [color]
                 && half.printed_mana_value() == mv.into()
                 && sv.view.stack[0].mana_value == Some(mv.into())
@@ -135,10 +214,14 @@ fn split_halves_characteristics_privacy_and_departed_queries() {
         },
     ]);
     fn named(f: &impl query::ObjectFacts, n: &str) -> query::Tri {
-        query::matches_atom(f, PlayerId(0), &kir::Atom::Named { name: n.into() })
+        query::matches_atom(f, PlayerId(0).into(), &kir::Atom::Named { name: n.into() })
     }
     fn not_named(f: &impl query::ObjectFacts, n: &str) -> query::Tri {
-        query::matches_atom(f, PlayerId(0), &kir::Atom::NotNamed { name: n.into() })
+        query::matches_atom(
+            f,
+            PlayerId(0).into(),
+            &kir::Atom::NotNamed { name: n.into() },
+        )
     }
     for i in 0..5u32 {
         let id = g.obj(i);

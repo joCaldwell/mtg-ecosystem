@@ -23,11 +23,16 @@ pub(super) fn lower(
                 a.functioning_zone = FunctioningZone::Command;
                 triggered.push(a);
             }
+            // CR 604.3a: only the effect creating a token grants it a
+            // characteristic-defining ability.
             QuotedAbility::Static(lowered) => {
-                statics.extend(lowered.into_iter().map(|mut a| {
+                for mut a in lowered {
+                    if matches!(a.effect, kir::StaticEffect::DefinePowerToughness { .. }) {
+                        return Err(step("get-emblem", "ability:characteristic-pt"));
+                    }
                     a.functioning_zone = FunctioningZone::Command;
-                    a
-                }));
+                    statics.push(a);
+                }
             }
             QuotedAbility::Activated(_) | QuotedAbility::Mana(_) => {
                 return Err(step("get-emblem", "ability:activated"));
@@ -140,6 +145,7 @@ fn ring(player: PlayerExpr, block: u32) -> Verb {
         resolution: SpellResolution::Instructions,
         functioning_zone: FunctioningZone::Stack,
         variable_target_count: None,
+        division: None,
         targets: vec![],
         instructions: nodes
             .into_iter()
@@ -158,7 +164,8 @@ fn ring(player: PlayerExpr, block: u32) -> Verb {
             intervening_if: None,
             match_if: Some(HistoryQuery::temptations().compare(Cmp::AtLeast, Quantity::from(n))),
             once_each_turn: false,
-            your_turn: false,
+            action_once_each_turn: false,
+            turn: None,
         },
         program: program(nodes),
     };
@@ -197,11 +204,11 @@ fn ring(player: PlayerExpr, block: u32) -> Verb {
                 ),
                 capture_from: None,
                 capture_event_object: Some(EventObjectRole::CombatCounterpart),
+                capture_target: None,
                 program: Box::new(program(vec![Node::Do(Verb::Sacrifice {
                     player: PlayerExpr::EachPlayer,
                     count: None,
                     what: SetExpr::Captured {},
-                    greatest_power: false,
                 })])),
             }],
         ),

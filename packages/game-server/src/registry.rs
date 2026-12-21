@@ -8,7 +8,7 @@
 //! Rotation/revocation require this lock; hot rotation while serving is absent.
 use crate::auth::{CredentialHashes, IssuedCapabilities};
 use crate::file_lock::FileLock;
-use mtg_contracts::{Catalog, canonical, digest};
+use mtg_contracts::{Catalog, canonical, digest, sha256};
 use mtg_core::{MatchConfig, Prepared};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -72,6 +72,7 @@ struct InitialCapabilities {
     seats: [String; 4],
     operator: String,
 }
+#[mtg_de::via_value]
 #[derive(Deserialize)]
 #[serde(tag = "purpose", deny_unknown_fields)]
 enum ExportInput {
@@ -107,12 +108,15 @@ struct Entry {
 }
 pub struct MatchRegistry {
     root: PathBuf,
-    owner_uid: u32,
-    owner_lock: FileLock,
+    #[doc(hidden)]
+    pub owner_uid: u32,
+    #[doc(hidden)]
+    pub owner_lock: FileLock,
     entries: BTreeMap<String, Entry>,
     halted: bool,
 }
-fn error(value: impl std::fmt::Display) -> String {
+#[doc(hidden)]
+pub fn error(value: impl std::fmt::Display) -> String {
     value.to_string()
 }
 fn valid_id(value: &str) -> bool {
@@ -242,7 +246,8 @@ fn read_private(path: &Path, owner: u32) -> Result<String, String> {
     }
     String::from_utf8(bytes).map_err(error)
 }
-fn write_new(path: &Path, bytes: &[u8], owner: u32) -> Result<(), String> {
+#[doc(hidden)]
+pub fn write_new(path: &Path, bytes: &[u8], owner: u32) -> Result<(), String> {
     write_unsynced(path, bytes, owner)?;
     sync_directory(path.parent().ok_or("missing file parent")?)
 }
@@ -308,16 +313,20 @@ fn validate_metadata(
     metadata: &RegistryMetadata,
     id: &str,
     catalog: &Catalog,
+    catalog_text: &str,
     config: &MatchConfig,
 ) -> Result<(), String> {
     hosted_profile(config)?;
     let prepared = Prepared::admit_pod(catalog.clone(), config.clone())
         .map_err(|e| format!("registry match admission: {e:?}"))?;
+    if sha256(catalog_text.as_bytes()) != prepared.catalog_digest() {
+        return Err("private catalog bytes are not canonical".into());
+    }
     if metadata.registry_version != VERSION
         || metadata.match_id != id
         || metadata.engine_build_id != crate::ENGINE_BUILD.id
         || metadata.server_build_id != *crate::SERVER_BUILD_ID
-        || metadata.catalog_sha256 != digest(catalog)?
+        || metadata.catalog_sha256 != prepared.catalog_digest()
         || metadata.config_sha256 != digest(config)?
         || metadata.rules_sha256 != catalog.rules_sha256
         || metadata.commander_policy_sha256 != mtg_core::policy_digest(&config.profile)?
@@ -469,16 +478,14 @@ impl MatchRegistry {
                 &directory.join("record.json"),
                 self.owner_uid,
             )?)?;
-            let catalog: Catalog = crate::codec::exact(&read_private(
-                &directory.join("catalog.json"),
-                self.owner_uid,
-            )?)?;
+            let catalog_text = read_private(&directory.join("catalog.json"), self.owner_uid)?;
+            let catalog: Catalog = mtg_contracts::strict_read(&catalog_text)?;
             catalog.validate()?;
             let config: MatchConfig = crate::codec::exact(&read_private(
                 &directory.join("config.json"),
                 self.owner_uid,
             )?)?;
-            validate_metadata(&metadata, &id, &catalog, &config)?;
+            validate_metadata(&metadata, &id, &catalog, &catalog_text, &config)?;
             let credentials: CredentialFile = crate::codec::exact(&read_private(
                 &directory.join("credentials.json"),
                 self.owner_uid,
@@ -681,6 +688,22 @@ impl MatchRegistry {
         let catalog = crate::bulk::project(Some(pin), &config.decks)?;
         self.register(id, &catalog, config, issued_path, initializer)
     }
+    /// Same as [`Self::create_projected`] using a catalog already projected by
+    /// the same binary's resident bulk service from the pinned bulk artifact.
+    pub(crate) fn create_projected_catalog(
+        &mut self,
+        id: &str,
+        catalog: &Catalog,
+        config: &MatchConfig,
+        issued_path: &Path,
+        initializer: impl FnOnce(&Path, &Catalog, &MatchConfig) -> Result<(), String>,
+    ) -> Result<RegisteredMatch, String> {
+        if config.profile != mtg_core::HOSTED_DYNAMIC_PROFILE {
+            return Err("only a dynamic match is projected".into());
+        }
+        self.vacancy(id)?;
+        self.register(id, catalog, config, issued_path, initializer)
+    }
     fn vacancy(&self, id: &str) -> Result<(), String> {
         self.verify_current()?;
         if !valid_id(id) {
@@ -716,8 +739,8 @@ impl MatchRegistry {
             match_id: id.into(),
             engine_build_id: crate::ENGINE_BUILD.id.into(),
             server_build_id: crate::SERVER_BUILD_ID.to_string(),
-            catalog_sha256: digest(catalog)?,
-            config_sha256: digest(config)?,
+            catalog_sha256: prepared.catalog_digest().into(),
+            config_sha256: sha256(config_body.as_bytes()),
             rules_sha256: catalog.rules_sha256.clone(),
             commander_policy_sha256: mtg_core::policy_digest(&config.profile)?,
             profile_sha256: prepared.profile_digest().into(),
@@ -878,7 +901,3 @@ impl MatchRegistry {
         self.persist_credentials(id, next)
     }
 }
-
-#[cfg(test)]
-#[path = "registry_tests.rs"]
-mod tests;

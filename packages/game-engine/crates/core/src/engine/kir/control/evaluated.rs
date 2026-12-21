@@ -10,7 +10,7 @@ use mtg_contracts::kir::{
 };
 pub(in crate::engine::kir) use operands::denoted_players_in_frame;
 mod hidden;
-use hidden::departed_facts;
+use hidden::{departed_facts, hidden_zone};
 mod movement;
 mod partition;
 use partition::CapturedPartition;
@@ -58,6 +58,23 @@ pub(super) fn record_number(
         task,
         StepResult {
             amount: Some(amount),
+            ..StepResult::default()
+        },
+    )
+}
+
+/// CR 608.2c, 608.2d: the players who chose to act, read by "for each
+/// [player] who does".
+pub(super) fn record_players(
+    txn: &mut RulesTxn,
+    task: &Task,
+    players: Vec<PlayerId>,
+) -> Result<(), String> {
+    operands::record_evaluated_result(
+        txn,
+        task,
+        StepResult {
+            players,
             ..StepResult::default()
         },
     )
@@ -129,6 +146,7 @@ pub(super) struct DamageRow {
     pub(super) hits: Vec<u32>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "progress", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum StepProgress {
@@ -146,6 +164,11 @@ pub(super) enum StepProgress {
         players: Vec<PlayerDrawAttempts>,
         at: usize,
         total: Quantity,
+        /// CR 107.1c: each player's own count of an "up to N" draw, in
+        /// `players` order, each from 1 to `total`; empty when each player
+        /// draws `total`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Quantity>,
         settled_counts: Vec<Option<DrawProgress>>,
         result: StepResult,
         last: Option<InstructionOutcome>,
@@ -185,12 +208,14 @@ pub(super) enum StepProgress {
         players: Vec<PlayerId>,
     },
     /// CR 101.4: collect choices in APNAP order before a simultaneous move.
-    /// Discard choices and their earlier picks stay private (CR 101.4a).
+    /// `shown` is the public picks' fate, set by the installer; `None` keeps
+    /// discard choices and their earlier picks private (CR 101.4a).
     Collect {
         remaining: Vec<PlayerId>,
         chosen: Vec<(PlayerId, ObjectId)>,
         count: Quantity,
-        private: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shown: Option<mtg_contracts::PickFate>,
     },
     /// One seeded word at a time, with the sampled membership held privately
     /// until each denoted player has a complete selection (CR 701.9b).

@@ -18,35 +18,68 @@ fn until(effect: &str, duration: &Option<Box<ast::Duration>>) -> Result<Until, F
     }
 }
 
-/// CR 101.2, 611.2c: "[players] can't [action] this turn". The players
-/// are fixed as the rule is installed.
+pub(super) enum PlayerRule<'a> {
+    Rule(&'a ast::PlayerRule),
+    Grant(&'a ast::EffectPlayerGainAbilities),
+}
+
+/// CR 611.2a,c: require an explicit window before reading the fixed set of players.
 pub(super) fn player_rule(
     cx: &mut StepCx<'_>,
-    e: &ast::EffectPlayerRule,
+    duration: &Option<Box<ast::Duration>>,
+    printed: PlayerRule<'_>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
-    let until = until("player-rule", &e.duration)?;
-    let (who, action) = restricted_action(&e.rule).map_err(|code| step("player-rule", &code))?;
-    let player = pilot_player(cx, who)?;
-    if reads_game_state(&player) {
-        return Err(step("player-rule", "conditional_players"));
-    }
-    Ok(cx.act(Verb::InstallRule {
-        rule: InstallableRule::Player(PlayerRestriction { player, action }),
-        until,
-    }))
+    use crate::rules::statics::grants::{hand_size, player_grant};
+    let duration = required("player-rule", duration)?;
+    let until = match continuous::until(cx, Some(duration), None) {
+        Some(u @ (Until::EndOfTurn | Until::ControllerNextTurn | Until::Indefinite)) => u,
+        _ => return Err(operand("duration", variant(duration))),
+    };
+    let mut players = |who: &ast::PlayerRef| {
+        let player = pilot_player(cx, who)?;
+        if reads_game_state(&player) {
+            return Err(step("player-rule", "conditional_players"));
+        }
+        Ok(player)
+    };
+    let rule = match printed {
+        PlayerRule::Rule(ast::PlayerRule::MaximumHandSize(x)) => InstallableRule::MaximumHandSize {
+            player: players(&x.who)?,
+            change: hand_size(x)?,
+        },
+        PlayerRule::Rule(rule) => {
+            let (who, action) =
+                restricted_action(rule).map_err(|code| step("player-rule", &code))?;
+            InstallableRule::Player(PlayerRestriction {
+                player: players(who)?,
+                action,
+            })
+        }
+        PlayerRule::Grant(e) => {
+            let mut keywords = e
+                .abilities
+                .iter()
+                .map(player_grant)
+                .collect::<Result<Vec<_>, _>>()?;
+            keywords.sort_unstable();
+            keywords.dedup();
+            InstallableRule::PlayerKeywords {
+                player: players(&e.who)?,
+                keywords,
+            }
+        }
+    };
+    Ok(cx.act(Verb::InstallRule { rule, until }))
 }
 
 /// CR 502.3, 611.2a-b: "[that permanent] doesn't untap during its
 /// controller's next untap step", or "... untap step for as long as [bound]".
-/// One announced permanent or the trigger event's object, bound as the rule
-/// is installed (CR 400.7). A group, a class or "your" untap step rejects by
-/// name.
+/// Bind each legal target or the trigger event's object at installation
+/// (CR 400.7, 608.2b).
 pub(super) fn untap_skip(
     cx: &mut StepCx<'_>,
     e: &ast::EffectUntapStepSuppression,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     const NAME: &str = "untap-step-suppression";
     if !matches!(
         *e.step.owner,
@@ -54,24 +87,28 @@ pub(super) fn untap_skip(
     ) {
         return Err(step(NAME, "owner"));
     }
-    let affects = match &*e.what {
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, &e.what)?,
-        ast::ObjectRef::Target(_) => Ref::Target {
-            slot: printed_target(cx, &e.what, TargetRequirement::Permanent)?,
-        },
-        other => return Err(operand("untap_skipped", variant(other))),
+    let affects = if let Some(set) = referent::target_group(cx, &e.what)? {
+        set
+    } else {
+        let object = match &*e.what {
+            ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, &e.what)?,
+            ast::ObjectRef::Target(_) => Ref::Target {
+                slot: printed_target(cx, &e.what, TargetRequirement::Permanent)?,
+            },
+            other => return Err(operand("untap_skipped", variant(other))),
+        };
+        if !matches!(object, Ref::Target { .. } | Ref::EventObject { .. }) {
+            return Err(operand("untap_skipped", "reference"));
+        }
+        SetExpr::One { object }
     };
-    if !matches!(affects, Ref::Target { .. } | Ref::EventObject { .. }) {
-        return Err(operand("untap_skipped", "reference"));
-    }
     let (next, until) = match (&e.step.occurrence, e.duration.as_deref()) {
         (ast::EffectCreateDelayedTriggerOccurrence::Next, None) => (true, Until::Indefinite),
         (
             ast::EffectCreateDelayedTriggerOccurrence::Each,
             Some(duration @ ast::Duration::AsLongAs(_)),
         ) => {
-            let recipient = SetExpr::One { object: affects };
-            let until = continuous::until(cx, Some(duration), Some(&recipient))
+            let until = continuous::until(cx, Some(duration), Some(&affects))
                 .ok_or_else(|| step("duration", "as_long_as"))?;
             (false, until)
         }
@@ -115,15 +152,17 @@ fn membership(condition: &kir::Cond) -> bool {
 }
 
 /// CR 615.12: "damage can't be prevented this turn"; CR 101.2: "[players]
-/// can't cast spells this turn" and "[players] can't activate abilities this
-/// turn". A qualified damage event and every other prohibition reject by
-/// name.
+/// can't cast spells" and "[players] can't activate abilities". The installed
+/// rule admits its own cleanup boundary (CR 611.2a, 514.2).
 pub(super) fn prohibit(
     cx: &mut StepCx<'_>,
     e: &ast::EffectProhibit,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
-    let until = until("prohibit", &e.duration)?;
+    let duration = required("prohibit", &e.duration)?;
+    let until = match continuous::until(cx, Some(duration), None) {
+        Some(u @ (Until::EndOfTurn | Until::EndOfControllerNextTurn)) => u,
+        _ => return Err(operand("duration", variant(duration))),
+    };
     let rule = match &*e.prohibition {
         ast::GameProhibition::PreventDamage(x) => {
             if x.when.is_some() || x.by.is_some() || x.to.is_some() {
@@ -181,7 +220,6 @@ pub(super) fn grant_cast_keyword(
     cx: &mut StepCx<'_>,
     e: &ast::EffectGrantCastKeyword,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let name = cast_keyword_name(e);
     let ability = crate::compose::keywords::cast_keyword_trigger(name, true, cx.source_block)
         .ok_or_else(|| step("grant-cast-keyword", &format!("keyword:{name}")))?;
@@ -209,7 +247,6 @@ pub(super) fn modify_spells_cast(
     e: &ast::EffectModifySpellsCast,
 ) -> Result<Instruction, Failure> {
     const S: &str = "modify-spells-cast";
-    uncounted(cx)?;
     let until = until(S, &e.duration)?;
     let scope = &*e.scope;
     if !matches!(
@@ -264,13 +301,13 @@ pub(super) fn modify_spells_cast(
         },
         M::Abilities(m) => {
             let permanent = !crate::rules::statics::instant_or_sorcery(&spells);
-            let [ability] = <[_; 1]>::try_from(crate::rules::statics::granted_cast_triggers(
+            let [gift] = <[_; 1]>::try_from(crate::rules::statics::granted_cast_triggers(
                 &m.abilities,
                 permanent,
                 cx.source_block,
             )?)
             .map_err(|_| step(S, "abilities"))?;
-            SpellRuleGift::Trigger { ability }
+            gift
         }
     };
     Ok(cx.act(Verb::InstallRule {
@@ -312,49 +349,4 @@ pub(crate) fn cast_keyword_operands(ability: &ast::Ability) -> Vec<String> {
         }
     }
     whole
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn member(var: u32) -> PlayerExpr {
-        PlayerExpr::Is {
-            who: Ref::BoundVar { id: var },
-        }
-    }
-
-    fn where_(condition: kir::Cond) -> PlayerExpr {
-        PlayerExpr::Where {
-            players: Box::new(PlayerExpr::EachPlayer),
-            var: 0,
-            condition: Box::new(condition),
-        }
-    }
-
-    /// CR 611.2c, 608.2h: "each other player" is fixed membership; a set
-    /// that tests the game state (here, holding a designation) is not, so
-    /// the rule would read it live, which a snapshot at install cannot do.
-    #[test]
-    fn player_rules_admit_only_sets_no_event_can_grow() {
-        let you = PlayerExpr::you(Context::Spell);
-        let each_other = where_(kir::Cond::Not {
-            condition: Box::new(kir::Cond::Among {
-                player: member(0),
-                players: you.clone(),
-            }),
-        });
-        let holders = where_(kir::Cond::Designated {
-            designation: kir::PlayerDesignation::Monarch,
-            players: member(0),
-        });
-        assert!(!reads_game_state(&you));
-        assert!(!reads_game_state(&PlayerExpr::opponents_of(you.clone())));
-        assert!(!reads_game_state(&each_other));
-        assert!(reads_game_state(&holders));
-        assert!(reads_game_state(&PlayerExpr::Union {
-            members: vec![you, holders.clone()],
-        }));
-        assert!(reads_game_state(&PlayerExpr::opponents_of(holders)));
-    }
 }

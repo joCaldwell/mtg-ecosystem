@@ -21,9 +21,9 @@ impl RulesTxn {
     pub(super) fn facts(
         &self,
         events: &[&ProposedEvent],
-        entries: EntryOverrides<'_>,
+        authority: BatchAuthority<'_>,
     ) -> Result<PreEventFacts, String> {
-        facts(self, events, entries)
+        facts(self, events, authority)
     }
 
     // CR 700.1: grouping is explicit. Ordinary trigger matching consumes the
@@ -37,6 +37,17 @@ impl RulesTxn {
         group: EventGroup,
     ) -> Result<CommittedBatch, String> {
         commit_batch(self, cause, group)
+    }
+
+    /// A performing step's batch: its checks read the step's bindings.
+    #[inline]
+    pub(in crate::engine) fn commit_step_batch(
+        &mut self,
+        cause: BatchCause,
+        group: EventGroup,
+        task: &kir::Task,
+    ) -> Result<CommittedBatch, String> {
+        commit_step_batch(self, cause, group, task)
     }
 
     #[inline]
@@ -97,7 +108,7 @@ impl RulesTxn {
         &mut self,
         cause: BatchCause,
         group: EventGroup,
-        before: PreEventFacts,
+        before: Shared<PreEventFacts>,
         batch_id: u64,
         next_batch: u64,
         authority: BatchAuthority<'_>,
@@ -112,7 +123,7 @@ impl RulesTxn {
         arg1: (u64, &BatchCause),
         path: &mut Vec<u32>,
         out: &mut Vec<OccurrenceResult>,
-        prepared: Option<&PreEventFacts>,
+        prepared: Option<&Shared<PreEventFacts>>,
         authority: BatchAuthority<'_>,
     ) -> Result<(), String> {
         apply_group(self, group, arg1, path, out, prepared, authority)
@@ -123,10 +134,10 @@ impl RulesTxn {
         &mut self,
         proposed: &ProposedEvent,
         arg1: (u64, &[u32], &BatchCause),
-        before: PreEventFacts,
+        before: Shared<PreEventFacts>,
         out: &mut Vec<OccurrenceResult>,
         authority: BatchAuthority<'_>,
-        arg5: (&Self, Option<&Self>),
+        arg5: (&Self, Option<&Self>, Option<replacement::TokenRow>),
     ) -> Result<(), String> {
         apply_leaf(self, proposed, arg1, before, out, authority, arg5)
     }
@@ -236,8 +247,9 @@ fn exile_without_controller(
         destination: Zone::Exile,
     };
     let before_event = txn.pre_event();
-    let mut before = txn.facts(&[&proposed], &[])?;
+    let mut before = txn.facts(&[&proposed], BatchAuthority::Ordinary)?;
     before.control = authority;
+    let before = Shared::new(before);
     let batch_id = txn.state.rules.next_batch_id;
     txn.rules_mut().next_batch_id = batch_id.checked_add(1).ok_or("batch ID resource limit")?;
     let cause = BatchCause::ControlReconciliation;
@@ -248,7 +260,7 @@ fn exile_without_controller(
         before.clone(),
         &mut occurrences,
         BatchAuthority::Ordinary,
-        (&before_event, None),
+        (&before_event, None, None),
     )?;
     // CR 603.6c, 800.4a/c: collect the actual exile inside the same
     // rule transaction as controller reconciliation.
@@ -270,17 +282,23 @@ fn exile_without_controller(
 fn facts(
     txn: &RulesTxn,
     events: &[&ProposedEvent],
-    entries: EntryOverrides<'_>,
+    authority: BatchAuthority<'_>,
 ) -> Result<PreEventFacts, String> {
-    let mut damage_sources = vec![];
-    let effects_event = events.iter().any(|e| {
-        matches!(
-            e,
-            ProposedEvent::CreateEffect { .. }
-                | ProposedEvent::Damage { .. }
-                | ProposedEvent::CleanupEffects
-        )
+    let entries = authority.entry_overrides();
+    let entry_effect = events.iter().any(|event| {
+        matches!(event, ProposedEvent::Move { object, .. }
+        if authority.entry_effects(*object).characteristic_block.is_some())
     });
+    let mut damage_sources = vec![];
+    let effects_event = entry_effect
+        || events.iter().any(|e| {
+            matches!(
+                e,
+                ProposedEvent::CreateEffect { .. }
+                    | ProposedEvent::Damage { .. }
+                    | ProposedEvent::CleanupEffects
+            )
+        });
     let effects = if effects_event {
         txn.state.rules.effects.to_vec()
     } else {
@@ -291,7 +309,7 @@ fn facts(
                 .filter(|effect| {
                     events.iter().any(|event| {
                             matches!(effect.kind, ResolvedEffectKind::RegenerationShield { target }
-                                if regeneration::destruction_object(event) == Some(target)) ||
+                                if destruction::destruction_object(event) == Some(target)) ||
                             matches!(event, ProposedEvent::LandPlayed { player }
                                 if effect.additional_land_plays(*player, txn.state.rules.turn.number).is_some())
                         })
@@ -306,7 +324,7 @@ fn facts(
             .iter()
             .any(|e| matches!(e, ProposedEvent::Setup { .. })))
     .then(|| TurnBefore {
-        turn: txn.state.rules.turn.clone(),
+        turn: (*txn.state.rules.turn).clone(),
         owner: txn.state.rules.turn_owner,
         active: txn.state.rules.active,
         priority: matches!(txn.state.rules.frame, Frame::Priority)
@@ -317,6 +335,18 @@ fn facts(
     let mut commander_damage = BTreeSet::new();
     let mut libraries = BTreeSet::new();
     let mut stack = BTreeSet::new();
+    // A Move creating a continuous effect has the same origin footprint
+    // as CreateEffect. Its pre-event object is the predecessor. The
+    // successor first exists in the actual effect's footprint_objects.
+    if entry_effect {
+        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        let source = entry.source_id()?;
+        if txn.current(source).is_ok() {
+            objects.insert(source);
+        }
+        players.insert(entry.controller);
+        stack.insert(entry.id);
+    }
     let mut explicit_attachments = BTreeSet::new();
     for event in events {
         if let Some((object, target)) = attachment_event(event, entries) {
@@ -345,7 +375,7 @@ fn facts(
                 // incarnation. A departed source is read from its kept facts
                 // (CR 608.2h) and is no longer an object this event affects.
                 // A recipe belongs to the invocation even after its source leaves.
-                if let TokenCreationSpec::Copy { original } = spec
+                if let TokenCreationSpec::Copy { original, .. } = spec
                     && txn.is_battlefield_object(*original)
                 {
                     objects.insert(*original);
@@ -379,6 +409,7 @@ fn facts(
             ProposedEvent::RevealFound {
                 player,
                 objects: found,
+                ..
             } => {
                 players.insert(*player);
                 objects.extend(found.iter().copied());
@@ -510,7 +541,7 @@ fn facts(
                         .filter(|o| {
                             o.zone == Zone::Battlefield
                                 || (matches!(event, ProposedEvent::CleanupEffects)
-                                    && (o.marked_damage > Quantity::zero() || o.deathtouch_damage))
+                                    && (o.marked_damage.is_positive() || o.deathtouch_damage))
                         })
                         .map(|o| o.id),
                 );
@@ -599,6 +630,7 @@ fn facts(
                 objects.insert(*object);
             }
             ProposedEvent::Untap { object }
+            | ProposedEvent::SetClassLevel { object, .. }
             | ProposedEvent::DesignateObject { object, .. }
             | ProposedEvent::ChangeFace { object, .. }
             | ProposedEvent::Tap { object }
@@ -643,14 +675,15 @@ fn facts(
                     objects.extend(
                         txn.state
                             .rules
-                            .objects
-                            .values()
-                            .filter(|o| o.zone == Zone::Battlefield && o.controller == *owner)
+                            .battlefield_cards()
+                            .iter()
+                            .filter_map(|c| txn.state.rules.objects.get(c))
+                            .filter(|o| o.controller == *owner)
                             .map(|o| o.id),
                     );
                 }
                 turn = Some(TurnBefore {
-                    turn: txn.state.rules.turn.clone(),
+                    turn: (*txn.state.rules.turn).clone(),
                     owner: txn.state.rules.turn_owner,
                     active: txn.state.rules.active,
                     priority: matches!(txn.state.rules.frame, Frame::Priority)
@@ -806,6 +839,15 @@ fn commit_batch(
     txn.commit_batch_inner(cause, group, &[], None, BoundBatch::None)
 }
 
+fn commit_step_batch(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    group: EventGroup,
+    task: &kir::Task,
+) -> Result<CommittedBatch, String> {
+    txn.commit_batch_inner(cause, group, &[], None, BoundBatch::Step(task))
+}
+
 fn commit_settled_batch(
     txn: &mut RulesTxn,
     cause: BatchCause,
@@ -837,6 +879,68 @@ fn commit_ordered_payment_batch(
     txn.commit_batch_inner(cause, group, &[], None, BoundBatch::Payment(payment))
 }
 
+/// CR 400.7, 608.2b, 611.2e: only the Move for this exact card can
+/// affect its successor. An immediate step still has its Resolve frame.
+/// A saved entry choice resumes at the same instruction via Kernel.
+fn entry_effects(
+    txn: &RulesTxn,
+    cause: &BatchCause,
+    events: &[&ProposedEvent],
+) -> Result<Option<(ObjectId, battlefield_entry::EntryEffects)>, String> {
+    use mtg_contracts::kir::{Destination, Ref, SetExpr};
+    let Some(ProposedEvent::Move {
+        object,
+        destination: Zone::Battlefield,
+    }) = events.last()
+    else {
+        return Ok(None);
+    };
+    let frame = match &txn.state.rules.frame {
+        Frame::Resolve { frame } => frame,
+        Frame::Kernel { task } if task.path().is_empty() => txn.kernel_root()?,
+        _ => return Ok(None),
+    };
+    let entry = txn.entry(frame.stack_id)?;
+    let Some(
+        kernel!(Move {
+        what: SetExpr::One { object: subject },
+        to: Destination::BattlefieldWithEffects { haste, exile_on_leave, changes },
+    } @ block),
+    ) = txn
+        .program_for(entry)?
+        .instructions
+        .get(frame.cursor as usize)
+    else {
+        return Ok(None);
+    };
+    if *cause != txn.instruction_cause(frame, *block)? {
+        return Err("unbound entry effects".into());
+    }
+    let from = txn.current(*object)?.zone;
+    match subject {
+        Ref::Source
+            if events.len() == 1
+                && entry.source_id()? == *object
+                && from
+                    == (Zone::Graveyard {
+                        owner: entry.controller,
+                    }) => {}
+        Ref::Target { slot }
+            if txn.bound_object_target(entry, *slot as usize) == Some(object)
+                && frame.legal_targets.get(*slot as usize) == Some(&true)
+                && matches!(from, Zone::Graveyard { .. }) => {}
+        _ => return Err("entry effects require the resolving move's card".into()),
+    }
+    Ok(Some((
+        *object,
+        battlefield_entry::EntryEffects {
+            haste: *haste,
+            exile_on_leave: *exile_on_leave,
+            characteristic_block: (!changes.is_empty()).then_some(*block),
+        },
+    )))
+}
+
 fn commit_batch_inner(
     txn: &mut RulesTxn,
     cause: BatchCause,
@@ -848,6 +952,10 @@ fn commit_batch_inner(
     let payment = match bound {
         BoundBatch::Payment(payment) => payment,
         _ => &[],
+    };
+    let performing = match bound {
+        BoundBatch::Step(task) => Some(task),
+        _ => None,
     };
     let mut events = vec![];
     {
@@ -903,60 +1011,15 @@ fn commit_batch_inner(
             }
         }
     }
-    if events.iter().any(|e| {
-        matches!(
-            e,
-            ProposedEvent::CreateTokens {
-                spec: TokenCreationSpec::Copy { .. },
-                ..
-            }
-        )
-    }) {
-        // CR 111.1, 707.2: a copy is created only by a resolving
-        // instruction whose node holds a `Copy` recipe with this event's
-        // count and entry, for its controller. CR 119.4, 614.12a: only the
-        // life its controller pays as it enters precedes it.
-        let Some((
-            ProposedEvent::CreateTokens {
-                controller,
-                source,
-                count,
-                spec: TokenCreationSpec::Copy { .. },
-                tapped,
-            },
-            payments,
-        )) = events.split_last()
-        else {
-            return Err("copy creation is one creation event".into());
-        };
-        if !payments.iter().all(
-            |event| matches!(event, ProposedEvent::LoseLife { player, .. } if player == controller),
-        ) {
-            return Err("copy creation is one creation event".into());
-        }
-        let frame = txn.kernel_root()?;
-        let entry = txn.entry(frame.stack_id)?;
-        let (node, block) = txn.resolving_node(frame)?;
-        let proposed = Quantity::from(i64::from(*count));
-        if !node.any_verb(&mut |verb| {
-            super::tokens::copies_token(verb)
-                && matches!(
-                    verb,
-                    mtg_contracts::kir::Verb::CreateTokens {
-                        count: mtg_contracts::kir::Amount::Fixed { value },
-                        tapped: recipe_tapped,
-                        ..
-                    } if *value == proposed && recipe_tapped == tapped
-                )
-        }) {
-            return Err("copy creation requires a token copy recipe".into());
-        }
-        if *controller != entry.controller
-            || *source != entry.source_id()?
-            || cause != txn.instruction_cause(frame, block)?
-        {
-            return Err("unbound token copy event".into());
-        }
+    if events
+        .iter()
+        .any(|e| matches!(e, ProposedEvent::CreateTokens { .. }))
+    {
+        txn.validate_token_group(
+            performing.ok_or("creation outside a resolving step")?,
+            &cause,
+            &group,
+        )?;
     }
 
     let placing = matches!(&txn.state.rules.frame, Frame::CounterPlacement { transaction } if transaction.cause == cause);
@@ -985,50 +1048,7 @@ fn commit_batch_inner(
         }
         _ => None,
     };
-    // CR 400.7, 611.2c, 614.1a: only the move that creates the
-    // antecedent's successor may give that incarnation entry effects.
-    let entry_effects = if let (
-        Frame::Resolve { frame },
-        [
-            ProposedEvent::Move {
-                object,
-                destination: Zone::Battlefield,
-            },
-        ],
-    ) = (&txn.state.rules.frame, events.as_slice())
-    {
-        use mtg_contracts::kir::{Destination, Ref, SetExpr};
-        let entry = txn.entry(frame.stack_id)?;
-        match txn
-            .program_for(entry)?
-            .instructions
-            .get(frame.cursor as usize)
-        {
-            Some(
-                kernel!(Move {
-                    what: SetExpr::One { object: Ref::Source },
-                    to: Destination::BattlefieldWithEffects { haste, exile_on_leave },
-                } @ block),
-            ) if entry.source_id()? == *object
-                && cause == txn.instruction_cause(frame, *block)?
-                && txn.current(*object)?.zone
-                    == (Zone::Graveyard {
-                        owner: entry.controller,
-                    }) =>
-            {
-                Some((
-                    *object,
-                    battlefield_entry::EntryEffects {
-                        haste: *haste,
-                        exile_on_leave: *exile_on_leave,
-                    },
-                ))
-            }
-            _ => None,
-        }
-    } else {
-        None
-    };
+    let entry_effects = entry_effects(txn, &cause, &events)?;
     if payment
         .iter()
         .flatten()
@@ -1091,7 +1111,9 @@ fn commit_batch_inner(
                 resolving_spell,
                 entry_effects,
             }
-        } else if events.iter().any(|e|matches!(e,ProposedEvent::DesignateObject{..})){
+        } else if rooms::unlock_batch(&cause, &events) {
+            BatchAuthority::Unlock
+        } else if events.iter().any(|e|matches!(e,ProposedEvent::DesignateObject{..} | ProposedEvent::SetClassLevel{..})){
             if !txn.designation_batch()?.is_some_and(|(bound,expected)|bound==cause && expected==group){
                 return Err("unbound designation batch".into());
             }
@@ -1101,6 +1123,16 @@ fn commit_batch_inner(
                 return Err("unauthorized precombat main lore placement".into());
             }
             BatchAuthority::PlaceMainPhaseLore
+        } else if let (
+            BatchCause::PreventionFollowUp { .. },
+            EventGroup::Occurrence {
+                proposed: ProposedEvent::PutCounters { .. },
+            },
+        ) = (&cause, &group)
+        {
+            // CR 615.5: a prevention's follow-up places counters as an
+            // effect, outside any resolving counter step.
+            BatchAuthority::PlaceCounters
         } else if matches!(&txn.state.rules.frame,Frame::CounterPlacement{transaction} if transaction.transfer.is_some()) {
             txn.authorize_counter_batch(&cause,&group)?;
             BatchAuthority::TransferCounters
@@ -1123,7 +1155,7 @@ fn commit_batch_inner(
             BatchAuthority::RemoveCounters
         } else if events
             .iter()
-            .any(|event| regeneration::creates_shield(event))
+            .any(|event| destruction::creates_shield(event))
         {
             let Frame::Resolve { frame } = &txn.state.rules.frame else {
                 return Err("regeneration shield requires a resolving instruction".into());
@@ -1199,7 +1231,7 @@ fn commit_batch_inner(
         } else {
             BatchAuthority::Ordinary
         };
-    let before = txn.facts(&events, authority.entry_overrides())?;
+    let before = Shared::new(txn.facts(&events, authority)?);
     let batch_id = txn.state.rules.next_batch_id;
     let next_batch = batch_id.checked_add(1).ok_or("batch ID resource limit")?;
     if txn.in_rule_step {
@@ -1211,7 +1243,7 @@ fn commit_batch_inner(
     match staged.apply_batch(cause, group, before, batch_id, next_batch, authority) {
         Ok(result) => {
             txn.commit_staged_state(staged);
-            txn.state_token = Arc::new(());
+            txn.state_token = crate::engine::next_identity_token();
             Ok(result)
         }
         Err(error) => {
@@ -1226,21 +1258,33 @@ fn apply_batch(
     txn: &mut RulesTxn,
     cause: BatchCause,
     group: EventGroup,
-    before: PreEventFacts,
+    before: Shared<PreEventFacts>,
     batch_id: u64,
     next_batch: u64,
     authority: BatchAuthority<'_>,
 ) -> Result<CommittedBatch, String> {
-    txn.rules_mut().next_batch_id = next_batch;
+    txn.rules_mut_preserving_layers().next_batch_id = next_batch;
+    if let Some(events) = &mut txn.table_events {
+        events.open_batch();
+    }
+    let event_start = txn.table_events.as_ref().map(|events| events.pending.len());
     let mut occurrences = vec![];
-    txn.apply_group(
+    let applied = txn.apply_group(
         &group,
         (batch_id, &cause),
         &mut vec![],
         &mut occurrences,
         Some(&before),
         authority,
-    )?;
+    );
+    if let Some(events) = &mut txn.table_events {
+        events.close_batch();
+    }
+    applied?;
+    if let (Some(events), Some(start)) = (&mut txn.table_events, event_start) {
+        events.finish_batch(start, &group);
+    }
+    txn.forget_batched_library_entrants(&occurrences);
     let result = CommittedBatch {
         batch_id,
         rules: cause.rules(),
@@ -1249,10 +1293,8 @@ fn apply_batch(
         before,
         occurrences,
     };
-    txn.record_evidence(EvidenceRecord::Batch {
-        batch: Box::new(result.clone()),
-    })?;
-    txn.state_token = Arc::new(());
+    txn.record_batch(&result)?;
+    txn.state_token = crate::engine::next_identity_token();
     Ok(result)
 }
 
@@ -1262,7 +1304,7 @@ fn apply_group(
     (batch, cause): (u64, &BatchCause),
     path: &mut Vec<u32>,
     out: &mut Vec<OccurrenceResult>,
-    prepared: Option<&PreEventFacts>,
+    prepared: Option<&Shared<PreEventFacts>>,
     authority: BatchAuthority<'_>,
 ) -> Result<(), String> {
     match group {
@@ -1271,7 +1313,7 @@ fn apply_group(
             let offset = out.len();
             let before = match prepared {
                 Some(before) => before.clone(),
-                None => txn.facts(&[proposed], authority.entry_overrides())?,
+                None => Shared::new(txn.facts(&[proposed], authority)?),
             };
             txn.apply_leaf(
                 proposed,
@@ -1279,7 +1321,7 @@ fn apply_group(
                 before,
                 out,
                 authority,
-                (&before_event, None),
+                (&before_event, None, None),
             )?;
             txn.publish_actuals(
                 &before_event,
@@ -1309,8 +1351,48 @@ fn apply_group(
             let offset = out.len();
             let mut facts = vec![];
             let mut orders = BTreeMap::new();
-            for (index, event) in occurrences.iter().enumerate() {
-                let before = common.facts(&[event], authority.entry_overrides())?;
+            // CR 614.5, 614.16: settle the complete list before allocating
+            // identities, even if multiple parts have the same creator. CR
+            // 608.2f: rows a replacement adds are leaves of this group,
+            // created in the same staged pass after the proposals.
+            let (mut creations, added) = if matches!(
+                occurrences.first(),
+                Some(ProposedEvent::CreateTokens { .. })
+            ) {
+                let rows =
+                    txn.defer_replacement(replacement::token_quantities(&common, occurrences))?;
+                let requested = rows.iter().fold(0u32, |sum, row| {
+                    sum.saturating_add(row.application.amount.to_u32().unwrap_or(u32::MAX))
+                });
+                txn.check_token_capacity(requested)?;
+                let (proposed, added): (Vec<_>, Vec<_>) =
+                    rows.into_iter().partition(|row| row.proposal.is_some());
+                (proposed.into_iter(), added)
+            } else {
+                (Vec::new().into_iter(), Vec::new())
+            };
+            // CR 702.89a: the Auras destroyed in place of members, each once.
+            // They are members of this group too, settled before it commits.
+            let mut auras: Vec<ProposedEvent> = vec![];
+            for index in 0.. {
+                let (event, authority) = match occurrences.get(index) {
+                    Some(event) => (std::borrow::Cow::Borrowed(event), authority),
+                    None => match auras.get(index - occurrences.len()) {
+                        Some(aura) => (
+                            std::borrow::Cow::Owned(aura.clone()),
+                            destruction::appended_authority(),
+                        ),
+                        None => break,
+                    },
+                };
+                let event = &*event;
+                let before = common.facts(&[event], authority)?;
+                // CR 111.1, 608.2f: stage creations once below. Independent
+                // forks would reuse the first ID for every entry choice.
+                if matches!(event, ProposedEvent::CreateTokens { .. }) {
+                    facts.push(before);
+                    continue;
+                }
                 let mut validation = common.fork();
                 path.push(u32::try_from(index).map_err(|_| "event path resource limit")?);
                 let movement = MoveContext::for_leaf(batch, path, cause, Some(&common));
@@ -1334,6 +1416,20 @@ fn apply_group(
                     txn.rules_mut().typed_fault = validation.state.rules.typed_fault.clone();
                     return Err(error);
                 }
+                let members = occurrences.iter().chain(&auras);
+                if let Some(aura) =
+                    destruction::appended_aura(&common, event, members, &before, authority)?
+                {
+                    auras.push(aura);
+                    let (requested, capacity) =
+                        (occurrences.len() + auras.len(), txn.event_group_limit());
+                    if requested > capacity {
+                        return Err(txn.capacity_error(RuleFault::EventGroupCapacityExceeded {
+                            requested,
+                            capacity,
+                        }));
+                    }
+                }
                 facts.push(before);
             }
             if !orders.is_empty() {
@@ -1343,15 +1439,34 @@ fn apply_group(
                     .ok_or("replacement order chooser outside turn order")?;
                 return txn.defer_replacement(Err(RuleError::ReplacementOrder(request)));
             }
-            for (i, (event, before)) in occurrences.iter().zip(facts).enumerate() {
+            let members = occurrences.iter().map(|event| (event, authority));
+            let appended = auras
+                .iter()
+                .map(|aura| (aura, destruction::appended_authority()));
+            for (i, ((event, authority), before)) in members.chain(appended).zip(facts).enumerate()
+            {
                 path.push(u32::try_from(i).map_err(|_| "event path resource limit")?);
                 txn.apply_leaf(
                     event,
                     (batch, path, cause),
+                    Shared::new(before),
+                    out,
+                    authority,
+                    (&common, Some(&common), creations.next()),
+                )?;
+                path.pop();
+            }
+            for (i, row) in (occurrences.len()..).zip(added) {
+                let event = row.event.clone();
+                let before = Shared::new(common.facts(&[&event], authority)?);
+                path.push(u32::try_from(i).map_err(|_| "event path resource limit")?);
+                txn.apply_leaf(
+                    &event,
+                    (batch, path, cause),
                     before,
                     out,
                     authority,
-                    (&common, Some(&common)),
+                    (&common, Some(&common), Some(row)),
                 )?;
                 path.pop();
             }
@@ -1372,7 +1487,7 @@ fn apply_group(
                 cause,
                 Some(group),
                 &out[offset..],
-                occurrences.iter().any(changes_control_inputs),
+                occurrences.iter().chain(&auras).any(changes_control_inputs),
             )?;
         }
     }
@@ -1383,10 +1498,10 @@ fn apply_leaf(
     txn: &mut RulesTxn,
     proposed: &ProposedEvent,
     (batch, path, cause): (u64, &[u32], &BatchCause),
-    before: PreEventFacts,
+    before: Shared<PreEventFacts>,
     out: &mut Vec<OccurrenceResult>,
     authority: BatchAuthority<'_>,
-    (prior, common): (&RulesTxn, Option<&RulesTxn>),
+    (prior, common, creation): (&RulesTxn, Option<&RulesTxn>, Option<replacement::TokenRow>),
 ) -> Result<(), String> {
     // A procedure outside a batch (setup) records no lineage.
     txn.quantity_log.clear();
@@ -1470,7 +1585,17 @@ fn apply_leaf(
     } else {
         None
     };
-    let replaced = if producer.is_some()
+    let mut replaced_by = None;
+    let replaced = if let ProposedEvent::CreateTokens { controller, .. } = proposed {
+        let row = creation.ok_or("missing token group settlement")?;
+        replaced_by = row.replaced_by;
+        if !matches!(&row.event, ProposedEvent::CreateTokens { controller: settled, .. } if settled == controller)
+        {
+            return Err("token settlement changed the creator".into());
+        }
+        txn.record_quantity(row.application);
+        Some(row.event)
+    } else if producer.is_some()
         && let ProposedEvent::AddMana {
             player,
             source,
@@ -1507,6 +1632,9 @@ fn apply_leaf(
         authority,
         MoveContext::for_leaf(batch, path, cause, common),
     )?;
+    if let Some(key) = replaced_by {
+        txn.stamp_token_replacement(&actual, key)?;
+    }
     if let Some(production) = actual
         .mana
         .as_mut()
@@ -1539,9 +1667,9 @@ fn apply_leaf(
             // Grants and copy exceptions reach only battlefield
             // permanents, so such an ability never discards its source
             // from hand.
-            ActivatedAbilityIdentity::Granted { .. } | ActivatedAbilityIdentity::Gained { .. } => {
-                false
-            }
+            ActivatedAbilityIdentity::Granted { .. }
+            | ActivatedAbilityIdentity::Exception { .. }
+            | ActivatedAbilityIdentity::Gained { .. } => false,
         };
     }
     let quantities = std::mem::take(&mut txn.quantity_log);

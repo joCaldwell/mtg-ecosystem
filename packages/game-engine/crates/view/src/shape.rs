@@ -1,13 +1,23 @@
 //! The public legality contract. Every index refers to this decision's ordered
 //! candidate table, except for slot and bucket references within joint rules.
-use mtg_contracts::{Color, ManaCost, Quantity, RestrictedMana};
+use crate::{RestrictedSpend, TapPayKind, VisibleRestrictedMana};
+use mtg_contracts::{Color, ManaCost, Quantity};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::{Space, Viewer};
+
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Shape {
+#[serde(
+    tag = "shape",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound = ""
+)]
+#[schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema")]
+pub enum Shape<S: Space = Viewer> {
     Pick {
         slots: Vec<Slot>,
         rules: Vec<JointRule>,
@@ -33,10 +43,87 @@ pub enum Shape {
         max: Option<Quantity>,
     },
     Pay {
+        /// What this payment is for, derived from the pending payment. Saved
+        /// only inside a retained issued decision, which restore re-derives and
+        /// compares. None only for a resolving entry that already left the stack.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor: Option<PaymentAnchor<S>>,
         cost: ManaCost,
+        /// Life still due when this payment completes (CR 119.4, 601.2h).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        life: Option<Quantity>,
         pool: ManaPool,
         step: PayStep,
     },
+}
+
+/// The one thing a mana payment belongs to, so advice and auto-pay apply
+/// only to the payment they were made for.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "anchor",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound = ""
+)]
+#[schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema")]
+pub enum PaymentAnchor<S: Space = Viewer> {
+    /// The spell or ability being put on the stack (CR 601.2g-h, 602.2b),
+    /// or the entry resolving (CR 608.2d, 118.12).
+    Stack { stack: S::Stack },
+    /// A special action (CR 116.2b, 709.5e) or a mana ability's own cost
+    /// (CR 605.3a): neither uses the stack.
+    Object { object: S::Object },
+    /// The cost to attack or block (CR 508.1h-j, 509.1d-f).
+    Declaration,
+}
+
+impl<S: Space> Shape<S> {
+    /// The same shape with its payment anchor moved to another space.
+    pub fn map_anchor<T: Space, E>(
+        self,
+        f: impl FnOnce(PaymentAnchor<S>) -> Result<PaymentAnchor<T>, E>,
+    ) -> Result<Shape<T>, E> {
+        Ok(match self {
+            Self::Pick { slots, rules } => Shape::Pick { slots, rules },
+            Self::Order { items, min, max } => Shape::Order { items, min, max },
+            Self::Distribute {
+                total,
+                buckets,
+                gates,
+                default_amounts,
+            } => Shape::Distribute {
+                total,
+                buckets,
+                gates,
+                default_amounts,
+            },
+            Self::CombatDistribute {
+                groups,
+                lethal,
+                default_amounts,
+            } => Shape::CombatDistribute {
+                groups,
+                lethal,
+                default_amounts,
+            },
+            Self::Number { min, max } => Shape::Number { min, max },
+            Self::Pay {
+                anchor,
+                cost,
+                life,
+                pool,
+                step,
+            } => Shape::Pay {
+                anchor: anchor.map(f).transpose()?,
+                cost,
+                life,
+                pool,
+                step,
+            },
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -50,6 +137,7 @@ pub struct Slot {
     pub repeat: bool,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "role", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SlotRole {
@@ -57,7 +145,6 @@ pub enum SlotRole {
     Target { spec: u32 },
     AttackWith,
     BlockWith,
-    HybridSymbol { index: u32 },
 }
 
 /// One allowed edge in a one-pick-per-slot assignment (CR 508.1d).
@@ -70,6 +157,7 @@ pub struct WeightedPick {
     pub free: bool,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum JointRule {
@@ -92,6 +180,12 @@ pub enum JointRule {
     PickedAtMost {
         candidates: Vec<u32>,
         count: u32,
+    },
+    /// CR 601.2h: across all slots, the sum of the picked weights must
+    /// reach min. One signed weight per candidate in table order.
+    WeightAtLeast {
+        weights: Vec<Quantity>,
+        min: Quantity,
     },
     Total {
         min: u32,
@@ -148,7 +242,7 @@ pub struct ManaPool {
     pub unrestricted: BTreeMap<Color, Quantity>,
     /// Eligible buckets in canonical rule and color order (CR 106.6).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub restricted: Vec<RestrictedMana>,
+    pub restricted: Vec<VisibleRestrictedMana>,
 }
 
 impl ManaPool {
@@ -164,45 +258,182 @@ impl ManaPool {
     pub fn spend(&self, cost: &ManaCost) -> Option<PayAnswer> {
         let mut remaining = mtg_contracts::mana_spend::spend(cost, &self.available())?;
         let mut restricted = vec![];
-        for bucket in &self.restricted {
+        for (i, bucket) in self.restricted.iter().enumerate() {
             let Some(needed) = remaining.get_mut(&bucket.color) else {
                 continue;
             };
             let amount = bucket.amount.clone().min(needed.clone());
             if amount > Quantity::zero() {
                 needed.subtract(&amount);
-                restricted.push(RestrictedMana {
+                restricted.push(RestrictedSpend {
+                    bucket: i as u32,
                     amount,
-                    ..bucket.clone()
                 });
             }
         }
         remaining.retain(|_, amount| *amount > Quantity::zero());
-        Some(if restricted.is_empty() {
-            PayAnswer::Spend {
-                unrestricted: remaining,
+        Some(spend_answer(remaining, restricted))
+    }
+
+    /// The mana in this pool that `before` did not hold, unit by unit.
+    pub fn since(&self, before: &ManaPool) -> ManaPool {
+        let less = |amount: &Quantity, held: Option<&Quantity>| {
+            let mut left = amount.clone();
+            left.subtract(&held.cloned().unwrap_or_default().min(amount.clone()));
+            (left > Quantity::zero()).then_some(left)
+        };
+        ManaPool {
+            unrestricted: (self.unrestricted.iter())
+                .filter_map(|(color, amount)| {
+                    Some((*color, less(amount, before.unrestricted.get(color))?))
+                })
+                .collect(),
+            restricted: (self.restricted.iter())
+                .filter_map(|bucket| {
+                    let held = before.restricted.iter().find(|b| b.key == bucket.key);
+                    Some(VisibleRestrictedMana {
+                        amount: less(&bucket.amount, held.map(|b| &b.amount))?,
+                        ..bucket.clone()
+                    })
+                })
+                .collect(),
+        }
+    }
+
+    /// [`Self::spend`] for a payment that began with `kept` in the pool: the
+    /// mana it produced since pays first, restricted units before the rest,
+    /// so a plan's on-spend mana pays (CR 106.6) and floating mana stays.
+    pub fn spend_keeping(&self, cost: &ManaCost, kept: &ManaPool) -> Option<PayAnswer> {
+        let produced = self.since(kept);
+        let mut units = vec![];
+        for tier in [&produced, &self.since(&produced)] {
+            for bucket in &tier.restricted {
+                let index = self.restricted.iter().position(|b| b.key == bucket.key)?;
+                units.push((Some(index), bucket.color, bucket.amount.clone()));
             }
-        } else {
-            PayAnswer::SpendRestricted {
-                unrestricted: remaining,
-                restricted,
+            for color in mtg_contracts::mana_spend::PAYMENT_ORDER {
+                if let Some(amount) = tier.unrestricted.get(&color) {
+                    units.push((None, color, amount.clone()));
+                }
             }
-        })
+        }
+        let mut used = vec![Quantity::zero(); units.len()];
+        let mut take = |color: Option<Color>, need: &mut Quantity| {
+            for ((_, unit, left), used) in units.iter_mut().zip(&mut used) {
+                if color.is_none_or(|color| color == *unit) {
+                    let amount = left.clone().min(need.clone());
+                    left.subtract(&amount);
+                    used.add(&amount);
+                    need.subtract(&amount);
+                }
+            }
+            *need == Quantity::zero()
+        };
+        for color in &cost.colored {
+            if !take(Some(*color), &mut Quantity::from(1)) {
+                return None;
+            }
+        }
+        if !take(None, &mut cost.generic.clone()) {
+            return None;
+        }
+        let mut unrestricted = BTreeMap::<Color, Quantity>::new();
+        let mut restricted = vec![Quantity::zero(); self.restricted.len()];
+        for ((index, color, _), used) in units.iter().zip(used) {
+            match index {
+                Some(index) => restricted[*index].add(&used),
+                None => unrestricted.entry(*color).or_default().add(&used),
+            }
+        }
+        unrestricted.retain(|_, amount| *amount > Quantity::zero());
+        let restricted = (restricted.into_iter().enumerate())
+            .filter(|(_, amount)| *amount > Quantity::zero())
+            .map(|(bucket, amount)| RestrictedSpend {
+                bucket: bucket as u32,
+                amount,
+            })
+            .collect();
+        Some(spend_answer(unrestricted, restricted))
     }
 }
 
+fn spend_answer(
+    unrestricted: BTreeMap<Color, Quantity>,
+    restricted: Vec<RestrictedSpend>,
+) -> PayAnswer {
+    if restricted.is_empty() {
+        PayAnswer::Spend { unrestricted }
+    } else {
+        PayAnswer::SpendRestricted {
+            unrestricted,
+            restricted,
+        }
+    }
+}
+
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PayStep {
     /// `equivalent`: every legal way to pay leaves the same board (design
-    /// E): an empty pool, no convoke, improvise or delve, and sources whose
+    /// E): an empty pool, no tap payment, undo or delve, and sources whose
     /// options are one mana each, free of costs, side effects and spend
     /// restrictions, of which exactly one multiset pays.
     Produce {
         sources: Vec<ManaSource>,
+        /// CR 601.2g–h: full-cost options including staged candidates at the
+        /// same indices. A symbol is listed iff this payer can take it while
+        /// all other staged payers can be matched with their symbols open.
+        /// If dropping a staged payer would free a symbol, clear that payer
+        /// first, then request the newly offered symbol explicitly. The live
+        /// client leaves all picks open so the engine can reassign them together.
+        tap_payers: Vec<TapPayer>,
+        /// Reservations in answer order with assigned symbols. No tap occurs until payment.
+        tapped: Vec<TapPick>,
         equivalent: bool,
     },
-    Spend,
+    Spend {
+        /// CR 601.2h: the only legal allocation, when the pool allows
+        /// exactly one (`only_spend`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forced: Option<PayAnswer>,
+    },
+}
+
+/// A permanent that may tap to pay one of the listed ways (CR 702.51a, 702.126a).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TapPayer {
+    /// Index of an object candidate, independent of its mana abilities.
+    pub candidate: u32,
+    pub pays: Vec<TapPay>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TapPick {
+    pub candidate: u32,
+    /// Omit to let the engine assign this pick jointly with the other open picks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pay: Option<TapPay>,
+}
+
+/// One way a tap pays: the keyword it pays under (CR 702.51a convoke: a
+/// creature, for generic or one of its colours; CR 702.126a improvise: an
+/// artifact, for generic) and the symbol it pays. Only a convoke tap
+/// convokes the spell (CR 702.51c).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TapPay {
+    pub via: TapPayKind,
+    pub symbol: TapSymbol,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TapSymbol {
+    Color(Color),
+    Generic,
 }
 
 /// One offered source: its candidate (`Action::ActivateMana`) and the mana
@@ -226,9 +457,16 @@ pub struct ManaOption {
     /// The mana carries a spend restriction (CR 106.6).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restricted: bool,
+    /// With `restricted`: this payment may spend the mana (CR 106.6).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub eligible: bool,
     /// The mana the ability's own cost needs, paid in a nested payment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<ManaCost>,
+    /// CR 107.4e, 602.2b: the cost's printed hybrid symbols, announced as
+    /// the ability is activated and paid with `cost`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hybrid: Vec<mtg_contracts::ColorHybridSymbol>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<ManaEffect>,
     /// CR 734.1: a cancelled payment reverses this activation; false when
@@ -237,6 +475,7 @@ pub struct ManaOption {
 }
 
 /// A side effect of a mana ability beyond adding mana.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaEffect {
@@ -257,6 +496,7 @@ pub enum ManaEffect {
     Other,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "answer", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Answer {
@@ -279,8 +519,12 @@ pub enum Answer {
     /// mana ability being activated) and reverse every reversible activation.
     /// Legal only when the decision's `cancel` is set.
     Cancel,
+    /// CR 601.2b: return to the hybrid announcement of the spell or ability
+    /// being put on the stack. Legal only when the decision's `back` is set.
+    Back,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PayAnswer {
@@ -293,6 +537,10 @@ pub enum PayAnswer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output: Option<u32>,
     },
+    /// Replace all staged tap payments, clearing them with an empty list.
+    Tap {
+        picks: Vec<TapPick>,
+    },
     Finish {
         undo_on_failure: bool,
     },
@@ -301,7 +549,7 @@ pub enum PayAnswer {
     },
     SpendRestricted {
         unrestricted: BTreeMap<Color, Quantity>,
-        restricted: Vec<RestrictedMana>,
+        restricted: Vec<RestrictedSpend>,
     },
 }
 
@@ -314,7 +562,7 @@ impl PayAnswer {
             output: None,
         }
     }
-    pub fn spending(&self) -> Option<(&BTreeMap<Color, Quantity>, &[RestrictedMana])> {
+    pub fn spending(&self) -> Option<(&BTreeMap<Color, Quantity>, &[RestrictedSpend])> {
         match self {
             Self::Spend { unrestricted } => Some((unrestricted, &[])),
             Self::SpendRestricted {

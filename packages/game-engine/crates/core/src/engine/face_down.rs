@@ -1,4 +1,4 @@
-//! Face-down spells and permanents: casting with morph or megamorph and the
+//! Face-down spells and permanents: casting with morph, megamorph or disguise and the
 //! turn-face-up special action (CR 702.37, 708, 116.2b).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
@@ -11,6 +11,8 @@ use std::sync::LazyLock;
 static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     layout: FaceLayout::Single,
     back_face: None,
+    fused: None,
+    room: None,
     source_labels: None,
     flashback: None,
     graveyard_costs: vec![],
@@ -24,6 +26,7 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     convoke: false,
     improvise: false,
     retrace: false,
+    aftermath: false,
     rebound: None,
     escape: None,
     oracle_id: String::new(),
@@ -57,6 +60,7 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     triggered: vec![],
     static_abilities: vec![],
     keywords: vec![],
+    protection_qualities: vec![],
     capabilities: BTreeSet::new(),
     provenance: SourceProvenance {
         printing_id: String::new(),
@@ -70,9 +74,211 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     },
 });
 
-/// The copiable values of every face-down object this engine creates.
+/// CR 708.2a: default values for a face-down cast or manifest.
 pub(crate) fn face_down_definition() -> &'static Definition {
     &FACE_DOWN
+}
+
+// CR 701.58a, 702.168b: the ward is copiable (CR 708.2).
+static WARDED: LazyLock<Definition> = LazyLock::new(|| Definition {
+    triggered: vec![mtg_contracts::TriggeredAbility::ward(
+        mtg_contracts::kir::ResolutionCost::mana(ManaCost {
+            generic: 2.into(),
+            colored: vec![],
+        }),
+        0,
+    )],
+    ..FACE_DOWN.clone()
+});
+
+// CR 708.2: intern only listings in checked programs of this game's
+// cards. Scenario and catalog identity pin their order on recovery.
+// A copy may outlive both the producer and the face-down permanent.
+fn listings(txn: &RulesTxn) -> &[Definition] {
+    use mtg_contracts::kir::{Destination, FaceDownEntry, Node, Verb};
+    txn.prepared.listings.get_or_init(|| {
+        let cards: BTreeSet<_> = txn
+            .prepared
+            .config
+            .cards
+            .iter()
+            .map(|c| &c.oracle_id)
+            .collect();
+        let programs = cards
+            .into_iter()
+            .filter_map(|id| txn.prepared.catalog.definition_by_oracle_id(id))
+            .flat_map(|root| std::iter::once(root).chain(root.back_face.as_deref()))
+            .flat_map(Definition::face_programs);
+        let mut definitions = Vec::new();
+        for Instruction::Kernel { node, .. } in programs.flat_map(|p| &p.instructions) {
+            node.each_node(&mut |step| {
+                if let Node::Do(Verb::Move {
+                    to:
+                        Destination::Battlefield {
+                            face_down:
+                                Some(FaceDownEntry {
+                                    listing: Some(listing),
+                                    ward: false,
+                                }),
+                            ..
+                        },
+                    ..
+                }) = step
+                {
+                    let characteristics = listed_characteristics(listing);
+                    if !definitions
+                        .iter()
+                        .any(|d: &Definition| d.characteristics == characteristics)
+                    {
+                        definitions.push(Definition {
+                            characteristics,
+                            spell: None,
+                            ..FACE_DOWN.clone()
+                        });
+                    }
+                }
+            });
+        }
+        definitions
+    })
+}
+
+fn listed_characteristics(listing: &mtg_contracts::kir::FaceDownListing) -> Characteristics {
+    // The KIR checker requires a nonempty permanent type line.
+    Characteristics {
+        kind: listing.types[0],
+        additional_types: listing.types[1..].to_vec(),
+        subtypes: listing.subtypes.clone(),
+        power: listing.power.clone(),
+        toughness: listing.toughness.clone(),
+        ..FACE_DOWN.characteristics.clone()
+    }
+}
+
+pub(super) fn entry_origin(
+    txn: &RulesTxn,
+    entry: &mtg_contracts::kir::FaceDownEntry,
+) -> Result<FaceDown, String> {
+    let Some(listing) = &entry.listing else {
+        return Ok(if entry.ward {
+            FaceDown::Cloaked
+        } else {
+            FaceDown::Manifested
+        });
+    };
+    let characteristics = listed_characteristics(listing);
+    listings(txn)
+        .iter()
+        .position(|d| d.characteristics == characteristics)
+        .and_then(|i| u32::try_from(i).ok())
+        .map(FaceDown::Listed)
+        .ok_or_else(|| "face-down entry has no compiled listing".into())
+}
+
+pub(super) const WARD_LABEL: &str = "Ward {2}";
+
+impl FaceDown {
+    /// CR 113.7a: the frozen ability survives both turn-up and departure.
+    pub(super) fn trigger(
+        self,
+        txn: &RulesTxn,
+        index: u32,
+    ) -> Result<&mtg_contracts::TriggeredAbility, String> {
+        self.definition(txn)?
+            .triggered
+            .get(index as usize)
+            .ok_or_else(|| "invalid face-down trigger".into())
+    }
+
+    /// CR 707.2-3: follow token copies through their saved original values.
+    pub(super) fn ability_origin(txn: &RulesTxn, live: &Object) -> Result<Option<Self>, String> {
+        let mut card = live.id.card;
+        let mut down = live.face_down;
+        let mut copy = txn.effective_copy(live);
+        for _ in 0..=txn.state.rules.tokens.len() {
+            if let Some(origin) = Self::values(down, copy) {
+                return Ok(Some(origin));
+            }
+            if let Some(CopiedValues::Card { key, .. }) = copy {
+                card = key.card();
+            }
+            let Some(token) = txn.state.rules.tokens.get(&card) else {
+                return Ok(None);
+            };
+            let previous = match &token.spec {
+                tokens::TokenTemplate::TokenCopy {
+                    original,
+                    original_face_down,
+                    original_copy,
+                    ..
+                } => {
+                    down = *original_face_down;
+                    copy = original_copy.as_ref();
+                    original.card
+                }
+                // CR 707.10: the copy is face up but has the spell's copiable values.
+                tokens::TokenTemplate::SpellCopy {
+                    original,
+                    original_face_down,
+                    ..
+                } => {
+                    down = Self::cast(txn, original.card, *original_face_down)?;
+                    copy = None;
+                    original.card
+                }
+                _ => return Ok(None),
+            };
+            if previous >= card {
+                return Err("unordered token copy provenance".into());
+            }
+            card = previous;
+        }
+        Err("cyclic token copy provenance".into())
+    }
+
+    /// CR 708.4: proposals, quotes and the stack all use the printed permission.
+    pub(super) fn cast(txn: &RulesTxn, card: CardId, down: bool) -> Result<Option<Self>, String> {
+        if !down {
+            return Ok(None);
+        }
+        let permission = txn
+            .physical_definition(card)?
+            .face_down
+            .as_ref()
+            .ok_or("missing face-down cast permission")?;
+        Ok(Some(match permission.kind {
+            FaceDownKind::Morph | FaceDownKind::Megamorph => Self::Cast,
+            FaceDownKind::Disguise => Self::Disguised,
+        }))
+    }
+
+    /// CR 701.40b, 701.58b: independent of any printed turn-up permission.
+    pub(super) fn mana_turn_up(self, front: &Characteristics) -> bool {
+        match self {
+            Self::Cloaked | Self::Manifested => {
+                front.has_type(CardKind::Creature) && !front.has_type(CardKind::Land)
+            }
+            Self::Cast | Self::Disguised | Self::Listed(_) => false,
+        }
+    }
+
+    pub(super) fn definition(self, txn: &RulesTxn) -> Result<&Definition, String> {
+        match self {
+            Self::Cloaked | Self::Disguised => Ok(&WARDED),
+            Self::Cast | Self::Manifested => Ok(face_down_definition()),
+            Self::Listed(i) => listings(txn)
+                .get(i as usize)
+                .ok_or_else(|| "unknown face-down listing".into()),
+        }
+    }
+
+    // CR 708.10: face-down status overrides any underlying copy effect.
+    pub(super) fn values(origin: Option<Self>, copy: Option<&CopiedValues>) -> Option<Self> {
+        origin.or(match copy {
+            Some(CopiedValues::FaceDown { origin, .. }) => Some(*origin),
+            _ => None,
+        })
+    }
 }
 
 impl RulesTxn {
@@ -114,6 +320,8 @@ pub enum SpecialActionKind {
     /// CR 702.143a: exiling a card from hand face down during its owner's
     /// turn (foretell).
     ExileFromHand,
+    /// CR 709.5e: unlocking a locked door of a Room.
+    Unlock { half: mtg_contracts::kir::SplitHalf },
 }
 
 /// CR 116.2b: `player` paying `cost` for the special action `kind` on
@@ -167,18 +375,44 @@ fn printed_hybrid(
                 .characteristics
                 .hybrid_mana
         }
+        // CR 709.5e: the door's own printed symbols.
+        SpecialActionKind::Unlock { half } => {
+            &rooms::door(txn, object, half)?.characteristics.hybrid_mana
+        }
         _ => &[],
     })
 }
 
 /// CR 106.6, 702.37e, 702.143a: a special action's cost is paid by neither
 /// a spell nor an ability, so it spends mana as a resolution payment does.
-const SPECIAL_ACTION_USE: payments::ManaUse = payments::ManaUse::Resolution;
+/// CR 107.3: only a manifested card's own mana cost can have an {X}; keyword
+/// costs with one do not compile.
+pub(super) fn special_action_use(
+    txn: &RulesTxn,
+    kind: SpecialActionKind,
+    object: ObjectId,
+) -> Result<payments::ManaUse, String> {
+    let x_cost = match kind {
+        SpecialActionKind::TurnFaceUp {
+            route: FaceUpRoute::ManaCost,
+        } => {
+            txn.physical_definition(object.card)?
+                .characteristics
+                .mana_cost_x
+                > 0
+        }
+        SpecialActionKind::Unlock { half } => {
+            rooms::door(txn, object, half)?.characteristics.mana_cost_x > 0
+        }
+        _ => false,
+    };
+    Ok(payments::ManaUse::Resolution { x_cost })
+}
 
 impl RulesTxn {
     /// The mana cost `player` pays for the special action `kind` on `object`.
     #[inline]
-    fn special_action_cost(
+    pub(super) fn special_action_cost(
         &self,
         kind: SpecialActionKind,
         player: PlayerId,
@@ -219,7 +453,10 @@ impl RulesTxn {
     /// CR 734.1: an abandoned special action reverses its mana activations
     /// where they can be reversed, and the player keeps priority.
     #[inline]
-    fn abandon_special_action(&mut self, payment: &SpecialPayment) -> Result<(), String> {
+    pub(super) fn abandon_special_action(
+        &mut self,
+        payment: &SpecialPayment,
+    ) -> Result<(), String> {
         abandon_special_action(self, payment)
     }
 
@@ -278,12 +515,11 @@ fn special_action_cost(
             }
             match route {
                 // CR 702.37e, 702.168d: its face-up characteristics have
-                // morph or megamorph after every ability change (CR 613.1f).
+                // a printed cost after every ability change (CR 613.1f).
                 FaceUpRoute::Morph => {
-                    let morph = definition
-                        .face_down
-                        .as_ref()
-                        .ok_or("a face-down permanent without a morph cost cannot turn face up")?;
+                    let morph = definition.face_down.as_ref().ok_or(
+                        "a face-down permanent without a printed cost cannot turn face up",
+                    )?;
                     let mut face_up = txn.fork();
                     face_up
                         .rules_mut()
@@ -292,20 +528,18 @@ fn special_action_cost(
                         .ok_or("missing face-down object")?
                         .face_down = None;
                     if face_up.printed_abilities_lost(object)? {
-                        return Err("its face-up permanent would have no morph ability".into());
+                        return Err("its face-up permanent would have no turn-up ability".into());
                     }
                     Ok(morph.cost.clone())
                 }
-                // CR 701.40b, 107.3g: a manifested creature card's mana cost,
+                // CR 701.40b, 701.58b, 107.3g: a manifested or cloaked creature card's mana cost,
                 // each X zero.
                 FaceUpRoute::ManaCost => {
                     let front = &definition.characteristics;
-                    if o.face_down != Some(FaceDown::Manifested)
-                        || !front.has_type(CardKind::Creature)
-                        || front.has_type(CardKind::Land)
-                    {
+                    if !o.face_down.is_some_and(|origin| origin.mana_turn_up(front)) {
                         return Err(
-                            "only a manifested creature card turns up for its mana cost".into()
+                            "only a manifested or cloaked creature card turns up for its mana cost"
+                                .into(),
                         );
                     }
                     Ok(front.mana_cost.clone())
@@ -339,6 +573,10 @@ fn special_action_cost(
             }
             Ok(action.cost.clone())
         }
+        SpecialActionKind::Unlock { half } => Ok(rooms::unlock_cost(txn, half, player, object)?
+            .characteristics
+            .mana_cost
+            .clone()),
     }
 }
 fn validate_special_action(
@@ -385,14 +623,18 @@ fn special_action_request(
 ) -> Result<Decision<Rules>, String> {
     if payment.stage == SpecialStage::Hybrid {
         let symbols = printed_hybrid(txn, payment.kind, payment.object)?;
-        return Ok(txn.hybrid_pick(payment.player, symbols));
+        return txn.hybrid_pick(payment.player, symbols);
     }
+    // CR 116.2b, 709.5e: a special action uses no stack.
     txn.payment_decision(
         payment.player,
+        Some(PaymentAnchor::Object {
+            object: payment.object,
+        }),
         payment.due(),
+        Some(payment.life()),
         None,
         payment.stage == SpecialStage::Mana,
-        SPECIAL_ACTION_USE,
     )
 }
 fn abandon_special_action(txn: &mut RulesTxn, payment: &SpecialPayment) -> Result<(), String> {
@@ -413,11 +655,9 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
     }
     match (&input.answer, payment.stage) {
         (_, SpecialStage::Hybrid) => {
-            let colors = input.hybrid_colors()?;
-            stack_costs::validate_hybrid_choice(
-                printed_hybrid(txn, payment.kind, payment.object)?,
-                &colors,
-            )?;
+            let symbols = printed_hybrid(txn, payment.kind, payment.object)?;
+            let colors = input.hybrid_colors(symbols)?;
+            stack_costs::validate_hybrid_choice(symbols, &colors)?;
             payment.hybrid = colors;
             payment.stage = SpecialStage::Mana;
         }
@@ -440,8 +680,11 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
             SpecialStage::Mana,
         ) => {
             // CR 119.4: life and mana are both payable as payment begins.
-            if !txn.can_pay_for(payment.player, &payment.due(), SPECIAL_ACTION_USE)?
-                || !txn.can_pay_life(payment.player, &payment.life())?
+            if !txn.can_pay_for(
+                payment.player,
+                &payment.due(),
+                special_action_use(txn, payment.kind, payment.object)?,
+            )? || !txn.can_pay_life(payment.player, &payment.life())?
             {
                 if *undo_mana {
                     return txn.abandon_special_action(&payment);
@@ -461,14 +704,11 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                 return txn.abandon_special_action(&payment);
             }
             let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
+            let use_on = special_action_use(txn, payment.kind, payment.object)?;
+            let restricted =
+                txn.resolve_restricted_spend(payment.player, use_on.clone(), restricted)?;
             let due = payment.due();
-            txn.validate_spending(
-                payment.player,
-                &due,
-                SPECIAL_ACTION_USE,
-                unrestricted,
-                restricted,
-            )?;
+            txn.validate_spending(payment.player, &due, use_on, unrestricted, &restricted)?;
             txn.commit_batch(
                 BatchCause::SpecialAction {
                     player: payment.player,
@@ -481,7 +721,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                             player: payment.player,
                             cost: due,
                             spending: unrestricted.clone(),
-                            restricted: restricted.to_vec(),
+                            restricted,
                         },
                     }]
                     .into_iter()
@@ -504,6 +744,13 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                             SpecialActionKind::ExileFromHand => ProposedEvent::Move {
                                 object: payment.object,
                                 destination: Zone::Exile,
+                            },
+                            SpecialActionKind::Unlock { half } => ProposedEvent::DesignateObject {
+                                object: payment.object,
+                                designation: mtg_contracts::kir::ObjectDesignation::Unlocked {
+                                    half,
+                                },
+                                controller: payment.player,
                             },
                         },
                     }])
@@ -538,8 +785,11 @@ fn validate_special_payment(txn: &RulesTxn, payment: &SpecialPayment) -> Result<
         || payment.cost.generic.is_negative()
         || payment.receipts.iter().any(|r| r.player != payment.player)
         || (payment.stage == SpecialStage::Spend
-            && !(txn.can_pay_for(payment.player, &payment.due(), SPECIAL_ACTION_USE)?
-                && txn.can_pay_life(payment.player, &payment.life())?))
+            && !(txn.can_pay_for(
+                payment.player,
+                &payment.due(),
+                special_action_use(txn, payment.kind, payment.object)?,
+            )? && txn.can_pay_life(payment.player, &payment.life())?))
     {
         return Err("special action payment invariant".into());
     }

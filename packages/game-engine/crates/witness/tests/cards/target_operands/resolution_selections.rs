@@ -10,6 +10,72 @@ const VOYAGING_SATYR: &str = record!("bce18f34-848e-4dd2-9a38-6084c0695f78");
 const STAND_UP: &str = record!("00e94b75-ad31-4e1f-b3be-eed7cd3e4d76");
 const REPEL: &str = record!("47f5ea79-2bf2-4e17-9c6d-e1cbcd9d30d1");
 
+// CR 115.10a, 608.2b-d, 609.3: resolve the choice in instruction order.
+#[test]
+fn chosen_permanents() {
+    mtg_witness::run_cases(&[
+        (
+            "discard before choosing up to three lands",
+            &[record!("16e015b2-f8a3-4b1a-80be-58a8f5fb5e8c")],
+            "0H Frantic Search; 0B Island*3; 1B Forest; 0H Plains; 0L Mountain*2",
+            "cast 0; pay 1,2,3; choice; pickc 5,6; choice; chk offer_slot 0=0..3; chk has_offer=4; recover; pickc 1,3; settle",
+            "tap 1=n; tap 2=y; tap 3=n; gy 0=3",
+        ),
+        (
+            "may place counters on one controlled creature before all shrink",
+            &[record!("212af747-2ac1-4d33-9456-8b3cc8988f5d")],
+            "0H Find; 0B Forest*5; 0B Swamp; 0B Grizzly Bears; 0B Colossal Dreadmaw; 1B Grizzly Bears",
+            "cast_back 0; pay 1..=6; choice; opt y; choice; chk offer_slot 0=1..1; chk offer_objs=7,8; pickc 8; settle",
+            "ctr 8:+1=2; pt 8=4/4; zone 7=G0; zone 9=G1",
+        ),
+        (
+            "return two lands with only one available",
+            &[record!("b0a96e47-91da-43ee-93dd-f866721029c6")],
+            "0H Khalni Gem; 0B Sol Ring*2; 0B Forest; 1B Island",
+            "play 0 pay=1,2; settle",
+            "zone 0=B; zone 3=H0; zone 4=B",
+        ),
+    ]);
+}
+
+// CR 406.2, 508.5, 608.2c-d: the instructed player acts on their own objects.
+#[test]
+fn exile_by_named_player() {
+    mtg_witness::run_cases(&[
+        (
+            "the target chooses from their own graveyard",
+            &[record!("6a9c3401-570c-41cb-a605-75dfa57d6ab7")],
+            "0B Relic of Progenitus; 0G Island; 1G Plains; 1G Forest",
+            "use 0 t=p1 prio; choice; chk reason=1:ResolveCardChoice; chk offer_objs=2,3; recover; pickc 3; settle",
+            "zone 1=G0; zone 2=G1; zone 3=E",
+        ),
+        (
+            "the land's controller exiles two and the ability's controller draws two",
+            &[record!("ed6607f4-20ab-4d3f-a8af-bcc148423336")],
+            "1B Sire of Stagnation; 0H Forest; 0L Mountain*3; 1L Plains*2",
+            "land 1; settle",
+            "zone 2=E; zone 3=E; zone 4=L0; hand 1=2",
+        ),
+        (
+            "the defending player picks two permanents they control",
+            &[record!("38839894-1706-4e11-8310-5ea8dd8866d9")],
+            "0B Bane of Bala Ged; 1B Sol Ring; 1B Island; 1B Grizzly Bears; 0B Forest",
+            "atk 0->1; choice; chk reason=1:ResolveEntityChoice; chk offer_objs=1,2,3; pickc 1,3; settle",
+            "zone 1=E; zone 2=B; zone 3=E; zone 4=B",
+        ),
+        (
+            "borrowed permanents leave and a linked return was never offered",
+            &[
+                record!("38839894-1706-4e11-8310-5ea8dd8866d9"),
+                record!("f28b21a6-f7ce-437a-8c5b-0423cb55cefb"),
+            ],
+            "any; 0H Banishing Light; 0B Plains*3; 1B Bane of Bala Ged; 2B Grizzly Bears; 0>2B Forest*2; 2B Island; libs Forest*6",
+            "cast 0; pay 1,2,3; choice; pickc 5; settle; to_main 1; atk 4->2; choice; chk offer_count=3; pickc 6,7; concede 0; choice; chk zone 5=B; chk offer_objs=8; chk offer_slot 0=1..1; recover; pickc 8; settle",
+            "zone 5=B; zone 8=E",
+        ),
+    ]);
+}
+
 fn land_choice(g: &mut Game) -> Decision<Rules> {
     let d = g.next_choice();
     assert_eq!(
@@ -46,8 +112,8 @@ fn bounce_land_resolution_forged_offers_and_departure() {
     let forest = g.obj(1);
     exec(&mut g, "land 0");
     let d = land_choice(&mut g);
-    assert_eq!(d.objects_offered(), [g.obj(0), forest]);
-    check(&g, "tap 0=y");
+    assert_eq!(d.objects_offered(), [forest, g.obj(0)]);
+    check(&g, "tap 0=y; prompt 0=Return a permanent to hand");
     exec(&mut g, "pickc 1; settle");
     check(&g, "zone 1=H0");
     assert_ne!(g.obj(1), forest);

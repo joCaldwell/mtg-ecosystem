@@ -1,5 +1,7 @@
-//! CR 609.4a, 613.1f, 702.122. Use the same signed value for offers,
-//! payment and verification. Historical checks use only tap-time inputs.
+//! CR 609.4a, 613.1f, 702.122. A total-power tap cost. Only a keyword's own
+//! cost reads statics that change what a creature contributes to it. Use the
+//! same signed value for offers, payment and verification. Historical checks
+//! use only tap-time inputs.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use copiable_identity::ValuesKey;
@@ -44,7 +46,7 @@ pub(in crate::engine) struct Contribution {
 fn evaluate(
     txn: &RulesTxn,
     before: &ObjectBefore,
-    label: ActivationKeyword,
+    label: Option<ActivationKeyword>,
     suppression: &Suppression,
 ) -> Result<(Quantity, Vec<u32>), String> {
     let mut value = before
@@ -75,7 +77,7 @@ fn evaluate(
         else {
             continue;
         };
-        if !contribution.abilities.contains(&label) {
+        if !label.is_some_and(|label| contribution.abilities.contains(&label)) {
             continue;
         }
         match &contribution.value {
@@ -95,11 +97,15 @@ fn evaluate(
     Ok((value, indices))
 }
 
-pub(super) fn power(txn: &RulesTxn, id: ObjectId) -> Result<Quantity, String> {
+pub(super) fn power(
+    txn: &RulesTxn,
+    id: ObjectId,
+    label: Option<ActivationKeyword>,
+) -> Result<Quantity, String> {
     Ok(evaluate(
         txn,
         &txn.object_before(id)?,
-        ActivationKeyword::Crew,
+        label,
         &Suppression::capture(txn, id)?,
     )?
     .0)
@@ -108,7 +114,7 @@ pub(super) fn power(txn: &RulesTxn, id: ObjectId) -> Result<Quantity, String> {
 pub(in crate::engine) fn bind(
     txn: &RulesTxn,
     before: &ObjectBefore,
-    label: ActivationKeyword,
+    label: Option<ActivationKeyword>,
     activation: StackId,
     member: EventId,
 ) -> Result<Contribution, String> {
@@ -130,7 +136,9 @@ pub struct TotalPowerPayment {
     key: ValuesKey,
     ability: ability_layers::ActivatedKey,
     grantor: Option<ValuesKey>,
-    label: ActivationKeyword,
+    /// The paid ability's keyword. An ability without one counts plain power.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<ActivationKeyword>,
     minimum: u32,
     members: Vec<PaidObject>,
 }
@@ -152,9 +160,11 @@ pub(in crate::engine) fn record(
         key: entry.program_key()?,
         ability,
         grantor: entry.kind.grantor_key(),
-        label: program.keyword.ok_or("unlabelled contribution")?,
+        label: program.keyword,
         minimum,
-        members: txn.copied_payment(entry)?,
+        members: (txn.copied_payment(entry)?.into_iter())
+            .map(PaidObject::without_display)
+            .collect(),
     };
     if !payment.valid(txn, entry.id, entry.controller)? {
         return Err("invalid total power payment".into());
@@ -175,13 +185,16 @@ impl TotalPowerPayment {
         id: StackId,
         payer: PlayerId,
     ) -> Result<bool, String> {
+        // CR 113.7a: `key` is the program's values: for a printed ability,
+        // the source's own or the card's it was gained or borrowed from
+        // (CR 607.2a, 707.9a); the grantor's for a granted one (CR 113.10a).
         let program = match (self.ability, self.grantor) {
             (ActivatedAbilityIdentity::Printed { index }, None) => txn
                 .face_definition(self.key)?
                 .activated
                 .get(index as usize)
                 .ok_or("missing contribution ability")?,
-            (ActivatedAbilityIdentity::Granted { grant }, Some(key)) => {
+            (ActivatedAbilityIdentity::Granted { grant }, Some(key)) if key == self.key => {
                 ability_layers::granted_activated(txn.face_definition(key)?, grant)?
             }
             _ => return Ok(false),
@@ -189,9 +202,7 @@ impl TotalPowerPayment {
         txn.validate_fact_identity(&self.source)?;
         if self.source.zone != Zone::Battlefield
             || self.source.controller != payer
-            || txn.fact_key(&self.source)? != Some(self.key)
-            || self.label != ActivationKeyword::Crew
-            || program.keyword != Some(self.label)
+            || program.keyword != self.label
             || program.cost.0.len() != 1
             || program.cost.chosen().and_then(|c| c.minimum_power) != Some(self.minimum)
         {
@@ -290,7 +301,7 @@ pub(super) fn validate_receipt(
 #[serde(deny_unknown_fields)]
 pub struct TapWitness {
     activation: StackId,
-    member: EventId,
+    pub(in crate::engine) member: EventId,
     pub(in crate::engine) keyword: ActivationKeyword,
     pub(in crate::engine) source: ObjectBefore,
 }
@@ -299,20 +310,21 @@ impl Contribution {
         &self,
         txn: &RulesTxn,
         member: &EventId,
-    ) -> Result<TapWitness, String> {
+    ) -> Result<Option<TapWitness>, String> {
         if member != &self.member {
             return Err("wrong tap member".into());
         }
         let entry = txn.entry(self.activation)?;
-        Ok(TapWitness {
+        // Only a keyword's payment is an event of its own ("crews").
+        let Some(keyword) = txn.entry_activated(entry)?.keyword else {
+            return Ok(None);
+        };
+        Ok(Some(TapWitness {
             activation: self.activation,
             member: member.clone(),
-            keyword: txn
-                .entry_activated(entry)?
-                .keyword
-                .ok_or("unlabelled payment")?,
+            keyword,
             source: txn.object_before(entry.source_id()?)?,
-        })
+        }))
     }
 }
 impl TapWitness {
@@ -325,7 +337,7 @@ impl TapWitness {
         self.member.occurrence == *id
             && retained(txn, self.activation, object.controller).is_some_and(|payment| {
                 payment.source.object == self.source.object
-                    && payment.label == self.keyword
+                    && payment.label == Some(self.keyword)
                     && payment.members.iter().any(|paid| {
                         paid.before.object == object.object
                             && evidence(paid).is_some_and(|proof| proof.member == self.member)

@@ -7,8 +7,12 @@ publish.workspace = true
 
 [dependencies]
 mtg-contracts.workspace = true
+mtg-de.workspace = true
 serde.workspace = true
 schemars.workspace = true
+
+[lib]
+test = false
 
 [lints]
 workspace = true

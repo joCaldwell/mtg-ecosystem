@@ -17,7 +17,7 @@ pub enum ResolutionPaymentStage {
 pub struct ResolutionPayment {
     pub(super) resume: FrameLink,
     pub payer: PlayerId,
-    cost: ManaCost,
+    pub(super) cost: ManaCost,
     pub(super) stage: ResolutionPaymentStage,
     pub(super) receipts: Vec<ManaActivationReceipt>,
     /// CR 107.3f: the X the payer chose; `None` until they choose.
@@ -49,9 +49,10 @@ impl RulesTxn {
     #[inline]
     pub(super) fn resolution_payment_request(
         &self,
+        resolving: StackId,
         payment: &ResolutionPayment,
     ) -> Result<Decision<Rules>, String> {
-        resolution_payment_request(self, payment)
+        resolution_payment_request(self, resolving, payment)
     }
 
     #[inline]
@@ -99,6 +100,29 @@ impl RulesTxn {
         choice: HybridPayment,
     ) -> Result<(), String> {
         apply_resolution_hybrid(self, resume, cost, choice)
+    }
+
+    /// CR 118.12, 734.1: a started payment the payer may decline can be
+    /// cancelled; a required one cannot.
+    #[inline]
+    pub(super) fn resolution_payment_cancellable(
+        &self,
+        payment: &ResolutionPayment,
+    ) -> Result<bool, String> {
+        resolution_payment_cancellable(self, payment)
+    }
+
+    /// CR 734.1: an abandoned resolution payment reverses its mana
+    /// activations when `undo` asks; `declined` is the payer's choice not to
+    /// pay (CR 118.12), otherwise they could not.
+    #[inline]
+    pub(super) fn abandon_resolution_payment(
+        &mut self,
+        payment: &ResolutionPayment,
+        undo: bool,
+        declined: bool,
+    ) -> Result<(), String> {
+        abandon_resolution_payment(self, payment, undo, declined)
     }
 
     // A paid mana ability owns its remaining production/damage even if the
@@ -150,6 +174,7 @@ fn begin_kernel_payment(
 }
 fn resolution_payment_request(
     txn: &RulesTxn,
+    resolving: StackId,
     payment: &ResolutionPayment,
 ) -> Result<Decision<Rules>, String> {
     match payment.stage {
@@ -159,7 +184,17 @@ fn resolution_payment_request(
                 None => vec![Candidate::Flag { flag: Flag::Accept }],
                 Some(choices) => choices
                     .into_iter()
-                    .map(|payment| Candidate::HybridPayment { payment })
+                    .map(|payment| {
+                        let mut cost = ManaCost {
+                            generic: Quantity::zero(),
+                            colored: vec![],
+                        };
+                        payment.add_to(&mut cost);
+                        Candidate::CostOutcome {
+                            cost,
+                            life: Quantity::zero(),
+                        }
+                    })
                     .collect(),
             };
             candidates.push(Candidate::Flag {
@@ -178,12 +213,17 @@ fn resolution_payment_request(
                 max: None,
             },
         )),
+        // CR 608.2d, 118.12: the payment belongs to the resolving entry,
+        // unnamed once that entry has left the stack (detached).
         ResolutionPaymentStage::Mana | ResolutionPaymentStage::Spend => txn.payment_decision(
             payment.payer,
+            (txn.state.rules.stack.iter())
+                .any(|entry| entry.id == resolving)
+                .then_some(PaymentAnchor::Stack { stack: resolving }),
             payment.cost.clone(),
             None,
+            None,
             payment.stage == ResolutionPaymentStage::Mana,
-            payments::ManaUse::Resolution,
         ),
     }
 }
@@ -211,8 +251,12 @@ fn resolution_payment_step(
                         .2
                         .hybrid_mana
                         .is_empty() => {}
-                Candidate::HybridPayment { payment: choice } => {
-                    txn.apply_resolution_hybrid(payment.resume, &mut payment.cost, *choice)?;
+                Candidate::CostOutcome { cost, .. } => {
+                    let [color] = cost.colored.as_slice() else {
+                        return Err("invalid resolution payment choice".into());
+                    };
+                    let choice = HybridPayment::Mana(*color);
+                    txn.apply_resolution_hybrid(payment.resume, &mut payment.cost, choice)?;
                 }
                 _ => return Err("invalid resolution payment choice".into()),
             }
@@ -253,22 +297,22 @@ fn resolution_payment_step(
             },
             ResolutionPaymentStage::Mana,
         ) => {
-            if !txn.can_pay_for(payment.payer, &payment.cost, payments::ManaUse::Resolution)? {
-                if *undo_mana {
-                    txn.undo_mana_receipts(payment.payer, &payment.receipts)?;
-                }
-                return txn.finish_kernel_payment(payment.resume, None, false);
+            if !txn.can_pay_for(payment.payer, &payment.cost, resolution_use(txn, &payment)?)? {
+                return txn.abandon_resolution_payment(&payment, *undo_mana, false);
             }
             payment.stage = ResolutionPaymentStage::Spend;
         }
         (Answer::Pay { pay }, ResolutionPaymentStage::Spend) => {
             let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
+            let use_on = resolution_use(txn, &payment)?;
+            let restricted =
+                txn.resolve_restricted_spend(payment.payer, use_on.clone(), restricted)?;
             txn.validate_spending(
                 payment.payer,
                 &payment.cost,
-                payments::ManaUse::Resolution,
+                use_on,
                 unrestricted,
-                restricted,
+                &restricted,
             )?;
             let (_, source_block, _) = txn.kernel_mana_requirement(payment.resume)?;
             let batch = txn.settle_resolution_cost(
@@ -278,7 +322,7 @@ fn resolution_payment_step(
                     player: payment.payer,
                     cost: payment.cost,
                     spending: unrestricted.clone(),
-                    restricted: restricted.to_vec(),
+                    restricted,
                 },
             )?;
             return txn.finish_kernel_payment(payment.resume, Some((&batch, payment.x)), true);
@@ -346,12 +390,36 @@ fn validate_resolution_payment(
                 && !txn.can_pay_for(
                     payment.payer,
                     &payment.cost,
-                    payments::ManaUse::Resolution,
+                    resolution_use(txn, payment)?,
                 )?))
     {
         return Err("unavailable resolution payment".into());
     }
     Ok(())
+}
+fn resolution_payment_cancellable(
+    txn: &RulesTxn,
+    payment: &ResolutionPayment,
+) -> Result<bool, String> {
+    let Frame::Kernel { task } = txn.saved_frame(payment.resume)? else {
+        return Err("missing kernel payment parent".into());
+    };
+    Ok(payment.stage != ResolutionPaymentStage::Offer
+        && !matches!(
+            txn.node_at(task)?.0,
+            mtg_contracts::kir::Node::IfPays { required: true, .. }
+        ))
+}
+fn abandon_resolution_payment(
+    txn: &mut RulesTxn,
+    payment: &ResolutionPayment,
+    undo: bool,
+    declined: bool,
+) -> Result<(), String> {
+    if undo && txn.is_live(payment.payer) {
+        txn.undo_mana_receipts(payment.payer, &payment.receipts)?;
+    }
+    txn.finish_kernel_payment(payment.resume, None, declined)
 }
 /// The variable a resolution payment's X binds, if the payer chooses one.
 fn payment_x_var(txn: &RulesTxn, resume: FrameLink) -> Result<Option<u32>, String> {
@@ -429,4 +497,16 @@ fn revalidate_resolution_payment_departure(txn: &mut RulesTxn) -> Result<(), Str
     let resume = payment.resume;
     txn.rules_mut().pending = None;
     txn.finish_kernel_payment(resume, None, false)
+}
+
+/// CR 106.6, 107.3: the payment spends as a resolution cost, one with an {X}
+/// when its printed cost has one.
+pub(super) fn resolution_use(
+    txn: &RulesTxn,
+    payment: &ResolutionPayment,
+) -> Result<payments::ManaUse, String> {
+    let (_, _, requirement) = txn.kernel_mana_requirement(payment.resume)?;
+    Ok(payments::ManaUse::Resolution {
+        x_cost: requirement.contains_x,
+    })
 }

@@ -1,8 +1,8 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import type { PlayAdapter, PlayCard, PlayEffect, PlayFace, PlayMenuTarget, PlaySettings } from './play-model.ts';
-
-/** The drag payload type for table objects: a JSON array of handles. */
-export const PLAY_DRAG_TYPE = 'application/x-play-objects';
+import type { BeginDrag, RegisterDrop } from './play-drag.tsx';
+import type { PlayAdapter, PlayMenuTarget, PlaySettings } from './play-adapter.ts';
+import type { PlayEffect } from './play-effect-model.ts';
+import type { PlayCard, PlayFace } from './play-model.ts';
 
 export interface PlayContextValue {
   readonly adapter: PlayAdapter;
@@ -12,6 +12,8 @@ export interface PlayContextValue {
   /** Shows `card` in the preview, anchored at `element`. A `reference` (a
    * name in text) never shows the card itself, so it always gets the preview. */
   readonly hover: (card: PlayCard | null, element: HTMLElement | null, reference?: boolean) => void;
+  /** Shows `card` in the preview at once, as a click to inspect it. */
+  readonly inspect: (card: PlayCard, element: HTMLElement) => void;
   readonly openMenu: (target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => void;
   /** Opens a pile's menu, when the host offers one. */
   readonly openPileMenu: (id: string, x: number, y: number, element: HTMLElement) => void;
@@ -21,10 +23,11 @@ export interface PlayContextValue {
   readonly dragging: readonly string[] | null;
   /** Every card in the dragged card's stack, when one stacked card is dragged. */
   readonly draggingStack: readonly string[] | null;
-  readonly setDragging: (dragging: readonly string[] | null, stack?: readonly string[] | null) => void;
+  /** Starts a press that drags `ids` once it moves (play-drag.tsx). */
+  readonly beginDrag: BeginDrag;
+  readonly registerDrop: RegisterDrop;
   /** The drop target under the pointer during a drag, so only it highlights. */
   readonly over: string | null;
-  readonly setOver: (key: string | null) => void;
   /** Opens the counter panel for a battlefield card. */
   readonly openCounters: (id: string, element: HTMLElement) => void;
   /** The card whose counter panel is open: it keeps an outline. */
@@ -36,6 +39,9 @@ export interface PlayContextValue {
   /** How a card takes part in the effect the host lights: its source or a
    * card it applies to. Undefined while no effect is lit. */
   readonly lit?: ((id: string) => 'source' | 'target' | undefined) | undefined;
+  /** Lights these cards, and the chips of boards not shown that hold them,
+   * until the returned call takes it back. */
+  readonly light: (ids: readonly string[]) => () => void;
   /** The effects marked on a card or a seat, while the host shows effect
    * marks (PlaySettings.effectMarks). Table-wide effects are never here. */
   readonly marks?: { readonly card: (id: string) => readonly PlayEffect[]; readonly seat: (id: string) => readonly PlayEffect[] } | undefined;
@@ -56,17 +62,4 @@ export function usePlay(): PlayContextValue {
   const value = useContext(PlayContext);
   if (!value) throw new Error('Play table parts render inside PlayTable');
   return value;
-}
-
-export function readDrag(data: DataTransfer): string[] {
-  try {
-    const ids: unknown = JSON.parse(data.getData(PLAY_DRAG_TYPE));
-    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-export function carriesPlay(data: DataTransfer): boolean {
-  return Array.from(data.types).includes(PLAY_DRAG_TYPE);
 }

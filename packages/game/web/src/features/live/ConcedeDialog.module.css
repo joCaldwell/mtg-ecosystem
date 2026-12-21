@@ -1,0 +1,25 @@
+.dialog {
+  inline-size: min(24rem, calc(100vw - 2rem));
+  padding: 1.125rem 1.375rem;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--game-dialog);
+  color: var(--game-text);
+  box-shadow: 0 16px 40px rgb(0 0 0 / .65);
+}
+.dialog::backdrop { background: rgb(0 0 0 / .45); }
+.title { margin: 0 0 .5rem; font: 600 var(--game-text-title)/1.3 var(--game-sans); }
+.body { margin: 0; color: var(--game-soft); font: 400 var(--game-text-body)/1.45 var(--game-sans); }
+.foot { display: flex; justify-content: flex-end; gap: .5rem; margin-block-start: 1.125rem; }
+.cancel, .concede {
+  padding: .5rem .875rem;
+  border: 0;
+  border-radius: 7px;
+  font: 600 var(--game-text-body)/1 var(--game-sans);
+  cursor: pointer;
+}
+.cancel { background: var(--game-control-bg); color: var(--game-text); }
+.concede { background: var(--game-bad); color: #210a09; }
+.concede:disabled { cursor: default; opacity: .7; }
+.refused { margin: .625rem 0 0; color: var(--game-bad); font: 500 var(--game-text-body)/1.45 var(--game-sans); }
+.dialog :focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }

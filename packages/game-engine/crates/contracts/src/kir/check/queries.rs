@@ -1,0 +1,271 @@
+//! Read-only node queries and capability collection over KIR nodes.
+use super::*;
+
+/// The target occurrences a node names, without judging the node. Program
+/// validation uses this to prove every announced target is read (CR 601.2c);
+/// [`check`] remains the admission decision.
+pub fn target_slots(node: &Node) -> BTreeSet<u32> {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    // A scan reports no scope or audit error; a malformed literal can only
+    // end it early, and `check` reports that literal.
+    let _ = walk.node(node, false);
+    walk.out.target_slots
+}
+
+/// CR 603.7c: whether a delayed body reads its creator's capture.
+pub fn reads_capture(node: &Node) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    let _ = walk.node(node, false);
+    walk.reads_capture
+}
+
+/// CR 607.1, 607.3: whether a body is one of its card's linked abilities:
+/// it exiles cards for another to read, or reads such cards, the source's
+/// entry choice (CR 607.2d) or a cost paid for it (CR 702.33f).
+pub fn uses_links(node: &Node) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    // An operand the scan cannot inspect has no proof it reads no link.
+    walk.node(node, false).is_err()
+        || walk.reads_links
+        || node.any_verb(&mut |verb| *verb == Verb::ReturnFromLinkedExile || verb.exiles_linked())
+        || node.any_node(&mut |node| {
+            let condition = match node {
+                Node::If { condition, .. } => condition,
+                Node::Repeat { again, .. } => again,
+                _ => return false,
+            };
+            condition.any_cond(&mut |cond| {
+                HistoryQuery::compared(cond)
+                    .is_some_and(|(query, _, _)| query.paid_identity().is_some())
+            })
+        })
+}
+
+/// CR 608.2b: a missing object may suppress a whole instruction only if
+/// every action in it needs that object. Several operands can be jointly
+/// necessary (both fighters), even when only one of them is optional.
+pub(crate) fn requires_target(node: &Node, slot: u32) -> bool {
+    match node {
+        Node::Do(_) => {
+            let env = scan_env();
+            let mut walk = Walk::scan(&env, None);
+            walk.required_target = Some(slot);
+            walk.node(node, false).is_ok() && walk.out.target_slots.contains(&slot)
+        }
+        Node::Seq(steps) => steps.iter().all(|step| requires_target(step, slot)),
+        Node::If {
+            then,
+            otherwise: None,
+            ..
+        } => requires_target(then, slot),
+        Node::Optional { node, .. } => requires_target(node, slot),
+        // A payment, choice, alternative or iteration can have work of
+        // its own even if a contained action requires the missing target.
+        _ => false,
+    }
+}
+
+/// CR 608.2b: a batch condition must not depend on an absent target.
+pub(crate) fn target_free_condition(condition: &Cond) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    walk.condition(condition).is_ok() && walk.out.target_slots.is_empty()
+}
+
+/// The steps a node reads by index (CR 608.2c, 118.12): step results, live,
+/// counted and moved results, and decisions, nested ones included. `None`
+/// when the scan could not inspect an operand, so a guard has no proof of
+/// what the node reads.
+pub fn step_reads(node: &Node) -> Option<BTreeSet<u32>> {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    walk.node(node, false).ok()?;
+    Some(walk.step_reads)
+}
+
+/// The bound variables a node reads, nested ones included, whether or not
+/// the node binds them. `None` when the scan could not inspect an operand.
+pub fn bound_reads(node: &Node) -> Option<BTreeSet<u32>> {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    walk.node(node, false).ok()?;
+    Some(walk.bound_reads)
+}
+
+/// CR 608.2c, 608.2h: whether `amount`, read once for each member of the
+/// player loop bound as `var`, reads only that member. The loop's variable
+/// is its one reference: no other bound variable, no step result (a count
+/// taken after an earlier member acted), and no fixed player beside the
+/// member ("you", the source or its controller), a history count's actor
+/// included. It counts no hidden zone by characteristics (CR 400.2, 402.3:
+/// of a hand only its size is public), so no seat learns more than it can
+/// see.
+pub fn member_amount(var: u32, amount: &Amount) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    // CR 608.2c: an earlier step's settled result set reads the same for
+    // every member.
+    let settled = |reference: &&Ref| {
+        matches!(
+            reference,
+            Ref::StepResult {
+                role: StepRole::Objects,
+                ..
+            }
+        )
+    };
+    Walk::amount(&mut walk, amount).is_ok()
+        && walk
+            .reads
+            .iter()
+            .filter(|reference| !settled(reference))
+            .eq([&Ref::BoundVar { id: var }])
+        && !counts_hidden_characteristics(amount)
+}
+
+/// Whether a zone-changing verb explicitly names this reference (CR 400.7).
+/// Delayed and reflexive bodies also count for compiler antecedent admission.
+pub fn references_moved_object(instructions: &[Instruction], named: Ref) -> bool {
+    instructions.iter().any(|Instruction::Kernel { node, .. }| {
+        let mut found = false;
+        visit_verbs_in(node, true, &mut |verb| {
+            found = found || movement::names(verb, named)
+        });
+        found
+    })
+}
+
+pub(super) fn scan_env() -> Env<'static> {
+    Env {
+        in_combat: false,
+        // A reads scan admits nothing; definition admission decides it.
+        linked_costs: &[],
+        linked_type: true,
+        aura: true,
+        granted: false,
+        context: Context::Spell,
+        source_zone: FunctioningZone::Stack,
+        targets: &[],
+        event: None,
+        announced_x: false,
+        divided: false,
+        single_cost_object: false,
+        exiles_graveyard_source: false,
+        chosen_counter_removal: false,
+    }
+}
+
+/// A verb names the reviewed runtime surface it uses; each verb's module
+/// names its own. The program adds any requirements that also depend on its
+/// targets (`Definition::requirements`).
+/// The capabilities a node derives, independent of where it resolves.
+pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
+    let mut out = BTreeSet::new();
+    visit_verbs(node, &mut |verb| {
+        verb_desc(verb).capabilities(verb, &mut out)
+    });
+    if node.resolution_followup().is_some() {
+        out.insert(Capability::ResolutionTriggerV1);
+    }
+    // CR 608.2d: a choice among public objects a player makes as the
+    // instruction resolves; CR 705.1, 706.1, 608.2d: a coin flip, a die roll
+    // or a random pick the match's seeded sampler settles.
+    node.any_node(&mut |node| {
+        if let Node::Choose {
+            chooser, domain, ..
+        } = node
+        {
+            match (chooser, domain) {
+                (ChoiceBy::Decision { .. }, ChoiceDomain::Objects { set, .. })
+                    if !matches!(set, SetExpr::Revealed { .. }) =>
+                {
+                    out.insert(Capability::ResolutionObjectChoiceV1);
+                }
+                // CR 608.2d: a yes or no for each player is no object choice.
+                (ChoiceBy::Each { .. }, ChoiceDomain::Players { .. }) => {}
+                (ChoiceBy::Each { .. }, _)
+                | (ChoiceBy::Decision { .. }, ChoiceDomain::Division { .. }) => {
+                    out.insert(Capability::ResolutionObjectChoiceV1);
+                }
+                (
+                    ChoiceBy::Random { .. },
+                    ChoiceDomain::Value {
+                        kind: ValueDomain::Coin { .. },
+                    },
+                ) => {
+                    out.insert(Capability::CoinFlipV1);
+                }
+                (
+                    ChoiceBy::Random { .. },
+                    ChoiceDomain::Value {
+                        kind: ValueDomain::Die { .. },
+                    },
+                ) => {
+                    out.insert(Capability::DiceRollV1);
+                }
+                (ChoiceBy::Random { .. }, ChoiceDomain::Objects { .. }) => {
+                    out.insert(Capability::RandomChoiceV1);
+                }
+                (ChoiceBy::Vote { .. }, ChoiceDomain::Words { .. }) => {
+                    out.insert(Capability::VoteV1);
+                }
+                _ => {}
+            }
+        }
+        false
+    });
+    if node.uses_continuation() {
+        out.insert(Capability::KernelControlV1);
+    }
+    out
+}
+
+/// Calls `visit` for every verb of a node, in written order.
+pub fn visit_verbs<'a>(node: &'a Node, visit: &mut impl FnMut(&'a Verb)) {
+    visit_verbs_in(node, false, visit);
+}
+
+fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnMut(&'a Verb)) {
+    match node {
+        Node::Do(verb) => visit(verb),
+        Node::Seq(nodes) => nodes
+            .iter()
+            .for_each(|node| visit_verbs_in(node, enter_triggers, visit)),
+        Node::If {
+            then, otherwise, ..
+        } => {
+            visit_verbs_in(then, enter_triggers, visit);
+            if let Some(otherwise) = otherwise {
+                visit_verbs_in(otherwise, enter_triggers, visit);
+            }
+        }
+        Node::Optional { node, .. } | Node::UnlessPays { node, .. } | Node::IfPays { node, .. } => {
+            visit_verbs_in(node, enter_triggers, visit)
+        }
+        Node::Choose {
+            domain: ChoiceDomain::Instructions { options },
+            body,
+            ..
+        } => {
+            for option in options {
+                visit_verbs_in(option, enter_triggers, visit);
+            }
+            visit_verbs_in(body, enter_triggers, visit)
+        }
+        Node::BindObjects { body, .. }
+        | Node::ForEach { body, .. }
+        | Node::Choose { body, .. }
+        | Node::Perform { body, .. }
+        | Node::Inspect { body, .. }
+        | Node::Repeat { body, .. } => visit_verbs_in(body, enter_triggers, visit),
+        Node::Delayed { program, .. } | Node::Reflexive { program, .. } if enter_triggers => {
+            for Instruction::Kernel { node, .. } in &program.instructions {
+                visit_verbs_in(node, enter_triggers, visit);
+            }
+        }
+        Node::Delayed { .. } | Node::Reflexive { .. } => {}
+    }
+}

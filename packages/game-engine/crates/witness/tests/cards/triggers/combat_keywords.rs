@@ -16,12 +16,33 @@ const BAST: &str = record!("e3233686-7703-460c-80ee-8cd37b3014ff");
 
 #[test]
 fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals() {
+    use VisibleTableEvent::{AttackersDeclared, Pushed};
     let mut g = setup(
         &[IGNOBLE_HIERARCH, CATHEDRAL_OF_WAR],
         "step=BeginCombat; 0B Grizzly Bears; 0B Ignoble Hierarch; 0B Cathedral of War; 1B Ignoble Hierarch; libs Island*6",
     );
     let (bears, ign, cat, opp) = (g.obj(0), g.obj(1), g.obj(2), g.obj(3));
-    exec(&mut g, "atk 0->2; order 0,1; req");
+    let events = g.capture_table_events(|g| exec(g, "atk 0->2; order 0,1; req"));
+    // CR 508.1, 508.2: every seat reads the declaration before its triggers.
+    for seat in events {
+        let declared = seat.iter().position(|e| {
+            matches!(e, AttackersDeclared { attacks }
+                if matches!(attacks[..], [VisibleAttack { defender: PlayerId(2), planeswalker: None, .. }]))
+        });
+        let pushed = seat.iter().position(|e| {
+            matches!(
+                e,
+                Pushed {
+                    triggered: Some(_),
+                    ..
+                }
+            )
+        });
+        assert!(
+            matches!((declared, pushed), (Some(d), Some(p)) if d < p),
+            "{seat:?}"
+        );
+    }
     let cnt = |src| {
         g.state
             .rules
@@ -117,41 +138,40 @@ fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals()
     );
     let (sp, nh, col) = (g.obj(0), g.obj(1), g.obj(2));
     g.actual_journal = Some(Box::default());
-    exec(&mut g, "atk 0->1,1->1; blk -; to EndCombat");
+    let events = g.capture_table_events(|g| exec(g, "atk 0->1,1->1; blk -; to EndCombat"));
     let j = g.actual_journal.take().unwrap();
 
-    let hits: Vec<_> = j
-        .actuals
-        .iter()
-        .filter_map(|m| match m.facet(FacetKind::Damage) {
-            Some(Facet::Damage {
-                kind,
-                hit,
-                assigned,
-                replacements,
-                ..
-            }) => {
-                assert!(
-                    *kind == DamageKind::Combat
-                        && hit.controller == PlayerId(0)
-                        && hit.recipient
-                            == DamageRecipient::Player {
-                                player: PlayerId(1)
-                            }
-                        && assigned == &hit.amount
-                        && replacements.is_empty()
-                );
-                Some((m.group.clone(), hit.source.object, hit.amount.clone()))
-            }
-            _ => None,
-        })
-        .collect();
-    let [(g0, s0, a0), (g1, s1, a1)] = hits.as_slice() else {
-        panic!()
-    };
-    assert!(
-        g0.is_some() && g0 == g1 && *s0 == sp && *a0 == 1.into() && *s1 == nh && *a1 == 2.into()
-    );
+    // CR 120.4b-c, 510.2: every seat reads both hits, then one life loss for them.
+    for seat in &events {
+        let rows: Vec<_> = seat
+            .iter()
+            .filter_map(|e| match e {
+                VisibleTableEvent::DamageDealt {
+                    source: Some(_),
+                    oracle_id: Some(_),
+                    controller: PlayerId(0),
+                    recipient:
+                        PlayerTargetEntity::Player {
+                            player: PlayerId(1),
+                        },
+                    amount,
+                    combat: true,
+                } => Some(vec![amount.clone()]),
+                VisibleTableEvent::LifeChanged {
+                    player: PlayerId(1),
+                    previous,
+                    current,
+                } => Some(vec![previous.clone(), current.clone()]),
+                _ => None,
+            })
+            .collect();
+        let q = |n: i64| Quantity::from(n);
+        assert_eq!(
+            rows,
+            [vec![q(1)], vec![q(2)], vec![q(40), q(37)]],
+            "{seat:?}"
+        );
+    }
     let dmgs: std::collections::BTreeSet<_> = turn_history(&g, 1)
         .filter_map(|f| match f {
             HistoryFact::Damaged {
@@ -210,4 +230,34 @@ fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals()
         1
     );
     g.checked_recoverable();
+}
+
+#[test]
+fn decayed() {
+    run_cases(&[
+        (
+            "Jadar checks for decayed each end step",
+            &[record!(witness_only "fb3defc0-c93a-4423-9ff9-c399f8a8ef1f")],
+            "any; 0B Jadar, Ghoulcaller of Nephalia; libs Island*6",
+            "to End; settle; chk pt T0=2/2; chk subtypes T0=Zombie; chk kw T0=decayed; to_main 0; to End; settle",
+            "tok 0=1",
+        ),
+        (
+            "Crowded Crypt's Zombie can't block and is sacrificed after attacking",
+            &[record!(witness_only "25712827-626a-484d-bc52-f3bd6087857f")],
+            "any; 0B Crowded Crypt; 0B Grizzly Bears*2; 1B Grizzly Bears; 0H Murder; 0B Swamp*9; libs Island*6",
+            "play 4 t=1 pay=5..=7; use 0 pay=8..=13; chk kw T0=decayed; to_main 1; atk 3->0; to Blockers; chk has_offer=2; chk no_offer=T0; blk -; to_main 0; atk T0->1; settle; blk -; to EndCombat; chk life 1=38; chk tok 0=1; chk stack=1; recover; settle",
+            "tok 0=0",
+        ),
+        (
+            "Wilhelt reads the dying Zombie's last known keywords",
+            &[
+                record!(witness_only "eada96a1-4964-4ad0-b0e3-2df08d6ae188"),
+                record!("09ff28b1-b6c9-48e6-b12e-2f0e644f709f"),
+            ],
+            "any; 0B Wilhelt, the Rotcleaver; 0B Gravecrawler; 0H Murder*2; 0B Swamp*6",
+            "play 2 t=1 pay=4..=6; chk kw T0=decayed; play 3 t=T0 pay=7..=9",
+            "tok 0=0",
+        ),
+    ]);
 }

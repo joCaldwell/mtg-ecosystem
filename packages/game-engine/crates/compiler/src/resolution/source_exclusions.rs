@@ -108,8 +108,8 @@ pub(super) fn proved(kind: BlockKind, ability: &ast::Ability, block: &BlockResol
 }
 
 /// CR 608.2c: the account proved the unique antecedent an "other" set
-/// excludes, a target or an earlier step's objects, which the set's
-/// lowering excludes by name.
+/// excludes, a target, an earlier step's objects or the trigger event's
+/// object, which the set's lowering excludes by name.
 fn antecedent_excluded(block: &BlockResolution, mention: &str) -> bool {
     let mut entries = block
         .refs
@@ -119,7 +119,10 @@ fn antecedent_excluded(block: &BlockResolution, mention: &str) -> bool {
         (entries.next(), entries.next()),
         (Some(RefEntry::Ref(entry)), None) if matches!(
             &*entry.r#ref,
-            ResolvedRef::Target(_) | ResolvedRef::SpellTarget(_) | ResolvedRef::StepResult(_)
+            ResolvedRef::Target(_)
+                | ResolvedRef::SpellTarget(_)
+                | ResolvedRef::StepResult(_)
+                | ResolvedRef::EventObject(_)
         )
     )
 }

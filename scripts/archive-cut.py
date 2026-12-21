@@ -240,20 +240,19 @@ def register_cut(args, name):
             ids = sorted(before.keys() | (set(args.fixture) if root == FIXTURES else set()))
             pretty(out / 'accepted-archives.json', [entry])
             pretty(out / 'provenance.json', {**provenance, 'rules_edition': header['rules']['edition'],
-                                              'rules_sha256': header['rules']['sha256'], 'records': []})
+                                              'rules_sha256': header['rules']['sha256']})
             (out / entry['manifest_file']).write_bytes(raw)
             extracted = sim('extract', '--promotion', archive, out / 'provenance.json', *ids)
             verified = sim('verify', '--promotion', archive, out / 'provenance.json')
             require(len(extracted['extracted']) == verified['verified_records'] == len(ids),
                     'fixture extraction or verification omitted rows')
-            rows = json.loads((out / 'provenance.json').read_bytes())['records']
-            require({row['oracle_id'] for row in rows} == set(ids)
-                    and all(row['archive'] == entry['manifest_file'] and row['file'] == f"cards/{row['oracle_id']}.json"
-                            for row in rows), 'fixture rows have the wrong identities or paths')
-            [pinned] = json.loads((out / 'accepted-archives.json').read_bytes())
-            require(pinned == {**entry, 'record_sha256': sorted(row['record_sha256'] for row in rows)},
-                    'registration altered the staged archive or failed to pin the new rows')
-            for row in rows:
+            rows = fixture_rows(out, entry)
+            require(list(rows) == ids, 'fixture extraction changed the selected identities')
+            require(json.loads((out / 'accepted-archives.json').read_bytes()) == [entry],
+                    'extraction altered the staged archive registration')
+            for oracle_id, row in rows.items():
+                pin = Path('provenance') / f'{oracle_id}.json'
+                set_updates[root / pin] = out / pin
                 target = root / row['file']
                 source = out / row['file']
                 prior = before.get(row['oracle_id'])
@@ -317,18 +316,27 @@ def predecessor_set(root, predecessor):
     """A fixture set's provenance and rows by Oracle ID, refused unless every
     pin names the predecessor archive."""
     [pinned] = json.loads((root / 'accepted-archives.json').read_bytes())
-    require({**pinned, 'record_sha256': []} == {**predecessor, 'record_sha256': []}
+    require(pinned == predecessor
             and (root / predecessor['manifest_file']).read_bytes()
             == (FIXTURES / predecessor['manifest_file']).read_bytes(),
             f'{root} pins another archive than the predecessor')
     provenance = json.loads((root / 'provenance.json').read_bytes())
-    before = {row['oracle_id']: row for row in provenance['records']}
-    require(len(before) == len(provenance['records']) and all(
-        ORACLE_ID.fullmatch(i) and row['file'] == f'cards/{i}.json' and row['archive'] == predecessor['manifest_file']
-        for i, row in before.items()), f'{root} provenance is not a flat current-cut witness set')
-    require(sorted(row['record_sha256'] for row in before.values()) == pinned['record_sha256'],
-            f'{root} fixture pins disagree with provenance')
-    return provenance, before
+    return provenance, fixture_rows(root, predecessor)
+
+
+def fixture_rows(root, entry):
+    """Read exactly one pin per card, in Oracle ID order, for the given cut."""
+    rows = {}
+    for path in sorted((root / 'provenance').iterdir()):
+        row = json.loads(path.read_bytes())
+        oid = row['oracle_id']
+        require(ORACLE_ID.fullmatch(oid) and path.name == f'{oid}.json'
+                and row['file'] == f'cards/{oid}.json' and row['archive'] == entry['manifest_file'],
+                f'{path} does not pin its card under the registered cut')
+        rows[oid] = row
+    require({row['file'] for row in rows.values()} == {str(p.relative_to(root)) for p in (root / 'cards').iterdir()},
+            f'{root} fixture cards and provenance filenames differ')
+    return rows
 
 
 def install_registration(staged, updates):
@@ -426,8 +434,7 @@ def report(args):
         kinds.update(b[5])
         kinds.subtract(a[5])
         changed_kinds.update(a[5].keys() | b[5].keys())
-    witnesses = sorted({row['oracle_id'] for row in json.loads((FIXTURES / 'provenance.json').read_bytes())['records']}
-                       & changed)
+    witnesses = sorted({path.stem for path in (FIXTURES / 'provenance').glob('*.json')} & changed)
     args.out.mkdir(parents=True, exist_ok=True)
     changed_ids = args.out / 'changed-ids.txt'
     changed_ids.write_text(''.join(f'{oid}\n' for oid in sorted(changed)), encoding='utf-8')

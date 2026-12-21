@@ -12,12 +12,13 @@ CRATES = 'packages/game-engine/crates'
 # dev-dependencies: compiler-backed witnesses live in the dev-only mtg-witness
 # crate, so mtg-core test builds never compile or wait on mtg-compiler.
 ALLOWED = {
-    'mtg-contracts': {'serde', 'serde_json', 'schemars', 'num-bigint', 'num-traits', 'sha2'},
-    'mtg-oracle-ast': {'serde', 'serde_json'},
-    'mtg-compiler': {'mtg-contracts', 'mtg-oracle-ast', 'serde', 'serde_json', 'sha2', 'regex', 'rustix', 'serde_path_to_error'},
-    'mtg-view': {'mtg-contracts', 'serde', 'schemars'},
+    'mtg-de': set(),
+    'mtg-contracts': {'mtg-de', 'serde', 'serde_core', 'serde_json', 'schemars', 'memchr', 'num-bigint', 'num-integer', 'num-traits', 'sha2'},
+    'mtg-oracle-ast': {'serde', 'serde_core', 'serde_json'},
+    'mtg-compiler': {'mtg-contracts', 'mtg-oracle-ast', 'serde', 'serde_json', 'sha2', 'regex', 'regex-automata', 'rustix', 'serde_path_to_error'},
+    'mtg-view': {'mtg-contracts', 'mtg-de', 'serde', 'schemars'},
     'mtg-observe': {'mtg-view', 'mtg-contracts', 'serde_json', 'sha2'},
-    'mtg-core': {'mtg-view', 'mtg-contracts', 'serde', 'serde_json', 'schemars', 'rand_chacha', 'rand_core'},
+    'mtg-core': {'mtg-view', 'mtg-contracts', 'mtg-de', 'serde', 'serde_json', 'schemars', 'rand_chacha', 'rand_core'},
 }
 # Test-only additions per layer: the published Catalog schema is checked with
 # the host's already-pinned validator, never linked into a runtime layer.
@@ -35,6 +36,7 @@ def dependency_errors(root):
         for target, table in tables:
             for kind in ('dependencies', 'build-dependencies', 'dev-dependencies'):
                 permit = allowed | ({'sha2'} if kind == 'build-dependencies' and crate in {'mtg-core', 'mtg-compiler'} else set())
+                permit |= {'syn'} if kind == 'build-dependencies' and crate in {'mtg-oracle-ast', 'mtg-contracts'} else set()
                 permit |= DEV_ALLOWED.get(crate, set()) if kind == 'dev-dependencies' else set()
                 for alias, value in table.get(kind, {}).items():
                     spec = value if isinstance(value, dict) else {}
@@ -58,7 +60,7 @@ def dependency_errors(root):
 
 # Only these test crates may enable a `testkit` harness feature (mtg-core's or
 # mtg-sim's) or depend on the dev-only witness crate.
-TESTKIT_CRATES = {'mtg-witness'}
+TESTKIT_CRATES = {'mtg-witness', 'mtg-core-tests'}
 TESTKIT_PROVIDERS = ('mtg-core', 'mtg-sim')
 
 
@@ -92,8 +94,8 @@ def testkit_errors(root):
                 for alias, value in table.get(kind, {}).items():
                     spec = value if isinstance(value, dict) else {}
                     package = spec.get('package', alias)
-                    if package == 'mtg-witness':
-                        errors.append(f'{rel}: {kind} depends on dev-only mtg-witness')
+                    if package in TESTKIT_CRATES:
+                        errors.append(f'{rel}: {kind} depends on dev-only {package}')
                     if package in TESTKIT_PROVIDERS and 'testkit' in spec.get('features', []):
                         errors.append(f'{rel}: {kind} enables {package}/testkit; only {sorted(TESTKIT_CRATES)} may')
     return errors

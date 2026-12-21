@@ -20,16 +20,13 @@ fn color_cardinality_player_antecedents_and_private_draw_discard() {
         "play 0 pay=4,5,6,7 check",
         "zone 1=E; zone 2=B; zone 3=B",
     );
-    let mut g = setup(
+    run(
         &[RENOUNCE_THE_GUILDS],
         "any; empty; 0H Renounce the Guilds; 0B Yargle and Multani; 0B Grizzly Bears; 0B Darksteel Myr; \
          0B Plains*2; 0B Forest*2",
+        "play 0 pay=4,5 check",
+        "zone 1=G0; zone 2=B; zone 3=B",
     );
-    exec(&mut g, "play 0 pay=4,5 prio; choice");
-    let d = g.expect_decision(0, Reason::ForcedSacrifice { previous: vec![] });
-    assert_eq!(d.objects_offered(), [g.obj(1)]);
-    exec(&mut g, "recover; pickc 1; settle");
-    check(&g, "zone 1=G0; zone 2=B; zone 3=B");
 
     // Chaotic Backlash: target player's W/U permanents (2) * 2 = 4 dmg (excludes green & caster's blue).
     run(

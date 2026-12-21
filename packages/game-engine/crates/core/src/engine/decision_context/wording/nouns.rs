@@ -1,0 +1,446 @@
+//! CR 109.2, 205: an object filter in words. Every condition is said, or the
+//! filter has no words and the caller keeps its plain noun.
+use super::*;
+use mtg_contracts::kir::{Amount, AttackPlayerTest, Cmp, PlayerExpr, Ref};
+
+/// A filter's noun with all its qualifiers ("nontoken creature you control"),
+/// and whether it excludes its own source (CR 109.4: "another").
+pub(super) struct Noun {
+    one: String,
+    many: String,
+    another: bool,
+}
+
+impl Noun {
+    /// A noun with no conditions, pluralized as the cost words always were.
+    pub(super) fn plain(item: &str) -> Self {
+        Self {
+            one: item.into(),
+            many: plural(item),
+            another: false,
+        }
+    }
+
+    /// "a blue card", "another permanent".
+    pub(super) fn one(&self, another: bool) -> String {
+        let which = if another || self.another {
+            "another"
+        } else {
+            article(&self.one)
+        };
+        format!("{which} {}", self.one)
+    }
+
+    /// "2 other creatures"; "X" until a count is announced (CR 107.3a).
+    pub(super) fn counted(&self, count: Option<u32>, another: bool) -> String {
+        if count == Some(1) {
+            return self.one(another);
+        }
+        let number = count.map_or_else(|| "X".into(), |n| n.to_string());
+        let other = if another || self.another {
+            "other "
+        } else {
+            ""
+        };
+        format!("{number} {other}{}", self.many)
+    }
+
+    /// A matching set without a count ("other creatures you control").
+    pub(super) fn plural(self) -> String {
+        if self.another {
+            format!("other {}", self.many)
+        } else {
+            self.many
+        }
+    }
+
+    /// The singular as a label, without an article ("Another creature").
+    pub(super) fn label(&self) -> String {
+        title(&if self.another {
+            format!("another {}", self.one)
+        } else {
+            self.one.clone()
+        })
+    }
+}
+
+pub(super) fn article(item: &str) -> &'static str {
+    let item = item.to_ascii_lowercase();
+    if !item.starts_with("unicorn") && item.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
+    }
+}
+
+fn plural(noun: &str) -> String {
+    match noun.strip_suffix("sorcery") {
+        Some(head) => format!("{head}sorceries"),
+        None => format!("{noun}s"),
+    }
+}
+
+/// The words for objects matching `filter`, `base` naming them when no card
+/// type does ("permanent", "card"). `None` when any condition has no words.
+pub(super) fn object_noun(filter: &Pred, base: &'static str) -> Option<Noun> {
+    let mut parts = Parts::new(base);
+    for atom in &filter.0 {
+        parts.atom(atom)?;
+    }
+    parts.finish()
+}
+
+/// CR 115.1: a target's full description, domain and filter, from the
+/// announcing controller's side (`Chooser` has only `Controller`).
+pub(super) fn target_noun(spec: &TargetSpec) -> Option<Noun> {
+    target_words(spec, false)
+}
+
+/// A menu can keep the target's type when its qualifiers do not fit.
+pub(super) fn target_type(spec: &TargetSpec) -> Option<Noun> {
+    target_words(spec, true)
+}
+
+fn target_words(spec: &TargetSpec, bare: bool) -> Option<Noun> {
+    use TargetDomain::*;
+    if !bare && !spec.announcement.distinct_from.is_empty() {
+        return None;
+    }
+    let mut parts = match &spec.domain {
+        BattlefieldPermanent => Parts::new("permanent"),
+        ControlledBattlefieldPermanent => Parts::new("permanent").tail("you control"),
+        OwnGraveyardCard => Parts::new("card").tail("in your graveyard"),
+        OwnGraveyardCreatureCard => {
+            let mut parts = Parts::new("card").tail("in your graveyard");
+            parts.kinds.push(kind_name(&CardKind::Creature));
+            parts
+        }
+        GraveyardCard { opponents_only } => Parts::new("card").tail(if *opponents_only {
+            "in an opponent's graveyard"
+        } else {
+            "in a graveyard"
+        }),
+        OpponentPlayer => Parts::new("opponent"),
+        AnyPlayer => Parts::new("player"),
+        PlayerOrPlaneswalker => Parts::new("player or planeswalker"),
+        StackOrBattlefield => Parts::new("spell or permanent"),
+        Stack {
+            classes,
+            predicate,
+            target_count,
+        } if !classes.is_empty() && (bare || (predicate.is_none() && target_count.is_none())) => {
+            Parts::new(if classes.iter().all(|c| *c == StackTargetClass::Spell) {
+                "spell"
+            } else if classes.contains(&StackTargetClass::Spell) {
+                "spell or ability"
+            } else {
+                "ability"
+            })
+        }
+        Stack { .. } | AnyDamageTarget | PlayerGraveyardCards { .. } => return None,
+    };
+    if bare {
+        parts.tail.clear();
+        if let Some(filter) = &spec.filter
+            && let [kind] = filter.types.as_slice()
+            && parts.kinds.is_empty()
+        {
+            parts.kinds.push(kind_name(kind));
+        }
+        return parts.finish();
+    }
+    if let Some(filter) = &spec.filter {
+        if parts.base.contains(' ') || !matches!(parts.base, "permanent" | "card") {
+            return None;
+        }
+        match filter.types.as_slice() {
+            [] => {}
+            [kind] => parts.kinds.push(kind_name(kind)),
+            kinds => parts.union(kinds.iter().map(|k| kind_name(k).to_owned()).collect())?,
+        }
+        for kind in &filter.non_types {
+            parts.before.push(format!("non{}", kind_name(kind)));
+        }
+        for color in &filter.non_colors {
+            parts
+                .before
+                .push(format!("non{}", colour(color).to_lowercase()));
+        }
+        if filter.tapped {
+            parts.before.push("tapped".into());
+        }
+        if filter.opponent {
+            parts.tail.push("an opponent controls".into());
+        }
+        if let Some(power) = &filter.power {
+            parts.with.push(match power {
+                CreaturePowerFilter::AtLeast { value } => format!("with power {value} or greater"),
+                CreaturePowerFilter::AtMost { value } => format!("with power {value} or less"),
+            });
+        }
+        for atom in filter.predicate.iter().flat_map(|p| &p.0) {
+            parts.atom(atom)?;
+        }
+    }
+    parts.finish()
+}
+
+/// CR 109.5: "you" is the controller who announces or pays.
+fn you(player: &PlayerExpr) -> bool {
+    use mtg_contracts::kir::ControllerRole::*;
+    matches!(
+        player,
+        PlayerExpr::Is {
+            who: Ref::Controller {
+                role: SpellController | AbilityController | StaticController
+            }
+        }
+    )
+}
+
+fn whose(player: &PlayerExpr, verb: &str) -> Option<String> {
+    match player {
+        player if you(player) => Some(format!("you {verb}")),
+        PlayerExpr::OpponentsOf { player } if you(player) => Some(format!("an opponent {verb}s")),
+        _ => None,
+    }
+}
+
+fn compared(what: &str, cmp: Cmp, value: &Amount) -> Option<String> {
+    let Amount::Fixed { value } = value else {
+        return None;
+    };
+    Some(match cmp {
+        Cmp::AtLeast => format!("with {what} {value} or greater"),
+        Cmp::AtMost => format!("with {what} {value} or less"),
+        Cmp::Exactly => format!("with {what} {value}"),
+    })
+}
+
+/// Words in printed order: qualifiers, subtypes, type or base, "with" and
+/// "without" phrases, then attacking, control and zone.
+struct Parts {
+    base: &'static str,
+    before: Vec<String>,
+    subtypes: Vec<String>,
+    kinds: Vec<&'static str>,
+    union: Option<Vec<(String, String)>>,
+    token: bool,
+    with: Vec<String>,
+    tail: Vec<String>,
+    another: bool,
+}
+
+impl Parts {
+    fn new(base: &'static str) -> Self {
+        Self {
+            base,
+            before: vec![],
+            subtypes: vec![],
+            kinds: vec![],
+            union: None,
+            token: false,
+            with: vec![],
+            tail: vec![],
+            another: false,
+        }
+    }
+
+    fn tail(mut self, words: &str) -> Self {
+        self.tail.push(words.into());
+        self
+    }
+
+    fn union(&mut self, names: Vec<String>) -> Option<()> {
+        if self.union.is_some() {
+            return None;
+        }
+        let card = self.base == "card";
+        let names = names.into_iter().map(|n| {
+            let one = if card { format!("{n} card") } else { n };
+            (plural(&one), one)
+        });
+        self.union = Some(names.map(|(many, one)| (one, many)).collect());
+        Some(())
+    }
+
+    fn atom(&mut self, atom: &Atom) -> Option<()> {
+        let before = |words: String| Some(words);
+        let word = match atom {
+            Atom::Type { kind } => {
+                self.kinds.push(kind_name(kind));
+                return Some(());
+            }
+            Atom::AnyType { kinds } => {
+                return self.union(kinds.iter().map(|k| kind_name(k).to_owned()).collect());
+            }
+            Atom::AnyOf { alternatives } => {
+                let mut names = Vec::new();
+                for alternative in alternatives {
+                    let noun = object_noun(alternative, self.base)?;
+                    if noun.another {
+                        return None;
+                    }
+                    names.push((noun.one, noun.many));
+                }
+                if self.union.is_some() || names.is_empty() {
+                    return None;
+                }
+                self.union = Some(names);
+                return Some(());
+            }
+            Atom::Subtype { subtype } => {
+                self.subtypes.push(subtype.clone());
+                return Some(());
+            }
+            Atom::Token => {
+                self.token = true;
+                return Some(());
+            }
+            Atom::IsNot {
+                object: Ref::Source,
+            } => {
+                self.another = true;
+                return Some(());
+            }
+            Atom::NotSubtype { subtype } => before(format!("non-{subtype}")),
+            Atom::NotType { kind } => before(format!("non{}", kind_name(kind))),
+            Atom::Legendary => before("legendary".into()),
+            Atom::NotLegendary => before("nonlegendary".into()),
+            Atom::Basic => before("basic".into()),
+            Atom::NotBasic => before("nonbasic".into()),
+            Atom::Color { color } => before(colour(color).to_lowercase()),
+            Atom::NotColor { color } => before(format!("non{}", colour(color).to_lowercase())),
+            Atom::NotToken => before("nontoken".into()),
+            Atom::FaceUp => before("face-up".into()),
+            Atom::FaceDown => before("face-down".into()),
+            Atom::Tapped => before("tapped".into()),
+            Atom::Untapped => before("untapped".into()),
+            Atom::Blocking => before("blocking".into()),
+            Atom::Unblocked => before("unblocked".into()),
+            Atom::Modified => before("modified".into()),
+            Atom::Equipped => before("equipped".into()),
+            Atom::Attacking { defender: None } => before("attacking".into()),
+            Atom::Attacking {
+                defender: Some(test),
+            } => {
+                let player = match &test.player {
+                    None => None,
+                    Some(AttackPlayerTest::Player { who }) if you(who) => Some("you"),
+                    Some(_) => return None,
+                };
+                let walker = match &test.planeswalker_controller {
+                    None => None,
+                    Some(who) if you(who) => Some("a planeswalker you control"),
+                    Some(_) => return None,
+                };
+                let whom = match (player, walker) {
+                    (Some(p), Some(w)) => format!("{p} or {w}"),
+                    (Some(one), None) | (None, Some(one)) => one.into(),
+                    (None, None) => return None,
+                };
+                self.tail.push(format!("attacking {whom}"));
+                return Some(());
+            }
+            Atom::Keyword { keyword } => {
+                self.with.push(format!("with {}", keyword_name(keyword)));
+                return Some(());
+            }
+            Atom::NotKeyword { keyword } => {
+                self.with.push(format!("without {}", keyword_name(keyword)));
+                return Some(());
+            }
+            Atom::Power { cmp, value } => {
+                self.with.push(compared("power", *cmp, value)?);
+                return Some(());
+            }
+            Atom::Toughness { cmp, value } => {
+                self.with.push(compared("toughness", *cmp, value)?);
+                return Some(());
+            }
+            Atom::ManaValue { cmp, value } => {
+                self.with.push(compared("mana value", *cmp, value)?);
+                return Some(());
+            }
+            Atom::SourceChosenCreatureType {} => {
+                self.with.push("of the chosen type".into());
+                return Some(());
+            }
+            Atom::SourceChosenColor {} => {
+                self.with.push("of the chosen color".into());
+                return Some(());
+            }
+            Atom::ControlledBy { player } => {
+                self.tail.push(whose(player, "control")?);
+                return Some(());
+            }
+            Atom::OwnedBy { player } => {
+                self.tail.push(whose(player, "own")?);
+                return Some(());
+            }
+            // No words yet: these keep the caller's plain noun.
+            Atom::History { .. }
+            | Atom::ManaCostX {}
+            | Atom::Named { .. }
+            | Atom::NotNamed { .. }
+            | Atom::ChosenValue { .. }
+            | Atom::CommanderOf { .. }
+            | Atom::SharesValue { .. }
+            | Atom::ClassLevel { .. }
+            | Atom::Designated { .. }
+            | Atom::Counters { .. }
+            | Atom::Is { .. }
+            | Atom::IsNot { .. }
+            | Atom::AttachedTo { .. } => None,
+        };
+        self.before.push(word?);
+        Some(())
+    }
+
+    fn finish(self) -> Option<Noun> {
+        let card = self.base == "card";
+        let core = |kinds: &[&str]| -> (String, String) {
+            let mut words: Vec<&str> = kinds.to_vec();
+            if self.token {
+                words.push("token");
+            } else if card || kinds.is_empty() {
+                words.push(self.base);
+            }
+            let one = words.join(" ");
+            (one.clone(), plural(&one))
+        };
+        let mut nouns = match self.union {
+            Some(_) if !self.kinds.is_empty() || self.token || !self.subtypes.is_empty() => {
+                return None;
+            }
+            Some(names) => names,
+            None if !self.subtypes.is_empty() => {
+                let subtypes = self.subtypes.join(" ");
+                let (one, many) = core(&self.kinds);
+                // "a Goblin", but never a guessed subtype plural ("Elf permanents").
+                let one = if self.kinds.is_empty() && !self.token && !card {
+                    subtypes.clone()
+                } else {
+                    format!("{subtypes} {one}")
+                };
+                vec![(one, format!("{subtypes} {many}"))]
+            }
+            None => vec![core(&self.kinds)],
+        };
+        let before = self.before.join(" ");
+        if !before.is_empty() {
+            for (one, many) in &mut nouns {
+                *one = format!("{before} {one}");
+                *many = format!("{before} {many}");
+            }
+        }
+        let (one, many): (Vec<_>, Vec<_>) = nouns.into_iter().unzip();
+        let after = self.with.into_iter().chain(self.tail).collect::<Vec<_>>();
+        let suffix = after.iter().map(|w| format!(" {w}")).collect::<String>();
+        Some(Noun {
+            one: format!("{}{suffix}", one.join(" or ")),
+            many: format!("{}{suffix}", many.join(" or ")),
+            another: self.another,
+        })
+    }
+}

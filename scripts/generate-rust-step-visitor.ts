@@ -141,6 +141,10 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     if (name === "EffectGetCounters") result.push(
       'if self.counter.r#type == "energy" { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Energy(&self.count))); }'
     );
+    // CR 106.6, 107.3: "costs that contain {X}" prints its one symbol.
+    if (name === "ManaSpendingUsePayCostContaining") result.push(
+      'walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(self.symbol.as_str())));'
+    );
     if (name === "EffectSelfReplacement") result.push('walk.fact(path, PrintedCarrier::Replacement);');
     const conditionKind = fields.find(field => field.key === "conditionKind");
     for (const { key, field, type } of fields) {
@@ -149,6 +153,10 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       if (key === "symbols") {
         if (type !== "Vec<String>") throw new Error(`${name}: unsupported symbol carrier ${type}`);
         result.push(`walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Mana(&${child})));`);
+      }
+      if (key === "manaCostContains") {
+        if (type !== "Option<Vec<String>>") throw new Error(`${name}: unsupported symbol carrier ${type}`);
+        result.push(`if let Some(symbols) = &${child} { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Mana(symbols))); }`);
       }
       if (key === "options") {
         if (type.startsWith("Vec<")) {
@@ -159,12 +167,14 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
           const arity = type.split(", ").length;
           result.push(`walk.member(path, "options", PrintedCarrier::Options(${arity}));`);
         } else if (type === "Box<ManaProductionCombinationOptions>") {
-          result.push(`if let ManaProductionCombinationOptions::Array(options) = &*${child} { walk.member(path, "options", PrintedCarrier::Options(options.len())); }`);
+          // CR 106.1a: each listed symbol is printed once.
+          result.push(`if let ManaProductionCombinationOptions::Array(options) = &*${child} { walk.member(path, "options", PrintedCarrier::Options(options.len())); walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Mana(options))); }`);
         } else {
           throw new Error(`${name}: unsupported options ${type}`);
         }
       }
-      if (key === "riders" || key === "token" || key === "regenerationForbidden" ||
+      if (key === "riders" || key === "token" || key === "regenerationForbidden" || key === "keptUntil" ||
+          (key === "costDefinition" && name === "GainedAbilityKeyword") ||
           (key === "abilities" && name.startsWith("TokenSpec"))) {
         const write = `walk.member(path, ${JSON.stringify(key)}, PrintedCarrier::Field);`;
         result.push(present ? `if ${present} { ${write} }` : write);
@@ -176,6 +186,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       const trueFlag = type === "True" ? "" : type === "Option<True>" ? present
         : type === "bool" ? child : type === "Option<bool>" ? `${child} == Some(true)` : undefined;
       if (key === "optional" && trueFlag !== undefined) onlyIf(trueFlag, "May");
+      // CR 609.4: a chooser makes this assignment optional.
+      if (name === "CombatRuleAssignAsUnblocked" && key === "chooser") onlyIf(present, "May");
       if (key === "upTo" && trueFlag !== undefined) onlyIf(trueFlag, "Limit");
       if (key === "allowRepeat" || key === "permission") onlyIf(present, "May");
       if (key === "countered") onlyIf(present, "Condition");
@@ -199,8 +211,10 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       if (key === "when" && type === "Option<Box<ProhibitionWindow>>") onlyIf(present, "Condition");
       if (key === "declined" && type === "Box<StaticEffectEntryChoiceDeclined>")
         onlyIf("", "Condition");
+      // CR 615.10: a per-event prevention prints "if ... would"; either
+      // per-event scope makes it one.
       if (key === "eventScope" && type === "Box<DamagePreventionEventScope>")
-        onlyIf(`${child}.sources == DamagePreventionEventScopeSources::Each && ${child}.recipients == DamagePreventionEventScopeSources::Each`, "Would");
+        onlyIf(`(${child}.sources == DamagePreventionEventScopeSources::Each || ${child}.recipients == DamagePreventionEventScopeSources::Each)`, "Would");
     }
     return result;
   }
@@ -402,7 +416,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     for (const [name, variants] of unions) if (variants.some(({ type }) => reaches(type))) rewritable.add(name);
   }
   if (!rewritable.has("Ability")) throw new Error("abilities cannot reach a self reference");
-  const rewrite = "fn rewrite<E>(&mut self, path: &mut String, f: &mut dyn FnMut(&str, SelfReference<'_>) -> Result<(), E>) -> Result<(), E>";
+  const rewrite = "fn rewrite(&mut self, path: &mut String, f: &mut dyn FnMut(&str, SelfReference<'_>) -> Result<(), ()>) -> Result<(), ()>";
   const rewriteCall = (value: string, type: string): string => {
     const tuple = type.match(/^\(([^()]+?),?\)$/);
     if (tuple) {
@@ -435,6 +449,58 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     return `rewrite! { ${name}, |this, path, f| ${body} }`;
   });
   const carriers = [...selfCarriers].map(name => `    ${name}(&'a mut ${name}),`);
+
+  // Sentence lists and step lists at any depth, for a typed fold that joins
+  // or removes list items. Every type that can reach one gets a mutable walk.
+  const listKind = ({ key, type }: StepField) =>
+    /^(?:Option<)?Vec<Sentence>>?$/.test(type) ? "Sentences" : key === "steps" && type === "Vec<Effect>" ? "Steps" : undefined;
+  const listy = new Set([...structs].filter(([, fields]) => fields.some(field => listKind(field))).map(([name]) => name));
+  for (let size = -1; size !== listy.size;) {
+    size = listy.size;
+    const reaches = (type: string | undefined) => dependencies(type).some(name => listy.has(name));
+    for (const [name, fields] of structs) if (fields.some(({ type }) => reaches(type))) listy.add(name);
+    for (const [name, variants] of unions) if (variants.some(({ type }) => reaches(type))) listy.add(name);
+  }
+  if (!listy.has("Ability")) throw new Error("abilities cannot reach a step list");
+  const reachesList = (type: string | undefined) => dependencies(type).some(name => listy.has(name));
+  const listCall = (value: string, type: string): string => {
+    const tuple = type.match(/^\(([^()]+?),?\)$/);
+    if (tuple) {
+      const calls = tuple[1].split(", ").flatMap((member, index) =>
+        reachesList(member) ? [`at(path, ${index}, |path| ${listCall(`${value}.${index}`, member)});`] : []);
+      return `{ ${calls.join(" ")} }`;
+    }
+    if (!/^(?:(?:Vec|Box|Option)<)*[A-Z]\w*>*$/.test(type)) throw new Error(`unsupported list rewrite field ${type}`);
+    return `${value}.rewrite_lists(path, f)`;
+  };
+  const listRewrites = names.filter(name => listy.has(name)).map(name => {
+    const fields = structs.get(name);
+    let body: string;
+    if (fields) {
+      const children = fields.filter(field => listKind(field) || reachesList(field.type)).map(field => {
+        const key = JSON.stringify(field.key.replaceAll("~", "~0").replaceAll("/", "~1"));
+        const kind = listKind(field);
+        if (!kind) return `at(path, ${key}, |path| ${listCall(`this.${field.field}`, field.type)});`;
+        const visit = `at(path, ${key}, |path| { list.rewrite_lists(path, f); f(path, StepList::${kind}(list)) });`;
+        return field.type.startsWith("Option<") ? `if let Some(list) = &mut this.${field.field} { ${visit} }`
+          : `let list = &mut this.${field.field}; ${visit}`;
+      });
+      body = `{ ${children.join(" ")} }`;
+    } else {
+      const variants = unions.get(name)!;
+      const reaching = variants.filter(({ type }) => reachesList(type));
+      if (reaching.length === 1 && reaching.length !== variants.length) {
+        const { variant, type } = reaching[0];
+        body = `if let ${name}::${variant}(member) = this { ${listCall("member", type!)} }`;
+      } else {
+        const arms = reaching.map(({ variant, type }) =>
+          `${name}::${variant}(member) => ${listCall("member", type!)},`);
+        if (arms.length !== variants.length) arms.push("_ => {}");
+        body = `match this { ${arms.join(" ")} }`;
+      }
+    }
+    return `rewrite_lists! { ${name}, |this, path, f| ${body} }`;
+  });
 
   const tagArms = (name: string) => {
     const variants = unions.get(name);
@@ -480,7 +546,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   return `// @generated by scripts/generate-rust-step-visitor.ts; do not edit.
 use super::generated::*;
 use super::Int;
-use std::fmt::{Display, Write as _};
+use std::fmt::Write as _;
 
 /// A typed node and its archive path in an ability or effect.
 #[derive(Clone, Copy)]
@@ -530,6 +596,12 @@ pub enum ScalarPlace {
 /// carrier that holds it, for rewriting in place.
 pub enum SelfReference<'a> {
 ${carriers.join("\n")}
+}
+
+/// A sentence list or a step list, for a typed fold that joins or removes items.
+pub enum StepList<'a> {
+    Sentences(&'a mut Vec<Sentence>),
+    Steps(&'a mut Vec<Effect>),
 }
 
 /// A word or phrase whose semantic carrier is certified at an archive path.
@@ -627,7 +699,23 @@ ${headers.join("\n")}
     }
     /// Visit every printed \`{"ref":"self"}\` carrier mutably at its block-relative path.
     pub fn rewrite_self_references<E>(&mut self, mut f: impl FnMut(&str, SelfReference<'_>) -> Result<(), E>) -> Result<(), E> {
-        self.rewrite(&mut String::new(), &mut f)
+        let mut err = None;
+        let _ = self.rewrite(&mut String::new(), &mut |path, carrier| match f(path, carrier) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                err = Some(e);
+                Err(())
+            }
+        });
+        match err {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+    /// Visit every sentence list and step list mutably at its block-relative
+    /// path, inner lists before the list that holds them.
+    pub fn rewrite_step_lists(&mut self, mut f: impl FnMut(&str, StepList<'_>)) {
+        self.rewrite_lists(&mut String::new(), &mut f)
     }
 }
 
@@ -784,6 +872,46 @@ macro_rules! rewrite {
 
 ${rewrites.join("\n")}
 
+trait RewriteLists {
+    fn rewrite_lists(&mut self, path: &mut String, f: &mut dyn FnMut(&str, StepList<'_>));
+}
+
+impl<T: RewriteLists> RewriteLists for Box<T> {
+    fn rewrite_lists(&mut self, path: &mut String, f: &mut dyn FnMut(&str, StepList<'_>)) {
+        (**self).rewrite_lists(path, f)
+    }
+}
+
+impl<T: RewriteLists> RewriteLists for Option<T> {
+    fn rewrite_lists(&mut self, path: &mut String, f: &mut dyn FnMut(&str, StepList<'_>)) {
+        if let Some(child) = self {
+            child.rewrite_lists(path, f)
+        }
+    }
+}
+
+impl<T: RewriteLists> RewriteLists for Vec<T> {
+    fn rewrite_lists(&mut self, path: &mut String, f: &mut dyn FnMut(&str, StepList<'_>)) {
+        for (index, child) in self.iter_mut().enumerate() {
+            at(path, index, |path| child.rewrite_lists(path, f));
+        }
+    }
+}
+
+macro_rules! rewrite_lists {
+    ($name:ident, |$this:ident, $path:ident, $f:ident| $body:expr) => {
+        impl RewriteLists for $name {
+            #[allow(unused_braces)]
+            fn rewrite_lists(&mut self, $path: &mut String, $f: &mut dyn FnMut(&str, StepList<'_>)) {
+                let $this = self;
+                $body
+            }
+        }
+    };
+}
+
+${listRewrites.join("\n")}
+
 impl<'a> Walk<'_, 'a> {
     fn node(&mut self, path: &str, node: AbilityNode<'a>) {
         if !self.steps_only || matches!(node, AbilityNode::Step(_)) {
@@ -830,9 +958,30 @@ impl<'a> Walk<'_, 'a> {
     }
 }
 
-fn at<R>(path: &mut String, segment: impl Display, f: impl FnOnce(&mut String) -> R) -> R {
+trait PathSeg {
+    fn push_segment(self, path: &mut String);
+}
+
+impl PathSeg for &str {
+    #[inline]
+    fn push_segment(self, path: &mut String) {
+        path.push('/');
+        path.push_str(self);
+    }
+}
+
+impl PathSeg for usize {
+    #[inline]
+    fn push_segment(self, path: &mut String) {
+        path.push('/');
+        let _ = write!(path, "{self}");
+    }
+}
+
+#[inline]
+fn at<R>(path: &mut String, segment: impl PathSeg, f: impl FnOnce(&mut String) -> R) -> R {
     let end = path.len();
-    write!(path, "/{segment}").expect("writing to String");
+    segment.push_segment(path);
     let result = f(path);
     path.truncate(end);
     result

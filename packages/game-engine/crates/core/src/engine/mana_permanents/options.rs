@@ -1,6 +1,7 @@
 //! CR 605.3a, 106.6, 734.1: a mana source's abilities as one payment offer
 //! describes them, read from each ability's costs, production and riders.
 use super::*;
+use crate::engine::payments::ManaUse;
 use mtg_contracts::kir::{DamageHit, DamageTo};
 use mtg_view::{ManaEffect, ManaOption};
 
@@ -32,14 +33,15 @@ impl RulesTxn {
     }
 
     /// Each option `PayAnswer::Activate.option` may name on `source`; empty
-    /// when the abilities can't be read.
+    /// when the abilities can't be read. `use_on` is the purchase paid.
     #[inline]
     pub(in crate::engine) fn mana_options(
         &self,
         player: PlayerId,
         source: ObjectId,
+        use_on: Option<&ManaUse>,
     ) -> Vec<ManaOption> {
-        mana_options(self, player, source)
+        mana_options(self, player, source, use_on)
     }
 
     #[inline]
@@ -48,8 +50,9 @@ impl RulesTxn {
         player: PlayerId,
         source: ObjectId,
         identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+        use_on: Option<&ManaUse>,
     ) -> Result<ManaOption, String> {
-        mana_option(self, player, source, identity)
+        mana_option(self, player, source, identity, use_on)
     }
 
     /// The mana each choice adds, in the order the color pick lists it.
@@ -100,13 +103,18 @@ fn ordered_mana_choices(
     });
     Ok(choices)
 }
-fn mana_options(txn: &RulesTxn, player: PlayerId, source: ObjectId) -> Vec<ManaOption> {
+fn mana_options(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    use_on: Option<&ManaUse>,
+) -> Vec<ManaOption> {
     let Ok(identities) = txn.mana_option_identities(player, source) else {
         return vec![];
     };
     identities
         .into_iter()
-        .map(|identity| txn.mana_option(player, source, identity))
+        .map(|identity| txn.mana_option(player, source, identity, use_on))
         .collect::<Result<_, _>>()
         .unwrap_or_default()
 }
@@ -115,13 +123,16 @@ fn mana_option(
     player: PlayerId,
     source: ObjectId,
     identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+    use_on: Option<&ManaUse>,
 ) -> Result<ManaOption, String> {
     let slot = match identity {
         ManaAbilityIdentity::Intrinsic { color } => {
             return Ok(ManaOption {
                 outputs: vec![vec![color]],
                 restricted: false,
+                eligible: false,
                 cost: None,
+                hybrid: vec![],
                 effects: vec![],
                 reversible: true,
             });
@@ -147,14 +158,12 @@ fn mana_option(
         Some(_) => effects.push(ManaEffect::Other),
         None => {}
     }
-    // CR 107.4e: a hybrid announcement, or a cost beyond tapping,
-    // mana, life and sacrifice, is a further choice or resource.
-    if !ability.hybrid_mana.is_empty()
+    // A cost beyond tapping, mana, hybrid mana, life and sacrifice is a
+    // further choice or resource. `moves_no_counter` keeps `tap_stable`'s
+    // counter arm sound for Auto.
+    if !crate::query::production::moves_no_counter(costs)
         || costs.0.iter().any(|term| match term {
-            CostTerm::RemovePlayerCounters { .. }
-            | CostTerm::RemoveSourceCounters { .. }
-            | CostTerm::PlaceCounters { .. }
-            | CostTerm::Loyalty { .. } => true,
+            CostTerm::RemovePlayerCounters { .. } => true,
             CostTerm::Object {
                 cost: ObjectCost::Source { action },
             } => *action != ChosenCostAction::Sacrifice,
@@ -170,7 +179,9 @@ fn mana_option(
     Ok(ManaOption {
         outputs: txn.mana_outputs(player, source, &ability)?,
         restricted: ability.spend_restriction.is_some(),
+        eligible: spend_eligible(txn, source, &ability, use_on)?,
         cost: txn.mana_ability_quote(player, source, &ability)?,
+        hybrid: ability.hybrid_mana.clone(),
         // CR 734.1: what `keeps_payment` keeps whole.
         reversible: costs.life().is_none()
             && ability.riders.is_empty()
@@ -188,10 +199,13 @@ fn mana_outputs(
         let n = amount.to_usize()?;
         (symbols.len() * n <= MAX_OUTPUT_MANA).then(|| symbols.repeat(n))
     };
-    let outputs = match txn.active_mana_production(player, Some(source), &ability.production)? {
+    let outputs = match txn
+        .active_mana_production(player, Some(source), &ability.production)?
+        .as_ref()
+    {
         ManaProduction::Fixed { symbols } => vec![symbols.clone()],
         production @ ManaProduction::Repeated { symbols, count } => {
-            if production.counter_removal_color().is_some() {
+            if production.counter_removal_colors().is_some() {
                 return Ok(vec![]);
             }
             let amount = txn.immediate_mana_count(player, Some(source), count)?;
@@ -201,10 +215,30 @@ fn mana_outputs(
             vec![output]
         }
         ManaProduction::Bundles { options } => options.clone(),
+        // CR 106.1a: each split of an immediate count is one output.
+        production @ ManaProduction::Combination { colors, count } => {
+            if production.counter_removal_colors().is_some() {
+                return Ok(vec![]);
+            }
+            let amount = match count.as_fixed() {
+                Some(amount) => amount.clone(),
+                None => txn.immediate_mana_count(player, Some(source), count)?,
+            };
+            match ManaProduction::combinations(colors, &amount, MAX_OUTPUTS) {
+                Some(outputs) if amount <= Quantity::from(MAX_OUTPUT_MANA as i64) => outputs,
+                _ => return Ok(vec![]),
+            }
+        }
         ManaProduction::ChooseDevotion {} => return Ok(vec![]),
         production => {
             let amount = match production {
-                ManaProduction::Choose { amount, .. } => amount.clone(),
+                ManaProduction::Choose { .. } if production.counter_removal_colors().is_some() => {
+                    return Ok(vec![]);
+                }
+                ManaProduction::Choose { amount, .. } => match amount.as_fixed() {
+                    Some(amount) => amount.clone(),
+                    None => txn.immediate_mana_count(player, Some(source), amount)?,
+                },
                 _ => Quantity::from(1),
             };
             let mut outputs = vec![];
@@ -228,7 +262,7 @@ fn mana_outputs(
 
 /// CR 605.1a: an admitted rider (`kir::mana_rider`) deals fixed damage to
 /// its controller or gains them life.
-fn rider_effect(node: &Node) -> ManaEffect {
+pub(in crate::engine) fn rider_effect(node: &Node) -> ManaEffect {
     match node {
         Node::Do(Verb::Damage { hits, .. }) => match hits.as_slice() {
             [DamageHit { to, amount }] if matches!(to.as_slice(), [DamageTo::Ref { .. }]) => {
@@ -240,4 +274,31 @@ fn rider_effect(node: &Node) -> ManaEffect {
         },
         _ => ManaEffect::Other,
     }
+}
+
+/// Whether `use_on` may spend the restricted mana `ability` adds (CR 106.6);
+/// the mana carries the source's chosen creature type (CR 607.2d).
+fn spend_eligible(
+    txn: &RulesTxn,
+    source: ObjectId,
+    ability: &ManaAbility,
+    use_on: Option<&ManaUse>,
+) -> Result<bool, String> {
+    let (Some(rule), Some(use_on)) = (&ability.spend_restriction, use_on) else {
+        return Ok(false);
+    };
+    Ok(use_on.permits(&bound_spend_rule(txn, source, rule)?))
+}
+
+/// CR 607.2d: bind a prospective unit just as production will bind it.
+pub(in crate::engine) fn bound_spend_rule(
+    txn: &RulesTxn,
+    source: ObjectId,
+    rule: &ManaUnitRule,
+) -> Result<ManaUnitRule, String> {
+    let kind = match txn.current(source)?.entry_selection {
+        Some(EntrySelection::CreatureType { kind }) => Some(kind),
+        _ => None,
+    };
+    Ok(rule.clone().bind_creature_type(kind))
 }

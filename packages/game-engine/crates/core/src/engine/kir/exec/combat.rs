@@ -11,10 +11,11 @@ impl RulesTxn {
     pub(in crate::engine) fn combat_prohibition_kinds(
         &self,
         frame: &Resolving,
+        task: Option<&super::super::Task>,
         affects: &Scope<SetExpr>,
         restriction: CombatRequirement,
     ) -> Result<Vec<ResolvedEffectKind>, String> {
-        combat_prohibition_kinds(self, frame, affects, restriction)
+        combat_prohibition_kinds(self, frame, task, affects, restriction)
     }
 
     #[inline]
@@ -33,9 +34,22 @@ impl RulesTxn {
 fn combat_prohibition_kinds(
     txn: &RulesTxn,
     frame: &Resolving,
+    task: Option<&super::super::Task>,
     affects: &Scope<SetExpr>,
     restriction: CombatRequirement,
 ) -> Result<Vec<ResolvedEffectKind>, String> {
+    let player = match restriction {
+        CombatRequirement::AttackPlayer {
+            player: Ref::BoundVar { id },
+        } => Some(super::super::control::bound_player(
+            task.ok_or("missing player action")?,
+            id,
+        )?),
+        _ => None,
+    };
+    let restriction = restriction
+        .resolve(player)
+        .ok_or("missing required defender")?;
     let kind = |affects| ResolvedEffectKind::CombatProhibition {
         affects,
         restriction,
@@ -61,6 +75,20 @@ fn combat_prohibition_kinds(
             return Ok(vec![kind(Scope::Matching {
                 filter: filter.clone(),
             })]);
+        }
+        Scope::Target {
+            target:
+                SetExpr::Pool {
+                    pool: Ref::StepResult { step, .. },
+                },
+        } => {
+            let task = task.ok_or("missing member result")?;
+            return Ok(txn
+                .step_objects(task, *step)?
+                .into_iter()
+                .filter(|&target| txn.is_battlefield_object(target))
+                .map(|target| kind(Scope::Target { target }))
+                .collect());
         }
         Scope::Target { .. } => return Err("unaudited combat prohibition target".into()),
     };
@@ -107,20 +135,6 @@ fn kernel_restrict_combat(
     until: &Until,
     source_block: u32,
 ) -> Result<(), String> {
-    let mut kinds = txn.combat_prohibition_kinds(&frame, affects, restriction)?;
-    match kinds.len() {
-        0 => txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
-        1 => txn.commit_resolved_effect(frame, kinds.remove(0), until, source_block),
-        _ => {
-            let mut outcomes = Vec::with_capacity(kinds.len());
-            for kind in kinds {
-                let actual =
-                    txn.create_resolved_effect((&frame, &[]), kind, until, source_block)?;
-                outcomes.push(InstructionOutcome::Effect {
-                    actual: Some(actual),
-                });
-            }
-            txn.finish_instruction(frame, InstructionOutcome::Kernel { outcomes })
-        }
-    }
+    let kinds = txn.combat_prohibition_kinds(&frame, None, affects, restriction)?;
+    txn.commit_rule_effects(frame, kinds, until, source_block)
 }

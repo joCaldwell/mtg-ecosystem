@@ -27,7 +27,7 @@ impl StepResult {
     }
 }
 
-fn hidden_zone(zone: Zone) -> bool {
+pub(super) fn hidden_zone(zone: Zone) -> bool {
     matches!(zone, Zone::Hand { .. } | Zone::Library { .. })
 }
 
@@ -57,7 +57,7 @@ impl RulesTxn {
     /// from the event's pre-event facts; a card that was hidden in its origin
     /// and stays hidden has none, so no filter reads it.
     #[inline]
-    pub(super) fn public_move_characteristics(
+    pub fn public_move_characteristics(
         &self,
         movement: &MoveOutcome,
         batch: Option<&CommittedBatch>,
@@ -176,7 +176,11 @@ fn public_move_characteristics(
     movement: &MoveOutcome,
     batch: Option<&CommittedBatch>,
 ) -> Result<Option<Box<ObjectBefore>>, String> {
-    if !hidden_zone(movement.destination) {
+    // CR 406.3: a card exiled face down is as hidden as a hidden zone.
+    let face_down = txn
+        .current(movement.successor)
+        .is_ok_and(|o| o.exiled_face_down.is_some());
+    if !hidden_zone(movement.destination) && !face_down {
         return Ok(Some(Box::new(txn.object_before(movement.successor)?)));
     }
     if hidden_zone(movement.from) {
@@ -198,7 +202,9 @@ fn public_move_characteristics(
 /// went counts: Kaya's Wrath ruling (2019-01-25), "If a creature you control
 /// is destroyed but put into a zone other than a graveyard, you will gain
 /// life for it." A regenerated (CR 701.19a) or indestructible (CR 702.12b)
-/// permanent did not move, so it is not one.
+/// permanent did not move, so it is not one. Nor is an Aura destroyed in
+/// place of one (CR 702.89a) that the instruction did not itself destroy:
+/// its receipt follows the proposed ones.
 fn finish_destruction(
     txn: &mut RulesTxn,
     frame: Resolving,
@@ -209,7 +215,14 @@ fn finish_destruction(
         ..StepResult::default()
     };
     let mut movements = vec![];
+    let proposed = match batch.map(|batch| &batch.group) {
+        Some(EventGroup::Simultaneous { occurrences }) => occurrences.len(),
+        _ => usize::MAX,
+    };
     for receipt in batch.into_iter().flat_map(|batch| &batch.occurrences) {
+        if matches!(receipt.id.path.last(), Some(leaf) if *leaf as usize >= proposed) {
+            continue;
+        }
         let Some(movement) = &receipt.actual.movement else {
             continue;
         };
@@ -239,9 +252,16 @@ fn result_cards(
     let (Some(result), verb) = txn.read_result_set_by(task, step)? else {
         return Ok(Resolved::Absent(AbsentReason::NotPerformed));
     };
-    // CR 608.2h: only a destroy or sacrifice result counts permanents as
-    // they last existed; other movers count the card in its new zone (CR 400.7).
-    let read_last_known = matches!(verb, EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice);
+    // CR 109.4, 608.2h: a destroy or sacrifice result counts permanents as
+    // they last existed, and so does a move's whose filter names their
+    // controller, which a card in its new zone no longer has. Any other
+    // reader counts the card in its new zone (CR 400.7).
+    let names_controller = filter
+        .0
+        .iter()
+        .any(|atom| matches!(atom, Atom::ControlledBy { .. }));
+    let read_last_known = matches!(verb, EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice)
+        || verb == EvaluatedVerb::Move && names_controller;
     let any_graveyard = matches!(destination, Some(ZoneExpr::Graveyards));
     let destination = match destination {
         None | Some(ZoneExpr::Graveyards) => None,
@@ -355,7 +375,7 @@ fn begin_discard(
             remaining: players,
             chosen: vec![],
             count,
-            private: true,
+            shown: None,
         }
     });
     txn.install_kernel(task);
@@ -668,52 +688,4 @@ fn perform_mill(
         });
     }
     txn.complete_evaluated(task, Some(result), outcomes)
-}
-
-#[cfg(all(test, feature = "testkit"))]
-mod tests {
-    use super::*;
-    use crate::testkit::{Board, Driver, FixtureCatalog};
-
-    #[test]
-    fn hidden_destination_keeps_public_origin_facts_only() {
-        let board = Board::new(FixtureCatalog::Witness.get().clone(), "move-facts")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .libraries("Forest", 2);
-        let mut g = Game::new(board.prepare());
-        let (lib, gy) = (
-            Zone::Library { owner: PlayerId(0) },
-            Zone::Graveyard { owner: PlayerId(0) },
-        );
-        for (card, destination, exp) in [
-            (0, lib, Some(Zone::Battlefield)),
-            (1, lib, None),
-            (2, gy, Some(gy)),
-        ] {
-            let object = Driver::object(&g, card);
-            let group = EventGroup::Occurrence {
-                proposed: ProposedEvent::Move {
-                    object,
-                    destination,
-                },
-            };
-            let batch = g.commit_batch(BatchCause::Fixture, group).unwrap();
-            let EventFacts {
-                movement: Some(m), ..
-            } = &batch.occurrences[0].actual
-            else {
-                panic!()
-            };
-            let facts = g.public_move_characteristics(m, Some(&batch)).unwrap();
-            assert_eq!(facts.as_ref().map(|f| f.zone), exp, "card {card}");
-            assert!(
-                facts
-                    .as_ref()
-                    .is_none_or(|f| f.characteristics.kind == CardKind::Creature)
-            );
-        }
-    }
 }

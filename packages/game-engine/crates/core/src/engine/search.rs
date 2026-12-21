@@ -3,7 +3,7 @@
 //! the sealed P5 construction whitelist and fresh active precombat priority.
 use super::*;
 pub mod capture;
-mod projection;
+pub mod projection;
 mod sample;
 #[cfg(feature = "testkit")]
 mod witness;
@@ -24,6 +24,7 @@ pub struct RememberedCard {
     pub memory_ref: String,
     pub oracle_id: String,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OwnKnowledgeAction {
@@ -94,8 +95,8 @@ pub struct SearchCaptureData {
     pub own_knowledge: Vec<OwnKnowledgeAction>,
     pub known_bottom: Vec<RememberedCard>,
     pub known_hands: Vec<KnownHandMemory>,
-    /// CR 701.20e: another player's library cards this seat alone looked
-    /// at, still where it saw them (1 is the top).
+    /// CR 400.2, 701.20e: library cards this seat remembers, still where
+    /// it saw them (1 is the top).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_library_tops: Vec<KnownLibraryPosition>,
 }

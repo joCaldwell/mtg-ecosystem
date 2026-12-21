@@ -4,7 +4,7 @@ import { href, navigate, requestSignIn } from "../../app/routes.ts";
 import { creditedArt, type ArtFacts } from "../../domain/art.ts";
 import { ago } from "../../domain/time.ts";
 import { ColorIdentity, DeckThumbnail } from "../../mtg/index.ts";
-import { Button, ButtonLink, Icon, Menu, Toolbar, ToolbarSeparator } from "../../ui/index.ts";
+import { Button, ButtonLink, Icon, Toolbar, ToolbarSeparator } from "../../ui/index.ts";
 import styles from "./Showcase.module.css";
 
 export function HomeArt({ cards }: { cards: readonly ArtFacts[] }) {
@@ -28,7 +28,6 @@ interface OwnerProps {
   onSelect: (id: number) => void;
   stats: { cards: number; power: string; price: string };
   waiting: number;
-  onPlaygroup?: () => void;
 }
 
 interface VisitorProps {
@@ -37,19 +36,17 @@ interface VisitorProps {
   onSelect: (slug: string) => void;
 }
 
-function OwnerActions({ selected: deck, onPlaygroup }: OwnerProps) {
+function OwnerActions({ selected: deck }: OwnerProps) {
   const deckId = deck.id;
   return <Toolbar label="Deck actions" className={styles.bar}>
     <ButtonLink variant="primary" href={href({ page: "deck", deckId })}>Open deck</ButtonLink>
     <ButtonLink variant="ghost" icon={<Icon name="play" />} href={href({ page: "play", deckId })}>Play</ButtonLink>
     <ButtonLink className={styles.desktop} variant="ghost" href={href({ page: "playtest", deckId })}>Playtest</ButtonLink>
-    <ToolbarSeparator />
-    {deck.slug && deck.visibility !== "private" && <ButtonLink variant="ghost" aria-label="View shared deck" title="View shared deck"
-      href={href({ page: "shared", slug: deck.slug })}><Icon name="globe" /></ButtonLink>}
-    <Menu icon="more" label="More actions" align="end" variant="ghost" items={[
-      { id: "decks", label: "All decks", onSelect: () => navigate({ page: "decks" }) },
-      ...(onPlaygroup ? [{ id: "group", label: "New playgroup", onSelect: onPlaygroup }] : []),
-    ]} />
+    {deck.slug && deck.visibility !== "private" && <>
+      <ToolbarSeparator />
+      <ButtonLink variant="ghost" aria-label="View shared deck" title="View shared deck"
+        href={href({ page: "shared", slug: deck.slug })}><Icon name="globe" /></ButtonLink>
+    </>}
   </Toolbar>;
 }
 

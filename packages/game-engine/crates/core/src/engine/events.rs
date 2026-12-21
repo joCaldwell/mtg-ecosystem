@@ -22,6 +22,7 @@ pub struct ActionBinding {
     pub participant: ObjectBefore,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(tag = "participant", rename_all = "snake_case")]
@@ -62,6 +63,7 @@ impl CompletedAction {
     }
 }
 
+mod move_draft;
 mod occurrence;
 
 /// CR 400.6, 616.1: the same member and prior state are used in validation
@@ -127,6 +129,7 @@ impl MoveContext<'_> {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cause", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BatchCause {
@@ -221,6 +224,12 @@ pub enum BatchCause {
         kind: face_down::SpecialActionKind,
     },
     ControlReconciliation,
+    /// CR 615.5: `player`'s prevention effect from `source` performs its
+    /// follow-up immediately after preventing damage.
+    PreventionFollowUp {
+        player: PlayerId,
+        source: ObjectId,
+    },
     /// CR 702.94a, 701.20a: `player` revealed `object`, the card just drawn,
     /// as its static `ability` allows.
     RevealAsDrawn {
@@ -258,12 +267,14 @@ impl BatchCause {
             Self::Departure { .. } => &["800.4a"],
             Self::SpecialAction { .. } => &["116.2b", "701.40b", "702.37e", "702.143a", "708.8"],
             Self::ControlReconciliation => &["110.2", "613.1b", "800.4a", "800.4c"],
+            Self::PreventionFollowUp { .. } => &["615.5"],
             Self::RevealAsDrawn { .. } => &["702.94a", "701.20a"],
             Self::Fixture => &["700.1"],
         };
         rules.iter().map(|r| (*r).into()).collect()
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "group", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EventGroup {
@@ -271,11 +282,18 @@ pub enum EventGroup {
     Ordered { children: Vec<EventGroup> },
     Simultaneous { occurrences: Vec<ProposedEvent> },
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectBefore {
+    /// CR 506.4c, 608.2h: the destination immediately before departure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attacked: Option<DamageRecipient>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_selection: Option<EntrySelection>,
+    /// CR 400.7d, 607.2i: choices of the spell that became this permanent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_costs: Option<Box<history_query::CompletionCosts>>,
     /// CR 701.27a: the object's transform count (`Object::transforms`).
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     pub transforms: u32,
@@ -330,9 +348,6 @@ pub struct ObjectBefore {
     /// CR 702.26: `Object::phased_out` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phased_out: Option<PhaseReturn>,
-    /// CR 702.75: `Object::hideaway` as last known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hideaway: Option<Box<HideawayLink>>,
     /// CR 406.3: `Object::exiled_face_down` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exiled_face_down: Option<FaceDownExile>,
@@ -360,6 +375,18 @@ pub struct ObjectBefore {
     pub characteristics: Characteristics,
 }
 impl ObjectBefore {
+    /// CR 608.2h, 709.5: the copiable values these facts last had, a
+    /// battlefield Room's lock state included.
+    pub(crate) fn view(&self) -> CopiableView<'_> {
+        CopiableView::Fact {
+            source: self.object,
+            transforms: self.transforms,
+            face_down: self.face_down,
+            copy: self.copy.as_ref(),
+            lock: (self.zone == Zone::Battlefield)
+                .then(|| rooms::LockState::of(&self.designations)),
+        }
+    }
     pub(super) fn counter_balance(
         &self,
         kind: Option<&mtg_contracts::kir::CounterKind>,
@@ -378,11 +405,13 @@ impl ObjectBefore {
     /// reversal that puts it back. Both rows are destructured in full, so a
     /// new `Object` or `ObjectBefore` field fails to compile until it is
     /// captured and restored here.
-    pub(in crate::engine) fn restored_object(&self) -> Object {
+    pub(crate) fn restored_object(&self) -> Object {
         let ObjectBefore {
+            attacked: _,
             designations,
             effective_designations: _,
             entry_selection,
+            completion_costs,
             transforms,
             face_down,
             copy,
@@ -404,7 +433,6 @@ impl ObjectBefore {
             attached_to,
             attachment_timestamp,
             phased_out,
-            hideaway,
             exiled_face_down,
             exile_permission,
             object,
@@ -421,7 +449,7 @@ impl ObjectBefore {
         Object {
             designations,
             entry_selection,
-            hideaway,
+            completion_costs,
             exiled_face_down,
             phased_out,
             attached_to,
@@ -472,6 +500,7 @@ pub struct AttachmentBefore {
     pub timestamp: Option<u64>,
 }
 testkit_fields! {
+    #[mtg_de::via_value]
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct PreEventFacts {
@@ -556,7 +585,7 @@ pub struct OccurrenceId {
 #[serde(deny_unknown_fields)]
 pub struct OccurrenceResult {
     pub id: OccurrenceId,
-    pub before: PreEventFacts,
+    pub before: Shared<PreEventFacts>,
     pub proposed: ProposedEvent,
     pub actual: EventFacts,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -591,7 +620,7 @@ pub struct CommittedBatch {
     pub cause: BatchCause,
     pub rules: Vec<String>,
     pub group: EventGroup,
-    pub before: PreEventFacts,
+    pub before: Shared<PreEventFacts>,
     pub occurrences: Vec<OccurrenceResult>,
 }
 impl CommittedBatch {
@@ -610,11 +639,10 @@ impl CommittedBatch {
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum FactKey {
+pub enum FactKey {
     ManaAbilityUse(CardId),
     ActivationUse(CardId),
     TokenAllocation,
-    TokenCreation(PlayerId),
     Stack(StackId),
     Turn,
     Object(CardId),
@@ -641,8 +669,12 @@ pub(super) struct EntryOverride<'a> {
     pub(super) accepted: Option<bool>,
     /// CR 122.6: counters the effect gives the entrant.
     pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
-    /// CR 701.40a: the entrant is manifested, entering face down.
-    pub(super) manifested: bool,
+    /// CR 508.4: the entrant enters attacking.
+    pub(super) attacking: Option<EntryAttack>,
+    /// CR 708.3: apply face-down values before entry.
+    pub(super) face_down: Option<FaceDown>,
+    /// CR 406.3: a card exiled face down, and who may look at it.
+    pub(super) exiled_face_down: Option<FaceDownExile>,
 }
 
 type EntryOverrides<'a> = &'a [(ObjectId, EntryOverride<'a>)];
@@ -679,10 +711,12 @@ enum BoundBatch<'a> {
     /// Intrinsic mana proves its own tap in the batch. Other activations
     /// carry their exact settled costs from the private activation routine.
     Mana(Option<&'a ManaActivationReceipt>),
+    /// The performing step, whose bindings its operands read.
+    Step(&'a kir::Task),
 }
 
 #[derive(Clone, Copy)]
-enum BatchAuthority<'a> {
+pub(in crate::engine) enum BatchAuthority<'a> {
     Ordinary,
     SpellToStack {
         player: PlayerId,
@@ -695,6 +729,8 @@ enum BatchAuthority<'a> {
     ResolveManaProduction,
     ActivateMana(Option<&'a ManaActivationReceipt>),
     DesignateObjects,
+    /// CR 709.5e: the unlock special action designates the door it paid for.
+    Unlock,
     TransferCounters,
     PlaceCounters,
     PlaceMainPhaseLore,
@@ -739,7 +775,7 @@ impl<'a> BatchAuthority<'a> {
     }
 }
 
-fn independent_footprints(
+pub fn independent_footprints(
     footprints: impl IntoIterator<Item = (BTreeSet<FactKey>, BTreeSet<FactKey>)>,
 ) -> bool {
     let mut prior_reads = BTreeSet::new();
@@ -802,7 +838,7 @@ fn access(
             let mut reads = BTreeSet::from([FactKey::TokenAllocation]);
             // CR 707.2, 608.2h: a present original's row; a departed source
             // is read from its stack entry's kept facts, not a card row.
-            if let TokenCreationSpec::Copy { original } = spec
+            if let TokenCreationSpec::Copy { original, .. } = spec
                 && game.is_battlefield_object(*original)
             {
                 reads.insert(FactKey::Object(original.card));
@@ -982,6 +1018,7 @@ fn access(
         }
         ProposedEvent::Untap { object }
         | ProposedEvent::Tap { object }
+        | ProposedEvent::SetClassLevel { object, .. }
         | ProposedEvent::DesignateObject { object, .. }
         | ProposedEvent::ChangeFace { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
@@ -1094,6 +1131,48 @@ fn access(
     writes.extend(keys);
     (reads, writes)
 }
+/// CR 400.3, 701.24a,c: append order is immaterial only when each
+/// destination is the object's own library and is immediately shuffled.
+/// All replacements read the common prior.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+fn shuffle_append(game: &RulesTxn, children: &[EventGroup]) -> bool {
+    let [EventGroup::Simultaneous { occurrences }, rest @ ..] = children else {
+        return false;
+    };
+    let mut owners = BTreeSet::new();
+    for child in rest {
+        let EventGroup::Occurrence {
+            proposed: ProposedEvent::ShuffleLibrary { player },
+        } = child
+        else {
+            return false;
+        };
+        if !owners.insert(*player) {
+            return false;
+        }
+    }
+    occurrences.iter().all(|event| {
+        let ProposedEvent::Move {
+            object,
+            destination: Zone::Library { owner },
+        } = event
+        else {
+            return false;
+        };
+        owners.contains(owner)
+            && game
+                .state
+                .rules
+                .cards
+                .get(&object.card)
+                .is_some_and(|card| card.owner == *owner)
+            && game.current(*object).is_ok_and(|current| {
+                current.present_on_battlefield()
+                    || current.zone == Zone::Graveyard { owner: *owner }
+            })
+    })
+}
+
 fn collect<'a>(
     group: &'a EventGroup,
     game: &RulesTxn,
@@ -1112,28 +1191,9 @@ fn collect<'a>(
             if children.is_empty() || children.len() > limit {
                 return Err("empty or oversized ordered group".into());
             }
-            // CR 701.24a,c: the instruction appends cards from one graveyard
-            // and immediately randomizes that library. Append order is not
-            // a choice, and replacement effects still read the common prior.
-            // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
             let shuffle_append = depth == 0
                 && matches!(cause, BatchCause::Instruction { .. })
-                && matches!(
-                    children.as_slice(),
-                    [
-                        EventGroup::Simultaneous { occurrences },
-                        EventGroup::Occurrence {
-                            proposed: ProposedEvent::ShuffleLibrary { player },
-                        },
-                    ] if occurrences.iter().all(|event| matches!(
-                        event,
-                        ProposedEvent::Move {
-                            object,
-                            destination: Zone::Library { owner },
-                        } if owner == player && game.current(*object).is_ok_and(|current|
-                            current.zone == Zone::Graveyard { owner: *player })
-                    ))
-                );
+                && shuffle_append(game, children);
             for (index, child) in children.iter().enumerate() {
                 collect(
                     child,
@@ -1161,18 +1221,12 @@ fn collect<'a>(
             {
                 return Err("unsupported simultaneous departure/control dependency".into());
             }
-            // CR 111.2, 608.2f: a pure recipe wave gives each creator their
-            // own occurrence. The allocation cursor is internal; every
-            // replacement and entrant reads the common prior battlefield.
-            let creation_wave = occurrences.iter().all(|event| {
-                matches!(
-                    event,
-                    ProposedEvent::CreateTokens {
-                        spec: TokenCreationSpec::Recipe { .. },
-                        ..
-                    }
-                )
-            });
+            // CR 111.2, 608.2f: each member has its own occurrence. The
+            // allocation cursor is internal. Every replacement and entrant
+            // reads the common prior battlefield.
+            let creation_wave = occurrences
+                .iter()
+                .all(|event| matches!(event, ProposedEvent::CreateTokens { .. }));
             if occurrences.len() > 1
                 && occurrences.iter().any(|e| {
                     matches!(
@@ -1196,13 +1250,20 @@ fn collect<'a>(
             let mill_wave = occurrences
                 .iter()
                 .all(|event| matches!(event, ProposedEvent::Mill { .. }));
+            // CR 401.4: a single instruction may place several cards
+            // at the top at once. The occurrence order fixes the result
+            // for each library. Mixed operations still conflict.
+            let top_wave = matches!(cause, BatchCause::Instruction { .. })
+                && occurrences
+                    .iter()
+                    .all(|event| matches!(event, ProposedEvent::PutOnTopOwnerLibrary { .. }));
             if !independent_footprints(occurrences.iter().map(|event| {
                 let (mut reads, mut writes) = access(event, game, entries);
-                if creation_wave && let ProposedEvent::CreateTokens { controller, .. } = event {
+                // CR 111.1: batch validation proves every part in order.
+                // Only this pure wave may share the allocation cursor.
+                if creation_wave {
                     reads.remove(&FactKey::TokenAllocation);
                     writes.remove(&FactKey::TokenAllocation);
-                    // The creation step supplies each player at most once.
-                    writes.insert(FactKey::TokenCreation(*controller));
                 }
                 // CR 701.17a: in a pure mill group, a member changes only its
                 // own prefix. Any other kind of library operation retains the
@@ -1220,8 +1281,8 @@ fn collect<'a>(
                 {
                     reads.remove(&FactKey::Life(*player));
                 }
-                if library_append {
-                    // Only the shared library append can overlap. Object
+                if library_append || top_wave {
+                    // Only the shared library placement can overlap. Object
                     // writes remain distinct and commander choices still apply.
                     reads.remove(&FactKey::Libraries);
                     writes.remove(&FactKey::Libraries);
@@ -1236,42 +1297,4 @@ fn collect<'a>(
         return Err("event occurrence resource limit".into());
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod footprint_tests {
-    use super::*;
-
-    #[test]
-    fn streaming_conflicts_match_pairwise_reference_exhaustively() {
-        let keys = [FactKey::Object(CardId(0)), FactKey::Mana(PlayerId(1))];
-        let sets: Vec<BTreeSet<_>> = (0..4)
-            .map(|m| {
-                keys.iter()
-                    .enumerate()
-                    .filter(|(i, _)| m & (1 << i) != 0)
-                    .map(|(_, k)| *k)
-                    .collect()
-            })
-            .collect();
-        let fps: Vec<_> = sets
-            .iter()
-            .flat_map(|r| sets.iter().map(move |w| (r.clone(), w.clone())))
-            .collect();
-        assert!(independent_footprints([]));
-        for a in &fps {
-            assert!(independent_footprints([a.clone()]));
-            for b in &fps {
-                for c in &fps {
-                    let seq = [a.clone(), b.clone(), c.clone()];
-                    let exp = (0..3).all(|i| {
-                        (i + 1..3).all(|j| {
-                            seq[i].1.is_disjoint(&seq[j].0) && seq[j].1.is_disjoint(&seq[i].0)
-                        })
-                    });
-                    assert_eq!(independent_footprints(seq), exp);
-                }
-            }
-        }
-    }
 }

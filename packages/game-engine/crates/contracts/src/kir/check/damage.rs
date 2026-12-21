@@ -76,6 +76,9 @@ impl Walk<'_, '_> {
 
     pub(super) fn damage_to(&mut self, to: &DamageTo) -> Result<(), KirError> {
         match to {
+            DamageTo::Attacked { attacker } => self
+                .expect(attacker, &[RefKind::Object], "attacker")
+                .map(drop),
             DamageTo::Ref { who } => self
                 .expect(
                     who,
@@ -97,6 +100,11 @@ impl Walk<'_, '_> {
     /// CR 115.3, 120.2: each hit names at least one recipient part, and at
     /// most one part of each kind; same-kind parts fold into one union.
     fn damage_hits(&mut self, hits: &[DamageHit]) -> Result<(), KirError> {
+        if self.required_target.is_some()
+            && (hits.len() > 1 || hits.iter().any(|hit| hit.to.len() > 1))
+        {
+            return unaudited("optional target in multipart damage");
+        }
         if hits.is_empty() {
             return kind("empty damage hits");
         }
@@ -108,12 +116,31 @@ impl Walk<'_, '_> {
                 |want: fn(&DamageTo) -> bool| hit.to.iter().filter(|part| want(part)).count();
             if count(|part| matches!(part, DamageTo::Objects { .. })) > 1
                 || count(|part| matches!(part, DamageTo::Players { .. })) > 1
-                || count(|part| matches!(part, DamageTo::Ref { .. })) > 1
+                || count(|part| matches!(part, DamageTo::Ref { .. } | DamageTo::Attacked { .. }))
+                    > 1
             {
                 return kind("same-kind damage recipient parts");
             }
             hit.to.iter().try_for_each(|part| self.damage_to(part))?;
-            self.amount(&hit.amount)?;
+            // CR 601.2d: a slot's share is dealt only to that slot.
+            self.divided_hit = match hit.to.as_slice() {
+                [
+                    DamageTo::Ref {
+                        who: Ref::Target { slot },
+                    },
+                ] => Some(*slot),
+                [
+                    DamageTo::Attacked { .. }
+                    | DamageTo::Players { .. }
+                    | DamageTo::Objects { .. }
+                    | DamageTo::Ref { .. },
+                ]
+                | []
+                | [_, _, ..] => None,
+            };
+            let read = self.amount(&hit.amount);
+            self.divided_hit = None;
+            read?;
         }
         self.part_reads(&hits.iter().map(|hit| &hit.amount).collect::<Vec<_>>())
     }
@@ -128,7 +155,7 @@ impl Walk<'_, '_> {
         let mut tiers = Tiers::SEARCH_HOSTING;
         for DamageHit { to, amount } in hits {
             self.audit_quantity(amount)?;
-            self.audit_damage_source(source, amount)?;
+            self.audit_damage_source(source)?;
             if to.is_empty() {
                 return kind("empty damage recipients");
             }
@@ -168,52 +195,32 @@ impl Walk<'_, '_> {
                         },
                 },
             ] => true,
-            _ => false,
+            [
+                DamageTo::Attacked { .. }
+                | DamageTo::Players { .. }
+                | DamageTo::Objects { .. }
+                | DamageTo::Ref { .. },
+            ]
+            | []
+            | [_, _, ..] => false,
         })
     }
 
-    fn audit_damage_source(&self, source: &Ref, amount: &Amount) -> Result<(), KirError> {
+    fn audit_damage_source(&self, source: &Ref) -> Result<(), KirError> {
         match source {
             Ref::Source | Ref::BoundVar { .. } => {}
             Ref::Target { slot } if self.creature_target(*slot)? => {}
             // CR 120.1: any permanent can deal damage ("Destroy target
-            // artifact. That artifact deals damage ..."). CR 208.3: a
-            // noncreature has no power or toughness, so only a creature
-            // target proves a read of its own.
+            // artifact. That artifact deals damage ..."). CR 208.3, 120.8: a
+            // noncreature target or entered object has no power, so it
+            // deals 0, which is no damage.
             Ref::Target { slot }
                 if matches!(
                     self.domain(*slot)?,
                     TargetDomain::BattlefieldPermanent
                         | TargetDomain::ControlledBattlefieldPermanent
-                ) =>
-            {
-                if let Amount::StatOf {
-                    object: Ref::Target { slot: read },
-                    stat: Stat::Power | Stat::Toughness,
-                } = amount
-                    && read == slot
-                {
-                    return unaudited("noncreature target's power or toughness");
-                }
-            }
-            Ref::EventObject { .. } => {
-                // An entry can name a noncreature. Only a creature predicate
-                // proves a power read of the entering object.
-                if let Amount::StatOf {
-                    object: Ref::EventObject { .. },
-                    stat: Stat::Power,
-                } = amount
-                {
-                    let event = self.env.event.ok_or_else(|| {
-                        KirError::Scope("event object damage without event".into())
-                    })?;
-                    if matches!(event.pattern(), EventPattern::Enters { object }
-                        if !object.0.contains(&Atom::Type { kind: CardKind::Creature }))
-                    {
-                        return unaudited("entered creature's power");
-                    }
-                }
-            }
+                ) => {}
+            Ref::EventObject { .. } => {}
             _ => return unaudited("damage source"),
         }
         Ok(())
@@ -250,6 +257,10 @@ impl Walk<'_, '_> {
 
     fn audit_damage_part(&self, part: &DamageTo) -> Result<(), KirError> {
         match part {
+            DamageTo::Attacked { attacker } => match attacker {
+                Ref::Source | Ref::EventObject { .. } => Ok(()),
+                _ => unaudited("attacker without live or last-known facts"),
+            },
             DamageTo::Ref { who } => self.audit_damage_ref(who),
             DamageTo::Players { players } => self.audit_evaluated_player(players),
             DamageTo::Objects { set } => match set {
@@ -337,13 +348,13 @@ fn capabilities(hits: &[DamageHit], out: &mut BTreeSet<Capability>) {
 
 fn part(to: &DamageTo, amount: &Amount, out: &mut BTreeSet<Capability>) {
     match to {
-        DamageTo::Ref { .. } => {
+        DamageTo::Ref { .. } | DamageTo::Attacked { .. } => {
             out.insert(Capability::NoncombatDamageV1);
             if amount.is_announced_x() {
                 out.insert(Capability::AnnouncedXEffectsV1);
             }
         }
-        _ => {
+        DamageTo::Players { .. } | DamageTo::Objects { .. } => {
             out.insert(Capability::BoardWipesV1);
             if matches!(amount, Amount::History { query } if matches!(query.aggregate, HistoryAggregate::Sum { field: HistoryField::ManaValue {} }))
             {

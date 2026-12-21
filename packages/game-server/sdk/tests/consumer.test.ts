@@ -11,7 +11,7 @@ import { CONSUMER_LIMITS, parseBootstrap, runFoundationsConsumer } from '../src/
 const catalog = JSON.parse(fs.readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const oracle = name => catalog.definitions.find(card => card.name === name).oracle_id;
 const deck = JSON.parse(fs.readFileSync(new URL('../../../game-engine/tests/fixtures/profiles/commander-foundations-v1.json', import.meta.url), 'utf8')).decks[0];
-const publicManifest = () => ({ protocol_version: 2, match_id: 'abc', engine_build_id: 'b'.repeat(64), server_build_id: 'c'.repeat(64), catalog_sha256: fs.readFileSync(new URL('../../../game-engine/tests/fixtures/catalogs/match.sha256', import.meta.url), 'utf8').trim(), profile: 'commander-foundations-v1', decks: Array.from({ length: 4 }, () => structuredClone(deck)), starting_player: 0, catalog: structuredClone(catalog) });
+const publicManifest = () => ({ protocol_version: 2, match_id: 'abc', engine_build_id: 'b'.repeat(64), server_build_id: 'c'.repeat(64), catalog_sha256: fs.readFileSync(new URL('../../../game-engine/tests/fixtures/catalogs/match.sha256', import.meta.url), 'utf8').trim(), profile: 'commander-foundations-v1', decks: Array.from({ length: 4 }, () => structuredClone(deck)), starting_player: 0 });
 const bootstrap = viewer => ({ baseURL: 'http://127.0.0.1:3000', matchId: 'abc', capability: 'c'.repeat(64), viewer });
 const observation = (viewer, decision) => ({ observation_version: 57, decision, view: { viewer, active: 0, turn_owner: 0, turn: { number: 1, step: 'precombat_main', lands_played: 0, schedule: { begun: [{ phase: 'beginning', added: false }, { phase: 'precombat_main', added: false }], to_come: [] } }, live_turn_order: [0, 1, 2, 3], commanders: [], priority: 0, players: [], objects: [], stack: [], combat: [] } });
 const slot=(allowed,min=1,max=min)=>({role:{role:'choice'},subject:null,allowed,min,max,repeat:false});
@@ -64,12 +64,9 @@ test('drains pages before answering, preserves own view across lifecycle pages a
   assert.equal(report.cursor, '5');
   for (const secret of [bootstrap(2).capability, 'private-first-token', 'private-second-token']) assert(!JSON.stringify(report).includes(secret));
 });
-test('host pause/fault and bounded resource stops never become Magic outcomes', async () => {
-  for (const [status, reason] of [['resource_paused', 'host_paused'], ['faulted', 'host_faulted']]) {
-    const t = transport([page(1, lifecycle(status))]);
-    const r = await runFoundationsConsumer(bootstrap(0), { fetch: t.fetch });
-    assert.equal(r.status, 'stopped'); assert.equal(r.reason, reason); assert(!('result' in r));
-  }
+test('host pauses and bounded resource stops never become Magic outcomes', async () => {
+  const paused = await runFoundationsConsumer(bootstrap(0), { fetch: transport([page(1, lifecycle('resource_paused'))]).fetch });
+  assert.equal(paused.status, 'stopped'); assert.equal(paused.reason, 'host_paused'); assert(!('result' in paused));
   const limited = transport([page(1, view(0, 'first')), page(2, view(0, 'second'))]);
   const r = await runFoundationsConsumer(bootstrap(0), { fetch: limited.fetch, limits: { acceptedInputs: 1 } });
   assert.equal(r.reason, 'input_limit'); assert.equal(limited.bodies.length, 1);

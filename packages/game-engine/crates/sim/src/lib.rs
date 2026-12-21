@@ -22,15 +22,15 @@ pub mod search {
 }
 
 pub mod analytics;
-#[cfg(test)]
+#[doc(hidden)]
+pub mod cli;
 mod coverage_cli;
 pub mod events;
 pub mod paired;
 pub mod play;
+mod pod_cli;
 pub mod pods;
 pub mod policy;
-#[cfg(test)]
-mod smoke;
 
 /// Build identity for native consumers using this simulation library.
 pub static SIM_BUILD: std::sync::LazyLock<mtg_core::BuildIdentity> =

@@ -41,6 +41,7 @@
 //! CR 201.5: "this" and the card's name are the source; "other" excludes it.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::operands::one_filter as one;
 
 /// CR 603.2: the trigger forms the typed rows read, and the fields each
 /// reads. A trigger outside them, or printing a field its form does not
@@ -51,7 +52,7 @@ use super::*;
 /// | Trigger | Fields read |
 /// | --- | --- |
 /// | `deals-damage` | `what`, `combat`, `to` (required), `grouping` |
-/// | `attacks` | `what`, at most one of `whom`, `alone`, `grouping` |
+/// | `attacks` | `what`, at most one of `whom`, `alone`, `grouping`, `alongside` |
 /// | `attacks-and-isnt-blocked` | `what` |
 /// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
 /// | `you-attack` | (none) |
@@ -88,6 +89,12 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         T::Attacks(attack) if attack.grouping.is_some() => {
             reads(&["what", "grouping"])?;
             grouped_attackers(&attack.what)?;
+        }
+        T::Attacks(attack) if attack.alongside.is_some() => {
+            reads(&["what", "alongside"])?;
+            if !crate::references::names_source(&attack.what) {
+                return Err(trigger_field(name, "what"));
+            }
         }
         T::Attacks(attack) => {
             if attack.alone == Some(true) {
@@ -126,7 +133,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         }
         T::Draws(draw) => {
             reads(&["who"])?;
-            selector(&draw.who).ok_or_else(|| trigger_field(name, "who"))?;
+            player_match(&draw.who).ok_or_else(|| trigger_field(name, "who"))?;
         }
         T::Variant37(_) => reads(&["phase", "whose"])?,
         T::PutIntoGraveyard(put) => {
@@ -140,9 +147,20 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             object(&enters.what)?;
         }
+        T::PutIntoZone(put) => {
+            reads(&["what", "from", "to"])?;
+            leave_destination(put).ok_or_else(|| trigger_field(name, "to"))?;
+            object(&put.what)?;
+        }
         T::Dies(dies) => {
             reads(&["what"])?;
             object(&dies.what)?;
+        }
+        T::BecomesClassLevel(change) => {
+            reads(&["what", "level"])?;
+            if !crate::references::names_source(&change.what) {
+                return Err(trigger_field(name, "what"));
+            }
         }
         T::BecomesStatus(change) => {
             reads(&["what", "status"])?;
@@ -161,6 +179,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             object(&face_up.what)?;
         }
         T::AnyOf(_) => reads(&["events"])?,
+        T::UnlocksDoor(_) => reads(&["who", "door"])?,
         _ => return Err(trigger_field(name, "unlowered")),
     }
     Ok(())
@@ -172,7 +191,6 @@ pub(super) fn attack_player(who: &ast::PlayerRef) -> Option<kir::AttackPlayerTes
     use kir::AttackPlayerTest as Test;
     let players = |who| Test::Player { who };
     match who {
-        P::EnchantedPlayer(_) => Some(Test::AttachedPlayer),
         P::Filtered(who) if who.random.is_none() && matches!(*who.base, P::APlayer(_)) => {
             match crate::operands::player_filter_fields(&who.filter).as_slice() {
                 ["otherThan"] if matches!(who.filter.other_than.as_deref(), Some(P::You(_))) => {
@@ -201,28 +219,9 @@ fn attack_planeswalker(
     trigger: &str,
     field: &str,
 ) -> Result<PlayerExpr, Failure> {
-    let reject = || trigger_field(trigger, field);
-    let filter = one(what).ok_or_else(reject)?;
-    let types = filter.types.as_deref().ok_or_else(reject)?;
-    if types.iter().any(|kind| kind == "battle") {
-        return Err(trigger_field(trigger, &format!("{field}:battle")));
-    }
-    if types != ["planeswalker"]
-        || !matches!(
-            present_fields(filter).as_slice(),
-            ["types"] | ["types", "control"]
-        )
-    {
-        return Err(reject());
-    }
-    match filter.control {
-        None => Ok(PlayerExpr::EachPlayer),
-        Some(ast::ObjectFilterControl::You) => Ok(PlayerExpr::you(Context::Triggered)),
-        Some(ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou) => {
-            Ok(PlayerExpr::opponents(Context::Triggered))
-        }
-        _ => Err(reject()),
-    }
+    attacked_planeswalker(what, &PlayerExpr::you(Context::Triggered), |suffix| {
+        trigger_field(trigger, &format!("{field}{suffix}"))
+    })
 }
 
 fn creature_attack_defender(
@@ -254,6 +253,7 @@ fn attacked(attack: &ast::TriggerIsAttacked) -> Result<EventPattern, Failure> {
     Ok(EventPattern::AttackDeclaration {
         player: PlayerExpr::EachPlayer,
         attackers: Pred::default(),
+        including: None,
         cmp: kir::Cmp::AtLeast,
         count: 1,
         defender: Some(kir::AttackDefenderTest {
@@ -352,6 +352,7 @@ fn attack_declaration(attack: &ast::TriggerPlayerAttacks) -> Result<EventPattern
     Ok(EventPattern::AttackDeclaration {
         player,
         attackers,
+        including: None,
         cmp,
         count,
         per_defender: defender.is_some() && attack.whom_grouping.is_none(),
@@ -362,18 +363,24 @@ fn attack_declaration(attack: &ast::TriggerPlayerAttacks) -> Result<EventPattern
 /// The kind of an object event an alternative names (CR 603.2).
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
-    Enters,
+    Enters(Option<kir::HistoryZone>),
     Dies,
     Attacks,
     Leaves,
     LeavesWithoutDying,
+    /// CR 603.6c: "is put into [zone] from the battlefield".
+    LeavesTo(kir::HistoryZone),
     Blocks,
 }
 
 impl Kind {
     fn event(self, object: Pred) -> EventPattern {
         match self {
-            Self::Enters => EventPattern::Enters { object },
+            Self::Enters(from) => EventPattern::Enters {
+                object,
+                from,
+                created: false,
+            },
             Self::Dies => EventPattern::Dies { object },
             Self::Attacks => EventPattern::Attacks {
                 attacker: object,
@@ -382,10 +389,17 @@ impl Kind {
             Self::Leaves => EventPattern::LeavesBattlefield {
                 object,
                 without_dying: false,
+                to: None,
             },
             Self::LeavesWithoutDying => EventPattern::LeavesBattlefield {
                 object,
                 without_dying: true,
+                to: None,
+            },
+            Self::LeavesTo(zone) => EventPattern::LeavesBattlefield {
+                object,
+                without_dying: false,
+                to: Some(zone),
             },
             Self::Blocks => EventPattern::Blocks { blocker: object },
         }
@@ -485,7 +499,9 @@ pub(super) fn pattern(
                 let mut plain = printed.clone();
                 let relation = shared_value(printed, &mut plain, |operand| {
                     if super::linked_exile::read(operand) {
-                        Ok(SetExpr::LinkedExile {})
+                        Ok(SetExpr::LinkedExile {
+                            filter: kir::Pred::default(),
+                        })
                     } else {
                         Err(fail("characteristicRelations"))
                     }
@@ -561,8 +577,31 @@ pub(super) fn pattern(
     // CR 603.2c, 603.6c, 509.3a: one alternative of an any-of event, read
     // as the object event the alternatives share.
     let alternative = |event: &ast::Trigger| -> Result<Option<(Kind, Pred)>, Failure> {
+        let mut status = None;
         let (kind, what) = match event {
-            T::Enters(enters) if only(event, &["what"]) => (Kind::Enters, &enters.what),
+            T::Enters(enters)
+                if only(event, &["what", "from", "tapped", "untapped"])
+                    && !(enters.tapped.is_some() && enters.untapped.is_some()) =>
+            {
+                // CR 110.5b, 603.6a: "enters tapped" and "enters untapped"
+                // read the entrant's status in the facts its entry is
+                // matched on, so a later tap or untap changes neither.
+                status = enters
+                    .tapped
+                    .map(|_| Atom::Tapped)
+                    .or(enters.untapped.map(|_| Atom::Untapped));
+                let from = match enters.from.as_deref() {
+                    None => None,
+                    Some(zone) => {
+                        let Some(origin) = rules::cast_origin(zone).filter(|z| z.is_entry_origin())
+                        else {
+                            return Ok(None);
+                        };
+                        Some(origin)
+                    }
+                };
+                (Kind::Enters(from), &enters.what)
+            }
             T::Dies(died) if only(event, &["what"]) => (Kind::Dies, &died.what),
             T::Attacks(attack) if only(event, &["what"]) => (Kind::Attacks, &attack.what),
             // CR 702.134c observes a mentor ability resolving.
@@ -579,6 +618,12 @@ pub(super) fn pattern(
             }
             T::Leaves(leaves) if only(event, &["what"]) => (Kind::Leaves, &leaves.what),
             T::Blocks(blocks) if only(event, &["what"]) => (Kind::Blocks, &blocks.what),
+            T::PutIntoZone(put) if only(event, &["what", "from", "to"]) => {
+                let Some(zone) = leave_destination(put) else {
+                    return Ok(None);
+                };
+                (Kind::LeavesTo(zone), &put.what)
+            }
             T::PutIntoGraveyard(put) if only(event, &["what", "from", "to"]) => {
                 let to_any_graveyard = matches!(
                     &*put.to,
@@ -600,7 +645,9 @@ pub(super) fn pattern(
             }
             _ => return Ok(None),
         };
-        Ok(Some((kind, subject(card, what)?)))
+        let mut object = subject(card, what)?;
+        object.0.extend(status);
+        Ok(Some((kind, object)))
     };
     let single = |event: &ast::Trigger| -> Result<Option<EventPattern>, Failure> {
         Ok(alternative(event)?.map(|(kind, object)| kind.event(object)))
@@ -713,14 +760,49 @@ pub(super) fn pattern(
                 unreachable!("object recipient checked");
             };
             let to = one(to).ok_or_else(|| trigger_field("deals-damage", "to"))?;
+            let source = subject(card, &damage.what)?;
+            let combat = damage.combat == Some(true);
+            // CR 120.3, 603.2c: "a player or planeswalker" is either recipient;
+            // each damaged recipient is its own occurrence. Other `or_player`
+            // filters (battle, extra fields) keep their refusal below.
+            let mut walker = to.clone();
+            walker.or_player = None;
+            if to.or_player == Some(true)
+                && crate::operands::present_fields(&walker) == ["types"]
+                && matches!(walker.types.as_deref(), Some([kind]) if kind == "planeswalker")
+            {
+                let damage = |recipient, permanent_recipient| EventPattern::DealsDamage {
+                    source: source.clone(),
+                    combat,
+                    recipient,
+                    permanent_recipient,
+                };
+                let first = Box::new(damage(Some(PlayerExpr::EachPlayer), None));
+                let second = Box::new(damage(None, Some(lower_event_filter(&walker)?)));
+                return Ok((EventPattern::AnyOf { first, second }, None));
+            }
             Ok(EventPattern::DealsDamage {
-                source: subject(card, &damage.what)?,
-                combat: damage.combat == Some(true),
+                source,
+                combat,
                 recipient: None,
                 permanent_recipient: Some(lower_event_filter(to)?),
             })
         }
         T::DealsDamage(damage) => {
+            if let Some(ast::TriggerDealsDamageTo::PlayerRef(player)) = damage.to.as_deref()
+                && matches!(**player, ast::PlayerRef::EnchantedPlayer(_))
+                && only(trigger, &["what", "combat", "to"])
+                && damage.combat != Some(false)
+            {
+                let recipient = player_match(player).ok_or_else(|| trigger_field(name, "to"))?;
+                let event = EventPattern::DealsDamage {
+                    source: subject(card, &damage.what)?,
+                    combat: damage.combat == Some(true),
+                    recipient: Some(recipient),
+                    permanent_recipient: None,
+                };
+                return Ok((event, None));
+            }
             let to_any = matches!(damage.to.as_deref(), Some(ast::TriggerDealsDamageTo::Any));
             let to_opponent = damage_to_opponent(damage);
             let to_one_player = to_any && damage.grouping.is_none() && damage.recipients.is_none();
@@ -733,7 +815,7 @@ pub(super) fn pattern(
             let typed = if combat_any || source_damage || to_opponent {
                 what.and_then(|what| {
                     Ok(EventPattern::DealsDamage {
-                        source: lower_damage_subject(card, &what)?,
+                        source: lower_damage_subject(card, &what, to_opponent && damage.combat == Some(true))?,
                         combat: damage.combat == Some(true),
                         recipient: Some(if to_opponent {
                             PlayerExpr::opponents(Context::Triggered)
@@ -763,14 +845,31 @@ pub(super) fn pattern(
                 }))
             })
         }
-        // CR 508.2a, 508.4: only declared attackers, across all destinations.
-        T::Attacks(attack) if attack.grouping.is_some() => {
+        // CR 508.3a, 603.2c: one declaration across all destinations.
+        // An explicitly required source is separate from the other attackers.
+        T::Attacks(attack) if attack.grouping.is_some() || attack.alongside.is_some() => {
             typed_fields(trigger)?;
+            let (filter, count, including) = if let Some(others) = &attack.alongside {
+                let reject = || trigger_field(name, "alongside");
+                let mut shape = (*others.filter).clone();
+                if shape.other.take() != Some(true)
+                    || !Shape::Attacker.holds(&shape)
+                    || others.count.op != ast::ComparisonOp::Ge
+                {
+                    return Err(reject());
+                }
+                let (_, value) = control::compare_fixed(&others.count)?;
+                let count = value.to_u32().filter(|n| *n > 0).ok_or_else(reject)?;
+                (others.filter.as_ref(), count, Some(Pred::source()))
+            } else {
+                (grouped_attackers(&attack.what)?, 1, None)
+            };
             Ok(EventPattern::AttackDeclaration {
                 player: PlayerExpr::EachPlayer,
-                attackers: crate::operands::lower_event_filter(grouped_attackers(&attack.what)?)?,
+                attackers: lower_event_filter(filter)?,
+                including,
                 cmp: kir::Cmp::AtLeast,
-                count: 1,
+                count,
                 defender: None,
                 per_defender: false,
             })
@@ -822,6 +921,7 @@ pub(super) fn pattern(
             Ok(EventPattern::AttackDeclaration {
                 player: you(),
                 attackers: Pred::default(),
+                including: None,
                 cmp: kir::Cmp::AtLeast,
                 count: 1,
                 defender: None,
@@ -829,20 +929,11 @@ pub(super) fn pattern(
             }),
             &none,
         ),
-        T::Cast(cast) => tiers(None, cast_trigger(cast), &none),
+        T::Cast(cast) => tiers(None, cast_trigger(cast, Context::Triggered), &none),
         T::Copy(copy) => tiers(None, copy_trigger(copy), &none),
         T::Plays(plays) => tiers(None, plays_trigger(plays), &none),
         T::Draws(draw) => {
-            let typed = match selector(&draw.who) {
-                None => Err(trigger_field(name, "who")),
-                Some(_) => match draw.who.as_ref() {
-                    ast::PlayerRef::You(_) => Ok(you()),
-                    ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::opponents(Context::Triggered)),
-                    ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
-                    _ => Err(unsupported("trigger.who", "unsupported drawing player")),
-                }
-                .map(|player| EventPattern::Draws { player }),
-            };
+            let typed = player_match(&draw.who).map(|player| EventPattern::Draws { player }).ok_or_else(|| trigger_field(name, "who"));
             tiers(None, typed, &none)
         }
         T::Variant37(phase) => {
@@ -866,6 +957,8 @@ pub(super) fn pattern(
             let typed = step.and_then(|step| {
                 use ast::TriggerVariant37Whose::TurnOwner as Whose;
                 let active = match *phase.whose {
+                    ast::TriggerVariant37Whose::PlayerRef(ref who) if matches!(**who, ast::PlayerRef::EnchantedPlayer(_)) =>
+                        player_match(who).ok_or_else(|| trigger_field(name, "whose"))?,
                     Whose(ast::TurnOwner::Your) => you(),
                     Whose(ast::TurnOwner::EachPlayer) => PlayerExpr::EachPlayer,
                     Whose(ast::TurnOwner::EachOpponent) => {
@@ -882,14 +975,15 @@ pub(super) fn pattern(
             });
             tiers(None, typed, &none)
         }
-        // CR 603.2: "put into a graveyard from anywhere other than the
-        // battlefield" is a move the battlefield events don't own.
+        // CR 603.6c: "from anywhere" uses the destination even when the
+        // card came from the battlefield. An explicit exclusion narrows it.
         T::PutIntoGraveyard(put)
             if put.not_from.is_some()
                 || matches!(*put.from, ast::TriggerPutIntoGraveyardFrom::Anywhere) =>
         {
             tiers(None, Err(unbound()), &|| {
                 let not_from = match put.not_from.as_deref() {
+                    None => None,
                     Some(ast::ZoneRef {
                         zone: ast::Zone::Battlefield,
                         position: None,
@@ -901,42 +995,89 @@ pub(super) fn pattern(
                 if !matches!(*put.from, ast::TriggerPutIntoGraveyardFrom::Anywhere) {
                     return moves_reject("from");
                 }
-                let to = rules::cast_origin(&put.to).filter(|to| to.is_graveyard());
-                if to.is_none() {
-                    return moves_reject("to");
+                let unread = trigger.first_unread_field(&["what", "from", "to", "notFrom", "grouping"]);
+                let mut object = moved_card(&put.what, unread)?;
+                // CR 400.3: the graveyard belongs to the card's owner,
+                // even if another player controlled the permanent.
+                use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+                let mut destination = put.to.as_ref().clone();
+                if matches!(destination.owner.as_deref(), Some(Owner::AnOpponent)) {
+                    destination.owner = None;
+                    object.0.push(Atom::OwnedBy {
+                        player: PlayerExpr::opponents(Context::Triggered),
+                    });
                 }
-                let unread = trigger.first_unread_field(&["what", "from", "to", "notFrom"]);
-                Ok(Some(EventPattern::Moves {
-                    object: moved_card(&put.what, unread)?,
+                let Some(to) = rules::cast_origin(&destination).filter(|to| to.is_graveyard()) else {
+                    return moves_reject("to");
+                };
+                if put.grouping.is_some() && not_from.is_some() {
+                    return moves_reject("notFrom");
+                }
+                Ok(Some(group_if_needed(EventPattern::Moves {
+                    object,
                     from: None,
                     not_from,
-                    to,
-                }))
+                    to: Some(to),
+                }, put.grouping.is_some())))
             })
         }
         T::PutIntoGraveyard(_) => tiers(None, Err(unbound()), &|| single(trigger)),
+        T::PutIntoZone(_) => tiers(None, Err(unbound()), &|| single(trigger)),
         // CR 603.10a: "a card leaves your graveyard".
         T::LeavesZone(leaves) => tiers(None, Err(unbound()), &|| {
             let from = rules::cast_origin(&leaves.from).filter(|from| from.is_graveyard());
             if from.is_none() {
                 return moves_reject("from");
             }
-            let unread = trigger.first_unread_field(&["what", "from"]);
-            Ok(Some(EventPattern::Moves {
+            let unread = trigger.first_unread_field(&["what", "from", "grouping"]);
+            Ok(Some(group_if_needed(EventPattern::Moves {
                 object: moved_card(&leaves.what, unread)?,
                 from,
                 not_from: None,
                 to: None,
-            }))
+            }, leaves.grouping.is_some())))
         }),
         T::Enters(enters) if enters.grouping.is_some() && only(trigger, &["what", "grouping"]) => {
-            Ok(EventPattern::Grouped {
-                pattern: Box::new(EventPattern::Enters {
-                    object: subject(card, &enters.what)?,
-                }),
-                by: kir::EventGroupBy::Event,
-            })
+            Ok(group_if_needed(EventPattern::Enters {
+                from: None,
+                object: subject(card, &enters.what)?,
+                created: false,
+            }, true))
         }
+        // CR 111.2, 701.7a: the creator owns each token it creates, and the
+        // token enters at once, so "you create a [filtered] token" is the
+        // creation of a token you own (never a resolving spell copy, CR
+        // 111.13); "one or more" groups one create event (608.2f).
+        T::CreatesToken(created) => tiers(None, Err(unbound()), &|| {
+            let reject = |detail: &str| {
+                Err(unsupported(
+                    "compose.block",
+                    format!("trigger:creates-token:{detail}"),
+                ))
+            };
+            if let Some(field) = trigger.first_unread_field(&["who", "what", "grouping"]) {
+                return reject(field);
+            }
+            if !matches!(created.who.as_ref(), ast::PlayerRef::You(_)) {
+                return reject("who");
+            }
+            if !matches!(created.what.as_ref(), ast::ObjectRef::Filter(_)) {
+                return reject("what");
+            }
+            let mut object = subject(card, &created.what)?;
+            if !object.0.contains(&Atom::Token) {
+                object.0.push(Atom::Token);
+            }
+            object.0.push(Atom::OwnedBy { player: you() });
+            Ok(Some(group_if_needed(
+                EventPattern::Enters {
+                    from: None,
+                    object,
+                    created: true,
+                },
+                created.grouping.is_some(),
+            )))
+        }),
         T::Enters(enters) => {
             let what = object(&enters.what);
             let attached = match what {
@@ -999,6 +1140,14 @@ pub(super) fn pattern(
                 }))
             })
         }
+        T::BecomesClassLevel(change) => tiers(
+            None,
+            Ok(EventPattern::BecomesStatus {
+                object: Pred::source(),
+                status: kir::ObjectStatus::ClassLevel(class::level(change.level)?),
+            }),
+            &none,
+        ),
         T::BecomesStatus(change) if change.status == ast::TriggerBecomesStatusStatus::Monstrous => {
             tiers(None, Err(unbound()), &|| {
                 if !only(trigger, &["what", "status"])
@@ -1012,6 +1161,19 @@ pub(super) fn pattern(
                 }))
             })
         }
+        // CR 709.5h: "When you unlock this door": this half gets its unlocked
+        // designation, as the Room enters or later.
+        T::UnlocksDoor(unlock) => match card.door {
+            Some(half) if matches!(unlock.who.as_ref(), ast::PlayerRef::You(_)) => {
+                Ok(EventPattern::BecomesStatus {
+                    object: Pred::source(),
+                    status: kir::ObjectStatus::Designated(kir::ObjectDesignation::Unlocked {
+                        half,
+                    }),
+                })
+            }
+            _ => Err(trigger_field(name, "who")),
+        },
         T::Variant33(face_up) => {
             let attached = match object(&face_up.what) {
                 Some(Subject::Source) => Some(EventPattern::BecomesStatus {
@@ -1027,6 +1189,17 @@ pub(super) fn pattern(
         T::AnyOf(any) => tiers(None, Err(unbound()), &|| {
             if !only(trigger, &["events"]) || any.events.len() < 2 {
                 return Ok(None);
+            }
+            // An entry status beside another event is not read yet.
+            for (index, event) in any.events.iter().enumerate() {
+                if let T::Enters(enters) = event
+                    && (enters.tapped.is_some() || enters.untapped.is_some())
+                {
+                    let field = if enters.tapped.is_some() { "tapped" } else { "untapped" };
+                    let mut failure = trigger_field(event.tag(), field);
+                    failure.path = format!("abilities.trigger.events[{index}].{}", failure.path);
+                    return Err(failure);
+                }
             }
             // Same-kind object alternatives are one predicate, preserving a
             // scalar subject and the exact role of that primitive event.
@@ -1069,6 +1242,7 @@ pub(super) fn pattern(
             Ok(Some(EventPattern::LeavesBattlefield {
                 object: subject(card, &leaves.what)?,
                 without_dying: leaves.without_dying.is_some(),
+                to: None,
             }))
         }),
         // CR 509.3a, 509.3b: a block or a blocking pair.
@@ -1374,6 +1548,44 @@ fn event_alternative(first: EventPattern, second: EventPattern) -> EventPattern 
     }
 }
 
+/// CR 603.8: the body of a state trigger, which names no event and so no
+/// [`pattern`]; `None` for every event trigger.
+pub(super) fn state(trigger: &ast::Trigger) -> Option<&ast::TriggerState> {
+    match trigger {
+        ast::Trigger::State(state) => Some(state),
+        _ => None,
+    }
+}
+
+/// CR 113.6, 113.6k: the zones the alternatives of `trigger` function from,
+/// in printed order. "When you cast this spell and whenever this creature
+/// attacks" functions on the stack for the first event and on the battlefield
+/// for the second, so it lowers to one ability per zone ([`in_zone`]).
+pub(super) fn zones(card: &Card<'_>, trigger: &ast::Trigger) -> Vec<FunctioningZone> {
+    let mut zones = vec![];
+    // An event no row reads rejects where the ability lowers it.
+    if let Ok((pattern, _)) = pattern(card, trigger) {
+        for zone in pattern
+            .alternatives()
+            .filter_map(EventPattern::functioning_zone)
+        {
+            if !zones.contains(&zone) {
+                zones.push(zone);
+            }
+        }
+    }
+    zones
+}
+
+/// The alternatives of `pattern` that function from `zone` ([`zones`]).
+pub(super) fn in_zone(pattern: &EventPattern, zone: FunctioningZone) -> Option<EventPattern> {
+    pattern
+        .alternatives()
+        .filter(|event| event.functioning_zone() == Some(zone))
+        .cloned()
+        .reduce(event_alternative)
+}
+
 /// CR 700.4, 603.10a: a filtered creature death a typed row admits: a
 /// creature you control, optionally another, nontoken or non-Spirit one.
 fn creature_death(what: &Subject<'_>) -> Option<(Pred, bool)> {
@@ -1471,29 +1683,15 @@ fn blocking_pair(
     Ok(Some((source, other)))
 }
 
-/// The event player "you", "an opponent" or "a player" (CR 109.5, 102.3).
+/// The event actor or recipient (CR 109.5, 102.3, 303.4m).
 fn player_match(who: &ast::PlayerRef) -> Option<PlayerExpr> {
     match who {
+        ast::PlayerRef::EnchantedPlayer(_) => Some(PlayerExpr::Is {
+            who: kir::Ref::AttachedPlayer,
+        }),
         ast::PlayerRef::You(_) => Some(PlayerExpr::you(Context::Triggered)),
         ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::opponents(Context::Triggered)),
         ast::PlayerRef::APlayer(_) => Some(PlayerExpr::EachPlayer),
-        _ => None,
-    }
-}
-
-/// "a [filter]": exactly one object, with no quantity qualifier.
-fn one(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
-    let ast::ObjectRef::Filter(what) = what else {
-        return None;
-    };
-    match what.as_ref() {
-        ast::ObjectRefFilter {
-            filter,
-            count,
-            up_to: None,
-            group_constraints: None,
-            random: None,
-        } if matches!(count.as_ref(), ast::Amount::Fixed(n) if n.value == 1) => Some(filter),
         _ => None,
     }
 }
@@ -1512,10 +1710,20 @@ fn moves_reject<T>(detail: &str) -> Result<T, Failure> {
     ))
 }
 
-/// CR 603.2, 603.10a: the card a move between zones other than the
-/// battlefield names, matched on its printed card filter; `unread` is the
-/// first printed field the move does not read. A source card names no move
-/// here (CR 603.6c, 702.29c own those).
+/// CR 603.2c: “one or more” observes one simultaneous publication.
+fn group_if_needed(pattern: EventPattern, grouped: bool) -> EventPattern {
+    if grouped {
+        EventPattern::Grouped {
+            pattern: Box::new(pattern),
+            by: kir::EventGroupBy::Event,
+        }
+    } else {
+        pattern
+    }
+}
+
+/// CR 108.2, 111.6–8, 704.5d–e: a token or copy can reach a graveyard
+/// before state-based actions. Only a card matches, in every alternative.
 fn moved_card(what: &ast::ObjectRef, unread: Option<&str>) -> Result<kir::Pred, Failure> {
     if let Some(field) = unread {
         return moves_reject(field);
@@ -1523,7 +1731,10 @@ fn moved_card(what: &ast::ObjectRef, unread: Option<&str>) -> Result<kir::Pred, 
     let Some(filter) = one(what).and_then(card_filter) else {
         return moves_reject("what");
     };
-    lower_event_filter(&filter)
+    // Preserve the card class consumed by card_filter across the whole predicate.
+    let mut object = lower_event_filter(&filter)?;
+    object.0.push(Atom::NotToken);
+    Ok(object)
 }
 
 /// CR 701.9a, 702.29a: "[player] discards [a filtered card]" (`cycled`
@@ -1680,7 +1891,7 @@ fn gate_reject(detail: &str) -> Failure {
 /// - `look_back`: a death, sacrifice or other leaves-the-battlefield event,
 ///   alone or in a "one or more" group, whose gate would be read before the
 ///   event (CR 603.10a);
-/// - `cast`: a cast event (CR 601.2i);
+/// - `cast`: the cast of a spell other than this one (CR 601.2i);
 /// - `designation`, `source_state` and `predicate`: a player designation
 ///   such as the monarch (CR 726), the source's own status, counters or
 ///   zone, or any other condition the reader can't read at this event.
@@ -1712,7 +1923,7 @@ fn gated(
     if pattern.looks_back() {
         return Err(gate_reject("look_back"));
     }
-    if pattern.observes_cast() {
+    if pattern.observes_cast() && !pattern.casts_source() {
         return Err(gate_reject("cast"));
     }
     let source = |what: &ast::ObjectRef| {
@@ -1805,21 +2016,25 @@ pub(super) fn intervening(
         {
             return Err(reject("is_filter:departure_card"));
         }
-        // CR 603.4, 608.2h: a negative source type test needs the source's
-        // facts. Keep the negation inside the object predicate.
+        // CR 603.4, 603.10a, 608.2h: negate the characteristic of
+        // the bound object, never the existence of the object itself.
         if let ast::Condition::Not(negated) = clause
             && let ast::Condition::IsFilter(is) = negated.of.as_ref()
-            && is.time.is_none()
             && is.filter.cls != Some(ast::ObjectFilterCls::Card)
-            && source(&is.what)
-            && let [kir::Atom::Type { kind }] =
-                crate::operands::lower_object_filter(&is.filter, you.clone())?
-                    .0
-                    .as_slice()
+            && (is.time.is_some() && is.filter.with_ability.is_some()
+                || is.time.is_none() && source(&is.what))
         {
+            let filter = crate::operands::lower_object_filter(&is.filter, you.clone())?;
+            let atom = match (is.time.is_some(), filter.0.as_slice()) {
+                (false, [kir::Atom::Type { kind }]) => kir::Atom::NotType { kind: *kind },
+                (true, [kir::Atom::Keyword { keyword }]) => {
+                    kir::Atom::NotKeyword { keyword: *keyword }
+                }
+                _ => return Ok(None),
+            };
             return Ok(Some(kir::Cond::Satisfies {
-                object: object(&format!("{path}/of/what"), &is.what, false)?,
-                filter: kir::Pred(vec![kir::Atom::NotType { kind: *kind }]),
+                object: object(&format!("{path}/of/what"), &is.what, is.time.is_some())?,
+                filter: kir::Pred(vec![atom]),
             }));
         }
         Ok(None)
@@ -1829,7 +2044,7 @@ pub(super) fn intervening(
         resolved: None,
         event_pattern: Some(pattern),
         set: &set,
-        amount: &|_| Err(reject("amount")),
+        amount: &|_, _| Err(reject("amount")),
         reject: &reject,
         object: Some(&object),
         at: condition::ReadAt::Source,
@@ -1862,4 +2077,27 @@ fn names_permanent(filter: &ast::ObjectFilter) -> bool {
         && all
             .iter()
             .any(|f| f.cls.is_some() || f.types.is_some() || f.subtypes.is_some())
+}
+
+/// CR 603.6c, 109.2: "[a permanent] is put into exile [from the
+/// battlefield]": the destination of a leaves-the-battlefield event, exile
+/// only. Without "from", the subject must be a permanent: no "card" class
+/// and no zone in its filter.
+pub(super) fn leave_destination(put: &ast::TriggerPutIntoZone) -> Option<kir::HistoryZone> {
+    use ast::ObjectFilterZoneChangeHistoryFrom as From;
+    let permanent = match put.what.as_ref() {
+        ast::ObjectRef::Filter(f) => f.filter.cls.is_none() && f.filter.zone.is_none(),
+        _ => true,
+    };
+    let from_battlefield = match put.from.as_deref() {
+        Some(From::ZoneRef(zone)) => {
+            zone.zone == ast::Zone::Battlefield && zone.owner.is_none() && zone.position.is_none()
+        }
+        Some(From::Anywhere) => false,
+        None => permanent,
+    };
+    if !from_battlefield || put.from_any_of.is_some() {
+        return None;
+    }
+    crate::rules::cast_origin(&put.to).filter(|zone| *zone == kir::HistoryZone::Exile)
 }

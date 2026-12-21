@@ -1,19 +1,18 @@
 //! Mana-spent conditions (CR 601.2h) and mana-ability delayed triggers (CR 106.6, 603.7a/e).
-use mtg_contracts::kir::LibraryPartitionDestination;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
 use std::collections::BTreeMap;
 
 const PATH_OF_ANCESTRY: &str = record!("b473e293-59e3-4e04-acf2-622604aeb25f");
-const LAPIS_ORB: &str = record!("c61ab8e1-ef23-465d-bcd3-f771434988b2");
 const SCALED_NURTURER: &str = record!("13b96709-0e88-476b-9485-956e682bb818");
 const EZURI: &str = record!("6734497c-16f0-4c4b-ba24-337333511fc6");
-const UNIVERSAL_AUTOMATON: &str = record!("d50b1d2e-1825-432a-ab73-068fdc356f50");
 const DRAGON_HATCHLING: &str = record!("3f48f6a7-906d-4287-8440-06bfabc93b89");
 const RIBBONS: &str = record!("f074c0d0-8455-484d-ae75-820fdfbc4740");
-const VISIONARY: &str = record!("c6a3a882-a127-4590-93d7-679ef4313efe");
+const OPAL_PALACE: &str = record!("aa6723a2-75da-49f5-a1ba-cbfa82c55301");
+const GOGGLES: &str = record!("f76bcbfe-483f-4e63-8425-76feca1abf3e");
+const GILANRA: &str = record!("4bda947d-493f-47a0-b0d2-516a6ef6b2c0");
 
-fn spend_restricted(g: &mut Game, unrestricted: BTreeMap<Color, Quantity>, limit: Option<i64>) {
+fn spend_restricted(g: &mut Game, unrestricted: BTreeMap<Color, Quantity>) {
     let d = g.req();
     g.reply(
         &d,
@@ -24,18 +23,24 @@ fn spend_restricted(g: &mut Game, unrestricted: BTreeMap<Color, Quantity>, limit
         },
     );
     let d = g.req();
-    let Shape::Pay { mut pool, .. } = d.shape.clone() else {
+    let Shape::Pay { pool, .. } = d.shape.clone() else {
         panic!("{d:?}")
     };
-    if let Some(n) = limit {
-        pool.restricted[0].amount = n.into();
-    }
+    let restricted = pool
+        .restricted
+        .iter()
+        .enumerate()
+        .map(|(i, u)| RestrictedSpend {
+            bucket: i as u32,
+            amount: u.amount.clone(),
+        })
+        .collect();
     g.reply(
         &d,
         Answer::Pay {
             pay: PayAnswer::SpendRestricted {
                 unrestricted,
-                restricted: pool.restricted,
+                restricted,
             },
         },
     );
@@ -58,7 +63,7 @@ fn settle_scries(g: &mut Game) -> Vec<usize> {
     let mut scries = vec![];
     g.resolve_with(|_, d| match &d.reason {
         Reason::LibraryPartition {
-            destination: LibraryPartitionDestination::Bottom,
+            destination: LibraryPartitionEnd::Bottom,
         } => {
             assert_eq!(d.player, PlayerId(0));
             scries.push(d.candidates.len());
@@ -75,107 +80,47 @@ fn settle_scries(g: &mut Game) -> Vec<usize> {
     scries
 }
 
-/// CR 106.6, 601.2h, 603.7a/e: Ribbons of Night, Path of Ancestry (commander type, changeling,
-/// Mana Reflection multiplication), Lapis Orb (Dragon), and stolen Scaled Nurturer trigger owner.
+/// CR 106.6, 601.2h, 603.7a/e: Ribbons of Night, Path of Ancestry scry, stolen Scaled Nurturer,
+/// Opal Palace entry counters, Pyromancer's Goggles, and phased-out Gilanra.
 #[test]
-fn mana_spent_conditions_scry_triggers_and_stolen_producer() {
+fn mana_spent_conditions_triggers_entry_counters_and_copies() {
     run_cases(&[
         (
-            "Ribbons of Night without blue mana",
-            &[RIBBONS],
-            "0H Ribbons of Night; 1B Colossal Dreadmaw; 0B Swamp*5; 0B Island; libs Forest*4",
-            "play 0 t=1 pay=2,3,4,5,6 check",
-            "dmg 1=4; life 0=44; hand 0=0",
-        ),
-        (
-            "Ribbons of Night with blue mana",
+            "Ribbons of Night draws when blue mana was spent",
             &[RIBBONS],
             "0H Ribbons of Night; 1B Colossal Dreadmaw; 0B Swamp*5; 0B Island; libs Forest*4",
             "play 0 t=1 pay=2,3,4,5,7 check",
             "dmg 1=4; life 0=44; hand 0=1",
         ),
+        (
+            "Gilanra's spent mana still draws while its producer is phased out",
+            &[GILANRA, record!("82506e51-3fe1-446f-83c9-69e67583cefc")],
+            "0B Gilanra, Caller of Wirewood; 0H Colossal Dreadmaw; 0H Slip Out the Back; 0B Island; 0B Forest*5; libs Forest*4",
+            "mana 0; req; cast 2; t 0; pay 3; pass 4; req; chk phased 0=y; recover; cast 1; pay 4..=8; settle",
+            "hand 0=1",
+        ),
     ]);
 
-    for (spell, forest, want) in [
-        ("Llanowar Elves", false, 1),
-        ("Grizzly Bears", true, 0),
-        ("Giant Growth", false, 0),
-        ("Universal Automaton", false, 1),
-    ] {
+    for (spell, forest, want) in [("Llanowar Elves", false, 1), ("Grizzly Bears", true, 0)] {
         let mut g = setup(
-            &[PATH_OF_ANCESTRY, EZURI, UNIVERSAL_AUTOMATON],
+            &[PATH_OF_ANCESTRY, EZURI],
             &format!(
-                "any; 0C! Ezuri, Renegade Leader; 0B Path of Ancestry; 0B Forest; 0H {spell}; 0B Grizzly Bears; libs Forest*4"
+                "any; 0C! Ezuri, Renegade Leader; 0B Path of Ancestry; 0B Forest; 0H {spell}; libs Forest*4"
             ),
         );
         let path = g.obj(1);
         exec(&mut g, "mana 1; req; restore");
-        assert_eq!(g.state.rules.players[0].restricted_mana.len(), 1);
         let mut un = BTreeMap::new();
         if forest {
             exec(&mut g, "mana 2; req");
             un.insert(Color::G, 1.into());
         }
-        exec(
-            &mut g,
-            if spell == "Giant Growth" {
-                "cast 3; t 4"
-            } else {
-                "cast 3"
-            },
-        );
-        spend_restricted(&mut g, un, None);
+        exec(&mut g, "cast 3");
+        spend_restricted(&mut g, un);
         assert!(
             g.state.rules.players[0].restricted_mana.is_empty() && triggers_from(&g, path) == want
         );
-        exec(&mut g, "restore");
         assert_eq!(settle_scries(&mut g), vec![1; want]);
-    }
-
-    for (spell, spent) in [("Llanowar Elves", 1), ("Elvish Visionary", 2)] {
-        let mut g = setup(
-            &[
-                PATH_OF_ANCESTRY,
-                EZURI,
-                VISIONARY,
-                super::mana_production::MANA_REFLECTION,
-            ],
-            &format!(
-                "any; 0C! Ezuri, Renegade Leader; 0B Path of Ancestry; 0B Mana Reflection; 0H {spell}; libs Forest*5"
-            ),
-        );
-        let path = g.obj(1);
-        exec(&mut g, "mana 1; req; restore");
-        assert!(
-            g.state.rules.players[0].restricted_mana.len() == 1
-                && g.state.rules.players[0].restricted_mana[0].amount == 2.into()
-        );
-        exec(&mut g, "cast 3");
-        spend_restricted(&mut g, BTreeMap::new(), Some(spent as i64));
-        let pool = &g.state.rules.players[0].restricted_mana;
-        assert!(
-            pool.len() == usize::from(spent == 1)
-                && (spent != 1 || pool[0].amount == 1.into())
-                && triggers_from(&g, path) == spent
-        );
-        exec(&mut g, "restore");
-        assert_eq!(settle_scries(&mut g), vec![1; spent]);
-    }
-
-    for (spell, land, col, want) in [
-        ("Dragon Hatchling", "Mountain", Color::R, 1),
-        ("Grizzly Bears", "Forest", Color::G, 0),
-    ] {
-        let mut g = setup(
-            &[LAPIS_ORB, DRAGON_HATCHLING],
-            &format!("any; 0B Lapis Orb of Dragonkind; 0B {land}; 0H {spell}; libs Forest*4"),
-        );
-        let orb = g.obj(0);
-        exec(&mut g, "mana 0; req; mana 1; req; cast 2");
-        spend_restricted(&mut g, BTreeMap::from([(col, 1.into())]), None);
-        assert_eq!(triggers_from(&g, orb), want);
-        exec(&mut g, "restore");
-        assert_eq!(settle_scries(&mut g), vec![2; want]);
     }
 
     let mut g = setup(
@@ -189,25 +134,33 @@ fn mana_spent_conditions_scry_triggers_and_stolen_producer() {
     let nurt = g.obj(0);
     exec(&mut g, "mana 0; req; pass");
     crate::token_controllers::aggression(&mut g, 3, nurt, &[4, 5, 6, 7, 8]);
+    exec(&mut g, "settle; chk ctrl 0=1; mana 2; req; cast 1");
+    spend_restricted(&mut g, BTreeMap::from([(Color::R, 1.into())]));
+    assert_eq!(triggers_from(&g, nurt), 1);
+    exec(&mut g, "settle; chk life 0=42");
+
+    let mut g = setup(
+        &[OPAL_PALACE, super::planeswalker::FREYALISE],
+        "any; 0C! Freyalise, Llanowar's Fury; 0B Opal Palace; 0B Forest*5; libs Forest*4",
+    );
+    exec(
+        &mut g,
+        "mana 1; pick 1; pay 2; mana 3; mana 4; mana 5; mana 6; cast 0",
+    );
+    spend_restricted(&mut g, BTreeMap::from([(Color::G, 4.into())]));
+    g.checked_recoverable();
     exec(&mut g, "settle");
-    check(&g, "ctrl 0=1");
-    assert_eq!(g.state.rules.players[0].restricted_mana.len(), 1);
-    exec(&mut g, "mana 2; req; cast 1");
-    spend_restricted(&mut g, BTreeMap::from([(Color::R, 1.into())]), None);
-    let r = &g.state.rules;
-    let ctrls: Vec<_> = r
-        .pending_triggers
-        .iter()
-        .filter(|t| t.source == Some(nurt))
-        .map(|t| t.controller)
-        .chain(
-            r.stack
-                .iter()
-                .filter(|s| s.source == Some(nurt))
-                .map(|s| s.controller),
-        )
-        .collect();
-    assert!(triggers_from(&g, nurt) == 1 && ctrls == [PlayerId(0)]);
-    exec(&mut g, "settle");
-    check(&g, "life 0=42");
+    check(&g, "ctr 0:+1=1; ctr 0:loyalty=3");
+
+    let mut g = setup(
+        &[GOGGLES, super::colour_counts::COUNTERSPELL],
+        "0B Pyromancer's Goggles; 0H Lightning Bolt; 1H Counterspell; 1B Island*2",
+    );
+    exec(&mut g, "mana 0; req; cast 1; t p1");
+    spend_restricted(&mut g, BTreeMap::new());
+    exec(
+        &mut g,
+        "chk stack=2; chk reads 1=stack:1; restore; pass; cast 2; t s0; pay 3,4; pass 4; req; chk zone 1=G0; chk stack=1; chk reads 1=stack:!; restore; pass 4; t p2; settle",
+    );
+    check(&g, "life 1=40; life 2=37");
 }

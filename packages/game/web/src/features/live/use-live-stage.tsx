@@ -1,0 +1,180 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CenterStage, Gallery, type GalleryDisplay, type LibraryPlacement, type PlayCard, type PlayPile, type PlayStage } from '@multiverse/game-ui';
+import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
+import { stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
+import type { AutoPayRun, paymentSources } from '../../decisions/payment.ts';
+import { askedPrompt, detailNote, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
+import type { TablePairing } from '../../decisions/table-pairing.ts';
+import type { LiveTableModel } from '../../presentation/live-play.ts';
+import type { View } from '../../presentation/live-printings.ts';
+import { NO_CARDS, sourceName, type BrowseState } from './live-table-model.ts';
+import styles from './LivePlayTable.module.css';
+
+/** Off-table cards to pick from open in a grid from this many. */
+const GALLERY_FROM = 5;
+
+export interface LiveStageInput {
+  readonly model: LiveTableModel;
+  readonly view: View;
+  readonly request: DecisionRequest | null;
+  readonly asked: DecisionRequest | null;
+  readonly explanation: DecisionContext | null;
+  readonly current: boolean;
+  readonly identity: string;
+  readonly requestKey: string;
+  readonly library: LibraryLayout | null;
+  readonly pick: TablePick | null;
+  readonly pairing: TablePairing | null;
+  readonly passing: boolean;
+  readonly forcing: boolean;
+  readonly sources: ReturnType<typeof paymentSources>;
+  readonly running: AutoPayRun | null;
+  readonly aliases: ReadonlyMap<string, string>;
+  readonly reachable: ReadonlySet<string>;
+  readonly cards: ReadonlyMap<string, PlayCard>;
+  readonly cardAt: (id: string) => PlayCard | undefined;
+  readonly chipNames: ReadonlyMap<string, string>;
+  readonly focus: string | null;
+  readonly gallery: GalleryDisplay;
+  readonly onGalleryChange?: ((display: GalleryDisplay) => void) | undefined;
+  readonly browse: BrowseState | null;
+  readonly setBrowse: (next: BrowseState | null) => void;
+  readonly send: (picks: TableDraft) => boolean;
+  readonly respond: (response: DecisionCompletion['response']) => boolean;
+}
+
+/** Library CenterStage, decision Gallery and browsed pile views. */
+export function useLiveStage({
+  model, view, request, asked, explanation, current, identity, requestKey, library, pick, pairing,
+  passing, forcing, sources, running, aliases, reachable, cards, cardAt, chipNames, focus,
+  gallery, onGalleryChange, browse, setBrowse, send, respond,
+}: LiveStageInput) {
+  const pileCards = model.pileCards;
+  // The library panel's arrangement or chosen cards, and whether it is
+  // set aside to show the table.
+  const [shelf, setShelf] = useState<{ identity: string; placement: LibraryPlacement; chosen: readonly string[]; hidden: boolean } | null>(null);
+  const shelved = library ? shelf?.identity === identity ? shelf
+    : { identity, placement: library.mode === 'arrange' ? library.start : {}, chosen: [], hidden: false } : null;
+  const shelfDraft = library && shelved ? library.mode === 'arrange' ? library.draft(shelved.placement) : library.draft(shelved.chosen) : null;
+  // A partition's arrangement answers core's follow-up orders of its top
+  // and bottom groups when their cards are exactly those groups: each group
+  // once, and a refused attempt (`tried`) leaves that order to the player.
+  const kept = useRef<{ staged: StagedLibrary; tried: string } | null>(null);
+  const carried = current && asked && kept.current && kept.current.tried !== requestKey ? stagedOrder(asked, kept.current.staged) : null;
+
+  useEffect(() => {
+    if (!current || !asked) return;
+    if (carried) {
+      const group = asked.reason.reason === 'order_library_top' ? 'top' : 'bottom';
+      kept.current = { staged: { ...kept.current!.staged, [group]: [] }, tried: requestKey };
+      respond(carried);
+    } else if (asked.reason.reason !== 'library_partition' && kept.current?.tried !== requestKey) kept.current = null;
+  });
+
+  /** Sends the panel's answer, or a stage's lone card's placement. */
+  function libraryDone(placement?: LibraryPlacement) {
+    if (!library || !shelved || !shelfDraft) return;
+    const arranged = placement ?? (library.mode === 'arrange' ? shelved.placement : null);
+    const staged = library.mode === 'arrange' && arranged ? library.staged(arranged) : null;
+    kept.current = staged && { staged, tried: '' };
+    if (!send(library.mode === 'arrange' && arranged ? library.draft(arranged) : shelfDraft)) kept.current = null;
+  }
+
+  // Scry, surveil, orders and a few looked-at cards show on the centred
+  // stage, titled by count or by core's prompt; the table, set aside, keeps the draft.
+  // Answered, it closes: the draft outlives its decision while another player acts.
+  const stageAs = library?.stage && shelved && request ? library.stage : null;
+  const onStage = stageAs && library;
+  const stageTitle = stageAs ? stageAs.title ?? (explanation && askedPrompt(request!, explanation)) ?? '' : '';
+  // Where the pile not chosen goes, under the question.
+  const stageDetail = onStage && onStage.piles && explanation ? detailNote(explanation) : null;
+  // A lone card whose every row has a move takes it straight from the bar.
+  const lone = onStage?.mode === 'arrange' && onStage.rows.length > 1 && onStage.rows.every((row) => row.put)
+    ? onStage.rows.flatMap((row) => shelved!.placement[row.id] ?? []) : [];
+  const toggleStage = () => { if (shelved) setShelf({ ...shelved, hidden: !shelved.hidden }); };
+  const stageSource = onStage ? explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null : null;
+
+  if (browse?.served && browse.served !== requestKey) setBrowse(null);
+  // A browsed pile belongs to the board it was opened on.
+  useEffect(() => setBrowse(null), [focus]);
+  // The decision whose Gallery is set aside to show the table.
+  const [galleryAway, setGalleryAway] = useState<string | null>(null);
+  // The open Gallery's tile copies, by member (read by the adapter).
+  const tileCopies = useRef<ReadonlyMap<string, readonly string[]>>(new Map());
+
+  const allPiles = useMemo(() => [...model.piles, ...(model.opponents ?? []).flatMap((seat) => seat.piles ?? [])], [model]);
+  const pileTitle = (pile: PlayPile) => pile.seat ? `${chipNames.get(pile.seat) ?? 'Seat'}, ${pile.label}` : pile.label;
+  const browsed = browse ? allPiles.find((pile) => pile.id === browse.pile) ?? null : null;
+  const galleryIds = useMemo(() => {
+    if (!pick || !asked || !request || asked.reason.reason === 'priority' || passing || forcing || pairing || sources || running) return [];
+    const seen = new Set<string>();
+    for (const c of asked.candidates) {
+      const id = c.candidate === 'object' ? aliases.get(c.object) ?? c.object : null;
+      if (id && !reachable.has(id) && cardAt(id)) seen.add(id);
+    }
+    return [...seen];
+  }, [pick, asked, request, passing, forcing, pairing, sources, running, aliases, reachable, cards]);
+  // Core's identical search candidates (one oracle card and face) show as
+  // one tile ×N, the group's first; a pick takes any copy.
+  const galleryGroups = useMemo(() => {
+    const groups = new Map<string, string[]>();
+    for (const [i, c] of asked?.candidates.entries() ?? []) {
+      const set = explanation?.candidates?.[i]?.group, first = asked!.candidates[set?.first ?? -1];
+      if (!set || c.candidate !== 'object' || first?.candidate !== 'object') continue;
+      const tile = aliases.get(first.object) ?? first.object, id = aliases.get(c.object) ?? c.object;
+      const members = groups.get(tile) ?? [];
+      if (id !== tile) members.push(id);
+      groups.set(tile, members);
+    }
+    return new Map([...groups].map(([tile, members]) => [tile, [...members, tile]]));
+  }, [asked, explanation, aliases]);
+  const galleryCopies = useMemo(() => new Map([...galleryGroups.values()].flatMap((ids) => ids.map((id) => [id, ids] as const))), [galleryGroups]);
+  // A search, or five or more off-table candidates. The candidates' zone when
+  // they share one: a searched library shows every card core lets the viewer
+  // see in it, those it does not offer dimmed, as does another player's
+  // revealed hand; a public pile in its own order. Named by the zone and its owner.
+  const searching = asked?.reason.reason === 'search_library';
+  const galleryShown = useMemo(() => {
+    if (!galleryIds.length || (!searching && galleryIds.length < GALLERY_FROM)) return null;
+    const homeOf = (o: View['objects'][number]) => o.owner === view.viewer ? o.zone.zone : `${seatHandle(o.owner)}:${o.zone.zone}`;
+    const homes = new Set(galleryIds.map((id) => { const o = view.objects.find((x) => x.handle === id); return o ? homeOf(o) : ''; }));
+    const home = homes.size === 1 ? [...homes][0]! : '';
+    const pile = home ? allPiles.find((p) => p.id === home) : undefined;
+    const hand = home.endsWith(':hand') ? home.slice(0, -':hand'.length) : null;
+    const shown = !pile && !hand ? galleryIds.map((id) => cardAt(id)!)
+      // A library's browse list holds backs; a decision shows core's objects.
+      : (home.endsWith('library') ? undefined : pileCards.get(home)) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
+    const tucked = new Set([...galleryGroups.values()].flatMap((ids) => ids.slice(0, -1)));
+    return { title: pile ? pileTitle(pile) : hand ? `${chipNames.get(hand) ?? 'Seat'}, Hand` : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
+      cards: tucked.size ? shown.filter((card) => !tucked.has(card.id)) : shown };
+  }, [galleryIds, galleryGroups, searching, pileCards, view, chipNames, cards]);
+  const galleryOn = !!galleryShown;
+  tileCopies.current = galleryOn ? galleryCopies : new Map();
+  const galleryOpen = galleryOn && galleryAway !== requestKey;
+  const eligible = useMemo(() => new Set(pick?.options.flatMap((option) => option.handle ? [aliases.get(option.handle) ?? option.handle] : []) ?? []), [pick, aliases]);
+  const toggleGallery = () => setGalleryAway(galleryOpen ? requestKey : null);
+  // The decision's Gallery stays mounted, hidden, under a browsed pile: Close
+  // finds its search, filters and scroll as they were.
+  const decisionGallery = galleryShown && !onStage ? <div key="decision" className={styles.held} data-held={browsed ? '' : undefined} inert={!!browsed}>
+    <Gallery key={requestKey} title={galleryShown.title} detail={explanation?.detail} cards={galleryShown.cards} zone={galleryShown.origin?.split(':').at(-1) ?? 'pick'}
+      eligible={eligible} groups={galleryGroups} display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setGalleryAway(requestKey)} /></div> : null;
+
+  const buildStage = (stackStage: PlayStage | null): PlayStage | null =>
+    browse && browsed ? { open: browse.open, onToggle: () => setBrowse(null), origin: browsed.id,
+      content: <><Gallery key={`browse ${browsed.id}`} title={pileTitle(browsed)} cards={pileCards.get(browsed.id) ?? NO_CARDS} zone={browsed.id.split(':').at(-1)!}
+        display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setBrowse({ ...browse, open: false })} />{decisionGallery}</> }
+    : onStage && shelved ? { open: !shelved.hidden, onToggle: toggleStage,
+      content: onStage.mode === 'arrange'
+        ? <CenterStage key={identity} title={stageTitle} source={stageSource} detail={stageDetail} card={(id) => cardAt(id)!} busy={!current || !!carried}
+          rows={onStage.rows} grouped={!!onStage.piles} placement={shelved.placement} onChange={(placement) => setShelf({ ...shelved, placement })} />
+        : <CenterStage key={identity} title={stageTitle} source={stageSource} detail={stageDetail} card={(id) => cardAt(id)!} busy={!current || !!carried} {...onStage.piles}
+          choose={{ ids: onStage.ids, off: onStage.off, max: onStage.max, chosen: shelved.chosen, onChoose: (chosen) => setShelf({ ...shelved, chosen }) }} /> }
+    : stackStage ?? (galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null);
+
+  return {
+    shelved, setShelf, shelfDraft, carried, libraryDone, stageAs, onStage, stageSource, lone, toggleStage,
+    pileTitle, browsed, galleryIds, galleryShown, galleryOn, galleryOpen, toggleGallery, tileCopies, buildStage,
+  };
+}
+
+export type LiveStage = ReturnType<typeof useLiveStage>;

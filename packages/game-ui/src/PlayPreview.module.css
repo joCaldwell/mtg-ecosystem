@@ -1,6 +1,8 @@
+/* Level with an open stage (PlayTable .stage, 31) and later in the table, so a
+   Gallery or stage card's preview sits over the stage and under its bar (32). */
 .preview {
   position: absolute;
-  z-index: 30;
+  z-index: 31;
   display: flex;
   align-items: flex-start;
   gap: .75rem;
@@ -10,23 +12,56 @@
   color: var(--game-text, #f5f5f5);
   font: .8125rem/1.4 var(--game-sans, system-ui, sans-serif); font-variant-numeric: tabular-nums;
 }
-/* One frame: the face, then its counters and marks in a strip under the image. */
+/* Its face grown past the room above the bar (PreviewDock.above): over the
+   bar (32), which pointing still reaches through it. */
+.preview[data-above] { z-index: 33; }
+/* One frame: the face, then its counters and marks in a strip under the image.
+   Its edge is the card's edge: one stroke round the face and strip, at the
+   printed card's corner radius (4.75% of the face's width), so the face fills the
+   frame with no ring and its corners stay concentric with the stroke. */
 .frame {
+  --game-preview-r: calc((var(--game-preview-w, 20rem) - 2px) * .0475 + 1px);
   inline-size: var(--game-preview-w, 20rem);
   overflow: hidden;
-  border-radius: 1rem;
-  border: 1px solid transparent;
+  border-radius: var(--game-preview-r);
+  border: 1px solid var(--game-card-edge);
   background: var(--game-dialog);
   box-shadow: 0 1.25rem 3rem rgb(0 0 0 / .7);
 }
+/* Holds its lists' own margins, so its measured height is all they take. */
+.rows { display: flow-root; }
+/* Once a chip is pointed at, its card's longer lines may move it: all of them hold the pointer. */
+.lines[data-held] { pointer-events: auto; }
+/* No room left under the face (placeBeside): a panel of its own beside it.
+   .preview holds it, so the frame does not clip it. */
+.lines[data-beside] {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid var(--game-card-edge);
+  border-radius: .75rem;
+  background: var(--game-dialog);
+  box-shadow: 0 1.25rem 3rem rgb(0 0 0 / .7);
+}
+.lines[data-beside] > .rows > :first-child, .lines[data-beside] > .rows:empty + .attached { border-block-start: 0; }
 .card {
   --game-w: var(--game-preview-w, 20rem);
   position: relative;
   inline-size: 100%;
   aspect-ratio: 488 / 680;
-  border-radius: 4.75% / 3.4%;
+  /* Concentric inside the stroke; rounded above a strip too, since a print
+     carries its own corners. */
+  border-radius: calc(var(--game-preview-r) - 1px);
 }
-.face { font-size: .875rem; }
+/* The frame draws the edge, so the face draws none of its own. */
+.card > .face { font-size: .875rem; }
+.card > .face::after { content: none; }
+/* The whole rules text, fitted to the face (PlayPreview fitText): no fade
+   as on the table, and clear of the live stats over the bottom corner. */
+.card [data-play-rules] { flex: none; overflow: visible; animation: none; }
+.card { container-type: size; }
+.card:has(> .stats) span:has(> [data-play-rules]) { padding-block-end: calc(3.9cqb + max(6.6cqb, 1.125rem) + .375rem); }
+/* Taller than the print when the text needs it at its floor; never over art. */
+.card[data-grow]:not(:has([data-art='art'], [data-art='wait'])) { aspect-ratio: auto; block-size: var(--game-preview-h); }
 .back {
   position: absolute;
   inset: 0;
@@ -36,21 +71,25 @@
     repeating-linear-gradient(45deg, #2a2016 0 6px, #241b12 6px 12px);
   border: 4px solid #120d08;
 }
-/* "Face-down" over the top of the face, clear of the 2/2 in the lower right. */
+/* "Face-down" over the top of the face, clear of any power/toughness in the lower right. */
 .downMark {
   position: absolute;
   inset-block-start: 11%;
   inset-inline-start: 50%;
   translate: -50% 0;
   padding: .25rem .625rem;
-  border-radius: 999px;
+  border-radius: .875rem;
   background: rgb(10 10 10 / .9);
   border: 1px solid rgb(255 255 255 / .3);
   box-shadow: 0 2px 8px rgb(0 0 0 / .6);
   font-weight: 650;
   font-size: .8125rem;
-  white-space: nowrap;
+  text-align: center;
+  inline-size: max-content;
+  max-inline-size: 88%;
 }
+/* Its type line face down, under the word. */
+.downMark > small { display: block; font-weight: 500; font-size: .75rem; color: var(--game-muted, #b0b0b0); }
 .state {
   display: flex;
   flex-wrap: wrap;
@@ -59,6 +98,7 @@
   border-block-start: 1px solid rgb(255 255 255 / .1);
 }
 .facts {
+  --game-mana-size: 1em;
   display: grid;
   gap: .125rem;
   margin: 0;
@@ -78,6 +118,7 @@
   border-block-start: 1px solid rgb(255 255 255 / .1);
   font-size: .75rem;
   font-weight: 600;
+  --game-mana-size: 1em;
 }
 .offers > li { position: relative; padding-inline-start: .75rem; overflow-wrap: anywhere; }
 .offers > li::before {
@@ -93,7 +134,9 @@
 .offers > li[data-quiet] { color: var(--game-muted, #b0b0b0); font-weight: 500; }
 .offers > li[data-quiet]::before { background: transparent; box-shadow: inset 0 0 0 1px var(--game-muted, #b0b0b0); }
 .hint { margin: 0; padding: .25rem .625rem .375rem; color: var(--game-muted, #b0b0b0); font-size: .75rem; }
-/* Current power/toughness, opaque over the printed box. */
+/* Current power/toughness, opaque over the printed box; a text face's
+   printed one goes, as on the table (PlayCard .textStats). */
+.card:has(> .stats) [data-printed-stats] { display: none; }
 .stats {
   position: absolute;
   inset-block-end: 3.9%;
@@ -121,18 +164,18 @@
   border-block-start: 1px solid rgb(255 255 255 / .1);
   pointer-events: auto;
 }
+/* Over the previewed card, its chips would take the pointer from it. */
+.lines[data-over] > .attached { pointer-events: none; }
 .chip {
   max-inline-size: 100%;
-  overflow: hidden;
   padding: .1875rem .5rem;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: .8125rem;
   background: rgb(255 255 255 / .06);
   color: var(--game-soft, #d4d4d4);
   font-size: .75rem;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   cursor: default;
 }
 .chip[data-active] { border-color: var(--game-accent, #f2efe6); background: rgb(242 239 230 / .18); color: var(--game-text, #f5f5f5); }

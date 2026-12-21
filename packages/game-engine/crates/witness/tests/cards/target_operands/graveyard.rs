@@ -1,6 +1,7 @@
 //! Graveyard targets: hidden-world handle order, Sun Titan entry choices, Scavenging Ooze LKI &
-//! Cremate fizzle, Ashen Powder opponent-only theft, and Reanimate MV life loss.
-//! CR 115.3, 303.4f, 400.7, 601.2c, 608.2b-c, 608.2h, 614.12.
+//! Cremate fizzle, Nurgle's Conscription theft and owner-graveyard exile, Soul-Guide Lantern
+//! opponents-only exile, and Reanimate MV life loss.
+//! CR 115.3, 303.4f, 400.7, 406.2, 601.2c, 608.2b-c, 608.2f, 608.2h, 614.12.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -9,7 +10,8 @@ const OOZE: &str = record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const TEMPLE_GARDEN: &str = record!("f413a83d-a40d-434c-b20a-4c707c0527fa");
 const CREMATE: &str = record!("c6a2e410-b182-48d1-aeb2-bc8de27e9cd2");
-const ASHEN_POWDER: &str = record!("d906965a-0f33-4d75-8abe-66f2cf4817b8");
+const CONSCRIPTION: &str = record!("967f0c23-7af2-4e86-9ebc-dc2f8856c7c5");
+const LANTERN: &str = record!("1b5e6560-ff2e-4475-96cb-63f64c8a86db");
 const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 
 #[test]
@@ -98,23 +100,32 @@ fn graveyard_reanimation_exile_and_entry_choices() {
         );
     }
 
-    // Ashen Powder targets only opponent's GY creature, enters under seat 0; Bolt returns to G1.
+    // Nurgle's Conscription targets only an opponent's GY creature, enters tapped under seat 0,
+    // then exiles that owner's graveyard and leaves seat 0's; Bolt returns it to G1.
     let mut g = setup(
-        &[ASHEN_POWDER],
-        "empty; 0H Ashen Powder; 0B Swamp*4; 0G Grizzly Bears; 1G Grizzly Bears; \
+        &[CONSCRIPTION],
+        "empty; 0H Nurgle's Conscription; 0B Swamp*5; 0G Grizzly Bears; 1G Grizzly Bears; \
          1G Forest; 0H Lightning Bolt; 0B Mountain",
     );
-    let orig = g.obj(6);
+    let orig = g.obj(7);
     exec(&mut g, "cast 0");
     assert_eq!(g.req().objects_offered(), [orig]);
-    exec(&mut g, "t 6; pay 1,2,3,4; recover; settle");
-    let stolen = g.obj(6);
+    exec(&mut g, "t 7; pay 1,2,3,4,5; recover; settle");
+    let stolen = g.obj(7);
     assert_ne!(stolen, orig);
-    assert_eq!(g.state.rules.cards[&CardId(6)].owner, PlayerId(1));
-    check(&g, "zone 6=B; ctrl 6=0; zone 5=G0; zone 7=G1");
-    exec(&mut g, "play 8 t=6 pay=9 check");
-    check(&g, "zone 6=G1");
-    assert_ne!(g.obj(6), stolen);
+    assert_eq!(g.state.rules.cards[&CardId(7)].owner, PlayerId(1));
+    check(&g, "zone 7=B; ctrl 7=0; tap 7=y; zone 6=G0; zone 8=E");
+    exec(&mut g, "play 9 t=7 pay=10 check");
+    check(&g, "zone 7=G1");
+    assert_ne!(g.obj(7), stolen);
+
+    // Soul-Guide Lantern's sacrifice exiles each opponent's graveyard; seat 0's keeps its cards.
+    let mut g = setup(
+        &[LANTERN],
+        "empty; 0B Soul-Guide Lantern; 0G Grizzly Bears; 1G Grizzly Bears; 1G Forest",
+    );
+    exec(&mut g, "act 0; pay; settle");
+    check(&g, "zone 0=G0; zone 1=G0; zone 2=E; zone 3=E");
 
     // Reanimate targets any GY creature and loses life equal to its mana value (6 -> 34).
     let mut g = setup(

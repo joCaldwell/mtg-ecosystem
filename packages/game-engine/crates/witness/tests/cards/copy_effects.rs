@@ -1,12 +1,14 @@
-//! CR 514.2, 611.2c, 613.2a, 707.2–3, 707.9a: resolved copy effects, copied statics/abilities, cleanup expiry, and copy exceptions.
+//! CR 514.2, 611.2c, 613.2a, 707.2–3, 707.9a–b: resolved copy effects, copied statics/abilities, cleanup expiry, and copy exceptions.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run, setup};
 
 const MIRAGE_MIRROR: &str = record!("6a84eda1-7e72-4b5a-849f-b6e177565aeb");
 const LEVITATION: &str = record!("94b703c4-5584-4913-8365-7e9f2f535c2d");
 const PEGASUS_REFUGE: &str = record!("07462467-e4a3-409e-bcef-9cc92ca4c299");
 const THESPIANS_STAGE: &str = record!("b01e698b-608a-4fc7-8073-b01d044743ec");
 const RELMS_SKETCHING: &str = record!("dd6601c6-810d-4883-89d2-5d31419fb1cc");
+const VOLRATH: &str = record!("a70d8e3d-a62d-4c4c-890b-e502e48c4475");
+const SHORE_LEAVE_PLANET: &str = record!("b5f50ad0-a9b3-4bfc-aaf4-55199e489265");
 const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
 
 fn game() -> Game {
@@ -48,16 +50,8 @@ fn mirage_mirror_and_thespians_stage_copy_effects_and_exceptions() {
     row(&g, mirror_id, Some(BEARS));
     exec(
         &mut g,
-        "act 1; t 12; pay 5..=6; settle; act 1; pay 7..=8; pickc 10; settle; restore",
-    );
-    assert_eq!(
-        g.state
-            .rules
-            .tokens
-            .values()
-            .map(|t| t.definition.name.as_str())
-            .collect::<Vec<_>>(),
-        ["Pegasus Token"]
+        "act 1; t 12; pay 5..=6; settle; act 1; pay 7..=8; pickc 10; settle; restore; \
+         chk tok 0:Pegasus Token=1",
     );
     exec(
         &mut g,
@@ -66,17 +60,11 @@ fn mirage_mirror_and_thespians_stage_copy_effects_and_exceptions() {
     assert!(g.characteristics(g.obj(0)).unwrap().power.is_none());
     exec(&mut g, "to_main 0; restore");
     row(&g, mirror_id, None);
-    assert!(
-        !row(&g, BEARS, None)
-            .keywords
-            .contains(&KeywordAbility::Flying)
-    );
+    check(&g, "kw 2=-");
     exec(&mut g, "act 0; t 11; pay 3..=4; settle; restore; recover");
-    assert!(
-        row(&g, BEARS, None)
-            .keywords
-            .contains(&KeywordAbility::Flying)
-    );
+    check(&g, "kw 2=flying");
+    exec(&mut g, "next_turn");
+    check(&g, "kw 2=-");
 
     // Thespian's Stage copies Mountain keeping gained ability; Mirror copies Stage then uses gained ability to copy Island; Relm's Sketching token copy keeps Mountain & taps for {R}.
     let mut g = game();
@@ -84,8 +72,9 @@ fn mirage_mirror_and_thespians_stage_copy_effects_and_exceptions() {
     let [stage_id, mtn_id, isl_id] = ["Thespian's Stage", "Mountain", "Island"].map(oid);
     let gained = vec![VisibleGainedAbility {
         oracle_id: stage_id.clone(),
-        face: CardFace::Front,
-        index: 0,
+        face: ViewCardFace::Front,
+        location: GainedAbilityLocation::Printed { index: 0 },
+        text: None,
     }];
     exec(&mut g, "req; act 13; t 3; pay 4..=5; settle; restore");
     assert_eq!(row(&g, &stage_id, Some(&mtn_id)).gained_abilities, gained);
@@ -113,4 +102,45 @@ fn mirage_mirror_and_thespians_stage_copy_effects_and_exceptions() {
     );
     exec(&mut g, "mana T0; req; recover");
     check(&g, "mana 0=R:1");
+}
+
+/// CR 707.9b: a resolved copy's exceptions are part of its copiable values, until the effect ends.
+#[test]
+fn resolved_copy_exceptions_change_the_copy() {
+    // Shore Leave Planet copies Bears as a Robot artifact until end of turn, then is a land again.
+    let mut g = setup(
+        &[SHORE_LEAVE_PLANET],
+        "any; 0B Shore Leave Planet; 0B Grizzly Bears; 0B Island*5; libs Forest*6",
+    );
+    let seats = g.capture_table_events(|g| exec(g, "act 0; t 1; pay 2..=6; settle; restore"));
+    check(
+        &g,
+        "pt 0=2/2; has_type 0=Artifact; has_type 0=Creature; subtypes 0=Bear,Robot",
+    );
+    // CR 707.2, 113.7a: every seat sees what it became, and its effect names the printed card.
+    for (seat, events) in seats.iter().enumerate() {
+        let view = g.observe_seat(seat as u8).view;
+        let [effect] = &view.effects[..] else {
+            panic!("{:?}", view.effects);
+        };
+        assert_eq!(effect.kind, VisibleEffectKind::Other);
+        assert_eq!(
+            effect.origin.oracle_id,
+            mtg_witness::lower(SHORE_LEAVE_PLANET).oracle_id
+        );
+        let became = VisibleTableEvent::BecameCopy {
+            object: effect.cards[0].clone(),
+            copied_oracle_id: Some(BEARS.into()),
+        };
+        assert_eq!(events.iter().filter(|e| **e == became).count(), 1);
+    }
+    exec(&mut g, "to_turn 1");
+    check(&g, "kind 0=Land; no_pt 0=y");
+    // Volrath copies Bears after its trigger gives Bears a -1/-1 counter, staying 7/5.
+    run(
+        &[VOLRATH],
+        "any; 0B Volrath, the Shapestealer; 0B Grizzly Bears; 0B Island; libs Forest*6",
+        "to_choice; t 1; settle; act 0; t 1; pay 2; settle",
+        "pt 1=1/1; pt 0=7/5; subtypes 0=Bear",
+    );
 }

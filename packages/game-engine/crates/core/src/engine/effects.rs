@@ -9,11 +9,73 @@
 use super::*;
 mod characteristics;
 pub(crate) use characteristics::distinct_values;
+pub(super) use characteristics::entry_effect;
 mod damage;
 mod damage_invariants;
+pub(in crate::engine) mod display;
 mod effect_invariants;
 mod projection;
 mod statics;
+
+/// CR 611.2c-d, 608.2h: one change of a resolved continuous effect (internal rules type).
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ResolvedChange {
+    PowerToughness {
+        deltas: Vec<VisiblePtDelta>,
+    },
+    SetPowerToughness {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        power: Option<Quantity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toughness: Option<Quantity>,
+    },
+    SwitchPowerToughness,
+    AddKeywords {
+        keywords: Vec<KeywordAbility>,
+    },
+    QualityProtection {
+        qualities: Vec<Pred>,
+    },
+    RemoveKeywords {
+        keywords: Vec<KeywordAbility>,
+    },
+    ForbidKeywords {
+        keywords: Vec<KeywordAbility>,
+    },
+    RemoveAllAbilities {
+        except_own_grants: bool,
+    },
+    GrantAbility {
+        step: u32,
+    },
+    Colors {
+        op: ChangeOp,
+        colors: Vec<Color>,
+    },
+    AddTypes {
+        kinds: Vec<CardKind>,
+    },
+    Subtypes {
+        op: ChangeOp,
+        family: SubtypeFamily,
+        subtypes: Vec<String>,
+    },
+    AllCreatureTypes,
+    Controller {
+        player: PlayerId,
+    },
+    Owners,
+}
+
+/// CR 613.4c: one member's signed power and toughness delta.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VisiblePtDelta {
+    pub power: Quantity,
+    pub toughness: Quantity,
+}
 use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatProhibitionScope, CombatRequirement,
@@ -33,6 +95,7 @@ macro_rules! effect_id {
 effect_id!(EffectId, u64);
 effect_id!(DamageTransactionId, u64);
 effect_id!(DamageId, u32);
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EffectKey {
@@ -42,15 +105,29 @@ pub enum EffectKey {
     IntrinsicProtectionFromEverything {
         source: ObjectId,
     },
+    IntrinsicProtectionFromQuality {
+        source: ObjectId,
+    },
     IntrinsicProtectionFromColor {
         source: ObjectId,
         color: Color,
     },
-    /// CR 615.1, 614.1a: the static damage ability at `ability` of the
-    /// battlefield permanent `source`'s static abilities.
+    /// CR 615.1, 614.1a: the static damage or destruction replacement at
+    /// `ability` of the battlefield permanent `source`'s static abilities.
     StaticAbility {
         source: ObjectId,
         ability: u32,
+    },
+    /// CR 122.1c: the single prevention effect that one or more shield
+    /// counters on `object` create.
+    ShieldCounter {
+        object: ObjectId,
+    },
+    /// CR 603.7: a delayed trigger a resolution created, by its creating
+    /// invocation and the creator instruction's cursor, while it waits.
+    Delayed {
+        creator: StackId,
+        cursor: u32,
     },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,8 +154,14 @@ pub struct EffectOrigin {
     /// whose static holds the program that created the effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<GrantedOrigin>,
-    /// CR 113.7a, 712.15: the values whose program created the effect.
+    /// CR 113.7a, 712.15: the program key of the stack item that created the
+    /// effect: a granted ability's grantor values, else its source's.
     pub source_key: copiable_identity::ValuesKey,
+    /// CR 113.7a, 603.7: the face whose program created the effect, when it
+    /// is neither the grantor's nor `source_key` (a follow-up a granted
+    /// ability created).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<copiable_identity::ValuesKey>,
     pub stack_id: StackId,
     pub source: ObjectId,
     pub controller: PlayerId,
@@ -92,10 +175,13 @@ pub struct EffectOrigin {
     pub source_block: u32,
 }
 impl EffectOrigin {
-    /// CR 113.7a, 113.10a: the face whose program created the effect: a
-    /// granted ability's grantor face, otherwise the source's.
+    /// CR 113.7a, 113.10a: the face whose program created the effect: its
+    /// recorded face, else a granted ability's grantor face, else the
+    /// source's.
     pub(crate) fn face_key(&self) -> copiable_identity::ValuesKey {
-        self.granted.map_or(self.source_key, |granted| granted.key)
+        self.face
+            .or(self.granted.map(|granted| granted.key))
+            .unwrap_or(self.source_key)
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +241,12 @@ pub(super) enum EffectObjects<'a> {
     None,
 }
 impl ResolvedEffectKind {
+    /// CR 702.16e,j: only the grant protecting this hit's player prevents damage.
+    fn protects_player(&self, recipient: &DamageRecipient) -> bool {
+        matches!((self, recipient), (Self::PlayerKeywords { players, keywords }, DamageRecipient::Player { player })
+            if players.contains(player) && keywords.contains(&KeywordAbility::ProtectionFromEverything))
+    }
+
     /// CR 611.2c, 400.7: the incarnations this effect binds as it is created;
     /// their handles are captured with it.
     pub(super) fn bound_objects(&self) -> EffectObjects<'_> {
@@ -193,6 +285,8 @@ impl ResolvedEffectKind {
             }
             | Self::AdditionalLandPlays { .. }
             | Self::PlayerRestriction { .. }
+            | Self::PlayerKeywords { .. }
+            | Self::MaximumHandSize { .. }
             | Self::SpellRule { .. }
             | Self::DamageCantBePrevented { .. } => EffectObjects::None,
         }
@@ -220,6 +314,8 @@ impl ResolvedEffectKind {
             }
             | Self::AdditionalLandPlays { .. }
             | Self::PlayerRestriction { .. }
+            | Self::PlayerKeywords { .. }
+            | Self::MaximumHandSize { .. }
             | Self::SpellRule { .. }
             | Self::DamageCantBePrevented { .. } => EffectObjects::None,
         }
@@ -237,6 +333,8 @@ impl ResolvedEffectKind {
             | Self::PreventDamage { .. }
             | Self::AdditionalLandPlays { .. }
             | Self::PlayerRestriction { .. }
+            | Self::PlayerKeywords { .. }
+            | Self::MaximumHandSize { .. }
             | Self::DamageCantBePrevented { .. }
             | Self::ActivationProhibition { .. }
             | Self::SpellRule { .. }
@@ -247,6 +345,7 @@ impl ResolvedEffectKind {
     /// effect; the sites that pair a step with its effect check the rest.
     pub(super) fn produced_by(&self, verb: &Verb) -> bool {
         match self {
+            Self::Continuous { .. } if verb.entry_changes().is_some() => true,
             Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous { .. }),
             Self::RegenerationShield { .. }
             | Self::MoveReplacement { .. }
@@ -255,6 +354,8 @@ impl ResolvedEffectKind {
             Self::AdditionalLandPlays { .. } => matches!(verb, Verb::AdditionalLandPlays { .. }),
             Self::CombatProhibition { .. } => matches!(verb, Verb::RestrictCombat { .. }),
             Self::PlayerRestriction { .. }
+            | Self::PlayerKeywords { .. }
+            | Self::MaximumHandSize { .. }
             | Self::DamageCantBePrevented { .. }
             | Self::ActivationProhibition { .. }
             | Self::UntapSkip { .. }
@@ -277,6 +378,7 @@ impl ResolvedEffectKind {
         })
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolvedEffectKind {
@@ -310,7 +412,7 @@ pub enum ResolvedEffectKind {
     },
     CombatProhibition {
         affects: CombatProhibitionScope<ObjectId>,
-        restriction: CombatRequirement,
+        restriction: CombatRequirement<PlayerId>,
     },
     /// CR 615.1, 615.7: prevent matching damage this turn; `remaining` is
     /// the CR 615.7 shield still left.
@@ -322,6 +424,9 @@ pub enum ResolvedEffectKind {
         by: Option<damage_rules::PreventedSources>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining: Option<Quantity>,
+        /// CR 615.5: the follow-up run after each event it prevents damage in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<Box<mtg_contracts::kir::Node>>,
     },
     AdditionalLandPlays {
         count: Quantity,
@@ -331,6 +436,14 @@ pub enum ResolvedEffectKind {
     PlayerRestriction {
         players: Vec<PlayerId>,
         action: mtg_contracts::kir::PlayerAction,
+    },
+    PlayerKeywords {
+        players: Vec<PlayerId>,
+        keywords: Vec<KeywordAbility>,
+    },
+    MaximumHandSize {
+        players: Vec<PlayerId>,
+        change: mtg_contracts::kir::HandSizeChange,
     },
     /// CR 615.12: damage of `kind` can't be prevented
     /// (`Verb::InstallRule`; the checker admits no source or recipient).
@@ -365,18 +478,21 @@ pub enum ResolvedEffectKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spent_by: Option<StackId>,
     },
-    /// CR 611.2c, 400.7: a named card is incarnation-bound. A
-    /// characteristic-defined permission reads the current matching cards.
+    /// CR 611.2c, 400.7: named cards and ability recipients are
+    /// incarnation-bound. A rules change can keep a live filter.
     PlayPermission {
         #[serde(default, skip_serializing_if = "PlayZone::is_exile")]
         zone: PlayZone,
         objects: Vec<ObjectId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<Pred>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost: Option<mtg_contracts::kir::PermissionCost>,
         action: PlayAction,
     },
 }
 /// What a spell rule gives each spell it applies to (`kir::SpellRuleGift`).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "gift", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpellGift {
@@ -386,6 +502,10 @@ pub enum SpellGift {
     Trigger { step: u32 },
     /// CR 101.2.
     CantBeCountered,
+    /// CR 702.51a, 702.126a.
+    TapPayment {
+        keyword: mtg_contracts::kir::TapKeyword,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -418,6 +538,8 @@ pub struct DamageApplication {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DamageReplacementQualification {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<Pred>,
     pub effect_source: ObjectBefore,
     pub damage_source: ObjectBefore,
 }
@@ -451,13 +573,6 @@ impl DamageRecipient {
             Self::Player { player } => TargetEntity::Player { player },
             Self::Permanent { object } => TargetEntity::Object { object },
         }
-    }
-}
-fn static_compare(left: &Quantity, cmp: Cmp, right: &Quantity) -> bool {
-    match cmp {
-        Cmp::Exactly => left == right,
-        Cmp::AtMost => left <= right,
-        Cmp::AtLeast => left >= right,
     }
 }
 
@@ -510,6 +625,10 @@ fn instruction_until(instruction: &Instruction) -> Until {
                 ),
             ..
         } => until.clone(),
+        Instruction::Kernel {
+            node: Node::Do(verb),
+            ..
+        } if verb.entry_changes().is_some() => Until::Indefinite,
         _ => Until::EndOfTurn,
     }
 }

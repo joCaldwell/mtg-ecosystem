@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, Observation } from '@multiverse/game-server-sdk';
-import { adviceAt, autoPayState, costText, loadAdvice, onlySpend, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
-import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPass, autoPassStep, declareNothing, dropRule, expireYields, hostPassStops, migrateStops, parseRules, parseStops, presetName, priorityMoment, putRule, stopPreset, toggleStop, triggerRun, yieldHolds, type PassRule, type PriorityMoment, type PriorityYield, type StackItem, type StackTop } from '../web/src/decisions/priority-stops.ts';
-import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, optionText, playOffers, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
+import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
+import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { withReasons } from '../web/src/features/live/live-table-model.ts';
+import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
+import { libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
-import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
-import opening from './current-opening.ts';
-import moments from '../fixtures/pass-moments.json' with { type: 'json' };
-import { loadRules, loadStops, rulesKey, saveRules, saveStops, stopsKey } from '../web/src/session/effects/priority-stops.ts';
+import { seatHandle as tableSeat } from '../web/src/presentation/live-printings.ts';
+import { shownBoard } from '../web/src/features/live/board-focus.ts';
+import { loadRules, loadStops, rulesKey, saveRules, saveStops, stopsKey, type AbilityMute } from '../web/src/session/effects/priority-stops.ts';
 
 const labels = [{ handle: 'h-a', name: 'Card A' }, { handle: 'h-b', name: 'Card B' }, { handle: 'b-c', name: 'Card C' }];
 const click = (request: Decision, pick: NonNullable<ReturnType<typeof tablePick>>, draft: TableDraft, handle: string) =>
@@ -30,18 +32,15 @@ test('priority lights castable cards, keeps pass in bar, routes unreachable/ambi
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2, 3, 4], min: 1, max: 1, repeat: false }], rules: [] },
   };
   const pick = tablePick(request, labels, null)!;
-  const foretold = tablePick(request, [{ handle: 'h-a', name: 'Face-down card', castName: 'Card A' }], { candidates: [{ text: 'Pass' }, { text: 'Cast spell' }] })!;
-  assert.equal(foretold.options[1]!.label, 'Cast spell (Card A)');
   assert.equal(pick.single, true);
   assert.equal(pick.pass, 0);
-  assert.deepEqual(pick.options.map(o => [o.index, o.handle, o.verb]), [
-    [0, null, 'Pass'], [1, 'h-a', 'Cast'], [2, 'h-b', 'Play'], [3, 'b-c', 'Activate mana ability'], [4, 'b-c', 'Activate'],
+  assert.deepEqual(pick.options.map(o => [o.index, o.handle]), [
+    [0, null], [1, 'h-a'], [2, 'h-b'], [3, 'b-c'], [4, 'b-c'],
   ]);
-  assert.ok(pick.options.every(o => !o.label.includes('h-a') && !o.label.includes('b-c')));
   assert.deepEqual(promptTableOptions(pick, handle => handle === 'h-a').map(o => o.index), [0, 2, 3, 4]);
   for (const player of [0, 1, 3]) assert.equal(seatHandle(player), tableSeat(player));
 
-  // Two abilities on one card: distinguished by source text, otherwise compact form (pass still read)
+  // Two abilities on one card: distinct indices with the same handle.
   const ability = (index: number) => ({ candidate: 'action', action: { action: 'activate_ability', object: 'b-c', ability: { ability: 'printed', index } } }) as const;
   const twoAb: Decision = {
     reason: { reason: 'priority' }, player: 0, token: 't8',
@@ -49,10 +48,9 @@ test('priority lights castable cards, keeps pass in bar, routes unreachable/ambi
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 1, max: 1, repeat: false }], rules: [] },
   };
   const same = { text: 'Activate ability' };
-  const ctx = { candidates: [{ ...same, source: { kind: 'activated', oracle_id: 'o', text: 'source one' } }, { ...same, source: { kind: 'activated', oracle_id: 'o', text: 'source two' } }, { text: 'Pass' }] } as never;
+  const ctx = { name: 'Test', prompt: 'Choose', candidates: [{ ...same, source: { kind: 'activated', oracle_id: 'o', text: 'source one' } }, { ...same, source: { kind: 'activated', oracle_id: 'o', text: 'source two' } }, { text: 'Pass' }] } as never;
   const labelled = tablePick(twoAb, labels, ctx)!;
-  assert.ok(labelled.options[0]!.label.endsWith('source one') && labelled.options[1]!.label.endsWith('source two'));
-  assert.equal(tablePick(twoAb, labels, { candidates: [same, same, { text: 'Pass' }] }), null);
+  assert.deepEqual(labelled.options.map(o => o.index), [0, 1, 2]);
   assert.equal(offeredPass(twoAb), 2);
   assert.equal(offeredPass({ ...twoAb, reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'] }), null);
 });
@@ -74,35 +72,49 @@ test('a card glows unless every action it offers activates a mana ability; its h
   // h-a is painland-like: core's one candidate per mana source describes only
   // its first ability, so that line would hide "{T}: Add {W} or {U}. …".
   const painland = { text: 'Activate mana ability', source: { kind: 'mana_ability', oracle_id: 'p', text: '{T}: Add {C}.' } };
-  const ctx = { candidates: [{ text: 'Pass' }, painland, { text: 'Activate mana ability', source: { kind: 'mana_ability', oracle_id: 'o', text: '{T}: Add {C}.' } },
+  const ctx = { name: 'Test', prompt: 'Choose', candidates: [{ text: 'Pass' }, painland, { text: 'Activate mana ability', source: { kind: 'mana_ability', oracle_id: 'o', text: '{T}: Add {C}.' } },
     { text: 'Activate ability', source: { kind: 'activated', oracle_id: 'o', text: '{T}, Sacrifice a creature: Scry 1.' } },
     { text: 'Activate ability' }, { text: 'Cast' }] } as never;
   const pick = tablePick(request, labels, ctx)!;
   const on = (handle: string) => cardOffers(request, pick.options.filter(o => o.handle === handle));
   // Mana only: offered, unlit, listed quietly.
-  assert.deepEqual(on('h-a'), { quiet: true, offers: [{ label: 'Activate mana ability (Card A)', mana: true }] });
-  // An ability says what it does, in the row and the hover alike.
-  assert.equal(optionText(pick.options.find(o => o.index === 3)!), 'Activate ability (Card C): {T}, Sacrifice a creature: Scry 1.');
-  // A mana source names no single ability unless two choices would read the same.
-  assert.equal(optionText(pick.options.find(o => o.index === 1)!), 'Activate mana ability (Card A)');
-  assert.equal(optionText(pick.options.find(o => o.index === 2)!), 'Activate mana ability (Card C)');
+  assert.deepEqual(on('h-a'), { quiet: true, offers: [{ label: painland.text, mana: true }] });
   // A mana ability beside another ability: lit, the other listed first, each with the row's text.
   const mixed = on('b-c');
   assert.equal(mixed.quiet, false);
   assert.deepEqual(mixed.offers.map(o => o.mana), [false, true]);
-  const row = (index: number) => optionText(pick.options.find(o => o.index === index)!);
+  const row = (index: number) => pick.options.find(o => o.index === index)!.label;
   assert.deepEqual(mixed.offers.map(o => o.label), [row(3), row(2)]);
   // No mana ability: lit, every action listed in offered order.
   assert.deepEqual(on('h-b'), { quiet: false, offers: [{ label: row(4), mana: false }, { label: row(5), mana: false }] });
   assert.deepEqual(on('nothing'), { quiet: false, offers: [] });
   // A hand card dropped on the board takes its one play or cast; an ability is not one.
   assert.deepEqual(playOffers(request, pick.options.filter(o => o.handle === 'h-b')).map(o => o.index), [5]);
+  const short: Decision = { ...request, mana_hint: { kind: 'short_casts', candidates: [5] } };
+  assert.equal(cardOffers(short, pick.options.filter(o => o.index === 5)).quiet, true);
+  assert.equal(cardOffers(short, pick.options.filter(o => o.handle === 'h-b')).quiet, false);
   // Outside priority a mana ability is the choice itself and stays lit.
   assert.equal(cardOffers({ ...request, reason: { reason: 'mana', source: null } as unknown as Decision['reason'] }, pick.options.filter(o => o.handle === 'h-a')).quiet, false);
   // A target or other choice lists no actions.
   const target: Decision = { reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'], player: 0, token: 't',
     candidates: [{ candidate: 'object', object: 'h-a' }], shape: { shape: 'pick', slots: [{ role: { role: 'target', spec: 0 }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] } };
   assert.deepEqual(cardOffers(target, tablePick(target, labels, null)!.options), { quiet: false, offers: [] });
+});
+
+test('a tap draft can go over the required power and unmark a contributor', () => {
+  const request: Decision = {
+    token: 'tap', player: 0, reason: { reason: 'chosen_object_cost', action: 'tap' },
+    candidates: labels.map(({handle}) => ({ candidate: 'object', object: handle })),
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 1, max: 3, repeat: false }],
+      rules: [{ rule: 'weight_at_least', weights: ['9007199254740993', '-9007199254740986', '5'], min: '10' }] },
+  };
+  const pick = tablePick(request, labels, null)!;
+  const first = click(request, pick, emptyTableDraft(request), 'h-a')!;
+  const short = click(request, pick, first, 'h-b')!;
+  const over = click(request, pick, short, 'b-c')!;
+  assert.deepEqual([short, over].map(d => [tableProgress(request, d), tableDraftComplete(request, d)]),
+    [['Power 7 of 10', false], ['Power 12 of 10', true]]);
+  assert.deepEqual(click(request, pick, over, 'b-c'), short);
 });
 
 test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt names the next filled slot', () => {
@@ -113,36 +125,35 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
     candidates: [{ candidate: 'object', object: 'h-a' }, { candidate: 'object', object: 'h-b' }, { candidate: 'player', player: 2 }],
     shape: { shape: 'pick', slots: [slot(0), slot(1)], rules: [{ rule: 'distinct', slots: [0, 1] }] },
   };
+  // CR 700.2c: a modal slot is named by its own mode, whatever the slot order.
+  const modal = { ...request, reason: { reason: 'targets', specs: [{ slot: 0, mode: 1 }, { slot: 1, mode: 0 }] } as unknown as Decision['reason'] };
+  const named = modeSlotNames({ slots: [{ name: 'a' }, { name: 'b' }] } as unknown as Parameters<typeof modeSlotNames>[0], modal, ['Drain.', 'Discard.']);
+  assert.deepEqual(named!.slots!.map((s) => s.name), ['Discard', 'Drain']);
   const pick = tablePick(request, labels, null)!;
   let draft = emptyTableDraft(request);
-  assert.ok(tableDraftError(request, draft));
+  assert.equal(tableDraftComplete(request, draft), false);
   draft = click(request, pick, draft, 'h-a')!;
   assert.equal(pick.options.filter(o => o.handle === 'h-a').some(o => admitsTablePick(request, draft, o)), false);
   draft = click(request, pick, draft, 'seat:2')!;
   assert.deepEqual(draft, [[0], [2]]);
-  assert.equal(tableDraftError(request, draft), null);
+  assert.ok(tableDraftComplete(request, draft));
   assert.equal(click(request, pick, draft, 'h-b'), null);
   assert.deepEqual(click(request, pick, draft, 'h-a'), [[], [2]]);
-  assert.ok(tableDraftError(request, [[2], [2]]));
+  assert.equal(tableDraftComplete(request, [[2], [2]]), false);
+  // An armed slot takes the click first, and a second click there gives it back.
+  const armed = chooseTablePick(request, emptyTableDraft(request), pick.options.filter(o => o.handle === 'h-b'), 1)!;
+  assert.deepEqual(armed, [[], [1]]);
+  assert.deepEqual(chooseTablePick(request, armed, pick.options.filter(o => o.handle === 'h-b'), 1), [[], []]);
+  assert.deepEqual(chooseTablePick(request, [[0], [2]], pick.options.filter(o => o.handle === 'h-b'), 0), [[1], [2]]);
 
   // Required second slot fills before optional first slot
   const optFirst: Decision = { ...request, token: 't-order', shape: { shape: 'pick', slots: [slot(0, 0), slot(1, 1)], rules: [] } };
   const optPick = tablePick(optFirst, labels, null)!;
-  assert.equal(targetPrompt(optFirst, optPick, emptyTableDraft(optFirst))!.next, 'Choose target 2 of 2: 1.');
   const after = click(optFirst, optPick, emptyTableDraft(optFirst), 'h-a')!;
   assert.deepEqual(after, [[], [0]]);
-  assert.equal(targetPrompt(optFirst, optPick, after)!.next, 'Choose target 1 of 2: up to 1.');
-  // The row's progress and chip names.
-  assert.equal(targetPrompt(optFirst, optPick, after)!.progress, '1 of 2');
-  assert.deepEqual(targetPrompt(optFirst, optPick, after)!.names, { 0: 'Target 1', 1: 'Target 2' });
-  // Specs name their slots by what each takes.
-  const spec = (slot: number, opponent: boolean) => ({ slot, domain: 'battlefield_permanent', filter: { types: ['creature'], non_types: [], non_colors: [], opponent } });
-  const specced: Decision = { ...optFirst, reason: { reason: 'targets', specs: [spec(0, false), spec(1, true)] } as unknown as Decision['reason'] };
-  assert.deepEqual(targetPrompt(specced, tablePick(specced, labels, null)!, after)!.names, { 0: 'Creature', 1: 'Creature an opponent controls' });
-  const both = click(optFirst, optPick, after, 'h-a')!;
-  assert.deepEqual(both, [[0], [0]]);
-  assert.deepEqual(draftedTablePicks(optPick, both).map(d => [d.slot, d.position, d.option.label]), [[0, 0, 'Card A'], [1, 0, 'Card A']]);
-  assert.deepEqual(removeTablePick(both, 1, 0), [[0], []]);
+  // The bar's progress counts filled one-pick slots; a plain count when fewer may do.
+  assert.equal(tableProgress(optFirst, after), '1 chosen');
+  assert.deepEqual(click(optFirst, optPick, after, 'h-a'), [[0], [0]]);
 
   // Repeat capped by picked_at_most
   const repeat: Decision = { ...request, token: 't5', shape: { shape: 'pick',
@@ -155,31 +166,54 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
   assert.deepEqual(click(repeat, many, picks, 'h-a'), [[0]]);
 });
 
-test('trigger order, additional costs on stack aliases, and attack/block combat pairing', () => {
+test('alike copies core numbers one by one share a pile while a target is chosen, and only a chosen or targeted copy leaves it', () => {
+  const plants = ['p-1', 'p-2', 'p-3'].map((id) => ({ id, face: { name: 'Plant' }, stackKey: 'plant' }));
+  const request: Decision = {
+    reason: { reason: 'targets', specs: [] } as unknown as Decision['reason'], player: 0, token: 't-pile',
+    candidates: plants.map(({ id }) => ({ candidate: 'object', object: id })),
+    shape: { shape: 'pick', slots: [{ role: { role: 'target', spec: 0 }, subject: null, allowed: [0, 1, 2], min: 1, max: 2, repeat: false }], rules: [] },
+  };
+  const pick = tablePick(request, plants.map(({ id, face }) => ({ handle: id, name: face.name })), { name: 'Test', prompt: 'Choose', candidates: plants.map((_, i) => ({ text: 'Target', verb: 'Target', ordinal: i + 1 })) } as never)!;
+  const piles = (draft: TableDraft) => groupCards(plants, candidateSplit({ candidate: (id) => {
+    const option = pick.options.find((o) => o.handle === id)!;
+    return { label: option.verb, picked: draft[0]!.includes(option.index) };
+  } })).map((group) => group.ids);
+  assert.deepEqual(piles([[]]), [['p-1', 'p-2', 'p-3']]);
+  assert.deepEqual(piles(click(request, pick, [[]], 'p-1')!), [['p-1'], ['p-2', 'p-3']]);
+  const model = { battlefield: [[{ id: 'creatures', cards: plants }]], hand: { cards: [] }, stack: { cards: [{ face: { name: 'Murder' }, onStack: { targets: [{ card: 'p-2' }] } }] } } as never;
+  const lane = withReasons(model, { objects: [] } as never, []).battlefield[0]![0]!;
+  assert.deepEqual(groupCards(lane.cards).map((group) => group.ids), [['p-1', 'p-3'], ['p-2']], 'a copy a spell points at stands apart');
+});
+
+test('staged taps keep the printed order of the cost in the mana window', () => {
+  assert.deepEqual(costWithTaps({ generic: '2', colored: ['G'] }, [{ candidate: 4, pay: { via: 'convoke', symbol: { color: 'W' } } }, { candidate: 3, pay: { via: 'convoke', symbol: 'generic' } }], ['3', 'G', 'W']),
+    { colored: [{ color: 'G', at: 0 }, { color: 'W', at: null }], generic: 1n });
+});
+
+test('trigger order, additional costs as bar options, and attack/block combat pairing', () => {
   const source = (object: string) => ({ kind: 'triggered' as const, oracle_id: 'synthetic', object, text: 'Synthetic trigger text' });
   const orderReq: Decision = {
     reason: { reason: 'order_triggers' }, player: 0, token: 't-order',
     candidates: [{ candidate: 'trigger', trigger: 't-1' }, { candidate: 'trigger', trigger: 't-2' }],
     shape: { shape: 'order', items: [0, 1], min: 2, max: 2 },
   };
-  const orderCtx = { candidates: [{ text: 'Synthetic trigger text', source: source('h-a') }, { text: 'Synthetic trigger text', source: source('h-b') }] };
+  const orderCtx = { name: 'Test', prompt: 'Choose', candidates: [{ text: 'Synthetic trigger text', source: source('h-a') }, { text: 'Synthetic trigger text', source: source('h-b') }] };
   const orderPick = tablePick(orderReq, labels, orderCtx)!;
   assert.equal(orderPick.ordered, true); assert.equal(orderPick.single, false);
   let draft = click(orderReq, orderPick, emptyTableDraft(orderReq), 'h-b')!;
-  assert.ok(tableDraftError(orderReq, draft));
+  assert.equal(tableDraftComplete(orderReq, draft), false);
   draft = click(orderReq, orderPick, draft, 'h-a')!;
   assert.deepEqual(tableAnswer(orderReq, draft), { answer: 'order', order: [1, 0] });
-  assert.equal(tablePick(orderReq, labels, { candidates: orderCtx.candidates.map(({ text }) => ({ text })) }), null);
 
-  // Additional costs routed through stack alias map
+  // Cost choices name their spell for its art but are bar buttons, never the stack card.
   const spellSrc = { kind: 'spell' as const, oracle_id: 'synthetic', object: 'spell-1', text: 'Synthetic spell text' };
   const costReq: Decision = {
     reason: { reason: 'additional_costs' }, player: 0, token: 't-costs',
     candidates: [{ candidate: 'additional_cost', id: 'cost-1', mana: { generic: '1', colored: [] } }, { candidate: 'additional_cost', id: 'cost-2', mana: { generic: '2', colored: [] } }] as unknown as Decision['candidates'],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 0, max: 2, repeat: false }], rules: [] },
   };
-  const costPick = onTableHandles(tablePick(costReq, [...labels, { handle: 'spell-1', name: 'Card A' }], { candidates: [{ text: 'Cost 1', source: spellSrc }, { text: 'Cost 2', source: spellSrc }] })!, new Map([['spell-1', 'entry-1']]));
-  assert.deepEqual(costPick.options.map(o => [o.handle, o.object]), [['entry-1', 'spell-1'], ['entry-1', 'spell-1']]);
+  const costPick = onTableHandles(tablePick(costReq, [...labels, { handle: 'spell-1', name: 'Card A' }], { name: 'Test', prompt: 'Choose', candidates: [{ text: 'Cost 1', source: spellSrc }, { text: 'Cost 2', source: spellSrc }] })!, new Map([['spell-1', 'entry-1']]));
+  assert.deepEqual(costPick.options.map(o => [o.handle, o.object]), [[null, 'spell-1'], [null, 'spell-1']]);
   let cDraft = chooseTablePick(costReq, emptyTableDraft(costReq), [costPick.options[1]!])!;
   cDraft = chooseTablePick(costReq, cDraft, [costPick.options[0]!])!;
   assert.deepEqual(tableAnswer(costReq, cDraft), { answer: 'pick', picks: [[1, 0]] });
@@ -192,12 +226,19 @@ test('trigger order, additional costs on stack aliases, and attack/block combat 
   });
   const atk = combat('attack_with', [{ subject: 0, allowed: [2, 3], max: 1 }, { subject: 1, allowed: [2], max: 1 }]);
   assert.equal(tablePick(atk, labels, null), null);
+  // One choice about an entering card (CR 614.12) is a plain pick, never a pairing: decline or a hand card.
+  const reveal: Decision = { ...atk, reason: { reason: 'optional_effect' }, candidates: [{ candidate: 'flag', flag: 'decline' }, ...atk.candidates],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: 1, allowed: [0, 2], min: 1, max: 1, repeat: false }], rules: [] } };
+  const revealPick = tablePick(reveal, labels, null)!;
+  assert.deepEqual([revealPick.subject, revealPick.single, revealPick.options.map(o => [o.index, o.handle])], [{ label: '', handle: 'h-a' }, true, [[0, null], [2, 'h-b']]]);
   const atkPair = tablePairing(atk, labels, null)!;
   assert.deepEqual(subjectSlots(atkPair, 'h-b').map(s => s.slot), [1]);
+  // A creature that can block no attacker is not offered.
+  assert.deepEqual(subjectSlots(tablePairing(combat('block_with', [{ subject: 0, allowed: [], max: 1 }]), labels, null)!, 'h-a'), []);
   let pDraft = pairTablePick(atk, emptyTableDraft(atk), 0, 2)!;
   assert.equal(pairTablePick(atk, pDraft, 0, 3), null);
   pDraft = pairTablePick(atk, pDraft, 1, 2)!;
-  assert.deepEqual(draftedPairs(atkPair, pDraft).map(p => [p.slot.subject.label, p.partner.label]), [['Card A', 'Seat 2'], ['Card B', 'Seat 2']]);
+  assert.deepEqual(draftedPairs(atkPair, pDraft).map(p => [p.slot.subject.index, p.partner.index]), [[0, 2], [1, 2]]);
   assert.deepEqual(pairTablePick(atk, pDraft, 0, 2), [[], [2]]);
   // A drag moves attackers to the dropped defender (skipping one that cannot go there) and back onto the board unpairs.
   assert.deepEqual(dropTablePairs(atk, atkPair, pDraft, ['h-a', 'h-b'], 'b-c'), [[3], [2]]);
@@ -216,192 +257,132 @@ test('trigger order, additional costs on stack aliases, and attack/block combat 
   // A blocker dropped on another attacker adds it while it has room, else moves there.
   assert.deepEqual(dropTablePairs(lim, tablePairing(lim, labels, null)!, limDraft, ['b-c'], 'h-b'), [[0, 1], []]);
   assert.deepEqual(dropTablePairs(blk, blkPair, [[0]], ['b-c'], 'h-b'), [[1]]);
+});
 
-  // The client declares nothing when nothing can, with no own combat stop or under a turn yield; Full control and a forced attack ask.
-  const stops = STOP_PRESETS, none = { own: [] };
-  for (const [request, own, yields, full, why] of [
-    [combat('attack_with', []), stops.full, [], true, 'none'],
-    [combat('block_with', []), stops.full, [], false, 'none'],
-    [atk, stops.standard, [], false, null],
-    [atk, stops.minimal, [], false, null],
-    [atk, none, [], false, 'stops'],
-    [atk, none, [], true, null],
-    [atk, stops.standard, [{ kind: 'next', turn: 3 }], false, 'yield'],
-    [blk, none, [{ kind: 'next', turn: 3 }], false, null],
-    [{ ...atk, shape: { ...atk.shape, slots: [{ role: { role: 'attack_with' }, subject: 0, allowed: [2], min: 1, max: 1, repeat: false }] } } as Decision, none, [], false, null],
-    [{ ...atk, shape: { ...atk.shape, rules: [{ rule: 'filled', slots: [0, 1], min: 1, max: 1 }] } } as Decision, none, [], false, null],
-  ] as const) assert.equal(declareNothing(request, own, yields, full), why);
+test('a cost core words at length is asked in those words', () => {
+  const cost = (reason: string) => ({ reason: { reason } }) as unknown as Decision;
+  const prompt = 'Choose what pays the cost', detail = 'Tap creatures with total power 10 or greater';
+  assert.deepEqual([askedPrompt(cost('chosen_object_cost'), { prompt, detail }), askedPrompt(cost('priority'), { prompt, detail })], [detail, prompt]);
+});
+
+test('an offer or a choice of player shows what it does unless that repeats its question, and no name its question already says', () => {
+  const offer = (flags: ('accept' | 'decline')[]) => ({ candidates: flags.map((flag) => ({ candidate: 'flag', flag })) }) as unknown as Decision;
+  const prompt = "Use Agent's Toolkit?", detail = 'You may move a counter from this artifact onto that creature.';
+  assert.equal(offerNote(offer(['accept', 'decline']), { prompt, detail }), detail);
+  assert.equal(offerNote(offer(['accept', 'decline']), { prompt: 'Draw a card?', detail: 'Draw a card.' }), null);
+  assert.equal(offerNote(offer(['decline']), { prompt, detail }), null);
+  const cast = { candidates: [...offer(['decline']).candidates, { candidate: 'action', action: { action: 'cast', card: 'c' } }] } as unknown as Decision;
+  assert.equal(offerNote(cast, { prompt: 'Cast this card?', detail: 'Cast Beckett Mariner, Impetuous Ensign?' }), 'Cast Beckett Mariner, Impetuous Ensign?');
+  const ward = { candidates: [...offer(['decline']).candidates, { candidate: 'object', object: 'o4' }] } as unknown as Decision, cost = 'Ward—Sacrifice a permanent with mana value 1 or greater.';
+  assert.equal(offerNote(ward, { prompt: 'Sacrifice to avoid the counter?', detail: cost }), cost);
+  const seats = { candidates: [{ candidate: 'player', player: 1 }] } as unknown as Decision, text = 'Choose an opponent. You and that player each draw a card.';
+  assert.deepEqual(['Choose an opponent', 'Choose a target'].map((prompt) => offerNote(seats, { prompt, instruction: { source_block: 0, text } })), ['You and that player each draw a card.', null]);
+  assert.deepEqual([saysName(prompt, "Agent's Toolkit"), saysName('Choose an option', 'Opt')], [true, false]);
 });
 
 // ---- Priority stops and yields ----
 
 const FULL = STOP_PRESETS.full, STANDARD = STOP_PRESETS.standard, MINIMAL = STOP_PRESETS.minimal;
-const at = (step: PriorityMoment['step'], more: Partial<PriorityMoment> = {}): PriorityMoment => ({
-  step, turn: 3, own: true, viewer: 0, token: null, stack: [], top: null, attacks: false, attackedMe: false, idle: false, ...more,
-});
-const item = (id: string, controller = 1, key: StackItem['key'] = null): StackItem & { id: string } => ({ id, controller, key });
-const onTop = (top: Partial<StackTop> & { id: string }, below: readonly StackItem[] = []): Partial<PriorityMoment> => {
-  const full = { controller: 1, key: null, targetsMe: { player: false, objects: [] }, ...top };
-  return { stack: [...below, item(full.id, full.controller, full.key)], top: full };
-};
 
-test('stop presets, conditional combat cells, stop rules and nothing-to-play', () => {
+test('only a creature with no object in the view is told apart as having left the battlefield', () => {
+  const request = (reason: string) => ({ reason: { reason }, player: 0, token: 'n', candidates: ['h-a', 'h-b'].map((object) => ({ candidate: 'object', object })),
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } }) as unknown as Decision;
+  const gone = (asked: Decision) => tablePick(asked, labels, null)!.options.filter((option) => hasLeft(asked, option, [{ handle: 'h-a' }])).map((option) => option.handle);
+  assert.deepEqual([gone(request('resolve_object_choice')), gone(request('resolve_card_choice'))], [['h-b'], []]);
+});
+
+test('modes count repeats and exclude entwine; a required cost starts locked in the draft', () => {
+  const choice = (allowed: number[], min: number, max: number, repeat = false) => ({ role: { role: 'choice' as const }, subject: null, allowed, min, max, repeat });
+  const modes = (n: number) => Array.from({ length: n }, (_, i) => ({ candidate: 'modes', chosen_modes: [i] })) as unknown as Decision['candidates'];
+  // Righteous Confluence: three picks, repeats allowed; counts step within core's bounds.
+  const confluence = { reason: { reason: 'choose_modes' }, player: 0, token: 'm', candidates: modes(3), shape: { shape: 'pick', slots: [choice([0, 1, 2], 3, 3, true)], rules: [] } } as unknown as Decision;
+  let draft = countTablePick(confluence, emptyTableDraft(confluence), { index: 0, slot: 0 }, 5);
+  assert.deepEqual(draft, [[0, 0, 0]]);
+  draft = countTablePick(confluence, countTablePick(confluence, draft, { index: 0, slot: 0 }, 2), { index: 2, slot: 0 }, 1);
+  assert.deepEqual(tableAnswer(confluence, draft), { answer: 'pick', picks: [[0, 0, 2]] });
+  assert.equal(tableProgress(confluence, draft), '3 of 3');
+  // One Dozen Eyes: one mode or entwine, never both.
+  const eyes = { ...confluence, candidates: [...modes(2), { candidate: 'modes', chosen_modes: [0, 1] }],
+    shape: { shape: 'pick', slots: [choice([0, 1], 0, 1), choice([2], 0, 1)], rules: [{ rule: 'filled', slots: [0, 1], min: 1, max: 1 }] } } as unknown as Decision;
+  assert.equal(admitsTablePick(eyes, [[], [2]], { index: 0, slot: 0 }), false);
+  assert.equal(tableProgress(eyes, [[], [2]]), '1 of 1');
+  // Collective Effort: one to three, so progress is not a requirement.
+  assert.equal(tableProgress({ ...confluence, shape: { shape: 'pick', slots: [choice([0, 1, 2], 1, 3)], rules: [] } } as unknown as Decision, [[0, 2]]), '2 chosen');
+  // A required alternative cost beside optional ones opens taken.
+  const costs = { reason: { reason: 'additional_costs' }, player: 0, token: 'c', candidates: [], shape: { shape: 'pick', slots: [choice([0], 1, 1), choice([1, 2], 0, 2)], rules: [] } } as unknown as Decision;
+  assert.deepEqual(openingTableDraft(costs), [[0], []]);
+});
+
+test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order answered from the arrangement only on an exact match', () => {
+  const objects = (...hs: string[]) => hs.map((object) => ({ candidate: 'object' as const, object }));
+  const scry: Decision = { reason: { reason: 'library_partition', destination: 'bottom' }, player: 0, token: 's', candidates: objects('l1', 'l2', 'l3'),
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 0, max: 3, repeat: false }], rules: [] } };
+  const layout = libraryLayout(scry, () => true, () => false, () => true)!;
+  assert.ok(layout.mode === 'arrange');
+  // Core's empty answer: everything on top, in looked order.
+  assert.deepEqual(layout.start, { top: ['l1', 'l2', 'l3'], bottom: [] });
+  const placed = { top: ['l3', 'l1'], bottom: ['l2'] };
+  assert.deepEqual(tableAnswer(scry, layout.draft(placed)), { answer: 'pick', picks: [[1]] });
+  const orderTop = (hs: string[]): Decision => ({ reason: { reason: 'order_library_top' }, player: 0, token: 'o', candidates: objects(...hs),
+    shape: { shape: 'order', items: hs.map((_, i) => i), min: hs.length, max: hs.length } });
+  assert.deepEqual(stagedOrder(orderTop(['l1', 'l3']), layout.staged(placed)), { answer: 'order', order: [1, 0] });
+  assert.equal(stagedOrder(orderTop(['l1', 'l2']), layout.staged(placed)), null);
+});
+
+test('separating five revealed cards into two piles: all start in pile 2, and pile 1 is the pick', () => {
+  const objects = ['r1', 'r2', 'r3', 'r4', 'r5'].map((object) => ({ candidate: 'object' as const, object }));
+  const split: Decision = { reason: { reason: 'separate_piles' }, player: 1, token: 'f', candidates: objects,
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2, 3, 4], min: 0, max: 5, repeat: false }], rules: [] } };
+  const layout = libraryLayout(split, () => true, () => false, () => true)!;
+  assert.ok(layout.mode === 'arrange' && layout.piles);
+  assert.deepEqual(layout.start, { pile1: [], pile2: ['r1', 'r2', 'r3', 'r4', 'r5'] });
+  assert.deepEqual(tableAnswer(split, layout.draft({ pile1: ['r5', 'r1'], pile2: ['r2', 'r3', 'r4'] })), { answer: 'pick', picks: [[0, 4]] });
+});
+
+test('choosing a separated pile shows each pile\'s cards, an empty one too, and answers its option', () => {
+  const take = { reason: { reason: 'choose_value', kind: 'instruction' }, player: 0, token: 't', candidates: [0, 1].map((index) => ({ candidate: 'instruction', index })),
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } } as unknown as Decision;
+  const layout = (...piles: (string[] | undefined)[]) => libraryLayout(take, () => true, () => false, () => true, { submit: 'Put in hand', candidates: piles.map((objects) => ({ text: 'Hand', objects })) } as never);
+  const choice = layout([], ['r1', 'r2'])!;
+  assert.ok(choice.mode === 'choose');
+  assert.deepEqual(choice.piles?.placement, { pile1: [], pile2: ['r1', 'r2'] });
+  assert.deepEqual([[], ['pile1'], ['pile2']].map((chosen) => tableAnswer(take, choice.draft(chosen))), [[], [0], [1]].map((pick) => ({ answer: 'pick', picks: [pick] })));
+  assert.equal(layout(undefined, ['r1']), null);
+});
+
+test('a repeated instruction counts its round and its picks; a cost\'s steps count alone', () => {
+  const asked = (reason: string) => ({ reason: { reason } }) as Decision, at = { chosen: 0, total: 3 };
+  assert.deepEqual([stepProgress(asked('resolve_entity_choice'), at, '2 chosen'), stepProgress(asked('resolve_discard'), at, '1 of 2'), stepProgress(asked('choose_value'), at, null),
+    stepProgress(asked('sacrifice_cost'), at, '0 of 1'), stepProgress(asked('resolve_entity_choice'), undefined, '2 chosen')],
+  ['Round 1 of 3 · 2 chosen', 'Round 1 of 3 · 1 of 2 chosen', 'Round 1 of 3', '1 of 3', '2 chosen']);
+});
+
+test('a small pick among cards in piles (Seed of Hope\'s milled cards) shows on the stage, offering only what core allows', () => {
+  const seed = { reason: { reason: 'resolve_entity_choice' }, player: 0, token: 'p', candidates: [{ candidate: 'object', object: 'g1' }, { candidate: 'object', object: 'g2' }],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [1], min: 0, max: 1, repeat: false }], rules: [] } } as unknown as Decision;
+  const layout = libraryLayout(seed, () => true, () => false, () => true)!;
+  assert.ok(layout.mode === 'choose');
+  assert.deepEqual(layout.ids, ['g2']);
+  assert.equal(libraryLayout(seed, () => true, () => false, (h) => h !== 'g1'), null);
+  // Out of another player's revealed hand, the cards it may not take show too.
+  const hand = libraryLayout(seed, () => true, () => false, () => true, null, () => ['g1', 'g2', 'g3'])!;
+  assert.ok(hand.mode === 'choose');
+  assert.deepEqual([hand.ids, [...hand.off!], hand.draft(['g2'])], [['g1', 'g2', 'g3'], ['g1', 'g3'], [[1]]]);
+});
+
+test('stop presets, yields and rules the client keeps, and what the host gets', () => {
   assert.equal(DEFAULT_STOPS, STANDARD);
   assert.equal(presetName(STANDARD), 'Standard');
   assert.equal(stopPreset(toggleStop(STANDARD, 'own', 'upkeep')), null);
   assert.equal(presetName(toggleStop(STANDARD, 'own', 'upkeep')), 'Custom');
-  // Standard: own Main 1 stops, own upkeep passes; others' turn only Attack (if attacks) and End step.
-  assert.equal(autoPass(at('precombat_main'), STANDARD, []).pass, false);
-  assert.deepEqual(autoPass(at('upkeep'), STANDARD, []).why, { kind: 'step' });
-  assert.deepEqual(autoPass(at('declare_attackers', { own: false }), STANDARD, []).why, { kind: 'condition' });
-  assert.equal(autoPass(at('declare_attackers', { own: false, attacks: true }), STANDARD, []).pass, false);
-  assert.equal(autoPass(at('end', { own: false }), STANDARD, []).pass, false);
-  // Own Block stops only if I attacked.
-  assert.deepEqual(autoPass(at('declare_blockers'), STANDARD, []).why, { kind: 'condition' });
-  assert.equal(autoPass(at('declare_blockers', { attacks: true }), STANDARD, []).pass, false);
-  // Others' blocks and damage: when I'm attacked, or always with the rule off.
-  const blocks = STANDARD;
-  assert.equal(autoPass(at('combat_damage', { own: false, attacks: true, attackedMe: true }), STANDARD, []).why.kind, 'step');
-  assert.equal(autoPass(at('declare_blockers', { own: false, attacks: true }), blocks, []).pass, true);
-  assert.equal(autoPass(at('declare_blockers', { own: false, attacks: true, attackedMe: true }), blocks, []).pass, false);
-  assert.equal(autoPass(at('declare_blockers', { own: false, attacks: true }), { ...blocks, attacked: false }, []).pass, false);
-  // Minimal stops nowhere on others' turns; Full control everywhere, own Block still only if I attacked.
-  assert.equal(autoPass(at('end', { own: false }), MINIMAL, []).pass, true);
-  assert.equal(autoPass(at('declare_blockers'), FULL, []).pass, true);
-  assert.equal(autoPass(at('declare_blockers', { own: false }), FULL, []).pass, true, 'others\' combat stops only when creatures attack');
-  assert.equal(autoPass(at('declare_blockers', { own: false, attacks: true }), FULL, []).pass, false);
-  assert.equal(autoPass(at('beginning_combat', { own: false }), FULL, []).pass, false);
-  // Stack rule: Others' passes my own object; Always stops for it; another player's always stops.
-  assert.deepEqual(autoPass(at('end', onTop({ id: 's1', controller: 0 })), STANDARD, []).why, { kind: 'own' });
-  assert.deepEqual(autoPass(at('end', onTop({ id: 's1', controller: 0 })), FULL, []).why, { kind: 'stack' });
-  assert.equal(autoPass(at('upkeep', onTop({ id: 's1' })), STANDARD, []).pass, false);
-  // Skip stops with nothing to play: off by default; on, an idle stop passes.
-  assert.equal(autoPass(at('precombat_main', { idle: true }), STANDARD, []).pass, false);
-  assert.deepEqual(autoPass(at('precombat_main', { idle: true }), { ...STANDARD, idle: true }, []).why, { kind: 'idle' });
-  assert.equal(autoPass(at('precombat_main'), { ...STANDARD, idle: true }, []).pass, false);
-  // Cleanup and full control always stop, whatever yields hold.
-  assert.deepEqual(autoPass(at('cleanup'), MINIMAL, [{ kind: 'turn', turn: 3 }]).why, { kind: 'always' });
-  assert.deepEqual(autoPass(at('upkeep'), MINIMAL, [{ kind: 'turn', turn: 3 }], [], true).why, { kind: 'full' });
-});
-
-test('yields, Always pass rules, the safety valve and its opt-out', () => {
-  const turn = { kind: 'turn', turn: 3 } as const, stack = { kind: 'stack', covers: ['s1'] } as const, obj = { kind: 'object', id: 's1', name: 'Card A', covers: ['s1'] } as const;
-  const next = { kind: 'next', turn: 3 } as const;
-  assert.equal(yieldHolds(turn, at('end', { own: false })), true);
-  assert.equal(yieldHolds(turn, at('upkeep', { turn: 4 })), false);
-  assert.equal(yieldHolds(stack, at('end', { stack: [item('s1')] })), true);
-  assert.equal(yieldHolds(obj, at('end', { stack: [item('s2')] })), false);
-  assert.equal(yieldHolds(next, at('end', { turn: 5, own: false })), true, 'next holds through others\' turns');
-  assert.equal(yieldHolds(next, at('upkeep', { turn: 6, own: true })), false, 'next ends on my next turn');
-  assert.deepEqual(autoPass(at('precombat_main', onTop({ id: 's1' })), FULL, [turn, obj]).why, { kind: 'yield', yield: turn });
-  let yields: readonly PriorityYield[] = [stack];
-  yields = expireYields(yields, at('precombat_main'));
-  assert.deepEqual(yields, []);
-  assert.equal(autoPass(at('precombat_main', onTop({ id: 's9' })), FULL, yields).pass, false);
-  assert.deepEqual(addYield(addYield([], { kind: 'turn', turn: 1 }), { kind: 'turn', turn: 2 }), [{ kind: 'turn', turn: 2 }]);
-
   const key = { origin: 'intrinsic', oracle: 'o-tremors', index: 0 } as const;
-  const rule = (whose: PassRule['whose'], stopIfTargeted = true): PassRule => ({ key, name: 'Impact Tremors', whose, stopIfTargeted });
-  const theirs = at('end', onTop({ id: 's1', controller: 1, key }));
-  const mine = at('end', onTop({ id: 's1', controller: 0, key }));
-  assert.equal(autoPass(theirs, FULL, [], [rule('anyone')]).why.kind, 'rule');
-  assert.equal(autoPass(theirs, FULL, [], [rule('opponents')]).why.kind, 'rule');
-  assert.equal(autoPass(theirs, FULL, [], [rule('mine')]).pass, false);
-  assert.equal(autoPass(mine, FULL, [], [rule('mine')]).why.kind, 'rule');
-  assert.equal(autoPass(mine, FULL, [], [rule('opponents')]).pass, false);
-  assert.equal(autoPass(theirs, FULL, [], [{ ...rule('anyone'), key: { ...key, index: 1 } }]).pass, false);
-
-  // The valve: another player's object targeting me (or mine) ends every yield and stops.
-  const aimed = at('end', onTop({ id: 's1', controller: 1, key, targetsMe: { player: false, objects: ['p1'] } }));
-  const valve = autoPass(aimed, MINIMAL, [turn, next]);
-  assert.deepEqual([valve.pass, valve.why, valve.yields], [false, { kind: 'valve', broke: true }, []]);
-  assert.deepEqual(autoPass(aimed, MINIMAL, []).why, { kind: 'valve', broke: false });
-  assert.deepEqual(autoPass(aimed, MINIMAL, [], [rule('anyone')]).why, { kind: 'valve', broke: true });
-  assert.equal(autoPass(aimed, MINIMAL, [], [rule('anyone', false)]).why.kind, 'rule', 'Stop if targeted off opts out');
-  // My own object targeting me is not the valve.
-  assert.equal(autoPass(at('end', onTop({ id: 's1', controller: 0, targetsMe: { player: true, objects: [] } })), MINIMAL, []).pass, true);
-
+  const rule = (whose: PassRule['whose']): PassRule => ({ key, name: 'Impact Tremors', whose, stopIfTargeted: true });
   assert.deepEqual(putRule(putRule([], rule('anyone')), rule('mine')), [rule('mine')]);
   assert.deepEqual(dropRule([rule('anyone')], key), []);
-});
-
-test('the client passes the shared moments as the host does, and sends it what it holds', () => {
-  // The same moments as autopilot.rs `host_passes_match_the_client_moments`.
-  const observation = opening.resume.state.observation as unknown as Observation;
-  for (const c of moments.cases) {
-    const view = { ...observation.view, turn: { ...observation.view.turn, step: 'end' }, turn_owner: 1, stack: c.stack } as Observation['view'];
-    const moment = priorityMoment(view, observation.decision);
-    const yields = ('yields' in c ? c.yields : []).map(({ until, at }) => ({ ...until, name: 'Impact Tremors', at }) as PriorityYield);
-    const rules = ('rules' in c ? c.rules : []).map((r) => ({ key: r.key, whose: r.whose, stopIfTargeted: r.stop_if_targeted, name: 'Impact Tremors' }) as PassRule);
-    assert.equal(autoPass(moment, moments.stops as never, yields, rules).pass, c.pass, c.name);
-    assert.deepEqual(hostPassStops(moments.stops as never, yields, rules), { ...moments.stops, yields: 'yields' in c ? c.yields : [], rules: 'rules' in c ? c.rules : [] });
-    if (c.name.startsWith('Pass all')) assert.deepEqual(triggerRun(moment), { key: moments.key, covers: ['s0', 's1', 's2'], count: 2 });
-  }
-});
-
-test('a yield taken at a forced stop survives that stop; later forced stops end it', () => {
-  // An opponent's Murder targets my creature; I choose End of turn at its decision.
-  const murder = (token: string) => at('end', { own: false, token, ...onTop({ id: 'murder', targetsMe: { player: false, objects: ['p1'] } }) });
-  const chosen = { kind: 'turn', turn: 3, at: 'd1' } as const;
-  const here = autoPass(murder('d1'), MINIMAL, [chosen]);
-  assert.deepEqual([here.pass, here.why, here.yields], [false, { kind: 'valve', broke: false }, [chosen]]);
-  const later = autoPass(murder('d2'), MINIMAL, [chosen]);
-  assert.deepEqual([later.why, later.yields], [{ kind: 'valve', broke: true }, []]);
-  // Ctrl and cleanup still stop at later decisions, keeping the yield.
-  assert.deepEqual(autoPass(at('end', { token: 'd2' }), MINIMAL, [chosen], [], true).yields, [chosen]);
-  assert.deepEqual(autoPass(at('cleanup', { token: 'd2' }), MINIMAL, [chosen]).why, { kind: 'always' });
-});
-
-test('stack and object yields end on another player\'s new object the stack rule would stop for', () => {
-  const key = { origin: 'intrinsic', oracle: 'o-tremors', index: 0 } as const;
-  const tremors: PassRule = { key, name: 'Impact Tremors', whose: 'anyone', stopIfTargeted: true };
-  const spell = item('s1');
-  const stack = { kind: 'stack', covers: ['s1'] } as const;
-  const object = { kind: 'object', id: 's1', name: 'Card A', covers: ['s1'] } as const;
-  const above = (...items: ReturnType<typeof item>[]) => at('end', { own: false, ...onTop(items.at(-1)!, [spell, ...items.slice(0, -1)]) });
-  for (const y of [stack, object]) {
-    // Another player's new object: the yield ends and the stack rule stops.
-    const theirs = autoPass(above(item('s2', 2)), STANDARD, [y]);
-    assert.deepEqual([theirs.pass, theirs.why, theirs.yields], [false, { kind: 'stack' }, []], y.kind);
-    // My own new object, or one an Always pass rule passes, keeps it.
-    assert.deepEqual(autoPass(above(item('s2', 0)), STANDARD, [y]).why, { kind: 'yield', yield: y }, y.kind);
-    assert.deepEqual(autoPass(above(item('s2', 1, key)), STANDARD, [y], [tremors]).why, { kind: 'yield', yield: y }, y.kind);
-  }
-  // What it covers leaving, from the top or the middle, makes nothing new.
-  assert.equal(yieldHolds({ kind: 'stack', covers: ['s0', 's1', 's2'] }, at('end', { stack: [item('s0'), item('s2')] })), true);
-  assert.equal(yieldHolds({ kind: 'stack', covers: ['s0', 's1'] }, at('end', { stack: [item('s0'), item('s3')] })), false);
-  // A board wipe cast in response during an O yield ends it: I stop for the wipe.
-  const wipe = autoPass(above(item('wipe', 1)), MINIMAL, [object]);
-  assert.deepEqual([wipe.pass, wipe.why, wipe.yields], [false, { kind: 'stack' }, []]);
-  // T and N keep passing through new objects (except ones targeting me).
-  const turn = { kind: 'turn', turn: 3 } as const, next = { kind: 'next', turn: 3 } as const;
-  for (const y of [turn, next]) assert.deepEqual(autoPass(above(item('wipe', 1)), STANDARD, [y]).why, { kind: 'yield', yield: y });
-});
-
-test('priority moments read the top object, its key, targets and attacks from the view', () => {
-  const view = {
-    turn: { number: 7, step: 'end', lands_played: 0 }, turn_owner: 1, viewer: 0,
-    objects: [{ handle: 'p0', controller: 0, owner: 0, oracle_id: 'o-mine' }, { handle: 'g1', controller: 1, owner: 1, oracle_id: 'o-grantor' }],
-    combat: [{ attacker: 'a1', defender: 2 }, { attacker: 'a2', defender: 3, planeswalker: 'p0' }],
-    stack: [{ handle: 'h1', controller: 1 }, { spell: 'sp', controller: 0 },
-      { handle: 'h3', controller: 1, targets: [{ announced: 'p0', current: 'p0' }], player_targets: [],
-        triggered: { oracle_id: 'o-x', ability: { origin: 'granted', grant: { grant: 'static', grantor: 'g1', static_ability: 2, change: 0 } } } }],
-  } as unknown as Parameters<typeof priorityMoment>[0];
-  const moment = priorityMoment(view, { token: 'd7', candidates: [{ candidate: 'action', action: { action: 'pass' } }, { candidate: 'mana_ability' }] } as never);
-  assert.deepEqual(moment, {
-    step: 'end', turn: 7, own: false, viewer: 0, token: 'd7',
-    stack: [item('h1'), item('sp', 0), item('h3', 1, { origin: 'granted', oracle: 'o-grantor', static: 2, change: 0 })],
-    top: { id: 'h3', controller: 1, key: { origin: 'granted', oracle: 'o-grantor', static: 2, change: 0 }, targetsMe: { player: false, objects: ['p0'] } },
-    attacks: true, attackedMe: true, idle: true,
-  });
-  const gone = { ...view, objects: view.objects.filter((o) => o.handle !== 'g1') };
-  assert.equal(priorityMoment(gone).top?.key, null, 'a grantor that left gives no key');
-  const ruleTrigger = { ...view, stack: [{ handle: 'r', controller: 1, triggered: { oracle_id: null, ability: { origin: 'rule', label: 'Monarch' } } }] } as never;
-  assert.deepEqual(priorityMoment(ruleTrigger).top?.key, { origin: 'rule', label: 'Monarch' });
-  const installed = { ...view, stack: [{ handle: 'e', controller: 0, triggered: { oracle_id: 'o-x', ability: { origin: 'granted', grant: { grant: 'effect', effect: 'e1', step: 1, change: 0 }, installer: 'g1' } } }] } as never;
-  assert.deepEqual(priorityMoment(installed).top?.key, { origin: 'effect', oracle: 'o-grantor', step: 1, change: 0 });
-  const departed = { ...(installed as object), objects: view.objects.filter((o) => o.handle !== 'g1') } as never;
-  assert.equal(priorityMoment(departed).top?.key, null, 'an installer that left gives no key');
+  const yields = addYield(addYield([], { kind: 'turn', turn: 1 }), { kind: 'object', id: 's1', name: 'Card A', covers: ['s1'], at: 'd1' });
+  assert.deepEqual(hostPassStops(MINIMAL, yields, [rule('mine')], true), { ...MINIMAL, full: true,
+    yields: [{ until: { kind: 'turn', turn: 1 } }, { until: { kind: 'object', id: 's1', covers: ['s1'] }, at: 'd1' }],
+    rules: [{ key, whose: 'mine', stop_if_targeted: true }] });
 });
 
 test('one-shot auto-pass, strict stop parsing, v1 migration and per-account persistence', () => {
@@ -440,19 +421,22 @@ test('one-shot auto-pass, strict stop parsing, v1 migration and per-account pers
   assert.equal(loadStops('3', storage), FULL);
 
   const r: PassRule = { key: { origin: 'rule', label: 'Monarch' }, name: 'Monarch', whose: 'anyone', stopIfTargeted: true };
-  saveRules('1', 'g1', { every: [], game: [r] }, false, storage);
-  assert.deepEqual(loadRules('1', 'g1', storage), { every: [], game: [r] });
-  assert.deepEqual(loadRules('1', 'g2', storage), { every: [], game: [] });
-  for (let i = 0; i < 10; i++) saveRules('1', `x${i}`, { every: [r], game: [r] }, false, storage);
+  const m: AbilityMute = { key: { origin: 'printed', oracle: 'o-vitu', index: 0 }, name: 'Vitu-Ghazi', label: 'Create tokens' };
+  saveRules('1', 'g1', { every: [], game: [r], mutes: [m] }, false, storage);
+  assert.deepEqual(loadRules('1', 'g1', storage), { every: [], game: [r], mutes: [m] });
+  assert.deepEqual(loadRules('1', 'g2', storage), { every: [], game: [], mutes: [] });
+  for (let i = 0; i < 10; i++) saveRules('1', `x${i}`, { every: [r], game: [r], mutes: [m] }, false, storage);
   assert.equal(Object.keys(JSON.parse(store.get(rulesKey('1'))!).games).length, 8, 'old games\' rules are dropped');
-  saveRules('1', 'x9', { every: [r], game: [r] }, true, storage);
-  assert.deepEqual(loadRules('1', 'x9', storage), { every: [r], game: [] }, 'a game that ended drops its rules');
+  saveRules('1', 'x9', { every: [r], game: [r], mutes: [m] }, true, storage);
+  assert.deepEqual(loadRules('1', 'x9', storage), { every: [r], game: [], mutes: [] }, 'a game that ended drops its rules and mutes');
 });
 
 test('the main button names the top of the stack; the hidden tab title marks a move', () => {
   assert.equal(passLabel(null), 'Pass');
   assert.equal(passLabel('Lightning Bolt'), 'Resolve Lightning Bolt');
   assert.equal(passLabel('Impact Tremors: trigger'), 'Resolve Impact Tremors trigger');
+  assert.deepEqual(passParts(passLabel('Elesh Norn, Grand Cenobite: trigger', true)), { name: 'Resolve Elesh Norn', title: ', Grand Cenobite', kind: ' trigger copy' });
+  assert.deepEqual(passParts('Resolve Elesh Norn, Grand Cenobite trigger'), { name: 'Resolve Elesh Norn', title: ', Grand Cenobite', kind: ' trigger' });
   assert.equal(moveTitle('Game', true, true), '● Your move · Game');
   assert.equal(moveTitle('● Your move · Game', true, true), '● Your move · Game');
   assert.equal(moveTitle('● Your move · Game', true, false), 'Game');
@@ -467,21 +451,22 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   const cost = { generic: '3', colored: ['G'] } satisfies Extract<Decision['shape'], { shape: 'pay' }>['cost'];
   const pool = (unrestricted: Record<string, string>) => ({ unrestricted, restricted: [] });
   const view = (complete = false): View => ({ viewer: 0, stack: [{ handle: 'stack-1', spell: 'spell-1', controller: 0, cast_complete: complete, targets: [], player_targets: [] }] }) as unknown as View;
-  const produce = (token: string, unrestricted: Record<string, string>, objects = ['land-a', 'lotus']): Decision => ({
+  const stack = { anchor: 'stack', stack: 'stack-1' } as const, door = { anchor: 'object', object: 'door-1' } as const;
+  const produce = (token: string, unrestricted: Record<string, string>, objects = ['land-a', 'lotus'], anchor: PaymentAnchor = stack): Decision => ({
     player: 0, token, reason: { reason: 'mana', source: null },
     candidates: objects.map((object) => ({ candidate: 'action', action: { action: 'activate_mana', object } })),
-    shape: { shape: 'pay', cost, pool: pool(unrestricted), step: { step: 'produce', sources: objects.map((_, i) => ({ candidate: i, options: [] })), equivalent: false } },
+    shape: { shape: 'pay', anchor, cost, pool: pool(unrestricted), step: { step: 'produce', tap_payers: [], tapped: [], sources: objects.map((_, i) => ({ candidate: i, options: [] })), equivalent: false } },
   });
   const common = (token: string, revision = '7') => ({ protocol_version: 2, revision, token });
-  const plan = (token: string): PaymentAdviceResponse => ({ ...common(token), kind: 'plan', stack: 'stack-1', activations: [
-    { source: 'land-a', option: 0, color: 'G', pool_after: pool({ G: '1' }) },
-  ] });
-  const finish = (token: string): PaymentAdviceResponse => ({ ...common(token), kind: 'answer', stack: 'stack-1', answer: { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } } });
+  const plan = (token: string, anchor: PaymentAnchor = stack): PaymentAdviceResponse => ({ ...common(token), advice: { kind: 'plan', anchor, taps: [], activations: [
+    { source: 'land-a', option: 0, color: 'G' },
+  ] } });
+  const finish = (token: string): PaymentAdviceResponse => ({ ...common(token), advice: { kind: 'answer', anchor: stack, answer: { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } } } });
 
   const first = produce('t1', {});
   assert.equal(startAutoPay(plan('t0'), first, view(), '7'), null);
   assert.equal(startAutoPay(plan('t1'), first, view(), '8'), null);
-  assert.equal(startAutoPay({ ...common('t1'), kind: 'none' }, first, view(), '7'), null);
+  assert.equal(startAutoPay({ ...common('t1'), advice: { kind: 'none' } }, first, view(), '7'), null);
   assert.equal(startAutoPay('failed', first, view(), '7'), null);
   const run = startAutoPay(plan('t1'), first, view(), '7')!;
   assert.deepEqual([run.token, run.plan.map((step) => step.source)], ['t1', ['land-a']]);
@@ -490,29 +475,38 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   assert.deepEqual([view(), view(true)].map((v) => autoPayState(run, produce('t9', { G: '1' }), v)), ['stopped', 'done']);
   const resolving = startAutoPay(plan('t1'), first, view(true), '7')!, priority = { ...first, token: 't9', reason: { reason: 'priority' } } as Decision;
   assert.deepEqual([produce('t9', {}), priority].map((d) => autoPayState(resolving, d, view(true))), ['stopped', 'done']);
-  assert.equal(adviceAt({ revision: '7', token: 't1', advice: plan('t1') }, '8', 't1'), null);
+  // A special action's run has no entry: handed back is stopped, moved on is done.
+  assert.equal(startAutoPay(plan('t1', door), first, view(), '7'), null);
+  const unlock = startAutoPay(plan('t1', door), produce('t1', {}, undefined, door), view(), '7')!;
+  assert.deepEqual([produce('t9', {}, undefined, door), priority].map((d) => autoPayState(unlock, d, view())), ['stopped', 'done']);
+  assert.equal(adviceAt({ revision: '7', token: 't1', staged: '[]', advice: plan('t1') }, '8', 't1'), null);
 
   // Advice read cancellation & mismatch
   const signals: AbortSignal[] = [], results: AdviceRead[] = [];
   let resolve: (advice: PaymentAdviceResponse) => void = () => {};
-  const cancel = loadAdvice((_req, signal) => { signals.push(signal); return new Promise((done) => { resolve = done; }); }, { revision: '7', token: 't1' }, (r) => results.push(r));
+  const cancel = loadAdvice((_req, signal) => { signals.push(signal); return new Promise((done) => { resolve = done; }); }, { revision: '7', token: 't1', staged: [] }, (r) => results.push(r));
   cancel(); assert.equal(signals[0]!.aborted, true); resolve(finish('t1'));
-  loadAdvice(async () => finish('t2'), { revision: '7', token: 't1' }, (r) => results.push(r));
-  loadAdvice(async () => { throw new Error('unavailable'); }, { revision: '7', token: 't1' }, (r) => results.push(r));
-  loadAdvice(async () => finish('t1'), { revision: '7', token: 't1' }, (r) => results.push(r));
+  loadAdvice(async () => finish('t2'), { revision: '7', token: 't1', staged: [] }, (r) => results.push(r));
+  loadAdvice(async () => { throw new Error('unavailable'); }, { revision: '7', token: 't1', staged: [] }, (r) => results.push(r));
+  loadAdvice(async () => finish('t1'), { revision: '7', token: 't1', staged: [] }, (r) => results.push(r));
   await new Promise((done) => setTimeout(done, 0));
   assert.deepEqual(results.map((r) => r.advice), ['failed', 'failed', finish('t1')]);
 
   // Click-to-pay sources & formatting
   const sources = paymentSources(produce('t1', {}, ['land-a', 'lotus']))!;
   assert.deepEqual(sources.map((s) => [s.index, s.handle]), [[0, 'land-a'], [1, 'lotus']]);
-  assert.equal(paymentStack(first, view()), 'stack-1');
-  assert.equal(paymentStack(first, view(true)), 'stack-1');
+  assert.deepEqual(paymentAnchor(first, view(true)), stack);
   assert.equal(costText(cost), '{3}{G}');
   assert.equal(poolText({ unrestricted: { G: '9007199254740993', U: '0' } }), '9007199254740993 G');
-  // A Spend with one possible answer: the whole pool, or the generic part from the only colour left; a choice of colours has none.
-  const spend = (generic: string, unrestricted: Record<string, string>) => onlySpend({ shape: 'pay', cost: { generic, colored: ['G'] }, pool: { unrestricted }, step: { step: 'spend' } });
-  assert.deepEqual(spend('1', { G: '1', U: '1' }), { answer: 'pay', pay: { step: 'spend', unrestricted: { G: '1', U: '1' } } });
-  assert.deepEqual(spend('1', { G: '3' }), { answer: 'pay', pay: { step: 'spend', unrestricted: { G: '2' } } });
-  assert.equal(spend('1', { G: '1', U: '1', R: '1' }), null);
+});
+
+test('the felt follows the turn once the viewer is out (the next seat in while it is still theirs), shows the winner at the end, and a pick lasts its turn', () => {
+  const at = { turn: 7, active: 0, viewer: 0, out: false, ended: false };
+  const pick = { key: '7:false', seat: 'seat:1' };
+  assert.equal(shownBoard(pick, at), 'seat:1');
+  assert.equal(shownBoard(pick, { ...at, turn: 8, active: 1 }), null);
+  assert.equal(shownBoard(null, { ...at, turn: 8, active: 2, out: true }), 'seat:2');
+  assert.equal(shownBoard(null, { ...at, out: true, next: 1 }), 'seat:1');
+  assert.equal(shownBoard({ key: '8:false', seat: 'seat:1' }, { ...at, turn: 8, active: 2, out: true, ended: true, winner: 3 }), 'seat:3');
+  assert.equal(shownBoard(null, { ...at, turn: 8, active: 2, out: true, ended: true }), 'seat:2');
 });

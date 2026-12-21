@@ -7,33 +7,45 @@ import { numericFormats } from './numeric-formats.mjs';
 
 export const validationOptions = {
   strict: true, allErrors: false, coerceTypes: false,
-  useDefaults: false, removeAdditional: false,
+  useDefaults: false, removeAdditional: false, inlineRefs: false,
 };
-export const validatorTypes = {
-  command: 'CommandEnvelope', stream: 'StreamPage', submission: 'SubmissionResult',
-  execution: 'CommandExecution', manifest: 'PublicManifest',
-  resume: 'SeatResume', bootstrap: 'SeatBootstrap',
-  draft_check_request: 'DraftCheckRequest', draft_check: 'DraftCheckResponse',
-  payment_advice_request: 'PaymentAdviceRequest', payment_advice: 'PaymentAdviceResponse',
-  autopilot_request: 'AutopilotRequest', autopilot: 'AutopilotResult',
-  presentation_descriptor: 'PresentationDescriptor', presentation: 'PresentationArtifact', client_config: 'ClientConfig',
-};
+
+const PROTOCOL_ID = 'protocol';
+const DEFS_PREFIX = '#/$defs/';
 
 // Ajv 8.20.0's documented custom-format/standalone API:
 // https://github.com/ajv-validator/ajv/blob/v8.20.0/docs/standalone.md
 // Bundle its static helper requires too: the published file is real ESM and
 // needs neither Node globals nor Ajv's runtime code compiler under browser CSP.
-export async function standalone(schemas) {
+export async function standalone({ protocol, bootstrap, presentation }) {
   const ajv = new Ajv({ ...validationOptions, formats: numericFormats,
     code: { source: true, esm: true, formats: _`require("./numeric-formats.mjs").numericFormats` },
   });
+  ajv.addSchema({ $schema: protocol.$schema, $defs: protocol.$defs }, PROTOCOL_ID);
+  const rootEntries = Object.entries(protocol.roots)
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    .map(([name, entry]) => {
+      if (typeof entry?.$ref !== 'string' || !entry.$ref.startsWith(DEFS_PREFIX)) {
+        throw new Error(`Invalid protocol root reference for ${name}`);
+      }
+      const type = entry.$ref.slice(DEFS_PREFIX.length);
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(type) || !Object.hasOwn(protocol.$defs, type)) {
+        throw new Error(`Unknown protocol root type for ${name}: ${type}`);
+      }
+      return [name, type, entry.$ref];
+    });
   const names = {};
-  for (const name of Object.keys(validatorTypes)) {
-    ajv.addSchema(schemas[name], name);
+  for (const [name, , ref] of rootEntries) {
+    ajv.addSchema({ $ref: `${PROTOCOL_ID}${ref}` }, name);
     names[`${name}Validator`] = name;
   }
-  ajv.addSchema(schemas.command.properties.command_id, 'commandId');
-  ajv.addSchema({ $ref: '#/definitions/DecimalU64Counter', definitions: schemas.stream.definitions }, 'counter');
+  ajv.addSchema(bootstrap, 'bootstrap');
+  names.bootstrapValidator = 'bootstrap';
+  ajv.addSchema(presentation, 'presentation');
+  names.presentationValidator = 'presentation';
+  const commandDef = protocol.roots.command.$ref.slice(DEFS_PREFIX.length);
+  ajv.addSchema(protocol.$defs[commandDef].properties.command_id, 'commandId');
+  ajv.addSchema({ $ref: `${PROTOCOL_ID}#/$defs/DecimalU64Counter` }, 'counter');
   names.commandIdValidator = 'commandId'; names.counterValidator = 'counter';
   const result = await build({
     absWorkingDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
@@ -42,9 +54,14 @@ export async function standalone(schemas) {
     bundle: true, platform: 'browser', format: 'esm', target: 'es2023',
     write: false, metafile: true, legalComments: 'inline',
   });
+  const protocolTypes = [...new Set(rootEntries.map(([, type]) => type))];
   const declaration = [
-    ...Object.entries(validatorTypes).map(([name, type]) => `import type { ${type} } from './${name}.js';`),
-    ...Object.entries(validatorTypes).map(([name, type]) => `export declare function ${name}Validator(value: unknown): value is ${type};`),
+    `import type { ${protocolTypes.join(', ')} } from './protocol-types.js';`,
+    `import type { SeatBootstrap } from './bootstrap.js';`,
+    `import type { PresentationArtifact } from './presentation.js';`,
+    ...rootEntries.map(([name, type]) => `export declare function ${name}Validator(value: unknown): value is ${type};`),
+    'export declare function bootstrapValidator(value: unknown): value is SeatBootstrap;',
+    'export declare function presentationValidator(value: unknown): value is PresentationArtifact;',
     'export declare function commandIdValidator(value: unknown): value is string;',
     'export declare function counterValidator(value: unknown): value is string;',
   ].join('\n') + '\n';

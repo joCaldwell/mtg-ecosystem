@@ -28,8 +28,8 @@ impl RulesTxn {
     /// phased-out permanent is treated as though it does not exist (CR
     /// 702.26b) and an object that changed zones is a new one (CR 400.7).
     #[inline]
-    fn move_member_present(&self, object: ObjectId, graveyard: bool) -> bool {
-        move_member_present(self, object, graveyard)
+    fn move_member_present(&self, object: ObjectId, origin: MoveOrigin) -> bool {
+        move_member_present(self, object, origin)
     }
 
     #[inline]
@@ -37,11 +37,11 @@ impl RulesTxn {
         move_event_successor_present(self, id)
     }
 
-    /// Whether the step's members are graveyard cards rather than
-    /// permanents, by the audited `what`.
+    /// Whether the step's members are permanents, graveyard cards or its
+    /// hand source card, by the audited `what`.
     #[inline]
-    fn moves_graveyard_cards(&self, task: &Task, what: &SetExpr) -> Result<bool, String> {
-        moves_graveyard_cards(self, task, what)
+    fn move_origin(&self, task: &Task, what: &SetExpr) -> Result<MoveOrigin, String> {
+        move_origin(self, task, what)
     }
 
     /// CR 400.7, 608.2b-c, 608.2h: the live incarnations `what` names as
@@ -143,38 +143,103 @@ fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone,
     Ok(match to {
         Destination::Exile { .. }
         | Destination::ExileUntilSourceLeaves
-        | Destination::ExileLinkedToSource => Zone::Exile,
+        | Destination::ExileLinkedToSource { .. } => Zone::Exile,
         Destination::OwnerHand => Zone::Hand { owner },
         Destination::OwnerLibraryTop
         | Destination::OwnerLibraryBottom
         | Destination::OwnerLibraryBottomRandom
         | Destination::OwnerLibraryShuffled => Zone::Library { owner },
         Destination::OwnerGraveyard => Zone::Graveyard { owner },
-        Destination::Battlefield { .. } => Zone::Battlefield,
-        Destination::BattlefieldWithEffects { .. } => {
-            return Err("entry effects require a direct instruction".into());
+        Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. } => {
+            Zone::Battlefield
         }
         Destination::OneTappedRestOwnerHand => {
             return Err("search destination outside a search".into());
         }
     })
 }
-fn move_member_present(txn: &RulesTxn, object: ObjectId, graveyard: bool) -> bool {
+/// The zone a move step's members are read in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MoveOrigin {
+    Battlefield,
+    Graveyard,
+    Hand,
+    /// CR 701.17c: cards picked from a mill's live result, each in the
+    /// public zone its own move reached (graveyard, or face-up exile).
+    Milled,
+}
+fn move_member_present(txn: &RulesTxn, object: ObjectId, origin: MoveOrigin) -> bool {
     txn.current(object).is_ok_and(|o| {
         o.id == object
-            && if graveyard {
-                matches!(o.zone, Zone::Graveyard { .. })
-            } else {
-                o.present_on_battlefield()
+            && match origin {
+                MoveOrigin::Battlefield => o.present_on_battlefield(),
+                MoveOrigin::Graveyard => matches!(o.zone, Zone::Graveyard { .. }),
+                MoveOrigin::Hand => matches!(o.zone, Zone::Hand { .. }),
+                MoveOrigin::Milled => {
+                    matches!(o.zone, Zone::Graveyard { .. })
+                        || (o.zone == Zone::Exile && o.exiled_face_down.is_none())
+                }
             }
     })
 }
 fn move_event_successor_present(txn: &RulesTxn, id: ObjectId) -> bool {
     txn.current(id).is_ok_and(|row| {
         row.present_on_battlefield()
-            || (matches!(row.zone, Zone::Graveyard { .. })
+            || ((matches!(row.zone, Zone::Graveyard { .. })
+                || row.zone == Zone::Exile && row.exiled_face_down.is_none())
                 && !txn.state.rules.tokens.contains_key(&id.card))
     })
+}
+fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin, String> {
+    // CR 113.6, 400.7, 702.49a: an ability that functions from its card's
+    // hand moves that card only while it is the same object there.
+    if let SetExpr::One {
+        object: Ref::Source,
+    } = what
+        && txn
+            .entry(txn.kernel_root()?.stack_id)?
+            .source_facts
+            .as_ref()
+            .is_some_and(|fact| matches!(fact.zone, Zone::Hand { .. }))
+    {
+        return Ok(MoveOrigin::Hand);
+    }
+    if picked_from_mill(txn, task, what)? {
+        return Ok(MoveOrigin::Milled);
+    }
+    Ok(if moves_graveyard_cards(txn, task, what)? {
+        MoveOrigin::Graveyard
+    } else {
+        MoveOrigin::Battlefield
+    })
+}
+/// CR 608.2d, 701.17c: the cards an enclosing choice took from a mill's
+/// live result.
+fn picked_from_mill(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool, String> {
+    let SetExpr::Pool {
+        pool: Ref::BoundVar { id },
+    } = what
+    else {
+        return Ok(false);
+    };
+    let mut binder = task.clone();
+    while binder.path.pop().is_some() {
+        if let Node::Choose { var, domain, .. } = txn.node_at(&binder)?.0
+            && var == id
+        {
+            return Ok(matches!(
+                domain,
+                ChoiceDomain::Objects {
+                    set: SetExpr::LiveResult {
+                        zone: ResultZone::MillDestination,
+                        ..
+                    },
+                    ..
+                }
+            ));
+        }
+    }
+    Ok(false)
 }
 fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<bool, String> {
     let graveyard_target = |slot: usize| -> Result<bool, String> {
@@ -204,6 +269,10 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
             .source_facts
             .as_ref()
             .is_some_and(|fact| matches!(fact.zone, Zone::Graveyard { .. })),
+        // CR 400.7f: an Aura's successor is found only in its owner's graveyard.
+        SetExpr::One {
+            object: Ref::SourceSuccessor,
+        } => true,
         SetExpr::Targets { slots } => {
             let Some(slot) = slots.first() else {
                 return Ok(false);
@@ -226,6 +295,9 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
         SetExpr::Pool {
             pool: Ref::BoundVar { id },
         } => {
+            if let Some(zone) = txn.counted_zone(task, *id)? {
+                return Ok(matches!(zone, Zone::Graveyard { .. }));
+            }
             let mut binder = task.clone();
             while binder.path.pop().is_some() {
                 if let Node::Choose {
@@ -327,7 +399,7 @@ fn move_members(
     task: &Task,
     what: &SetExpr,
 ) -> Result<Resolved<Vec<ObjectId>>, String> {
-    // CR 608.2b-c, 700.1: each battlefield part as a move reads it alone,
+    // CR 608.2b-c, 700.1: each part as a move reads it alone,
     // an object two parts name moved once.
     if let SetExpr::Union { parts } = what {
         let mut members = vec![];
@@ -346,7 +418,7 @@ fn move_members(
         return txn.live_result(task, *step, *zone, filter);
     }
     // CR 607.2a: the linked cards, read by the source incarnation.
-    if matches!(what, SetExpr::Revealed { .. } | SetExpr::LinkedExile {}) {
+    if matches!(what, SetExpr::Revealed { .. } | SetExpr::LinkedExile { .. }) {
         return txn.evaluated_objects(task, what);
     }
     if let Some(member) = manifest_member(txn, task, what)? {
@@ -396,7 +468,14 @@ fn move_members(
     if let Some(spell) = stack_spell_target(txn, txn.kernel_root()?, what)? {
         return Ok(Resolved::Present(vec![spell.source_id()?]));
     }
-    let graveyard = txn.moves_graveyard_cards(task, what)?;
+    // CR 400.7, 603.7c: a delayed capture's members, each still the
+    // object in the zone its capture expects (exile for an exiled set).
+    if matches!(what, SetExpr::Captured {}) {
+        return Ok(Resolved::Present(
+            txn.resolution_capture_members(txn.kernel_root()?)?,
+        ));
+    }
+    let origin = txn.move_origin(task, what)?;
     let frame = txn.kernel_root()?;
     let objects = match what {
         // CR 608.2c-d: the objects an enclosing choice named; one that
@@ -427,11 +506,10 @@ fn move_members(
             txn.kernel_set(frame, zone, &super::super::bound_values(task, filter)?)?
                 .0
         }
+        // CR 406.2, 608.2h: one named player's graveyard, read as the
+        // step does (a target's owner or controller from its facts).
         SetExpr::Matching {
-            zone:
-                ZoneExpr::Graveyard {
-                    of: player @ PlayerExpr::Is { .. },
-                },
+            zone: ZoneExpr::Graveyard { of: player },
             filter,
         } => {
             let owner = match txn.measured_player(task, player)? {
@@ -460,8 +538,9 @@ fn move_members(
         objects
             .into_iter()
             .filter(|id| {
-                !(graveyard && txn.state.rules.tokens.contains_key(&id.card))
-                    && txn.move_member_present(*id, graveyard)
+                !(matches!(origin, MoveOrigin::Graveyard | MoveOrigin::Milled)
+                    && txn.state.rules.tokens.contains_key(&id.card))
+                    && txn.move_member_present(*id, origin)
             })
             .collect(),
     ))
@@ -499,6 +578,82 @@ fn present_entrants(txn: &RulesTxn, objects: &[ObjectId]) -> Vec<ObjectId> {
         .filter(|o| txn.current(*o).is_ok() && txn.is_live(txn.state.rules.cards[&o.card].owner))
         .collect()
 }
+/// CR 110.2a: a return with entry effects is under the resolving
+/// controller. Other entries can designate a different player.
+fn move_controller(
+    txn: &RulesTxn,
+    task: &Task,
+    to: &Destination,
+) -> Result<Option<Resolved<PlayerId>>, String> {
+    Ok(match to {
+        Destination::Battlefield { controller, .. } => Some(txn.measured_player(task, controller)?),
+        Destination::BattlefieldWithEffects { .. } => Some(Resolved::Present(
+            txn.entry(txn.kernel_root()?.stack_id)?.controller,
+        )),
+        _ => None,
+    })
+}
+
+/// CR 110.2a, 608.2f: a move distributed over its members (the owner
+/// return of a captured set) moves them all as one set in one event, each
+/// under its owner's control. The set it reads, if so.
+fn owner_return(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<SetExpr>, String> {
+    Ok(match txn.object_action_scope(task)? {
+        Some((var, set)) if matches!(what, SetExpr::One { object: Ref::BoundVar { id } } if *id == var) => {
+            Some(set.clone())
+        }
+        _ => None,
+    })
+}
+
+/// The next entry question of a battlefield move and who answers it: the
+/// mover, or in an owner return each entrant's owner, owners in APNAP
+/// order (CR 101.4, 110.2a). A later owner has no answer before an
+/// earlier owner's last one.
+#[allow(clippy::too_many_arguments)]
+fn entry_question(
+    txn: &RulesTxn,
+    task: &Task,
+    mover: PlayerId,
+    objects: &[ObjectId],
+    hosts: &[(ObjectId, AttachmentHost)],
+    paid: &[(ObjectId, bool)],
+    revealed: &[(ObjectId, Option<ObjectId>)],
+) -> Result<Option<(PlayerId, EntryQuestion)>, String> {
+    let entrants = txn.present_entrants(objects);
+    let (node, _) = txn.node_at(task)?;
+    let owners = match node.verb() {
+        Some(Verb::Move { what, .. }) => owner_return(txn, task, what)?.is_some(),
+        _ => false,
+    };
+    if !owners {
+        if !txn.is_live(mover) {
+            return Ok(None);
+        }
+        return Ok(txn
+            .next_entry_question(mover, &entrants, hosts, paid, revealed, Some(mover))?
+            .map(|question| (mover, question)));
+    }
+    let mut asked = None;
+    for owner in txn.apnap_seats().collect::<Vec<_>>() {
+        let owns = |object: &ObjectId| txn.state.rules.cards[&object.card].owner == owner;
+        let found: Vec<_> = entrants.iter().copied().filter(owns).collect();
+        let hosts: Vec<_> = hosts.iter().filter(|(o, _)| owns(o)).copied().collect();
+        let paid: Vec<_> = paid.iter().filter(|(o, _)| owns(o)).copied().collect();
+        let revealed: Vec<_> = revealed.iter().filter(|(o, _)| owns(o)).copied().collect();
+        if asked.is_some() {
+            if !hosts.is_empty() || !paid.is_empty() || !revealed.is_empty() {
+                return Err("owner entry answers out of APNAP order".into());
+            }
+            continue;
+        }
+        asked = txn
+            .next_entry_question(owner, &found, &hosts, &paid, &revealed, None)?
+            .map(|question| (owner, question));
+    }
+    Ok(asked)
+}
+
 fn begin_move(
     txn: &mut RulesTxn,
     mut task: Task,
@@ -506,10 +661,18 @@ fn begin_move(
     to: &Destination,
     block: u32,
 ) -> Result<(), String> {
+    let owners = owner_return(txn, &task, what)?;
+    let what = owners.as_ref().unwrap_or(what);
     let frame = txn.kernel_root()?;
     let entry = txn.entry(frame.stack_id)?;
     let objects = match txn.move_members(&task, what)? {
         Resolved::Present(objects) => objects,
+        // CR 701.24c: the successor left, but the instruction still shuffles.
+        Resolved::Absent(AbsentReason::NoEventMember)
+            if *to == Destination::OwnerLibraryShuffled =>
+        {
+            vec![]
+        }
         Resolved::Absent(_) => {
             let outcome = match what {
                 SetExpr::One {
@@ -523,10 +686,17 @@ fn begin_move(
             return txn.complete_evaluated(&task, None, [outcome]);
         }
     };
-    let controller = if let Destination::Battlefield { controller, .. } = to {
+    let controller = if owners.is_some() {
+        // CR 110.2a, 608.2f: each owner answers for their own entrants.
+        let Some((owner, _)) = entry_question(txn, &task, PlayerId(0), &objects, &[], &[], &[])?
+        else {
+            return txn.commit_moves(&task, &objects, &[], &[], &[], &[], block);
+        };
+        Some(owner)
+    } else if let Some(controller) = move_controller(txn, &task, to)? {
         // CR 110.2a, 800.4a: the mover is the invocation's controller;
         // printed text can designate another player (CR 110.2).
-        let Resolved::Present(player) = txn.measured_player(&task, controller)? else {
+        let Resolved::Present(player) = controller else {
             return txn.complete_evaluated(
                 &task,
                 None,
@@ -541,12 +711,12 @@ fn begin_move(
             );
         }
         let entrants = txn.present_entrants(&objects);
-        // CR 701.40a, 708.3: a manifested card enters as a face-down 2/2
+        // CR 701.40a, 708.3: a face-down card enters
         // with none of its own entry choices.
         if matches!(
             to,
             Destination::Battlefield {
-                face_down: true,
+                face_down: Some(_),
                 ..
             }
         ) || txn
@@ -602,13 +772,13 @@ fn move_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, 
             },
         ));
     }
-    let Some(player) = controller.filter(|p| txn.is_live(*p)) else {
+    let Some(mover) = *controller else {
         return Ok(None);
     };
-    let entrants = txn.present_entrants(objects);
-    Ok(txn
-        .next_entry_question(player, &entrants, hosts, paid, revealed, Some(player))?
-        .map(|question| txn.entry_question_decision(player, question)))
+    Ok(
+        entry_question(txn, task, mover, objects, hosts, paid, revealed)?
+            .map(|(player, question)| txn.entry_question_decision(player, question)),
+    )
 }
 fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let (_, block) = txn.node_at(&task)?;
@@ -651,26 +821,20 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         return Ok(());
     };
     let input = txn.rules_mut().pending.take();
-    let entrants = txn.present_entrants(&objects);
-    if txn.is_live(controller)
-        && let Some(question) = txn.next_entry_question(
-            controller,
-            &entrants,
-            &hosts,
-            &paid,
-            &revealed,
-            Some(controller),
-        )?
+    if let Some((player, question)) =
+        entry_question(txn, &task, controller, &objects, &hosts, &paid, &revealed)?
     {
         let input = input.ok_or("missing entry answer")?;
-        if input.player != controller {
+        if input.player != player {
             return Err("entry answer actor invariant".into());
         }
         RulesTxn::answer_entry_question(question, &input, &mut hosts, &mut paid, &mut revealed)?;
     }
+    // CR 101.4: an owner return asks the next owner next.
+    let next = entry_question(txn, &task, controller, &objects, &hosts, &paid, &revealed)?;
     task.stage = Stage::Step(StepProgress::Moves {
         objects: objects.clone(),
-        controller: Some(controller),
+        controller: Some(next.map_or(controller, |(player, _)| player)),
         hosts: hosts.clone(),
         paid: paid.clone(),
         revealed: revealed.clone(),
@@ -697,9 +861,11 @@ fn commit_moves(
     let Some(Verb::Move { what, to }) = node.verb().cloned() else {
         return Err("missing admitted move".into());
     };
+    let owners = owner_return(rules_txn, task, &what)?;
+    let what = owners.clone().unwrap_or(what);
     let linked_source = if matches!(
         to,
-        Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource
+        Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource { .. }
     ) {
         let frame = rules_txn.kernel_root()?;
         let source = rules_txn.entry(frame.stack_id)?.source_id()?;
@@ -717,7 +883,24 @@ fn commit_moves(
     } else {
         None
     };
-    let mut live = surviving_move_members(rules_txn, task, &what, objects)?;
+    let mut live =
+        if to == Destination::OwnerLibraryShuffled && matches!(what, SetExpr::Union { .. }) {
+            // CR 400.7, 800.4a: recheck each frozen incarnation in the
+            // origin of its own part, including a graveyard beside a source.
+            let Resolved::Present(current) = rules_txn.move_members(task, &what)? else {
+                return Err("missing shuffle union".into());
+            };
+            objects
+                .iter()
+                .copied()
+                .filter(|id| {
+                    current.contains(id)
+                        && rules_txn.is_live(rules_txn.state.rules.cards[&id.card].owner)
+                })
+                .collect()
+        } else {
+            surviving_move_members(rules_txn, task, &what, objects)?
+        };
     let stack_move = stack_spell_target(rules_txn, rules_txn.kernel_root()?, &what)?
         .filter(|spell| spell.source.is_some_and(|source| live.contains(&source)))
         .map(|spell| spell.id);
@@ -748,18 +931,28 @@ fn commit_moves(
         .iter()
         .map(|o| Ok((*o, rules_txn.move_zone(*o, &to)?)))
         .collect::<Result<_, String>>()?;
+    // CR 406.3: a card exiled face down may be looked at only by the players
+    // an enclosing inspection showed it to; a linked look grant adds its
+    // source's controller once it is linked (`grant_linked_looks`).
+    let face_down: BTreeMap<ObjectId, FaceDownExile> = match to {
+        Destination::ExileLinkedToSource { face_down: true } => live
+            .iter()
+            .map(|object| (*object, task.inspection_lookers(*object)))
+            .collect(),
+        _ => BTreeMap::new(),
+    };
     let (batch, journal) = rules_txn.with_actual_journal(|txn| {
         if let Destination::Battlefield {
             controller,
-            face_down: true,
+            face_down: Some(entry),
             ..
         } = &to
         {
             let Resolved::Present(player) = txn.measured_player(task, controller)? else {
                 return Err("battlefield move lost its controller".into());
             };
-            // CR 701.40a: each manifested card enters face down under the
-            // manifesting player's control, whatever its own characteristics.
+            // CR 708.3: use the effect's characteristics before entry.
+            let origin = crate::engine::face_down::entry_origin(txn, entry)?;
             let entries: Vec<_> = live
                 .iter()
                 .map(|object| {
@@ -768,7 +961,7 @@ fn commit_moves(
                         crate::engine::events::EntryOverride {
                             controller: Some(player)
                                 .filter(|p| txn.state.rules.cards[&object.card].owner != *p),
-                            manifested: true,
+                            face_down: Some(origin),
                             ..Default::default()
                         },
                     )
@@ -786,17 +979,44 @@ fn commit_moves(
                 .collect();
             txn.commit_entry_batch(cause, EventGroup::Simultaneous { occurrences }, &entries)
                 .map(Some)
-        } else if let Destination::Battlefield {
-            tapped,
-            controller,
-            counters,
-            face_down: false,
-        } = &to
-        {
-            let Resolved::Present(player) = txn.measured_player(task, controller)? else {
+        } else if owners.is_some() {
+            // CR 110.2a, 608.2f: one event; each entrant under its owner.
+            let Destination::Battlefield {
+                tapped, attacking, ..
+            } = &to
+            else {
+                return Err("owner return outside the battlefield".into());
+            };
+            let attacking = txn.evaluated_entry_attack(task, attacking.as_ref())?;
+            let entering = txn.search_entrants(&live, hosts, None)?;
+            if entering.is_empty() {
+                Ok(None)
+            } else {
+                txn.commit_entry_group(
+                    cause,
+                    None,
+                    &entering,
+                    (*tapped, attacking),
+                    &[],
+                    None,
+                    paid,
+                    revealed,
+                    vec![],
+                )
+                .map(Some)
+            }
+        } else if let Some(controller) = move_controller(txn, task, &to)? {
+            let (tapped, attacking) = match &to {
+                Destination::Battlefield {
+                    tapped, attacking, ..
+                } => (*tapped, attacking.as_ref()),
+                _ => (false, None),
+            };
+            let attacking = txn.evaluated_entry_attack(task, attacking)?;
+            let Resolved::Present(player) = controller else {
                 return Err("battlefield move lost its controller".into());
             };
-            // CR 122.6: the counters the effect gives each entrant.
+            let counters = to.entry_counters();
             let counters = counters
                 .iter()
                 .map(|entry| match txn.evaluated_amount(task, &entry.amount)? {
@@ -812,7 +1032,7 @@ fn commit_moves(
                     cause,
                     Some(player),
                     &entering,
-                    *tapped,
+                    (tapped, attacking),
                     &counters,
                     Some(player),
                     paid,
@@ -868,34 +1088,7 @@ fn commit_moves(
             // went elsewhere or had already left that zone.
             if to == Destination::OwnerLibraryShuffled {
                 let mut children: Vec<_> = group.into_iter().collect();
-                let mut owners = BTreeSet::new();
-                if let SetExpr::Matching {
-                    zone: ZoneExpr::Graveyard { of },
-                    ..
-                } = &what
-                {
-                    // CR 701.24c: the graveyard already fixes the library,
-                    // including when the set is empty or all moves divert.
-                    if let Resolved::Present(owner) = txn.measured_player(task, of)? {
-                        owners.insert(owner);
-                    }
-                } else {
-                    for object in objects {
-                        owners.insert(txn.state.rules.cards[&object.card].owner);
-                    }
-                }
-                if let SetExpr::One {
-                    object: Ref::Target { slot },
-                } = &what
-                    && objects.is_empty()
-                    && txn.kernel_root()?.legal_targets.get(*slot as usize) == Some(&true)
-                {
-                    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-                    let target = *txn
-                        .bound_object_target(entry, *slot as usize)
-                        .ok_or("missing move target")?;
-                    owners.insert(txn.state.rules.cards[&target.card].owner);
-                }
+                let owners = shuffle_owners(txn, task, &what)?;
                 children.extend(
                     owners
                         .into_iter()
@@ -912,8 +1105,18 @@ fn commit_moves(
             }
             group
                 .map(|group| match &to {
-                    Destination::Exile { counters } => {
-                        crate::engine::kir::commit_exile_moves(txn, cause, group, &live, counters)
+                    Destination::Exile { counters } => crate::engine::kir::commit_exile_moves(
+                        txn, cause, group, &live, counters, &face_down,
+                    ),
+                    Destination::ExileLinkedToSource { face_down: true } => {
+                        crate::engine::kir::commit_exile_moves(
+                            txn,
+                            cause,
+                            group,
+                            &live,
+                            &[],
+                            &face_down,
+                        )
                     }
                     _ => txn.commit_batch(cause, group),
                 })
@@ -968,7 +1171,7 @@ fn commit_moves(
                 source,
                 movement.successor,
                 actual.id.occurrence.clone(),
-                to == Destination::ExileLinkedToSource,
+                matches!(to, Destination::ExileLinkedToSource { .. }),
             );
         }
         if !result.events.contains(&actual.id.occurrence) {
@@ -1001,6 +1204,37 @@ fn commit_moves(
     };
     rules_txn.complete_evaluated(task, Some(result), [outcome])
 }
+/// CR 608.2h, 701.24c–d: the operands name the libraries, even for
+/// empty sets, objects that left their zone and replaced moves. OwnerOf
+/// reads last known information for a departed source or death successor.
+fn shuffle_owners(
+    txn: &RulesTxn,
+    task: &Task,
+    what: &SetExpr,
+) -> Result<BTreeSet<PlayerId>, String> {
+    let mut owners = BTreeSet::new();
+    for part in what.parts() {
+        let player = match part {
+            SetExpr::One { object } => {
+                txn.measured_player(task, &PlayerExpr::OwnerOf { object: *object })?
+            }
+            SetExpr::Matching {
+                zone: ZoneExpr::Graveyard { of },
+                ..
+            } => txn.measured_player(task, of)?,
+            // The audit proves these slots all read your graveyard.
+            SetExpr::Targets { .. } => {
+                Resolved::Present(txn.entry(txn.kernel_root()?.stack_id)?.controller)
+            }
+            _ => return Err("missing shuffle library".into()),
+        };
+        if let Resolved::Present(owner) = player {
+            owners.insert(owner);
+        }
+    }
+    Ok(owners)
+}
+
 /// CR 400.7, 608.2c: the members still where the step read them, owned by
 /// a player in the game (CR 800.4a).
 fn surviving_move_members(
@@ -1009,7 +1243,7 @@ fn surviving_move_members(
     what: &SetExpr,
     objects: &[ObjectId],
 ) -> Result<Vec<ObjectId>, String> {
-    let graveyard = txn.moves_graveyard_cards(task, what)?;
+    let origin = txn.move_origin(task, what)?;
     let spell = stack_spell_target(txn, txn.kernel_root()?, what)?.and_then(|spell| spell.source);
     let manifested = manifest_member(txn, task, what)?;
     let exiled_source = exiled_source_move(txn, task, what)?;
@@ -1017,8 +1251,9 @@ fn surviving_move_members(
         _ if let Some(member) = manifested => vec![member],
         SetExpr::One {
             object: Ref::BoundVar { .. },
-        } => txn.resolution_capture_members(txn.kernel_root()?)?,
-        SetExpr::LinkedExile {} => linked_members(txn)?,
+        }
+        | SetExpr::Captured {} => txn.resolution_capture_members(txn.kernel_root()?)?,
+        SetExpr::LinkedExile { .. } => linked_members(txn)?,
         _ => vec![],
     };
     Ok(objects
@@ -1042,7 +1277,8 @@ fn surviving_move_members(
                 SetExpr::One {
                     object: Ref::BoundVar { .. },
                 }
-                | SetExpr::LinkedExile {} => captured.contains(o),
+                | SetExpr::Captured {}
+                | SetExpr::LinkedExile { .. } => captured.contains(o),
                 SetExpr::One {
                     object:
                         Ref::EventObject {
@@ -1055,7 +1291,7 @@ fn surviving_move_members(
                 // CR 400.7, 702.35a: an exile ability's card while it is
                 // still that exiled object.
                 _ if exiled_source => exiled_present(txn, *o),
-                _ => txn.move_member_present(*o, graveyard),
+                _ => txn.move_member_present(*o, origin),
             }) && txn.is_live(txn.state.rules.cards[&o.card].owner)
         })
         .collect())
@@ -1192,22 +1428,23 @@ fn move_performable(
     let Resolved::Present(objects) = txn.move_members(task, what)? else {
         return Ok(false);
     };
-    let Destination::Battlefield {
-        controller,
-        face_down,
-        ..
-    } = to
-    else {
+    let Some(controller) = move_controller(txn, task, to)? else {
         return Ok(!objects.is_empty());
     };
-    let Resolved::Present(player) = txn.measured_player(task, controller)? else {
+    let Resolved::Present(player) = controller else {
         return Ok(false);
     };
     if !txn.is_live(player) {
         return Ok(false);
     }
-    // CR 701.40a: any card can be manifested.
-    if *face_down {
+    // CR 701.40a, 708.3: the printed face cannot restrict entry.
+    if matches!(
+        to,
+        Destination::Battlefield {
+            face_down: Some(_),
+            ..
+        }
+    ) {
         return Ok(!objects.is_empty());
     }
     for object in objects {
@@ -1237,6 +1474,8 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     let Some(Verb::Move { what, to }) = node.verb() else {
         return Err("move progress outside a move".into());
     };
+    let owners = owner_return(txn, task, what)?;
+    let what = owners.as_ref().unwrap_or(what);
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
     let result = if let SetExpr::LiveResult { step, .. } = what {
         txn.read_step_result(task, *step)?
@@ -1248,11 +1487,25 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     } else {
         &[]
     };
-    let linked = if matches!(what, SetExpr::LinkedExile {}) {
+    let linked = if matches!(what, SetExpr::LinkedExile { .. }) {
         linked_members(txn)?
     } else {
         vec![]
     };
+    // Only an unfiltered graveyard can suspend a shuffle. Concession can
+    // remove frozen members but cannot add a card to that graveyard.
+    if *to == Destination::OwnerLibraryShuffled {
+        if !reads_filter(what) {
+            return Err("unexpected shuffle progress".into());
+        }
+        if let Resolved::Present(current) = txn.move_members(task, what)?
+            && !current
+                .iter()
+                .eq(objects.iter().filter(|id| txn.current(**id).is_ok()))
+        {
+            return Err("invalid frozen shuffle members".into());
+        }
+    }
     let named = |object: &ObjectId| match what {
         SetExpr::Captured {} => captured
             .iter()
@@ -1280,7 +1533,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         }),
         SetExpr::Revealed { var, .. } => matches!(task.bindings.get(var),
                 Some(Binding::Inspected { cards, .. }) if cards.contains(object)),
-        SetExpr::LinkedExile {} => linked.contains(object),
+        SetExpr::LinkedExile { .. } => linked.contains(object),
         // CR 400.7e: the card the event object became, and only it.
         SetExpr::One {
             object:
@@ -1301,15 +1554,20 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     {
         return Err("invalid move progress".into());
     }
-    match (to, controller) {
-        (
-            Destination::Battlefield {
-                controller: intended,
-                ..
-            },
-            Some(controller),
-        ) if orders.is_empty() => {
-            if txn.measured_player(task, intended)? != Resolved::Present(*controller) {
+    if owners.is_some() {
+        // CR 101.4: the owner asked is the APNAP-first owner still owed.
+        let asked = match controller {
+            Some(mover) => entry_question(txn, task, *mover, objects, hosts, paid, revealed)?,
+            None => return Err("missing entry controller".into()),
+        };
+        if !orders.is_empty() || asked.is_some_and(|(owner, _)| Some(owner) != *controller) {
+            return Err("invalid owner return progress".into());
+        }
+        return Ok(());
+    }
+    match (move_controller(txn, task, to)?, controller) {
+        (Some(intended), Some(controller)) if orders.is_empty() => {
+            if intended != Resolved::Present(*controller) {
                 return Err("invalid move controller".into());
             }
             if txn.is_live(*controller) {
@@ -1324,7 +1582,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
                 )?;
             }
         }
-        (Destination::Battlefield { .. }, None) => {
+        (Some(_), None) => {
             return Err("missing entry controller".into());
         }
         (_, None) if !hosts.is_empty() || !paid.is_empty() || !revealed.is_empty() => {

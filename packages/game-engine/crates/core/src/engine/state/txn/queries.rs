@@ -26,6 +26,11 @@ impl Game {
     pub fn state_digest(&self) -> Result<String, String> {
         self.committed.state_digest()
     }
+    /// On-demand per-seat rolling SHA-256 chain over every distinct published
+    /// permitted view, reconstructed via verified replay from boundary zero.
+    pub fn view_history_sha256(&self) -> Result<[String; 4], String> {
+        work::view_history_sha256(&self.committed)
+    }
     pub fn config(&self) -> &ScenarioConfig {
         self.committed.config()
     }
@@ -114,6 +119,26 @@ impl Game {
     }
     pub fn observe(&self, viewer: PlayerId, budget: Budget) -> QueryResult {
         self.committed.observe_committed(viewer, budget)
+    }
+    /// Returns the viewer's Arc-backed committed observation when the fast path
+    /// applies, avoiding a full `PermittedView` clone and `serde_json::Value` tree.
+    pub fn observe_committed_view(
+        &self,
+        viewer: PlayerId,
+        budget: Budget,
+    ) -> Result<Option<CommittedObservation>, QueryRejection> {
+        self.committed.observe_committed_view(viewer, budget)
+    }
+    /// Returns a policy-oriented committed observation synced incrementally
+    /// into `cache`, omitting viewer-only UI hints and wording when the fast
+    /// path applies. Falls back to `Ok(None)` when full budgeted work is needed.
+    pub fn observe_for_policy<'c>(
+        &self,
+        viewer: PlayerId,
+        budget: Budget,
+        cache: &'c mut PublicViewCache,
+    ) -> Result<Option<&'c Observation>, QueryRejection> {
+        self.committed.observe_for_policy(viewer, budget, cache)
     }
     pub fn player_decision_for(&self, viewer: PlayerId, budget: Budget) -> QueryResult {
         self.committed.player_decision_for(viewer, budget)

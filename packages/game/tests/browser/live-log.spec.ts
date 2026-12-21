@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Observation, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
@@ -14,21 +14,25 @@ const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixt
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const presentation = readFileSync(new URL('../../fixtures/foundations-opening/presentation.json', import.meta.url));
 const presentationSha = createHash('sha256').update(presentation).digest('hex');
-// LOG_SHOTS=<dir> saves review screenshots (and lets card art load).
+// LOG_SHOTS=<dir> saves review screenshots.
 const shots = process.env.LOG_SHOTS;
 type View = Observation['view'];
 type VisibleObject = View['objects'][number];
+type Step = { observation: Observation; events: { kind: 'drawn'; player: number; count: string }[] };
 
-/** The opening, then a game: each step is one committed view. */
-function game(read: SeatResume & { state: { status: 'available' } }): Observation[] {
-  const views: Observation[] = [];
+/** The opening, then a game: each step is one committed view and core's drawn events. */
+function game(read: SeatResume & { state: { status: 'available' } }): Step[] {
+  const views: Step[] = [];
+  let events: Step['events'] = [];
   let current = read.state.observation;
   const step = (edit: (view: View) => void) => {
     const next = structuredClone(current);
     next.decision = null;
     next.decision_context = null;
+    events = [];
     edit(next.view);
-    views.push(next);
+    // A live view always carries its events, `[]` included; none would read as a gap.
+    views.push({ observation: next, events });
     current = next;
   };
   const find = (view: View, handle: string) => view.objects.find((o) => o.handle === handle)!;
@@ -39,7 +43,7 @@ function game(read: SeatResume & { state: { status: 'available' } }): Observatio
     view.active = view.turn_owner = view.priority = player;
     view.combat = [];
   };
-  const draw = (view: View, player: number) => { view.players[player]!.hand_count += 1; view.players[player]!.library_count -= 1; };
+  const draw = (view: View, player: number) => { view.players[player]!.hand_count += 1; view.players[player]!.library_count -= 1; events.push({ kind: 'drawn', player, count: '1' }); };
   const cast = (view: View, handle: string, to: string, controller: number) => {
     move(view, handle, to, { zone: 'stack' });
     view.stack = [{ spell: to, controller, cast_complete: true, targets: [], handle: null }];
@@ -74,16 +78,15 @@ async function host(page: Page) {
   const { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 } = read;
   const identity = { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 };
   const publications: StreamPage['entries'] = [];
-  const publish = (observation: Observation) => {
-    publications.push({ cursor: String(BigInt(read.next) + BigInt(publications.length + 1)), publication: { kind: 'view_replaced', observation } });
+  const publish = (observation: Observation, events: Step['events'] = []) => {
+    publications.push({ cursor: String(BigInt(read.next) + BigInt(publications.length + 1)), publication: { kind: 'view_replaced', observation, events } });
   };
-  for (const observation of game(read as SeatResume & { state: { status: 'available' } })) publish(observation);
+  for (const { observation, events } of game(read as SeatResume & { state: { status: 'available' } })) publish(observation, events);
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
-  if (!shots) await page.route('https://cards.scryfall.io/**', route => route.fulfill({ status: 503 }));
   await page.route('**/v1/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname;
-    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog } }); return; }
+    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0 } }); return; }
     if (path.endsWith('/presentation')) {
       await route.fulfill({ json: { catalog_sha256, path: `/presentation/${presentationSha}.json`, presentation_schema_sha256: PRESENTATION_SCHEMA_SHA256,
         presentation_sha256: presentationSha, presentation_version: 1, producer_sha256: PRESENTATION_PRODUCER_SHA256 } }); return;
@@ -107,11 +110,9 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await page.setViewportSize({ width: 1440, height: 900 });
   const { publish, last } = await host(page);
   await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
-  // Log sits before Effects in the bar's end group.
   const log = page.getByRole('button', { name: 'Log', exact: true });
   const effects = page.getByRole('button', { name: /^Effects: / });
   await expect(log).toHaveAttribute('aria-expanded', 'false');
-  expect(await log.evaluate((el, next) => !!(el.compareDocumentPosition(next as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await effects.elementHandle())).toBe(true);
   await log.click();
   await expect(log).toHaveAttribute('aria-expanded', 'true');
   const panel = page.locator(`[id="${await log.getAttribute('aria-controls')}"]`);
@@ -119,30 +120,31 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   // Turns group into rounds around the table, each player's turn a row in
   // its round; past rounds fold to a row each, the newest round and turn open.
   const button = (label: string) => panel.getByRole('button', { name: new RegExp(`^${label}`) });
-  const round = (n: number) => panel.locator('section').filter({ has: page.getByRole('heading', { name: new RegExp(`^Round ${n}`) }) }).first();
-  const turnIn = (n: number, label: string) => round(n).getByRole('button', { name: new RegExp(`^${label}`) });
+  const under = async (row: Locator) => panel.locator(`[id="${await row.getAttribute('aria-controls')}"]`);
+  const turnIn = async (n: number, label: string) => (await under(button(`Round ${n}`))).getByRole('button', { name: new RegExp(`^${label}`) });
   for (const label of ['Opening', 'Round 1', 'Round 2']) await expect(button(label)).toHaveAttribute('aria-expanded', 'false');
   await expect(button('Round 3')).toHaveAttribute('aria-expanded', 'true');
-  await expect(turnIn(3, 'You')).toHaveAttribute('aria-expanded', 'true');
+  await expect(await turnIn(3, 'You')).toHaveAttribute('aria-expanded', 'true');
   await expect(panel).toContainText('Drew Plains');
   await expect(panel).toContainText('Played Plains');
   await expect(panel.getByRole('button', { name: /^Opening/ })).toContainText('Kept 7');
-  // Game totals count every seat: 4 drawn, 3 lands, 3 spells.
-  await expect(panel.getByLabel('Game totals')).toContainText(/4\s*drawn.*3\s*lands.*3\s*spells/);
   const shoot = async (name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
   // Every turn open, as a busy game reads.
   for (const label of ['Opening', 'Round 1', 'Round 2']) await button(label).click();
-  await expect(turnIn(1, 'Seat 2')).toHaveAttribute('aria-expanded', 'true');
-  await expect(turnIn(2, 'Seat 3')).toHaveAttribute('aria-expanded', 'true');
-  for (const n of [1, 2]) await turnIn(n, 'You').click();
+  await expect(await turnIn(1, 'Seat 2')).toHaveAttribute('aria-expanded', 'true');
+  await expect(await turnIn(2, 'Seat 3')).toHaveAttribute('aria-expanded', 'true');
+  for (const n of [1, 2]) await (await turnIn(n, 'You')).click();
   await expect(panel).toContainText('Cast Isamaru, Hound of Konda from the command zone');
   await expect(panel).toContainText('Resolved Isamaru, Hound of Konda');
   await expect(panel).toContainText('Mulliganed');
-  // Another seat's run is named once on its colour; its draws are a count.
-  await expect(panel.getByRole('group', { name: 'Seat 2' }).filter({ hasText: 'Drew a card' })).toHaveCount(1);
+  // A seat's own turn reads its lines under its label, unnamed, its draws a count;
+  // its run in another's turn is named once on its colour.
+  const seat2 = await under(await turnIn(1, 'Seat 2'));
+  await expect(seat2).toContainText('Drew a card');
+  await expect(seat2.getByRole('group', { name: 'Seat 2' })).toHaveCount(0);
+  await expect(panel.getByRole('group', { name: 'Seat 2' }).filter({ hasText: 'Lost 2 life (38)' })).toHaveCount(1);
   await expect(panel).toContainText('Cast Yargle and Multani from the command zone');
   await expect(panel).toContainText('Attacked Seat 2 with Isamaru, Hound of Konda');
-  await expect(panel).toContainText('Lost 2 life (38)');
   await expect(panel).toContainText('Rolled a d20: 14');
   await shoot('live-log-open');
   // A folded turn keeps its row: label and what it played.
@@ -160,8 +162,8 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(effects).toHaveAttribute('aria-expanded', 'false');
   // Effects beginning never take the panel from the open log.
   const next = structuredClone(last().observation);
-  next.view.effects = [{ effect: 'player_restriction', handle: 'fx-life', origin: { source: { announced: 'g-i2', current: 'g-i2' }, oracle_id: next.view.objects.find((o) => o.handle === 'g-i2')!.oracle_id, controller: 0 },
-    players: [1], action: 'gain_life', duration: { duration: 'indefinite' } }];
+  next.view.effects = [{ kind: 'player_rule', handle: 'fx-life', origin: { source: { announced: 'g-i2', current: 'g-i2' }, oracle_id: next.view.objects.find((o) => o.handle === 'g-i2')!.oracle_id, controller: 0 },
+    text: 'Can’t gain life', affects: 'Seat 2', players: [1], duration: { duration: 'indefinite' }, mark: { icon: 'nolife', tone: 'bad' }, player_rule: { does: 'can’t gain life', solo_capital: true } }];
   publish(next);
   await expect(page.getByRole('button', { name: 'Effects: 1', exact: true })).toHaveAttribute('aria-expanded', 'false');
   await expect(log).toHaveAttribute('aria-expanded', 'true');

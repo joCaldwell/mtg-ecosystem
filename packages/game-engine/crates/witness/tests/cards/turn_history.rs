@@ -81,9 +81,7 @@ fn turn_history_life_loss_last_turn_and_discard() {
     checkpoint(&mut g, 0, true);
     exec(&mut g, "settle");
     assert_eq!(tokens_created(&g), 1);
-    g.pass_until(|g, d| {
-        d.reason == Reason::Priority && g.turn().number == 3 && g.turn().step == TurnStep::Upkeep
-    });
+    exec(&mut g, "to_turn 2; chk turn=3; chk step=Upkeep");
     checkpoint(&mut g, 0, false);
     g.pass_until(|_, d| d.reason == Reason::Priority && d.player == PlayerId(1));
     exec(&mut g, "play 2 t=p0 pay=4; settle");
@@ -123,9 +121,7 @@ fn turn_history_life_loss_last_turn_and_discard() {
         checkpoint(&mut g, 0, discarded);
         exec(&mut g, "settle");
         assert_eq!(tokens_created(&g), usize::from(discarded));
-        g.pass_until(|g, d| {
-            d.reason == Reason::Priority && g.turn().number == 5 && g.turn().step == TurnStep::End
-        });
+        exec(&mut g, "to_turn 0; to End; chk turn=5");
         checkpoint(&mut g, 0, false);
         assert_eq!(tokens_created(&g), 0);
         g.checked_recoverable();

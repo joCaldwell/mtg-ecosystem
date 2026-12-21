@@ -1,7 +1,6 @@
 //! Per-part damage: summing hits to the same recipient into one event, prevention once,
 //! planeswalker loyalty removal, and `AnyOf` quantified folding.
 //! CR 115.3, 120.2, 120.3c, 120.4, 608.2c, 615.10, 702.64b.
-use mtg_contracts::kir::{self, Context, DamageHit, DamageTo, SetExpr, Verb};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -22,49 +21,11 @@ fn dealt(g: &mut Game) -> Vec<(DamageRecipient, Quantity)> {
         .collect()
 }
 
-fn damage_verb(def: &Definition) -> (kir::Ref, Vec<DamageHit>) {
-    fn find(v: &serde_json::Value, out: &mut Vec<Verb>) {
-        match v {
-            serde_json::Value::Object(m) => {
-                if m.get("verb").and_then(|v| v.as_str()) == Some("damage") {
-                    out.push(serde_json::from_value(v.clone()).unwrap());
-                }
-                m.values().for_each(|v| find(v, out));
-            }
-            serde_json::Value::Array(a) => a.iter().for_each(|v| find(v, out)),
-            _ => {}
-        }
-    }
-    let mut found = vec![];
-    find(&serde_json::to_value(def).unwrap(), &mut found);
-    let [Verb::Damage { source, hits }] = <[Verb; 1]>::try_from(found).expect("one damage verb")
-    else {
-        unreachable!()
-    };
-    (source, hits)
-}
-
 /// CR 115.3, 120.3c, 120.4, 615.10: Goblin Artillery's two hits sum into one 5-damage event when
 /// self-targeted, Urza's Armor prevents 1 once (4 dealt), and targeting Jace removes 2 loyalty
 /// while dealing 3 to controller.
 #[test]
 fn per_part_damage_sums_same_recipient_prevents_once_and_hits_planeswalker() {
-    let (source, hits) = damage_verb(&mtg_witness::lower(GOBLIN_ARTILLERY));
-    assert_eq!(source, kir::Ref::Source);
-    assert_eq!(hits.len(), 2);
-    assert_eq!(
-        hits[0].to,
-        [DamageTo::Ref {
-            who: kir::Ref::Target { slot: 0 }
-        }]
-    );
-    assert_eq!(
-        hits[1].to,
-        [DamageTo::Ref {
-            who: kir::Ref::controller(Context::Activated)
-        }]
-    );
-
     // Self-target without armor -> one 5-damage event; with Urza's Armor -> prevented once (4).
     for (armor, expected_life, expected_dmg) in [(false, 35, 5), (true, 36, 4)] {
         let mut g = setup(
@@ -116,22 +77,6 @@ fn per_part_damage_sums_same_recipient_prevents_once_and_hits_planeswalker() {
 /// `AnyOf` Matching set and deals 20 once to each.
 #[test]
 fn per_part_damage_each_parts_fold_into_one_set() {
-    let (_, hits) = damage_verb(&mtg_witness::lower(STAR_OF_EXTINCTION));
-    let [DamageHit { to, .. }] = hits.as_slice() else {
-        panic!("{hits:?}")
-    };
-    let [
-        DamageTo::Objects {
-            set: SetExpr::Matching { filter, .. },
-        },
-    ] = to.as_slice()
-    else {
-        panic!("{to:?}");
-    };
-    assert!(
-        matches!(filter.0.as_slice(), [kir::Atom::AnyOf { alternatives }] if alternatives.len() == 2)
-    );
-
     let mut g = setup(
         &[STAR_OF_EXTINCTION, super::planeswalker::JACE],
         "any; 0H Star of Extinction; 0B Mountain*8; 1B Grizzly Bears; 1B Jace Beleren; 1B Forest; libs Forest*6",

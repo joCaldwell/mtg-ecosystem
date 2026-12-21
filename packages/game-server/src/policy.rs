@@ -5,8 +5,9 @@
 //! command path as a human seat.
 use mtg_contracts::{CardKind, Color, Quantity};
 use mtg_core::{
-    Action, Answer, Candidate, Decision, Flag, JointRule, ObjectHandle, Observation, PayAnswer,
-    PayStep, PermittedView, Reason, Shape, Slot, TurnStep, Viewer, VisibleObject, Zone,
+    Action, Answer, Candidate, CommittedObservation, Decision, Flag, JointRule, ManaHint,
+    ObjectHandle, Observation, PayAnswer, PayStep, PermittedView, Reason, Shape, Slot, TurnStep,
+    Viewer, VisibleObject, Zone,
 };
 use std::collections::BTreeMap;
 use std::{
@@ -37,11 +38,12 @@ pub trait SeatPolicy: Send {
 /// expensive spell its mana could cover, then activates offered abilities;
 /// it attacks the lowest-life opponent when no untapped blocker there would
 /// eat the attacker, blocks when the blocker survives or a lethal attack
-/// must be chumped, and points targets and choices at opponents. Each
-/// priority action is tried once a turn, so a cast whose payment rewinds is
-/// never offered again in a loop. Anything it can't answer goes to
-/// [`fallback`].
-#[derive(Default)]
+/// must be chumped, and points targets and choices at opponents. It skips
+/// casts core's hint marks short, and each priority action is tried once a
+/// turn, so a cast whose payment rewinds is never offered again in a loop.
+/// After [`PAY_FINISHES`] failed finishes a payment is cancelled.
+/// Anything it can't answer goes to [`fallback`].
+#[derive(Clone, Default)]
 pub struct Scripted {
     /// The turn `tried` belongs to.
     turn: u64,
@@ -50,7 +52,14 @@ pub struct Scripted {
     tried: Vec<String>,
     /// Colors the payment in progress still lacks, for a mana color choice.
     needed: Vec<Color>,
+    /// Finishes with nothing left to pay since the last priority decision.
+    finishes: u32,
 }
+/// After this many finishes with nothing left to pay, nested mana-ability
+/// payments included, a payment is cancelled (CR 734.1) and an attack or
+/// block is cut to its minimum. A source whose own cost can't be met
+/// otherwise rewinds and is offered again forever.
+pub const PAY_FINISHES: u32 = 8;
 impl SeatPolicy for Scripted {
     fn decide(&mut self, input: &PolicyInput<'_>) -> Result<Answer, String> {
         let observation = input.observation;
@@ -87,6 +96,11 @@ impl SeatPolicy for Scripted {
             {
                 d.pick_one(&Candidate::Flag { flag: Flag::Accept })
             }
+            // A declaration whose cost keeps failing can't be cancelled:
+            // declare as little as allowed.
+            (Reason::Attackers | Reason::Blockers, _) if self.finishes >= PAY_FINISHES => {
+                minimum_pick(&d.shape)
+            }
             (Reason::Attackers, Shape::Pick { slots, rules }) => {
                 Ok(attack(&table, d, slots, rules))
             }
@@ -102,7 +116,31 @@ impl SeatPolicy for Scripted {
                 Reason::ResolveEntityChoice | Reason::ResolveObjectChoice,
                 Shape::Pick { slots, rules },
             ) => Ok(greedy(slots, rules, |i, _| {
-                (hostile_first(&table, d, &slots[i].allowed), 0)
+                let slot = &slots[i];
+                if slot.min == 0 {
+                    // Public reveals stay in place until the choice is made.
+                    if slot.allowed.iter().all(|&c| {
+                        table.candidate_object(d, c).is_some_and(|o| {
+                            matches!(o.zone, Zone::Library { .. } | Zone::Hand { .. })
+                        })
+                    }) {
+                        return (by_value(&table, d, &slot.allowed, true), slot.max as usize);
+                    }
+                    if slot.max as usize == slot.allowed.len() {
+                        let own = slot
+                            .allowed
+                            .iter()
+                            .copied()
+                            .filter(|&c| {
+                                table.candidate_object(d, c).is_some_and(|o| {
+                                    o.zone == Zone::Battlefield && o.controller == table.v().viewer
+                                })
+                            })
+                            .collect();
+                        return (own, slot.max as usize);
+                    }
+                }
+                (hostile_first(&table, d, &slot.allowed), 0)
             })),
             // Losing something of its own: the least valuable, as few as allowed.
             (
@@ -110,7 +148,7 @@ impl SeatPolicy for Scripted {
                 | Reason::ResolveDiscard
                 | Reason::Sacrifice
                 | Reason::SacrificeCost
-                | Reason::ForcedSacrifice { .. }
+                | Reason::ForcedSacrifice
                 | Reason::ChosenObjectCost { .. },
                 Shape::Pick { slots, rules },
             ) => Ok(greedy(slots, rules, |i, _| {
@@ -139,7 +177,12 @@ impl SeatPolicy for Scripted {
                 });
                 (ranked, 1)
             })),
-            (_, Shape::Pay { cost, pool, step }) => self.pay(&table, d, cost, pool, step),
+            (
+                _,
+                Shape::Pay {
+                    cost, pool, step, ..
+                },
+            ) => self.pay(&table, d, cost, pool, step),
             (Reason::AnnounceX, Shape::Number { min, max }) => {
                 let fixed = table
                     .v()
@@ -153,6 +196,10 @@ impl SeatPolicy for Scripted {
                 Ok(Answer::Number {
                     value: max.clone().map_or(x.clone(), |max| x.min(max)),
                 })
+            }
+            // "Draw up to N": as many as offered.
+            (Reason::OptionalResolution { .. }, Shape::Number { max: Some(max), .. }) => {
+                Ok(Answer::Number { value: max.clone() })
             }
             (_, Shape::Number { min, .. }) => Ok(Answer::Number { value: min.clone() }),
             (_, Shape::Order { items, min, .. }) => Ok(Answer::Order {
@@ -172,7 +219,7 @@ impl SeatPolicy for Scripted {
             _ => fallback(input),
         };
         match answer {
-            Ok(answer) if d.shape.check(&answer).is_ok() => Ok(answer),
+            Ok(answer) if d.check(&answer).is_ok() => Ok(answer),
             _ => fallback(input),
         }
     }
@@ -180,10 +227,15 @@ impl SeatPolicy for Scripted {
 impl Scripted {
     fn priority(&mut self, table: &Table<'_>, d: &Decision<Viewer>) -> Result<Answer, String> {
         let v = table.v();
+        self.finishes = 0;
         if self.turn != v.turn.number {
             self.turn = v.turn.number;
             self.tried.clear();
         }
+        let short = match &d.mana_hint {
+            Some(ManaHint::ShortCasts { candidates }) => candidates.as_slice(),
+            _ => &[],
+        };
         let key = |action: &Action<Viewer>| match action {
             Action::Cast { card }
             | Action::CastBackFace { card }
@@ -197,8 +249,13 @@ impl Scripted {
         let offered: Vec<&Action<Viewer>> = d
             .candidates
             .iter()
-            .filter_map(|c| match c {
-                Candidate::Action { action } if !self.tried.contains(&key(action)) => Some(action),
+            .enumerate()
+            .filter_map(|(i, c)| match c {
+                Candidate::Action { action }
+                    if !self.tried.contains(&key(action)) && !short.contains(&(i as u32)) =>
+                {
+                    Some(action)
+                }
                 _ => None,
             })
             .collect();
@@ -247,7 +304,7 @@ impl Scripted {
     }
     /// CR 601.2g-h: tap sources until the pool covers the cost, sources of a
     /// still-missing color first; with nothing left, finish and let the
-    /// engine rewind the unpaid cast.
+    /// engine rewind the unpaid cast. Past [`PAY_FINISHES`], cancel.
     fn pay(
         &mut self,
         table: &Table<'_>,
@@ -256,6 +313,9 @@ impl Scripted {
         pool: &mtg_core::ManaPool,
         step: &PayStep,
     ) -> Result<Answer, String> {
+        if self.finishes >= PAY_FINISHES && d.cancel {
+            return Ok(Answer::Cancel);
+        }
         let finish = Answer::Pay {
             pay: PayAnswer::Finish {
                 undo_on_failure: true,
@@ -265,7 +325,7 @@ impl Scripted {
             let pay = pool.spend(cost).ok_or("pool cannot pay the cost")?;
             return Ok(Answer::Pay { pay });
         };
-        if pool.spend(cost).is_some() {
+        if pool.spend(cost).is_some() || self.finishes >= PAY_FINISHES {
             return Ok(finish);
         }
         let mut available = pool.available();
@@ -306,14 +366,17 @@ impl Scripted {
             Some(source) => Answer::Pay {
                 pay: PayAnswer::activate(source),
             },
-            None => finish,
+            None => {
+                self.finishes += 1;
+                finish
+            }
         })
     }
 }
 
 /// The Foundations fallback: passes priority, keeps its opening hand, returns
 /// its commander to the command zone, completes required attacks and answers other decisions with
-/// each slot's first `min` allowed candidates.
+/// the first candidates that complete each slot and its joint constraints.
 pub fn fallback(input: &PolicyInput<'_>) -> Result<Answer, String> {
     let observation = input.observation;
     let decision = observation.decision.as_ref().ok_or("no pending decision")?;
@@ -328,34 +391,16 @@ pub fn fallback(input: &PolicyInput<'_>) -> Result<Answer, String> {
             flag: Flag::CommandZone,
         },
         Reason::OpeningHand { .. } => Candidate::Flag { flag: Flag::Keep },
-        Reason::Attackers => {
-            let Shape::Pick { slots, rules } = &decision.shape else {
-                return Err("missing attack slots".into());
-            };
-            let answer = greedy(slots, rules, |i, _| (slots[i].allowed.clone(), 0));
-            decision.shape.check(&answer)?;
-            return Ok(answer);
-        }
         _ => return minimum_pick(&decision.shape),
     };
     decision.pick_one(&wanted)
 }
-/// Each pick slot takes its first `min` allowed candidates (an optional
-/// choice is declined). No search for another legal pick.
+/// Decline optional choices unless a joint rule requires more.
 fn minimum_pick(shape: &Shape) -> Result<Answer, String> {
-    let Shape::Pick { slots, .. } = shape else {
+    let Shape::Pick { slots, rules } = shape else {
         return Err("unexpected decision shape".into());
     };
-    let picks = slots
-        .iter()
-        .map(|slot| {
-            slot.allowed
-                .get(..slot.min as usize)
-                .map(<[u32]>::to_vec)
-                .ok_or("slot minimum exceeds allowed candidates")
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let answer = Answer::Pick { picks };
+    let answer = greedy(slots, rules, |_, _| (vec![], 0));
     shape.check(&answer)?;
     Ok(answer)
 }
@@ -405,9 +450,10 @@ pub fn alternatives(shape: &Shape) -> Vec<Answer> {
             },
         }],
         Shape::Pay {
-            step: PayStep::Spend,
+            step: PayStep::Spend { .. },
             cost,
             pool,
+            ..
         } => pool
             .spend(cost)
             .map(|pay| Answer::Pay { pay })
@@ -476,43 +522,26 @@ fn greedy(
     rules: &[JointRule],
     mut plan: impl FnMut(usize, &[Vec<u32>]) -> (Vec<u32>, usize),
 ) -> Answer {
-    let mut open = slots.to_vec();
     let mut picks = vec![vec![]; slots.len()];
-    for i in 0..slots.len() {
+    for (i, slot) in slots.iter().enumerate() {
         let (ranked, want) = plan(i, &picks);
-        let want = want.clamp(slots[i].min as usize, slots[i].max as usize);
-        let rest = slots[i].allowed.iter().filter(|c| !ranked.contains(c));
-        for (&id, goal) in ranked
-            .iter()
-            .filter(|c| slots[i].allowed.contains(c))
-            .map(|c| (c, want))
-            .chain(rest.map(|c| (c, slots[i].min as usize)))
-        {
-            if picks[i].len() >= goal || !mtg_core::pick_permits(rules, &open[i], &picks, i, id) {
-                continue;
-            }
-            picks[i].push(id);
-            if !mtg_core::pick_feasible(&open, rules, &mut picks, 0) {
-                picks[i].pop();
+        let want = want.clamp(slot.min as usize, slot.max as usize);
+        if !matches!(rules, [JointRule::WeightAtLeast { .. }]) {
+            for id in ranked {
+                if picks[i].len() >= want {
+                    break;
+                }
+                if slot.allowed.contains(&id) && mtg_core::pick_permits(rules, slot, &picks, i, id)
+                {
+                    picks[i].push(id);
+                    if !mtg_core::pick_feasible(slots, rules, &mut picks, i) {
+                        picks[i].pop();
+                    }
+                }
             }
         }
-        let len = picks[i].len() as u32;
-        (open[i].min, open[i].max) = (len, len);
-        if !mtg_core::pick_feasible(&open, rules, &mut picks, 0) {
-            // A joint rule needs this slot filled: take the first that fits.
-            (open[i].min, open[i].max) = (len + 1, len + 1);
-            if let Some(&id) = slots[i].allowed.iter().find(|&&id| {
-                mtg_core::pick_permits(rules, &open[i], &picks, i, id) && {
-                    picks[i].push(id);
-                    let fits = mtg_core::pick_feasible(&open, rules, &mut picks, 0);
-                    picks[i].pop();
-                    fits
-                }
-            }) {
-                picks[i].push(id);
-            } else {
-                (open[i].min, open[i].max) = (len, len);
-            }
+        if !mtg_core::first_legal_pick(slots, rules, &mut picks, i) {
+            break;
         }
     }
     Answer::Pick { picks }
@@ -725,16 +754,15 @@ impl Table<'_> {
 fn num(q: &Quantity) -> i64 {
     q.to_u32().map_or(0, i64::from)
 }
-fn kinds(o: &VisibleObject) -> impl Iterator<Item = &CardKind> {
-    o.characteristics
-        .iter()
-        .flat_map(|c| std::iter::once(&c.kind).chain(&c.additional_types))
-}
 fn is_land(o: &VisibleObject) -> bool {
-    kinds(o).any(|k| *k == CardKind::Land)
+    o.characteristics
+        .as_ref()
+        .is_some_and(|c| c.has_type(CardKind::Land))
 }
 fn is_creature(o: &VisibleObject) -> bool {
-    kinds(o).any(|k| *k == CardKind::Creature)
+    o.characteristics
+        .as_ref()
+        .is_some_and(|c| c.has_type(CardKind::Creature))
 }
 /// Power, or toughness less marked damage.
 fn stat(o: &VisibleObject, power: bool) -> i64 {
@@ -884,11 +912,148 @@ impl Automation {
     }
 }
 
+impl Scripted {
+    /// Answers decisions that need no visible object rows directly from a
+    /// `CommittedObservation`, returning `None` when full `Observation`
+    /// materialization is required. Identical to `SeatPolicy::decide`.
+    fn try_decide_committed(
+        &mut self,
+        seat: u8,
+        committed: &CommittedObservation,
+    ) -> Option<Result<Answer, String>> {
+        let d = committed.decision.as_ref()?;
+        if committed.viewer().0 != seat || d.player.0 != seat {
+            return Some(Err("foreign observation".into()));
+        }
+        let fast = match (&d.reason, &d.shape) {
+            (Reason::Priority, _) => {
+                let main = committed.turn_owner() == committed.viewer()
+                    && matches!(
+                        committed.turn_step(),
+                        TurnStep::PrecombatMain | TurnStep::PostcombatMain
+                    )
+                    && committed.stack_is_empty();
+                let only_pass = d.candidates.iter().all(|c| {
+                    matches!(
+                        c,
+                        Candidate::Action {
+                            action: Action::Pass
+                        }
+                    )
+                });
+                if !main || only_pass {
+                    self.finishes = 0;
+                    if self.turn != committed.turn_number() {
+                        self.turn = committed.turn_number();
+                        self.tried.clear();
+                    }
+                    Some(d.pick_one(&Candidate::Action {
+                        action: Action::Pass,
+                    }))
+                } else {
+                    None
+                }
+            }
+            (Reason::CommanderReturn { .. }, _) => Some(d.pick_one(&Candidate::Flag {
+                flag: Flag::CommandZone,
+            })),
+            (Reason::OptionalEffect | Reason::OptionalResolution { .. }, _)
+                if d.index(&Candidate::Flag { flag: Flag::Accept }).is_some() =>
+            {
+                Some(d.pick_one(&Candidate::Flag { flag: Flag::Accept }))
+            }
+            (Reason::Attackers | Reason::Blockers, _) if self.finishes >= PAY_FINISHES => {
+                Some(minimum_pick(&d.shape))
+            }
+            (
+                _,
+                Shape::Pay {
+                    cost, pool, step, ..
+                },
+            ) => {
+                if self.finishes >= PAY_FINISHES && d.cancel {
+                    Some(Ok(Answer::Cancel))
+                } else {
+                    let finish = Answer::Pay {
+                        pay: PayAnswer::Finish {
+                            undo_on_failure: true,
+                        },
+                    };
+                    match step {
+                        PayStep::Spend { .. } => Some(
+                            pool.spend(cost)
+                                .map(|pay| Answer::Pay { pay })
+                                .ok_or_else(|| "pool cannot pay the cost".into()),
+                        ),
+                        PayStep::Produce { sources, .. } => {
+                            if pool.spend(cost).is_some() || self.finishes >= PAY_FINISHES {
+                                Some(Ok(finish))
+                            } else if sources.is_empty() {
+                                // `pay()` still updates `self.needed` before finding no sources;
+                                // compute the exact same `self.needed` and bump `self.finishes`.
+                                let mut available = pool.available();
+                                self.needed = cost
+                                    .colored
+                                    .iter()
+                                    .filter(|color| {
+                                        let left = available.entry(**color).or_default();
+                                        if *left > Quantity::zero() {
+                                            left.subtract(&Quantity::from_u64(1));
+                                            false
+                                        } else {
+                                            true
+                                        }
+                                    })
+                                    .copied()
+                                    .collect();
+                                self.finishes += 1;
+                                Some(Ok(finish))
+                            } else {
+                                None
+                            }
+                        }
+                    }
+                }
+            }
+            (Reason::OptionalResolution { .. }, Shape::Number { max: Some(max), .. }) => {
+                Some(Ok(Answer::Number { value: max.clone() }))
+            }
+            (reason, Shape::Number { min, .. }) if !matches!(reason, Reason::AnnounceX) => {
+                Some(Ok(Answer::Number { value: min.clone() }))
+            }
+            (_, Shape::Order { items, min, .. }) => Some(Ok(Answer::Order {
+                order: items.iter().take(*min as usize).copied().collect(),
+            })),
+            (
+                _,
+                Shape::CombatDistribute {
+                    default_amounts, ..
+                }
+                | Shape::Distribute {
+                    default_amounts, ..
+                },
+            ) => Some(Ok(Answer::Distribute {
+                amounts: default_amounts.clone(),
+            })),
+            _ => None,
+        }?;
+        match fast {
+            Ok(answer) if d.check(&answer).is_ok() => Some(Ok(answer)),
+            _ => None,
+        }
+    }
+}
+
+enum SeatRunner {
+    Scripted(Scripted),
+    Custom(Box<dyn SeatPolicy>, Duration),
+}
+
 /// Every automated seat's policy, its per-decision budget and the
 /// [`fallback`] used when the policy errs, overruns or offers an off-shape answer.
 pub struct Seats {
     pub automation: Automation,
-    policies: [Option<(Box<dyn SeatPolicy>, Duration)>; 4],
+    policies: [Option<SeatRunner>; 4],
 }
 impl Seats {
     pub const BUDGET: Duration = Duration::from_millis(200);
@@ -896,12 +1061,7 @@ impl Seats {
         Self {
             automation,
             policies: std::array::from_fn(|seat| {
-                automation.seats[seat].then(|| {
-                    (
-                        Box::new(Scripted::default()) as Box<dyn SeatPolicy>,
-                        Self::BUDGET,
-                    )
-                })
+                automation.seats[seat].then(|| SeatRunner::Scripted(Scripted::default()))
             }),
         }
     }
@@ -910,7 +1070,7 @@ impl Seats {
         if let Some(slot) = self.policies.get_mut(usize::from(seat))
             && slot.is_some()
         {
-            *slot = Some((policy, budget));
+            *slot = Some(SeatRunner::Custom(policy, budget));
         }
         self
     }
@@ -919,61 +1079,75 @@ impl Seats {
             .get(usize::from(seat))
             .is_some_and(Option::is_some)
     }
+    pub fn decide_committed(
+        &mut self,
+        seat: u8,
+        committed: &CommittedObservation,
+        seed: u64,
+    ) -> Result<Answer, String> {
+        let slot = self
+            .policies
+            .get_mut(usize::from(seat))
+            .and_then(Option::as_mut)
+            .ok_or("seat is not automated")?;
+        if let SeatRunner::Scripted(scripted) = slot {
+            #[cfg(debug_assertions)]
+            let before = scripted.clone();
+            if let Some(result) = scripted.try_decide_committed(seat, committed) {
+                #[cfg(debug_assertions)]
+                {
+                    let mut oracle = before;
+                    let obs = committed.to_observation();
+                    let input = PolicyInput {
+                        seat,
+                        observation: &obs,
+                        seed,
+                        deadline: Instant::now() + Self::BUDGET,
+                    };
+                    let expected = oracle.decide(&input).or_else(|_| fallback(&input));
+                    debug_assert_eq!(result, expected, "Scripted committed fast path mismatch");
+                    debug_assert_eq!(scripted.turn, oracle.turn);
+                    debug_assert_eq!(scripted.tried, oracle.tried);
+                    debug_assert_eq!(scripted.needed, oracle.needed);
+                    debug_assert_eq!(scripted.finishes, oracle.finishes);
+                }
+                return result;
+            }
+        }
+        let observation = committed.to_observation();
+        self.decide(seat, &observation, seed)
+    }
     pub fn decide(
         &mut self,
         seat: u8,
         observation: &Observation,
         seed: u64,
     ) -> Result<Answer, String> {
-        let (policy, budget) = self
+        let slot = self
             .policies
             .get_mut(usize::from(seat))
             .and_then(Option::as_mut)
             .ok_or("seat is not automated")?;
+        let budget = match slot {
+            SeatRunner::Scripted(_) => Self::BUDGET,
+            SeatRunner::Custom(_, budget) => *budget,
+        };
         let input = PolicyInput {
             seat,
             observation,
             seed,
-            deadline: Instant::now() + *budget,
+            deadline: Instant::now() + budget,
         };
-        let shape = &observation
-            .decision
-            .as_ref()
-            .ok_or("no pending decision")?
-            .shape;
-        match policy.decide(&input) {
-            Ok(answer) if Instant::now() <= input.deadline && shape.check(&answer).is_ok() => {
+        let decision = observation.decision.as_ref().ok_or("no pending decision")?;
+        let result = match slot {
+            SeatRunner::Scripted(scripted) => scripted.decide(&input),
+            SeatRunner::Custom(policy, _) => policy.decide(&input),
+        };
+        match result {
+            Ok(answer) if Instant::now() <= input.deadline && decision.check(&answer).is_ok() => {
                 Ok(answer)
             }
             _ => fallback(&input),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    // Two targets that must differ (CR 115.3): each slot's first candidate
-    // collides, so the alternatives start with a distinct pair.
-    #[test]
-    fn alternatives_satisfy_joint_rules_the_minimum_pick_breaks() {
-        let slot = Slot {
-            role: mtg_core::SlotRole::Choice,
-            subject: None,
-            allowed: vec![0, 1],
-            min: 1,
-            max: 1,
-            repeat: false,
-        };
-        let shape = Shape::Pick {
-            slots: vec![slot.clone(), slot],
-            rules: vec![JointRule::Distinct { slots: vec![0, 1] }],
-        };
-        assert_eq!(
-            alternatives(&shape)[0],
-            Answer::Pick {
-                picks: vec![vec![0], vec![1]]
-            }
-        );
     }
 }

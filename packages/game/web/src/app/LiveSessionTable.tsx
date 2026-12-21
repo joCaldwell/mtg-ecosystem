@@ -1,32 +1,63 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { PlayCard } from '@multiverse/game-ui';
+import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
-import { livePlayModel, printedSources, publicZoneImages, type CardImages } from '../presentation/live-play.ts';
+import { departedCandidate, faceOf } from '../presentation/live-faces.ts';
+import { livePlayModel, liveStackCards } from '../presentation/live-play.ts';
+import { departedToken, printedCards, printedSources, textOnlyImages, type CardImages, type TokenNamed } from '../presentation/live-printings.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
-import { GameSurface, TableActionNote, TableBar } from '@multiverse/game-ui';
+import { galleryDisplay, GameSurface, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
+import { ConcedeDialog } from '../features/live/ConcedeDialog.tsx';
 import { useTokenPrintings } from './use-token-printings.ts';
-import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
-import { connectionLabel, waitingTitle } from '../session/status.ts';
+import { LiveStartingBar, type LiveBack } from '../features/live/LiveBar.tsx';
+import { connectionLabel, waitingMessage } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
-import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards } from '../session/effects/table-display.ts';
+import { keepLog, keepPasses, takeLog, takePasses, type HeldPasses } from '../session/effects/kept-table.ts';
+import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
-import { liveLogPanel, observeLog, type LiveLog } from '../presentation/live-log.ts';
+import { ZONE_NAMES } from '../presentation/live-log-drafts.ts';
+import { liveLogPanel, oracleCard } from '../presentation/live-log-panel.ts';
+import { observeLog, type LiveLog } from '../presentation/live-log.ts';
+import { dismissReveal, observeReveals, type RevealFeed } from '../presentation/reveal-feed.ts';
 
 /** Connection states worth a line on a table that is already showing. */
 const TROUBLE = new Set(['retrying', 'rate-limited', 'unavailable', 'disconnected', 'unauthorized', 'incompatible', 'blocked', 'locks-unavailable']);
 import styles from './LiveSessionTable.module.css';
 
+/** Fixed-layout felt surface and top bar shown immediately on Start click and
+ * while opening a live game before the first observation arrives. */
+export function LiveTableShell({ account, back, status = 'Starting game', busy = true, starting = false, body }: {
+  readonly account?: string | undefined;
+  readonly back?: LiveBack | undefined;
+  readonly status?: ReactNode;
+  readonly busy?: boolean | undefined;
+  readonly starting?: boolean | undefined;
+  readonly body?: ReactNode;
+}) {
+  const [stops] = useState(() => loadStops(account));
+  return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>
+    <LiveStartingBar stops={stops} status={status} busy={busy} starting={starting} back={back} />
+    <section className={styles.waiting} role="status" aria-live="polite" data-busy={busy || undefined}>{body}</section>
+  </GameSurface></TableMinWidth>;
+}
+
+/** The narrow-window message's way out, the bar's own. */
+const leave = (back: LiveBack | undefined) => back && { label: back.label, href: back.href, onClick: back.go };
+
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, images = publicZoneImages, tokenPrintings, requestFetch, account, back }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, images = textOnlyImages, tokenPrintings, requestFetch, account, back }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
    * input is off and the bar says it. A rules outcome the session read wins. */
   readonly stopped?: string | undefined;
-  /** Where card images come from: the product's own origin, or public zones only. */
+  /** The host ended the game for good: a question left open is not asked. */
+  readonly closed?: boolean;
+  /** Where card images come from: the product's own origin, or text only. */
   readonly images?: CardImages;
   /** Same-origin token printings route; without it tokens stay bare. */
   readonly tokenPrintings?: string | undefined;
@@ -43,7 +74,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const interactive = stopped === undefined;
   const currentContext = session.commandContext();
   const observation = snapshot.read?.state.status === 'available' ? snapshot.read.state.observation : null;
-  const request = observation?.decision ?? null;
+  const request = closed ? null : observation?.decision ?? null;
   const coinPrompt = observation && request?.player === observation.view.viewer ? request.token : null;
   const [coinFeed, setCoinFeed] = useState<CoinFeed | null>(null);
   const coinScope = snapshot.read && observation ? JSON.stringify([snapshot.read.match_id, observation.view.viewer]) : null;
@@ -53,17 +84,61 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       : feed?.queue.length ? { ...feed, queue: [] } : feed);
   }, [observation, coinScope, coinPrompt]);
   const coin = coinFeed?.scope === coinScope ? coinFeed.queue[0] : undefined;
-  // The log reads every committed view since this page opened the table.
+  // The log reads every committed view since this tab opened the table.
   const [log, setLog] = useState<LiveLog | null>(null);
-  useEffect(() => { if (coinScope) setLog((was) => observeLog(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
+  // A product tab keeps it, and the passes held, across a reload or Resume.
+  const kept = useRef<{ readonly scope: string; readonly log: LiveLog | null; readonly passes: HeldPasses | null } | null>(null);
+  if (account && coinScope && kept.current?.scope !== coinScope) kept.current = { scope: coinScope, log: takeLog(coinScope), passes: takePasses(coinScope) };
+  useEffect(() => { if (coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
+  const latestLog = useRef(log);
+  // Set once shown: a kept log that cannot be drawn is not kept again.
+  useEffect(() => { latestLog.current = account && log?.scope === coinScope ? log : null; });
+  useEffect(() => {
+    const save = () => { if (latestLog.current) keepLog(latestLog.current); };
+    addEventListener('pagehide', save);
+    return () => { removeEventListener('pagehide', save); save(); };
+  }, []);
+  const holdPasses = useCallback((passes: HeldPasses) => {
+    if (!account || !coinScope || !kept.current) return;
+    kept.current = { ...kept.current, passes };
+    keepPasses(coinScope, passes);
+  }, [account, coinScope]);
+  // Reveals read the same steps' events; the table shows the oldest for a beat.
+  const [revealFeed, setRevealFeed] = useState<RevealFeed | null>(null);
+  useEffect(() => { if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const view = observation?.view;
-  const tokens = useTokenPrintings(tokenPrintings, view, requestFetch);
-  const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images, tokens) : null,
-    [log, coinScope, view, snapshot.metadata, images, tokens]);
+  // The host's passes name tokens that can have left before this page's first view.
+  const [passed, setPassed] = useState<readonly TokenNamed[]>([]);
+  const pilot = useCallback<typeof session.autopilot>(async (ask, signal) => {
+    const result = await session.autopilot(ask, signal);
+    const named = result?.status?.passed.filter((pass) => pass.creator_oracle_id);
+    if (named?.length) setPassed(named);
+    return result;
+  }, [session]);
+  const candidates = observation?.decision_context?.candidates;
+  const creators = useMemo(() => [...passed, ...(candidates ?? []).flatMap((label) =>
+    label.departed_creator_oracle_id ? [{ creator_oracle_id: label.departed_creator_oracle_id, source_name: label.text }] : [])],
+    [passed, candidates]);
+  const tokens = useTokenPrintings(tokenPrintings, snapshot.trail, creators, requestFetch);
+  const outcome = snapshot.read?.outcome;
+  const winner = outcome?.outcome === 'win' ? outcome.player : undefined;
+  const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images, tokens, winner) : null,
+    [log, coinScope, view, snapshot.metadata, images, tokens, winner]);
   function dismissCoin(id: number) {
     setCoinFeed((feed) => feed?.queue[0]?.outcome.id === id ? { ...feed, queue: feed.queue.slice(1) } : feed);
   }
   const [captured, setCaptured] = useState<LiveDecisionDraft | null>(null);
+  // Concede… asks first, then concedes at the latest read.
+  // An open concession: the command state it was sent from, and the host's
+  // refusal. It stays open until the host answers, so no refusal is silent.
+  const [conceding, setConceding] = useState<{ readonly from: ReadSnapshot['command'] | null; readonly refused: string | null } | null>(null);
+  const concedable = interactive && session.concedeAt() !== null;
+  const sent = conceding?.from ? snapshot.command !== conceding.from && snapshot.command.phase === 'ready' ? snapshot.command : null : undefined;
+  useEffect(() => {
+    if (!sent) return;
+    setConceding(sent.disposition !== 'rejected' ? null : { from: null, refused: sent.rejection === 'stale_revision' ? 'The game moved on first. Try again.'
+      : sent.rejection === 'resource_paused' ? 'The game is paused.' : sent.rejection === 'already_finished' ? 'The game is already over.' : 'The host refused it.' });
+  }, [sent]);
   const [stops, setStops] = useState(() => loadStops(account));
   const [effectsAuto, setEffectsAuto] = useState(() => loadEffectsPanel(account));
   const [effectMarks, setEffectMarks] = useState(() => loadEffectMarks(account));
@@ -72,6 +147,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [rows, setRows] = useState(() => loadRows(account));
   const [cardMarks, setCardMarks] = useState(() => loadCardMarks(account));
   const [textCards, setTextCards] = useState(() => loadTextCards(account));
+  const [gallery, setGallery] = useState(() => galleryDisplay(loadGallery(account)));
+  const [speed, setSpeed] = useState(() => loadResolutionSpeed(account));
   // Always pass rules: every game's, and this game's by its match id. A
   // game that has an outcome drops its own rules from storage.
   const game = snapshot.read?.match_id ?? null;
@@ -81,44 +158,75 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   useEffect(() => { if (ended) saveRules(account, game, rules.rules, true); }, [ended, account, game]);
   // Capture on draft creation, including build/catalog/schema and incarnation.
   // Never reconstruct context in a completion callback. Keep the disabled draft
-  // across transient reads; identity changes reset DecisionPanel synchronously.
+  // across transient reads; identity changes reset the table's draft synchronously.
+  // A seat that has left, or a game with an outcome, asks nothing more.
+  const gone = ended || closed || view?.players.some((p) => p.player === view.viewer && p.status === 'left');
+  // Out of the game, nothing is left to concede. A concession that ended the
+  // game stops the session, so its command never reads as answered.
+  if (gone && conceding) setConceding(null);
   let draft = captured;
-  if (!snapshot.binding && captured) { draft = null; setCaptured(null); }
-  else if (currentContext && request && JSON.stringify(currentContext) !== JSON.stringify(captured?.context)) {
+  if ((!snapshot.binding || gone) && captured) { draft = null; setCaptured(null); }
+  else if (!gone && currentContext && request && JSON.stringify(currentContext) !== JSON.stringify(captured?.context)) {
     draft = { context: currentContext, request, explanation: observation?.decision_context ?? null }; setCaptured(draft);
   }
   const openingEnabled = interactive && currentContext !== null && JSON.stringify(currentContext) === JSON.stringify(draft?.context);
   const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images, tokens) : null, [snapshot.read, snapshot.metadata, images, tokens]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
+  const tokenSource = useCallback((named: TokenNamed) => departedToken(named, tokens, images), [tokens, images]);
+  const prints = useMemo(() => printedCards(snapshot.metadata, tokens), [snapshot.metadata, tokens]);
+  // Each committed view's stack zone, once per view, for the resolution beats.
+  const stackAt = useMemo(() => {
+    const stacks = new WeakMap<TrailStep, readonly PlayCard[] | null>();
+    return (step: TrailStep) => {
+      if (!stacks.has(step)) {
+        let cards: readonly PlayCard[] | null = null;
+        try { cards = liveStackCards(step.observation.view, step.cursor, prints, images); } catch { /* snaps */ }
+        stacks.set(step, cards);
+      }
+      return stacks.get(step)!;
+    };
+  }, [prints, images]);
+  const beats = useMemo(() => ({ trail: snapshot.trail, stackAt, speed, onSpeedChange: (next: typeof speed) => { setSpeed(next); saveResolutionSpeed(account, next); } }),
+    [snapshot.trail, stackAt, speed, account]);
+  const shownReveal = revealFeed?.scope === coinScope ? revealFeed.queue[0] : undefined;
+  const reveal = useMemo(() => {
+    if (!shownReveal) return undefined;
+    const { id, player, looked, from, cards, source } = shownReveal;
+    return { id, player, looked, zone: ZONE_NAMES[from], source: source && faceOf(source, prints, images).name, cards: cards.map((oracle) => oracleCard(prints, images, oracle)) };
+  },
+    [shownReveal, prints, images]);
+  const departed = useCallback((handle: string, oracle?: string | null, name?: string) => departedCandidate(prints, images, handle, oracle, name), [prints, images]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
     [coin, snapshot.metadata, images]);
   const connected = interactive && snapshot.connection === 'ready';
   const onRetry = () => { if (interactive) void session.retryCommand(); };
-  const outcome = snapshot.read?.outcome;
   // An ended game says who won in the bar; a stale connection line or seat
   // still "deciding" would only mislead.
-  const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : outcome.player === snapshot.binding?.viewer ? 'You win' : `Seat ${outcome.player + 1} wins`
+  const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : outcome.player === (snapshot.binding?.viewer ?? view?.viewer) ? 'You win' : `Seat ${outcome.player + 1} wins`
     : stopped ?? null;
-  // Before a table shows: still on the way to one, or stopped.
-  const busy = waitingTitle(snapshot).endsWith('…');
+  // Before a table shows: still on the way to one, or stopped (a game that ended says who won).
+  const waiting: ReturnType<typeof waitingMessage> = stopped ? { title: stopped, busy: false } : waitingMessage(snapshot);
   // The row above the hand says what needs saying: a connection that is not
   // ready, the rules outcome and the choice status. The rest sits in ⋯.
   const notes = [
     // Only a connection problem shows on a table: the brief re-verify after
     // each choice ('authenticating', 'pending') would blink on every move.
-    over === null && TROUBLE.has(snapshot.connection) && <TableActionNote key="connection" className={styles.note}><b>{connectionLabel(snapshot)}</b></TableActionNote>,
-    commandMessage(snapshot.command, connected, true) !== null && <CommandStatus key="command" table command={snapshot.command} connected={connected} onRetry={onRetry} />,
+    over === null && (snapshot.retry > 0 || TROUBLE.has(snapshot.connection)) && <TableActionNote key="connection" className={styles.note}><b>{connectionLabel(snapshot)}</b>{waiting.canRetry && emptyActions}</TableActionNote>,
+    // A refused choice shows on the table itself, in its bar's prompt.
+    snapshot.command.phase !== 'ready' && commandMessage(snapshot.command, connected, true) !== null && <CommandStatus key="command" table command={snapshot.command} connected={connected} onRetry={onRetry} />,
   ].filter(Boolean);
   const menuNote = <>
     {connectionLabel(snapshot)}
     {diagnostics && snapshot.read?.lifecycle && <>, host status: {snapshot.read.lifecycle.status.replaceAll('_', ' ')}</>}
     {snapshot.metadataMissing && <>, printed card details unavailable</>}
   </>;
-  return <GameSurface className={styles.liveSurface}>{model && observation && logPanel
-    ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
-        status={notes.length ? notes : null} command={snapshot.command} printed={printed}
-        coin={coin} coinSources={coinSources} onCoinDone={dismissCoin} onIntent={intent => { void session.submitIntent(intent); }}
+  return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{model && observation && logPanel
+    ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{over ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
+        status={notes.length ? notes : null} command={snapshot.command} printed={printed} tokenSource={tokenSource}
+        coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
+        reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={intent => { void session.submitIntent(intent); }}
         stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}
+        held={kept.current?.passes ?? null} onHeldChange={holdPasses}
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
         manaWarning={manaWarning} onManaWarningChange={(on) => { setManaWarning(on); saveManaWarning(account, on); }}
         moveSound={moveSound} onMoveSoundChange={(on) => { setMoveSound(on); saveMoveSound(account, on); }}
@@ -127,10 +235,25 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         rows={rows} onRowsChange={(next) => { setRows(next); saveRows(account, next); }}
         cardMarks={cardMarks} onCardMarksChange={(next) => { setCardMarks(next); saveCardMarks(account, next); }}
         textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
-        checkDraft={session.checkDraft} advise={interactive ? session.paymentAdvice : undefined} pilot={interactive ? session.autopilot : undefined} back={back} menuNote={menuNote} over={over}
-        menu={snapshot.connection === 'idle' ? [] : [{ kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop }]} /></div>
+        gallery={gallery} onGalleryChange={(next) => { setGallery(next); saveGallery(account, next); }}
+        checkDraft={session.checkDraft} advise={interactive ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} menuNote={menuNote} over={over} ended={ended} winner={winner}
+        beats={beats} departed={departed}
+        // The session, not the shown snapshot: a kept final table has no running seat to release.
+        menu={session.getSnapshot().connection === 'idle' ? [] : [
+          ...(concedable ? [{ kind: 'action', id: 'concede', label: 'Concede…', onSelect: () => setConceding({ from: null, refused: null }) } as const, { kind: 'separator', id: 'concede-rule' } as const] : []),
+          { kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop },
+        ]} />
+        {conceding && <ConcedeDialog busy={sent === null} refused={conceding.refused} onClose={() => setConceding(null)}
+          onConcede={() => { const at = session.concedeAt();
+            if (at === null) { setConceding({ from: null, refused: 'A move is on its way. Try again.' }); return; }
+            setConceding({ from: snapshot.command, refused: null }); void session.concede(at); }} />}</div>
     : diagnostics
       // The operator's harness keeps the session's own terms.
       ? <><SessionStatus diagnostics snapshot={snapshot} onStop={session.stop} /><section className={styles.page}><Heading>Live table</Heading><p>{snapshot.connection === 'pending' ? 'Waiting for the first committed observation.' : 'Import a single-seat file to open your permitted view.'}</p><CommandStatus command={snapshot.command} connected={connected} onRetry={onRetry} />{emptyActions}</section></>
-      : <>{back && <TableBar start={<LiveBackControl back={back} />} />}<section className={styles.waiting} role="status" aria-live="polite" data-busy={busy || undefined}><Heading>{waitingTitle(snapshot)}</Heading>{emptyActions}</section></>}</GameSurface>;
+      : <><LiveStartingBar stops={stops} status={waiting.title.replace(/…$/, '')} busy={waiting.busy} back={back} /><section className={styles.waiting} role="status" aria-live="polite" data-busy={waiting.busy || undefined}>
+          {!waiting.busy && <Heading>{waiting.title}</Heading>}
+          {waiting.detail && <p>{waiting.detail}</p>}
+          {waiting.httpStatus && <small>HTTP {waiting.httpStatus}</small>}
+          {waiting.canRetry && emptyActions}
+        </section></>}</GameSurface></TableMinWidth>;
 }

@@ -6,7 +6,9 @@
 pub mod action;
 pub mod catalog;
 mod funding;
-use mtg_contracts::{Catalog, Color, HybridPayment, Quantity};
+#[doc(hidden)]
+pub use funding::intrinsic_supply;
+use mtg_contracts::{Catalog, Color, Quantity};
 use mtg_view::*;
 use std::collections::HashMap;
 
@@ -136,9 +138,20 @@ fn zone(z: Zone) -> i32 {
 /// pads the list; a digit of one denotes the first printed mode.
 /// CR 113.10a: a granted ability's grantor (a static's), its kind (0 a
 /// static's grant, 1 a resolved effect's), and its static ability or grant
-/// step and change packed in fixed width.
+/// step and change packed in fixed width. A borrowed one (kind 2) is its
+/// exiled card, linked to one grantor (CR 607.2a), and its position there.
 fn granted(grant: &GrantedAbilityId) -> (Option<&ObjectHandle>, i32, i32) {
     let (kind, slot, change) = match grant {
+        GrantedAbilityId::Borrowed {
+            member, position, ..
+        } => {
+            let (table, index) = match position {
+                BorrowedPosition::Activated { index } => (0, *index),
+                BorrowedPosition::Mana { index } => (1, *index),
+                BorrowedPosition::Intrinsic { color: c } => (2, color(*c) as u32),
+            };
+            return (Some(member), 2, packed(table, index));
+        }
         GrantedAbilityId::Static {
             static_ability,
             change,
@@ -146,8 +159,11 @@ fn granted(grant: &GrantedAbilityId) -> (Option<&ObjectHandle>, i32, i32) {
         } => (0, *static_ability, *change),
         GrantedAbilityId::Effect { step, change, .. } => (1, *step, *change),
     };
-    let packed = i32::try_from(slot.min(0x7fff) << 16 | change.min(0xffff)).unwrap_or(i32::MAX);
-    (grant.grantor(), kind, packed)
+    (grant.grantor(), kind, packed(slot, change))
+}
+
+fn packed(slot: u32, change: u32) -> i32 {
+    i32::try_from(slot.min(0x7fff) << 16 | change.min(0xffff)).unwrap_or(i32::MAX)
 }
 
 fn packed_modes(indices: &[u8]) -> i32 {
@@ -208,8 +224,14 @@ pub fn encode(
             g[19 + color(c)] = int(&q);
         }
     } else if let Some(p) = v.players.iter().find(|p| p.player == v.viewer) {
-        for (c, q) in p.mana_total() {
-            g[19 + color(c)] = int(&q);
+        if p.restricted_mana.is_empty() {
+            for (c, q) in &p.mana {
+                g[19 + color(*c)] = int(q);
+            }
+        } else {
+            for (c, q) in p.mana_total() {
+                g[19 + color(c)] = int(&q);
+            }
         }
     }
     g[26] = v.setup.as_ref().map_or(0, |s| match s.phase {
@@ -227,14 +249,21 @@ pub fn encode(
         ]);
         // CR 106.4a-b, 106.6: columns 4-9 hold the whole public pool and column
         // 19 the part of it that is restricted.
-        for (c, q) in p.mana_total() {
-            row[4 + color(c)] = int(&q);
+        if p.restricted_mana.is_empty() {
+            for (c, q) in &p.mana {
+                row[4 + color(*c)] = int(q);
+            }
+            row[19] = 0;
+        } else {
+            for (c, q) in p.mana_total() {
+                row[4 + color(c)] = int(&q);
+            }
+            let mut restricted = Quantity::zero();
+            for unit in &p.restricted_mana {
+                restricted.add(&unit.amount);
+            }
+            row[19] = int(&restricted);
         }
-        let mut restricted = Quantity::zero();
-        for unit in &p.restricted_mana {
-            restricted.add(&unit.amount);
-        }
-        row[19] = int(&restricted);
         row[20] = int(&p.temptations);
         row[10] = p.status as i32;
         for cmd in &v.commanders {
@@ -247,13 +276,27 @@ pub fn encode(
             }
         }
     }
-    let objects: HashMap<_, _> = v
+    let objects_sorted = v
         .objects
-        .iter()
-        .enumerate()
-        .map(|(i, o)| (o.handle.0.as_str(), i as i32))
-        .collect();
-    let object = |h: &ObjectHandle| objects.get(h.0.as_str()).copied().unwrap_or(-1);
+        .windows(2)
+        .all(|pair| pair[0].handle.0 < pair[1].handle.0);
+    let objects_map: Option<HashMap<&str, i32>> = (!objects_sorted).then(|| {
+        v.objects
+            .iter()
+            .enumerate()
+            .map(|(i, o)| (o.handle.0.as_str(), i as i32))
+            .collect()
+    });
+    let object_index = |handle: &str| -> Option<usize> {
+        if let Some(map) = &objects_map {
+            map.get(handle).map(|&i| i as usize)
+        } else {
+            v.objects
+                .binary_search_by(|o| o.handle.0.as_str().cmp(handle))
+                .ok()
+        }
+    };
+    let object = |h: &ObjectHandle| object_index(h.0.as_str()).map_or(-1, |i| i as i32);
     for (i, o) in v.objects.iter().enumerate() {
         r.ent_mask[i] = 1;
         let row = &mut r.ent_int[i];
@@ -289,19 +332,19 @@ pub fn encode(
         }
         // CR 122.1: -1/-1 counters, then every other kind together.
         for counter in &o.counters {
-            let column = if counter.kind == mtg_contracts::kir::CounterKind::MinusOneMinusOne {
-                20
-            } else {
-                21
-            };
+            let column = if counter.kind == "-1/-1" { 20 } else { 21 };
             n[column] = n[column].saturating_add(int(&counter.count));
         }
         for k in &o.keywords {
-            let bit = *k as usize;
-            n[11 + bit / 32] |= 1 << (bit % 32);
+            if let Ok(kw) = serde_json::from_value::<mtg_contracts::KeywordAbility>(
+                serde_json::Value::String(k.clone()),
+            ) {
+                let bit = kw as usize;
+                n[11 + bit / 32] |= 1 << (bit % 32);
+            }
         }
-        for k in &o.restrictions {
-            n[13] |= 1 << (*k as u32);
+        for r in &o.restrictions {
+            n[13] |= 1 << r.kind.bit();
         }
         n[10] = i32::try_from(o.granted_abilities.len()).unwrap_or(i32::MAX);
         n[15] = -1;
@@ -320,12 +363,12 @@ pub fn encode(
         }
     }
     let base = v.objects.len();
-    let stack: HashMap<_, _> = v
-        .stack
-        .iter()
-        .enumerate()
-        .filter_map(|(i, s)| s.handle.as_ref().map(|h| (h.0.as_str(), (base + i) as i32)))
-        .collect();
+    let stack_index = |handle: &str| -> i32 {
+        v.stack
+            .iter()
+            .position(|s| s.handle.as_ref().is_some_and(|h| h.0 == handle))
+            .map_or(-1, |i| (base + i) as i32)
+    };
     for (j, s) in v.stack.iter().enumerate() {
         let i = base + j;
         r.ent_mask[i] = 1;
@@ -333,8 +376,8 @@ pub fn encode(
         let source = s
             .spell
             .as_ref()
-            .and_then(|h| objects.get(h.0.as_str()))
-            .map(|&x| &v.objects[x as usize]);
+            .and_then(|h| object_index(h.0.as_str()))
+            .map(|x| &v.objects[x]);
         let id = source
             .map(|o| o.oracle_id.as_str())
             .or_else(|| s.ability.as_ref().map(|a| a.oracle_id.as_str()))
@@ -354,12 +397,11 @@ pub fn encode(
                 VisibleEntityTarget::Object { object: t } => t.current.as_ref().map_or(-1, object),
                 _ => -1,
             }))
-            .chain(s.stack_targets.iter().map(|t| {
-                t.current
-                    .as_ref()
-                    .and_then(|h| stack.get(h.0.as_str()).copied())
-                    .unwrap_or(-1)
-            }));
+            .chain(
+                s.stack_targets
+                    .iter()
+                    .map(|t| t.current.as_ref().map_or(-1, |h| stack_index(h.0.as_str()))),
+            );
         for (field, value) in row[8..].iter_mut().zip(targets) {
             *field = value
         }
@@ -367,7 +409,7 @@ pub fn encode(
         n[14] = s.x.as_ref().map_or(0, int);
         n[15] = -1;
         n[16] = s.cast_complete as i32;
-        n[17] = s.spell_copy as i32;
+        n[17] = s.copy as i32;
         n[18] = -1;
         // CR 702.34a: a flashback spell is exiled as it leaves the stack.
         n[19] = s.flashback as i32;
@@ -416,14 +458,16 @@ pub fn encode(
             | Candidate::Replacement {
                 choice: ReplacementOption::Source { object: h },
             } => (0, object(h), -1, 0, 0),
-            Candidate::Stack { stack: h } => {
-                (15, stack.get(h.0.as_str()).copied().unwrap_or(-1), -1, 0, 0)
-            }
+            Candidate::Stack { stack: h } => (15, stack_index(h.0.as_str()), -1, 0, 0),
             Candidate::Player { player } => (1, -1, relative(*player), 0, 0),
             Candidate::Trigger { .. } => (2, -1, -1, 0, 0),
             Candidate::Replacement {
                 choice: ReplacementOption::Damage { .. },
             } => (3, -1, -1, 0, 0),
+            // CR 616.1: `a` marks the destruction replacement offers.
+            Candidate::Replacement {
+                choice: ReplacementOption::Destroy { .. },
+            } => (3, -1, -1, 1, 0),
             Candidate::Replacement {
                 choice:
                     ReplacementOption::Move {
@@ -442,8 +486,24 @@ pub fn encode(
             ),
             Candidate::Color { color: c } => (4, -1, -1, color(*c) as i32, 0),
             // CR 608.2d: one named value; `b` is its kind.
-            Candidate::CreatureType { kind } => (17, -1, -1, i32::from(kind.index()), 0),
-            Candidate::CardType { kind } => (17, -1, -1, i32::from(kind.index()), 1),
+            Candidate::CreatureType { kind } => (
+                17,
+                -1,
+                -1,
+                mtg_contracts::kir::CreatureType::from_name(kind)
+                    .map_or(-1, |k| i32::from(k.index())),
+                0,
+            ),
+            Candidate::CardType { kind } => (
+                17,
+                -1,
+                -1,
+                mtg_contracts::kir::CardTypeName::ALL
+                    .iter()
+                    .find(|t| t.name() == kind)
+                    .map_or(-1, |t| i32::from(t.index())),
+                1,
+            ),
             // CR 122.5: named counters have no finite catalog. Encode the
             // ordinal within this public holder's offered kinds.
             Candidate::CounterKind { .. } => (17, -1, -1, (offset + i) as i32, 3),
@@ -473,16 +533,16 @@ pub fn encode(
             Candidate::AdditionalCost { mana, .. } => {
                 (6, -1, -1, int(&mana.generic), mana.colored.len() as i32)
             }
-            Candidate::HybridPayment { payment } => (
+            // Colored pips as base-8 counts by color; generic and life packed.
+            Candidate::CostOutcome { cost, life } => (
                 7,
                 -1,
                 -1,
-                match payment {
-                    HybridPayment::Mana(c) => color(*c) as i32,
-                    HybridPayment::PayTwoLife => 6,
-                    HybridPayment::PayTwoGeneric => 7,
-                },
-                0,
+                cost.colored
+                    .iter()
+                    .map(|c| 8_i32.pow(color(*c) as u32))
+                    .sum(),
+                int(&cost.generic) + 16 * int(life),
             ),
             Candidate::Flag { flag } => (8, -1, -1, *flag as i32, 0),
             Candidate::Modes { chosen_modes, .. } => (14, -1, -1, packed_modes(chosen_modes), 0),
@@ -492,6 +552,7 @@ pub fn encode(
                 Action::Cast { card: h } => (11, object(h), -1, 0, 0),
                 Action::PlayLandBackFace { object: h } => (10, object(h), -1, 1, 0),
                 Action::CastBackFace { card: h } => (11, object(h), -1, 1, 0),
+                Action::CastFused { card: h } => (11, object(h), -1, 5, 0),
                 Action::CastGranted {
                     card: h,
                     face,
@@ -515,11 +576,18 @@ pub fn encode(
                     0,
                 ),
                 Action::ExileFromHand { card: h } => (16, object(h), -1, 1, 0),
+                Action::UnlockDoor { permanent: h, half } => {
+                    (16, object(h), -1, 4 + *half as i32, 0)
+                }
                 Action::ActivateMana { object: h } => (12, object(h), -1, 0, 0),
                 Action::ActivateAbility {
                     object: h,
                     ability: ActivatedAbilityIdentity::Printed { index },
                 } => (13, object(h), -1, *index as i32, 0),
+                Action::ActivateAbility {
+                    ability: ActivatedAbilityIdentity::Exception { .. },
+                    ..
+                } => return Err("stack identity in activation offer".into()),
                 // CR 707.9a: a gained ability, by its index into the holder's
                 // gained abilities, apart from the printed ones.
                 Action::ActivateAbility {

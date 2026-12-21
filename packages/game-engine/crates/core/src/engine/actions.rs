@@ -1,5 +1,6 @@
 use super::*;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "entry", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StackKind {
@@ -20,10 +21,16 @@ pub enum StackKind {
         /// triggered. Its face is the one `ability` names.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         grantor: Option<Box<GrantorFacts>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enchanted_player: Option<PlayerId>,
         /// CR 603.2d: which additional time the ability triggered on its
         /// occurrence (0 for the first).
         #[serde(default, skip_serializing_if = "crate::engine::state::is_zero_count")]
         repeat: u32,
+        /// CR 603.2h, 603.3a: the action allowance this trigger names, fixed
+        /// as it triggered; resolution reads it, never the live source.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action_use: Option<triggers::ActionUse>,
     },
     Activated {
         ability: ability_layers::ActivatedKey,
@@ -86,16 +93,33 @@ impl StackKind {
         })
     }
 
-    /// The grantor of a granted ability (CR 113.10a): its facts and
-    /// handles as the ability was put on the stack.
+    /// The grantor of a granted ability (CR 113.10a): its facts as the
+    /// ability was put on the stack.
     pub(super) fn grantor(&self) -> Option<GrantorSeen<'_>> {
+        self.grantor_facts()?.seen()
+    }
+
+    /// What granted this granted ability, as recorded when it was put on
+    /// the stack (CR 113.7a).
+    pub(super) fn grantor_facts(&self) -> Option<&GrantorFacts> {
         match self {
-            Self::Activated { grantor, .. } => {
-                grantor.as_deref().and_then(|record| record.grantor.seen())
-            }
-            Self::Triggered { grantor, .. } => grantor.as_deref().and_then(GrantorFacts::seen),
+            Self::Activated { grantor, .. } => grantor.as_deref().map(|record| &record.grantor),
+            Self::Triggered { grantor, .. } => grantor.as_deref(),
             Self::Spell => None,
         }
+    }
+
+    /// CR 113.7: whether the object that has this granted ability
+    /// (`source`, seen as the recorded source handles) granted it itself.
+    pub(super) fn own_grant(&self, source: Option<ObjectId>) -> bool {
+        let handles = match self {
+            Self::Activated { source_handles, .. } | Self::Triggered { source_handles, .. } => {
+                source_handles
+            }
+            Self::Spell => return false,
+        };
+        self.grantor_facts()
+            .is_some_and(|grantor| grantor.granted_by(source, handles))
     }
 
     /// CR 113.7a, 712.15: the grantor values a granted ability reads. An
@@ -117,12 +141,12 @@ impl StackKind {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct GrantorSeen<'a> {
     pub facts: &'a ObjectBefore,
-    pub handles: &'a [publish::StoredObjectHandle],
 }
 
 /// CR 113.7a, 113.10a: what granted an ability, as the ability triggered or
 /// was activated. The face it granted from is the identity's
 /// (`EffectiveTriggerAbility::Granted`) or the record's key.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GrantorFacts {
@@ -160,8 +184,22 @@ impl GrantorFacts {
 
     pub(super) fn seen(&self) -> Option<GrantorSeen<'_>> {
         match self {
-            Self::Object { facts, handles } => Some(GrantorSeen { facts, handles }),
+            Self::Object { facts, .. } => Some(GrantorSeen { facts }),
             Self::Effect { .. } => None,
+        }
+    }
+
+    /// CR 113.7: whether the object that has the ability (`source`, seen
+    /// as `handles`) granted it itself: it is the static's grantor, or it
+    /// installed the granting effect.
+    pub(super) fn granted_by(
+        &self,
+        source: Option<ObjectId>,
+        handles: &[publish::StoredObjectHandle],
+    ) -> bool {
+        match self {
+            Self::Object { facts, .. } => source == Some(facts.object),
+            Self::Effect { installers, .. } => !installers.is_empty() && installers == handles,
         }
     }
 }
@@ -175,6 +213,7 @@ pub struct GrantorRecord {
     pub key: copiable_identity::ValuesKey,
     pub grantor: GrantorFacts,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolutionChoice {
@@ -204,10 +243,9 @@ impl RulesTxn {
         player: PlayerId,
         source: &Characteristics,
         source_object: Option<ObjectId>,
-        event: Option<&triggers::EventBinding>,
-        exclude: Option<StackId>,
+        entry: Option<&StackInstance>,
     ) -> Result<bool, String> {
-        has_target_domain(self, program, player, source, source_object, event, exclude)
+        has_target_domain(self, program, player, source, source_object, entry)
     }
 
     /// CR 115.3, 601.2c: each required slot needs a compatible choice.
@@ -219,10 +257,10 @@ impl RulesTxn {
         player: PlayerId,
         source: &Characteristics,
         source_object: Option<ObjectId>,
-        event: Option<&triggers::EventBinding>,
-        selected: &mut Vec<ObjectId>,
+        entry: Option<&StackInstance>,
+        selected: &mut Vec<TargetEntity>,
     ) -> Result<bool, String> {
-        has_distinct_targets(self, specs, player, source, source_object, event, selected)
+        has_distinct_targets(self, specs, player, source, source_object, entry, selected)
     }
 
     #[inline]
@@ -376,20 +414,19 @@ fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
             &source,
             Some(top.source_id()?),
             top.selected_additional_costs.as_deref().unwrap_or_default(),
-            // CR 603.3d: a modal trigger's mode targets read its binding too.
-            top.kind.event_binding().ok(),
+            // CR 603.3d: a modal trigger's mode targets read its event too.
+            Some(top),
         );
     }
     let program = txn.program_for(top)?;
     let source = txn.targeting_characteristics(top)?;
-    // CR 603.3d: a trigger's targets read its frozen event binding.
+    // CR 603.3d: a trigger's targets read its frozen event.
     txn.has_target_domain(
         program,
         top.controller,
         &source,
         Some(top.source_id()?),
-        top.kind.event_binding().ok(),
-        Some(top.id),
+        Some(top),
     )
 }
 fn has_target_domain(
@@ -398,8 +435,7 @@ fn has_target_domain(
     player: PlayerId,
     source: &Characteristics,
     source_object: Option<ObjectId>,
-    event: Option<&triggers::EventBinding>,
-    exclude: Option<StackId>,
+    entry: Option<&StackInstance>,
 ) -> Result<bool, String> {
     // CR 601.2c, 107.3: the fewest objects any announcement needs; the
     // caster may announce X as zero.
@@ -418,7 +454,7 @@ fn has_target_domain(
                 source_object,
                 spec,
                 XBound::Unannounced,
-                removal::TargetBinding::event(event),
+                removal::TargetBinding::entry(entry),
             )? {
                 return Ok(true);
             }
@@ -441,7 +477,7 @@ fn has_target_domain(
                 source_object,
                 spec,
                 XBound::Unannounced,
-                removal::TargetBinding::event(event),
+                removal::TargetBinding::entry(entry),
             )?);
         }
         return Ok(eligible >= minimum);
@@ -456,7 +492,7 @@ fn has_target_domain(
             player,
             source,
             source_object,
-            event,
+            entry,
             &mut vec![],
         );
     }
@@ -472,7 +508,7 @@ fn has_target_domain(
             }
             Some(TargetRoute::Player) => !txn.eligible_players(&spec.domain, player)?.is_empty(),
             Some(TargetRoute::Stack | TargetRoute::StackOrBattlefield) => {
-                !txn.eligible_stack_targets_for(spec, player, exclude)
+                !txn.eligible_stack_targets_for(spec, player, entry.map(|e| e.id))
                     .is_empty()
                     || (spec.domain == TargetDomain::StackOrBattlefield && legal_object(spec)?)
             }
@@ -490,33 +526,52 @@ fn has_distinct_targets(
     player: PlayerId,
     source: &Characteristics,
     source_object: Option<ObjectId>,
-    event: Option<&triggers::EventBinding>,
-    selected: &mut Vec<ObjectId>,
+    entry: Option<&StackInstance>,
+    selected: &mut Vec<TargetEntity>,
 ) -> Result<bool, String> {
     let Some(spec) = specs.get(selected.len()) else {
         return Ok(true);
     };
-    for object in txn.state.rules.objects.values() {
+    // The checker pairs distinct slots of one route: objects ("another
+    // target") or players ("each mode must target a different player").
+    let candidates: Vec<TargetEntity> = if spec.route() == Some(TargetRoute::Player) {
+        txn.eligible_players(&spec.domain, player)?
+            .into_iter()
+            .map(|player| TargetEntity::Player { player })
+            .collect()
+    } else {
+        txn.state
+            .rules
+            .objects
+            .values()
+            .map(|object| TargetEntity::Object { object: object.id })
+            .collect()
+    };
+    for candidate in candidates {
         if spec
             .announcement
             .distinct_from
             .iter()
-            .any(|&prior| selected[prior as usize] == object.id)
-            || !txn.object_target_legal_by(
-                object.id,
+            .any(|&prior| selected[prior as usize] == candidate)
+        {
+            continue;
+        }
+        if let TargetEntity::Object { object } = candidate
+            && !txn.object_target_legal_by(
+                object,
                 player,
                 source,
                 source_object,
                 spec,
                 XBound::Unannounced,
-                removal::TargetBinding::event(event),
+                removal::TargetBinding::entry(entry),
             )?
         {
             continue;
         }
-        selected.push(object.id);
+        selected.push(candidate);
         let possible =
-            txn.has_distinct_targets(specs, player, source, source_object, event, selected)?;
+            txn.has_distinct_targets(specs, player, source, source_object, entry, selected)?;
         selected.pop();
         if possible {
             return Ok(true);
@@ -640,18 +695,15 @@ fn validate_activation(
         // CR 601.2f, 602.2b: use the same fixed quote as the announcement.
         // Let the payment window check a cost that still needs an answer,
         // or one a reduction lowers only once targets are chosen.
-        let mana = if ability.x_mana > 0 || !ability.hybrid_mana.is_empty() {
-            None
-        } else {
-            match txn.activation_cost_lock(object, player, Some(ability), &[])? {
-                (_, true) => None,
-                (lock, false) => Some(costs::locked_activation_total(
-                    ability.cost.fixed_mana(),
-                    lock.as_ref(),
-                )?),
-            }
-        };
-        if !txn.can_choose_cost(player, object, &ability.cost, cost, mana.as_ref())? {
+        let mana = txn.activation_quote(object, player, ability)?;
+        if !txn.can_choose_cost(
+            player,
+            object,
+            &ability.cost,
+            cost,
+            ability.keyword,
+            mana.as_ref(),
+        )? {
             return Err("no payable chosen-object cost".into());
         }
     }
@@ -664,7 +716,6 @@ fn validate_activation(
             player,
             source.as_ref(),
             Some(object),
-            None,
             None,
         )?,
     } {
@@ -762,6 +813,21 @@ fn finish_ability_with_children(
 ) -> Result<(), String> {
     let triggered = matches!(txn.entry(id)?.kind, StackKind::Triggered { .. });
     if let Some(index) = txn.resolving_entry_index_with_children(id, children)? {
+        if let Some(events) = &mut txn.table_events {
+            use publish::table_events::{Beat, Exit};
+            // CR 608.2a precedes 608.2b. A failed intervening condition is not a fizzle.
+            // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+            let outcome = if resolved {
+                Exit::Resolved
+            } else if matches!(&txn.state.rules.frame, Frame::Resolve { frame }
+                if frame.condition_check.as_ref().is_some_and(|check| !check.passed))
+            {
+                Exit::Removed
+            } else {
+                Exit::Fizzled
+            };
+            events.push(Beat::Depart(id, outcome, None, None));
+        }
         txn.unstack(index)?;
     }
     if triggered {
@@ -838,6 +904,7 @@ fn validate_resolving_children(
     txn.validate_additional_cost_entry(txn.entry(frame.stack_id)?)?;
     txn.validate_condition_cache(frame)?;
     txn.validate_target_facts(frame)?;
+    txn.validate_departed_captures(frame)?;
     let entry = txn.entry(frame.stack_id)?;
     let program = txn.program_for(entry)?;
     if frame.entrant_draw.is_some() {
@@ -876,13 +943,7 @@ fn validate_resolving_children(
         program.instructions.iter().zip(&frame.outcomes).enumerate()
     {
         txn.validate_counter_outcome(frame, cursor as u32, instruction, outcome)?;
-        if matches!(
-            instruction.verb(),
-            Some(mtg_contracts::kir::Verb::Move {
-                to: mtg_contracts::kir::Destination::BattlefieldWithEffects { .. },
-                ..
-            })
-        ) {
+        if instruction.is_entry_effect_move() {
             RulesTxn::entry_move_outcome(entry, outcome)?;
         }
     }
@@ -953,14 +1014,8 @@ fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
         txn.validate_activation_condition_check(
             entry.controller,
             entry.source_id()?,
-            txn.activated_condition(
-                match entry.kind.grantor_key() {
-                    Some(grantor) => grantor,
-                    None => entry.program_key()?,
-                },
-                *ability,
-            )?
-            .as_ref(),
+            txn.activated_condition(entry.program_key()?, *ability)?
+                .as_ref(),
             condition.as_ref(),
         )?;
     }

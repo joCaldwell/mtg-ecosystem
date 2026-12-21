@@ -13,6 +13,7 @@ const PORT_TOWN: &str = record!("458d2b12-f578-4392-98d3-c3bc83f316c4");
 const GILT_LEAF_PALACE: &str = record!("85573a3d-2993-491a-8f8d-bbdb844fa84e");
 const TURBULENT_CRATER: &str = record!("e86a0b64-fe4a-4ea8-99e8-35860dbac765");
 const WOODLAND_CHANGELING: &str = record!("338f0ab6-f744-4e5a-a358-05e71b93758d");
+const MURMURING_BOSK: &str = record!("42b9d383-3fe2-4fc8-ab86-f80a288d502b");
 
 /// CR 614.1c/12, 701.20a, 702.73a, 800.4a: check/fast/slow/crowd/opponents-lands, Watchdog entry
 /// counters, Hallowed Fountain shockland offer, and Port Town / Gilt-Leaf Palace private reveals.
@@ -87,26 +88,12 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
         g.checked_recoverable();
     }
 
-    // Hand-reveal lands: always ask privately, offer Decline + subject + matching cards, publish only reveal.
+    // Hand-reveal lands: private ask (Decline, subject, matches); 701.20a reveal at each seat's land.
     for (rec, land, hand, offered, reveal) in [
         (
             PORT_TOWN,
             "Port Town",
-            &["Island", "Forest"][..],
-            &["Island"][..],
-            true,
-        ),
-        (
-            PORT_TOWN,
-            "Port Town",
-            &["Plains", "Island"][..],
-            &["Plains", "Island"][..],
-            false,
-        ),
-        (
-            PORT_TOWN,
-            "Port Town",
-            &["Plains", "Island"][..],
+            &["Plains", "Island", "Forest"][..],
             &["Plains", "Island"][..],
             true,
         ),
@@ -119,8 +106,8 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
             false,
         ),
         (
-            GILT_LEAF_PALACE,
-            "Gilt-Leaf Palace",
+            MURMURING_BOSK,
+            "Murmuring Bosk",
             &["Woodland Changeling"][..],
             &["Woodland Changeling"][..],
             true,
@@ -150,6 +137,12 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
         let Shape::Pick { slots, .. } = &d.shape else {
             panic!()
         };
+        let view = crate::checked_decision_labels(&g, &d)
+            .decision_context
+            .unwrap();
+        assert!(view.empty.is_none() && view.candidates[1].verb.is_none());
+        assert!(view.candidates[2..].iter().all(|card| card.verb.is_some()));
+        assert!(g.observe_seat(1).decision_context.is_none());
         let allowed: Vec<u32> = std::iter::once(0).chain(2..want.len() as u32).collect();
         assert!(
             slots[0].subject == Some(1)
@@ -168,7 +161,7 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
             }
         };
         g.reply(&d, d.pick_one(&pick).unwrap());
-        g.req();
+        let reveals = g.advance_reveals();
         assert!(g.obj(0) != obj && g.state.rules.turn.lands_played == 1);
         check(
             &g,
@@ -181,6 +174,20 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
             .into_iter()
             .collect();
         assert_eq!(g.observe_seat(1).view.known_searched_hand, known);
+        for (seat, got) in reveals.into_iter().enumerate() {
+            let mut view = g.observe_seat(seat as u8).view.objects.into_iter();
+            let on_table = view.find(|o| o.zone == Zone::Battlefield).map(|o| o.handle);
+            let hand = Zone::Hand { owner: PlayerId(0) };
+            let want = known
+                .iter()
+                .map(|(p, id)| (*p, hand, vec![id.clone()], on_table.clone(), false));
+            assert!(got.into_iter().eq(want), "{seat}");
+        }
         g.checked_recoverable();
     }
+    let mut g = setup(&[MURMURING_BOSK], "0B Murmuring Bosk*2");
+    exec(
+        &mut g,
+        "mana 0; pick 0; req; chk mana 0=G:1; chk life 0=40; mana 1; pick 1; col W; req; chk mana 0=W:1,G:1; chk life 0=39",
+    );
 }

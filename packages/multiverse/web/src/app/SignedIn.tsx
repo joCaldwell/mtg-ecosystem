@@ -1,11 +1,13 @@
 import { PlaySetup } from "./PlaySetup.tsx";
-import { lazy, type ReactNode } from "react";
-import { ButtonLink, EmptyState, Page } from "../ui/index.ts";
+import { lazy, useEffect, type ReactNode } from "react";
 import { AppShell } from "./AppShell.tsx";
 import { useIsPhone } from "./breakpoints.ts";
-import { href, parseRoute, type Route } from "./routes.ts";
+import { clearDeckImageCache } from "./deck-image-cache.ts";
+import { cancelStartingLaunch, clearSessionGameState, loadedLiveGameModule, markLiveGameModule, registerLiveGameLoader, useStartingLaunch } from "./game-host.ts";
+import { useSession } from "./Session.tsx";
+import { parseRoute, type Route } from "./routes.ts";
 
-import { useMediaQuery, PANEL_QUERY, PHONE_QUERY } from "./breakpoints.ts";
+import { PHONE_QUERY } from "./breakpoints.ts";
 // Every screen is a route boundary. Visiting Home must not download the editor,
 // review workflow, or phone-only composition before the owner asks for them.
 const chunks = {
@@ -50,7 +52,9 @@ const PlaygroupsPage = lazy(() => chunks.playgroups().then(m => ({ default: m.Pl
 const PlaygroupPage = lazy(() => chunks.playgroups().then(m => ({ default: m.PlaygroupPage })));
 const PublicDeckPage = lazy(() => chunks.shared().then(m => ({ default: m.PublicDeckPage })));
 const PublicProfilePage = lazy(() => chunks.profile().then(m => ({ default: m.PublicProfilePage })));
-const LiveGamePage = lazy(() => chunks.live_game().then(m => ({ default: m.LiveGamePage })));
+registerLiveGameLoader(chunks.live_game);
+const LazyLiveGamePage = lazy(() => chunks.live_game().then(m => { markLiveGameModule(m); return { default: m.LiveGamePage }; }));
+const LazyLiveGameStarting = lazy(() => chunks.live_game().then(m => { markLiveGameModule(m); return { default: m.LiveGameStarting }; }));
 
 // App.tsx loads this module while the session is checked; start the first
 // screen's code with it rather than after the shell renders.
@@ -70,11 +74,14 @@ function screen(route: Route): ReactNode {
   switch (route.page) {
     case "home": return <HomePage />;
     case "play": return <PlayPage deckId={route.deckId} server={route.server} />;
-    case "live-game": return <LiveGamePage gameId={route.gameId} key={route.gameId} />;
+    case "live-game": {
+      const Loaded = loadedLiveGameModule()?.LiveGamePage;
+      return Loaded ? <Loaded gameId={route.gameId} key={route.gameId} /> : <LazyLiveGamePage gameId={route.gameId} key={route.gameId} />;
+    }
     case "server-connect": return <ConnectServerPage />;
     case "servers": return <ServersPage deckId={route.deckId} server={route.server} />;
     case "playtest":
-      return <DesktopPlaytest deckId={route.deckId} key={route.deckId} />;
+      return <PlaytestPage deckId={route.deckId} key={route.deckId} />;
     case "deck":
       return <DeckPage deckId={route.deckId} key={route.deckId} />;
     case "review":
@@ -113,16 +120,19 @@ function screen(route: Route): ReactNode {
 
 /** Below 720 px the signed-in app is the read-and-rule phone view. */
 export function SignedIn({ route }: { route: Route }) {
+  const { session } = useSession();
   const phone = useIsPhone();
+  const starting = useStartingLaunch();
+  useEffect(() => () => { clearSessionGameState(); clearDeckImageCache(); }, [session.user?.id]);
+  useEffect(() => { if (route.page !== "play" || phone) cancelStartingLaunch(); }, [route.page, phone]);
   if (route.page === "login" || route.page === "signup") route = { page: "home" };
   // Connecting a server is a standalone step, like sign-in, on any screen.
   if (route.page === "server-connect") return screen(route);
-  const shell = phone ? <PhoneApp route={route} /> : <AppShell route={route}>{screen(route)}</AppShell>;
+  const showStarting = !phone && route.page === "play" && starting !== null;
+  const LoadedStarting = showStarting ? loadedLiveGameModule()?.LiveGameStarting : undefined;
+  const content = showStarting
+    ? LoadedStarting ? <LoadedStarting launch={starting} /> : <LazyLiveGameStarting launch={starting} />
+    : screen(route);
+  const shell = phone ? <PhoneApp route={route} /> : <AppShell route={route} startingGame={showStarting}>{content}</AppShell>;
   return route.page === "play" || route.page === "servers" ? <PlaySetup>{shell}</PlaySetup> : shell;
-}
-
-function DesktopPlaytest({ deckId }: { deckId: number }) {
-  const narrow = useMediaQuery(PANEL_QUERY);
-  return narrow ? <Page><EmptyState heading="h1" icon="play" title="The playtester needs a window at least 1100 px wide"
-    action={<ButtonLink href={href({ page: "deck", deckId })}>Back to the deck</ButtonLink>} /></Page> : <PlaytestPage deckId={deckId} />;
 }

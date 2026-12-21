@@ -120,7 +120,7 @@ impl Walk<'_, '_> {
                 self.audit_quantity(minuend)?;
                 self.audit_quantity(subtrahend)
             }
-            Amount::History { .. } => Ok(()),
+            Amount::CostPayments { .. } | Amount::History { .. } => Ok(()),
             Amount::CountPlayers { players } => self.audit_evaluated_player(players),
             // CR 102.2-102.3, 608.2h: the greatest value for one player of a
             // group; `amount` checks the member binding.
@@ -169,7 +169,7 @@ impl Walk<'_, '_> {
                 && self
                     .env
                     .event
-                    .is_some_and(|e| matches!(e.pattern(), EventPattern::Attacks { .. })) =>
+                    .is_some_and(|e| matches!(e, EventPattern::Attacks { .. })) =>
             {
                 if let Some(at) = terms
                     .0
@@ -219,14 +219,19 @@ impl Walk<'_, '_> {
         let mut rest = Vec::new();
         for atom in &filter.0 {
             match atom {
-                Atom::ControlledBy { player } if Self::evaluated_singleton(player) => {}
                 Atom::IsNot {
                     object: Ref::Source,
                 } => {}
                 atom => rest.push(atom.clone()),
             }
         }
-        Self::audit_set_filter(&ZoneExpr::Battlefield, &Pred(rest), true, &self.bound)
+        Self::audit_set_filter(
+            &ZoneExpr::Battlefield,
+            &Pred(rest),
+            true,
+            &self.bound,
+            Controllers::Evaluated,
+        )
     }
 
     /// A player expression that denotes at most one player when read.
@@ -266,6 +271,24 @@ impl Walk<'_, '_> {
                 .iter()
                 .try_for_each(|player| self.audit_evaluated_player(player)),
             PlayerExpr::OwnerOf { object } | PlayerExpr::ControllerOf { object } => match object {
+                // CR 608.2h: the frame records a battlefield or stack
+                // target's controller. An owner is read from a target's
+                // object facts, which a stack target has none of.
+                Ref::Target { slot } if matches!(player, PlayerExpr::ControllerOf { .. }) => {
+                    if self.target_records_controller(*slot) {
+                        Ok(())
+                    } else {
+                        unaudited("player relation without object facts")
+                    }
+                }
+                // CR 603.7c, 608.2h: as for the creator's target slot.
+                Ref::Captured if matches!(player, PlayerExpr::ControllerOf { .. }) => {
+                    if self.captured_facts == Some(true) {
+                        Ok(())
+                    } else {
+                        unaudited("player relation without object facts")
+                    }
+                }
                 Ref::Source
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }

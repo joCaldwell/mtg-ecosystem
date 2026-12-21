@@ -1,0 +1,382 @@
+//! Render printed control around its complete lowered instruction range.
+//! CR 608.2c-d, 614.15. https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::*;
+
+impl Site<'_> {
+    pub(super) fn node(
+        &self,
+        kind: &Kind,
+        body: Node,
+        siblings: &[Node],
+        (moved_before, source_moved): (bool, bool),
+        uses_result: &mut bool,
+        targets: &[TargetSpec],
+    ) -> Result<Node, Failure> {
+        if let Kind::Instead {
+            path,
+            condition,
+            choice,
+        } = kind
+        {
+            let Node::Seq(nodes) = body else {
+                return reject("self_replacement_instructions");
+            };
+            let Ok([original, replacement]) = <[Node; 2]>::try_from(nodes) else {
+                return reject("self_replacement_instructions");
+            };
+            let actions = |node: &Node| match node {
+                Node::Seq(nodes) => nodes.iter().all(|node| matches!(node, Node::Do(_))),
+                node => matches!(node, Node::Do(_)),
+            };
+            if !actions(&original) || !actions(&replacement) {
+                return reject("self_replacement_instructions");
+            }
+            // CR 608.2c, 614.15: the alternative acts on what the original
+            // would have; the account answers what each of its references
+            // names.
+            let base = path
+                .strip_suffix("/condition")
+                .ok_or_else(|| invalid("compose.control", "self-replacement path"))?;
+            // Unknown reads are not proof of none.
+            let reads_no_step =
+                |half: &Node| kir::step_reads(half).is_some_and(|reads| reads.is_empty());
+            let refs = self.resolution.block_refs(self.index)?;
+            let first = format!("{base}/original/");
+            if !names_only_the_originals(refs, base, reads_no_step(&replacement))
+                || names_result_of(refs, &first, |at| at.starts_with(&first))
+                    && !reads_no_step(&original)
+            {
+                return reject("self_replacement_binding");
+            }
+            // Only one half happens, so nothing after it can name either's
+            // result.
+            let whole = format!("{base}/");
+            if names_result_of(refs, &whole, |at| !at.starts_with(&whole)) {
+                return reject("self_replacement_read");
+            }
+            let own = OwnRead {
+                moved_before,
+                read: std::cell::Cell::new(None),
+            };
+            let condition = self.condition(
+                path,
+                condition,
+                None,
+                Some(&own),
+                (true, !moved_before, false),
+            )?;
+            if let Some(slot) = own.read.get() {
+                // CR 608.2b: an illegal target "fails to determine any such
+                // information", which the read reports as false. Under a
+                // negation that false would choose a branch, so no negation
+                // may hold the read; and whichever branch then runs acts
+                // only on that illegal target, so it does nothing.
+                // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+                if negates_target(&condition, slot, false) {
+                    return reject("condition:negated_target_read");
+                }
+                let only = |node: &Node| match node {
+                    Node::Seq(nodes) => nodes.iter().all(|node| acts_only_on(node, slot)),
+                    node => acts_only_on(node, slot),
+                };
+                if !only(&original) || !only(&replacement) {
+                    return reject("condition:target_branch_scope");
+                }
+            }
+            if !*choice {
+                return Ok(Node::If {
+                    condition,
+                    then: Box::new(replacement),
+                    otherwise: Some(Box::new(original)),
+                });
+            }
+            // CR 608.2c-d: "X. If C, you may Y instead" offers Y in place of
+            // X when C holds: the controller chooses Y, or else X. Reading the later text into the
+            // earlier (608.2c), Y is not gated on first accepting X: 614.1a
+            // makes "instead" a replacement, but a self-replacement (614.15)
+            // is the resolving instruction's own text, and an impossible X
+            // can't be chosen (608.2d) while Y still can (Court of Bounty).
+            // "Doesn't" (CR 118.12) is Declined or Unable, so an impossible
+            // Y falls back to X. X is the same lowered node in both branches
+            // and binds the same announced targets; only one branch runs,
+            // and `self_replacement_read` keeps any later step from reading
+            // either.
+            // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+            return Ok(Node::If {
+                condition,
+                then: Box::new(optional_or(
+                    PlayerExpr::you(self.context),
+                    replacement,
+                    original.clone(),
+                )?),
+                otherwise: Some(Box::new(original)),
+            });
+        }
+        if let Kind::Branch = kind {
+            return Ok(body);
+        }
+        let node = Box::new(body);
+        Ok(match kind {
+            Kind::Instead { .. } | Kind::Branch => unreachable!("handled before wrapping"),
+            Kind::Optional { who } => {
+                if let Some(path) = who
+                    && let Some(group) = group_may::chooser(self, path)
+                {
+                    return group_may::lower(self.vars, group, *node);
+                }
+                let chooser = match who {
+                    Some(path) => self.player(path)?,
+                    None => PlayerExpr::you(self.context),
+                };
+                return optional(chooser, node);
+            }
+            Kind::Pays {
+                path,
+                step,
+                outcome,
+                reader,
+                who,
+            } => {
+                // CR 608.2d, 118.12: the payer decides; a separately printed
+                // chooser, and the reading sentence's decider, name the same
+                // player.
+                use mtg_contracts::{ChosenCostAction, ObjectCost};
+                let (payer, decided_by) = match step {
+                    PaymentStep::Pay(pay) => (
+                        self.player(&format!("{path}/who"))?,
+                        pay.decided_by.as_deref(),
+                    ),
+                    PaymentStep::Sacrifice(sacrifice) => (
+                        self.player(&format!("{path}/who"))?,
+                        sacrifice.decided_by.as_deref(),
+                    ),
+                    PaymentStep::Exile => (PlayerExpr::you(self.context), None),
+                };
+                if decided_by.is_some() && self.player(&format!("{path}/decidedBy"))? != payer {
+                    return reject("payment_shape");
+                }
+                if *outcome != Outcome::Unable {
+                    let decider = match who {
+                        Some(_) => self.player(&format!("{reader}/who"))?,
+                        None => PlayerExpr::you(self.context),
+                    };
+                    if decider != payer {
+                        return reject("decision_player");
+                    }
+                }
+                let x = crate::references::payment_x_var(path);
+                let payment = match step {
+                    PaymentStep::Pay(pay) => {
+                        self.implicit_payer(
+                            &format!("{path}/who"),
+                            &format!("{path}/costs/0/payer"),
+                            &payer,
+                        )?;
+                        if x.is_none() && reads_x(&pay.costs) {
+                            return reject("payment:x_unread");
+                        }
+                        sentence_payment(
+                            &pay.costs,
+                            x.map(|id| kir::Amount::Var {
+                                of: kir::Ref::BoundVar { id },
+                            }),
+                        )?
+                    }
+                    PaymentStep::Sacrifice(_) | PaymentStep::Exile
+                        if step.required()
+                            && *outcome == Outcome::Performed
+                            && matches!(
+                                super::super::turn_facts::reference(
+                                    self.resolution.block_refs(self.index)?,
+                                    &format!("{path}/what")
+                                ),
+                                Some(ResolvedRef::Source(_))
+                            ) =>
+                    {
+                        let action = if matches!(step, PaymentStep::Exile) {
+                            ChosenCostAction::EXILE_FROM_BATTLEFIELD
+                        } else {
+                            ChosenCostAction::Sacrifice
+                        };
+                        ResolutionCost::Object {
+                            cost: ObjectCost::Source { action },
+                        }
+                    }
+                    PaymentStep::Exile => return reject("payment:exile_not_battlefield_source"),
+                    PaymentStep::Sacrifice(sacrifice) => sentence_payment(
+                        &[ast::Cost::Sacrifice(Box::new(ast::CostSacrifice {
+                            what: sacrifice.what.clone(),
+                        }))],
+                        None,
+                    )?,
+                };
+                // CR 603.12: "when you do" reads the paid object's event; only
+                // a sacrifice's event has a frozen consumer yet.
+                if matches!(&*node, Node::Reflexive { .. })
+                    && payment.chosen_object().is_some_and(|cost| {
+                        cost.action != mtg_contracts::ChosenCostAction::Sacrifice
+                    })
+                {
+                    return reject("reflexive:object_payment");
+                }
+                if *outcome == Outcome::NotPerformed {
+                    return Ok(Node::UnlessPays {
+                        payer,
+                        payment,
+                        node,
+                    });
+                }
+                let pay = |node| Node::IfPays {
+                    payer,
+                    payment,
+                    required: step.required(),
+                    x,
+                    node,
+                };
+                if *outcome == Outcome::Unable {
+                    // CR 608.2c, 609.3: "can't" reads the required payment as
+                    // a preceding sibling. It is not its on-success body.
+                    // A new local sequence must not redirect existing reads.
+                    if kir::step_reads(&node).is_none_or(|reads| !reads.is_empty()) {
+                        return reject("wrap_renumbers_reads");
+                    }
+                    let paid = pay(Box::new(Node::Seq(vec![])));
+                    let condition = self.decision(
+                        reader,
+                        reader,
+                        (*who, *outcome),
+                        Some(std::slice::from_ref(&paid)),
+                        &std::cell::Cell::new(false),
+                    )?;
+                    Node::Seq(vec![
+                        paid,
+                        Node::If {
+                            condition,
+                            then: node,
+                            otherwise: None,
+                        },
+                    ])
+                } else {
+                    pay(node)
+                }
+            }
+            // CR 118.12a: the named player's refusal applies the body.
+            Kind::UnlessPays { path, condition } => {
+                let payer = self.payer(path, &condition.who, &node, targets)?;
+                let payment = self.condition_payment(
+                    condition,
+                    path.strip_suffix("/condition")
+                        .and_then(crate::references::payment_x),
+                )?;
+                with_decider(self.vars, payer, |payer| Node::UnlessPays {
+                    payer,
+                    payment,
+                    node,
+                })
+            }
+            Kind::Condition {
+                path,
+                condition,
+                unless,
+                otherwise,
+            } => {
+                // CR 608.2b-c: "if it's ... attach ... to it" reads
+                // the same announced permanent the action would affect.
+                let action = match &*node {
+                    Node::Optional { node, .. } => &**node,
+                    action => action,
+                };
+                let own = action.attachment_operands().map(|_| OwnRead {
+                    moved_before: moved_before || source_moved,
+                    read: std::cell::Cell::new(None),
+                });
+                let condition = self.condition(
+                    path,
+                    condition,
+                    Some((siblings, uses_result)),
+                    own.as_ref(),
+                    (source_moved, !moved_before, *unless),
+                )?;
+                if let Some(slot) = own.and_then(|own| own.read.get())
+                    && (*unless
+                        || negates_target(&condition, slot, false)
+                        || !matches!(action.attachment_operands(), Some((_, Ref::Target { slot: host })) if host == slot))
+                {
+                    return reject("condition:target_branch_scope");
+                }
+                let (then, otherwise) = if let Some(on) = otherwise {
+                    let (first, fallback) = self.branches(path, *on, *node)?;
+                    (Box::new(first), Some(Box::new(fallback)))
+                } else {
+                    (node, None)
+                };
+                Node::If {
+                    condition: if *unless {
+                        Cond::Not {
+                            condition: Box::new(condition),
+                        }
+                    } else {
+                        condition
+                    },
+                    then,
+                    otherwise,
+                }
+            }
+        })
+    }
+
+    /// CR 608.2b-c: keep the two printed ranges distinct. The condition
+    /// precedes both, and neither supplies a result to the other or to a
+    /// later sentence. An illegal target supplies no information, so its
+    /// absence must never select the fallback.
+    fn branches(
+        &self,
+        path: &str,
+        on: ast::SentenceOtherwiseOn,
+        body: Node,
+    ) -> Result<(Node, Node), Failure> {
+        let base = path.strip_suffix("/condition").expect("sentence condition");
+        let refs = self.resolution.block_refs(self.index)?;
+        let test = format!("{path}/");
+        if refs.iter().any(|entry| {
+            resolution::entry_path(entry).starts_with(&test)
+                && matches!(
+                    referent(entry),
+                    Some(ResolvedRef::Target(_) | ResolvedRef::SpellTarget(_))
+                )
+        }) {
+            return reject("condition:target_branch_scope");
+        }
+        for branch in ["steps", "otherwise/steps"] {
+            let prefix = format!("{base}/{branch}/");
+            if names_result_of(refs, &prefix, |at| !at.starts_with(&prefix))
+                || refs.iter().any(|entry| {
+                    !resolution::entry_path(entry).starts_with(&prefix)
+                        && matches!(referent(entry), Some(ResolvedRef::BoundVar(var)) if var.id.starts_with(&prefix))
+                })
+            {
+                return reject("otherwise:branch_read");
+            }
+        }
+        let Node::Seq(nodes) = body else {
+            return reject("otherwise:instructions");
+        };
+        let Ok([mut first, fallback]) = <[Node; 2]>::try_from(nodes) else {
+            return reject("otherwise:instructions");
+        };
+        if on == ast::SentenceOtherwiseOn::ActionNotPerformed {
+            // C false never offers the action. C true reads its decision
+            // locally. The new Seq must not readdress an existing step read.
+            if !matches!(first, Node::Optional { .. })
+                || !kir::records_decision(&first)
+                || [&first, &fallback]
+                    .iter()
+                    .any(|n| kir::step_reads(n).is_none_or(|reads| !reads.is_empty()))
+            {
+                return reject("otherwise:action_decision");
+            }
+            first = on_decline(first, fallback.clone());
+        }
+        Ok((first, fallback))
+    }
+}

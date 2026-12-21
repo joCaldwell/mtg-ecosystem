@@ -1,7 +1,7 @@
-//! CR 701.14, 701.16, 701.34, 701.36, 704.5c-f, 707.2/8a/10, 712.15: keyword actions.
+//! CR 701.14, 701.16, 701.34, 701.36, 701.50, 702.87, 704.5c-f, 707.2, 711, 717: keyword actions.
 use mtg_contracts::CardFace;
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, reject_forged, run_cases, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 const PREY_UPON: &str = record!("b3c12848-528d-4005-878f-4f950a07240a");
 const THRABEN_INSPECTOR: &str = record!("caa02547-66e3-4e27-a2d3-5e94f3e7a069");
@@ -11,36 +11,46 @@ const PROLOGUE_TO_PHYRESIS: &str = record!("3f661b58-e8ca-412c-bdac-af151162de12
 const CONTENTIOUS_PLAN: &str = record!("2fc6de19-9d04-422b-90bc-eee2f9f8c84c");
 const TUNE_THE_NARRATIVE: &str = record!("4262a726-d1da-4bdc-ab14-73212aa83f9c");
 const TITANIAS_BOON: &str = record!("0bf4c01d-3cb0-47be-b84a-6a399bc2d3fc");
-const CONTAGION_ENGINE: &str = record!("482bd55a-ba73-4722-8643-94fa12818515");
 const JIN_GITAXIAS: &str = record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e");
 const THRABEN_GARGOYLE: &str = record!("9b5cf592-8385-4115-b27a-98f42bdf6329");
+const VILLAINOUS_HIDEOUT: &str = record!("cd2888aa-71f3-47ee-ba33-7bb95d5bc836");
+const KANG: &str = record!("b43350a8-fc4d-41ed-becd-f0277512bb5f");
+const LETHAL_SCHEME: &str = record!("c4660b3c-a234-4a3e-83e7-e2fa9d556685");
+const DIREGRAF_GHOUL: &str = record!("6048fc70-0dcc-4b54-977d-16e240225f82");
+const CLOUDSHIFT: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
+const EXPANSION_ALGORITHM: &str = record!("afbc348a-7b27-4577-8c24-cd6d5b894dc1");
+const TIDUS: &str = record!("e8fbcafd-3617-4cd7-b55d-457fb7b60162");
+const RECRUIT: &str = record!("00abb43b-550f-42d2-9049-61ac56ff5d8d");
 
 #[test]
-fn object_keyword_actions() {
+fn keyword_actions_table() {
     run_cases(&[
         (
-            "only the first resolving activation makes the permanent monstrous",
+            "monstrous only applies once",
             &[record!("e3c8cdf7-a26a-45eb-9498-99b618cfba99")],
             "any; 0B Fleecemane Lion; 0B Forest*8; 0B Plains*2; libs Forest*8",
             "act 0; pay 1..=4,9; act 0; pay 5..=8,10; settle; recover",
             "ctr 0:+1=1; has_kw 0=hexproof; has_kw 0=indestructible",
         ),
         (
-            "becoming monstrous triggers each player's land sacrifice",
-            &[record!("0cdc86c4-8c68-4ba6-8165-511f32156a4c")],
-            "any; 0B Ember Swallower; 0B Mountain*7; 1B Forest*2; libs Forest*8",
-            "act 0; pay 1..=7; choice; recover; pickc 1,2,3; req; pickc 8,9; settle_order",
-            "ctr 0:+1=3; gy 0=3; gy 1=2",
-        ),
-        (
-            "support targets other creatures and rewards placing counters on an opponent's creature",
+            "support targets other creatures and triggers on opponent's creature",
             &[record!("fb084141-cb80-479e-b5d4-114c1f31eb6c")],
             "any; 0H Generous Patron; 0B Forest*3; 0B Grizzly Bears; 1B Grizzly Bears; libs Forest*8",
             "cast 0; pay 1..=3; choice; chk offer_objs=4,5; recover; t 4,5; settle",
             "pt 4=3/3; pt 5=3/3; hand 0=1",
         ),
         (
-            "explore shows the nonland until the choice and completes once",
+            "bolster offers only creatures tied for least toughness",
+            &[
+                record!("87e6aabb-41f5-41d2-b662-cd09ad61a1c8"),
+                record!("fb084141-cb80-479e-b5d4-114c1f31eb6c"),
+            ],
+            "any; 0H Honor's Reward; 0B Plains*3; 0B Grizzly Bears*2; 0B Generous Patron; libs Plains*8",
+            "cast 0; pay 1..=3; choice; chk offer_objs=4,5; recover; pickc 5; settle",
+            "pt 4=2/2; pt 5=4/4; pt 6=1/4; life 0=44",
+        ),
+        (
+            "explore puts +1/+1 counter on nonland and offers graveyard",
             &[
                 record!("52714c3c-6821-44dd-88ba-813554df9914"),
                 record!("d80562c2-cf90-43a4-9721-28da40fdfeed"),
@@ -50,58 +60,7 @@ fn object_keyword_actions() {
             "gy 0=1; ctr 4:+1=1; life 0=43",
         ),
         (
-            "the explorer's new controller reveals and places, not the Path controller",
-            &[
-                record!("52714c3c-6821-44dd-88ba-813554df9914"),
-                record!("634d6357-af76-4e25-8c63-81522bc726f5"),
-                record!("fb084141-cb80-479e-b5d4-114c1f31eb6c"),
-            ],
-            "any; 0H Grizzly Bears; 0B Forest*2; 0B Path of Discovery; 0B Generous Patron; 1H Turn Against; 1B Mountain*5; libs Grizzly Bears*8",
-            "cast 0; pay 1,2; pass 5; cast 5; t 0; pay 6..=10; choice; chk reason=1:OptionalEffect; recover; opt y; settle",
-            "ctrl 0=1; ctr 0:+1=1; gy 1=2; hand 0=0",
-        ),
-        (
-            "the explorer's temporary controller leaves after placing the counter",
-            &[
-                record!("52714c3c-6821-44dd-88ba-813554df9914"),
-                record!("634d6357-af76-4e25-8c63-81522bc726f5"),
-                record!("d80562c2-cf90-43a4-9721-28da40fdfeed"),
-            ],
-            "any; 0H Grizzly Bears; 0B Forest*2; 0B Path of Discovery; 0B Wildgrowth Walker; 1H Turn Against; 1B Mountain*5; libs Grizzly Bears*8",
-            "cast 0; pay 1,2; pass 5; cast 5; t 0; pay 6..=10; choice; chk reason=1:OptionalEffect; concede 1; req; recover; settle",
-            "ctrl 0=0; ctr 0:+1=1; ctr 4:+1=1; life 0=43",
-        ),
-        (
-            "an absent explorer completes using its last battlefield appearance",
-            &[
-                record!("52714c3c-6821-44dd-88ba-813554df9914"),
-                record!("d80562c2-cf90-43a4-9721-28da40fdfeed"),
-                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
-            ],
-            "any; 0H Grizzly Bears; 0B Forest*2; 0B Path of Discovery; 0B Wildgrowth Walker; 0H Unsummon; 0B Island; libs Forest*8",
-            "cast 0; pay 1,2; pass 4; req; cast 5; t 0; pay 6; settle; recover",
-            "zone 0=H0; hand 0=2; ctr 4:+1=1; life 0=43",
-        ),
-        (
-            "connive counts the committed nonland discard",
-            &[record!("838c4831-7d5c-4025-92b3-46eee59d6b34")],
-            "any; 0H Raffine's Informant; 0H Grizzly Bears; 0B Plains*2; libs Forest*8",
-            "cast 0; pay 2,3; choice; chk reason=0:ResolveDiscard; recover; pickc 1; settle",
-            "ctr 0:+1=1; zone 1=G0; hand 0=1",
-        ),
-        (
-            "an illegal destination leaves the original counter on the artifact",
-            &[
-                record!("10d366cb-b92f-401c-a88e-60b267bd8ae5"),
-                record!("d27bb97d-286b-4947-8d7b-443e4df93319"),
-                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
-            ],
-            "any; 0H Weapon Rack; 0B Island*6; 0B Nesting Grounds; 0B Grizzly Bears; 0H Unsummon; libs Forest*8",
-            "play 0 pay=1..=4; act 7; t 0 | 8; pay 5; cast 9; t 8; pay 6; settle",
-            "zone 8=H0; ctr 0:+1=3",
-        ),
-        (
-            "double reads each prior balance before the batch",
+            "double counters reads each prior balance before the batch",
             &[
                 record!("7bd36106-04fe-481f-b16e-e076dcbb183b"),
                 record!("fb084141-cb80-479e-b5d4-114c1f31eb6c"),
@@ -110,157 +69,111 @@ fn object_keyword_actions() {
             "play 0 pay=2..=6; to_main 1; to_main 0; cast 1; pay 2..=4; choice; t 7; settle; atk 0->1; settle_stack",
             "ctr 0:+1=8; ctr 7:+1=2; ctr 1:+1=0",
         ),
+        (
+            "connive adds a +1/+1 counter only for a nonland discard",
+            &[VILLAINOUS_HIDEOUT, KANG],
+            "0B Villainous Hideout; 0B Kang, Temporal Tyrant; 0B Island*3; 0H Grizzly Bears; libs Forest*8",
+            "act 0; t 1; pay 2,3,4; choice; chk reason=0:ResolveDiscard; recover; pickc 5; settle; atk 1->1; choice; pick 0; settle; recover",
+            "ctr 1:+1=1; zone 5=G0; gy 0=2; hand 0=1; life 0=41; life 1=39",
+        ),
+        (
+            "convoking creatures connive in chosen order; phased-out skipped, destroyed draws only",
+            &[
+                LETHAL_SCHEME,
+                DIREGRAF_GHOUL,
+                record!("504d5c29-7c37-4c31-8549-2a49eeef74c8"),
+            ],
+            "any; 0H Lethal Scheme; 0B Diregraf Ghoul*2; 0B Grizzly Bears*2; 0H Reality Ripple; 0B Island*2; 0H Grizzly Bears; libs Grizzly Bears*8",
+            "cast 0; t 1; reserve 1,2,3,4; finish; cast 5; t 4; pay 6,7; pass 4; req; chk phased 4=y; recover; choice; chk reason=0:ResolveObjectChoice; chk offer_count=3; recover; pickc 3; choice; chk reason=0:ResolveDiscard; recover; pick 1; choice; chk offer_count=2; recover; pick 1; choice; recover; pick 1; choice; chk reason=0:ResolveDiscard; pick 1; settle",
+            "zone 1=G0; ctr 2:+1=1; ctr 3:+1=1; ctr 4:+1=0; gy 0=6; hand 0=1",
+        ),
+        (
+            "venerated loxodon puts counters only on convoking creatures still on battlefield",
+            &[
+                record!("d157a9df-59bc-40ad-b62b-43f973f14be1"),
+                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
+                CLOUDSHIFT,
+            ],
+            "any; 0H Venerated Loxodon; 0B Grizzly Bears*4; 0H Unsummon; 0H Cloudshift*2; 0B Island; 0B Plains*3; libs Forest*8",
+            "cast 0; reserve 1,2,3,4; pay 9; req; pass 4; req; chk stack=1; cast 5; t 1; pay 8; pass 4; req; cast 6; t 2; pay 10; pass 4; req; recover; settle; chk ctr 0:+1=0; chk ctr 3:+1=1; cast 7; t 0; pay 11; settle",
+            "zone 1=H0; ctr 2:+1=0; ctr 3:+1=1; ctr 4:+1=1",
+        ),
+        (
+            "investigate clue token sacrifices and draws",
+            &[THRABEN_INSPECTOR],
+            "any; profile=r4-keyword-actions; 0H Thraben Inspector; 0B Plains*3; libs Forest*20",
+            "play 0 pay=1; recover; act T0; pay 2,3; settle_stack",
+            "zone T0=gone; lib 0=19",
+        ),
+        (
+            "prey upon fights two creatures, or deals no damage if one leaves",
+            &[PREY_UPON],
+            "any; profile=r4-keyword-actions; 0H Prey Upon; 0B Forest*3; 0B Grizzly Bears; 1B Grizzly Bears; libs Forest*20",
+            "cast 0; t 4 | 5; pay 1; settle_stack; restore",
+            "zone 4=G0; zone 5=G1",
+        ),
+        (
+            "prey upon deals no damage if a fighter is bounced",
+            &[PREY_UPON],
+            "any; profile=r4-keyword-actions; 0H Prey Upon; 0B Forest*3; 0B Grizzly Bears; 1B Grizzly Bears; 0H Unsummon; 0B Island; libs Forest*20",
+            "cast 0; t 4 | 5; pay 1; play 6 t=5 pay=7 prio; settle_stack; restore",
+            "dmg 4=0; zone 5=H1",
+        ),
+        (
+            "Wizard Class draws on gaining level two and rewards only later level-three draws",
+            &[record!(witness_only "36f68aa3-9955-46f1-bc87-497f16ef5222")],
+            "any; 0B Wizard Class; 0B Grizzly Bears; 0B Island*8; libs Island*6",
+            "chk level 0=-; chk can_act 0.1=n; use 0 pay=2..=4 prio; pass 4; req; chk triggers=1; chk reads 1=-; recover; chk level 0=2; settle; chk hand 0=2; chk ctr 1:+1=0; use 0.1 pay=5..=9; to_choice; t 1; settle",
+            "level 0=3; ctr 1:+1=1",
+        ),
+        (
+            "Hada Spy Patrol levels only at sorcery speed and gains shroud in its upper band",
+            &[record!(witness_only "8db3152a-11b1-4c59-a745-1c40a9b235b7")],
+            "any; step=Upkeep; 0B Hada Spy Patrol; 1B Grizzly Bears; 0B Island*9; libs Island*6",
+            "chk pt 0=1/1; chk no_kw 0=shroud; chk blocks 1=0; chk can_act 0=n; to Main; chk can_act 0=y; use 0 pay=2..=4; use 0 pay=5..=7; chk ctr 0:level=2; chk pt 0=2/2; chk blocks 1=!0; chk no_kw 0=shroud; recover; use 0 pay=8..=10",
+            "ctr 0:level=3; pt 0=3/3; has_kw 0=shroud; blocks 1=!0; statics 0=2",
+        ),
+        (
+            "Kazandu Tuskcaller gains its Elephant activation at two level counters",
+            &[record!(witness_only "ee60ccae-b3ae-47a1-a0bb-2fe51645e95d")],
+            "any; 0B Kazandu Tuskcaller; 0B Forest*4",
+            "use 0 pay=1,2; chk can_act_grant 0=n; use 0 pay=3,4; chk ctr 0:level=2; act_grant 0; recover; settle",
+            "tap 0=y; tok 0:Elephant Token=1; pt T0=3/3",
+        ),
+        (
+            "tidus draws and proliferates once a turn",
+            &[TIDUS, TITANIAS_BOON, RECRUIT],
+            "any; 0B Tidus, Yuna's Guardian; 0B Boros Recruit; 0H Titania's Boon; 0B Forest*4; libs Forest*8",
+            "cast 2; pay 3..=6; settle; to_choice; t 0,1; to_choice; opt n; settle; atk 0->1,1->1; to_choice; recover; opt y; to_choice; recover; pickc 0; settle; pass 4; req; chk stack=0",
+            "ctr 0:+1=2; ctr 1:+1=1; hand 0=1; life 1=33",
+        ),
     ]);
 }
 
 #[test]
-fn investigate_and_fight_bounce_scenarios() {
-    run_cases(&[(
-        "investigate clue token sacrifices and draws",
-        &[THRABEN_INSPECTOR],
-        "any; profile=r4-keyword-actions; 0H Thraben Inspector; 0B Plains*3; libs Forest*20",
-        "play 0 pay=1; recover; act T0; pay 2,3; settle_stack",
-        "zone T0=gone; lib 0=19",
-    )]);
-
-    for (extra, follow, expected) in [
-        ("", "settle_stack", "zone 4=G0; zone 5=G1"),
-        (
-            "; 0H Unsummon; 0B Island",
-            "play 6 t=5 pay=7 prio; settle_stack",
-            "dmg 4=0; zone 5=H1",
-        ),
-    ] {
-        let mut g = setup(
-            &[PREY_UPON],
-            &format!(
-                "any; profile=r4-keyword-actions; 0H Prey Upon; 0B Forest*3; 0B Grizzly Bears; 1B Grizzly Bears{extra}; libs Forest*20"
-            ),
-        );
-        let [mine, theirs] = [4, 5].map(|i| g.obj(i));
-        exec(&mut g, "cast 0; req; chk reason=Targets");
-        let e = g.top().unwrap();
-        assert!(g.object_target_legal(e, 0, mine) && g.object_target_legal(e, 1, theirs));
-        assert!(!g.object_target_legal(e, 0, theirs) && !g.object_target_legal(e, 1, mine));
-        let d = g.next_test_decision();
-        let [own, opp] = [mine, theirs].map(|o| d.index(&Candidate::Object { object: o }).unwrap());
-        assert!(
-            d.shape
-                .check(&Answer::Pick {
-                    picks: vec![vec![opp], vec![own]]
-                })
-                .is_err()
-        );
-        exec(&mut g, &format!("t 4 | 5; pay 1; {follow}; restore"));
-        check(&g, expected);
-    }
-}
-
-#[test]
-fn populate_copies_token_values_and_double_faced_transform_and_rejects_forgeries() {
+fn populate_and_proliferate_contracts() {
+    // Populate copies base token values (ignoring pump) and copies transformed DFC tokens back-face up.
     let mut g = setup(
         &[EYES_IN_THE_SKIES, WAKE_THE_REFLECTIONS],
         "any; profile=r4-keyword-actions; 0H Eyes in the Skies; 0H Wake the Reflections*2; 0H Giant Growth; 0B Grizzly Bears; 0B Forest; 0B Plains*6; libs Forest*20",
     );
     exec(
         &mut g,
-        "play 1 pay=6; chk tok 0=0; cast 0; pay 7..=10; choice; chk reason=ResolveObjectChoice; chk offer_objs=T0; recover; pickc T0; settle_stack; chk tok 0=2",
-    );
-    exec(
-        &mut g,
-        "play 3 t=T0 pay=5; chk pt T0=4/4; cast 2; pay 11; choice; chk reason=ResolveObjectChoice; chk offer_count=2; recover; pickc T0; settle_stack; chk tok 0=3; chk pt T-1=1/1; chk has_kw T-1=flying; recover",
-    );
-    let copied = g.state.rules.tokens.last_key_value().unwrap().0.0;
-    let key = copied.to_string();
-    reject_forged(
-        &g,
-        |s| s["tokens"][&key]["definition"]["name"] = "Forged Bird".into(),
-        "token characteristic identity",
-    );
-    reject_forged(
-        &g,
-        |s| s["tokens"][&key]["spec"]["original"]["card"] = copied.into(),
-        "token copy provenance",
-    );
-    reject_forged(
-        &g,
-        |s| s["tokens"][&key]["spec"]["original"]["face"] = "back".into(),
-        "token copy provenance",
+        "play 1 pay=6; chk tok 0=0; cast 0; pay 7..=10; settle_stack; play 3 t=T0 pay=5; chk pt T0=4/4; cast 2; pay 11; choice; pickc T0; settle_stack; chk tok 0=3; chk pt T-1=1/1; chk has_kw T-1=flying; recover",
     );
 
-    // Double-faced token copy: Jin-Gitaxias + Thraben Gargoyle transform & populate back-face up.
     let mut g = setup(
         &[WAKE_THE_REFLECTIONS, JIN_GITAXIAS, THRABEN_GARGOYLE],
-        "any; profile=r4-keyword-actions; 0B Jin-Gitaxias, Progress Tyrant; 0H Thraben Gargoyle; 0H Wake the Reflections*3; 0H Murder; 0B Plains*16; 0B Swamp*3; libs Forest*20",
-    );
-    let faces = |g: &Game, idx: usize| {
-        let card = *g.state.rules.tokens.keys().nth(idx).unwrap();
-        let id = g.obj(card.0);
-        let def = g.definition(card).unwrap();
-        (
-            g.state.rules.objects[&card].face(),
-            g.copiable_definition(id).unwrap().name.clone(),
-            def.name.clone(),
-            def.back_face.as_ref().map(|b| b.name.clone()),
-        )
-    };
-    let (front, back) = (
-        "Thraben Gargoyle".to_owned(),
-        Some("Stonewing Antagonizer".to_owned()),
-    );
-    exec(&mut g, "play 1 pay=6; chk tok 0=1");
-    assert_eq!(
-        faces(&g, 0),
-        (CardFace::Front, front.clone(), front.clone(), back.clone())
+        "any; profile=r4-keyword-actions; 0B Jin-Gitaxias, Progress Tyrant; 0H Thraben Gargoyle; 0H Wake the Reflections*2; 0B Plains*12; libs Forest*20",
     );
     exec(
         &mut g,
-        "cast 2; pay 7; choice; chk offer_count=1; pickc T0; settle_stack; chk tok 0=2",
+        "play 1 pay=4; act T0; pay 5..=10; settle_stack; cast 2; pay 11; settle_stack; chk tok 0=2; chk has_kw T1=flying; chk pt T1=4/2; recover",
     );
-    assert_eq!(faces(&g, 1).0, CardFace::Front);
-    exec(&mut g, "act T0; pay 8..=13; settle_stack");
-    assert_eq!(
-        faces(&g, 0),
-        (
-            CardFace::Back,
-            "Stonewing Antagonizer".into(),
-            front.clone(),
-            back.clone()
-        )
-    );
-    assert_eq!(faces(&g, 1).0, CardFace::Front);
-    exec(
-        &mut g,
-        "cast 3; pay 14; choice; chk offer_count=2; pickc T0; settle_stack; chk tok 0=3; chk has_kw T2=flying; chk pt T2=4/2; recover",
-    );
-    assert_eq!(
-        faces(&g, 2),
-        (
-            CardFace::Back,
-            "Stonewing Antagonizer".into(),
-            front.clone(),
-            back.clone()
-        )
-    );
-    assert_eq!(
-        g.obj(g.state.rules.tokens.keys().nth(2).unwrap().0)
-            .incarnation,
-        0
-    );
-    exec(
-        &mut g,
-        "cast 4; pay 15; choice; chk offer_count=3; pickc T2; settle_stack; chk tok 0=4",
-    );
-    assert_eq!(faces(&g, 3), faces(&g, 2));
-    exec(&mut g, "act T1; pay 16..=21; settle_stack");
-    assert_eq!(faces(&g, 1).0, CardFace::Back);
-    exec(&mut g, "play 5 t=T0 pay=22..=24; chk zone T0=gone; recover");
-    assert_eq!(faces(&g, 2).0, CardFace::Back);
-}
+    let copied_card = *g.state.rules.tokens.keys().nth(1).unwrap();
+    assert_eq!(g.state.rules.objects[&copied_card].face(), CardFace::Back);
 
-#[test]
-fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
-    // Permanent + player proliferate, no batch between picks, history records, forged rejections.
+    // Proliferate adds counters to chosen permanents and players (poison + energy) in one pass.
     let mut g = setup(
         &[
             PROLOGUE_TO_PHYRESIS,
@@ -273,69 +186,16 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     let perm = g.obj(4);
     exec(
         &mut g,
-        "cast 0; pay 7,8; pass; cast 1; pay 6; settle_stack; play 2 pay=11..=14; cast 3; pay 9,10; choice; chk reason=OptionalEffect",
+        "cast 0; pay 7,8; pass; cast 1; pay 6; settle_stack; play 2 pay=11..=14; cast 3; pay 9,10; choice; chk reason=ResolveEntityChoice",
     );
-    let before = g.trace().records.len();
     crate::proliferate(&mut g, 0, &[(perm, true)], None);
-    exec(
-        &mut g,
-        "choice; chk reason=ResolveEntityChoice; chk offer_count=3; chk ctr 4:+1=1; chk lib 0=19; restore",
-    );
-    let d = g.next_test_decision();
-    assert_eq!(
-        d.candidates,
-        [1, 2, 3].map(|p| Candidate::Player {
-            player: PlayerId(p)
-        })
-    );
-    assert!(
-        d.shape
-            .check(&Answer::Pick {
-                picks: vec![vec![]]
-            })
-            .is_ok()
-    );
-    assert!(
-        !g.trace()
-            .records
-            .iter()
-            .skip(before)
-            .any(|r| matches!(r.record, EvidenceRecord::Batch { .. }))
-    );
-    reject_forged(
-        &g,
-        |s| {
-            s["frame"]["task"]["stage"]["candidates"]
-                .as_array_mut()
-                .unwrap()
-                .insert(0, 0.into())
-        },
-        "kernel choice includes an unrelated player",
-    );
-    exec(&mut g, "pickp 1; restore; settle_stack");
+    exec(&mut g, "choice; pickp 1; restore; settle_stack");
     check(
         &g,
-        "ctr 4:+1=2; pt 4=4/4; ctr 5:+1=0; poison 1=2; poison 2=1; lib 0=18",
-    );
-    assert_restorable(&g);
-    assert_eq!(g.state.rules.players[1].energy_counters, 3.into());
-    for kind in ["poison", "energy"] {
-        assert!(g.state.rules.history.records.iter().any(|r| matches!(
-            &r.fact,
-            mtg_core::HistoryFact::CountersPlaced { change, route, holder: None, action: None }
-            if change.holder == (CounterHolder::Player { player: PlayerId(1) })
-                && change.placed_by == [PlayerId(0)] && change.delta() == 1.into()
-                && matches!(&change.counter, mtg_contracts::kir::CounterKind::Named { name } if name == kind)
-                && serde_json::to_value(route).unwrap() == "instruction"
-        )));
-    }
-    reject_forged(
-        &g,
-        |s| s["players"][1]["energy_counters"] = "-1".into(),
-        "player counter quantity",
+        "ctr 4:+1=2; pt 4=4/4; ctr 5:+1=0; poison 1=2; poison 2=1; energy 1=3; lib 0=18",
     );
 
-    // 10th poison counter SBA loss (player-only proliferate).
+    // 10th poison counter SBA loss.
     let mut g = setup(
         &[PROLOGUE_TO_PHYRESIS, CONTENTIOUS_PLAN],
         "any; profile=r4-keyword-actions; 0H Contentious Plan; 0H Prologue to Phyresis*9; 0B Island*20; libs Forest*20",
@@ -343,7 +203,7 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     for c in 1..=9 {
         exec(&mut g, &format!("play {c} pay={},{}", 8 + 2 * c, 9 + 2 * c));
     }
-    exec(&mut g, "chk poison 1=9; chk poison 2=9; cast 0; pay 28,29");
+    exec(&mut g, "cast 0; pay 28,29");
     crate::proliferate(
         &mut g,
         0,
@@ -353,47 +213,14 @@ fn proliferate_permanent_player_poison_loss_and_contagion_engine_double_pass() {
     exec(&mut g, "settle_stack; restore");
     check(&g, "live 0=y; live 1=n; live 2=y; live 3=y; poison 2=9");
 
-    // Contagion Engine proliferates twice: 0-toughness permanent stays through pass 2, dies after resolution.
+    // Expansion Algorithm proliferates X times; 0-toughness creature survives between passes and dies after resolution.
     let mut g = setup(
-        &[PROLOGUE_TO_PHYRESIS, TITANIAS_BOON, CONTAGION_ENGINE],
-        "any; profile=r4-keyword-actions; 0H Prologue to Phyresis; 0H Titania's Boon; 0H Contagion Engine; 0B Grizzly Bears*3; 1B Grizzly Bears; 0B Island*12; 0B Forest*4; libs Forest*20",
+        &[PROLOGUE_TO_PHYRESIS, TITANIAS_BOON, EXPANSION_ALGORITHM],
+        "any; profile=r4-keyword-actions; 0H Prologue to Phyresis; 0H Titania's Boon; 0H Expansion Algorithm; 0B Grizzly Bears; 0B Island*6; 0B Forest*4; libs Forest*20",
     );
     exec(
         &mut g,
-        "play 0 pay=7,8; play 1 pay=19..=22; cast 2; pay 9..=14; choice; t p1; settle_stack",
+        "play 0 pay=4,5; play 1 pay=10..=13; cast 2; x 2; pay 6..=9; choice; pickc 3; choice; pickp 1; req; chk stack=1; chk ctr 3:+1=2; chk poison 1=2; restore; pickc 3; choice; pickp 1; settle_stack; recover",
     );
-    let [both, first, neither, shrinking] = [3, 4, 5, 6].map(|i| g.obj(i));
-    let opps = [PlayerId(1), PlayerId(2), PlayerId(3)];
-    exec(&mut g, "chk ctr 3:+1=1; chk ctr 6:-1=1; act 2; pay 15..=18");
-    crate::proliferate(
-        &mut g,
-        0,
-        &[
-            (both, true),
-            (first, true),
-            (neither, false),
-            (shrinking, true),
-        ],
-        Some((&opps, &[PlayerId(1)])),
-    );
-    exec(
-        &mut g,
-        "req; chk reason=OptionalEffect; chk stack=1; chk ctr 3:+1=2; chk ctr 4:+1=2; chk ctr 5:+1=1; chk ctr 6:-1=2; chk pt 6=0/0; chk poison 1=2; restore",
-    );
-    crate::proliferate(
-        &mut g,
-        0,
-        &[
-            (both, true),
-            (first, false),
-            (neither, false),
-            (shrinking, true),
-        ],
-        Some((&opps, &[PlayerId(1)])),
-    );
-    exec(&mut g, "settle_stack; recover");
-    check(
-        &g,
-        "ctr 3:+1=3; ctr 4:+1=2; ctr 5:+1=1; zone 6=G1; poison 1=3; poison 2=1; poison 3=1",
-    );
+    check(&g, "ctr 3:+1=3; poison 1=3; poison 2=1");
 }

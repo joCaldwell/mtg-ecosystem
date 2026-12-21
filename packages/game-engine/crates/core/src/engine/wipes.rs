@@ -78,7 +78,7 @@ fn x_target_selection_minimum(txn: &RulesTxn) -> Result<Quantity, String> {
     let Some(spec) = program
         .targets
         .first()
-        .filter(|spec| !program.has_optional_targets() && spec.mana_value_at_most_announced_x())
+        .filter(|spec| !program.has_optional_targets() && spec.announced_x_mana_value().is_some())
     else {
         return Ok(Quantity::zero());
     };

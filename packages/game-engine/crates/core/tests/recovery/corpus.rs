@@ -8,7 +8,7 @@ fn game(cat: FixtureCatalog, cfg: ScenarioConfig) -> Game {
 #[test]
 fn mana_payment_and_priority_over_stack() {
     let mut g = game(FixtureCatalog::Base, ScenarioConfig::land_return());
-    for inp in crate::state_recovery::payment_inputs().into_iter().take(5) {
+    for inp in crate::support::payment_inputs().into_iter().take(5) {
         let req = g.req();
         if inp.decision_id == 4 {
             assert!(matches!(req.reason, Reason::SpendMana { .. }));

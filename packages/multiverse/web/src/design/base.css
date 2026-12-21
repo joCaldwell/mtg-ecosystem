@@ -166,6 +166,7 @@ details[open] > summary::before {
     --faint: CanvasText;
     --sel: Highlight;
     --control-line: ButtonText;
+    --clip-border: 1px solid CanvasText;
   }
   * { scrollbar-color: auto; }
   :focus-visible { outline-color: Highlight; }

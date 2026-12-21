@@ -24,7 +24,7 @@ function Picture({ name, knownUrl, width }: { name: string; knownUrl?: string; w
   return (
     <div className={styles.frame} style={width === undefined ? undefined : { width }}>
       {status !== "loaded" && (
-        <div className={styles.placeholder}>Card image loads from Scryfall when online</div>
+        <div className={styles.placeholder}>{status === "failed" ? "Card image unavailable" : "Loading card…"}</div>
       )}
       {status !== "failed" && url && (
         <img

@@ -1,5 +1,6 @@
 use super::*;
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "entity", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TargetEntity {
@@ -81,17 +82,22 @@ impl RulesTxn {
     // CR 608.2h/113.7a: retain the exact last-known incarnation before it
     // leaves, including paid tap state; a successor cannot become this source.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+    // `departs` says whether the object is leaving the battlefield now.
     #[inline]
-    pub(crate) fn retain_source_lki(&mut self, object: ObjectId) -> Result<(), String> {
-        retain_source_lki(self, object)
+    pub(crate) fn retain_source_lki(
+        &mut self,
+        object: ObjectId,
+        departs: bool,
+    ) -> Result<(), String> {
+        retain_source_lki(self, object, departs)
     }
 
     // CR 608.2h/113.7a: every pending trigger and every invocation's single
     // owner (its stack entry, or the detached entry a frame still resolves)
     // receives a departure's last-known facts. A frame holds no invocation.
     #[inline]
-    pub(crate) fn retain_source_facts(&mut self, fact: &ObjectBefore) {
-        retain_source_facts(self, fact)
+    pub(crate) fn retain_source_facts(&mut self, fact: &ObjectBefore, departs: bool) {
+        retain_source_facts(self, fact, departs)
     }
 
     /// CR 608.2h/702.26b: a phased-out source is unavailable even though
@@ -162,6 +168,11 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn after_entity_targets(&mut self, cast: Casting) -> Result<(), String> {
+        after_entity_targets(self, cast)
+    }
+
+    #[inline]
     pub(super) fn continue_activation_after_targets(
         &mut self,
         cast: Casting,
@@ -196,7 +207,15 @@ fn retain_damage_control_facts(txn: &mut RulesTxn, fact: &ObjectBefore) {
 fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
     let o = txn.current(object)?;
     Ok(ObjectBefore {
-        entry_selection: o.entry_selection,
+        attacked: txn
+            .state
+            .rules
+            .combat
+            .iter()
+            .find(|row| row.attacker == object)
+            .and_then(Attacker::destination),
+        entry_selection: o.entry_selection.clone(),
+        completion_costs: o.completion_costs.clone(),
         transforms: o.transforms,
         face_down: o.face_down,
         copy: txn.effective_copy(o).cloned(),
@@ -217,7 +236,6 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
         attached_to: o.attached_to,
         attachment_timestamp: o.attachment_timestamp,
         phased_out: o.phased_out,
-        hideaway: o.hideaway.clone(),
         exiled_face_down: o.exiled_face_down,
         exile_permission: o.exile_permission,
         object,
@@ -239,29 +257,25 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
         characteristics: txn.characteristics(object)?,
     })
 }
-fn retain_source_lki(txn: &mut RulesTxn, object: ObjectId) -> Result<(), String> {
+fn retain_source_lki(txn: &mut RulesTxn, object: ObjectId, departs: bool) -> Result<(), String> {
     // This exile incarnation has no printed or activated source characteristics.
     if txn.current(object)?.exiled_face_down.is_some() {
         return Ok(());
     }
     let fact = txn.object_before(object)?;
-    txn.retain_source_facts(&fact);
+    txn.retain_source_facts(&fact, departs);
     Ok(())
 }
-fn retain_source_facts(txn: &mut RulesTxn, fact: &ObjectBefore) {
+fn retain_source_facts(txn: &mut RulesTxn, fact: &ObjectBefore, departs: bool) {
     let object = fact.object;
     let rules = txn.rules_mut();
-    // CR 603.7e: a departing producer's trigger mana still in a pool
-    // keeps the facts its delayed trigger's source is read with.
-    if triggers::pools_mana_from(rules, object) {
-        let ledger = &mut rules.mana_origin_facts;
-        match ledger.binary_search_by_key(&object, |kept| kept.object) {
-            Ok(at) => ledger[at] = fact.clone(),
-            Err(at) => ledger.insert(at, fact.clone()),
-        }
+    // CR 608.2h: pooled trigger mana and convoked spells read a departed
+    // permanent as it last existed.
+    if departs && last_known::is_named(rules, object) {
+        last_known::remember(rules, fact.clone());
     }
     if !rules.resolution_triggers.is_empty() {
-        for row in rules.resolution_triggers.values_mut() {
+        for row in rules.resolution_triggers.values_mut().flatten() {
             row.refresh_source(fact);
         }
     }
@@ -398,6 +412,14 @@ fn eligible_entities(txn: &RulesTxn, slot: usize) -> Result<Vec<TargetEntity>, S
 fn bind_entity_targets(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     spell_copy::store_entity_tuple(txn, cast.stack_id)?;
     txn.stage_target_triggers()?;
+    // CR 601.2d: the division follows the targets.
+    if txn.begin_division(cast.stack_id)? {
+        txn.rules_mut().frame = Frame::Divide { cast };
+        return Ok(());
+    }
+    after_entity_targets(txn, cast)
+}
+fn after_entity_targets(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     if cast.origin.is_spell() {
         txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
     } else {
@@ -411,21 +433,8 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
     // for "abilities that target [this]" reads them. A copy pays nothing.
     if entry.copy_of.is_none() {
         let activated = txn.entry_activated(entry)?;
-        let targets: Vec<ObjectId> = entry
-            .targets
-            .iter()
-            .copied()
-            .chain(
-                entry
-                    .entity_targets
-                    .iter()
-                    .filter_map(|target| match target {
-                        TargetEntity::Object { object } => Some(*object),
-                        TargetEntity::Player { .. } => None,
-                    }),
-            )
-            .collect();
-        let lock = txn
+        let targets = super::costs::entry_object_targets(entry);
+        let mut lock = txn
             .activation_cost_lock(
                 entry.source_id()?,
                 entry.controller,
@@ -434,6 +443,7 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
             )?
             .0
             .unwrap_or_else(|| costs::CostLock::activation(vec![]));
+        lock.set_life(txn.locked_activation_life(entry)?);
         let total = costs::locked_activation_total(
             activated.announced_cost(&entry.hybrid_colors, entry.x.as_ref()),
             Some(&lock),
@@ -464,7 +474,7 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
         } else if terms
             .0
             .iter()
-            .any(|term| term.chosen_counter_placement().is_some())
+            .any(|term| term.chosen_counter_subject().is_some())
         {
             txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
         } else {

@@ -23,6 +23,7 @@ fn main() {
         root.join("Cargo.toml"),
         root.join("build.rs"),
         root.join("tools/client-artifacts.ts"),
+        root.join("tools/pool-symbols.json"),
         root.join("tools/presentation.schema.json"),
     ];
     collect(&root.join("src"), &mut files);

@@ -9,7 +9,6 @@ pub(super) fn phase_out(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let what = if is_set(what) {
         referent::board_set(cx, what)?
     } else if crate::references::names_source(what) && cx.context != Context::Spell {
@@ -18,14 +17,14 @@ pub(super) fn phase_out(
         SetExpr::One { object }
     } else if let Some(group) = referent::target_group(cx, what)? {
         group
-    } else if let Some(count) = bind_optional_target_group(cx.program, cx.slots, what)? {
+    } else if let Some(count) = cx.bind_optional_target_group(what)? {
         SetExpr::Targets {
             slots: (0..count).collect(),
         }
     } else if let Some(pronoun) = referent::pronoun(cx, what)? {
         pronoun
     } else {
-        SetExpr::target(printed_target(cx, what, TargetRequirement::Permanent)?)
+        printed_set(cx, what, TargetRequirement::Permanent)?
     };
     Ok(cx.act(Verb::PhaseOut { what }))
 }

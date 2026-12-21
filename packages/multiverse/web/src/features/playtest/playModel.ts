@@ -1,5 +1,5 @@
-import { blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats, RING_BEARER, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
-import type { PlayBadge, PlayCard, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from "@multiverse/game-ui";
+import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, PREPARED, printedStats, RING_BEARER, classLevelMark, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
+import type { PlayBadge, PlayCard, PlayDoor, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayStackTarget, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
 
@@ -14,6 +14,8 @@ export const COUNTER_LABELS = {
   shield: "Shield",
   stun: "Stun",
   oil: "Oil",
+  level: "Level",
+  lore: "Lore",
 } as const;
 export type CounterKind = keyof typeof COUNTER_LABELS;
 /** A counter's display name; any name that is not a known kind shows as typed
@@ -44,6 +46,13 @@ export function isPlaneswalker(card: TableCard, face = 0): boolean {
 function faceImage(card: TableCard, face: number): string | null {
   if (face > 0) return card.image_back ?? (card.image_back === null ? card.image_normal ?? card.image_small ?? null : null);
   return card.image_normal ?? card.image_small ?? null;
+}
+
+/** A face's art crop, beside its image as faceImage reads it. */
+function faceArt(card: TableCard, face: number): string | null {
+  const crop = card.image_art_crop ?? null;
+  if (face === 0 || card.image_back === null) return crop;
+  return card.image_back && crop?.includes("/front/") ? crop.replace("/front/", "/back/") : null;
 }
 
 /** What every player sees of a face-down permanent: a 2/2 creature with no
@@ -110,8 +119,9 @@ export function liveStats(
   return stats === `${printed.power}/${printed.toughness}` ? null : stats;
 }
 
-export function taxMark(obj: TableObject): PlayBadge | null {
-  return obj.role === "commander" ? commanderTaxMark(obj.cast_count) : null;
+/** The playtester's own tally of casts from the command zone, {2} each (CR 903.8). */
+export function commanderTax(obj: TableObject): number {
+  return obj.cast_count * 2;
 }
 
 /** Whether a seat's deck has a companion: its companion zone stays a
@@ -141,17 +151,22 @@ export function playsDeck(view: PlaytestView, seat: number): boolean {
   const o = opponentsOf(view)[seat - 1];
   return !!o?.deck && o.defeated_turn === null;
 }
+/** The seat whose turn it is as table focus: null for you, or for a board-only seat. */
+export function activeSide(view: PlaytestView): string | null {
+  const active = view.session.frame.active ?? 0;
+  return active && playsDeck(view, active) ? seatId(active) : null;
+}
 /** A player's own state, the same shape for you and for an opponent. */
 export function playerState(view: PlaytestView, seat: number) {
   const f = view.session.frame;
   if (seat === 0) {
     const p = f.player ?? { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} };
-    return { name: "You", life: f.life, counters: p.counters, keywords: p.keywords ?? [], mana: p.mana ?? {}, monarch: p.monarch, initiative: p.initiative,
+    return { name: "You", life: f.life, counters: p.counters, keywords: p.keywords ?? [], mana: p.mana ?? {}, monarch: p.monarch, citys_blessing: !!p.citys_blessing, initiative: p.initiative,
       ring_bearer: p.ring_bearer, temptations: p.temptations ?? 0,
       top_revealed: p.top_revealed, commander_damage: p.commander_damage ?? {}, defeated_turn: null as number | null };
   }
   const o = opponentsOf(view)[seat - 1]!;
-  return { name: o.name, life: o.life, counters: o.counters, keywords: o.keywords ?? [], mana: o.mana ?? {}, monarch: o.monarch, initiative: o.initiative,
+  return { name: o.name, life: o.life, counters: o.counters, keywords: o.keywords ?? [], mana: o.mana ?? {}, monarch: o.monarch, citys_blessing: !!o.citys_blessing, initiative: o.initiative,
     ring_bearer: o.ring_bearer, temptations: o.temptations ?? 0,
     top_revealed: o.top_revealed, commander_damage: o.commander_damage, defeated_turn: o.defeated_turn };
 }
@@ -184,13 +199,22 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     if (host && zoneOf.get(host) === "battlefield") attachments.set(host, [...(attachments.get(host) ?? []), id]);
   }
 
+  /** A recorded target as the stack's arrows draw it: a stack object, a card
+   * on its controller's board, in its owner's graveyard or exile pile while
+   * the rail shows it (else under its owner's chip), or a player. */
+  function stackTarget(t: NonNullable<TableObject["targets"]>[number]): PlayStackTarget {
+    if ("seat" in t) return { label: seatName(view, t.seat), seat: seatId(t.seat) };
+    const zone = zoneOf.get(t.id), obj = f.objects[t.id]!;
+    if (zone === "stack") return { label: nameOf(t.id), stack: t.id };
+    const piled = zone === "graveyard" || zone === "exile";
+    const pile = obj.owner === (options.side ?? 0) ? zone : `${zone}:${seatId(obj.owner)}`;
+    return { label: nameOf(t.id), card: t.id, seat: seatId(zone === "battlefield" ? obj.controller : obj.owner), ...(piled ? { pile } : {}) };
+  }
   function card(id: string): PlayCard {
     const obj = f.objects[id], tc = s.cards[obj.oracle_id], zone = zoneOf.get(id)!;
     const onField = zone === "battlefield";
     const counters = Object.entries(obj.counters).map(([key, value]) => counterBadge(key, value, onField));
     const marks: PlayBadge[] = [];
-    const tax = taxMark(obj);
-    if (tax) marks.push(tax);
     const bottom = openingOf(view, obj.owner)?.bottom.indexOf(id) ?? -1;
     if (bottom >= 0) marks.push({ key: "bottom", short: `Bottom ${bottom + 1}`, label: `Bottom, position ${bottom + 1}`, tone: "bad" });
     if (options.drawn.includes(id)) marks.push({ key: "new", short: "New", label: "Just drawn", tone: "good" });
@@ -200,16 +224,29 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     if (onField && obj.blocking) marks.push(blockingBadge(obj.blocking.map(nameOf)));
     const bearer = onField && bearers.has(id);
     if (bearer) marks.push(RING_BEARER);
+    // Recorded by hand, never enforced (CR 717.2b, 723.3a).
+    if (onField && obj.class_level) marks.push(classLevelMark(obj.class_level));
+    if (onField && obj.prepared) marks.push(PREPARED);
+    // Last, so it folds first.
+    const tax = obj.role === "commander" ? commanderTaxMark(commanderTax(obj)) : null;
+    if (tax) marks.push(tax);
     const down = onField && obj.face_down;
     const faces = down ? null : facePair(playFaces(tc), obj.face);
+    // A Room's doors locked by hand (CR 709.5), the same mark as live.
+    const doors = onField && !down && obj.locked && tc?.faces.length === 2
+      ? tc.faces.map((face, i): PlayDoor => ({ name: face.name, locked: obj.locked!.includes(i ? "right" : "left"), ...(face.mana_cost ? { cost: face.mana_cost } : {}) })) as [PlayDoor, PlayDoor]
+      : null;
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;
     const tucked = onField ? attachments.get(id) ?? [] : [];
     const enchants = onField ? obj.attached_player : undefined;
     const entered = onField && obj.entered?.turn === f.turn && obj.entered.seat === f.active;
+    // Another seat's card this seat controls, as recorded (CR 108.3).
+    const owned = onField && obj.owner !== obj.controller;
     const facts = [
       // Shown, never enforced (CR 302.6).
       entered ? "Entered this turn" : null,
       bearer ? RING_BEARER.label : null,
+      owned ? `Owned by ${obj.owner ? seatName(view, obj.owner) : "you"}` : null,
       host ? `Attached to ${nameOf(host)}` : null,
       enchants !== undefined ? `Attached to ${seatName(view, enchants)}` : null,
       tucked.length ? `Equipped or enchanted by ${tucked.map(nameOf).join(", ")}` : null,
@@ -221,6 +258,9 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     // A face-down permanent reads as a 2/2 with no name; its real face is the
     // owner's, shown only in the preview.
     const stats = down ? liveStats(FACE_DOWN_STATS, obj) ?? "2/2" : onField ? liveStats(faceOf(tc, obj.face), obj) : null;
+    // The planeswalker it attacks, named on its mark.
+    const at = obj.attacking_permanent?.id ? f.objects[obj.attacking_permanent.id] : undefined;
+    const walker = at && !at.face_down ? attackedShort(playFace(s.cards[at.oracle_id], at.face).typeLine) : undefined;
     const shown: PlayCard = {
       id,
       face: faces?.face ?? { ...FACE_DOWN, name: nameOf(id) },
@@ -231,11 +271,12 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // Who may see and act on it is its own controller's, wherever it sits
       // or whatever it is attached to.
       ...(onField ? { seat: seatId(obj.controller) } : {}),
+      ...(owned ? { owner: { seat: seatId(obj.owner), tone: obj.owner } } : {}),
       // Each seat has its colour; an attacker wears its seat's number in it.
-      attack: onField && obj.attacking !== null ? { seat: seatId(obj.attacking), short: obj.attacking ? `→ ${obj.attacking}` : "→ You",
-        label: attackLabel(obj.attacking, obj.attacking_permanent), tone: obj.attacking } : null,
+      attack: onField && obj.attacking !== null ? { seat: seatId(obj.attacking), short: `→ ${walker ?? (obj.attacking || "You")}`,
+        label: attackLabel(obj.attacking, obj.attacking_permanent), tone: obj.attacking, ...(walker ? { planeswalker: true } : {}) } : null,
       ...(enchants !== undefined ? { enchanting: { seat: seatId(enchants), short: enchants ? String(enchants) : "You",
-        label: `Attached to ${seatName(view, enchants)}`, tone: enchants } } : {}),
+        label: `Attached to ${seatName(view, enchants)}`, tone: enchants, ...attachedKind(faces?.face.typeLine?.split(" — ")[1]?.split(" ") ?? []) } } : {}),
       counters,
       marks,
       ...(bottom >= 0 ? { setAside: true } : {}),
@@ -244,6 +285,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       facts,
       faceDown: down,
       ...(onField && obj.phased_out ? { phasedOut: true } : {}),
+      ...(doors ? { doors } : {}),
       // Identical permanents group, tapped or not (the tapped ones lie turned
       // over the rest, game-ui tappedParts), attackers apart from the rest whichever
       // seat each attacks (the stack's badge counts each) but apart by targeted permanent; anything attached, a commander, a card
@@ -252,16 +294,28 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // so no free-text name can collide with another field.
       stackKey: onField && !bearer && !host && enchants === undefined && !tucked.length && obj.role === "card" && !manual && !down
         ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
-          obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
+          obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, !!obj.prepared, obj.class_level ?? 1, obj.locked ?? [], Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
+      // On the stack it wears its controller's colour; you are seat 0.
+      ...(zone === "stack" ? { onStack: { tone: obj.controller, controller: seatName(view, obj.controller), ...(obj.ability ? { ability: true } : {}),
+        // A copied ability says so, as a live spell copy does (CR 707.10).
+        ...(obj.ability?.copy || obj.copy ? { copy: true } : {}),
+        lines: [...(obj.ability?.copy || obj.copy ? ["Copy"] : []), ...(obj.modes ?? []).map((mode) => `Mode: ${mode}`)],
+        ...(obj.ability ? { kind: obj.ability.kind === "activated" ? "ability" as const : "trigger" as const } : {}),
+        ...(obj.targets ? { targets: obj.targets.map(stackTarget) } : {}) } } : {}),
     };
+    // On the stack, its face's art crop is its banner: a two-sided card's back
+    // has its own, other faces share the front's.
+    const art = zone === "stack" && !obj.face_down ? faceArt(tc, obj.face) : null;
     // An ability on the stack shows its source's art and name, as live does.
     if (obj.ability) {
       const source = playFace(tc, obj.face), activated = obj.ability.kind === "activated";
-      return { ...shown, face: { name: `${source.name}: ${activated ? "ability" : "trigger"}`, image: source.image, manaCost: null,
-        typeLine: activated ? "Activated ability" : "Triggered ability", text: obj.ability.text, stats: null }, otherFace: null, facts: [] };
+      return { ...shown, face: { name: `${source.name}: ${activated ? "ability" : "trigger"}`, image: source.image, art, manaCost: null,
+        typeLine: activated ? "Activated ability" : "Triggered ability", text: obj.ability.text, stats: null }, otherFace: null, facts: [],
+        ...(shown.onStack ? { onStack: { ...shown.onStack, name: source.name } } : {}) };
     }
+    if (art) return { ...shown, face: { ...shown.face, art } };
     // Exiled face down, it has no characteristics; its owner may look at it.
     return zone === "exile" && obj.face_down ? exiledFaceDown(shown, true) : shown;
   }
@@ -299,6 +353,7 @@ export const DAMAGE_KEY = "damage:";
 
 const EFFECT_MARKS: Record<"good" | "bad" | "neutral", PlayEffectMark> = {
   good: { icon: "up", tone: "good" }, bad: { icon: "down", tone: "bad" }, neutral: { icon: "shift", tone: "neutral" } };
+const CLOSED_PUBLIC = ["graveyard", "exile", "command", "companion"] as const satisfies readonly Zone[];
 /** The effects the player recorded, as the shared Effects panel and marks
  * show them. Marks sit only on cards still on the battlefield. */
 export function effectsOf(view: PlaytestView): PlayEffect[] {
@@ -307,15 +362,19 @@ export function effectsOf(view: PlaytestView): PlayEffect[] {
   return (f.effects ?? []).map((e) => {
     const cards = e.cards.filter(onField);
     const held = e.source?.id ? f.objects[e.source.id] : undefined, printed = e.source ? view.session.cards[e.source.oracle_id] : undefined;
-    // A source on the table lights with it; gone, it keeps its card's name. Without one the controller is named.
+    // A source on the table lights with it; gone, it keeps its card's name,
+    // and lights the public pile or command zone holding it face up. Without one the controller is named.
     const there = held && (onField(held.id) || f.zones.stack.includes(held.id)) ? held : undefined;
+    const kept = held && !there && !held.face_down && CLOSED_PUBLIC.some((zone) => f.zones[zone].includes(held.id)) ? held.id : null;
     const source = !printed ? { name: seatName(view, e.controller), image: null }
       // A source still face down elsewhere keeps its secret (CR 708.5).
       : held?.face_down && !there ? { name: "Face-down", image: null }
-        : { name: there ? shown(there.id) : faceOf(printed, 0).name, image: there?.face_down ? null : faceImage(printed, there?.face ?? 0), id: there?.id ?? null };
+        : { name: there ? shown(there.id) : faceOf(printed, 0).name, image: there?.face_down ? null : faceImage(printed, there?.face ?? 0), id: there?.id ?? kept };
     const affects = [...cards.map(shown), ...e.seats.map((seat) => seatName(view, seat))];
     return {
       id: e.id, text: e.text, source, affects: affects.join(", ") || null,
+      // Another seat's effect names it, unless its source chip already does.
+      by: printed && e.controller !== 0 ? seatName(view, e.controller) : null,
       ends: e.ends, endsLabel: e.ends === "turn" ? "This turn" : "Ongoing", duration: e.ends === "turn" ? "this turn" : "ongoing",
       cards, seats: e.seats.map(seatId), ...(!e.cards.length && !e.seats.length ? { table: true } : {}), mark: EFFECT_MARKS[e.tone],
     };
@@ -375,6 +434,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     const p = playerState(view, seat);
     return [
       { key: "monarch", short: "Monarch", label: seat ? `${p.name} is the monarch` : "You are the monarch", icon: "monarch" as const, active: p.monarch },
+      citysBlessingBadge(p.citys_blessing),
       { key: "initiative", short: "Initiative", label: seat ? `${p.name} has the initiative` : "You have the initiative", icon: "initiative" as const, active: p.initiative },
     ];
   };
@@ -391,6 +451,25 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       return { id: `${zone}${suffix}`, label: zone === "command" ? "Command" : "Companion", cards, ...(emblems.length ? { emblems } : {}) };
     });
   const attackersOn = (seat: number) => f.zones.battlefield.filter((id) => f.objects[id].attacking === seat).length;
+  // A seat's graveyard, exile and library. The library's top card is public
+  // while played revealed or just revealed (the server retires a one-off
+  // reveal on the next action); a look in progress at the shown side's shows
+  // the back, since those cards are out in the strip. Another seat's pile ids
+  // carry its seat, as its command zone's do.
+  const pilesOf = (seat: number, suffix: string): PlayPile[] => {
+    const owned = (zone: Zone) => ownedIds(view, zone, seat);
+    const top = (zone: Zone) => { const ids = owned(zone); return ids.length ? card(ids[ids.length - 1]!) : null; };
+    const library = owned("library"), looking = seat === side && options.looking;
+    const revealed = !looking && !!library.length && (playerState(view, seat).top_revealed || f.revealed === library[0]);
+    return ([
+      // Graveyard and exile above the library, which sits nearest the hand.
+      { id: `graveyard${suffix}`, label: "Graveyard", count: owned("graveyard").length, top: top("graveyard"), ids: owned("graveyard") },
+      { id: `exile${suffix}`, label: "Exile", count: owned("exile").length, top: top("exile"), ids: owned("exile") },
+      { id: `library${suffix}`, label: "Library", count: library.length,
+        top: revealed ? card(library[0]!) : null, revealed,
+        dragId: !looking ? library[0] ?? null : null },
+    ] satisfies PlayPile[]).map((pile) => (seat ? { ...pile, seat: seatId(seat) } : pile));
+  };
   // Every other player, you among them while another seat's side shows.
   const others = [0, ...opponentsOf(view).map((_, i) => i + 1)].filter((seat) => seat !== side);
   const opponents: PlaySeat[] = others.map((seat) => {
@@ -409,27 +488,17 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       cards: roots.filter((id) => f.objects[id].controller === seat).map(card),
       // Another board can be shown at full size: its battlefield, and its own
       // command zones in the rail (public, CR 408.2; ids no drop accepts).
-      battlefield: lanes(seat), zones: smallZones(seat, `:${seatId(seat)}`),
+      battlefield: lanes(seat), zones: smallZones(seat, `:${seatId(seat)}`), piles: pilesOf(seat, `:${seatId(seat)}`),
       hint: String(seat),
       attackers: attackersOn(seat),
       out: p.defeated_turn === null ? null
-        : { label: `${p.name}, out on turn ${p.defeated_turn}`, short: `${pillName(p.name)}, out T${p.defeated_turn}` },
+        : { label: `${p.name}, out on turn ${p.defeated_turn}`, short: `${pillName(p.name)}, out` },
       ...(f.active === seat ? { active: true } : {}),
     };
   });
   const battlefield = lanes(side);
   const mine = (zone: Zone) => ownedIds(view, zone, side);
-  const top = (zone: Zone) => {
-    const ids = mine(zone);
-    return ids.length ? card(ids[ids.length - 1]) : null;
-  };
   const me = playerState(view, side);
-  const library = mine("library");
-  // The top card is public while played revealed or just revealed (the
-  // server retires a one-off reveal on the next action); a look in progress
-  // shows the back, since those cards are out in the strip.
-  const revealed = !options.looking && !!library.length &&
-    (me.top_revealed || f.revealed === library[0]);
   return withPlayerAttachments({
     player: {
       id: seatId(side),
@@ -455,14 +524,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     battlefield,
     // Another seat's hand names its seat: a viewer who may not act for it sees backs.
     hand: { id: "hand", label: "Hand", cards: mine("hand").map(card), ...(side ? { seat: seatId(side) } : {}) },
-    piles: ([
-      // Graveyard and exile above the library, which sits nearest the hand.
-      { id: "graveyard", label: "Graveyard", count: mine("graveyard").length, top: top("graveyard") },
-      { id: "exile", label: "Exile", count: mine("exile").length, top: top("exile") },
-      { id: "library", label: "Library", count: library.length,
-        top: revealed ? card(library[0]!) : null, revealed,
-        dragId: !options.looking ? library[0] ?? null : null },
-    ] satisfies PlayPile[]).map((pile) => (side ? { ...pile, seat: seatId(side) } : pile)),
+    piles: pilesOf(side, ""),
     stack: { id: "stack", label: "Stack", cards: f.zones.stack.map(card) },
     ...(f.effects?.length ? { effects: effectsOf(view) } : {}),
   });

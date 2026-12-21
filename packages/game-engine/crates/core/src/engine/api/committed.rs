@@ -7,6 +7,7 @@
 
 use super::super::*;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EventFacts {
@@ -43,6 +44,10 @@ pub struct EventFacts {
     pub prevented: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replacement: Option<EffectId>,
+    /// What kept `object` on the battlefield when it would have been
+    /// destroyed; set with `prevented`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undestroyed: Option<Undestroyed>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub defender: Option<AttackDefender>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -90,6 +95,18 @@ impl EventFacts {
     }
 }
 
+/// CR 701.19a-b, 122.1c, 702.12b, 702.89a: what replaced or forbade a
+/// permanent's destruction. A regeneration shield's id stays in
+/// `EventFacts::replacement`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Undestroyed {
+    Regenerated,
+    ShieldCounter,
+    Indestructible,
+    AuraDestroyed { aura: ObjectId },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TokenCreation {
@@ -102,7 +119,7 @@ pub struct TokenCreation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub predefined: Option<mtg_contracts::PredefinedToken>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token: Option<Box<mtg_contracts::CreatureToken>>,
+    pub token: Option<Box<mtg_contracts::TokenRecipe>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,13 +146,6 @@ pub struct LibraryPlacement {
     pub cards: Vec<ObjectId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub random: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LibraryEnd {
-    Top,
-    Bottom,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,6 +212,10 @@ pub struct ManaBucket {
     pub amount: Quantity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restriction: Option<ManaUnitRule>,
+    /// CR 106.4, 500.5, 514.2: kept until end of turn; it empties only as
+    /// a cleanup step ends. Never restricted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
 }
 
 /// CR 106.12a: the activated ability and its own paid tap, when it had one.

@@ -32,5 +32,5 @@ test('boundaries reject IO, SDK runtime, private packages and layer inversions w
 
 test('decision inventory matches qualified wire schemas, web request switches and pinned captures', () => {
   const output = execFileSync(process.execPath, [new URL('../scripts/decision-inventory.mjs', import.meta.url).pathname], { encoding: 'utf8' });
-  assert.match(output, /Qualified inventory: 6 shapes, 6 answers/);
+  assert.match(output, /Qualified inventory: 6 shapes, 7 answers/);
 });

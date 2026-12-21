@@ -32,14 +32,29 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
 - **Counters.** Card badges with hover +/-; Counters panel (+1/+1, −1/−1, loyalty,
   generic, then charge, shield, stun, oil, custom); +/- keys; proliferate. Always-visible player
   counters: poison, commander damage per commander, energy, experience, rad,
-  monarch, initiative, day/night. Commander tax derives from cast count; a Card marks setting
+  monarch, initiative, day/night. The playtester counts commander casts. Live shows the owner’s next tax off the stack and the locked tax on it. A Card marks setting
   hides such marks on table cards (the preview keeps them).
-- **Layout.** Seat bar at top: one equal chip per player (life ring draining from
-  40, counters, designations, menu), yours first then opponents in turn order;
-  chips don't move, take seat colour when viewing their board, and count waiting
-  choices. Rail holds command zone (commander + tax badge) and library/graveyard/exile
+- **Layout.** Seat bar at top: one black band with an uneven amber lower edge, one
+  equal chip per player (life total, menu, then one tag line: hand count always
+  first, cards attached to the player, the rest, and a "+N" opening the counters
+  panel for what does not fit), yours first then
+  opponents in turn order; chips don't move and count waiting choices. The turn
+  player's name, dot and life are amber over an amber pulse on the edge (static under
+  reduced motion, paused while unseen); the shown board's chip has a thin seat-colour
+  line above it. The two cues are independent. A picked board holds until the turn
+  changes; unpicked, a player who is out sees the turn player's board and a finished
+  game shows the winner's (Josh, 2026-12-14). When full chips need more rows than
+  compact cells, the chips become cells (total, name and menu; stacked when narrow),
+  which wrap only when a row can't hold them. At every width the stack peeks
+  from a fixed slot closing the band's first row (count and top object), so a stack object
+  coming or going moves no board card (Josh, 2026-12-14). It opens in the
+  drawer when pressed, or by itself while triggers are ordered or every candidate
+  of a choice is a stack object (closing once picked unless pressed open); that list closes by
+  the peek, its close button or Esc, never an outside press.
+  Every open drawer pushes the board at every width: cards re-fit beside it, the hand keeps
+  its drawer-closed size (fanning tighter), and nothing is ever under the drawer. Rail holds command zone (commander with nonzero tax badge) and library/graveyard/exile
   piles of the shown board (live totals are engine-owned, read-only; a click opens
-  a public pile's viewer). Creatures attacking you show as a front row on your
+  a public pile in the Gallery). Creatures attacking you show as a front row on your
   board; blockers drop on them. Centred reorderable battlefield
   rows split the board evenly whatever they hold (creatures front, others, lands
   back; the Rows setting's Auto puts others and lands side by side in a back row
@@ -47,6 +62,9 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   until anything but tapping differs (tapped copies lie across the untapped);
   attachments tuck under hosts. Log, observations and tags
   live in a default-closed drawer.
+- **Width (Josh, 2026-12-13).** No phones or portrait: both tables need a
+  landscape window at least 64rem (1024 px, a medium iPad held sideways).
+  Otherwise `TableMinWidth` shows one shared message instead.
 
 ## Phases
 
@@ -55,15 +73,34 @@ format-1 sessions migrate or restart explicitly, never misread).
 
 3. **Live client on the table.** Live games render on the shared table: supplied
    candidates light up (mana-only sources don't), hover lists actions, click casts
-   or targets, action row above hand holds the rest with contextual Space,
-   and attackers/blockers pair by clicking. Equivalent payments run immediately.
-   Otherwise the fixed cost strip preselects dotted advice. Choose outputs on
+   or targets, and attackers/blockers pair by clicking. The decision bar above
+   the hand (`TableDecisionBar`) holds the rest in zones: L source name,
+   progress and prompt; C options in core's order; R secondaries, Cancel
+   (wire `cancel` only), primary last on Space. The bottom bar stays centred
+   and hugs its content, with no reserved space: when content changes it
+   resizes and its controls glide, enter and leave over ~200 ms eased
+   (instant under reduced motion), never jumping, clipping or overlapping.
+   Overflow opens a tray upward at the bar's width when it opened. No draft errors: red only for a refused answer. A pick undoes
+   by clicking it again; Clear only when max ≥ 3. Mana is always the real
+   symbol: bright chosen or paid, dim owed, grey unpayable. Equivalent payments run immediately.
+   Otherwise the cost strip preselects dotted advice. Choose outputs on
    sources, Undo locally, Auto to fill, Pay (Space) to commit, Esc to cancel.
    Side effects are labelled before commitment. The board holds still through
    casting, with staged sources dimmed in place and stacks intact. Stops govern
-   priority after payment. Confirm losing floating mana by default. Top bar: Back; steps (clickable stop dots, Combat ▾);
+   priority after payment. Confirm losing floating mana by default. Scry, surveil,
+   library orders, Brainstorm's put-back, inspected sets and picks among cards in
+   a library, graveyard or exile under 5 cards, in
+   both clients (playtester Look, Scry, Surveil), open `CenterStage` over the
+   blurred table: View table or Esc hides the stage with its draft kept, one
+   card submits from the bar, more than 3 rows (or 3 too wide) pick from a menu. Core's
+   follow-up order is answered from the arrangement only on an exact candidate match. Pile browsing, searches and picks among five or more off-table
+   cards open the shared `Gallery` on the stage: grown from its pile,
+   eligibility only from core's decision (the playtester's from the recorded
+   action), no opponent library, View table/Esc keeps its draft, search and
+   scroll. A face-down exiled card shows its face,
+   corner-marked, only to a viewer core lets look. Top bar: Back; steps (clickable stop dots, Combat ▾);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
-   Cancel, or acting seat); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
+   Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
    steps hold the bar's midline and never move: the turn grows leftward, the
    primary and notes rightward, and combat opens as a tray over the track. Browser
    owns stops (Standard; held Ctrl = full control) and trigger rules; host sees

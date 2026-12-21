@@ -12,7 +12,8 @@
 //! layer 4 adds card types,
 //! adds or sets subtypes or gives all creature types, layer 5 sets colors,
 //! layer 6 adds keywords or removes all abilities, layer 7b sets either
-//! base stat and layer 7c adds a signed delta. Every amount is read once,
+//! base stat, layer 7c adds a signed delta and layer 7d switches the two
+//! stats. Every amount is read once,
 //! as the effect begins (CR 107.3, 608.2h, 611.2c-d, 613.1, 613.4).
 //! Counters survive expiry (CR 122.2). `until` ends the effect at cleanup,
 //! at the beginning of the controller's next turn (including a skipped
@@ -57,16 +58,6 @@ impl RulesTxn {
         grant_step(self, stack_id, is_step)
     }
 
-    /// The face whose `Definition::grant_steps` the stack item's grant
-    /// steps are read from: its grantor's, else its program's.
-    #[inline]
-    pub(in crate::engine) fn grant_face(
-        &self,
-        stack_id: StackId,
-    ) -> Result<crate::engine::copiable_identity::ValuesKey, String> {
-        grant_face(self, stack_id)
-    }
-
     /// CR 707.2, 707.2b, 611.2c: the one recipient becomes a copy of
     /// `original`'s copiable values as they are now, with the resolving
     /// `entry`'s `exceptions` (CR 707.9); an original no longer on the
@@ -108,18 +99,6 @@ impl RulesTxn {
     }
 }
 
-#[inline]
-fn grant_face(
-    txn: &RulesTxn,
-    stack_id: StackId,
-) -> Result<crate::engine::copiable_identity::ValuesKey, String> {
-    let entry = txn.entry(stack_id)?;
-    match entry.kind.grantor_key() {
-        Some(key) => Ok(key),
-        None => entry.program_key(),
-    }
-}
-
 fn fixed_resolved_change(
     change: &Change,
     members: usize,
@@ -147,6 +126,23 @@ fn fixed_resolved_change(
         Change::AddKeywords { keywords } => ResolvedChange::AddKeywords {
             keywords: keywords.clone(),
         },
+        // CR 702.16a: listed colours are fixed; a chosen one is read only
+        // by `nested_continuous_kind` (CR 608.2d).
+        Change::QualityProtection { qualities } => ResolvedChange::QualityProtection {
+            qualities: qualities.clone(),
+        },
+        Change::ColorProtection { colors } => match colors.listed() {
+            Some(_) => ResolvedChange::AddKeywords {
+                keywords: change.possible_keywords(),
+            },
+            None => return Ok(None),
+        },
+        Change::RemoveKeywords { keywords } => ResolvedChange::RemoveKeywords {
+            keywords: keywords.clone(),
+        },
+        Change::ForbidKeywords { keywords } => ResolvedChange::ForbidKeywords {
+            keywords: keywords.clone(),
+        },
         Change::RemoveAllAbilities { except_own_grants } => ResolvedChange::RemoveAllAbilities {
             except_own_grants: *except_own_grants,
         },
@@ -171,10 +167,10 @@ fn fixed_resolved_change(
             subtypes: subtypes.clone(),
         },
         Change::AllCreatureTypes => ResolvedChange::AllCreatureTypes,
+        Change::SwitchPowerToughness => ResolvedChange::SwitchPowerToughness,
         Change::Controller { .. } | Change::Copy { .. } => return Ok(None),
-        Change::RemoveKeywords { .. }
-        | Change::ForbidKeywords { .. }
-        | Change::GrantAbility { .. }
+        Change::GrantAbility { .. }
+        | Change::AbilitiesOf { .. }
         | Change::AddSupertype { .. }
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. } => {
@@ -188,7 +184,7 @@ fn grant_step(
     is_step: impl Fn(&Verb) -> bool,
 ) -> Result<u32, String> {
     let step = txn
-        .face_definition(txn.grant_face(stack_id)?)?
+        .face_definition(txn.entry(stack_id)?.program_key()?)?
         .grant_steps()
         .into_iter()
         .position(|(_, step)| is_step(step))
@@ -260,6 +256,12 @@ fn continuous_kind(
         // CR 608.2b: only the announced objects still legal, every member
         // of a variable occurrence included.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
+        SetExpr::EventMembers { role } => {
+            let StackKind::Triggered { witness, .. } = &entry.kind else {
+                return Err("event members outside a triggered ability".into());
+            };
+            witness.live_event_members(txn, *role)?
+        }
         _ => return Err("unexpected continuous effect operand".into()),
     };
     // CR 208.3a, 611.2c: capture the permanent even when it has no P/T.
@@ -360,18 +362,14 @@ fn continuous_kind(
                     .collect::<Result<_, String>>()?;
                 ResolvedChange::PowerToughness { deltas }
             }
-            // CR 611.2d: a shared base stat is read once; it can't be
-            // negative (CR 107.1b).
+            // CR 611.2d: a shared base stat is read once; setting power or
+            // toughness keeps a negative value (CR 107.1b, 613.4b).
             Change::SetPowerToughness { power, toughness } => {
-                let stat = |amount: &Option<Amount>| -> Result<Option<Quantity>, String> {
-                    let Some(amount) = amount else {
-                        return Ok(None);
-                    };
-                    let value = txn.kernel_amount(frame, amount)?;
-                    if amount.as_fixed().is_none() && value.is_negative() {
-                        return Err("negative shared base stat".into());
-                    }
-                    Ok(Some(value))
+                let stat = |amount: &Option<Amount>| {
+                    amount
+                        .as_ref()
+                        .map(|amount| txn.kernel_amount(frame, amount))
+                        .transpose()
                 };
                 ResolvedChange::SetPowerToughness {
                     power: stat(power)?,
@@ -421,16 +419,17 @@ fn copy_effect(
                 };
                 let ability = AbilityKey {
                     key: entry.program_key()?,
-                    index,
+                    location: GainedAbilityLocation::Printed { index },
                 };
                 // CR 708.2: face-down values have no abilities to add to.
                 if let CopiedValues::Card { gained, .. } = &mut values {
                     gained.push(ability);
                 }
             }
-            CopyException::Types { .. } | CopyException::Keywords { .. } => {
-                return Err("a resolved copy changes no characteristics".into());
-            }
+            CopyException::Ability { .. } => return Err("quoted ability outside entry copy".into()),
+            // CR 707.9b, 708.2: after the original's own changes, so a
+            // copy of this copy keeps them; face-down values take them too.
+            change => values.change(std::slice::from_ref(change)),
         }
     }
     Ok(Some(ResolvedEffectKind::Copy {
@@ -447,10 +446,8 @@ fn continuous_amount(
         return Ok(value.clone());
     }
     let (negated, magnitude) = amount.sign_split();
-    let mut value = txn.kernel_amount(frame, magnitude)?;
-    if value.is_negative() {
-        return Err("negative pump count".into());
-    }
+    // CR 107.1b: a pump's count is never negative.
+    let mut value = txn.kernel_amount(frame, magnitude)?.max(Quantity::zero());
     if negated {
         value = {
             let mut result = Quantity::zero();

@@ -15,11 +15,12 @@
 //! table does not hold (an unregistered clone, or a block lowered with no
 //! account) has no answer, and the lowerer rejects it rather than guess.
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::ops::Deref;
 
 use crate::ast;
+use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
 
 use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
 
@@ -68,7 +69,7 @@ struct Held {
     path: String,
     /// The account's answer, for an object or player node it resolved.
     answer: Option<Resolved>,
-    /// The owner of a filter's printed zone, at `/zone/owner`.
+    /// The printed zone owner of a filter or a library prefix.
     zone_owner: Option<Resolved>,
     /// The enclosing move's printed controller names this result's owner.
     moved_owner: bool,
@@ -85,6 +86,7 @@ enum Owned {
     Amount(ast::Amount),
     Filter(ast::ObjectFilter),
     Recipient(ast::EffectGainAbilitiesWhat),
+    ZoneOwner(Owner),
 }
 
 /// A node's kind and address: a field at offset 0 shares its parent's
@@ -118,10 +120,10 @@ struct Table {
     /// The inspections of a library's top cards (CR 401.2, 701.20a,
     /// 701.20e), by bound variable.
     prefixes: Vec<u32>,
-    /// Each choice made among the cards of a library-prefix inspection
-    /// (CR 608.2d): the inspection's variable and the choice's. "The rest"
-    /// reads the one such choice of the block (CR 608.2c).
-    prefix_choices: Vec<(u32, u32)>,
+    /// Each pick made among the cards of a library-prefix inspection
+    /// (CR 608.2d), in printed order. A later pick and "the rest" leave
+    /// out what an earlier one took (CR 608.2c).
+    prefix_choices: Vec<PrefixPick>,
     /// CR 603.12: each "When you do" step (an archive path) that reads the
     /// action of the one-step sentence before it, and that action's step
     /// path ([`performed_reflexive`]).
@@ -135,6 +137,8 @@ struct Table {
     /// variable the payment binds once the sentence has lowered
     /// ([`payment_binds_x`]).
     paid_x: HashMap<String, (String, Option<u32>)>,
+    /// CR 707.10: the operand of each "copy [spell]" step, by archive path.
+    copied: HashSet<String>,
 }
 
 impl Table {
@@ -248,9 +252,11 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
             return;
         };
         let answer = match node {
-            Node::Object(_) | Node::Player(_) | Node::Recipient(_) | Node::Amount(_) => {
-                by_path.get(path)
-            }
+            Node::Object(_)
+            | Node::Player(_)
+            | Node::Recipient(_)
+            | Node::Amount(_)
+            | Node::ZoneOwner(_) => by_path.get(path),
             // CR 608.2c: the account's answer for the filter's printed
             // "that player controls" or "that player owns".
             Node::Filter(_) => by_path.get(format!("{path}/control").as_str()),
@@ -258,16 +264,18 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
         .map(|entry| Resolved {
             entry: (*entry).clone(),
         });
-        let filter_entry = |field: &str| {
-            matches!(node, Node::Filter(_))
-                .then(|| by_path.get(format!("{path}/{field}").as_str()))
-                .flatten()
+        let child = |field: &str| {
+            by_path
+                .get(format!("{path}/{field}").as_str())
                 .map(|entry| Resolved {
                     entry: (*entry).clone(),
                 })
         };
-        let zone_owner = filter_entry("zone/owner");
-        let other = filter_entry("other");
+        let (zone_owner, other) = match node {
+            Node::Filter(_) => (child("zone/owner"), child("other")),
+            Node::Object(ast::ObjectRef::LibraryCards(_)) => (child("of/owner"), None),
+            _ => (None, None),
+        };
         let moved_owner = matches!(node, Node::Object(_))
             && path.strip_suffix("/what").is_some_and(|step| {
                 matches!(by_path.get(format!("{step}/controller").as_str()),
@@ -299,6 +307,9 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
     });
     // The recipient pronoun is placed at its grant's "what".
     ability.visit_steps(|path, step| {
+        if matches!(step, ast::Effect::CopyStackObject(_)) {
+            table.copied.insert(format!("{path}/what"));
+        }
         let ast::Effect::GainAbilities(grant) = step else {
             return;
         };
@@ -374,7 +385,11 @@ pub(crate) fn names_cost(node: &ast::ObjectRef) -> bool {
 }
 
 /// CR 113.7a, 400.7: a triggered ability can outlive the spell it was on.
-/// An own-cast body that reads that spell needs an exact stack binding.
+/// An own-cast body that reads that spell needs an exact stack binding, as
+/// "copy this spell" has (CR 707.10, `rules/verbs/copy_spell.rs`). A
+/// reference scoped to a quoted ability names the object that has that
+/// ability, not this spell (CR 113.7). The card's own name there is
+/// unscoped: it names this spell (CR 201.5a), so it is refused.
 pub(crate) fn effects_read_cast_source() -> bool {
     BLOCK.with(|block| {
         block.borrow().as_ref().is_some_and(|table| {
@@ -388,8 +403,13 @@ pub(crate) fn effects_read_cast_source() -> bool {
                 else {
                     return false;
                 };
+                if entry.scope.is_some() && crate::resolution::in_quoted(&node.path) {
+                    return false;
+                }
                 match entry.r#ref.as_ref() {
-                    ResolvedRef::Source(_) => true,
+                    ResolvedRef::Source(_) => {
+                        entry.scope.is_some() || !table.copied.contains(&node.path)
+                    }
                     ResolvedRef::EventObject(object) => {
                         // Only the explicit event operand was proved as a
                         // stack reference by the account (CR 707.10).
@@ -417,32 +437,6 @@ pub(crate) fn names_attached_host(node: &ast::ObjectRef) -> bool {
                 if entry.scope.is_none()
                     && matches!(*entry.r#ref, ResolvedRef::AttachedTo(_)))
         })
-}
-
-/// A lowering test's fragment (archive JSON for one ability) has no printed
-/// row for the account to read. This installs the answer the account gives
-/// every `this` and self node of a face whose nouns agree with its type
-/// line (CR 700.7): the source, unscoped, as entries for [`install`]. The
-/// account's own noun check is tested on frozen rows.
-#[cfg(test)]
-pub(crate) fn source_fragment(raw: serde_json::Value) -> (ast::Ability, Vec<RefEntry>) {
-    use crate::resolution::vocabulary::{RefEntryRef, ResolvedRefSource};
-    use serde::Deserialize;
-    let ability = ast::Ability::deserialize(raw).unwrap();
-    let mut refs = Vec::new();
-    ability.visit_operands(|path, node| {
-        if matches!(
-            node,
-            ast::AbilityNode::Object(ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_))
-        ) {
-            refs.push(RefEntry::Ref(Box::new(RefEntryRef {
-                path: path.to_owned(),
-                scope: None,
-                r#ref: Box::new(ResolvedRef::Source(Box::new(ResolvedRefSource {}))),
-            })));
-        }
-    });
-    (ability, refs)
 }
 
 /// The block path of an object node of the block lowering now.
@@ -490,6 +484,23 @@ pub(crate) fn amount(node: &ast::Amount) -> Option<Resolved> {
 /// prints as "that player" in its `control` word.
 pub(crate) fn filter_control(node: &ast::ObjectFilter) -> Option<Resolved> {
     lookup(Node::Filter(node))
+}
+
+/// CR 401.1: the account's player for a possessive printed directly on a zone.
+pub(crate) fn possessive(zone: &ast::ZoneRef) -> Option<Resolved> {
+    lookup(Node::ZoneOwner(zone.owner.as_deref()?))
+}
+
+/// CR 401.2: the owner printed in "the top N cards of their library".
+pub(crate) fn library_owner(node: &ast::ObjectRef) -> Option<Resolved> {
+    BLOCK.with(|block| {
+        block
+            .borrow()
+            .as_ref()?
+            .held(Node::Object(node))?
+            .zone_owner
+            .clone()
+    })
 }
 
 /// The account's entry for the owner of a filter's printed zone.
@@ -668,6 +679,7 @@ enum Node<'a> {
     /// `what` field. The pronoun node itself is zero-sized, so every one
     /// has the same address; the field's address is the grant's own.
     Recipient(&'a ast::EffectGainAbilitiesWhat),
+    ZoneOwner(&'a Owner),
 }
 
 impl Node<'_> {
@@ -678,6 +690,7 @@ impl Node<'_> {
             Self::Amount(node) => (2, key(node)),
             Self::Filter(node) => (3, key(node)),
             Self::Recipient(node) => (4, key(node)),
+            Self::ZoneOwner(node) => (5, key(node)),
         }
     }
 
@@ -688,6 +701,7 @@ impl Node<'_> {
             (Self::Amount(a), Self::Amount(b)) => a == b,
             (Self::Filter(a), Self::Filter(b)) => a == b,
             (Self::Recipient(a), Self::Recipient(b)) => a == b,
+            (Self::ZoneOwner(a), Self::ZoneOwner(b)) => a == b,
             _ => false,
         }
     }
@@ -700,6 +714,7 @@ impl Node<'_> {
             (Self::Amount(a), Owned::Amount(b)) => a == b,
             (Self::Filter(a), Owned::Filter(b)) => a == b,
             (Self::Recipient(a), Owned::Recipient(b)) => a == b,
+            (Self::ZoneOwner(a), Owned::ZoneOwner(b)) => a == b,
             _ => false,
         }
     }
@@ -711,6 +726,7 @@ impl Node<'_> {
             Self::Amount(node) => Owned::Amount(node.clone()),
             Self::Filter(node) => Owned::Filter(node.clone()),
             Self::Recipient(node) => Owned::Recipient(node.clone()),
+            Self::ZoneOwner(node) => Owned::ZoneOwner(node.clone()),
         }
     }
 }
@@ -734,6 +750,9 @@ fn typed_node<'a>(node: &ast::AbilityNode<'a>) -> Option<Node<'a>> {
         ast::AbilityNode::Player(player) => Some(Node::Player(player)),
         ast::AbilityNode::Amount(amount) => Some(Node::Amount(amount)),
         ast::AbilityNode::Filter(filter) => Some(Node::Filter(filter)),
+        ast::AbilityNode::ZoneOwner(owner @ (Owner::Their | Owner::ThatPlayer)) => {
+            Some(Node::ZoneOwner(owner))
+        }
         _ => None,
     }
 }
@@ -782,6 +801,28 @@ fn placed(table: &Table, step: &ast::Effect) -> Option<String> {
         };
     });
     at.flatten()
+}
+
+/// CR 106.6, 608.2c: `nodes`, which the account leaves out with the mana
+/// rider that prints them, name the spell of that rider's event. A node the
+/// account did answer keeps its answer.
+pub(crate) fn name_event_spell(nodes: &[&ast::ObjectRef]) {
+    BLOCK.with(|block| {
+        let mut block = block.borrow_mut();
+        let Some(table) = block.as_mut() else {
+            return;
+        };
+        for node in nodes.iter().map(|node| Node::Object(node)) {
+            let Some(held) = table.nodes.get_mut(&node.address()) else {
+                continue;
+            };
+            if held.answer.is_none() && node.is(&held.node) {
+                held.answer = Some(Resolved {
+                    entry: crate::resolution::event_spell(&held.path),
+                });
+            }
+        }
+    });
 }
 
 /// The instructions from `from` on were joined into the one instruction at
@@ -966,17 +1007,18 @@ pub(crate) fn member_enclosing(path: &str) -> Option<(usize, usize)> {
 
 /// CR 608.2c: the account's proved object-result antecedent.
 pub(crate) fn objects_result_instruction(what: &ast::ObjectRef) -> Option<usize> {
-    use crate::resolution::vocabulary::StepResultRole;
-    let RefEntry::Ref(entry) = object(what)?.entry else {
-        return None;
-    };
-    let ResolvedRef::StepResult(result) = *entry.r#ref else {
-        return None;
-    };
-    if result.role != StepResultRole::Objects {
-        return None;
+    instruction_of(&objects_step(what)?)
+}
+
+/// CR 603.7c: a delayed capture can also name the initial move of a
+/// joined instruction. No later member supplies the captured object.
+pub(crate) fn capture_instruction(what: &ast::ObjectRef) -> Option<usize> {
+    let path = objects_step(what)?;
+    match member_enclosing(&path) {
+        Some((index, 0)) => Some(index),
+        Some(_) => None,
+        None => instruction_of(&path),
     }
-    instruction_of(&result.step)
 }
 
 /// CR 701.20a, 701.20e: `step`, lowered now, binds the cards of `owner` it
@@ -1036,7 +1078,7 @@ pub(crate) fn is_prefix(var: u32) -> bool {
 }
 
 /// Whether `var` binds cards of a library prefix: its inspection
-/// ([`inspected_prefix`]) or a choice among them ([`chose_from_prefix`]).
+/// ([`inspected_prefix`]) or a choice among them ([`picked_from_prefix`]).
 pub(crate) fn library_cards(var: u32) -> bool {
     BLOCK.with(|block| {
         block.borrow().as_ref().is_some_and(|table| {
@@ -1044,25 +1086,47 @@ pub(crate) fn library_cards(var: u32) -> bool {
                 || table
                     .prefix_choices
                     .iter()
-                    .any(|(_, chosen)| *chosen == var)
+                    .any(|pick| pick.chosen == Some(var))
         })
     })
 }
 
-/// CR 608.2d: `chosen` binds a choice among the cards of the library-prefix
-/// inspection bound to `pool`.
-pub(crate) fn chose_from_prefix(pool: u32, chosen: u32) {
+/// CR 608.2c-d: one pick among the cards of the library-prefix inspection
+/// bound to `pool`.
+#[derive(Clone, Copy)]
+pub(crate) struct PrefixPick {
+    pub(crate) pool: u32,
+    /// The choice's variable; `None` for "all [X] cards revealed this way",
+    /// which nobody chooses.
+    pub(crate) chosen: Option<u32>,
+    /// Its cards can still be in the library once it has acted.
+    pub(crate) stays: bool,
+}
+
+/// Record a pick the block just lowered.
+pub(crate) fn picked_from_prefix(pick: PrefixPick) {
     BLOCK.with(|block| {
         if let Some(table) = block.borrow_mut().as_mut() {
-            table.prefix_choices.push((pool, chosen));
+            table.prefix_choices.push(pick);
         }
     });
 }
 
+/// The block's picks among library-prefix cards so far.
+pub(crate) fn prefix_picks() -> Vec<PrefixPick> {
+    BLOCK.with(|block| {
+        block
+            .borrow()
+            .as_ref()
+            .map(|table| table.prefix_choices.clone())
+            .unwrap_or_default()
+    })
+}
+
 /// CR 608.2c: when the account resolved `what` to "the rest" of a
-/// selection, the block's choices among library-prefix cards so far, as
-/// (inspection, choice) variables. `None` for any other operand.
-pub(crate) fn remainder(what: &ast::ObjectRef) -> Option<Vec<(u32, u32)>> {
+/// selection, the block's picks among library-prefix cards so far. `None`
+/// for any other operand.
+pub(crate) fn remainder(what: &ast::ObjectRef) -> Option<Vec<PrefixPick>> {
     use crate::resolution::vocabulary::StepResultRole;
     let RefEntry::Ref(entry) = object(what)?.entry else {
         return None;
@@ -1070,15 +1134,7 @@ pub(crate) fn remainder(what: &ast::ObjectRef) -> Option<Vec<(u32, u32)>> {
     let ResolvedRef::StepResult(result) = *entry.r#ref else {
         return None;
     };
-    if result.role != StepResultRole::Remainder {
-        return None;
-    }
-    BLOCK.with(|block| {
-        block
-            .borrow()
-            .as_ref()
-            .map(|table| table.prefix_choices.clone())
-    })
+    (result.role == StepResultRole::Remainder).then(prefix_picks)
 }
 
 /// CR 608.2c: the step path the account resolved `what` to, when `what`
@@ -1152,6 +1208,25 @@ pub(crate) fn instruction_of(step: &str) -> Option<usize> {
     })
 }
 
+/// CR 608.2c: "each player" performs the step that lowered to the
+/// instruction at `instruction`, still an instruction of its own.
+pub(crate) fn each_player_performs(instruction: usize) -> bool {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let Some(table) = block.as_ref() else {
+            return false;
+        };
+        let mut steps = table.lowered.iter().filter(|(_, at)| **at == instruction);
+        let (Some((step, _)), None) = (steps.next(), steps.next()) else {
+            return false;
+        };
+        table.nodes.values().any(|held| {
+            held.path.strip_prefix(step.as_str()) == Some("/who")
+                && matches!(held.node, Owned::Player(ast::PlayerRef::EachPlayer(_)))
+        })
+    })
+}
+
 /// The program instruction of the account's step that encloses `path`, a
 /// selection that step made ("/effects/0/steps/0/what"), while it is still
 /// an instruction of its own.
@@ -1168,6 +1243,17 @@ pub(crate) fn instruction_enclosing(path: &str) -> Option<usize> {
             })
             .max_by_key(|(step, _)| step.len())
             .map(|(_, instruction)| *instruction)
+    })
+}
+
+/// The account's block-local target slot announcing `selection`.
+pub(crate) fn slot_of_selection(selection: &str) -> Option<i64> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let table = block.as_ref()?;
+        let mut slots = table.selections.iter().filter(|(_, id)| *id == selection);
+        let (&slot, _) = slots.next()?;
+        slots.next().is_none().then_some(slot)
     })
 }
 
@@ -1204,52 +1290,4 @@ fn lookup(node: Node<'_>) -> Option<Resolved> {
             .as_ref()
             .and_then(|table| table.held(node)?.answer.clone())
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn held_at(address: Address) -> bool {
-        BLOCK.with(|block| {
-            block
-                .borrow()
-                .as_ref()
-                .is_some_and(|table| table.nodes.contains_key(&address))
-        })
-    }
-
-    fn what(step: &ast::Effect) -> &ast::ObjectRef {
-        match step {
-            ast::Effect::Destroy(destroy) => &destroy.what,
-            _ => unreachable!("a destroy step"),
-        }
-    }
-
-    /// A dropped copy unregisters before its memory is freed, so no later
-    /// node with an equal value can answer through that address, however
-    /// the allocator reuses it.
-    #[test]
-    fn a_dropped_copy_never_answers() {
-        let (ability, refs) = source_fragment(serde_json::json!({"kind": "spell", "effects": [{
-            "steps": [{"effect": "destroy", "what": {"ref": "this", "noun": "creature"}}]}]}));
-        let _source = install(&ability, &refs);
-        let ast::Ability::Spell(spell) = &ability else {
-            unreachable!("a spell");
-        };
-        let step = &spell.effects[0].steps[0];
-        let copy = copied(step, step.clone());
-        assert!(names_source(what(step)));
-        assert!(names_source(what(&copy)));
-        let address = Node::Object(what(&copy)).address();
-        assert!(held_at(address));
-        drop(copy);
-        assert!(!held_at(address));
-        // An unregistered clone has no answer, wherever it is allocated.
-        for _ in 0..256 {
-            let clone = Box::new(step.clone());
-            assert!(!names_source(what(&clone)));
-        }
-        assert!(names_source(what(step)));
-    }
 }

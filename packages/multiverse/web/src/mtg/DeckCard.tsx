@@ -23,13 +23,21 @@ export function DeckGrid({ children, view = "plate" }: { children: ReactNode; vi
   return <Layout.Provider value={view}><ul className={styles.grid} data-view={view}>{children}</ul></Layout.Provider>;
 }
 
-function GalleryArt({ cards, load }: { cards: readonly ArtFacts[]; load: boolean }) {
+function GalleryArt({ cards, load, priority }: { cards: readonly ArtFacts[]; load: boolean; priority?: "high" }) {
   const art = creditedArt(cards);
   return <div className={styles.art}>
-    {load && art.map(card => <img key={card.oracle_id} src={card.image_art_crop} alt="" decoding="async"
+    {load && art.map(card => <img key={card.oracle_id} src={card.image_art_crop} alt="" decoding="async" fetchPriority={priority}
       onError={event => { event.currentTarget.hidden = true; }} />)}
     {load && art.length > 0 && <span className={styles.credit}><span className="visually-hidden">Art by </span>{art.map(c => c.artist).join(" / ")}</span>}
   </div>;
+}
+
+/** A shared deck is already open, so its cover carries the page heading without a link. */
+export function DeckCover({ cards, name }: { cards: readonly ArtFacts[]; name: string }) {
+  return <header className={styles.cover}>
+    <GalleryArt cards={cards} load priority="high" />
+    <h1 className={styles.caption}>{name}</h1>
+  </header>;
 }
 
 /** The name link covers the tile. Commander links, owner and actions stay interactive above it. */
@@ -43,7 +51,7 @@ export function DeckCard({ name, href, art, identity, commanders, lineage, actio
   const title = <h2 className={styles.name}><a className={styles.link} href={href}>{name}</a></h2>;
   const leader = <div className={styles.commander}>{commanders}</div>;
   const fork = lineage && <div className={styles.lineage}>{view !== "plate" && <Icon name="fork" />}{lineage}</div>;
-  return <li {...drag} ref={ref} className={styles.tile}>
+  return <li {...drag} ref={ref} className={view === "cover" ? `${styles.tile} ${styles.cover}` : styles.tile}>
     {view === "plate" ? <>
       <DeckPlate cards={art} identity={identity} load={near} />
       {title}{leader}{fork}

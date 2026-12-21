@@ -1,8 +1,11 @@
+use crate::support::{finish_pay, gy, hand, lib, pick, q};
 use mtg_core::testkit::*;
 use std::{collections::BTreeMap, sync::Arc};
 
 mod combat_tests;
 mod commander_tests;
+mod contracts_view_tests;
+mod core_unit_tests;
 mod damage_life_tests;
 mod departure_tests;
 mod event_tests;
@@ -19,23 +22,11 @@ fn p(n: u8) -> PlayerId {
 fn c(n: u32) -> CardId {
     CardId(n)
 }
-fn q(n: i64) -> Quantity {
-    n.into()
-}
-fn hand(s: u8) -> Zone {
-    Zone::Hand { owner: p(s) }
-}
-fn gy(s: u8) -> Zone {
-    Zone::Graveyard { owner: p(s) }
-}
-fn lib(s: u8) -> Zone {
-    Zone::Library { owner: p(s) }
-}
-fn cmd(s: u8) -> Zone {
-    Zone::Command { owner: p(s) }
-}
 fn base_game(cfg: ScenarioConfig) -> Game {
     Game::new(FixtureCatalog::Base.admit(cfg))
+}
+fn sr_game() -> Game {
+    base_game(ScenarioConfig::stack_response())
 }
 fn oid(card: u32, incarnation: u32) -> ObjectId {
     ObjectId {
@@ -48,16 +39,6 @@ fn mcost(generic: i64, colored: &[Color]) -> ManaCost {
     ManaCost {
         generic: q(generic),
         colored: colored.to_vec(),
-    }
-}
-fn pass_ans() -> Answer {
-    Answer::Pick {
-        picks: vec![vec![0]],
-    }
-}
-fn finish_pay(undo_on_failure: bool) -> Answer {
-    Answer::Pay {
-        pay: PayAnswer::Finish { undo_on_failure },
     }
 }
 fn spend_pay(unrestricted: BTreeMap<Color, Quantity>) -> Answer {
@@ -164,35 +145,25 @@ fn ans(g: &mut Game, seat: Option<u8>, a: Answer) {
         g.complete_test_mana();
     }
 }
-fn pick_flag(g: &mut Game, flag: Flag) {
-    let r = g.req();
-    g.reply(&r, r.select(Candidate::Flag { flag }));
-}
 fn reject_resp(g: &mut Game, player: PlayerId, a: Answer) {
     let r = g.req();
     let before = g.snapshot().unwrap();
     assert!(g.respond(player, r.id, a).is_err() && g.snapshot().unwrap() == before);
 }
 fn assert_commit_err<T>(g: &mut Game, f: impl FnOnce(&mut Game) -> Result<T, String>) {
-    let (st, tr, tok) = (g.state.clone(), g.trace.clone(), g.state_token.clone());
-    assert!(f(g).is_err() && g.state == st && g.trace == tr && Arc::ptr_eq(&tok, &g.state_token));
+    let (st, tr, tok) = (g.state.clone(), g.trace.clone(), g.state_token);
+    assert!(f(g).is_err() && g.state == st && g.trace == tr && tok == g.state_token);
 }
 fn reject_forged_snaps(g: &Game, muts: &[fn(&mut Snapshot)]) {
     let snap = g.snapshot().unwrap();
     for m in muts {
-        let mut s: Snapshot = strict_read(&snap).unwrap();
-        m(&mut s);
-        s.state_sha256 = digest(&s.state).unwrap();
-        assert!(restore(g, &canonical(&s).unwrap()).is_err());
+        assert!(restore(g, &rehash_snap(&snap, m)).is_err());
     }
 }
 fn reject_forged_json(g: &Game, muts: &[fn(&mut serde_json::Value)]) {
     let snap = g.snapshot().unwrap();
     for m in muts {
-        let mut v: serde_json::Value = serde_json::from_str(&snap).unwrap();
-        m(&mut v);
-        v["state_sha256"] = digest(&v["state"]).unwrap().into();
-        assert!(restore(g, &canonical(&v).unwrap()).is_err());
+        assert!(restore(g, &rehash_json(&snap, m)).is_err());
     }
 }
 fn assert_replay_eq(g: &Game) {
@@ -230,4 +201,20 @@ fn dmg_occ(source: ObjectId, ctrl: u8, recipient: DamageRecipient, amt: i64) -> 
         recipient,
         amount: q(amt),
     }
+}
+
+/// Edit a typed snapshot and re-hash its state so only semantic checks can reject it.
+pub(crate) fn rehash_snap(raw: &str, f: impl FnOnce(&mut Snapshot)) -> String {
+    let mut forged: Snapshot = strict_read(raw).unwrap();
+    f(&mut forged);
+    forged.state_sha256 = digest(&forged.state).unwrap();
+    canonical(&forged).unwrap()
+}
+/// Edit snapshot JSON, then re-hash its typed state so only semantic checks can reject it.
+pub(crate) fn rehash_json(raw: &str, f: impl FnOnce(&mut serde_json::Value)) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(raw).unwrap();
+    f(&mut v);
+    let mut forged: Snapshot = serde_json::from_value(v).unwrap();
+    forged.state_sha256 = digest(&forged.state).unwrap();
+    canonical(&forged).unwrap()
 }

@@ -14,6 +14,10 @@ impl VerbDesc for Modify {
                 ..
             } => walk.set(what),
             Verb::InstallReplacement {
+                rule: ReplacementRule::Destroyed { .. },
+                ..
+            } => unaudited("installed static destruction replacement"),
+            Verb::InstallReplacement {
                 rule: rule @ ReplacementRule::Move { .. },
                 until,
             } => match walk.audit_resolved_move(rule, until)? {
@@ -65,15 +69,26 @@ impl VerbDesc for Modify {
                     }
                     walk.player(player)
                 }
+                InstallableRule::PlayerKeywords { player, .. }
+                | InstallableRule::MaximumHandSize { player, .. } => walk.player(player),
                 InstallableRule::DamageCantBePrevented { .. } => Ok(()),
                 InstallableRule::Activation(ActivationProhibition { affects, .. }) => walk
                     .expect(affects, &[RefKind::Object], "activation-banned permanent")
                     .map(drop),
-                InstallableRule::UntapSkip { affects, .. } => walk
-                    .expect(affects, &[RefKind::Object], "untap-skipped permanent")
-                    .map(drop),
+                InstallableRule::UntapSkip { affects, .. } => walk.set(affects),
                 InstallableRule::SpellRule(rule) => walk.player(&rule.caster),
             },
+            Verb::RestrictCombat {
+                affects,
+                restriction: CombatRequirement::AttackPlayer { player },
+                ..
+            } => {
+                walk.expect(player, &[RefKind::Player], "required defender")?;
+                let CombatProhibitionScope::Target { target } = affects else {
+                    return unaudited("required defender needs named attackers");
+                };
+                walk.set(target)
+            }
             Verb::RestrictCombat { affects, .. } => match affects {
                 CombatProhibitionScope::Target {
                     target: SetExpr::One { object },
@@ -103,8 +118,8 @@ impl VerbDesc for Modify {
                         ],
                         "object",
                     )?;
-                } else if matches!(Shape::of(changes), Shape::Setter | Shape::Grant(_)) {
-                    walk.battlefield_recipient(what)?;
+                } else if matches!(Shape::of(changes), Shape::Setter | Shape::Grant) {
+                    walk.continuous_recipient(what)?;
                 } else {
                     walk.set(what)?;
                 }
@@ -118,6 +133,14 @@ impl VerbDesc for Modify {
                         return kind("copy effect shape");
                     };
                     walk.expect(object, &[RefKind::Object], "copy recipient")?;
+                }
+                // CR 608.2b: a missing input to one characteristic
+                // cannot suppress other changes to a different recipient.
+                if walk
+                    .required_target
+                    .is_some_and(|slot| !walk.out.target_slots.contains(&slot))
+                {
+                    return unaudited("optional target read only by a continuous change");
                 }
                 for change in changes {
                     walk.resolving_change(what, change)?;
@@ -155,6 +178,9 @@ impl VerbDesc for Modify {
                 }
                 ReplacementRule::Destruction { .. } => {
                     unaudited("destruction replacement duration")
+                }
+                ReplacementRule::Destroyed { .. } => {
+                    unaudited("installed static destruction replacement")
                 }
                 ReplacementRule::Move { .. } => walk.audit_resolved_move(rule, until).map(drop),
             },
@@ -207,9 +233,14 @@ impl VerbDesc for Modify {
                     } if slots.len() > 1 => {
                         unaudited("multiple continuous target slots need a direct instruction")
                     }
-                    // CR 608.2h: core's nested executor reads fixed amounts
-                    // only (`nested_continuous_kind`); a count or X is read
-                    // at top level.
+                    // CR 608.2h: a settled step amount is already fixed.
+                    Verb::Continuous { changes, .. }
+                        if matches!(changes.as_slice(), [Change::PowerToughness { power, toughness }]
+                            if [power, toughness].iter().all(|delta| delta.as_fixed().is_some()
+                                || matches!(delta, Amount::Var { of: Ref::StepResult { role: StepRole::Amount, .. } }))) =>
+                    {
+                        Ok(())
+                    }
                     Verb::Continuous { changes, .. }
                         if !changes.iter().all(Change::fixed_amounts) =>
                     {
@@ -229,6 +260,12 @@ impl VerbDesc for Modify {
                 ..
             } => {
                 out.insert(Capability::RegenerationShieldV1);
+            }
+            Verb::InstallReplacement {
+                rule: ReplacementRule::Destroyed { .. },
+                ..
+            } => {
+                out.insert(Capability::StaticDestructionReplacementV1);
             }
             Verb::InstallReplacement {
                 rule: ReplacementRule::Move { .. },
@@ -253,6 +290,8 @@ impl VerbDesc for Modify {
             Verb::InstallRule { rule, .. } => {
                 out.insert(match rule {
                     InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
+                    InstallableRule::PlayerKeywords { .. } => Capability::PlayerKeywordsV1,
+                    InstallableRule::MaximumHandSize { .. } => Capability::RuleStaticsV1,
                     InstallableRule::DamageCantBePrevented { .. } => {
                         Capability::UnpreventableDamageV1
                     }
@@ -332,17 +371,59 @@ impl Walk<'_, '_> {
                 }
                 Ok(())
             }
-            Change::AddKeywords { keywords } | Change::RemoveKeywords { keywords } => {
+            // CR 113.10–11, 613.1f: a grant, removal or prohibition names at least one ability.
+            Change::AddKeywords { keywords }
+            | Change::RemoveKeywords { keywords }
+            | Change::ForbidKeywords { keywords } => {
                 if keywords.is_empty() {
                     return kind("empty keyword change");
                 }
+                // CR 702.147a: changing the marker alone would leave
+                // the recipient's attack triggers unchanged.
+                if keywords.contains(&KeywordAbility::Decayed) {
+                    return unaudited("unpaired decayed keyword change");
+                }
+                if matches!(change, Change::AddKeywords { .. })
+                    && keywords.iter().any(|k| k.is_color_protection())
+                {
+                    return kind("colour protection outside its change");
+                }
                 Ok(())
             }
+            Change::QualityProtection { qualities } => {
+                if !Pred::valid_protection(qualities) {
+                    return kind("protection qualities");
+                }
+                Ok(())
+            }
+            // CR 702.16a: distinct colours, at least one.
+            Change::ColorProtection {
+                colors: ColorsValue::Listed { colors },
+            } => {
+                if !colors_within(colors, 1, 5) {
+                    return kind("colour protection colours");
+                }
+                Ok(())
+            }
+            // CR 608.2d, 105.4: a colour an enclosing decided choice named.
+            Change::ColorProtection {
+                colors: ColorsValue::Chosen { var },
+            } => {
+                self.bound_reads.insert(*var);
+                if self.bound_kind(*var) != Some(RefKind::ChosenColors) {
+                    return scope("chosen colors outside their choice");
+                }
+                Ok(())
+            }
+            Change::ColorProtection {
+                colors: ColorsValue::SourceChosen {} | ColorsValue::OutsideCommanderIdentity {},
+            } => scope("dynamic static colors outside a static"),
             Change::Colors {
                 colors: ColorsValue::Listed { .. },
                 ..
             }
-            | Change::AllCreatureTypes => Ok(()),
+            | Change::AllCreatureTypes
+            | Change::SwitchPowerToughness => Ok(()),
             // CR 608.2d: colors an enclosing decided choice named.
             Change::Colors {
                 colors: ColorsValue::Chosen { var },
@@ -357,9 +438,9 @@ impl Walk<'_, '_> {
             // CR 607.2d: a source's entry choice is read only by its
             // static (`kir::statics`).
             Change::Colors {
-                colors: ColorsValue::SourceChosen {},
+                colors: ColorsValue::SourceChosen {} | ColorsValue::OutsideCommanderIdentity {},
                 ..
-            } => scope("source-chosen colors outside a static"),
+            } => scope("dynamic static colors outside a static"),
             Change::AddTypes { kinds } => {
                 if kinds.is_empty() {
                     return kind("empty type change");
@@ -385,6 +466,9 @@ impl Walk<'_, '_> {
                     return unaudited("copied permanent reference");
                 }
                 self.expect(of, &[RefKind::Object], "copied permanent")?;
+                if self.scan {
+                    return Ok(());
+                }
                 for exception in exceptions {
                     match exception {
                         // CR 707.9a, 602.1: "this ability" names a printed
@@ -401,11 +485,10 @@ impl Walk<'_, '_> {
                                 );
                             }
                         }
-                        // CR 707.9b: no resolving copy lowers a changed
-                        // characteristic yet.
-                        CopyException::Types { .. } | CopyException::Keywords { .. } => {
-                            return unaudited("copy exception: characteristics of a resolved copy");
-                        }
+                        // CR 707.9b: a changed characteristic joins the
+                        // copy's copiable values, as an entry copy's does.
+                        _ if exception.valid_change() => {}
+                        _ => return kind("copy exception: invalid characteristic change"),
                     }
                 }
                 Ok(())
@@ -419,8 +502,6 @@ impl Walk<'_, '_> {
                 family: SubtypeFamily::Land,
                 ..
             } => kind("resolving type replacement"),
-            // CR 613.1f: resolving keyword prohibition is not admitted.
-            Change::ForbidKeywords { .. } => kind("resolving ability loss"),
             // CR 113.10a, 611.2c: a resolving grant gives the captured
             // recipients the quoted ability, checked as a static's grant is
             // (`kir::statics`). Its recipients are fixed, so no filter
@@ -452,7 +533,9 @@ impl Walk<'_, '_> {
             Change::GrantAbility {
                 ability: GrantedAbility::Triggered(a),
             } if super::super::statics::granted_triggered_supported(None, a) => Ok(()),
-            Change::GrantAbility { .. } => kind("resolving ability grant"),
+            Change::GrantAbility { .. } | Change::AbilitiesOf { .. } => {
+                kind("resolving ability grant")
+            }
         }
     }
 
@@ -461,12 +544,15 @@ impl Walk<'_, '_> {
         rule: &ReplacementRule,
         until: &Until,
     ) -> Result<MoveSubject<u32, u32>, KirError> {
-        if self.env.context != Context::Spell || *until != Until::EndOfTurn {
+        if !self.scan && (self.env.context != Context::Spell || *until != Until::EndOfTurn) {
             return unaudited("resolving move replacement context or duration");
         }
         let Some(subject) = rule.battlefield_exile_subject() else {
             return unaudited("resolving move replacement scope or destination");
         };
+        if self.scan {
+            return Ok(subject);
+        }
         if let MoveSubject::Captured { objects: step, .. } = &subject
             && !matches!(self.steps.get(*step as usize), Some(Some(producer))
                 if producer.signature.is_some_and(|s| s.verb == EvaluatedVerb::Damage))
@@ -502,11 +588,32 @@ impl Walk<'_, '_> {
 }
 
 impl Walk<'_, '_> {
+    /// CR 400.7, 611.2c: capture the incarnation named by the trigger.
+    /// Every alternative must supply a battlefield object in that role.
+    fn audit_continuous_event_object(&self, role: EventObjectRole) -> Result<Tiers, KirError> {
+        if matches!(
+            role,
+            EventObjectRole::Entered
+                | EventObjectRole::Attacked
+                | EventObjectRole::CombatCounterpart
+                | EventObjectRole::AbilitySource
+                | EventObjectRole::Damaged
+        ) && self
+            .env
+            .event
+            .is_some_and(|event| event.supplies_battlefield_object(role))
+        {
+            Ok(Tiers::EXECUTES)
+        } else {
+            unaudited("continuous event object zone")
+        }
+    }
+
     /// CR 611.2a-c, 613: one resolving continuous effect. Each
     /// [`ContinuousKind`] keeps its own recipient rule and lasts as
     /// [`ContinuousKind::admits_until`] says:
     /// - control (layer 2) alone;
-    /// - a signed power/toughness change (7c) alone;
+    /// - a signed power/toughness change (7c) or switch (7d) alone;
     /// - a keyword grant (6) alone;
     /// - otherwise a characteristic setter over layers 4-7b.
     fn audit_continuous(
@@ -516,23 +623,6 @@ impl Walk<'_, '_> {
         until: &Until,
     ) -> Result<Tiers, KirError> {
         self.audit_continuous_source(what)?;
-        // CR 400.7, 611.2c: an event object is captured as the battlefield
-        // incarnation its event names. An object that died, was cast or
-        // left, or a damage source that may be a spell, is not one.
-        if let SetExpr::One {
-            object: Ref::EventObject { role },
-        } = what
-            && !matches!(
-                role,
-                EventObjectRole::Entered
-                    | EventObjectRole::Attacked
-                    | EventObjectRole::CombatCounterpart
-                    | EventObjectRole::AbilitySource
-                    | EventObjectRole::Damaged
-            )
-        {
-            return unaudited("continuous event object zone");
-        }
         if changes
             .iter()
             .enumerate()
@@ -552,9 +642,16 @@ impl Walk<'_, '_> {
         // CR 608.2c, 701.47a: each member of a bound pool (Amass's Army)
         // gains one creature subtype for as long as it remains.
         if let SetExpr::Pool {
-            pool: Ref::BoundVar { .. },
+            pool: Ref::BoundVar { id },
         } = what
         {
+            if self.counted_pool == Some(*id)
+                && !self.graveyard_pools.contains(id)
+                && matches!(changes, [change] if matches!(change, Change::QualityProtection { .. }) || change.grants_keywords() && crate::supported_temporary_keywords(&change.possible_keywords()))
+                && *until == Until::EndOfTurn
+            {
+                return Ok(Tiers::EXECUTES);
+            }
             return match changes {
                 [
                     Change::Subtypes {
@@ -579,11 +676,12 @@ impl Walk<'_, '_> {
                     _ => tiers.meet(Tiers::EXECUTES),
                 })
             }
-            Shape::Grant(keywords) => {
+            Shape::Switch => self.audit_switch(what).map(|()| Tiers::EXECUTES),
+            Shape::Grant => {
                 if let Until::AsLongAs { cond } = until {
                     self.audit_grant_bound(cond, what)?;
                 }
-                self.audit_temporary_grant(what, keywords)
+                self.audit_temporary_grant(what, changes)
             }
             Shape::Setter => self
                 .audit_characteristic_set(what, changes, until)
@@ -699,9 +797,96 @@ impl Walk<'_, '_> {
             self.audit_as_long_as(cond, what, "characteristic setter values or duration")?;
         }
         // CR 707.2, 613.2a: a copy effect's shape is checked with its verb.
-        if let [Change::Copy { .. }] = changes {
+        if let [Change::Copy { of, .. }] = changes {
+            if *of == Ref::Source && *what != SetExpr::source() {
+                return unaudited(
+                    "copy of the source onto another object needs its last known copiable values (CR 608.2h, 707.2)",
+                );
+            }
             return self.audit_continuous_objects(what);
         }
+        let activated_source = self.env.context == Context::Activated && *what == SetExpr::source();
+        let creature_target = match what {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => self.creature_target(*slot)?,
+            _ => false,
+        };
+        self.characteristic_values(changes, until, creature_target, activated_source)?;
+        if self.spell_target(what)? {
+            // CR 611.2c, 400.7a: a colour set on a spell lasts while it is on
+            // the stack and carries to the permanent it becomes; a later
+            // zone change ends it (CR 400.7).
+            if matches!(until, Until::AsLongAs { .. })
+                || !changes
+                    .iter()
+                    .all(|change| matches!(change, Change::Colors { .. }))
+            {
+                return unaudited("characteristic setter on a spell");
+            }
+            return Ok(());
+        }
+        if matches!(
+            what,
+            SetExpr::LiveResult {
+                zone: ResultZone::Battlefield,
+                ..
+            }
+        ) {
+            return Ok(());
+        }
+        self.audit_continuous_objects(what)
+    }
+
+    /// CR 611.2e: fixed characteristics applied with a creature card's
+    /// entry. The move checks the slot. No change reads a second object.
+    pub(super) fn entry_changes(
+        &mut self,
+        what: &SetExpr,
+        changes: &[Change],
+    ) -> Result<(), KirError> {
+        for (i, change) in changes.iter().enumerate() {
+            let fixed = match change {
+                Change::Subtypes {
+                    family: SubtypeFamily::Creature,
+                    ..
+                }
+                | Change::Colors {
+                    colors: ColorsValue::Listed { .. },
+                    ..
+                } => true,
+                Change::AddKeywords { keywords } => {
+                    !keywords.contains(&crate::KeywordAbility::Haste)
+                }
+                Change::QualityProtection { .. }
+                | Change::ColorProtection {
+                    colors: ColorsValue::Listed { .. },
+                } => true,
+                Change::SetPowerToughness { power, toughness } => [power, toughness]
+                    .into_iter()
+                    .flatten()
+                    .all(|v| v.as_fixed().is_some()),
+                _ => false,
+            };
+            if !fixed
+                || changes[..i]
+                    .iter()
+                    .any(|prior| same_change_kind(prior, change))
+            {
+                return unaudited("unsupported or repeated entry characteristic");
+            }
+            self.resolving_change(what, change)?;
+        }
+        self.characteristic_values(changes, &Until::Indefinite, true, false)
+    }
+
+    fn characteristic_values(
+        &self,
+        changes: &[Change],
+        until: &Until,
+        creature_target: bool,
+        activated_source: bool,
+    ) -> Result<(), KirError> {
         let mut animation = None;
         let mut subtypes = None;
         let mut base = None;
@@ -737,11 +922,17 @@ impl Walk<'_, '_> {
                     ColorsValue::Listed { colors } => colors_within(colors, 0, 5),
                     ColorsValue::Chosen { .. } => true,
                     // A source's entry choice is read only by a static.
-                    ColorsValue::SourceChosen {} => false,
+                    ColorsValue::SourceChosen {} | ColorsValue::OutsideCommanderIdentity {} => {
+                        false
+                    }
                 },
-                Change::AddKeywords { keywords } => {
+                Change::QualityProtection { .. } => {
                     grants = true;
-                    crate::supported_temporary_keywords(keywords)
+                    true
+                }
+                change if change.grants_keywords() => {
+                    grants = true;
+                    crate::supported_temporary_keywords(&change.possible_keywords())
                 }
                 Change::SetPowerToughness { power, toughness } => {
                     base = Some((power, toughness));
@@ -764,8 +955,24 @@ impl Walk<'_, '_> {
                             .all(|amount| amount.as_fixed().is_some()),
                     }
                 }
-                // CR 113.10, 613.1f: a recipient loses every ability.
-                Change::RemoveAllAbilities {
+                // CR 613.1f: a quoted grant beside the setter's other parts,
+                // admitted as the resolving grant check admits it.
+                Change::GrantAbility { ability } => {
+                    grants = true;
+                    match ability {
+                        GrantedAbility::Activated(a) => {
+                            super::super::statics::granted_activated_supported(&Scope::Source, a)
+                        }
+                        GrantedAbility::Triggered(a) => {
+                            super::super::statics::granted_triggered_supported(None, a)
+                        }
+                        GrantedAbility::Mana(_) => false,
+                    }
+                }
+                // CR 113.10–11, 613.1f: remove all abilities or remove or forbid named keywords.
+                Change::RemoveKeywords { .. }
+                | Change::ForbidKeywords { .. }
+                | Change::RemoveAllAbilities {
                     except_own_grants: false,
                 } => {
                     removes = true;
@@ -780,17 +987,8 @@ impl Walk<'_, '_> {
         // CR 205.1a-b, 205.3d: creature subtypes belong to an animation or
         // to an announced creature ("becomes a blue Frog").
         let both_stats = matches!(base, Some((Some(_), Some(_))));
-        let crew = self.env.context == Context::Activated
-            && *what == SetExpr::source()
-            && animation == Some(true)
-            && subtypes.is_none()
-            && base.is_none();
-        let creature_target = match what {
-            SetExpr::One {
-                object: Ref::Target { slot },
-            } => self.creature_target(*slot)?,
-            _ => false,
-        };
+        let crew =
+            activated_source && animation == Some(true) && subtypes.is_none() && base.is_none();
         if (subtypes.is_some() && animation.is_none() && !creature_target)
             || (animation.is_some() && !both_stats && !crew)
             // One effect's grants and its ability loss apply together in
@@ -799,29 +997,7 @@ impl Walk<'_, '_> {
         {
             return unaudited("characteristic setter values or duration");
         }
-        if self.spell_target(what)? {
-            // CR 611.2c, 400.7a: a colour set on a spell lasts while it is on
-            // the stack and carries to the permanent it becomes; a later
-            // zone change ends it (CR 400.7).
-            if matches!(until, Until::AsLongAs { .. })
-                || !changes
-                    .iter()
-                    .all(|change| matches!(change, Change::Colors { .. }))
-            {
-                return unaudited("characteristic setter on a spell");
-            }
-            return Ok(());
-        }
-        if matches!(
-            what,
-            SetExpr::LiveResult {
-                zone: ResultZone::Battlefield,
-                ..
-            }
-        ) {
-            return Ok(());
-        }
-        self.audit_continuous_objects(what)
+        Ok(())
     }
 
     /// An announced spell, or a spell or permanent (CR 109.2-b).
@@ -846,13 +1022,15 @@ impl Walk<'_, '_> {
     /// [`ContinuousKind::admits_until`] says, on the
     /// source of an ability that functions on the battlefield (the
     /// incarnation it names, CR 400.7), one announced permanent, the
-    /// source's host or a checked board set. The keyword's own rules govern
-    /// its operation (CR 702).
-    fn audit_temporary_grant(
-        &self,
-        what: &SetExpr,
-        keywords: &[KeywordAbility],
-    ) -> Result<Tiers, KirError> {
+    /// source's host, a trigger's permanent or a checked board set.
+    /// The keyword's own rules govern its operation (CR 702).
+    fn audit_temporary_grant(&self, what: &SetExpr, changes: &[Change]) -> Result<Tiers, KirError> {
+        let granted = changes.iter().take_while(|c| c.grants_unquoted()).count();
+        let quotes = &changes[granted..];
+        let keywords: Vec<KeywordAbility> = changes[..granted]
+            .iter()
+            .flat_map(Change::possible_keywords)
+            .collect();
         // CR 113.6, 611.2c, 702.62a: only abilities functioning in
         // exile and markers read there can affect a live exiled result.
         if matches!(
@@ -862,13 +1040,19 @@ impl Walk<'_, '_> {
                 ..
             }
         ) {
-            return match keywords {
+            if changes
+                .iter()
+                .any(|c| matches!(c, Change::QualityProtection { .. }))
+            {
+                return unaudited("exiled card protection");
+            }
+            return match keywords.as_slice() {
                 [] | [KeywordAbility::Suspend] => Ok(Tiers::EXECUTES),
                 _ => unaudited("exiled card keywords"),
             };
         }
         // An empty list is a grant of quoted abilities alone.
-        if !keywords.is_empty() && !crate::supported_temporary_keywords(keywords) {
+        if !keywords.is_empty() && !crate::supported_temporary_keywords(&keywords) {
             return unaudited("keyword grant targets");
         }
         match what {
@@ -884,14 +1068,17 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
-            // CR 301.5f, 303.4m, 702.122b: the host or the paid ability's permanent.
+            // CR 301.5f, 303.4m: the source's host.
             SetExpr::One {
-                object:
-                    Ref::AttachedTo
-                    | Ref::EventObject {
-                        role: EventObjectRole::AbilitySource,
-                    },
+                object: Ref::AttachedTo,
             } => Ok(Tiers::EXECUTES),
+            // CR 702.122b: quoted abilities remain restricted to the
+            // permanent whose ability was paid for.
+            SetExpr::One {
+                object: Ref::EventObject { role },
+            } if quotes.is_empty() || *role == EventObjectRole::AbilitySource => {
+                self.audit_continuous_event_object(*role)
+            }
             // CR 608.2b: each announced permanent still legal as the effect
             // begins ("each gain double strike").
             SetExpr::Targets { slots } => {
@@ -901,10 +1088,7 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => {
-                Self::audited_filter(
-                    &ZoneExpr::Battlefield,
-                    &self.without_source_exclusion(filter)?,
-                )?;
+                self.resolving_board_filter(filter, false, &[])?;
                 Ok(Tiers::EXECUTES)
             }
             // CR 611.2c, 608.2c: "they" is the set an earlier continuous
@@ -921,7 +1105,10 @@ impl Walk<'_, '_> {
                 .get(*step as usize)
                 .and_then(Option::as_ref)
                 .and_then(|p| p.signature)
-                .is_some_and(|s| s.verb == EvaluatedVerb::Continuous) =>
+                .is_some_and(|s| {
+                    s.verb == EvaluatedVerb::Continuous
+                        || self.player_group.is_some() && s.verb == EvaluatedVerb::CreateTokens
+                }) =>
             {
                 Ok(Tiers::EXECUTES)
             }
@@ -946,6 +1133,18 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::Source,
             } => Ok(()),
+            // CR 400.7, 611.2c: every trigger alternative must name a
+            // battlefield incarnation. Resolution captures it only if still live.
+            SetExpr::One {
+                object: Ref::EventObject { role },
+            } if self.scan
+                || self
+                    .env
+                    .event
+                    .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
+            {
+                Ok(())
+            }
             SetExpr::One {
                 object: Ref::Target { slot },
             } if matches!(
@@ -961,10 +1160,7 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.bound_filter(
-                &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(filter)?,
-            ),
+            } => self.resolving_board_filter(filter, false, &self.bound),
             _ => unaudited("continuous effect objects"),
         }
     }
@@ -993,6 +1189,31 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         if *until != Until::EndOfTurn {
             return unaudited("prevention duration");
+        }
+        if matches!(prevention.to, Some(DamageTo::Attacked { .. })) {
+            return unaudited("attacked prevention recipient");
+        }
+        // CR 615.5: the follow-up may put counters on the shield's one
+        // announced recipient permanent.
+        if let Some(body) = &prevention.after {
+            let recipient = match &prevention.to {
+                Some(DamageTo::Ref {
+                    who: Ref::Target { slot },
+                }) if matches!(
+                    self.domain(*slot)?,
+                    TargetDomain::BattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldPermanent
+                ) =>
+                {
+                    vec![Ref::EventObject {
+                        role: EventObjectRole::Damaged,
+                    }]
+                }
+                _ => vec![],
+            };
+            if !prevention_follow_up_valid(body, &Ref::controller(self.env.context), &recipient) {
+                return unaudited("prevention follow-up");
+            }
         }
         let any_kind = matches!(
             prevention.kind,
@@ -1062,6 +1283,29 @@ impl Walk<'_, '_> {
             return unaudited("combat prohibition duration");
         }
         match (affects, restriction) {
+            (
+                CombatProhibitionScope::Target {
+                    target:
+                        SetExpr::Pool {
+                            pool:
+                                Ref::StepResult {
+                                    step,
+                                    role: StepRole::Objects,
+                                },
+                        },
+                },
+                R::AttackPlayer {
+                    player: Ref::BoundVar { id },
+                },
+            ) if self.player_group == Some(id)
+                && *until == Until::EndOfTurn
+                && self
+                    .step_projection(*step, StepRole::Objects)?
+                    .signature
+                    .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens) =>
+            {
+                Ok(())
+            }
             // CR 608.2b, 611.2c: one announced permanent with any printed
             // qualifier; the filter is rechecked as resolution starts, and
             // whether it is a creature is read as it would attack or block
@@ -1133,10 +1377,17 @@ impl Walk<'_, '_> {
             ) => Ok(()),
             // CR 611.2c, 109.5: a class read at each declaration, its "you"
             // the saved controller; it names no source object.
-            (CombatProhibitionScope::Matching { filter }, R::CantBlock)
-                if !filter.0.is_empty()
-                    && super::super::statics::declaration_pred_valid(filter)
-                    && !names_object(filter) =>
+            (
+                CombatProhibitionScope::Matching { filter },
+                R::CantAttack
+                | R::CantBlock
+                | R::CantAttackOrBlock
+                | R::CantBeBlocked
+                | R::AttackEachCombat
+                | R::AttackAsThoughNoDefender,
+            ) if !filter.0.is_empty()
+                && super::super::statics::declaration_pred_valid(filter)
+                && !names_object(filter) =>
             {
                 Ok(())
             }
@@ -1164,6 +1415,24 @@ impl Walk<'_, '_> {
             }) if self.permanent_target(*slot)? => Ok(()),
             InstallableRule::Activation(_) => unaudited("installed activation ban scope"),
             InstallableRule::Player(_) => Ok(()),
+            InstallableRule::PlayerKeywords { keywords, .. } => {
+                use crate::KeywordAbility::*;
+                if keywords.is_empty()
+                    || !keywords.windows(2).all(|pair| pair[0] < pair[1])
+                    || !keywords
+                        .iter()
+                        .all(|k| matches!(k, Hexproof | Shroud | ProtectionFromEverything))
+                {
+                    return unaudited("installed player keywords");
+                }
+                Ok(())
+            }
+            InstallableRule::MaximumHandSize { change, .. } => {
+                if matches!(change, HandSizeChange::Set { size } if size.is_negative()) {
+                    return unaudited("negative maximum hand size");
+                }
+                Ok(())
+            }
             InstallableRule::DamageCantBePrevented {
                 event:
                     DamageEvent {
@@ -1182,19 +1451,29 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             InstallableRule::SpellRule(_) => unaudited("installed spell rule scope"),
-            // CR 400.7, 502.3: one announced permanent, or the battlefield
-            // object its trigger event names.
+            // CR 400.7, 502.3: announced permanents, or the battlefield
+            // object the trigger event names.
             InstallableRule::UntapSkip {
-                affects: Ref::Target { slot },
+                affects: SetExpr::Targets { slots },
+                next: true,
+            } => self.battlefield_target_set(slots),
+            InstallableRule::UntapSkip {
+                affects:
+                    SetExpr::One {
+                        object: Ref::Target { slot },
+                    },
                 ..
             } if self.permanent_target(*slot)? => Ok(()),
             InstallableRule::UntapSkip {
-                affects: Ref::EventObject { role },
+                affects:
+                    SetExpr::One {
+                        object: Ref::EventObject { role },
+                    },
                 ..
             } if self
                 .env
                 .event
-                .is_some_and(|event| event.pattern().supplies_battlefield_object(*role)) =>
+                .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
             {
                 Ok(())
             }
@@ -1212,13 +1491,6 @@ impl Walk<'_, '_> {
         power: &Amount,
         toughness: &Amount,
     ) -> Result<Tiers, KirError> {
-        let permanent_target = |slot| -> Result<bool, KirError> {
-            Ok(matches!(
-                self.domain(slot)?,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ))
-        };
-
         // A fixed signed P/T modification of the exact source, announced
         // recipients or a board-wide set.
         if power.as_fixed().is_some() && toughness.as_fixed().is_some() {
@@ -1230,22 +1502,23 @@ impl Walk<'_, '_> {
                 SetExpr::One {
                     object: Ref::AttachedTo,
                 } => Ok(Tiers::EXECUTES),
-                // CR 702.83a, 603.10: the creature an attack event names
-                // ("that creature"), bound to the exact declared incarnation.
                 SetExpr::One {
-                    object: Ref::EventObject { .. },
-                } => Ok(Tiers::EXECUTES),
+                    object: Ref::EventObject { role },
+                } => self.audit_continuous_event_object(*role),
                 SetExpr::One {
                     object: Ref::Target { slot },
-                } => match permanent_target(*slot)? {
+                } => match self.permanent_target(*slot)? {
                     true => Ok(Tiers::ALL),
                     false => unaudited("pump target domain"),
                 },
+                SetExpr::EventMembers {
+                    role: EventObjectRole::Attacked,
+                } => Ok(Tiers::EXECUTES),
                 // CR 608.2b: each announced permanent still legal as the
                 // effect begins ("they each get").
                 SetExpr::Targets { slots } => {
                     for slot in slots {
-                        if !permanent_target(*slot)? {
+                        if !self.permanent_target(*slot)? {
                             return unaudited("pump target domain");
                         }
                     }
@@ -1257,11 +1530,8 @@ impl Walk<'_, '_> {
                 } => {
                     // CR 702.91a, 109.1: "each other": a permanent's own
                     // ability may exclude its exact source from the set.
-                    Self::audited_filter(
-                        &ZoneExpr::Battlefield,
-                        &self.without_source_exclusion(filter)?,
-                    )
-                    .map(|()| Tiers::EXECUTES)
+                    self.resolving_board_filter(filter, false, &[])
+                        .map(|()| Tiers::EXECUTES)
                 }
                 _ => unaudited("pump set"),
             };
@@ -1299,7 +1569,7 @@ impl Walk<'_, '_> {
                 } => self.env.context == Context::Activated,
                 SetExpr::One {
                     object: Ref::Target { slot },
-                } => permanent_target(*slot)?,
+                } => self.permanent_target(*slot)?,
                 // CR 107.3a, 611.2c: a board-wide set reads the announced
                 // X as the effect begins, like a resolution count.
                 SetExpr::Matching { .. } => return self.counted_pump_recipient(what),
@@ -1329,9 +1599,37 @@ impl Walk<'_, '_> {
                 ..
             } if self.target_has_facts(*slot) => {}
             Amount::Distinct { .. } if x.counts_graveyard_types() => {}
+            Amount::Var {
+                of:
+                    Ref::StepResult {
+                        role: StepRole::Amount,
+                        ..
+                    },
+            } => {}
             _ => self.audit_verb_amount(x)?,
         }
         self.counted_pump_recipient(what)
+    }
+
+    /// CR 611.2c, 613.4d: a P/T switch captures the exact source of an
+    /// ability or its announced permanents.
+    fn audit_switch(&self, what: &SetExpr) -> Result<(), KirError> {
+        let slots = match what {
+            SetExpr::One {
+                object: Ref::Source,
+            } if self.env.context != Context::Spell => return Ok(()),
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => std::slice::from_ref(slot),
+            SetExpr::Targets { slots } => slots,
+            _ => return unaudited("power and toughness switch recipient"),
+        };
+        for slot in slots {
+            if !self.permanent_target(*slot)? {
+                return unaudited("power and toughness switch recipient");
+            }
+        }
+        Ok(())
     }
 
     /// CR 608.2h, 611.2c: the recipients of a P/T change that reads a
@@ -1345,28 +1643,18 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::AttachedTo,
             } => Ok(Tiers::EXECUTES),
-            // CR 603.2, 608.2c, 608.2h: the creature an attack event names,
-            // bound to the exact declared incarnation.
             SetExpr::One {
-                object: Ref::EventObject { .. },
-            } => Ok(Tiers::EXECUTES),
+                object: Ref::EventObject { role },
+            } => self.audit_continuous_event_object(*role),
             SetExpr::One {
                 object: Ref::Target { slot },
-            } if matches!(
-                self.domain(*slot)?,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) =>
-            {
-                Ok(Tiers::EXECUTES)
-            }
+            } if self.permanent_target(*slot)? => Ok(Tiers::EXECUTES),
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => Self::audited_filter(
-                &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(filter)?,
-            )
-            .map(|()| Tiers::EXECUTES),
+            } => self
+                .resolving_board_filter(filter, false, &[])
+                .map(|()| Tiers::EXECUTES),
             _ => unaudited("counted pump recipient"),
         }
     }
@@ -1376,7 +1664,9 @@ impl Walk<'_, '_> {
 enum Shape<'a> {
     Control(&'a PlayerExpr),
     Pump(&'a Amount, &'a Amount),
-    Grant(&'a [KeywordAbility]),
+    /// CR 613.4d: [`ContinuousKind::Pump`]'s operand-free member.
+    Switch,
+    Grant,
     Setter,
 }
 
@@ -1387,10 +1677,8 @@ impl<'a> Shape<'a> {
         match changes {
             [Change::Controller { player }] => Self::Control(player),
             [Change::PowerToughness { power, toughness }] => Self::Pump(power, toughness),
-            [Change::AddKeywords { keywords }, ..] if ContinuousKind::grants(changes) => {
-                Self::Grant(keywords)
-            }
-            _ if ContinuousKind::grants(changes) => Self::Grant(&[]),
+            [Change::SwitchPowerToughness] => Self::Switch,
+            _ if ContinuousKind::grants(changes) => Self::Grant,
             _ => Self::Setter,
         }
     }
@@ -1421,7 +1709,12 @@ fn creature_subtypes(subtypes: &[String]) -> bool {
 fn capabilities(what: &SetExpr, changes: &[Change], until: &Until, out: &mut BTreeSet<Capability>) {
     for change in changes {
         match change {
-            Change::AddKeywords { keywords } => grant_capabilities(keywords, out),
+            Change::QualityProtection { .. } => {
+                out.insert(Capability::QualityProtectionV1);
+            }
+            change if change.grants_keywords() => {
+                grant_capabilities(&change.possible_keywords(), out)
+            }
             // CR 113.10a: the surface a static's activated grant names.
             Change::GrantAbility {
                 ability: GrantedAbility::Activated(_),
@@ -1437,7 +1730,7 @@ fn capabilities(what: &SetExpr, changes: &[Change], until: &Until, out: &mut BTr
         }
         // CR 611.2a-b: a pump or grant that outlives its turn names the
         // lasting resolved-characteristics surface.
-        (Shape::Pump(..) | Shape::Grant(_), _) if *until != Until::EndOfTurn => {
+        (Shape::Pump(..) | Shape::Grant, _) if *until != Until::EndOfTurn => {
             out.insert(Capability::ResolvedCharacteristicsV1);
         }
         (Shape::Pump(power, toughness), _)
@@ -1458,14 +1751,14 @@ fn capabilities(what: &SetExpr, changes: &[Change], until: &Until, out: &mut BTr
             out.insert(Capability::BoardWipesV1);
         }
         (
-            Shape::Grant(_),
+            Shape::Grant,
             SetExpr::One {
                 object: Ref::Source,
             },
         ) => {
             out.insert(Capability::ActivatedSourceKeywordGrantV1);
         }
-        (Shape::Setter, _) => {
+        (Shape::Setter | Shape::Switch, _) => {
             out.insert(Capability::ResolvedCharacteristicsV1);
         }
         _ => {}

@@ -1,28 +1,62 @@
 use super::*;
-use activation_payment::BoundPayment;
+use activation_payment::{BoundPayment, PaymentBinding};
 use mtg_contracts::kir::PlayerAction;
 
-/// CR 106.6: the purchase that owns this exact payment window.
+mod tap_keywords;
+pub(in crate::engine) use tap_keywords::{
+    TapKeywords, proposed_tap_keywords, spell_tap_keywords, tap_candidates_for,
+};
+
+/// CR 106.6: the purchase that owns this exact payment window. `x_cost`:
+/// the cost being paid contains {X} (CR 107.3, 601.2f).
 #[derive(Clone)]
 pub(in crate::engine) enum ManaUse {
-    Spell(Characteristics),
+    Spell {
+        spell: Characteristics,
+        x_cost: bool,
+    },
     Activation {
         source: Option<Characteristics>,
         battlefield: bool,
+        x_cost: bool,
     },
-    Resolution,
+    Resolution {
+        x_cost: bool,
+    },
 }
 
 impl ManaUse {
     pub(super) fn permits(&self, rule: &mtg_contracts::ManaUnitRule) -> bool {
-        match self {
-            Self::Spell(spell) => rule.permits_spell(spell),
-            Self::Activation {
-                source,
-                battlefield,
-            } => rule.permits_activation(source.as_ref(), *battlefield),
-            Self::Resolution => rule.permits_resolution_payment(),
+        let (Self::Spell { x_cost, .. }
+        | Self::Activation { x_cost, .. }
+        | Self::Resolution { x_cost }) = self;
+        (*x_cost && rule.permits_cost_with_x())
+            || match self {
+                Self::Spell { spell, .. } => rule.permits_spell(spell),
+                Self::Activation {
+                    source,
+                    battlefield,
+                    ..
+                } => rule.permits_activation(source.as_ref(), *battlefield),
+                Self::Resolution { .. } => rule.permits_resolution_payment(),
+            }
+    }
+}
+
+/// CR 106.6: the pool, production offers and viewer hint belong to the
+/// same payment, including a mana ability nested inside another payment.
+pub(super) fn payment_use(txn: &RulesTxn) -> Result<ManaUse, String> {
+    match &txn.state.rules.frame {
+        Frame::Mana { .. } | Frame::SpendMana { .. } => txn.announced_mana_use(txn.top()?),
+        Frame::ManaAbility { activation } => txn.activation_mana_use(activation.source, None),
+        Frame::ResolutionPayment { payment, .. } => {
+            resolution_payment::resolution_use(txn, payment)
         }
+        Frame::SpecialAction { payment } => {
+            face_down::special_action_use(txn, payment.kind, payment.object)
+        }
+        Frame::DeclarationPayment { .. } => Ok(declaration_cost::DECLARATION_USE),
+        _ => Err("missing mana payment frame".into()),
     }
 }
 
@@ -94,7 +128,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn announcement_life_cost(&self, stack: &StackInstance) -> Result<Quantity, String> {
+    pub(super) fn announcement_life_cost(&self, stack: &StackInstance) -> Result<Quantity, String> {
         announcement_life_cost(self, stack)
     }
 
@@ -136,13 +170,14 @@ impl RulesTxn {
         announced_mana_use(self, stack)
     }
 
+    /// A mana ability, or an activation quoted before X: no {X} is paid.
     #[inline]
     pub(super) fn activation_mana_use(
         &self,
         source: ObjectId,
         last: Option<&ObjectBefore>,
     ) -> Result<ManaUse, String> {
-        activation_mana_use(self, source, last)
+        activation_mana_use(self, source, last, false)
     }
 
     #[inline]
@@ -178,6 +213,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn resolve_restricted_spend(
+        &self,
+        player: PlayerId,
+        use_on: ManaUse,
+        selected: &[mtg_view::RestrictedSpend],
+    ) -> Result<Vec<RestrictedMana>, String> {
+        resolve_restricted_spend(self, player, use_on, selected)
+    }
+
+    #[inline]
     fn delve_candidates(&self, entry: &StackInstance) -> Result<Vec<ObjectId>, String> {
         delve_candidates(self, entry)
     }
@@ -187,19 +232,11 @@ impl RulesTxn {
     // The permanent's own tap abilities and summoning sickness are irrelevant.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
-    fn tap_payment_candidates(
+    pub(super) fn tap_payment_candidates(
         &self,
         entry: &StackInstance,
-    ) -> Result<Vec<(ObjectId, Vec<Color>)>, String> {
+    ) -> Result<Vec<(ObjectId, Vec<mtg_view::TapPay>)>, String> {
         tap_payment_candidates(self, entry)
-    }
-
-    #[inline]
-    pub(super) fn tap_payment_decision(
-        &self,
-        cast: &Casting,
-    ) -> Result<Option<Decision<Rules>>, String> {
-        tap_payment_decision(self, cast)
     }
 
     #[inline]
@@ -274,9 +311,9 @@ impl RulesTxn {
     pub(super) fn payment_step_with_objects(
         &mut self,
         cast: Casting,
-        selected: &[ObjectId],
+        binding: &PaymentBinding,
     ) -> Result<(), String> {
-        payment_step_with_objects(self, cast, selected)
+        payment_step_with_objects(self, cast, binding)
     }
 
     #[inline]
@@ -298,12 +335,12 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn cast_spending_prevents_countering(
+    pub(super) fn cast_spending_riders(
         &self,
         stack: &StackInstance,
         cast: &Casting,
-    ) -> Result<bool, String> {
-        cast_spending_prevents_countering(self, stack, cast)
+    ) -> Result<SpentRiders, String> {
+        cast_spending_riders(self, stack, cast)
     }
 
     // CR 601.2i: announce the cast once all payments settle. The caller
@@ -314,49 +351,22 @@ impl RulesTxn {
         &mut self,
         stack: &StackInstance,
         cast: &Casting,
-        uncounterable: bool,
+        riders: SpentRiders,
     ) -> Result<(), String> {
-        finish_paid_cast(self, stack, cast, uncounterable)
+        finish_paid_cast(self, stack, cast, riders)
     }
 }
 
 fn announcement_life_cost(txn: &RulesTxn, stack: &StackInstance) -> Result<Quantity, String> {
     let mut life = phyrexian_life(&stack.hybrid_colors);
-    // CR 107.3a, 601.2f: a required life payment; its X counts once announced.
-    if stack.kind.is_spell() && !txn.is_spell_copy(stack) {
-        for amount in txn
-            .program_for(stack)?
-            .additional_costs
-            .iter()
-            .filter_map(CostTerm::life)
-        {
-            match amount {
-                CostQuantity::Fixed(amount) => life.add(amount),
-                CostQuantity::X => life.add(stack.x.as_ref().unwrap_or(&Quantity::zero())),
-            }
-        }
-    }
-    // CR 119.4, 601.2b: the life an announced declaration pays.
-    if stack.kind.is_spell()
-        && !txn.is_spell_copy(stack)
-        && let Some(selected) = &stack.selected_additional_costs
-    {
-        for cost in txn.optional_cost_declarations(stack)? {
-            if selected.contains(&cost.identity) {
-                for amount in cost.terms.iter().filter_map(CostTerm::life) {
-                    life.add(amount);
-                }
-            }
-        }
-    }
-    if stack.kind.is_spell()
-        && stack.uses_printed_graveyard_route()
-        && let Some(amount) = txn
-            .stack_definition(stack)?
-            .graveyard_costs
-            .iter()
-            .find_map(CostTerm::life)
-    {
+    // CR 601.2f–h, 602.2b: read the same terms as BoundPayment. In
+    // particular, producing mana cannot reprice a locked life payment.
+    let terms = if stack.kind.is_spell() {
+        txn.spell_cost_terms(stack)?
+    } else {
+        txn.locked_activation_terms(stack)?.0
+    };
+    for amount in terms.iter().filter_map(CostTerm::life) {
         life.add(amount);
     }
     Ok(life)
@@ -367,7 +377,7 @@ fn life_x_limit(txn: &RulesTxn, stack: &StackInstance) -> Result<Option<Quantity
         || !program
             .additional_costs
             .iter()
-            .any(SpellCostTerm::announces_x)
+            .any(|term| matches!(term.life(), Some(CostQuantity::X)))
     {
         return Ok(None);
     }
@@ -406,12 +416,50 @@ fn mana_payment_pool(
         .restricted_mana
         .iter()
         .filter(|unit| use_on.permits(&unit.restriction))
-        .cloned()
+        .map(|unit| effects::display::format_restricted_mana(unit, player, player))
         .collect();
     Ok(ManaPool {
         unrestricted: payer.mana.clone(),
         restricted,
     })
+}
+fn resolve_restricted_spend(
+    txn: &RulesTxn,
+    player: PlayerId,
+    use_on: ManaUse,
+    selected: &[mtg_view::RestrictedSpend],
+) -> Result<Vec<RestrictedMana>, String> {
+    if selected.is_empty() {
+        return Ok(vec![]);
+    }
+    let payer = &txn.state.rules.players[player.0 as usize];
+    let eligible: Vec<&RestrictedMana> = payer
+        .restricted_mana
+        .iter()
+        .filter(|unit| use_on.permits(&unit.restriction))
+        .collect();
+    let mut out = Vec::with_capacity(selected.len());
+    let mut seen = BTreeSet::new();
+    for spend in selected {
+        if spend.amount <= Quantity::zero() {
+            return Err("restricted spend must be positive".into());
+        }
+        if !seen.insert(spend.bucket) {
+            return Err("duplicate restricted mana bucket".into());
+        }
+        let unit = eligible
+            .get(spend.bucket as usize)
+            .ok_or("restricted mana bucket out of range")?;
+        if spend.amount > unit.amount {
+            return Err("insufficient restricted mana".into());
+        }
+        out.push(RestrictedMana {
+            color: unit.color,
+            amount: spend.amount.clone(),
+            restriction: unit.restriction.clone(),
+        });
+    }
+    Ok(out)
 }
 fn can_pay_for(
     txn: &RulesTxn,
@@ -428,15 +476,26 @@ fn can_pay_for(
 }
 fn announced_mana_use(txn: &RulesTxn, stack: &StackInstance) -> Result<ManaUse, String> {
     Ok(if stack.kind.is_spell() {
-        ManaUse::Spell(txn.derived_characteristics_with_sources(stack.source_id()?, None)?)
+        ManaUse::Spell {
+            spell: txn.derived_characteristics_with_sources(stack.source_id()?, None)?,
+            // CR 107.3b: only the printed mana cost carries the spell's {X};
+            // additional and alternative costs with {X} do not compile.
+            x_cost: txn.stack_definition(stack)?.announces_x() && stack.play_cost.is_printed(),
+        }
     } else {
-        txn.activation_mana_use(stack.source_id()?, stack.source_facts.as_ref())?
+        activation_mana_use(
+            txn,
+            stack.source_id()?,
+            stack.source_facts.as_ref(),
+            txn.entry_activated(stack)?.x_mana > 0,
+        )?
     })
 }
-fn activation_mana_use(
+pub(super) fn activation_mana_use(
     txn: &RulesTxn,
     source: ObjectId,
     last: Option<&ObjectBefore>,
+    x_cost: bool,
 ) -> Result<ManaUse, String> {
     let (source, battlefield) = match txn.current(source) {
         Ok(object) => (
@@ -448,6 +507,7 @@ fn activation_mana_use(
     Ok(ManaUse::Activation {
         source,
         battlefield,
+        x_cost,
     })
 }
 fn can_pay_announced(
@@ -480,23 +540,20 @@ fn validate_spending(
     spending: &BTreeMap<Color, Quantity>,
     restricted: &[RestrictedMana],
 ) -> Result<(), String> {
-    let pool = txn.mana_payment_pool(player, use_on)?;
-    let pay = if restricted.is_empty() {
-        PayAnswer::Spend {
-            unrestricted: spending.clone(),
-        }
-    } else {
-        PayAnswer::SpendRestricted {
-            unrestricted: spending.clone(),
-            restricted: restricted.to_vec(),
-        }
-    };
-    Shape::Pay {
-        cost: cost.clone(),
-        pool,
-        step: PayStep::Spend,
+    let payer = &txn.state.rules.players[player.0 as usize];
+    mtg_view::subtract_selected_mana(payer.mana.clone(), spending)?;
+    let eligible: Vec<RestrictedMana> = payer
+        .restricted_mana
+        .iter()
+        .filter(|unit| use_on.permits(&unit.restriction))
+        .cloned()
+        .collect();
+    mtg_view::subtract_restricted_mana(eligible, restricted)?;
+    let mut total = spending.clone();
+    for unit in restricted {
+        total.entry(unit.color).or_default().add(&unit.amount);
     }
-    .check(&Answer::Pay { pay })
+    mtg_view::validate_selected_mana_cost(cost, &total)
 }
 fn delve_candidates(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ObjectId>, String> {
     if !entry.kind.is_spell()
@@ -522,129 +579,8 @@ fn delve_candidates(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ObjectI
 fn tap_payment_candidates(
     txn: &RulesTxn,
     entry: &StackInstance,
-) -> Result<Vec<(ObjectId, Vec<Color>)>, String> {
-    if !entry.kind.is_spell() {
-        return Ok(vec![]);
-    }
-    let definition = txn.stack_definition(entry)?;
-    let kind = match (definition.convoke, definition.improvise) {
-        (true, false) => CardKind::Creature,
-        (false, true) => CardKind::Artifact,
-        _ => return Ok(vec![]),
-    };
-    let mut candidates = vec![];
-    for object in txn.state.rules.objects.values().filter(|object| {
-        object.present_on_battlefield() && object.controller == entry.controller && !object.tapped
-    }) {
-        let characteristics = txn.derived_characteristics_with_sources(object.id, None)?;
-        if characteristics.has_type(kind) {
-            let colors = if definition.convoke {
-                characteristics.colors.clone()
-            } else {
-                vec![]
-            };
-            candidates.push((object.id, colors));
-        }
-    }
-    Ok(candidates)
-}
-fn tap_payment_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decision<Rules>>, String> {
-    if cast.tap_payment.is_some() {
-        return Ok(None);
-    }
-    let entry = txn.top()?;
-    let eligible = txn.tap_payment_candidates(entry)?;
-    if eligible.is_empty() {
-        return Ok(None);
-    }
-    let cost = &entry.total_cost;
-    let available = txn
-        .mana_payment_pool(entry.controller, txn.announced_mana_use(entry)?)?
-        .available();
-    // The pool already pays: no tap choice is asked (CR 702.51a lets it tap none).
-    if mtg_contracts::mana_spend::payment(cost, &available).is_some() {
-        return Ok(None);
-    }
-    let mut total_due = cost.generic.clone();
-    total_due.add(&Quantity::from(cost.colored.len() as i64));
-    for n in available.values() {
-        total_due.subtract(n);
-    }
-    let Some(minimum) = total_due.max(Quantity::zero()).to_u32() else {
-        return Ok(None);
-    };
-    let mut candidates: Vec<_> = eligible
-        .iter()
-        .map(|(object, _)| Candidate::Object { object: *object })
-        .collect();
-    let mut slots = vec![];
-    for color in cost.colored.iter().copied().collect::<BTreeSet<_>>() {
-        let allowed: Vec<u32> = eligible
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, colors))| color != Color::C && colors.contains(&color))
-            .map(|(index, _)| index as u32)
-            .collect();
-        let symbols = cost
-            .colored
-            .iter()
-            .filter(|&&symbol| symbol == color)
-            .count() as u32;
-        let available_count = available
-            .get(&color)
-            .cloned()
-            .unwrap_or_default()
-            .to_u32()
-            .unwrap_or(u32::MAX);
-        let min = symbols.saturating_sub(available_count);
-        let max = symbols.min(allowed.len() as u32);
-        if min > max {
-            return Ok(None);
-        }
-        if max > 0 {
-            let subject = candidates.len() as u32;
-            candidates.push(Candidate::Color { color });
-            slots.push(Slot {
-                role: SlotRole::Choice,
-                subject: Some(subject),
-                allowed,
-                min,
-                max,
-                repeat: false,
-            });
-        }
-    }
-    if cost.generic > Quantity::zero() {
-        let max = (eligible.len() as u32).min(cost.generic.to_u32().unwrap_or(u32::MAX));
-        slots.push(Slot {
-            role: SlotRole::Choice,
-            subject: None,
-            allowed: (0..eligible.len() as u32).collect(),
-            min: 0,
-            max,
-            repeat: false,
-        });
-    }
-    if slots.is_empty() || distinct_payment_choices(&slots, minimum, minimum).is_none() {
-        return Ok(None);
-    }
-    let rules = vec![
-        JointRule::Distinct {
-            slots: (0..slots.len() as u32).collect(),
-        },
-        JointRule::Total {
-            min: minimum,
-            max: eligible.len() as u32,
-        },
-    ];
-    Ok(Some(txn.decision(
-        entry.controller,
-        Reason::ChosenObjectCost {
-            action: CostChoiceAction::Tap,
-        },
-        candidates,
-        Shape::Pick { slots, rules },
-    )))
+) -> Result<Vec<(ObjectId, Vec<mtg_view::TapPay>)>, String> {
+    tap_candidates_for(txn, entry.controller, spell_tap_keywords(txn, entry)?)
 }
 fn mana_due(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<ManaCost, String> {
     let mut cost = entry.total_cost.clone();
@@ -662,25 +598,17 @@ fn mana_due(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<Man
     if let Some(selected) = &cast.tap_payment {
         let eligible: BTreeMap<_, _> = txn.tap_payment_candidates(entry)?.into_iter().collect();
         let mut used = BTreeSet::new();
-        for (object, color) in selected {
-            let colors = eligible
+        for (object, pay) in selected {
+            let pays = eligible
                 .get(object)
                 .ok_or("ineligible tap payment permanent")?;
             if !used.insert(object) {
                 return Err("duplicate tap payment permanent".into());
             }
-            match color {
-                Some(color) if *color != Color::C && colors.contains(color) => {
-                    let index = cost
-                        .colored
-                        .iter()
-                        .position(|symbol| symbol == color)
-                        .ok_or("unmatched tap payment color")?;
-                    cost.colored.remove(index);
-                }
-                None if cost.generic > Quantity::zero() => cost.generic.subtract(&1.into()),
-                _ => return Err("invalid tap payment".into()),
+            if !pays.contains(pay) {
+                return Err("invalid tap payment".into());
             }
+            pay.symbol.deduct(&mut cost)?;
         }
     }
     Ok(cost)
@@ -717,7 +645,7 @@ fn delve_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decision<Rule
             entry.controller,
             Reason::ChosenObjectCost {
                 action: CostChoiceAction::Exile {
-                    from: mtg_contracts::CostCardZone::Graveyard,
+                    from: mtg_view::CostZone::Graveyard,
                 },
             },
             candidates
@@ -743,19 +671,21 @@ fn quote_finish_spell_mana(txn: &RulesTxn, viewer: PlayerId) -> Result<bool, Str
         Frame::SpendMana { .. }
     ))
 }
-fn finish_mana_frame(txn: &RulesTxn, cast: Casting) -> Result<Frame, String> {
+fn finish_mana_frame(txn: &RulesTxn, mut cast: Casting) -> Result<Frame, String> {
     let stack = txn.top()?;
     Ok(
         if txn
             .mode_payment_objects(stack)?
-            .is_none_or(|(cost, eligible)| eligible.len() >= cost.count as usize)
+            .is_none_or(|(cost, eligible)| eligible.len() >= cost.least_count())
             && txn.can_pay_life(stack.controller, &phyrexian_life(&stack.hybrid_colors))?
             && (txn.delve_decision(&cast)?.is_some()
-                || txn.tap_payment_decision(&cast)?.is_some()
-                || txn.can_pay_announced(stack, &stack.total_cost)?)
+                || txn.can_pay_announced(stack, &txn.mana_due(stack, &cast)?)?)
         {
             Frame::SpendMana { cast }
         } else {
+            // CR 734.1: the taps are only reservations. Drop them before
+            // reversal, leaving actual mana receipts to the normal undo path.
+            cast.tap_payment = None;
             Frame::Payment { cast, order: None }
         },
     )
@@ -794,45 +724,22 @@ fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
         txn.rules_mut().frame = Frame::SpendMana { cast };
         return Ok(());
     }
-    if let Answer::Pick { picks } = &input.answer
-        && let Some(decision) = txn.tap_payment_decision(&cast)?
-        && let Shape::Pick { slots, .. } = &decision.shape
-    {
-        let mut selected = vec![];
-        for (slot, choices) in slots.iter().zip(picks) {
-            let color = if let Some(index) = slot.subject {
-                let Candidate::Color { color } = decision.candidate(index)? else {
-                    return Err("invalid tap payment symbol".into());
-                };
-                Some(*color)
-            } else {
-                None
-            };
-            for &index in choices {
-                let Candidate::Object { object } = decision.candidate(index)? else {
-                    return Err("invalid tap payment choice".into());
-                };
-                selected.push((*object, color));
-            }
-        }
-        cast.tap_payment = Some(selected);
-        txn.mana_due(txn.top()?, &cast)?;
-        txn.rules_mut().frame = Frame::SpendMana { cast };
-        return Ok(());
-    }
     let Answer::Pay { pay } = &input.answer else {
         return Err("expected mana spending".into());
     };
     let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
+    let stack = txn.top()?;
+    let resolved =
+        txn.resolve_restricted_spend(stack.controller, txn.announced_mana_use(stack)?, restricted)?;
     cast.spending = Some(unrestricted.clone());
-    cast.spending_restricted = restricted.to_vec();
+    cast.spending_restricted = resolved;
     enter_spent_stage(txn, cast)
 }
 /// The cost stage after the mana spend is chosen.
 fn spent_frame(txn: &RulesTxn, cast: Casting) -> Result<Frame, String> {
     Ok(
         if txn.invocation_chosen_cost(txn.top()?)?.is_some()
-            || txn.invocation_counter_placement(txn.top()?)?.is_some()
+            || txn.invocation_counter_term(txn.top()?)?.is_some()
         {
             RulesTxn::chosen_cost_frame(cast)
         } else if txn.invocation_sacrifice(txn.top()?).is_some() {
@@ -845,9 +752,9 @@ fn spent_frame(txn: &RulesTxn, cast: Casting) -> Result<Frame, String> {
 /// CR 601.2g-h: a {0} total with no card alternatives has nothing to
 /// produce or spend, so its mana window offers no decision.
 fn free_mana(txn: &RulesTxn, cast: &Casting) -> Result<bool, String> {
-    Ok(txn.mana_due(txn.top()?, cast)? == zero_mana_cost()
+    Ok(cast.tap_payment.is_none()
+        && txn.mana_due(txn.top()?, cast)? == zero_mana_cost()
         && txn.delve_decision(cast)?.is_none()
-        && txn.tap_payment_decision(cast)?.is_none()
         && matches!(
             finish_mana_frame(txn, cast.clone())?,
             Frame::SpendMana { .. }
@@ -868,14 +775,14 @@ fn enter_spent_stage(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     }
 }
 fn payment_step(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
-    txn.payment_step_with_objects(cast, &[])
+    txn.payment_step_with_objects(cast, &PaymentBinding::default())
 }
 fn payment_step_with_objects(
     txn: &mut RulesTxn,
     cast: Casting,
-    selected: &[ObjectId],
+    binding: &PaymentBinding,
 ) -> Result<(), String> {
-    txn.start_stack_payment(cast, selected)
+    txn.start_stack_payment(cast, binding)
 }
 fn finish_announcement_payment(
     txn: &mut RulesTxn,
@@ -902,7 +809,7 @@ fn finish_announcement_payment(
                 "activation costs no longer payable"
             } else if txn
                 .mode_payment_objects(txn.top()?)?
-                .is_some_and(|(cost, eligible)| eligible.len() < cost.count as usize)
+                .is_some_and(|(cost, eligible)| eligible.len() < cost.least_count())
             {
                 "mode-cost objects no longer payable"
             } else if txn.can_pay_life(
@@ -941,15 +848,17 @@ fn stack_spell_payment(
         || !txn.can_pay_announced(stack, &cost)?
         || txn
             .mode_payment_objects(stack)?
-            .is_some_and(|(cost, eligible)| eligible.len() < cost.count as usize)
+            .is_some_and(|(cost, eligible)| eligible.len() < cost.least_count())
     {
         return Ok(None);
     }
-    txn.check_sacrifice_payment(stack, cast)?;
+    if !txn.sacrifice_payable(stack, cast) {
+        return Ok(None);
+    }
     let mut terms = txn.spell_cost_terms(stack)?;
     let subjects = if let Some(chosen) = txn.invocation_chosen_cost(stack)? {
         if !txn.chosen_cost_payable(player, source, &chosen, false, selected)? {
-            return Err("chosen-object cost is not payable".into());
+            return Ok(None);
         }
         // Retrace and escape provide the chosen term at invocation.
         if !terms
@@ -1011,33 +920,64 @@ fn stack_spell_payment(
         },
         fixed,
         phyrexian_life(&stack.hybrid_colors),
-        subjects,
+        PaymentBinding::objects(subjects.to_vec()),
     )))
 }
-fn cast_spending_prevents_countering(
+/// CR 106.6: what the units spent on a cast spell do to it.
+#[derive(Default)]
+pub(super) struct SpentRiders {
+    /// CR 101.2: the spell can't be countered.
+    pub(super) uncounterable: bool,
+    /// CR 106.6a: each entry-counter rider, once per unit spent.
+    pub(super) entry_counters: Vec<ManaEntryCounters>,
+}
+
+fn cast_spending_riders(
     txn: &RulesTxn,
     stack: &StackInstance,
     cast: &Casting,
-) -> Result<bool, String> {
-    Ok(match txn.announced_mana_use(stack)? {
-        ManaUse::Spell(spell) => cast
-            .spending_restricted
-            .iter()
-            .any(|unit| unit.restriction.prevents_countering(&spell)),
-        _ => false,
-    })
+) -> Result<SpentRiders, String> {
+    if !stack.kind.is_spell() {
+        return Ok(SpentRiders::default());
+    }
+    let ManaUse::Spell { spell, .. } = txn.announced_mana_use(stack)? else {
+        return Ok(SpentRiders::default());
+    };
+    // CR 903.3d: casting a commander is a spell that is a commander; "your"
+    // commander is one its caster owns.
+    let commander =
+        txn.state.rules.commanders.owner(stack.source_id()?.card) == Some(stack.controller);
+    let mut riders = SpentRiders::default();
+    for unit in &cast.spending_restricted {
+        riders.uncounterable |= unit.restriction.prevents_countering(&spell);
+        if let Some((kind, amount)) = unit.restriction.entry_counters(&spell, commander) {
+            riders.entry_counters.push(ManaEntryCounters {
+                kind: kind.clone(),
+                amount: amount.clone(),
+                units: unit.amount.clone(),
+            });
+        }
+    }
+    Ok(riders)
 }
 fn finish_paid_cast(
     txn: &mut RulesTxn,
     stack: &StackInstance,
     cast: &Casting,
-    uncounterable: bool,
+    riders: SpentRiders,
 ) -> Result<(), String> {
-    txn.rules_mut()
-        .stack
-        .last_mut()
-        .ok_or("missing stack")?
-        .mana_uncounterable = uncounterable;
+    let entry = txn.rules_mut().stack.last_mut().ok_or("missing stack")?;
+    entry.mana_uncounterable = riders.uncounterable;
+    entry.mana_entry_counters = riders.entry_counters;
+    // CR 723.3c, 601.2i: an abandoned proposal never reaches this point.
+    if stack.play_permission == Some(casting::PlayPermissionId::Prepare) {
+        let source = txn.state.rules.tokens[&stack.source_id()?.card].source;
+        if let Some(permanent) = txn.rules_mut().objects.get_mut(&source.card)
+            && permanent.id == source
+        {
+            permanent.designations.prepared = false;
+        }
+    }
     txn.record_event(Event::SpellCast { stack_id: stack.id })?;
     txn.finish_target_triggers(stack.id)?;
     txn.record_cast_history(

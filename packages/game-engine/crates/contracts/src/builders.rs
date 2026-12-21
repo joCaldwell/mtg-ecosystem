@@ -62,11 +62,33 @@ impl TargetSpec {
             .flat_map(kir::Pred::computed_bounds)
     }
 
-    pub fn mana_value_at_most_announced_x(&self) -> bool {
-        self.filter
-            .as_ref()
-            .and_then(|filter| filter.predicate.as_ref())
-            .is_some_and(|predicate| predicate.0.iter().any(kir::mana_value_at_most_announced_x))
+    pub(crate) fn has_announced_x_bound(&self) -> bool {
+        self.computed_bounds().any(kir::bound_reads_announced_x)
+    }
+
+    /// CR 601.2b-c: how a graveyard target's mana value compares with X,
+    /// when it needs an X of at least that mana value. Its cards supply a
+    /// minimum for choosing X before announcing targets.
+    pub fn announced_x_mana_value(&self) -> Option<kir::Cmp> {
+        let graveyard = matches!(
+            self.domain,
+            TargetDomain::OwnGraveyardCard
+                | TargetDomain::OwnGraveyardCreatureCard
+                | TargetDomain::GraveyardCard { .. }
+        );
+        let predicate = self.filter.as_ref().filter(|_| graveyard)?;
+        predicate
+            .predicate
+            .iter()
+            .flat_map(|p| &p.0)
+            .find_map(|atom| match atom {
+                kir::Atom::ManaValue { cmp, value }
+                    if *cmp != kir::Cmp::AtLeast && value.is_announced_x() =>
+                {
+                    Some(*cmp)
+                }
+                _ => None,
+            })
     }
 
     /// CR 601.2c, 115.1: the controller announces one target for `slot` as the
@@ -74,6 +96,7 @@ impl TargetSpec {
     pub fn new(slot: u32, selection_id: impl Into<String>, domain: TargetDomain) -> Self {
         Self {
             slot,
+            mode: None,
             selection_id: selection_id.into(),
             chooser: Chooser::Controller,
             stage: EvaluationStage::Announcement,
@@ -111,15 +134,49 @@ impl SpellProgram {
             .count()
     }
 
-    /// CR 115.3, 608.2b: one instruction acts on every announced battlefield
+    /// CR 115.3, 608.2b: one instruction acts on every announced
     /// target as one set ("destroy target A and up to one other target B").
     /// An unchosen or illegal optional slot leaves the set smaller; it does
-    /// not skip the instruction.
+    /// not skip the instruction. With a variable number of targets, a
+    /// sequence's one step that reads them may be that action: the other
+    /// steps read its result, which may be empty (CR 608.2c, 608.2h).
     pub fn whole_target_set(&self, node: &kir::Node) -> bool {
-        self.targets
-            .iter()
-            .all(|target| target.domain.is_battlefield_permanent())
-            && node.batches_targets(self.targets.len())
+        let node = match node {
+            kir::Node::Seq(steps) if self.variable_target_count.is_some() => {
+                let Some(step) = kir::Node::sole_target_reader(steps) else {
+                    return false;
+                };
+                step
+            }
+            node => node,
+        };
+        // CR 701.24d: a shuffle of cards in your graveyard still
+        // names your library when no cards were chosen.
+        let shuffle = matches!(
+            node.verb(),
+            Some(kir::Verb::Move {
+                to: kir::Destination::OwnerLibraryShuffled,
+                ..
+            })
+        );
+        // CR 608.2f: creature cards returned from your graveyard to the
+        // battlefield enter together.
+        let reanimate = matches!(
+            node.verb(),
+            Some(kir::Verb::Move {
+                to: kir::Destination::Battlefield { .. },
+                ..
+            })
+        );
+        self.targets.iter().all(|target| {
+            target.domain.is_battlefield_permanent()
+                || shuffle
+                    && matches!(
+                        target.domain,
+                        TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
+                    )
+                || reanimate && target.domain == TargetDomain::OwnGraveyardCreatureCard
+        }) && node.batches_targets(self.targets.len())
     }
 
     /// The variable bound for a single simultaneous target occurrence.
@@ -160,6 +217,9 @@ impl SpellProgram {
             Some(kir::VariableTargetCount::X) => (x?, x?),
             // Each pick is optional; one per player is checked per pick.
             Some(kir::VariableTargetCount::PerPlayer { .. }) => (0, eligible),
+            // CR 601.2c: announcement caps the pick at the computed count
+            // (core `target_decision`); afterwards any announced tuple holds.
+            Some(kir::VariableTargetCount::Computed { .. }) => (0, eligible),
             None => (required, self.targets.len() as u32),
         })
     }
@@ -201,6 +261,7 @@ impl SpellProgram {
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
             variable_target_count: None,
+            division: None,
             targets: vec![],
             instructions: vec![],
         }
@@ -242,6 +303,7 @@ impl kir::Node {
             }),
         });
         kir::Node::Delayed {
+            capture_target: event.watched_target(),
             event,
             capture_from: None,
             capture_event_object: None,
@@ -272,12 +334,42 @@ impl kir::Node {
             ),
             capture_from: None,
             capture_event_object: None,
+            capture_target: None,
             program: Box::new(body),
         }
     }
 }
 
 impl TriggeredAbility {
+    /// CR 702.21a: ward, whether printed, granted or part of face-down values.
+    pub fn ward(payment: kir::ResolutionCost, block: u32) -> Self {
+        use kir::{Node, PlayerExpr, Pred, Ref, TargetingKind, Verb};
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        program.instructions.push(Instruction::Kernel {
+            source_block: block,
+            node: Node::UnlessPays {
+                payer: PlayerExpr::ControllerOf {
+                    object: Ref::EventStackObject,
+                },
+                payment,
+                node: Box::new(Node::Do(Verb::Counter {
+                    what: Ref::EventStackObject,
+                })),
+            },
+        });
+        Self {
+            chapter: None,
+            modal: None,
+            functioning_zone: FunctioningZone::Battlefield,
+            condition: TriggerCondition::on(kir::EventPattern::BecomesTarget {
+                object: Pred::source(),
+                by: PlayerExpr::opponents(Context::Triggered),
+                kind: TargetingKind::SpellOrAbility,
+            }),
+            program,
+        }
+    }
+
     /// CR 702.74a: "When this permanent enters, if its evoke cost was paid,
     /// its controller sacrifices it." The keyword line `block` prints it.
     pub fn evoke_sacrifice(block: u32) -> Self {
@@ -290,7 +382,6 @@ impl TriggeredAbility {
                 },
                 count: Some(kir::Amount::fixed(1)),
                 what: kir::SetExpr::source(),
-                greatest_power: false,
             }),
         });
         Self {
@@ -304,7 +395,8 @@ impl TriggeredAbility {
                 ),
                 match_if: None,
                 once_each_turn: false,
-                your_turn: false,
+                action_once_each_turn: false,
+                turn: None,
             },
             program,
         }
@@ -328,7 +420,6 @@ impl TriggeredAbility {
                     player: you,
                     count: Some(kir::Amount::fixed(1)),
                     what: kir::SetExpr::source(),
-                    greatest_power: false,
                 })),
             },
         });
@@ -348,7 +439,8 @@ impl TriggeredAbility {
                 }),
                 match_if: None,
                 once_each_turn: false,
-                your_turn: false,
+                action_once_each_turn: false,
+                turn: None,
             },
             program,
         }
@@ -361,9 +453,11 @@ impl TriggeredAbility {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::act(
             kir::Verb::RemoveCounters {
-                from: kir::Ref::Source,
-                counter: kir::CounterKind::Time,
-                amount: Quantity::from(1),
+                from: kir::SetExpr::One {
+                    object: kir::Ref::Source,
+                },
+                counter: Some(kir::CounterKind::Time),
+                amount: Some(Quantity::from(1)),
             },
             block,
         ));
@@ -505,7 +599,8 @@ impl TriggeredAbility {
                 intervening_if,
                 match_if: None,
                 once_each_turn: false,
-                your_turn: false,
+                action_once_each_turn: false,
+                turn: None,
             },
             program,
         }
@@ -533,6 +628,32 @@ impl StaticAbility {
         }
     }
 
+    /// CR 702.89a: "If enchanted permanent would be destroyed, instead
+    /// remove all damage marked on it and destroy this Aura."
+    pub fn umbra_armor() -> Self {
+        Self::destruction_replacement(
+            kir::Scope::attached(kir::Pred(vec![])),
+            kir::DestroyedInstead::DestroySource,
+        )
+    }
+
+    /// CR 701.19b: "If this permanent would be destroyed, regenerate it."
+    pub fn static_regeneration() -> Self {
+        Self::destruction_replacement(kir::Scope::Source, kir::DestroyedInstead::Regenerate)
+    }
+
+    fn destruction_replacement(affects: kir::Scope, instead: kir::DestroyedInstead) -> Self {
+        Self {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: kir::StaticEffect::Rule {
+                rule: kir::StaticRule::Replacement {
+                    effect: kir::ReplacementRule::Destroyed { affects, instead },
+                },
+                condition: None,
+            },
+        }
+    }
+
     /// CR 702.94a: "You may reveal this card the first time you draw it."
     /// It functions in hand.
     pub fn miracle() -> Self {
@@ -552,7 +673,7 @@ impl ActivatedAbility {
     /// beginning of the next end step. If it would leave the battlefield,
     /// exile it instead of putting it anywhere else. Activate only as a
     /// sorcery." The keyword line `block` prints it.
-    pub fn unearth(block: u32, cost: ManaCost) -> Self {
+    pub fn unearth(block: u32, cost: ActivationCost<kir::Amount>) -> Self {
         let mut delayed = kir::Node::delayed_permanent_move(
             block,
             kir::DelayedEvent::step(
@@ -573,6 +694,7 @@ impl ActivatedAbility {
                         object: kir::Ref::Source,
                     },
                     to: kir::Destination::BattlefieldWithEffects {
+                        changes: vec![],
                         haste: true,
                         exile_on_leave: true,
                     },
@@ -586,25 +708,31 @@ impl ActivatedAbility {
         ]);
         Self {
             keyword: None,
+            name: None,
             functioning_zone: FunctioningZone::Graveyard,
             x_mana: 0,
             hybrid_mana: vec![],
             restriction: None,
-            cost: ActivationCost(vec![CostTerm::Mana { cost }]),
+            cost,
             program,
             modal: None,
             cost_changes: vec![],
         }
     }
 
-    /// CR 113.6m, 400.7: a graveyard ability paying only mana whose effect
-    /// moves this card out of its graveyard, optionally ("you may"), and
+    /// CR 113.6m, 400.7: a graveyard or hand ability whose
+    /// effect moves this card out of that zone, optionally ("you may"), and
     /// reads nothing of it afterward but the delayed exile of the object it
-    /// became (CR 702.84a's unearth). The card stays in the graveyard until
-    /// the ability resolves.
-    pub fn moves_own_graveyard_card(&self) -> bool {
-        self.functioning_zone == FunctioningZone::Graveyard
-            && self.cost.mana_only().is_some()
+    /// became (CR 702.84a's unearth). The card stays in its zone until the
+    /// ability resolves.
+    pub fn moves_own_zone_card(&self) -> bool {
+        matches!(
+            self.functioning_zone,
+            FunctioningZone::Graveyard | FunctioningZone::Hand
+        ) && (self.cost.mana_only().is_some()
+            || self.functioning_zone == FunctioningZone::Graveyard
+                && self.cost.0.len() == 1
+                && self.cost.energy().is_some())
             && self.modal.is_none()
             && self.program.targets.is_empty()
             && match self.program.instructions.as_slice() {
@@ -636,7 +764,10 @@ impl TriggeredAbility {
             intervening_if,
             match_if,
             ..
-        } = &self.condition;
+        } = &self.condition
+        else {
+            return false;
+        };
         self.functioning_zone == FunctioningZone::Graveyard
             && pattern.functioning_zone() == Some(FunctioningZone::Battlefield)
             && !pattern.looks_back()
@@ -710,12 +841,45 @@ impl TriggeredAbility {
         }
     }
 
-    /// CR 702.25a: this is exactly a flanking ability.
-    pub fn is_flanking(&self) -> bool {
-        let block = self.program.instructions.first().map(|i| match i {
-            Instruction::Kernel { source_block, .. } => *source_block,
-        });
-        block.is_some_and(|block| *self == Self::flanking(block))
+    /// CR 702.147a, 508.3a, 603.7a-c: resolving the attack trigger
+    /// schedules the sacrifice of that attacker at end of combat.
+    pub fn decayed(block: u32) -> Self {
+        let sacrifice = Instruction::act(
+            kir::Verb::Sacrifice {
+                player: kir::PlayerExpr::EachPlayer,
+                count: None,
+                what: kir::SetExpr::Captured {},
+            },
+            block,
+        );
+        let delayed = kir::Node::Delayed {
+            event: kir::DelayedEvent::step(
+                BeginningStep::EndOfCombat,
+                kir::PlayerExpr::EachPlayer,
+                false,
+            ),
+            capture_event_object: Some(kir::EventObjectRole::Attacked),
+            capture_from: None,
+            capture_target: None,
+            program: Box::new(
+                SpellProgram::instructions(SpellTiming::Instant).with_instructions([sacrifice]),
+            ),
+        };
+        Self {
+            chapter: None,
+            modal: None,
+            functioning_zone: FunctioningZone::Battlefield,
+            condition: TriggerCondition::on(kir::EventPattern::Attacks {
+                attacker: kir::Pred::source(),
+                defender: None,
+            }),
+            program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+                Instruction::Kernel {
+                    source_block: block,
+                    node: delayed,
+                },
+            ]),
+        }
     }
 }
 

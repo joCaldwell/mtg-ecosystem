@@ -218,7 +218,7 @@ export function RollTray({ rolls, onRoll, onClose, anchor }: {
   }
   const ready = mode === "dice" ? poolSize(pool) > 0 : mode === "coin" || !("error" in range);
   return (
-    <section ref={panel} aria-label="Roll tray" className={styles.tray} data-mode={mode} tabIndex={-1} onKeyDown={onKeyDown}>
+    <section ref={panel} aria-label="Roll tray" className={styles.tray} data-roll-tray="" data-mode={mode} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className={styles.top}>
         <div className={styles.modes} role="group" aria-label="Roll">
           <button type="button" className={styles.mode} aria-pressed={mode === "dice"} aria-keyshortcuts="D" onClick={() => setMode("dice")}>

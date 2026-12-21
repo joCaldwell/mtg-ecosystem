@@ -31,6 +31,15 @@ export type TableMenuItem =
   /** A group's title in a settings menu; the rows keep their own names. */
   | { kind: 'heading'; id: string; label: ReactNode };
 
+/** The table beside an element: the nearest `[data-play-table]` among its ancestors' descendants. */
+function tableNear(el: HTMLElement): HTMLElement | null {
+  for (let at: HTMLElement | null = el; at; at = at.parentElement) {
+    const table = at.querySelector<HTMLElement>('[data-play-table]');
+    if (table) return table;
+  }
+  return null;
+}
+
 const nativeFocusGroup = () => typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype;
 const enabledItems = (list: HTMLElement | null) => Array.from(list?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? []);
 
@@ -132,9 +141,13 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
     if (to) (to === 'last' ? enabled().at(-1) : enabled()[0])?.focus({ preventScroll: true });
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function finish(reason?: 'outside' | 'escape') {
+  /** A command from a menu off the table returns focus to the table, so a
+   * table key (Space) never presses the menu's button again. */
+  function finish(reason?: 'outside' | 'escape' | 'command') {
     onClose();
-    if (reason !== 'outside') (restore?.() ?? anchor)?.focus({ preventScroll: true });
+    if (reason === 'outside') return;
+    const table = reason === 'command' && anchor && !anchor.closest('[data-play-table]') ? tableNear(anchor) : null;
+    (table ?? restore?.() ?? anchor)?.focus({ preventScroll: true });
   }
 
   /** A command whose one key cap is a letter or digit takes that key. */
@@ -143,7 +156,7 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
     const item = letter && items.find((item): item is Extract<TableMenuItem, { kind: 'action' }> =>
       item.kind === 'action' && !item.disabled && item.keys?.length === 1 && item.keys[0]!.toLowerCase() === letter);
     if (!item) return false;
-    e.preventDefault(); finish(); item.onSelect();
+    e.preventDefault(); finish('command'); item.onSelect();
     return true;
   }
   // Opened by pointer, focus stays on the anchor: its keys still choose.
@@ -184,7 +197,7 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
     <MenuPopover anchor={anchor} open={open} onClose={finish} align={align} placement={placement} manual={manual}
       variant={variant} narrow={narrow} className={className}>
       {note && <p className={styles.menuNote}>{note}</p>}
-      <div ref={list} id={id} {...({ focusgroup: 'menu nomemory' } as Record<string, string>)} role={native ? undefined : 'menu'}
+      <div ref={list} id={id} {...({ focusgroup: 'menu nomemory' } as Record<string, string>)} role="menu"
         aria-label={label} className={styles.menu} onKeyDown={onKeyDown}>
         {sections(items).map((section) => section.heading ? (
           // A heading names its rows as a group; it is not a menu item.
@@ -202,8 +215,8 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
           {item.kind === 'separator' ? <hr className={styles.menuRule} />
             : item.kind === 'heading' ? null
             : item.kind === 'action' ? (
-              <button {...itemProps(item.disabled)} role={native ? undefined : 'menuitem'} className={styles.menuItem}
-                data-tall={item.sub != null || undefined} onClick={() => { finish(); item.onSelect(); }}>
+              <button {...itemProps(item.disabled)} role="menuitem" className={styles.menuItem}
+                data-tall={item.sub != null || undefined} onClick={() => { finish('command'); item.onSelect(); }}>
                 {item.media != null && <span className={styles.media}>{item.media}</span>}
                 {lines(item.label, item.sub)}
                 {item.detail != null && <span className={styles.detail} data-tone={item.detailTone}>{item.detail}</span>}
@@ -216,12 +229,12 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
               </div>
             ) : item.kind === 'button' ? (
               <div className={styles.menuEnd}>
-                <button {...itemProps(item.disabled)} role={native ? undefined : 'menuitem'} className={styles.menuButton}
-                  onClick={() => { finish(); item.onSelect(); }}>{item.label}</button>
+                <button {...itemProps(item.disabled)} role="menuitem" className={styles.menuButton}
+                  onClick={() => { finish('command'); item.onSelect(); }}>{item.label}</button>
               </div>
             ) : item.kind === 'choice' ? (
               <button {...itemProps()} role="menuitemradio" aria-checked={item.checked} className={styles.menuItem}
-                onClick={() => { finish(); item.onSelect(); }}>
+                onClick={() => { finish('command'); item.onSelect(); }}>
                 <span className={styles.slot} />{item.label}
               </button>
             ) : item.kind === 'check' ? (

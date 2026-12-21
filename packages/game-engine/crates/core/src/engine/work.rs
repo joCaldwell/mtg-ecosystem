@@ -43,8 +43,8 @@ pub enum QueryResult {
 }
 testkit_fields! {
     pub struct Work {
-        executor: Arc<()>,
-        state_token: Arc<()>,
+        executor: u64,
+        state_token: u64,
         data: WorkData,
         cache: Box<WorkCache>,
     }
@@ -72,8 +72,8 @@ pub struct WorkCache {
     history_replay: Option<Box<HistoryReplay>>,
 }
 /// Replays `Prepared` and `audit.journal` from boundary zero to reconstruct a
-/// viewer's complete `PermittedHistory`, verified against `(history_len,
-/// history_digest, last_view)`. Each Search history unit steps until the next
+/// viewer's complete `PermittedHistory`, verified against the seat's whole
+/// `Knowledge`. Each Search history unit steps until the next
 /// distinct view appears, so a full Search query is O(game length).
 struct HistoryReplay {
     viewer: PlayerId,
@@ -220,15 +220,35 @@ impl HistoryReplay {
         }
         let expected = &txn.state.knowledge.visibility[self.viewer.0 as usize];
         let actual = &self.replay.state.knowledge.visibility[self.viewer.0 as usize];
-        if actual.history_len != expected.history_len
-            || actual.history_digest != expected.history_digest
-            || actual.last_view != expected.last_view
-        {
+        if actual != expected {
             return Err(QueryRejection::Invariant);
         }
         self.verified = true;
         Ok(())
     }
+}
+/// Computes each seat's domain-separated rolling SHA-256 view-history digest on
+/// demand by replaying from `Prepared` and `audit.journal`, verifying each
+/// seat's whole `Knowledge` at the current boundary.
+pub(in crate::engine) fn view_history_sha256(txn: &RulesTxn) -> Result<[String; 4], String> {
+    let mut digests: [String; 4] = Default::default();
+    for (seat, slot) in digests.iter_mut().enumerate() {
+        let viewer = PlayerId(seat as u8);
+        let expected_len = txn.state.knowledge.visibility[seat].history_len;
+        let mut replay = HistoryReplay::new(txn, viewer);
+        let mut digest = String::new();
+        for _ in 0..expected_len {
+            let view = replay
+                .next_view()
+                .map_err(|e| format!("view history replay failed for seat {seat}: {e:?}"))?;
+            digest = visibility::next_history_digest(&digest, &view)?;
+        }
+        replay
+            .finish_and_verify(txn)
+            .map_err(|e| format!("view history verify failed for seat {seat}: {e:?}"))?;
+        *slot = digest;
+    }
+    Ok(digests)
 }
 impl WorkCache {
     fn history_replay(&mut self, game: &RulesTxn, viewer: PlayerId) -> &mut HistoryReplay {
@@ -261,6 +281,7 @@ impl WorkCache {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "query", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Query {
@@ -288,6 +309,7 @@ pub struct ObservationWork {
     pub view: PermittedView,
     pub decision: Option<Decision<Viewer>>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "task", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Task {
@@ -335,6 +357,28 @@ impl RulesTxn {
         budget: Budget,
     ) -> QueryResult {
         observe_committed(self, viewer, budget)
+    }
+
+    /// Returns the viewer's committed observation backed by `StoredPermittedView`
+    /// when the committed fast path applies, or `Ok(None)` when the full query
+    /// builder is needed.
+    #[inline]
+    pub(in crate::engine) fn observe_committed_view(
+        &self,
+        viewer: PlayerId,
+        budget: Budget,
+    ) -> Result<Option<publish::stored_history::CommittedObservation>, QueryRejection> {
+        observe_committed_view(self, viewer, budget)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn observe_for_policy<'c>(
+        &self,
+        viewer: PlayerId,
+        budget: Budget,
+        cache: &'c mut publish::stored_history::PublicViewCache,
+    ) -> Result<Option<&'c Observation>, QueryRejection> {
+        observe_for_policy(self, viewer, budget, cache)
     }
 
     #[inline]
@@ -417,6 +461,101 @@ impl RulesTxn {
     }
 }
 
+fn observe_for_policy<'c>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    budget: Budget,
+    cache: &'c mut publish::stored_history::PublicViewCache,
+) -> Result<Option<&'c Observation>, QueryRejection> {
+    if txn.setup_automatic() {
+        return Err(QueryRejection::UnavailableDuringSetup);
+    }
+    if viewer.0 >= 4 {
+        return Err(QueryRejection::InvalidViewer);
+    }
+    if !txn.state.rules.pending_concessions.is_empty() {
+        return Err(QueryRejection::UnsupportedBoundary);
+    }
+    if txn.published.is_some()
+        && let Some(row) = txn.state.knowledge.visibility[viewer.0 as usize]
+            .last_view
+            .as_ref()
+        && budget.remaining
+            >= 5 + txn.state.rules.objects.len() as u64
+                + txn.state.rules.stack.len() as u64
+                + row.effects.len() as u64
+        && let Ok(decision) = txn.viewer_decision_without_hints(viewer)
+    {
+        let decision_context = txn.policy_decision_context(viewer, decision.as_ref());
+        return Ok(Some(cache.update_seat(
+            viewer,
+            row,
+            decision,
+            decision_context,
+            crate::formats::OBSERVATION_VERSION,
+        )));
+    }
+    Ok(None)
+}
+fn observe_committed_view(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    budget: Budget,
+) -> Result<Option<publish::stored_history::CommittedObservation>, QueryRejection> {
+    if txn.setup_automatic() {
+        return Err(QueryRejection::UnavailableDuringSetup);
+    }
+    if viewer.0 >= 4 {
+        return Err(QueryRejection::InvalidViewer);
+    }
+    if !txn.state.rules.pending_concessions.is_empty() {
+        return Err(QueryRejection::UnsupportedBoundary);
+    }
+    #[cfg(debug_assertions)]
+    let _work = txn.start_work(Query::Observe { viewer })?;
+    if txn.published.is_some()
+        && let Some(row) = txn.state.knowledge.visibility[viewer.0 as usize]
+            .last_view
+            .as_ref()
+        && budget.remaining
+            >= 5 + txn.state.rules.objects.len() as u64
+                + txn.state.rules.stack.len() as u64
+                + row.effects.len() as u64
+        && let Ok(decision) = txn.viewer_decision(viewer)
+    {
+        let decision_context = txn.permitted_decision_context(viewer, decision.as_ref())?;
+        let committed = publish::stored_history::CommittedObservation {
+            view: row.clone(),
+            decision,
+            decision_context,
+            observation_version: crate::formats::OBSERVATION_VERSION,
+        };
+        #[cfg(debug_assertions)]
+        {
+            let QueryResult::Complete(QueryValue::Observation(full)) =
+                txn.resume_work(_work, budget)
+            else {
+                panic!("committed observation exceeded its builder budget or was rejected");
+            };
+            assert_eq!(
+                committed.to_observation(),
+                full,
+                "committed observation differs from full builder"
+            );
+            let mut streamed = Vec::new();
+            committed
+                .write_canonical(&mut streamed)
+                .expect("streamed canonical observation");
+            assert_eq!(
+                streamed,
+                canonical(&full).expect("canonical observation").as_bytes(),
+                "streamed canonical observation differs from canonical()"
+            );
+        }
+        return Ok(Some(committed));
+    }
+    Ok(None)
+}
 fn observe_committed(_txn: &RulesTxn, viewer: PlayerId, budget: Budget) -> QueryResult {
     let work = match _txn.start_work(Query::Observe { viewer }) {
         Ok(work) => work,
@@ -434,7 +573,10 @@ fn observe_committed(_txn: &RulesTxn, viewer: PlayerId, budget: Budget) -> Query
     {
         let observation = Observation {
             observation_version: crate::formats::OBSERVATION_VERSION,
-            decision_context: _txn.permitted_decision_context(viewer, decision.as_ref()),
+            decision_context: match _txn.permitted_decision_context(viewer, decision.as_ref()) {
+                Ok(context) => context,
+                Err(error) => return QueryResult::Rejected(error),
+            },
             view: row.to_public(),
             decision,
         };
@@ -517,8 +659,8 @@ fn start_work(txn: &RulesTxn, query: Query) -> Result<Work, QueryRejection> {
         return Err(QueryRejection::UnsupportedBoundary);
     }
     Ok(Work {
-        executor: txn.executor.clone(),
-        state_token: txn.state_token.clone(),
+        executor: txn.executor,
+        state_token: txn.state_token,
         data: WorkData {
             query,
             task: Task::Initialize,
@@ -567,9 +709,7 @@ fn begin_query(txn: &RulesTxn, query: Query, budget: Budget) -> QueryResult {
     }
 }
 fn resume_work(txn: &RulesTxn, mut work: Work, mut budget: Budget) -> QueryResult {
-    if !Arc::ptr_eq(&work.executor, &txn.executor)
-        || !Arc::ptr_eq(&work.state_token, &txn.state_token)
-    {
+    if work.executor != txn.executor || work.state_token != txn.state_token {
         return QueryResult::Rejected(QueryRejection::StaleOrForeignWork);
     }
     while budget.consume() {
@@ -661,7 +801,7 @@ fn query_unit(
             Ok(Some(QueryValue::Observation(Observation {
                 observation_version: crate::formats::OBSERVATION_VERSION,
                 decision_context: txn
-                    .permitted_decision_context(builder.view.viewer, builder.decision.as_ref()),
+                    .permitted_decision_context(builder.view.viewer, builder.decision.as_ref())?,
                 view: builder.view,
                 decision: builder.decision,
             })))
@@ -706,7 +846,7 @@ fn query_unit(
                         decision_context: txn.permitted_decision_context(
                             builder.view.viewer,
                             builder.decision.as_ref(),
-                        ),
+                        )?,
                         view: builder.view.clone(),
                         decision: builder.decision.clone(),
                     }));
@@ -759,9 +899,7 @@ fn query_unit(
     }
 }
 fn save_work(txn: &RulesTxn, work: &Work) -> Result<String, String> {
-    if !Arc::ptr_eq(&work.executor, &txn.executor)
-        || !Arc::ptr_eq(&work.state_token, &txn.state_token)
-    {
+    if work.executor != txn.executor || work.state_token != txn.state_token {
         return Err("stale or foreign work".into());
     }
     canonical(&SavedWork {

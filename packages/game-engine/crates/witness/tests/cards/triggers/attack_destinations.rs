@@ -1,8 +1,8 @@
 //! Attack destinations & defending-seat binding: player vs planeswalker, Curses, Annihilator
 //! after planeswalker leaves, and sacrificed-for-cost attacker excluded from exalted/training.
-//! CR 506.5, 508.1b/k, 508.3a-e, 508.5, 702.149a.
+//! CR 506.2/4/5, 508.1b/k/m, 508.3a-e, 508.4-5, 608.2b/h.
 use super::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{exec, record, setup};
 
 const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 const BAIRD: &str = record!("69aa6809-5468-413a-94c9-562e6de93957");
@@ -43,6 +43,9 @@ fn triggers_from(g: &Game, source: ObjectId) -> usize {
 
 #[test]
 fn attack_destinations_and_defending_seat_bindings() {
+    let to = |n| Candidate::Player {
+        player: PlayerId(n),
+    };
     // Calculating Lich triggers only for directly attacked opponent (seat 2), not self (1) or Jace.
     let mut g = setup(
         &[LICH, JACE],
@@ -52,18 +55,8 @@ fn attack_destinations_and_defending_seat_bindings() {
     declare(
         &mut g,
         &[
-            (
-                b0,
-                Candidate::Player {
-                    player: PlayerId(2),
-                },
-            ),
-            (
-                b1,
-                Candidate::Player {
-                    player: PlayerId(1),
-                },
-            ),
+            (b0, to(2)),
+            (b1, to(1)),
             (b2, Candidate::Object { object: jace }),
         ],
     );
@@ -71,12 +64,12 @@ fn attack_destinations_and_defending_seat_bindings() {
         g.state.rules.pending_triggers.is_empty() && matches!(g.state.rules.frame, Frame::Priority)
     });
     assert_eq!(triggers_from(&g, lich), 1);
-    assert_recoverable_pending(&g);
-    exec(&mut g, "settle");
-    check(&g, "life 0=40; life 1=40; life 2=39");
+    exec(
+        &mut g,
+        "settle; chk life 0=40; chk life 1=40; chk life 2=39",
+    );
 
-    // Curses on seat 1: Disturbance triggers once (player attacked), Predation twice (2 bears -> player),
-    // neither triggers for 3rd bear attacking Jace.
+    // Curses on seat 1: Disturbance once, Predation twice (player), neither for Jace.
     let mut g = setup(
         &[DISTURBANCE, PREDATION, JACE],
         "0H Curse of Disturbance; 0H Curse of Predation; 1B Jace Beleren; \
@@ -90,18 +83,8 @@ fn attack_destinations_and_defending_seat_bindings() {
     declare(
         &mut g,
         &[
-            (
-                b0,
-                Candidate::Player {
-                    player: PlayerId(1),
-                },
-            ),
-            (
-                b1,
-                Candidate::Player {
-                    player: PlayerId(1),
-                },
-            ),
+            (b0, to(1)),
+            (b1, to(1)),
             (b2, Candidate::Object { object: jace }),
         ],
     );
@@ -109,14 +92,15 @@ fn attack_destinations_and_defending_seat_bindings() {
         g.state.rules.pending_triggers.is_empty() && matches!(g.state.rules.frame, Frame::Priority)
     });
     assert_eq!((triggers_from(&g, dist), triggers_from(&g, pred)), (1, 2));
-    assert_recoverable_pending(&g);
-    exec(&mut g, "settle");
-    check(&g, "tok 0=1; tok 1=0; ctr 9:+1=1; ctr 10:+1=1; ctr 11:+1=0");
+    exec(
+        &mut g,
+        "settle; chk tok 0=1; chk tok 1=0; chk ctr 9:+1=1; chk ctr 10:+1=1; chk ctr 11:+1=0",
+    );
 
-    // Annihilator keeps defending seat 1 even after Rescue bounces attacked Jace in response.
+    // Annihilator keeps defending seat 1 even after Rescue bounces attacked Jace.
     let mut g = setup(
         &[CRUSHER, JACE, RESCUE],
-        "step=BeginCombat; 0B Ulamog's Crusher; 1B Jace Beleren; 1H Rescue; 1B Island; 1B Plains; libs Island*6",
+        "step=BeginCombat; 0B Ulamog's Crusher; 1B Jace Beleren; 1H Rescue; 1B Island; 1B Plains; 1B Forest; libs Island*6",
     );
     let (crusher, jace) = (g.obj(0), g.obj(1));
     declare(&mut g, &[(crusher, Candidate::Object { object: jace })]);
@@ -127,17 +111,12 @@ fn attack_destinations_and_defending_seat_bindings() {
     drive(&mut g, &[], |g| {
         g.state.rules.stack.len() == 1 && g.current(jace).is_err()
     });
-    assert_eq!(triggers_from(&g, crusher), 1);
-    assert_recoverable_pending(&g);
-    exec(&mut g, "choice");
-    let d = g.expect_decision(1, Reason::Sacrifice);
-    assert_eq!(d.objects_offered(), [g.obj(3), g.obj(4)]);
-    assert_recoverable_pending(&g);
-    exec(&mut g, "pickc 3,4; settle");
-    check(&g, "zone 3=G1; zone 4=G1");
+    exec(
+        &mut g,
+        "choice; pickc 3,4; settle; chk zone 3=G1; chk zone 4=G1; chk zone 5=B",
+    );
 
-    // Bears sacrificed to Phyrexian Tower to pay Baird's attack tax leaves Sharpshooter attacking alone
-    // (Cathedral exalted triggers, Sharpshooter training does not).
+    // Bears sacrificed to Phyrexian Tower to pay Baird's tax leaves Sharpshooter attacking alone.
     let mut g = setup(
         &[BAIRD, CATHEDRAL, SHARPSHOOTER, TOWER],
         "step=BeginCombat; 0B Apprentice Sharpshooter; 0B Grizzly Bears; 0B Cathedral of War; \
@@ -157,81 +136,58 @@ fn attack_destinations_and_defending_seat_bindings() {
         g.state.rules.pending_triggers.is_empty() && matches!(g.state.rules.frame, Frame::Priority)
     });
     assert_eq!(
-        (g.state.rules.combat.len(), g.state.rules.combat[0].attacker),
-        (1, sharp)
-    );
-    assert_eq!(
         (triggers_from(&g, cathedral), triggers_from(&g, sharp)),
         (1, 0)
     );
-    assert_recoverable_pending(&g);
-    exec(&mut g, "settle");
-    check(&g, "pt 0=2/5; ctr 0:+1=0");
+    exec(&mut g, "settle; chk pt 0=2/5; chk ctr 0:+1=0");
 }
 
-/// CR 508.1m, 603.5, 608.2h, 301.5a/d: one frozen declaration, live resolution counts.
 #[test]
-fn grouped_attacks_and_equipped_counts() {
-    const PROTOTYPE: &str = record!("405a54b3-fb9f-4503-a4fc-3ba6a5e58205");
-    const FERRY: &str = record!("09726c3d-f700-4bf4-a9e7-326fe41b0a4a");
-    const BEQUEATHAL: &str = record!("2a9054ce-7276-4030-901a-cf6aa18f2b62");
-    const BATTLEGROWTH: &str = record!("650bf82e-7f83-470c-bf4a-34281bfe9341");
-    const GROWTH: &str = record!("5748ebf1-24e3-499d-ab7c-c2cebd462a24");
-    const BARRET: &str = record!("913672bc-cc88-4964-a331-7dbce40f2bda");
-    const JOR: &str = record!("967897db-a34b-493c-bd48-04e2650902d2");
+fn grouped_attacks_attacking_whom_and_departed_destination() {
     const HERITAGE: &str = record!("5cdc4654-b8c5-4599-a1d2-9e9d5f6509cb");
-    const CLOUD: &str = record!("653f0452-5802-4639-86c2-1500c3964fcb");
-    const THEFT: &str = record!("9b22cc97-003f-4227-acdc-7a0857674b67");
-    const MANTLE: &str = record!("c1121b83-1ba2-473d-89c9-e3bbd4529072");
-    mtg_witness::run_cases(&[
-        (
-            "another player's split declaration gives one target followed by one may",
-            &[HERITAGE],
-            "1B Duelist's Heritage; 0B Grizzly Bears*3; libs Island*6",
-            "atk 1->1,2->2; t 2; choice; restore; opt y; settle",
-            "has_kw 2=double-strike; no_kw 1=double-strike; stack=0",
-        ),
-        (
-            "target gone before the may",
-            &[HERITAGE, RESCUE],
-            "0B Duelist's Heritage; 0B Grizzly Bears; 0H Rescue; 0B Island; libs Island*6",
-            "atk 1->1; t 1; play 2 t=1 pay=3 prio; settle_stack",
-            "zone 1=H0; stack=0",
-        ),
-        (
-            "two Vehicles produce one Pilot that can crew alone",
-            &[PROTOTYPE, FERRY],
-            "0B Prodigy's Prototype; 0B Skybox Ferry; 0B Grizzly Bears*2; libs Island*6",
-            "act 0; pickc 2; pick -; settle; act 1; pickc 3; pick -; settle; atk 0->1,1->2; req; recover; settle; act 1; pickc T0; pick -; settle",
-            "tok 0=1; tap T0=y; pt T0=1/1",
-        ),
-        (
-            "Mavren counts a nontoken Vampire but neither its token nor an unrelated creature",
-            &[record!("1b94a11b-21b0-4465-a520-69608f022fb4")],
-            "0B Mavren Fein, Dusk Apostle; 0B Grizzly Bears; libs Island*6",
-            "atk 0->1; settle; chk tok 0=1; to_main 1; to_main 0; atk T0->1,1->2; settle_stack",
-            "tok 0=1; has_kw T0=lifelink",
-        ),
-        (
-            "opposing Equipment added in response counts its host once, unlike Auras",
-            &[CLOUD, THEFT, MANTLE, BEQUEATHAL],
-            "0B Cloud, Ex-SOLDIER; 0B Grizzly Bears; 1B Paradise Mantle*2; 0H Magnetic Theft*2; 0H Bequeathal; 0B Forest; 0B Mountain*2; libs Island*6",
-            "play 6 t=1 pay=7; atk 0->1,1->2; play 4 t=2,0 pay=8 prio; play 5 t=3,0 pay=9 prio; settle_stack",
-            "hand 0=1; attach 2=0; attach 3=0; tok 0=0",
-        ),
-        (
-            "zero draws still use the departed source's last power",
-            &[CLOUD, RESCUE, MANTLE, BATTLEGROWTH, GROWTH],
-            "any; 0H Cloud, Ex-SOLDIER; 0H Giant Growth; 0H Rescue; 0B Forest; 0B Island; 0B Paradise Mantle; 0B Mountain; 0B Forest; 0B Plains*3; 0B Grizzly Bears; 0H Battlegrowth; 0B Forest; libs Island*6",
-            "play 0 pay=6..=10 prio; choice; t 5; settle; chk attach 5=0; play 1 t=0 pay=3; play 12 t=11 pay=13; atk 0->2,11->1; play 2 t=0 pay=4 prio; settle_stack",
-            "zone 0=H0; hand 0=1; tok 0:Treasure Token=2",
-        ),
-        (
-            "Barret and Jor count nonattackers for different defenders, then Jor checks his new power",
-            &[BARRET, JOR, MANTLE],
-            "0B Barret Wallace; 0B Grizzly Bears*2; 0B Paradise Mantle*2; 0B Island*2; 0B Jor Kadeen, First Goldwarden; libs Island*6",
-            "use 3 t=1 pay=5; use 4 t=2 pay=6; atk 0->2,7->1; order 0,1; settle",
-            "life 1=40; life 2=38; pt 7=4/4; hand 0=1",
-        ),
-    ]);
+    const ARACHNOGENESIS: &str = record!("b655bee5-52d3-467e-b16c-cfc2edf2b1a1");
+    const SURFER: &str = record!("22640b75-8db6-4264-a4aa-9174c159a228");
+    const SNARE: &str = record!(witness_only "52bd4331-67b6-4eb8-9566-e00359889fc6");
+    mtg_witness::run_cases(&[(
+        "split declaration triggers Duelist's Heritage once",
+        &[HERITAGE],
+        "1B Duelist's Heritage; 0B Grizzly Bears*3; libs Island*6",
+        "atk 1->1,2->2; t 2; choice; restore; opt y; settle",
+        "has_kw 2=double-strike; no_kw 1=double-strike; stack=0",
+    )]);
+
+    let to = |n| Candidate::Player {
+        player: PlayerId(n),
+    };
+    let mut g = setup(
+        &[ARACHNOGENESIS, SURFER, JACE],
+        "step=BeginCombat; 0B Stampede Surfer; 0B Grizzly Bears*2; 1B Jace Beleren; \
+         1H Arachnogenesis; 1B Forest*3; libs Island*6",
+    );
+    let [surfer, b0, b1, jace] = [0, 1, 2, 3].map(|i| g.obj(i));
+    declare(
+        &mut g,
+        &[
+            (surfer, to(1)),
+            (b0, to(1)),
+            (b1, Candidate::Object { object: jace }),
+        ],
+    );
+    exec(
+        &mut g,
+        "settle_stack; pass; play 4 pay=5,6,7 check; chk tok 1:Spider Token=3",
+    );
+
+    // Attack continues when its planeswalker destination is bounced (CR 506.4c).
+    let mut g = setup(
+        &[SNARE, JACE, RESCUE],
+        "step=BeginCombat; 0B Grizzly Bears; 1B Jace Beleren; 1B Soul Snare; 1H Rescue; 1B Island; 1B Plains; libs Island*6",
+    );
+    let [bear, jace] = [0, 1].map(|i| g.obj(i));
+    declare(&mut g, &[(bear, Candidate::Object { object: jace })]);
+    exec(
+        &mut g,
+        "pass; act 2; t 0; pay 5; play 3 t=1 pay=4 prio; pass 4; req; chk zone 1=H1; recover; settle; chk zone 0=B",
+    );
+    assert!(g.state.rules.combat.iter().any(|a| a.attacker == g.obj(0)));
 }

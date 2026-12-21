@@ -1,4 +1,5 @@
 // Shared card facts only: no tenant data and no outbound lookup.
+import { imageKey } from "./image-source.ts";
 import { randomInt } from "node:crypto";
 import type { Database } from "./sqlite.ts";
 
@@ -9,13 +10,9 @@ export interface CardArt {
   artist: string;
 }
 
-/** Scryfall's art-crop CDN, judged on the parsed URL so "../" cannot leave /art_crop/. */
+/** Only canonical Scryfall art crops with a printing and revision. */
 export function isScryfallArtCrop(url: string | null | undefined): url is string {
-  if (!url) return false;
-  try {
-    const u = new URL(url);
-    return u.protocol === "https:" && u.host === "cards.scryfall.io" && !u.username && !u.password && u.pathname.startsWith("/art_crop/");
-  } catch { return false; }
+  return imageKey(url)?.startsWith("art/") ?? false;
 }
 
 /** Unknown illustrators and non-CDN/non-crop URLs never become decorative art. */

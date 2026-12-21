@@ -1,20 +1,18 @@
 //! Composable game queries, action drivers, and turn/combat stepping for white-box tests.
 use super::*;
-use mtg_contracts::kir::CounterKind;
 
-/// Return `base` offset by `delta` without mutating `base`.
-pub fn plus(base: &Quantity, delta: i64) -> Quantity {
-    let mut value = base.clone();
-    value.add(&Quantity::from(delta));
-    value
-}
+/// One published `Revealed` table event: `(player, from, cards, source, looked)`.
+pub type Reveal = (PlayerId, Zone, Vec<String>, Option<ObjectHandle>, bool);
 
-/// Answer routine priority, combat, and discard decisions with defaults.
+/// Answer routine priority, combat, discard and trigger-order decisions with defaults.
 pub fn default_answer(decision: &Decision<Rules>) -> Answer {
     match decision.reason {
         Reason::Priority => decision.pass(),
         Reason::Attackers => decision.attack(vec![]),
         Reason::Blockers => decision.block(vec![]),
+        Reason::OrderTriggers => Answer::Order {
+            order: (0..decision.candidates.len() as u32).collect(),
+        },
         Reason::Discard => {
             let n = decision.required_count();
             decision.pick_objects(decision.objects_offered().into_iter().take(n).collect())
@@ -57,11 +55,6 @@ impl Game {
         let c = self.characteristics(object).unwrap();
         (c.power.unwrap(), c.toughness.unwrap())
     }
-    /// Current count of `kind` counters on `object`.
-    #[track_caller]
-    pub fn counters(&self, object: ObjectId, kind: CounterKind) -> Quantity {
-        self.current(object).unwrap().counter_count(&kind)
-    }
     /// Sorted battlefield token `ObjectId`s controlled by `seat`, optionally filtered by name.
     pub fn tokens(&self, seat: u8, name: Option<&str>) -> Vec<ObjectId> {
         let r = &self.state.rules;
@@ -83,11 +76,18 @@ impl Game {
             _ => panic!("missing observation for seat {seat}"),
         }
     }
-    /// Assert state validity, exact snapshot restoration, and full journal replay recovery.
+    /// Assert state validity and exact snapshot restoration (`assert_restorable`),
+    /// proving that the recorded inputs rebuild the exact state and trace and
+    /// re-encode to the same bytes. Under `MTG_RECOVERY=full`
+    /// (`npm run check:engine:slow`), also runs `assert_recoverable` (the full
+    /// trace-mode and step-budget matrix); per PR, the `recovery` corpus owns
+    /// trace-mode and step-budget invariance.
     #[track_caller]
     pub fn checked_recoverable(&self) {
         assert_restorable(self);
-        assert_recoverable(self.into());
+        if driver::full_recovery() {
+            assert_recoverable(self.into());
+        }
     }
     /// Advance to the next pending decision with unlimited budget.
     #[track_caller]
@@ -98,6 +98,25 @@ impl Game {
     #[track_caller]
     pub fn reply(&mut self, decision: &Decision<Rules>, answer: Answer) {
         self.respond(decision.player, decision.id, answer).unwrap();
+    }
+    /// Advance to the next decision, keeping each seat's published `Revealed`
+    /// table events as `(player, from, cards, source, looked)`.
+    pub fn advance_reveals(&mut self) -> [Vec<Reveal>; 4] {
+        let (_, events) = self.advance_with_table_events(Budget::unlimited());
+        events.map(|seat| {
+            seat.into_iter()
+                .filter_map(|event| match event {
+                    VisibleTableEvent::Revealed {
+                        player,
+                        from,
+                        cards,
+                        source,
+                        looked,
+                    } => Some((player, from, cards, source, looked)),
+                    _ => None,
+                })
+                .collect()
+        })
     }
     /// Request the next decision, assert `(seat, reason)`, and verify restorability.
     #[track_caller]
@@ -168,17 +187,6 @@ impl Game {
         }
         panic!("stack did not resolve within 64 decisions")
     }
-    #[track_caller]
-    fn settle_stack(&mut self) {
-        self.resolve_quantum(1, |_, d| panic!("expected Priority, got {d:?}"));
-        assert_restorable(self);
-    }
-    /// Settle priority-only stack and prove journal replay recovery.
-    #[track_caller]
-    pub fn settle_and_recover(&mut self) {
-        self.settle_stack();
-        assert_recoverable((&*self).into());
-    }
     /// Resolve the stack, passing priority and answering non-priority decisions via `answer`.
     #[track_caller]
     pub fn resolve_with(&mut self, answer: impl FnMut(&Game, &Decision<Rules>) -> Answer) {
@@ -224,13 +232,6 @@ impl<'a> ActionDriver<'a> {
     #[track_caller]
     pub fn to_priority(mut self) {
         self.drive_to_priority();
-    }
-    /// Drive announcement, payment, and priority-only passes until the stack is empty.
-    #[track_caller]
-    pub fn resolve(mut self) {
-        self.drive_to_priority();
-        self.game
-            .resolve_quantum(self.quantum, |_, d| panic!("expected Priority, got {d:?}"));
     }
     /// Resolve to an empty stack and check snapshot restorability and replay recovery.
     #[track_caller]

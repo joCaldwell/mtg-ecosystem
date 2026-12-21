@@ -1,1 +1,1 @@
-export { LiveGamePage } from "./LiveGamePage.tsx";
+export { LiveGamePage, LiveGameStarting } from "./LiveGamePage.tsx";

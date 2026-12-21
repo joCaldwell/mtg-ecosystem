@@ -12,41 +12,28 @@ const FALCONER: &str = record!("8b972819-507a-40a9-ab1f-1a674ea56083");
 
 #[test]
 fn equipment_creates_and_attaches_before_state_based_actions() {
-    for (raw, board, script, subtype, power, toughness) in [
+    for (raw, board, script, token) in [
         (
             HUSK,
             "0H Flayer Husk; 0B Plains",
             "play 0 pay=1 check",
-            "Germ",
-            1,
-            1,
+            "Phyrexian,Germ; pt T0=1/1",
         ),
         (
             BATTERFIST,
             "0H Barbed Batterfist; 0B Mountain*2",
             "play 0 pay=1,2 check",
-            "Rebel",
-            3,
-            1,
+            "Rebel; pt T0=3/1",
         ),
         (
             BOW,
             "0H Bard's Bow; 0B Forest*3",
             "play 0 pay=1,2,3 check",
-            "Hero",
-            3,
-            3,
+            "Hero,Bard; pt T0=3/3",
         ),
     ] {
-        definition_tiers(&mtg_witness::lower(raw)).unwrap();
-        let g = run(&[raw], &format!("any; {board}"), script, "tok 0=1");
-        let token = g.tokens(0, None)[0];
-        assert!(g.characteristics(token).unwrap().has_subtype(subtype));
-        assert_eq!(g.pt(token), (power.into(), toughness.into()));
-        assert_eq!(
-            g.current(g.obj(0)).unwrap().attached_to,
-            Some(AttachmentHost::Object(token))
-        );
+        let want = format!("tok 0=1; attach 0=T0; subtypes T0={token}");
+        run(&[raw], &format!("any; {board}"), script, &want);
     }
 }
 

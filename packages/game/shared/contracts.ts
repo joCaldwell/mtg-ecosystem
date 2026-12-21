@@ -15,8 +15,10 @@ export interface PreconDeck {
   sha256: string;
 }
 export type SeatDeck = GameDeck | PreconDeck;
-/** A seat's deck choice; seat 0, the human's, is always one of the owner's decks. */
-export type SeatChoice = { deck_id: number; revision: number } | { precon: number };
+/** A seat's deck choice; seat 0, the human's, is always one of the owner's decks.
+ * `controller` must explicitly be `"bot"` for seats 1–3 to enable speculative
+ * pre-creation; missing or non-bot opponent seats fail closed. */
+export type SeatChoice = ({ deck_id: number; revision: number } | { precon: number }) & { controller?: "human" | "bot" };
 /** A precon a bot can play, as the launch page lists it. */
 export interface PreconSummary {
   id: number;
@@ -40,16 +42,16 @@ export interface GameIdentity {
  * codes (`code` or `code:reason_code`), at least one per card. */
 export interface UnplayableCard { oracle_id: string; name?: string; reasons: string[] }
 export type GameAdmission =
-  | { state: "not_checked" | "checking" }
+  | { state: "checking" }
   | { state: "stale_revision"; current_revision: number }
-  | { state: "unavailable"; reason: "native_unconfigured" | "native_unavailable" | "identity_mismatch" | "session_incomplete" }
+  | { state: "unavailable"; reason: "native_unconfigured" | "native_unavailable" | "identity_mismatch" | "session_incomplete" | "server_offline" | "update_required" | "catalog_changed" | "profile_changed" | "engine_changed" | "server_changed" }
   | { state: "unsupported"; code: "deck" | "companion" | "catalog"; seat: 0 | 1 | 2 | 3; unplayable?: UnplayableCard[]; deck_issues?: string[] }
   | { state: "supported"; identity: GameIdentity; launch_ready: boolean };
 export type GameOutcome = { kind: "win"; winner: 0 | 1 | 2 | 3 } | { kind: "draw" };
 /** `owner_paused`: the owner paused the games on a self-hosted server; like
  * host absence it counts toward neither lifetime nor think time.
  * `owner_ended`: the owner ended the game; it is interrupted with no result. */
-export type GamePause = "consumer_failed" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused" | "owner_ended";
+export type GamePause = "consumer_failed" | "rule_fault" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused" | "owner_ended";
 export interface GameRecord {
   id: string;
   /** The human's deck, seat 0. */
@@ -83,9 +85,27 @@ export interface GameRecord {
    * `human_waiting_since` is the site's time when it first saw this wait. */
   host_waiting_since?: number | null;
 }
+/** Raw UTF-8 JSON wire payloads for the first read of a match session.
+ * Validated verbatim by the browser SDK before any state is published. */
+export interface GameOpeningReads {
+  client_config: string;
+  resume: string;
+  presentation_descriptor: string | null;
+  presentation_body: string | null;
+}
+/** One-shot seat grant + initial wire reads returned by launch or resume.
+ * `bootstrap_file` is a credential: hold in memory only and discard on consume. */
+export interface GameOpening extends GameOpeningReads {
+  bootstrap_file: string;
+}
+export interface HumanSeatResult {
+  bootstrap_file: string;
+  opening?: GameOpeningReads;
+}
 export interface GameLaunchResult {
   admission: GameAdmission;
   game?: GameRecord;
+  opening?: GameOpening;
 }
 /** Minimal native stop identity survives account deletion until acknowledgment.
  * It contains no account, deck, source, notes or seat credential. */
@@ -101,6 +121,8 @@ export interface NativeGameStatus {
   human_waiting_since: number | null;
   /** The native host paused because the human seat's own clock ran out. */
   human_clock_expired: boolean;
+  /** The native host hit a rules error and paused before it; the game can't continue. */
+  rule_fault: boolean;
   outcome: GameOutcome | null;
 }
 /** Only reviewed human-seat HTTP. Authorization stays in memory. Body retains
@@ -140,10 +162,13 @@ export type GameDiagnosticEvent =
         | "cleanup_started" | "cleanup_succeeded" | "cleanup_failed" | "child_exit" | "child_exit_during_stop" | "child_error" | "status_timing";
       attempt?: 1 | 2 | 3 | 4;
       /** Optional closed private-file observations; absence retains older sinks. */
-      file_scope?: "bootstrap_guard" | "bootstrap_seat" | "status";
+      file_scope?: "bootstrap_guard" | "bootstrap_seat" | "operator" | "status";
       file_step?: "guard" | "lstat" | "metadata" | "read";
       file_check?: "identity" | "lifecycle" | "owner" | "links" | "type" | "mode" | "size";
-      file_links?: "zero" | "one" | "multiple" | "invalid" });
+      file_links?: "zero" | "one" | "multiple" | "invalid";
+      /** Child exits only. `stderr_tail` holds at most 3 lines that passed the
+       * credential screen in native-diagnostics.ts; it is printed locally, never relayed. */
+      exit_code?: number; exit_signal?: string; stderr_tail?: string[] });
 export type GameDiagnosticSink = (event: GameDiagnosticEvent) => void | Promise<void>;
 export interface NativeGameAdapter {
   /** Exact identities are mandatory on admission AND recovery. */
@@ -159,6 +184,14 @@ export interface NativeGameAdapter {
    * Retrying ensure must recover the SAME match; never create a replacement. */
   ensure(game: GameRecord, signal: AbortSignal): Promise<void>;
   status(game: GameRecord, signal: AbortSignal): Promise<NativeGameStatus>;
+  /** Ensure the match is running, read its status, and optionally bundle the
+   * human seat's opening reads in one host round trip. `speculative` tracks the
+   * match in the host's bounded speculative slot (with a host safety TTL) so it
+   * never blocks updates or real games until claimed. */
+  ensureWithStatus?(game: GameRecord, options: { opening: boolean; speculative?: boolean }, signal: AbortSignal): Promise<{ status: NativeGameStatus; opening?: GameOpening }>;
+  /** Promote a speculative match into normal active ownership on the host and
+   * clear its speculative idle TTL. Returns false if the host already evicted it. */
+  claim?(id: string, signal: AbortSignal): Promise<boolean>;
   /** Fence in-flight ensure calls, pause host execution and join all consumers.
    * Must stop even after ensure timed out with unknown outcome. Abort cannot
    * permit a late operation to spawn unowned consumers. The bridge must also
@@ -170,6 +203,8 @@ export interface NativeGameAdapter {
    * Caller must validate with the generated SDK before delivery. Never return
    * operator/bot capabilities, arbitrary JSON or a ClientConfig as seat auth. */
   humanBootstrap(game: GameRecord, signal: AbortSignal): Promise<string>;
+  /** Fetch the human seat bootstrap and its initial wire reads in one host round trip. */
+  humanOpening?(game: GameRecord, signal: AbortSignal): Promise<HumanSeatResult>;
   /** Use the generated native SDK parser, then verify viewer=0, match_id=game.id,
    * exact engine/server/catalog pins and configured proxy origin. Must return
    * false for extra credentials or an unqualified delivery path. */
@@ -186,6 +221,8 @@ export interface GameServerAdapters {
   /** Ends the server's connection; it stops its seats and reconnects at once.
    * False while the server is away. */
   restart(server: string): boolean;
+  /** Notified on server hello, reconnect or disconnect so site caches drop stale entries. */
+  onServerChange(listener: (server: string) => void): void;
 }
 /** `update_required`: connected, but this site cannot launch games on its build. */
 export type GameServerStatus = "online" | "offline" | "update_required";
@@ -221,5 +258,8 @@ export interface GameCoordinatorOptions {
   human_think_time_ms?: number;
   game_lifetime_ms?: number;
   supervision_interval_ms?: number;
+  /** Site-side TTL (ms) for an unclaimed speculative match; defaults to 90 s,
+   * strictly below the self-hosted bridge's 150 s safety TTL. */
+  speculative_ttl_ms?: number;
   now?: () => number;
 }

@@ -1,0 +1,18 @@
+/* The stack beats' layer over the live table (use-stack-beats.ts): copies
+   in flight, landing rings and seat-chip floats. Only transform and
+   opacity animate; nothing here takes the pointer. */
+.layer { position: absolute; inset: 0; z-index: 30; overflow: visible; pointer-events: none; }
+.ghost { position: absolute; margin: 0; box-sizing: border-box; will-change: transform, opacity; }
+.ring { position: absolute; border: 2px solid var(--game-accent); border-radius: .625rem; box-shadow: 0 0 .75rem var(--game-accent); }
+.float {
+  position: absolute;
+  padding: .1875rem .5rem;
+  border-radius: 999px;
+  background: rgb(17 17 17 / .92);
+  color: var(--game-text);
+  font-size: var(--game-text-small);
+  font-weight: 700;
+  white-space: nowrap;
+  transform: translate(-50%, 0);
+  box-shadow: 0 .25rem .75rem rgb(0 0 0 / .5);
+}

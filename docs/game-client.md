@@ -29,14 +29,14 @@ Browser client contract for authorized game sessions, command journaling and nat
 ## Core action discovery
 
 - Enforce only host-supplied counts and constraints; never infer legality from card text.
-- The host's autopilot gets the seat's stops, yields and Always pass rules and passes only where the client's `autoPass` would. Full control disables host passes. Priority with unspent mana always returns to the browser.
+- The host's autopilot (`autopilot.rs`) alone decides every automatic pass and empty declaration from the seat's stops, yields, Always pass rules and Full control. The client sends those settings, reads the host's per-seat status, and asks it to answer only the decision token that status judged. Priority with unspent mana passes only when asked, after the client's floating-mana warning. Changed stops govern later steps only: a decision open when they change stays the player's until answered (Always pass rules and ability mutes still apply at once).
 - On an auto-pay mismatch, hand payment selection back to the player.
 
 ## Native delivery and operator procedure
 
 `serve-client` requires numeric loopback, exact `Host`, absent or matching `Origin` and restrictive CSP (`nosniff`, `no-referrer`, frame denial).
 
-Provisioning procedure from repo root (use actual filenames/digests, a fresh `0700` private registry parent and `0600` seat files):
+Provision from the repo root with actual filenames and digests, a fresh `0700` private registry parent and `0600` seat files. Append the asset paths from [pool-symbols.json](../packages/game-server/tools/pool-symbols.json) to the `export-client.ts` file list.
 
 ```sh
 sh scripts/engine-env.sh node packages/game-server/tools/client-artifacts.ts \

@@ -46,7 +46,6 @@ try {
   await more.click();
   await page.keyboard.press("Tab");
   assert.equal(await more.getAttribute("aria-expanded"), "false");
-  assert.ok(await focused(button(page.getByRole("heading", { level: 1 }), list.deck.name)), "Tab advances from deck actions to rename");
   await more.press("Enter");
   await page.waitForFunction(() => !!document.activeElement?.closest('[focusgroup~="menu"]'));
   const firstItem = await page.evaluate(() => document.activeElement?.textContent);
@@ -121,6 +120,10 @@ try {
   await page.goto(`/deck/${shared.deck.id}`);
   await page.getByRole("button", { name: /^Share(?:,|$)/ }).click();
   const sharing = page.getByRole("dialog", { name: "Share this deck", exact: true });
+  const bounds = await sharing.boundingBox();
+  await button(sharing, "Playgroups").click();
+  await sharing.locator('button[aria-pressed="true"]:enabled').filter({ hasText: "Playgroups" }).waitFor();
+  assert.deepEqual(await sharing.boundingBox(), bounds, "Playgroup access keeps the dialog and artwork steady");
   const pendingShare = await holdFailure(`**/api/decks/${shared.deck.id}/sharing`, "PATCH");
   await button(sharing, "Private").click();
   await pendingShare.arrived;

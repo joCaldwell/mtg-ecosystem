@@ -1,6 +1,87 @@
 use super::*;
 use mtg_contracts::kir::{Scope, StaticRule};
 
+impl PendingTrigger {
+    /// Visits every committed occurrence id this trigger was captured with.
+    pub(in crate::engine) fn visit_occurrences(&mut self, visit: &impl Fn(&mut OccurrenceId)) {
+        match &mut self.event {
+            TriggerOccurrenceId::Batch(id) => visit(id),
+            TriggerOccurrenceId::Cast(_)
+            | TriggerOccurrenceId::Target(_)
+            | TriggerOccurrenceId::Copy(_)
+            | TriggerOccurrenceId::ManaSpent(_)
+            | TriggerOccurrenceId::Activation(_)
+            | TriggerOccurrenceId::Random(_)
+            | TriggerOccurrenceId::State(_) => {}
+        }
+        self.witness.visit_occurrences(visit);
+    }
+}
+
+impl TriggerEventWitness {
+    /// The witness's share of [`PendingTrigger::visit_occurrences`].
+    fn visit_occurrences(&mut self, visit: &impl Fn(&mut OccurrenceId)) {
+        match self {
+            Self::Grouped { members, .. } => {
+                for member in members {
+                    visit(&mut member.id.occurrence);
+                    member.witness.visit_occurrences(visit);
+                }
+            }
+            Self::CounterChanged { member, change, .. } => {
+                visit(&mut member.occurrence);
+                if let Some(entry) = &mut change.with_entry {
+                    visit(&mut entry.occurrence);
+                }
+            }
+            Self::ManaProduced {
+                member, production, ..
+            } => {
+                visit(&mut member.occurrence);
+                if let Some(tap) = production.activation.as_mut().and_then(|a| a.tap.as_mut()) {
+                    visit(&mut tap.occurrence);
+                }
+            }
+            Self::Tapped { payment, .. } => {
+                if let Some(proof) = payment {
+                    visit(&mut proof.member.occurrence);
+                }
+            }
+            Self::CardDrawn { member, .. }
+            | Self::LifeGained { member, .. }
+            | Self::Discarded { member, .. }
+            | Self::Milled { member, .. }
+            | Self::StaticApplied { member, .. }
+            | Self::KeywordAction { member, .. }
+            | Self::LandPlayed { member, .. }
+            | Self::ZoneChange { member, .. } => visit(&mut member.occurrence),
+            Self::Entered { .. }
+            | Self::State
+            | Self::DamageDealt { .. }
+            | Self::CreatureAttacked { .. }
+            | Self::AttackDeclared { .. }
+            | Self::AttackerUnblocked { .. }
+            | Self::BecameTarget { .. }
+            | Self::CoinFlip { .. }
+            | Self::Blocked { .. }
+            | Self::BecameBlocked { .. }
+            | Self::BlockedCreature { .. }
+            | Self::BlockedByCreature { .. }
+            | Self::PermanentDamaged { .. }
+            | Self::Sacrificed { .. }
+            | Self::SpellCast { .. }
+            | Self::SpellCopied { .. }
+            | Self::AbilityActivated { .. }
+            | Self::TokenEntered { .. }
+            | Self::BecameStatus { .. }
+            | Self::PermanentLeftGame { .. }
+            | Self::ResolutionPaid { .. }
+            | Self::ResolutionPerformed { .. }
+            | Self::StepBegan { .. } => {}
+        }
+    }
+}
+
 impl RulesTxn {
     #[inline]
     pub(super) fn collect_trigger_witness(
@@ -11,67 +92,117 @@ impl RulesTxn {
     ) -> Result<(), String> {
         collect_trigger_witness(self, before, event, witness)
     }
-
-    #[inline]
-    pub(super) fn collect_trigger_witness_staged(
-        &mut self,
-        before: Option<ActualTriggerContext<'_>>,
-        event: TriggerOccurrenceId,
-        witness: TriggerEventWitness,
-    ) -> Result<(), String> {
-        collect_trigger_witness_staged(self, before, event, witness)
-    }
 }
 
 fn collect_trigger_witness(
-    txn: &mut RulesTxn,
-    before: Option<ActualTriggerContext<'_>>,
-    event: TriggerOccurrenceId,
-    witness: TriggerEventWitness,
-) -> Result<(), String> {
-    // Prepare the complete payload/history transaction off-state as well.
-    // Even a direct collector failure publishes no sibling, handle or trace.
-    let mut staged = txn.fork();
-    staged.in_rule_step = txn.in_rule_step;
-    match staged.collect_trigger_witness_staged(before, event, witness) {
-        Ok(()) => {
-            txn.commit_staged_state(staged);
-            Ok(())
-        }
-        Err(reason) => {
-            txn.rules_mut().typed_fault = staged.state.rules.typed_fault.clone();
-            Err(reason)
-        }
-    }
-}
-
-fn collect_trigger_witness_staged(
     txn: &mut RulesTxn,
     mut before: Option<ActualTriggerContext<'_>>,
     event: TriggerOccurrenceId,
     witness: TriggerEventWitness,
 ) -> Result<(), String> {
-    let after = txn.fork();
-    // CR 603.10a: a card leaving a graveyard is seen as the game was before
-    // the move by the patterns that look back for it, and as it is after by
-    // every other pattern (an entry among them).
-    let passes: &[Option<bool>] = if witness.leaves_graveyard() {
-        &[Some(false), Some(true)]
-    } else {
-        &[None]
-    };
-    for &split in passes {
-        collect_pass(txn, &after, before.as_mut(), &event, &witness, split)?;
+    // Prepare the complete payload/history transaction off-state, lazily
+    // forking only if a delayed trigger or normal trigger actually mutates
+    // state. Even a direct collector failure publishes nothing.
+    let mut staged: Option<RulesTxn> = None;
+    let outcome = (|| -> Result<(), String> {
+        // CR 601.2i: the paid cast has its own occurrence id. Mana spent
+        // shares the cast witness but must not fire the watch again.
+        if matches!(event, TriggerOccurrenceId::Cast(_))
+            && !txn.state.rules.resolution_triggers.is_empty()
+        {
+            let out = staged.get_or_insert_with(|| {
+                let mut s = txn.fork();
+                s.in_rule_step = txn.in_rule_step;
+                s
+            });
+            out.collect_delayed_triggers(txn, &event, &witness)?;
+        }
+        // CR 603.6c, 603.10a: "from anywhere" never looks back, even
+        // when a permanent dies. The same move can also have look-back
+        // observers, as can a card leaving a graveyard and entering play.
+        let passes: &[Option<bool>] = if witness.leaves_graveyard() || witness.dies() {
+            &[Some(false), Some(true)]
+        } else {
+            &[None]
+        };
+        for &split in passes {
+            collect_pass(txn, &mut staged, before.as_mut(), &event, &witness, split)?;
+        }
+        if let Some(out) = staged.as_mut() {
+            out.check_history_capacity()?;
+        } else {
+            txn.check_history_capacity()?;
+        }
+        Ok(())
+    })();
+    match outcome {
+        Ok(()) => {
+            if let Some(out) = staged {
+                txn.commit_staged_state(out);
+            }
+            Ok(())
+        }
+        Err(reason) => {
+            if let Some(out) = staged {
+                txn.rules_mut().typed_fault = out.state.rules.typed_fault.clone();
+            }
+            Err(reason)
+        }
     }
-    txn.check_history_capacity()?;
-    Ok(())
+}
+
+/// Cards in battlefield/graveyard/exile that carry at least one intrinsic or
+/// copy-gained triggered ability, in ascending `CardId` order. Cached in
+/// `LayerCache` so common trigger scans skip lands and triggerless permanents.
+fn intrinsic_trigger_cards(observers: &RulesTxn) -> &[CardId] {
+    observers
+        .state
+        .rules
+        .intrinsic_trigger_cards_cache()
+        .get_or_init(|| {
+            let mut cards = Vec::new();
+            for &card in observers.state.rules.objects.outside_libraries() {
+                let Some(object) = observers.state.rules.objects.get(&card) else {
+                    continue;
+                };
+                let interesting = match object.zone {
+                    Zone::Graveyard { .. } => {
+                        observers
+                            .copiable_definition(object.id)
+                            .map_or(true, |def| {
+                                def.triggered
+                                    .iter()
+                                    .any(|a| a.functioning_zone == FunctioningZone::Graveyard)
+                            })
+                    }
+                    Zone::Exile if object.exiled_face_down.is_none() => {
+                        observers
+                            .copiable_definition(object.id)
+                            .map_or(true, |def| !def.triggered.is_empty())
+                            || !observers.gained_abilities(object).is_empty()
+                    }
+                    Zone::Battlefield if object.present_on_battlefield() => {
+                        observers
+                            .copiable_definition(object.id)
+                            .map_or(true, |def| !def.triggered.is_empty())
+                            || !observers.gained_abilities(object).is_empty()
+                    }
+                    _ => false,
+                };
+                if interesting {
+                    cards.push(card);
+                }
+            }
+            cards.into()
+        })
+        .as_ref()
 }
 
 /// One collection pass: with `split`, only the patterns that do (`true`) or
 /// don't look back.
 fn collect_pass(
-    txn: &mut RulesTxn,
     after: &RulesTxn,
+    staged: &mut Option<RulesTxn>,
     mut before: Option<&mut ActualTriggerContext<'_>>,
     event: &TriggerOccurrenceId,
     witness: &TriggerEventWitness,
@@ -85,7 +216,9 @@ fn collect_pass(
     // the game just after it (CR 603.10).
     let mut additional = None;
     let look_back = split.unwrap_or_else(|| witness.looks_back());
-    let observers = if look_back {
+    // CR 400.7e, 603.6c: even a post-event observer of a death
+    // binds the departed permanent from before and the successor from after.
+    let event_objects = if look_back || dies {
         before
             .as_deref()
             .ok_or("leave trigger requires actual pre-event lookback")?
@@ -93,11 +226,12 @@ fn collect_pass(
     } else {
         after
     };
+    let observers = if look_back { event_objects } else { after };
     // CR 700.4, 603.10a: a dying object is read on the battlefield
     // immediately before the event.
     let dying = if dies || witness.leaves() {
         let subject = subject.ok_or("missing object trigger subject")?;
-        observers
+        event_objects
             .current(subject)
             .ok()
             .filter(|o| o.present_on_battlefield())
@@ -133,14 +267,27 @@ fn collect_pass(
         Card(&'a Object),
         Emblem(&'a emblems::Emblem),
     }
-    let objects = observers
-        .state
-        .rules
-        .objects
-        .values()
-        .filter(|object| !public_order.contains(&object.id))
-        .chain(wave)
-        .filter(|o| !source_status || Some(o.id) == subject)
+    let summary = observers.static_summary();
+    let may_have_granted_triggers =
+        summary.unresolved || summary.grant_ability || !observers.state.rules.effects.is_empty();
+    let use_intrinsic_cache = !may_have_granted_triggers
+        && !source_status
+        && cast_source.is_none()
+        && !matches!(&witness, TriggerEventWitness::StaticApplied { .. });
+    let candidate_cards: &[CardId] = if use_intrinsic_cache {
+        intrinsic_trigger_cards(observers)
+    } else {
+        observers.state.rules.objects.outside_libraries()
+    };
+    let objects = candidate_cards
+        .iter()
+        .filter_map(|card| observers.state.rules.objects.get(card))
+        .filter(|object| {
+            !matches!(object.zone, Zone::Library { .. } | Zone::Command { .. })
+                && (!source_status || Some(object.id) == subject)
+                && !public_order.contains(&object.id)
+        })
+        .chain(wave.filter(|o| !source_status || Some(o.id) == subject))
         .map(Holder::Card);
     // CR 114.4: each emblem observes from the command zone.
     let emblems = observers
@@ -150,6 +297,15 @@ fn collect_pass(
         .iter()
         .filter(|_| !source_status)
         .map(Holder::Emblem);
+    // CR 707.9a: a copy can trigger even when its base face cannot.
+    let no_triggers = |object: &Object| -> Result<bool, String> {
+        Ok(!may_have_granted_triggers
+            && observers
+                .copiable_definition(object.id)?
+                .triggered
+                .is_empty()
+            && observers.gained_abilities(object).is_empty())
+    };
     for holder in objects.chain(emblems) {
         let (object, you, abilities) = match holder {
             // CR 113.6m, 702.29c: a card in a graveyard observes through its
@@ -171,13 +327,12 @@ fn collect_pass(
                     // CR 702.62a, 108.4a: a face-up exiled card observes
                     // through its exile abilities under its owner.
                     Zone::Exile if object.exiled_face_down.is_none() => {
+                        if no_triggers(object)? {
+                            continue;
+                        }
                         observers
-                            .state
-                            .rules
-                            .cards
-                            .get(&object.id.card)
+                            .card_owner(object.id.card)
                             .ok_or("missing exiled card")?
-                            .owner
                     }
                     // CR 603.11, 607.2a: a hand card observes only the
                     // event naming it, under its owner.
@@ -188,6 +343,9 @@ fn collect_pass(
                         owner
                     }
                     _ if object.present_on_battlefield() || Some(object.id) == cast_source => {
+                        if object.zone != Zone::Stack && no_triggers(object)? {
+                            continue;
+                        }
                         object.controller
                     }
                     _ => continue,
@@ -221,10 +379,10 @@ fn collect_pass(
         // CR 607.2d: the observer's linked chosen type. With none, the
         // unsubstituted term reads Unknown and matches nothing.
         let chosen = object
-            .and_then(|object| object.entry_selection)
+            .and_then(|object| object.entry_selection.as_ref())
             .and_then(|selection| selection.chosen_type());
         for (ability, definition) in abilities {
-            for pattern in definition.condition.pattern().alternatives() {
+            for pattern in definition.condition.event_alternatives() {
                 if pattern.casts_source() != object.is_some_and(|object| object.zone == Zone::Stack)
                     || split.is_some_and(|back| pattern.looks_back() != back)
                 {
@@ -233,15 +391,25 @@ fn collect_pass(
                 let linked = chosen
                     .as_ref()
                     .map(|value| pattern.with_source_choice(Some(value)));
-                let (matches, entry_witness) = pattern_holds(
+                let players = PlayerView {
+                    you,
+                    enchanted_player: if pattern.names_enchanted_player() {
+                        let Some(player) = attached_player else {
+                            continue;
+                        };
+                        Some(player)
+                    } else {
+                        None
+                    },
+                };
+                let (matches, matched_member) = pattern_holds(
                     &seen,
                     &mut reads,
                     before.as_deref(),
                     linked.as_ref().unwrap_or(pattern),
                     &Observer {
                         object,
-                        you,
-                        attached_player,
+                        players,
                         entered_role: event_object_handle_roles(definition)
                             .contains(&EventObjectRole::Entered),
                     },
@@ -267,10 +435,28 @@ fn collect_pass(
                         _ => Err("trigger limit outside a printed ability".to_string()),
                     })
                     .transpose()?;
+                // CR 603.2h: "Do this only once each turn" triggers only if
+                // the source's controller has not yet taken the action this
+                // turn through this incarnation's ability. Accepting the
+                // action at resolution records it.
+                let live_txn = staged.as_ref().unwrap_or(after);
+                let action_taken = definition.condition.action_once_each_turn()
+                    && match (ability, object) {
+                        (EffectiveTriggerAbility::Intrinsic { index }, Some(object)) => {
+                            live_txn.state.rules.action_uses.contains(&ActionUse {
+                                source: object.id,
+                                key: observers.values_key(object.id)?,
+                                ability: index,
+                                player: you,
+                            })
+                        }
+                        _ => return Err("action limit outside a printed ability".into()),
+                    };
                 if matches
-                    && use_key.is_none_or(|key| !txn.state.rules.trigger_uses.contains(&key))
-                    // CR 102.1, 500.1: "during your turn".
-                    && (!definition.condition.your_turn() || txn.state.rules.active == Some(you))
+                    && !action_taken
+                    && use_key.is_none_or(|key| !live_txn.state.rules.trigger_uses.contains(&key))
+                    // CR 102.1, 500.1: "during your turn" or an opponent's.
+                    && super::in_turn_window(live_txn, definition.condition.turn(), you)
                     && match object {
                         Some(object) => matches!(
                             (definition.functioning_zone, object.zone),
@@ -284,7 +470,7 @@ fn collect_pass(
                     }
                     && observers.is_live(you)
                 {
-                    let mut matched_witness = entry_witness.unwrap_or_else(|| witness.clone());
+                    let mut matched_witness = matched_member.unwrap_or_else(|| witness.clone());
                     if pattern.matches_each_counter_placed()
                         && let TriggerEventWitness::CounterChanged { ordinal, .. } =
                             &mut matched_witness
@@ -355,7 +541,7 @@ fn collect_pass(
                         *controller_at_match = you;
                     }
                     if let TriggerEventWitness::SpellCast { cast } = &mut matched_witness
-                        && definition.programs().any(spell_copy::copies_event_spell)
+                        && spell_copy::freezes_announcement(definition)
                     {
                         cast.announcement =
                             Some(observers.freeze_spell_announcement(observers.top()?)?);
@@ -383,20 +569,9 @@ fn collect_pass(
                         && let EventPattern::Mills { card: pred, .. } = pattern
                         && pred.reads_characteristics()
                     {
-                        let milled = first_milled(observers, pred, movements, you, &identity)
+                        let milled = first_milled(observers, pred, movements, players, &identity)
                             .ok_or("missing matched milled card")?;
                         *card = Some(Box::new(observers.object_before(milled)?));
-                    }
-                    if let TriggerEventWitness::ZoneChange { change, card, .. } =
-                        &mut matched_witness
-                        && matches!(pattern, EventPattern::Moves { object, .. } if object.reads_characteristics())
-                    {
-                        let moved = if pattern.looks_back() {
-                            change.previous
-                        } else {
-                            change.successor
-                        };
-                        *card = Some(Box::new(observers.object_before(moved)?));
                     }
                     if let TriggerEventWitness::LandPlayed { movement, land, .. } =
                         &mut matched_witness
@@ -416,23 +591,6 @@ fn collect_pass(
                         )
                     {
                         *match_recipient = reads.damage_match_recipient.clone();
-                    }
-                    if pattern.attack_defender().is_some_and(|test| {
-                        test.player == Some(kir::AttackPlayerTest::AttachedPlayer)
-                    }) {
-                        match &mut matched_witness {
-                            TriggerEventWitness::CreatureAttacked {
-                                attached_player: host,
-                                ..
-                            }
-                            | TriggerEventWitness::AttackDeclared {
-                                attached_player: host,
-                                ..
-                            } => {
-                                *host = attached_player;
-                            }
-                            _ => {}
-                        }
                     }
                     let source_facts = object
                         .map(|object| observers.object_before(object.id))
@@ -456,8 +614,8 @@ fn collect_pass(
                     // first of an intervening "if"'s two reads.
                     let mut binding = EventBinding::from_witness(
                         &matched_witness,
-                        Some(definition.condition.pattern()),
-                        observers,
+                        definition.condition.event(),
+                        event_objects,
                         after,
                         &[],
                     )?;
@@ -488,7 +646,7 @@ fn collect_pass(
                         {
                             if application.holder == Some(holder)
                                 && application.counter.as_ref() == Some(&change.counter)
-                                && player_in(placer, Some(placement.placer), you)
+                                && player_in(placer, Some(placement.placer), players)
                             {
                                 amount.add(&application.amount);
                             }
@@ -533,6 +691,11 @@ fn collect_pass(
                         // CR 114.5: a command-zone gate keeps its evidence on the
                         // trigger, without inventing a card for the card trace.
                         if let Some(facts) = &source_facts {
+                            let txn = staged.get_or_insert_with(|| {
+                                let mut s = after.fork();
+                                s.in_rule_step = after.in_rule_step;
+                                s
+                            });
                             txn.record_event(Event::TriggerConditionChecked {
                                 source: facts.object,
                                 controller: you,
@@ -547,6 +710,11 @@ fn collect_pass(
                             continue;
                         }
                     }
+                    let txn = staged.get_or_insert_with(|| {
+                        let mut s = after.fork();
+                        s.in_rule_step = after.in_rule_step;
+                        s
+                    });
                     // CR 603.2c: the placement has one occurrence per
                     // settled counter. A once-per-turn ability uses only one.
                     let mut units = 1;
@@ -630,7 +798,7 @@ fn collect_pass(
                         }
                         txn.enqueue_trigger(
                             ability,
-                            you,
+                            players,
                             source_facts,
                             grantor,
                             death_controller,
@@ -672,14 +840,13 @@ struct EventReads {
 struct Observer<'a> {
     /// `None` for an emblem (CR 114.5).
     object: Option<&'a Object>,
-    you: PlayerId,
-    attached_player: Option<PlayerId>,
+    players: PlayerView,
     /// The pattern's ability binds the entering object (CR 603.6a).
     entered_role: bool,
 }
 
 /// CR 603.2: whether `pattern` sees the event as `observer` reads it, and
-/// the entering member it matched. Trigger matching and an additional
+/// the evidence it matched. Trigger matching and an additional
 /// trigger's cause (CR 603.2d) both read events through this one matcher.
 fn pattern_holds(
     seen: &EventSeen<'_>,
@@ -700,11 +867,10 @@ fn pattern_holds(
     } = *seen;
     let &Observer {
         object,
-        you,
-        attached_player,
+        players,
         entered_role,
     } = observer;
-    let mut entry_witness = None;
+    let mut matched_member = None;
     let matches = match pattern {
         // CR 106.6, 603.7a: only spending the unit raises it.
         EventPattern::ManaSpent { .. } => false,
@@ -714,17 +880,21 @@ fn pattern_holds(
             // in this same occurrence can have satisfied the pattern.
             matches!(&witness, TriggerEventWitness::CounterChanged { member, change, holder, .. }
                 if counter_pattern_holds(pattern, change, &observers.frozen_event_fact(holder),
-                    you, &identity)
+                    players, &identity)
                     && !(matches!(pattern, EventPattern::CountersPlaced { counter: None, .. })
                         && before.is_some_and(|context| context.members.iter()
                             .take_while(|other| other.id != *member)
                             .filter_map(Actual::counters)
                             .any(|earlier| earlier.holder == change.holder
                                 && counter_pattern_holds(pattern, earlier,
-                                    &observers.frozen_event_fact(holder), you, &identity)))))
+                                    &observers.frozen_event_fact(holder), players, &identity)))))
         }
-        EventPattern::Enters { object: pred } => {
-            enters && {
+        EventPattern::Enters {
+            object: pred,
+            from,
+            created,
+        } => {
+            enters && witness.entry_from_holds(*from, *created, players.you) && {
                 let subject = subject.ok_or("missing entrant identity")?;
                 if pred.reads_characteristics() || entered_role {
                     if reads.entry_facts.is_none() {
@@ -733,13 +903,13 @@ fn pattern_holds(
                     let entrant = reads.entry_facts.as_ref().ok_or("missing entrant facts")?;
                     let facts = observers.frozen_event_fact(entrant);
                     let found = entrant.zone == Zone::Battlefield
-                        && holds(pred, Some(&facts), you, subject, &identity);
+                        && holds(pred, Some(&facts), players, subject, &identity);
                     if found {
-                        entry_witness = Some(self::entry_witness(entrant, witness)?);
+                        matched_member = Some(self::entry_witness(entrant, witness)?);
                     }
                     found
                 } else {
-                    holds(pred, None::<&Frozen>, you, subject, &identity)
+                    holds(pred, None::<&Frozen>, players, subject, &identity)
                 }
             }
         }
@@ -748,7 +918,7 @@ fn pattern_holds(
                 holds(
                     pred,
                     Some(&observers.object_facts(dying)),
-                    you,
+                    players,
                     dying.id,
                     &identity,
                 )
@@ -763,7 +933,7 @@ fn pattern_holds(
                 && player_in(
                     activator,
                     witness.player_for_role(kir::EventPlayerRole::ActivatingPlayer, None),
-                    you,
+                    players,
                 )
                 && witness.bound_facts().is_some_and(|producer| {
                     mana_producer_holds(
@@ -771,7 +941,7 @@ fn pattern_holds(
                         object.map(|o| o.id),
                         pred,
                         observers.frozen_event_fact(producer),
-                        you,
+                        players,
                         &identity,
                     )
                 })
@@ -784,11 +954,11 @@ fn pattern_holds(
         } => {
             matches!(&witness, TriggerEventWitness::Tapped { object: tapped, untapped: changed,payment:paid }
             if changed == untapped && tap_payment_holds(payment.as_ref(),paid.as_deref(),|filter,source|{
-                holds(filter,Some(&observers.frozen_event_fact(source)),you,source.object,&identity)
+                holds(filter,Some(&observers.frozen_event_fact(source)),players,source.object,&identity)
             }) && holds(
                 pred,
                 Some(&observers.frozen_event_fact(tapped)),
-                you,
+                players,
                 tapped.object,
                 &identity,
             ))
@@ -799,7 +969,7 @@ fn pattern_holds(
         } => {
             matches!(&witness, TriggerEventWitness::BecameStatus { object: turned,status, .. }
             if expected==status && observers.current(*turned).is_ok_and(|t| {
-                holds(pred, Some(&observers.object_facts(t)), you, *turned, &identity)
+                holds(pred, Some(&observers.object_facts(t)), players, *turned, &identity)
             }))
         }
         EventPattern::Attacks {
@@ -807,16 +977,16 @@ fn pattern_holds(
             defender,
         } => {
             matches!(&witness, TriggerEventWitness::CreatureAttacked { attacker, defender: destination, .. }
-                if attack_defender_holds(defender.as_ref(), *destination, you, attached_player)
+                if attack_defender_holds(defender.as_ref(), *destination, players)
                 && holds(pred, Some(&observers.frozen_event_fact(attacker)),
-                    you, attacker.object, &identity))
+                    players, attacker.object, &identity))
         }
         EventPattern::AttackDeclaration { .. } => {
-            attack_declaration_holds(pattern, witness, you, attached_player, |attacker, pred| {
+            attack_declaration_holds(pattern, witness, players, |attacker, pred| {
                 holds(
                     pred,
                     Some(&observers.frozen_event_fact(attacker)),
-                    you,
+                    players,
                     attacker.object,
                     &identity,
                 )
@@ -830,33 +1000,28 @@ fn pattern_holds(
                 if match pattern {
                     EventPattern::AttacksAlone { .. } => *alone,
                     _ => *outpowered,
-                } && holds(pred, Some(&observers.frozen_event_fact(attacker)), you, attacker.object, &identity))
+                } && holds(pred, Some(&observers.frozen_event_fact(attacker)), players, attacker.object, &identity))
         }
         EventPattern::Cast {
-            caster,
-            spell,
             targets_source,
             target,
-            from,
-            not_from,
+            ..
         } => {
             matches!(&witness, TriggerEventWitness::SpellCast { cast }
-                if player_in(caster, Some(cast.caster), you)
-                    && cast_zone_holds(*from, *not_from, cast.cast_from, you)
-                    && (!*targets_source || object.is_some_and(|object| cast.targets.contains(&object.id)))
+                if (!*targets_source || object.is_some_and(|object| cast.targets.contains(&object.id)))
                     // CR 601.2c, 115.9b: a targeted permanent as
                     // cast; a card in another zone, or a target
                     // that left while costs were paid, is none.
                     && (target.is_empty() || observers.present_targets(cast).any(|o| {
-                        holds(target, Some(&observers.object_facts(o)), you, o.id, &identity)
+                        holds(target, Some(&observers.object_facts(o)), players, o.id, &identity)
                     }))
-                    && cast_spell_holds(observers, spell, cast, you, observers.is_live(cast.caster), &identity))
+                    && cast_spell_holds(observers, pattern, cast, players, observers.is_live(cast.caster), &identity))
         }
         // CR 707.10: a copy isn't cast; only a copy pattern sees it.
         EventPattern::Copy { copier, spell } => {
             matches!(&witness, TriggerEventWitness::SpellCopied { copy }
-                if player_in(copier, Some(copy.copier), you)
-                    && copy_spell_holds(spell, copy, you, observers.is_live(copy.copier), &identity))
+                if player_in(copier, Some(copy.copier), players)
+                    && copy_spell_holds(spell, copy, players, observers.is_live(copy.copier), &identity))
         }
         // CR 602.2: the source as announced, or last known.
         EventPattern::Activates {
@@ -865,17 +1030,17 @@ fn pattern_holds(
             from,
         } => {
             matches!(&witness, TriggerEventWitness::AbilityActivated { activation }
-                if player_in(player, Some(activation.player), you)
-                    && from.is_none_or(|from| history_query::zone_matches(from, Some(activation.from), you))
-                    && holds(source, Some(&observers.frozen_event_fact(&activation.source)), you, activation.source.object, &identity))
+                if player_in(player, Some(activation.player), players)
+                    && from.is_none_or(|from| history_query::zone_matches(from, Some(activation.from), players.you))
+                    && holds(source, Some(&observers.frozen_event_fact(&activation.source)), players, activation.source.object, &identity))
         }
         EventPattern::AttacksUnblocked { attacker: pred } => {
             matches!(&witness, TriggerEventWitness::AttackerUnblocked { attacker, .. }
-                if holds(pred, Some(&observers.frozen_event_fact(attacker)), you, attacker.object, &identity))
+                if holds(pred, Some(&observers.frozen_event_fact(attacker)), players, attacker.object, &identity))
         }
         EventPattern::Draws { player, .. } => {
             matches!(&witness, TriggerEventWitness::CardDrawn { player: drawing, .. }
-                if player_in(player, Some(*drawing), you))
+                if player_in(player, Some(*drawing), players))
         }
         // CR 603.11, 607.2a: only the object the static applied to.
         EventPattern::LinkedStaticApplied { ability } => {
@@ -884,18 +1049,18 @@ fn pattern_holds(
         }
         EventPattern::CoinFlip { player, won } => {
             matches!(&witness, TriggerEventWitness::CoinFlip { player: flipper, won: actual, .. }
-                if won == actual && player_in(player, Some(*flipper), you))
+                if won == actual && player_in(player, Some(*flipper), players))
         }
         EventPattern::KeywordAction { subject, action } => {
             matches!(&witness, TriggerEventWitness::KeywordAction { player: actor, action: actual,participant, .. }
             if action == actual && match (subject,participant.as_deref()) {
-                (kir::ActionSubject::Player(player),None)=>player_in(player,Some(*actor),you),
+                (kir::ActionSubject::Player(player),None)=>player_in(player,Some(*actor),players),
                 (kir::ActionSubject::Object(pred),Some(object)) =>
-                    holds(pred,Some(&observers.frozen_event_fact(object)),you,object.object,&identity),
+                    holds(pred,Some(&observers.frozen_event_fact(object)),players,object.object,&identity),
                 _=>false,
             })
         }
-        EventPattern::StepBegins { .. } => step_pattern_holds(pattern, witness, you),
+        EventPattern::StepBegins { .. } => step_pattern_holds(pattern, witness, players),
         EventPattern::DealsDamage {
             permanent_recipient,
             ..
@@ -926,7 +1091,7 @@ fn pattern_holds(
                             .as_deref()
                             .map(|facts| observers.frozen_event_fact(facts)),
                     ),
-                    you,
+                    players,
                     &identity,
                 )
             } else {
@@ -934,22 +1099,24 @@ fn pattern_holds(
             }
         }
         EventPattern::Grouped { pattern, by }
-            if (enters || matches!(witness, TriggerEventWitness::DamageDealt { .. }))
+            if (enters
+                || witness.involves_graveyard()
+                || matches!(witness, TriggerEventWitness::DamageDealt { .. }))
                 && before.is_some() =>
         {
-            entry_witness = observers.grouped_match(
+            matched_member = observers.grouped_match(
                 before.expect("committed event scope"),
                 pattern,
                 *by,
-                you,
+                players,
                 &identity,
             )?;
-            entry_witness.is_some()
+            matched_member.is_some()
         }
         EventPattern::Grouped { .. } => false,
         EventPattern::GainsLife { player, .. } => {
             matches!(&witness, TriggerEventWitness::LifeGained { player: gaining, .. }
-                if player_in(player, Some(*gaining), you))
+                if player_in(player, Some(*gaining), players))
         }
         // CR 603.10, 702.29d: the discarded card as it is now;
         // a cycle is a discard.
@@ -962,11 +1129,11 @@ fn pattern_holds(
             matches!(&witness, TriggerEventWitness::Discarded {
                 player: discarding, movement, cycled: was_cycled, ..
             }
-            if player_in(player, Some(*discarding), you)
+            if player_in(player, Some(*discarding), players)
                 && (!*cycled || *was_cycled)
                 && if card.reads_characteristics() {
                     observers.current(movement.successor).is_ok_and(|c| {
-                        holds(card, Some(&observers.object_facts(c)), you,
+                        holds(card, Some(&observers.object_facts(c)), players,
                             movement.successor, &identity)
                     })
                 } else {
@@ -976,8 +1143,8 @@ fn pattern_holds(
         // CR 701.17c: any milled card, read where it was put.
         EventPattern::Mills { player, card } => {
             matches!(&witness, TriggerEventWitness::Milled { player: milling, movements, .. }
-            if player_in(player, Some(*milling), you)
-                && first_milled(observers, card, movements, you, &identity).is_some())
+            if player_in(player, Some(*milling), players)
+                && first_milled(observers, card, movements, players, &identity).is_some())
         }
         // CR 116.2a, 305.4: the played land as the permanent it became.
         EventPattern::LandPlayed {
@@ -987,38 +1154,21 @@ fn pattern_holds(
             not_from,
         } => {
             matches!(&witness, TriggerEventWitness::LandPlayed { player: playing, movement, .. }
-            if player_in(player, Some(*playing), you)
-                && cast_zone_holds(*from, *not_from, movement.from, you)
+            if player_in(player, Some(*playing), players)
+                && cast_zone_holds(*from, *not_from, movement.from, players.you)
                 && if land.reads_characteristics() {
                     observers.current(movement.successor).is_ok_and(|c| {
-                        holds(land, Some(&observers.object_facts(c)), you,
+                        holds(land, Some(&observers.object_facts(c)), players,
                             movement.successor, &identity)
                     })
                 } else {
                     identity_holds(land, movement.successor, &identity)
                 })
         }
-        // CR 603.10a, 400.7e: a card leaving a graveyard as it was there,
-        // otherwise as it is in the graveyard it was put into.
-        EventPattern::Moves {
-            object: pred,
-            from,
-            not_from,
-            to,
-        } => {
-            matches!(&witness, TriggerEventWitness::ZoneChange { change, .. }
-            if cast_zone_holds(*from, *not_from, change.from, you)
-                && to.is_none_or(|to| history_query::zone_matches(to, Some(change.destination), you))
-                && {
-                    let card = if pattern.looks_back() { change.previous } else { change.successor };
-                    if pred.reads_characteristics() {
-                        observers.current(card).is_ok_and(|c| {
-                            holds(pred, Some(&observers.object_facts(c)), you, card, &identity)
-                        })
-                    } else {
-                        identity_holds(pred, card, &identity)
-                    }
-                })
+        EventPattern::Moves { .. } => {
+            matched_member =
+                grouping::move_witness(observers, pattern, witness, players, identity)?;
+            matched_member.is_some()
         }
         // CR 603.10a: the sacrificed permanent as it last
         // existed on the battlefield.
@@ -1027,21 +1177,22 @@ fn pattern_holds(
             object: pred,
         } => {
             matches!(&witness, TriggerEventWitness::Sacrificed { player: actor, object: sacrificed, .. }
-                if player_in(player, Some(*actor), you)
+                if player_in(player, Some(*actor), players)
                     && sacrificed.zone == Zone::Battlefield
-                    && holds(pred, Some(&observers.frozen_event_fact(sacrificed)), you, sacrificed.object, &identity))
+                    && holds(pred, Some(&observers.frozen_event_fact(sacrificed)), players, sacrificed.object, &identity))
         }
         EventPattern::LeavesBattlefield {
             object: pred,
             without_dying,
+            to,
         } => {
-            witness.leaves()
+            witness.leaves_to(*to, players.you)
                 && !(*without_dying && witness.dies())
                 && dying.is_some_and(|leaving| {
                     holds(
                         pred,
                         Some(&observers.object_facts(leaving)),
-                        you,
+                        players,
                         leaving.id,
                         &identity,
                     )
@@ -1049,7 +1200,7 @@ fn pattern_holds(
         }
         EventPattern::Blocks { blocker: pred } => {
             matches!(&witness, TriggerEventWitness::Blocked { blocker: facts, .. }
-                if holds(pred, Some(&observers.frozen_event_fact(facts)), you, facts.object, &identity))
+                if holds(pred, Some(&observers.frozen_event_fact(facts)), players, facts.object, &identity))
         }
         // CR 509.3b, 509.3d, 509.3f: one pair, both creatures as
         // they were declared.
@@ -1080,7 +1231,7 @@ fn pattern_holds(
                         holds(
                             pred,
                             Some(&observers.frozen_event_fact(facts)),
-                            you,
+                            players,
                             facts.object,
                             &identity,
                         )
@@ -1089,7 +1240,7 @@ fn pattern_holds(
         }
         EventPattern::BecomesBlocked { attacker: pred } => {
             matches!(&witness, TriggerEventWitness::BecameBlocked { attacker: facts, .. }
-                if holds(pred, Some(&observers.frozen_event_fact(facts)), you, facts.object, &identity))
+                if holds(pred, Some(&observers.frozen_event_fact(facts)), players, facts.object, &identity))
         }
         EventPattern::IsDealtDamage {
             object: pred,
@@ -1097,11 +1248,11 @@ fn pattern_holds(
         } => {
             matches!(&witness, TriggerEventWitness::PermanentDamaged { kind, recipient: facts, .. }
                 if (!*combat || *kind == DamageKind::Combat)
-                    && holds(pred, Some(&observers.frozen_event_fact(facts)), you, facts.object, &identity))
+                    && holds(pred, Some(&observers.frozen_event_fact(facts)), players, facts.object, &identity))
         }
         EventPattern::BecomesTarget { .. } | EventPattern::AnyOf { .. } => false,
     };
-    Ok((matches, entry_witness))
+    Ok((matches, matched_member))
 }
 
 /// One printed additional-triggers static (CR 603.2d): its source, the
@@ -1128,7 +1279,10 @@ fn additional_triggers<'a>(
         || !object.present_on_battlefield()
         || !matches!(
             ability,
-            EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
+            EffectiveTriggerAbility::Gained { .. }
+                | EffectiveTriggerAbility::FaceDown { .. }
+                | EffectiveTriggerAbility::Intrinsic { .. }
+                | EffectiveTriggerAbility::Granted { .. }
         )
         || matches!(
             event,
@@ -1172,8 +1326,7 @@ fn additional_triggers<'a>(
         }
         let observer = Observer {
             object: Some(source),
-            you: source.controller,
-            attached_player: None,
+            players: source.controller.into(),
             entered_role: false,
         };
         let mut caused = false;
@@ -1208,7 +1361,7 @@ fn first_milled(
     observers: &RulesTxn,
     card: &Pred,
     movements: &[MoveOutcome],
-    you: PlayerId,
+    players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> Option<ObjectId> {
     movements
@@ -1221,7 +1374,7 @@ fn first_milled(
                     holds(
                         card,
                         Some(&observers.object_facts(c)),
-                        you,
+                        players,
                         milled,
                         identity,
                     )

@@ -153,21 +153,22 @@ test("profile art uses a printing Scryfall offered for that card, stored with it
     // Scryfall oracle ids are UUIDs; the fixture's are not.
     db.exec("PRAGMA foreign_keys = OFF");
     const oracle = "44444444-4444-4444-8444-444444444444", { name } = db.prepare("UPDATE cards SET oracle_id = ? WHERE oracle_id = 'id-forest' RETURNING name").get(oracle) as { name: string };
-    const printing = (id: string, oracleId: string, artist: string | null) => ({ id, oracle_id: oracleId, set: "abc", set_name: "Set", collector_number: "1", released_at: "2026-01-01", artist, image_uris: { art_crop: `https://cards.scryfall.io/art_crop/front/${id}.jpg` } });
+    const printing = (id: string, oracleId: string, artist: string | null) => ({ id, oracle_id: oracleId, set: "abc", set_name: "Set", collector_number: "1", released_at: "2026-01-01", artist, image_uris: { art_crop: `https://cards.scryfall.io/art_crop/front/${id[0]}/${id[1]}/${id}.jpg?1` } });
     const offered = "11111111-1111-4111-8111-111111111111", uncredited = "22222222-2222-4222-8222-222222222222";
     const lookups = createArtPrintings(async () => Response.json({ data: [printing(offered, oracle, "Ann Artist"), printing(uncredited, oracle, null), printing("33333333-3333-4333-8333-333333333333", "00000000-0000-4000-8000-000000000000", "Other")] }));
-    assert.throws(() => updateProfile(db, me, { banner: { oracle_id: oracle, printing_id: offered } }, lookups.cached), { status: 409 });
-    assert.deepEqual((await lookups.lookup(oracle)).map(p => p.id), [offered]);
-    assert.throws(() => updateProfile(db, me, { banner: { oracle_id: oracle, printing_id: uncredited } }, lookups.cached), { status: 409 });
-    const saved = updateProfile(db, me, { display_name: "  The   Painter ", banner: { oracle_id: oracle, printing_id: offered } }, lookups.cached);
-    assert.deepEqual([saved.display_name, saved.banner], ["The Painter", { oracle_id: oracle, name, image_art_crop: `https://cards.scryfall.io/art_crop/front/${offered}.jpg`, artist: "Ann Artist" }]);
+    const cached = (id: string) => lookups.cached(me.user_id, id);
+    assert.throws(() => updateProfile(db, me, { banner: { oracle_id: oracle, printing_id: offered } }, cached), { status: 409 });
+    assert.deepEqual((await lookups.lookup(me.user_id, oracle)).map(p => p.id), [offered]);
+    assert.throws(() => updateProfile(db, me, { banner: { oracle_id: oracle, printing_id: uncredited } }, cached), { status: 409 });
+    const saved = updateProfile(db, me, { display_name: "  The   Painter ", banner: { oracle_id: oracle, printing_id: offered } }, cached);
+    assert.deepEqual([saved.display_name, saved.banner], ["The Painter", { oracle_id: oracle, name, image_art_crop: `https://cards.scryfall.io/art_crop/front/1/1/${offered}.jpg?1`, artist: "Ann Artist" }]);
     assert.deepEqual([publicProfile(db, null, "painter").display_name, publicProfile(db, null, "painter").banner], ["The Painter", saved.banner]);
-    assert.throws(() => updateProfile(db, me, { banner: null, avatar: { oracle_id: oracle, printing_id: uncredited } }, lookups.cached), { status: 409 });
-    const picked = updateProfile(db, me, { avatar: { oracle_id: oracle, printing_id: offered } }, lookups.cached);
+    assert.throws(() => updateProfile(db, me, { banner: null, avatar: { oracle_id: oracle, printing_id: uncredited } }, cached), { status: 409 });
+    const picked = updateProfile(db, me, { avatar: { oracle_id: oracle, printing_id: offered } }, cached);
     assert.deepEqual([picked.banner, publicProfile(db, null, "painter").avatar], [saved.banner, saved.banner]);
-    updateProfile(db, me, { avatar: null }, lookups.cached);
+    updateProfile(db, me, { avatar: null }, cached);
     assert.equal(publicProfile(db, null, "painter").avatar, null);
-    assert.throws(() => updateProfile(db, agent("bot", me.user_id), { banner: null }, lookups.cached), { status: 403 });
+    assert.throws(() => updateProfile(db, agent("bot", me.user_id), { banner: null }, cached), { status: 403 });
   } finally { db.close(); }
 });
 

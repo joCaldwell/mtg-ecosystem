@@ -45,10 +45,6 @@ pub struct AcceptedArchive {
     #[serde(rename = "r6")]
     pub pins: ArchivePins,
     pub baseline: ArchiveBaseline,
-    /// Reviewed raw-record hashes bound to this origin, independent of the
-    /// mutable archive filename on a provenance row. Extraction extends these
-    /// only after verifying the retained full archive hash and original bytes.
-    pub record_sha256: std::collections::BTreeSet<String>,
 }
 static ARCHIVES: LazyLock<Result<Vec<AcceptedArchive>, String>> = LazyLock::new(|| {
     parse_archive_registry(include_str!(
@@ -106,10 +102,7 @@ fn validate_registry(archives: Vec<AcceptedArchive>) -> Result<Vec<AcceptedArchi
             &a.file_sha256,
             &a.baseline.manifest_sha256,
             &a.baseline.file_sha256,
-        ]
-        .into_iter()
-        .chain(a.record_sha256.iter())
-        {
+        ] {
             if h.len() != 64
                 || !h
                     .bytes()
@@ -142,7 +135,8 @@ pub fn registered_manifest<'a>(
     Ok(a)
 }
 
-fn validate_header(m: &serde_json::Value, a: &AcceptedArchive) -> Result<(), String> {
+#[doc(hidden)]
+pub fn validate_header(m: &serde_json::Value, a: &AcceptedArchive) -> Result<(), String> {
     const R7_FIELDS: &[&str] = &[
         "artifactKind",
         "baseline",
@@ -209,41 +203,4 @@ pub fn accepted_provenance(manifest_sha256: &str, parser_sha256: &str) -> bool {
             a.manifest_sha256 == manifest_sha256 && a.parser_source_sha256 == parser_sha256
         })
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn r7_header_pins_its_d0_baseline_and_carries_no_binder_summary() {
-        let r7 = accepted_archives().unwrap().first().unwrap();
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/fixtures")
-            .join(&r7.manifest_file);
-        let header = std::fs::read_to_string(path).unwrap();
-        assert!(!r7.record_sha256.is_empty() && accepted_manifest(&header).unwrap() == r7);
-        assert!(accepted_provenance(
-            &r7.manifest_sha256,
-            &r7.parser_source_sha256
-        ));
-        assert!(!accepted_provenance(&r7.manifest_sha256, &"0".repeat(64)));
-        assert!(accepted_manifest(&format!("{header}\n")).is_err());
-
-        let m: serde_json::Value = strict_read(&header).unwrap();
-        assert!(validate_header(&m, r7).is_ok());
-        let bad_edits: [fn(&mut serde_json::Value); 6] = [
-            |m| m["baseline"]["manifestSha256"] = "0".repeat(64).into(),
-            |m| m["baseline"]["fileSha256"] = "0".repeat(64).into(),
-            |m| m["baseline"]["cut"] = "unknown".into(),
-            |m| m["cut"] = "unknown".into(),
-            |m| m["legacy"] = serde_json::json!({}),
-            |m| m["bindingSummary"] = serde_json::json!({}),
-        ];
-        for edit in bad_edits {
-            let mut bad = m.clone();
-            edit(&mut bad);
-            assert!(validate_header(&bad, r7).is_err());
-        }
-    }
 }

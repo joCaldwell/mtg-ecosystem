@@ -2,6 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use events::EntryOverride;
+use mtg_contracts::kir::{Amount, CopyException, CounterKind, Scope};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -13,6 +14,16 @@ pub struct PendingEntry {
     /// The move already enters tapped; paying the life is still allowed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     force_tapped: bool,
+}
+
+impl PendingEntry {
+    /// The player whose land play this entry is (CR 305.1).
+    pub(super) fn land_player(&self) -> Option<PlayerId> {
+        match self.cause {
+            BatchCause::LandPlay { player, .. } => Some(player),
+            _ => None,
+        }
+    }
 }
 
 fn entry_face(object: ObjectId, cause: &BatchCause) -> ObjectId {
@@ -48,17 +59,23 @@ pub(in crate::engine) enum EntryChoice {
 pub(super) struct EntryModifiers<'a> {
     pub(super) tapped: bool,
     /// CR 122.6: counters the effect gives the entrant.
-    pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
+    pub(super) counters: &'a [(CounterKind, Quantity)],
     pub(super) accepted: Option<bool>,
     pub(super) attached_to: Option<AttachmentHost>,
     pub(super) resolving_spell: Option<StackId>,
     pub(super) effects: EntryEffects,
-    /// CR 701.40a: the entrant is manifested, entering face down.
-    pub(super) manifested: bool,
+    /// CR 508.4: the entrant enters attacking.
+    pub(super) attacking: Option<EntryAttack>,
+    /// CR 708.3: apply face-down values before entry.
+    pub(super) face_down: Option<FaceDown>,
+    /// CR 406.3: a card exiled face down, and who may look at it.
+    pub(super) exiled_face_down: Option<FaceDownExile>,
 }
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct EntryEffects {
+    /// Source block of a checked CR 611.2e Move on the current task.
+    pub(super) characteristic_block: Option<u32>,
     pub(super) haste: bool,
     pub(super) exile_on_leave: bool,
 }
@@ -149,10 +166,11 @@ impl RulesTxn {
         previous: ObjectId,
         entrant: &Object,
         token: Option<&tokens::TokenIdentity>,
-        counter: &mtg_contracts::kir::CounterKind,
+        counter: &CounterKind,
         amount: &Quantity,
+        addition: Option<&Quantity>,
     ) -> Result<replacement::QuantityApplication, RuleError> {
-        entry_counters(self, previous, entrant, token, counter, amount)
+        entry_counters(self, previous, entrant, token, counter, amount, addition)
     }
 
     #[inline]
@@ -230,21 +248,6 @@ impl RulesTxn {
         entry_choice_open(self, controller, _entrant, choice)
     }
 
-    /// CR 119.4 and 614.1c: the decision paying `entrant`'s entry life
-    /// cost, with the entrant, when it exists, as the slot's subject so the
-    /// answer binds to it. Paying is allowed even when the entrant enters tapped anyway:
-    /// "If an effect puts this land onto the battlefield tapped, you may pay
-    /// 2 life, but it still enters tapped." (Lorwyn Eclipsed release notes,
-    /// https://magic.wizards.com/en/news/feature/lorwyn-eclipsed-release-notes)
-    #[inline]
-    pub(in crate::engine) fn entry_payment_decision(
-        &self,
-        controller: PlayerId,
-        entrant: Option<ObjectId>,
-    ) -> Decision<Rules> {
-        entry_payment_decision(self, controller, entrant)
-    }
-
     /// CR 701.20a, 614.12: decline, or pick the one hand card to reveal as
     /// `entrant` enters. An existing entrant is the slot's subject; only the
     /// controller sees the offered hand cards, possibly none.
@@ -284,7 +287,7 @@ impl RulesTxn {
     /// A forced tapped entry still offers an open entry choice and enters
     /// tapped either way (CR 614.1c, 614.12).
     #[inline]
-    pub(in crate::engine) fn begin_battlefield_entry(
+    pub fn begin_battlefield_entry(
         &mut self,
         object: ObjectId,
         cause: BatchCause,
@@ -356,6 +359,7 @@ fn new_zone_object(
 ) -> Object {
     Object {
         entry_selection: None,
+        completion_costs: None,
         id,
         controller,
         default_controller: controller,
@@ -371,7 +375,6 @@ fn new_zone_object(
         control_upkeeps: timestamp.map(|_| txn.state.rules.players[controller.0 as usize].upkeeps),
         keyword_timestamp: timestamp,
         keyword_rank: txn.apnap_rank(controller),
-        hideaway: None,
         exiled_face_down: None,
         phased_out: None,
         plus_one_counters: Quantity::zero(),
@@ -431,15 +434,13 @@ pub(super) fn entry_definition<'a>(
     token: Option<&'a tokens::TokenIdentity>,
 ) -> Result<&'a Definition, String> {
     Ok(
-        if entrant.face_down.is_some()
-            || matches!(entrant.copy, Some(CopiedValues::FaceDown { .. }))
-        {
-            face_down::face_down_definition()
+        if let Some(origin) = FaceDown::values(entrant.face_down, entrant.copy.as_ref()) {
+            origin.definition(txn)?
         } else if let Some(CopiedValues::Card { key, .. }) = entrant.copy {
             // CR 707.5: the values it enters as a copy of.
             txn.face_definition(key)?
         } else if let Some(token) = token {
-            &token.definition
+            token.generated_definition()?
         } else {
             txn.proposal_definition(entrant.id, false)?
         },
@@ -448,11 +449,12 @@ pub(super) fn entry_definition<'a>(
 
 /// CR 707.5, 614.1c: the "enters as a copy" rule on `own`, the values a
 /// permanent has before it becomes a copy.
-pub(in crate::engine) fn own_entry_copy(own: &Definition) -> Option<&StaticEffect> {
+pub(in crate::engine) fn own_entry_copy(own: &Definition) -> Option<(usize, &StaticEffect)> {
     own.static_abilities
         .iter()
         .map(|ability| &ability.effect)
-        .find(|effect| matches!(effect, StaticEffect::EnterAsCopy { .. }))
+        .enumerate()
+        .find(|(_, effect)| matches!(effect, StaticEffect::EnterAsCopy { .. }))
 }
 
 fn enter_as_copy(
@@ -474,14 +476,17 @@ fn enter_as_copy(
     let mut applied_keys = std::collections::BTreeSet::new();
     let mut copying = None;
     let mut last = None;
-    while let Some(StaticEffect::EnterAsCopy {
-        choices,
-        optional,
-        exceptions,
-        counters: extra,
-        tapped,
-        duration,
-    }) = rule
+    while let Some((
+        static_index,
+        StaticEffect::EnterAsCopy {
+            choices,
+            optional,
+            exceptions,
+            counters: extra,
+            tapped,
+            duration,
+        },
+    )) = rule
         && !txn
             .prospective_entry(entrant, token)?
             .printed_abilities_lost
@@ -496,7 +501,35 @@ fn enter_as_copy(
         };
         // CR 707.9a-b: the exceptions are part of the copied values.
         let mut values = CopiedValues::of(txn, original)?;
-        values.change(exceptions);
+        for (index, exception) in exceptions.iter().enumerate() {
+            match exception {
+                CopyException::Ability { .. } => {
+                    // CR 614.12: bind the static before replacing this iteration's face.
+                    let key = match &entrant.copy {
+                        Some(CopiedValues::Card { key, .. }) => *key,
+                        Some(CopiedValues::FaceDown { .. }) => {
+                            return Err("face-down copy rule".into());
+                        }
+                        None => copiable_identity::ValuesKey::of_spell(entrant.id),
+                    };
+                    values.gain(AbilityKey {
+                        key,
+                        location: GainedAbilityLocation::Exception {
+                            static_index: static_index
+                                .try_into()
+                                .map_err(|_| "copy static index limit")?,
+                            exception_index: index
+                                .try_into()
+                                .map_err(|_| "copy exception index limit")?,
+                        },
+                    });
+                }
+                CopyException::ThisAbility {} => {
+                    return Err("entry copy cannot retain an activation".into());
+                }
+                change => values.change(std::slice::from_ref(change)),
+            }
+        }
         let key = match &values {
             CopiedValues::Card { key, .. } => Some(*key),
             CopiedValues::FaceDown { .. } => None,
@@ -557,13 +590,13 @@ fn apply_entry_replacements(
     copied: Option<CopyAdditions>,
 ) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
     let definition = entry_definition(txn, entrant, token)?;
-    let mut counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
+    let mut counters = BTreeMap::<CounterKind, Quantity>::new();
     if let Some((extra, tapped)) = copied {
         // CR 707.9f: "if it's a creature" reads the copy as the other
         // exceptions leave it. CR 707.9e: these counters aren't copiable;
         // they join the entrant's own (CR 122.6).
         let copied = txn
-            .copied_definition(entrant.id, false, entrant.copy.as_ref())?
+            .copied_definition(entrant.id, None, entrant.copy.as_ref())?
             .characteristics()?;
         for row in extra {
             if copied.has_type(row.if_type) {
@@ -579,33 +612,52 @@ fn apply_entry_replacements(
             }
         }
         entrant.tapped |= tapped;
-        if !entrant.tapped {
-            entrant.tapped = replacement::copy_enters_tapped(txn, entrant, token)?;
-        }
     }
-    let mut applied = vec![];
-    // CR 306.5b, 122.6: existing intrinsic loyalty placement uses the
-    // face's printed starting loyalty, and loyalty its copy effect adds
-    // joins that one placement.
+    let rules = replacement::entry_rules(txn, entrant, token, definition)?;
+    entrant.tapped |= rules.tapped;
+    entrant.designations.prepared |= rules.prepared;
+    // CR 306.5b: intrinsic loyalty is independent of printed abilities.
     if let Some(loyalty) = &definition.characteristics.loyalty {
-        let mut loyalty = loyalty.clone();
-        if let Some(extra) = counters.remove(&mtg_contracts::kir::CounterKind::Loyalty) {
-            loyalty.add(&extra);
-        }
-        let placed = txn.entry_counters(
-            previous,
-            entrant,
-            token,
-            &mtg_contracts::kir::CounterKind::Loyalty,
-            &loyalty,
-        )?;
-        entrant.loyalty_counters = placed.amount.clone();
-        applied.push(placed);
+        counters
+            .entry(CounterKind::Loyalty)
+            .or_default()
+            .add(loyalty);
     }
     // CR 122.6, 614.1c: the effect's counters join the entrant's own in
     // one placement per kind, whether or not the entrant has entry statics.
     for (kind, count) in modifiers.counters {
         counters.entry(kind.clone()).or_default().add(count);
+    }
+    // CR 400.7d, 707.10: only the cast spell that became this permanent
+    // supplies its choices and riders. A spell copy has neither.
+    if let Some(spell) = resolving_cast(txn, previous, modifiers)? {
+        if txn.stack_entry_complete(spell) && !history_query::paid_identities(txn, spell).is_empty()
+        {
+            entrant.completion_costs = Some(Box::new(
+                history_query::CompletedSpell::from_entry(txn, spell)?.costs,
+            ));
+        }
+        // CR 106.6a, 614.12: each rider of the mana spent to cast it is
+        // read now with the entrant as Source, once per unit.
+        for row in &spell.mana_entry_counters {
+            let mut count = match &row.amount {
+                Amount::History { query } => txn.read_history(
+                    query,
+                    history_query::HistoryContext {
+                        source: Some(entrant.id),
+                        ..history_query::HistoryContext::for_controller(entrant.controller)
+                    },
+                )?,
+                amount => amount
+                    .as_fixed()
+                    .cloned()
+                    .ok_or("unsupported entry-counter rider amount")?,
+            };
+            count.multiply(&row.units);
+            if count > Quantity::zero() {
+                counters.entry(row.kind.clone()).or_default().add(&count);
+            }
+        }
     }
     own_entry_statics(
         txn,
@@ -616,13 +668,19 @@ fn apply_entry_replacements(
         token,
         &mut counters,
     )?;
-    if !counters.is_empty() {
-        let timestamp = entrant.keyword_timestamp.ok_or("missing entry timestamp")?;
-        applied.extend(place_entry_counters(
-            txn, previous, entrant, token, counters, timestamp,
-        )?);
+    if counters.is_empty() && rules.additions.is_empty() {
+        return Ok(vec![]);
     }
-    Ok(applied)
+    let timestamp = entrant.keyword_timestamp.ok_or("missing entry timestamp")?;
+    place_entry_counters(
+        txn,
+        previous,
+        entrant,
+        token,
+        counters,
+        &rules.additions,
+        timestamp,
+    )
 }
 
 /// CR 122.1, 400.7: a move gives its successor one placement per kind.
@@ -631,12 +689,23 @@ pub(super) fn place_entry_counters(
     previous: ObjectId,
     entrant: &mut Object,
     token: Option<&tokens::TokenIdentity>,
-    counters: BTreeMap<mtg_contracts::kir::CounterKind, Quantity>,
+    mut counters: BTreeMap<CounterKind, Quantity>,
+    additions: &BTreeMap<CounterKind, Quantity>,
     timestamp: u64,
 ) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
+    for (kind, amount) in additions {
+        counters.entry(kind.clone()).or_default().add(amount);
+    }
     let mut applied = Vec::with_capacity(counters.len());
     for (kind, count) in counters {
-        let placed = txn.entry_counters(previous, entrant, token, &kind, &count)?;
+        let placed = txn.entry_counters(
+            previous,
+            entrant,
+            token,
+            &kind,
+            &count,
+            additions.get(&kind),
+        )?;
         entrant.add_counters(&kind, &placed.amount, timestamp);
         applied.push(placed);
     }
@@ -651,17 +720,19 @@ fn own_entry_statics(
     definition: &Definition,
     modifiers: &EntryModifiers,
     token: Option<&tokens::TokenIdentity>,
-    counters: &mut BTreeMap<mtg_contracts::kir::CounterKind, Quantity>,
+    counters: &mut BTreeMap<CounterKind, Quantity>,
 ) -> Result<(), RuleError> {
-    if !definition.characteristics.has_subtype("Saga")
+    if !definition.characteristics.is_saga()
         && !definition.static_abilities.iter().any(|ability| {
             matches!(
                 ability.effect,
                 StaticEffect::PayLifeOrEnterTapped { .. }
                     | StaticEffect::RevealOrEnterTapped { .. }
-                    | StaticEffect::EntersWithCounters { .. }
+                    | StaticEffect::EntersWithCounters {
+                        affects: Scope::Source,
+                        ..
+                    }
                     | StaticEffect::EntersWithAnnouncedXCounters { .. }
-                    | StaticEffect::EntersWithCostCounters { .. }
                     | StaticEffect::ChooseOnEntry { .. }
             )
         })
@@ -707,43 +778,47 @@ fn own_entry_statics(
     for ability in &definition.static_abilities {
         let (kind, count) = match &ability.effect {
             StaticEffect::EntersWithCounters {
+                affects: Scope::Source,
                 kind,
-                count,
-                per,
+                amount,
                 condition,
             } => {
-                if let Some(condition) = condition {
-                    // CR 400.7d, 614.12: only this entrant's spell can
-                    // supply a cast. A copy that was never cast has no row.
-                    let (query, positive) = condition
-                        .entry_cast_test()
-                        .ok_or("invalid entry counter condition")?;
-                    let cast = modifiers
-                        .resolving_spell
-                        .map(|id| txn.entry(id))
-                        .transpose()?
-                        .filter(|spell| spell.source == Some(previous) && spell.kind.is_spell())
-                        .map(|spell| spell.id);
-                    let observed = txn.read_history(
+                // CR 400.7d, 614.12: only this entrant's spell can supply a
+                // cast. Spell copies carry choices without a cast.
+                let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
+                let history = |query| {
+                    txn.read_history(
                         query,
                         history_query::HistoryContext {
                             cast,
+                            entrant: Some(entrant),
                             ..history_query::HistoryContext::for_controller(entrant.controller)
                         },
-                    )?;
-                    if (observed > Quantity::zero()) != positive {
+                    )
+                };
+                if let Some(condition) = condition {
+                    let (query, positive) = condition
+                        .entry_cast_test()
+                        .ok_or("invalid entry counter condition")?;
+                    if (history(query)? > Quantity::zero()) != positive {
                         continue;
                     }
                 }
-                let mut count = count.clone();
-                if let Some(set) = per {
-                    // CR 614.12: use the common prior occupancy, relative
-                    // to the incoming permanent's controller.
-                    let matches = txn.static_count(entrant, set, None)?;
-                    count.multiply(&Quantity::from(
-                        i64::try_from(matches).map_err(|_| "entry count exceeds object limit")?,
-                    ));
-                }
+                // CR 105.1, 903.8: a cast history is read like the condition;
+                // an entry without a cast spent no mana. CR 614.12: other
+                // dynamic amounts read the common prior, relative to the
+                // incoming controller checked by entry_rules.
+                let count = match amount {
+                    Amount::History { query } => history(query)?,
+                    Amount::Times { factor, of } if let Amount::History { query } = &**of => {
+                        let mut count = history(query)?;
+                        count.multiply(factor);
+                        count
+                    }
+                    _ => txn
+                        .cost_amount(entrant, amount)?
+                        .ok_or("unsupported entry counter amount")?,
+                };
                 (kind, count)
             }
             StaticEffect::EntersWithAnnouncedXCounters { kind } => {
@@ -757,51 +832,41 @@ fn own_entry_statics(
                     .unwrap_or_default();
                 (kind, count)
             }
-            StaticEffect::EntersWithCostCounters {
-                kind,
-                count,
-                identity,
-                per_payment,
-            } => {
-                let selected = modifiers
-                    .resolving_spell
-                    .map(|id| txn.entry(id))
-                    .transpose()?
-                    .filter(|spell| txn.stack_entry_complete(spell))
-                    .and_then(|spell| spell.selected_additional_costs.as_ref());
-                let times = selected
-                    .into_iter()
-                    .flatten()
-                    .filter(|cost| *cost == identity)
-                    .count();
-                let times = if *per_payment { times } else { times.min(1) };
-                let mut count = count.clone();
-                count.multiply(&Quantity::from(
-                    i64::try_from(times).map_err(|_| "entry cost count exceeds selection limit")?,
-                ));
-                (kind, count)
-            }
             _ => continue,
         };
         if count > Quantity::zero() {
             counters.entry(kind.clone()).or_default().add(&count);
         }
     }
-    if prospective.characteristics.has_subtype("Saga") {
+    if prospective.characteristics.is_saga() {
         counters
-            .entry(mtg_contracts::kir::CounterKind::Lore)
+            .entry(CounterKind::Lore)
             .or_default()
             .add(&1.into());
     }
     Ok(())
+}
+/// CR 400.7d, 608.3: the spell whose resolution makes `previous` enter.
+/// Only it supplies its cast's facts; any other entry has none.
+fn resolving_cast<'a>(
+    txn: &'a RulesTxn,
+    previous: ObjectId,
+    modifiers: &EntryModifiers,
+) -> Result<Option<&'a StackInstance>, String> {
+    Ok(modifiers
+        .resolving_spell
+        .map(|id| txn.entry(id))
+        .transpose()?
+        .filter(|spell| spell.kind.is_spell() && spell.source == Some(previous)))
 }
 fn entry_counters(
     txn: &RulesTxn,
     previous: ObjectId,
     entrant: &Object,
     token: Option<&tokens::TokenIdentity>,
-    counter: &mtg_contracts::kir::CounterKind,
+    counter: &CounterKind,
     amount: &Quantity,
+    addition: Option<&Quantity>,
 ) -> Result<replacement::QuantityApplication, RuleError> {
     // `creature` answers the printed recipient noun (replacement::applies).
     let creature = entrant.zone == Zone::Battlefield
@@ -815,7 +880,8 @@ fn entry_counters(
             && !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
             && !txn.state.rules.tokens.contains_key(&o.id.card)
     });
-    txn.replace_quantity(
+    replacement::replace_quantity(
+        txn,
         replacement::QuantityMember::Counters {
             holder: entrant.id,
             controller: (entrant.zone == Zone::Battlefield).then_some(entrant.controller),
@@ -826,6 +892,7 @@ fn entry_counters(
         },
         amount,
         true,
+        addition,
     )
 }
 fn entry_choice(txn: &RulesTxn, object: ObjectId) -> Result<Option<EntryChoice>, String> {
@@ -837,8 +904,8 @@ fn entry_choice(txn: &RulesTxn, object: ObjectId) -> Result<Option<EntryChoice>,
         .filter(|current| current.id.incarnation == object.incarnation)
         .ok_or("missing prospective entry object")?;
     let face_down = current.face_down.filter(|_| current.zone == Zone::Stack);
-    let definition = if face_down.is_some() {
-        face_down::face_down_definition()
+    let definition = if let Some(origin) = face_down {
+        origin.definition(txn)?
     } else {
         txn.proposal_definition(object, false)?
     };
@@ -956,35 +1023,6 @@ fn entry_choice_open(
         EntryChoice::Reveal(_) => txn.is_live(controller),
     })
 }
-fn entry_payment_decision(
-    txn: &RulesTxn,
-    controller: PlayerId,
-    entrant: Option<ObjectId>,
-) -> Decision<Rules> {
-    let mut candidates = vec![
-        Candidate::Flag { flag: Flag::Accept },
-        Candidate::Flag {
-            flag: Flag::Decline,
-        },
-    ];
-    candidates.extend(entrant.map(|object| Candidate::Object { object }));
-    txn.decision(
-        controller,
-        Reason::OptionalEffect,
-        candidates,
-        Shape::Pick {
-            slots: vec![Slot {
-                role: SlotRole::Choice,
-                subject: entrant.map(|_| 2),
-                allowed: vec![0, 1],
-                min: 1,
-                max: 1,
-                repeat: false,
-            }],
-            rules: vec![],
-        },
-    )
-}
 fn entry_reveal_decision(
     txn: &RulesTxn,
     controller: PlayerId,
@@ -1027,9 +1065,11 @@ fn entry_choice_decision(
     choice: &EntryChoice,
 ) -> Result<Option<Decision<Rules>>, String> {
     Ok(match choice {
+        // CR 119.4, 614.1c: the choice remains even if entry is forced tapped.
+        // https://magic.wizards.com/en/news/feature/lorwyn-eclipsed-release-notes
         EntryChoice::Life(amount) => txn
             .can_pay_entry_life(controller, amount)?
-            .then(|| txn.entry_payment_decision(controller, Some(entrant))),
+            .then(|| txn.optional_effect_decision(controller, Some(entrant))),
         EntryChoice::Reveal(filter) => {
             let cards = txn.entry_reveal_candidates(controller, entrant, filter);
             txn.is_live(controller)
@@ -1056,7 +1096,12 @@ fn begin_battlefield_entry(
     resume: Frame,
     force_tapped: bool,
 ) -> Result<(), String> {
-    let controller = txn.current(object)?.controller;
+    // CR 305.1, 110.2a: a played land enters under the player who played
+    // it, who may not own it (a card played from exile).
+    let controller = match cause {
+        BatchCause::LandPlay { player, .. } => player,
+        _ => txn.current(object)?.controller,
+    };
     let open = match txn.entry_choice(entry_face(object, &cause))? {
         Some(choice) => txn.entry_choice_open(controller, object, &choice)?,
         None => false,
@@ -1080,6 +1125,31 @@ fn begin_battlefield_entry(
         EntryPayment::NoneRequired
     };
     txn.finish_battlefield_entry(object, cause, resume, payment, force_tapped)
+}
+/// Read the same prospective face and external tap rules as the entry event.
+pub(super) fn entry_offer(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    object: ObjectId,
+) -> Option<(EntryChoice, bool)> {
+    let (face, forced) = match &txn.state.rules.frame {
+        Frame::BattlefieldEntry { entry } if entry.object == object => {
+            (entry_face(object, &entry.cause), entry.force_tapped)
+        }
+        _ => (object, false),
+    };
+    let choice = txn.entry_choice(face).ok()??;
+    let draft = txn
+        .entry_draft(face, viewer, None, &EntryModifiers::default())
+        .ok()?;
+    let definition = txn.proposal_definition(face, false).ok()?;
+    Some((
+        choice,
+        forced
+            || replacement::entry_rules(txn, &draft, None, definition)
+                .ok()?
+                .tapped,
+    ))
 }
 fn battlefield_entry_visible(txn: &RulesTxn, viewer: PlayerId, object: ObjectId) -> bool {
     matches!(&txn.state.rules.frame, Frame::BattlefieldEntry { entry }
@@ -1199,6 +1269,15 @@ fn finish_battlefield_entry(
     // CR 701.20a: the revealed card stays in its owner's hand, publicly
     // known there by identity.
     if let EntryPayment::Revealed { player, card } = &payment {
+        let hand = Zone::Hand { owner: *player };
+        publish::table_events::push_reveal(
+            txn,
+            kir::Shown::All,
+            *player,
+            hand,
+            &[*card],
+            Some(object),
+        )?;
         txn.remember_revealed_hand_cards(*player, &[*card])?;
     }
     children.push(EventGroup::Occurrence {
@@ -1208,6 +1287,9 @@ fn finish_battlefield_entry(
         },
     });
     let land_play = matches!(cause, BatchCause::LandPlay { .. });
+    // CR 608.2g: a land played as an instruction resolves continues that
+    // resolution; no state-based action or priority comes between.
+    let priority_land_play = land_play && matches!(resume, Frame::Priority);
     if let BatchCause::LandPlay { player, .. } = &cause {
         children.push(EventGroup::Occurrence {
             proposed: ProposedEvent::LandPlayed { player: *player },
@@ -1236,12 +1318,42 @@ fn finish_battlefield_entry(
             txn.commit_entry_batch(cause, EventGroup::Ordered { children }, &[(object, entry)])?;
         }
     }
-    if land_play {
+    if priority_land_play {
         txn.rules_mut().passes.clear();
         txn.stabilize()?;
     }
     Ok(())
 }
+#[cfg(feature = "testkit")]
+std::thread_local! {
+    static ALLOW_FIXTURE_ENTRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(feature = "testkit")]
+pub(crate) fn with_fixture_entry_allowed<R>(f: impl FnOnce() -> R) -> R {
+    ALLOW_FIXTURE_ENTRY.with(|flag| {
+        let prev = flag.replace(true);
+        struct Reset(bool);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ALLOW_FIXTURE_ENTRY.with(|f| f.set(self.0));
+            }
+        }
+        let _reset = Reset(prev);
+        f()
+    })
+}
+
+#[cfg(feature = "testkit")]
+fn fixture_entry_allowed() -> bool {
+    ALLOW_FIXTURE_ENTRY.with(std::cell::Cell::get)
+}
+
+#[cfg(not(feature = "testkit"))]
+fn fixture_entry_allowed() -> bool {
+    false
+}
+
 fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
     let Frame::BattlefieldEntry { entry } = &txn.state.rules.frame else {
         return Ok(());
@@ -1269,7 +1381,7 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
             if player != entry.controller
                 || entry.force_tapped
                 || source != entry.object
-                || !matches!(resume, Frame::Priority)
+                || !matches!(resume, Frame::Priority | Frame::Kernel { .. })
                 || !accepted
             {
                 return Err("invalid suspended land play origin".into());
@@ -1280,12 +1392,12 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
             }
         }
         // A future resolving caller must validate its own saved continuation.
-        BatchCause::Fixture if cfg!(test) => {}
+        BatchCause::Fixture if fixture_entry_allowed() => {}
         _ => return Err("invalid suspended battlefield entry cause".into()),
     }
     if let Ok(object) = txn.current(entry.object) {
         if object.zone == Zone::Battlefield
-            || object.controller != entry.controller
+            || entry.land_player().unwrap_or(object.controller) != entry.controller
             || txn
                 .entry_choice(entry_face(entry.object, &entry.cause))?
                 .is_none()
@@ -1296,100 +1408,4 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
         return Err("missing suspended battlefield entrant".into());
     }
     Ok(())
-}
-
-#[cfg(all(test, feature = "testkit"))]
-mod tests {
-    use super::*;
-    use crate::testkit::{Board, Driver, FixtureCatalog};
-
-    #[test]
-    fn forced_tapped_entry_still_offers_the_payment_and_enters_tapped() {
-        let mut cat = FixtureCatalog::Witness.get().clone();
-        let land = cat
-            .definitions
-            .iter_mut()
-            .find(|d| d.name == "Forest")
-            .unwrap();
-        land.source_labels = None;
-        land.static_abilities.push(StaticAbility {
-            functioning_zone: FunctioningZone::Battlefield,
-            effect: StaticEffect::PayLifeOrEnterTapped { amount: 2.into() },
-        });
-        land.capabilities = land.requirements();
-        for pay in [true, false] {
-            let b = Board::new(cat.clone(), "entry-replacement-move")
-                .step(TurnStep::PrecombatMain)
-                .card("Forest", 0, 0, Zone::Library { owner: PlayerId(0) })
-                .libraries("Forest", 4);
-            let mut g = Game::new(b.prepare());
-            let obj = Driver::object(&g, 0);
-            let before = g.state_digest().unwrap();
-            assert_eq!(
-                g.move_object(obj, Zone::Battlefield).unwrap_err(),
-                "payable entry requires a battlefield entry continuation"
-            );
-            assert_eq!(g.state_digest().unwrap(), before);
-            let mut life = g.state.rules.players[0].life.clone();
-            g.begin_battlefield_entry(obj, BatchCause::Fixture, Frame::Priority, true)
-                .unwrap();
-            g.refresh_visibility().unwrap();
-            let d = Driver::request(&mut g, u64::MAX);
-            assert_eq!(d.reason, Reason::OptionalEffect);
-            let Shape::Pick { slots, .. } = &d.shape else {
-                panic!()
-            };
-            assert_eq!(
-                slots[0].subject.map(|i| d.candidates[i as usize].clone()),
-                Some(Candidate::Object { object: obj })
-            );
-            let QueryResult::Complete(QueryValue::Observation(mine)) =
-                g.observe(PlayerId(0), Budget::unlimited())
-            else {
-                panic!()
-            };
-            let Candidate::Object { object: handle } =
-                &mine.decision.as_ref().unwrap().candidates[2]
-            else {
-                panic!()
-            };
-            assert!(
-                mine.view
-                    .objects
-                    .iter()
-                    .any(|o| &o.handle == handle && matches!(o.zone, Zone::Library { .. }))
-            );
-            let QueryResult::Complete(QueryValue::Observation(theirs)) =
-                g.observe(PlayerId(1), Budget::unlimited())
-            else {
-                panic!()
-            };
-            assert!(
-                theirs
-                    .view
-                    .objects
-                    .iter()
-                    .all(|o| !matches!(o.zone, Zone::Library { .. }))
-            );
-            g.validate_state().unwrap();
-            let flag = if pay { Flag::Accept } else { Flag::Decline };
-            g.respond(
-                d.player,
-                d.id,
-                d.pick_one(&Candidate::Flag { flag }).unwrap(),
-            )
-            .unwrap();
-            let _ = Driver::request(&mut g, u64::MAX);
-            if pay {
-                life.subtract(&2.into());
-            }
-            let succ = g.current(Driver::object(&g, 0)).unwrap();
-            assert!(
-                succ.zone == Zone::Battlefield
-                    && succ.tapped
-                    && g.state.rules.players[0].life == life
-            );
-            g.validate_state().unwrap();
-        }
-    }
 }

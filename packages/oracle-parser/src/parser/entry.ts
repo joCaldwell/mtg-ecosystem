@@ -16,6 +16,12 @@ import { parseCommanderCastUnit } from "./history-amounts.ts";
 type EntryDetails = Pick<Extract<Effect, { effect: "move-zone" }>, "tapped" | "controller" | "from" | "entry">;
 type EntryCounter = NonNullable<BattlefieldEntryModifiers["counters"]>[number];
 
+/** CR 508.4: only the named player's own planeswalkers are alternatives. */
+export function planeswalkerAlternative(c: Cursor, defender: PlayerRef | ObjectRef): boolean {
+  return "player" in defender && defender.player === "that-player"
+    && c.words("or", "a", "planeswalker", "they", "control");
+}
+
 /** A source zone absorbed by the object selector is still an explicit source
  * declaration; a second trailing source must not override or conjoin it. */
 export function hasExplicitSourceZone(ref: ObjectRef): boolean {
@@ -138,6 +144,8 @@ export function parseBattlefieldEntryDetails(c: Cursor, died?: ObjectRef): Entry
         const defender = parsePlayerRef(c) ?? parseObjectRef(c);
         if (defender && !singular(defender)) return null;
         entry.attacking = defender ? { defender } : { choice: "entering-controller" };
+        if ("defender" in entry.attacking && planeswalkerAlternative(c, entry.attacking.defender))
+          entry.attacking.orPlaneswalkerTheyControl = true;
       } else if (c.word("blocking") !== null) {
         // CR 509.4: only a named attacking creature (the controller otherwise chooses).
         if (entry.blocking) return null;

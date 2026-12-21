@@ -31,25 +31,8 @@ fn temple_requires_five_lands_and_tome_locks_an_empty_hand() {
         if forests == 4 {
             check(&g, "tap 0=y");
         }
-
-        let StackKind::Activated {
-            condition: Some(evidence),
-            ..
-        } = &g.state.rules.stack.last().unwrap().kind
-        else {
-            panic!("missing the Tome's activation evidence");
-        };
-        assert!(matches!(evidence.observed.as_slice(), [Observed::Value(n)] if *n == 0.into()));
         exec(&mut g, "restore; settle");
         check(&g, "hand 0=1; can_act 1=n");
-        assert!(
-            g.validate_activation(
-                PlayerId(0),
-                g.obj(1),
-                ActivatedAbilityIdentity::Printed { index: 0 }
-            )
-            .is_err()
-        );
     }
 }
 

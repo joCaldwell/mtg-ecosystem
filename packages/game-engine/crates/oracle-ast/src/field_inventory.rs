@@ -191,6 +191,7 @@ impl Effect {
             Self::ChooseObject(member) => first_unread(&[
                 member.decided_by.is_some().then_some("decidedBy"),
                 member.duration.is_some().then_some("duration"),
+                member.r#for.is_some().then_some("for"),
                 member.for_each.is_some().then_some("forEach"),
                 member.for_each_beyond.is_some().then_some("forEachBeyond"),
                 member.for_each_vote.is_some().then_some("forEachVote"),

@@ -28,3 +28,9 @@
 .location { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inboxLink { display: inline-flex; align-items: center; flex: none; gap: var(--s-2); min-height: var(--tap); color: var(--text-soft); }
 .inboxCount { color: var(--sel); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Match the table felt while the lazy live-game chunk loads on a cold first Start. */
+.startingFallback {
+  flex: 1;
+  min-height: 100%;
+  background: radial-gradient(ellipse 80% 70% at 50% 40%, #191c17, #121611 75%), #121611;
+}

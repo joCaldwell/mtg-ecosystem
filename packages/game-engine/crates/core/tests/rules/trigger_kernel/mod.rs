@@ -1,7 +1,8 @@
+use crate::rules_kernel::rehash_json;
 use mtg_contracts::kir::{EventGroupBy, EventPattern};
 use mtg_core::testkit::*;
 use serde_json::json;
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 
 fn game() -> Game {
     let cat = FixtureCatalog::Match.get().clone();
@@ -101,12 +102,12 @@ fn simultaneous_deaths_enters_rollback_and_overflow_trigger_collection() {
         destination: Zone::Exile,
     };
     let mut g = init.fork();
-    let tok = g.state_token.clone();
+    let tok = g.state_token;
     let grp = EventGroup::Ordered {
         children: vec![leaf(enter.clone()), leaf(inv)],
     };
     assert!(commit(&mut g, grp).is_err());
-    assert!(g.state == init.state && g.trace == init.trace && Arc::ptr_eq(&tok, &g.state_token));
+    assert!(g.state == init.state && g.trace == init.trace && tok == g.state_token);
     let mut g = init.fork();
     g.state.rules.next_trigger_id = u64::MAX;
     let mut before = g.fork();
@@ -143,12 +144,8 @@ fn natural_pending_trigger_snapshots_reject_rehashed_provenance_forgeries() {
     ];
     let snap = g.snapshot().unwrap();
     for m in muts {
-        let mut val = serde_json::to_value(&g.state).unwrap();
-        m(&mut val["pending_triggers"][0]);
-        let mut saved: Snapshot = strict_read(&snap).unwrap();
-        saved.state = serde_json::from_value(val).unwrap();
-        saved.state_sha256 = digest(&saved.state).unwrap();
-        assert!(Game::restore(g.prepared.as_ref().clone(), &canonical(&saved).unwrap()).is_err());
+        let forged = rehash_json(&snap, |v| m(&mut v["state"]["pending_triggers"][0]));
+        assert!(Game::restore(g.prepared.as_ref().clone(), &forged).is_err());
     }
 }
 
@@ -160,7 +157,7 @@ fn grouped_entry_spanning_simultaneous_occurrences_restores() {
         .iter_mut()
         .find(|d| d.name == "Essence Warden")
         .unwrap();
-    let pat = Box::new(def.triggered[0].condition.pattern().clone());
+    let pat = Box::new(def.triggered[0].condition.event().unwrap().clone());
     let grp = EventPattern::Grouped {
         pattern: pat,
         by: EventGroupBy::Event,

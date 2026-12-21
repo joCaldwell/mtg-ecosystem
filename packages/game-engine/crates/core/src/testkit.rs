@@ -3,6 +3,18 @@
 //! production crates never do (`scripts/engine-structure-check.py`). It exposes
 //! the engine namespace that in-source tests previously saw through
 //! `use super::*`, so scenario and witness binaries build outside `--lib`.
+pub use crate::engine::costs::total_cost;
+pub use crate::engine::events::{FactKey, independent_footprints};
+pub use crate::engine::history_query::HistoryContext;
+pub use crate::engine::layers::types::{apply_type_change, change_takes_effect};
+pub use crate::engine::match_admission::BANNED_LISTS;
+pub use crate::engine::publish::handles::{HYPOTHESIS, HandleId};
+pub use crate::engine::search::projection::CopyOrigins;
+pub use crate::engine::spell_copy::{
+    AnnouncedTarget, freeze_spell_announcement, freeze_target_tuple, valid_target_tuple,
+};
+pub use crate::engine::state_digest::write_state;
+pub use crate::engine::triggers::collect::BlockingChanges;
 pub use crate::engine::triggers::{AttackDestination, DeclaredAttacker};
 pub use crate::engine::*;
 
@@ -62,9 +74,42 @@ pub fn turn_history(
         .map(|row| &row.fact)
 }
 
+/// A validated, digested catalog shared immutably across test scenarios.
+/// Construction validates and hashes once; callers can only read or clone the
+/// inner `Catalog`, so one test can never mutate a shared catalog.
+#[derive(Clone)]
+pub struct PreparedCatalog {
+    catalog: std::sync::Arc<Catalog>,
+    digest: String,
+}
+
+impl PreparedCatalog {
+    pub fn new(catalog: Catalog) -> Self {
+        catalog.validate().expect("valid witness catalog");
+        let digest = digest(&catalog).unwrap();
+        Self {
+            catalog: std::sync::Arc::new(catalog),
+            digest,
+        }
+    }
+
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+}
+
+impl From<Catalog> for PreparedCatalog {
+    fn from(catalog: Catalog) -> Self {
+        Self::new(catalog)
+    }
+}
+
 /// Construct a private rules witness from validated definitions and an explicit board.
-pub fn witness_scenario(catalog: Catalog, config: ScenarioConfig) -> Prepared {
-    catalog.validate().expect("valid witness catalog");
+pub fn witness_scenario(catalog: impl Into<PreparedCatalog>, config: ScenarioConfig) -> Prepared {
+    let PreparedCatalog {
+        catalog,
+        digest: catalog_digest,
+    } = catalog.into();
     for card in &config.cards {
         assert!(
             catalog.definition_by_oracle_id(&card.oracle_id).is_some(),
@@ -73,9 +118,10 @@ pub fn witness_scenario(catalog: Catalog, config: ScenarioConfig) -> Prepared {
         );
     }
     Prepared {
-        catalog_digest: digest(&catalog).unwrap(),
+        listings: Default::default(),
+        catalog_digest,
         profile_digest: digest(&config).unwrap(),
-        catalog: std::sync::Arc::new(catalog),
+        catalog,
         config,
         match_source: None,
         stack_limit: None,
@@ -115,6 +161,20 @@ pub fn unadmitted_definition(
 
 use serde::Serialize;
 use std::collections::BTreeMap;
+
+pub fn restored_object(before: &ObjectBefore) -> Object {
+    before.restored_object()
+}
+
+pub fn with_fixture_entry_allowed<R>(f: impl FnOnce() -> R) -> R {
+    crate::engine::battlefield_entry::with_fixture_entry_allowed(f)
+}
+
+pub fn projection_timestamps(
+    projection: &SampledWorldProjection,
+) -> crate::projection::ProjectionTimestamps {
+    projection.projection_timestamps()
+}
 
 /// Crate-private generic `History` methods that white-box test binaries call.
 pub trait HistoryTestkit<T> {
@@ -289,6 +349,8 @@ pub trait GameTestkit {
     fn creatures(&self, player: PlayerId, attacking: bool) -> Vec<ObjectId>;
     fn current(&self, id: ObjectId) -> Result<&Object, String>;
     fn current_keywords(&self, object: ObjectId) -> Vec<KeywordAbility>;
+    /// CR 101.2: the actions `player` cannot take now.
+    fn player_restrictions(&self, player: PlayerId) -> Vec<mtg_contracts::kir::PlayerAction>;
     /// Each mana ability statics grant `object`, by its grant (CR 113.10a).
     fn granted_mana_abilities(
         &self,
@@ -346,7 +408,6 @@ pub trait GameTestkit {
         id: ObjectId,
     ) -> Result<publish::StoredObjectHandle, String>;
     fn handle_for(&self, viewer: PlayerId, id: ObjectId) -> Result<ObjectHandle, String>;
-    fn has_color(source: &Characteristics) -> bool;
     fn has_keyword<'a>(
         &self,
         object: impl Into<KeywordSource<'a>>,
@@ -416,7 +477,7 @@ pub trait GameTestkit {
         &self,
         viewer: PlayerId,
         request: Option<&Decision<Viewer>>,
-    ) -> Option<DecisionContext>;
+    ) -> Result<Option<DecisionContext>, QueryRejection>;
     fn phase_in_for_next_untap(
         &mut self,
         previous_owner: PlayerId,
@@ -468,8 +529,8 @@ pub trait GameTestkit {
         handle: &TriggerHandle,
     ) -> Result<TriggerId, String>;
 
-    fn retain_source_facts(&mut self, fact: &ObjectBefore);
-    fn retain_source_lki(&mut self, object: ObjectId) -> Result<(), String>;
+    fn retain_source_facts(&mut self, fact: &ObjectBefore, departs: bool);
+    fn retain_source_lki(&mut self, object: ObjectId, departs: bool) -> Result<(), String>;
     fn sacrifice_candidates(&self, player: PlayerId, filter: &kir::Pred) -> Vec<ObjectId>;
 
     fn selected_payment_pool(
@@ -503,11 +564,6 @@ pub trait GameTestkit {
     fn top(&self) -> Result<&StackInstance, String>;
     fn transition_turn_step(&mut self) -> Result<(), String>;
     fn trigger_order_ids(&self) -> Vec<TriggerId>;
-    fn trigger_source_label(
-        &self,
-        source: ObjectId,
-        ability: EffectiveTriggerAbility,
-    ) -> Option<std::borrow::Cow<'_, str>>;
     fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventFacts);
     fn validate_actions_state(&self) -> Result<(), String>;
     fn validate_activation(
@@ -548,11 +604,6 @@ pub trait GameTestkit {
     fn validate_trigger_entry(&self, entry: &StackInstance) -> Result<Option<TriggerId>, String>;
     fn validate_trigger_state(&self) -> Result<(), String>;
 
-    fn visible_damage_effect_candidate(
-        &self,
-        viewer: PlayerId,
-        pair: &DamageEffectCandidate,
-    ) -> Result<VisibleDamageEffectCandidate, String>;
     fn visible_effect(&self, viewer: PlayerId, key: &EffectKey) -> Result<VisibleEffect, String>;
     fn visible_effects(&self, viewer: PlayerId) -> Result<Vec<VisibleEffect>, String>;
     fn visible_object(
@@ -566,6 +617,7 @@ pub trait GameTestkit {
         id: TriggerId,
     ) -> Result<VisiblePendingTrigger, String>;
     fn visible_player(&self, player: PlayerId) -> Result<VisiblePlayer, String>;
+    fn pick_route(&self) -> Option<decision_context::PickRoute<'_>>;
     fn visible_stack(&self, viewer: PlayerId, index: usize) -> Result<VisibleStackEntry, String>;
     fn instruction_cause(&self, frame: &Resolving, source_block: u32)
     -> Result<BatchCause, String>;
@@ -574,6 +626,9 @@ pub trait GameTestkit {
     fn release_detached(&mut self);
 }
 impl GameTestkit for Game {
+    fn pick_route(&self) -> Option<decision_context::PickRoute<'_>> {
+        RulesTxn::pick_route(self, &self.next_test_decision().reason)
+    }
     fn action_hand(&self, player: PlayerId) -> Vec<ObjectId> {
         RulesTxn::action_hand(self, player)
     }
@@ -740,7 +795,7 @@ impl GameTestkit for Game {
                 .iter()
                 .map(|(aura, host)| (*aura, host.map(AttachmentHost::Object)))
                 .collect::<Vec<_>>(),
-            false,
+            (false, None),
             &[],
             None,
             &[],
@@ -771,7 +826,7 @@ impl GameTestkit for Game {
         self.state.rules.frame = resume;
         self.trace = staged.trace.clone();
         self.stream_buffer.append(&mut staged.stream_buffer);
-        self.state_token = staged.state_token.clone();
+        self.state_token = staged.state_token;
         Ok(result)
     }
     fn complete_test_mana(&mut self) {
@@ -795,6 +850,7 @@ impl GameTestkit for Game {
                 activated_ability: None,
                 granted: None,
                 source_key,
+                face: None,
                 stack_id: StackId(0),
                 source: object,
                 controller: player,
@@ -838,6 +894,9 @@ impl GameTestkit for Game {
     }
     fn current_keywords(&self, object: ObjectId) -> Vec<KeywordAbility> {
         RulesTxn::current_keywords(self, object).unwrap()
+    }
+    fn player_restrictions(&self, player: PlayerId) -> Vec<mtg_contracts::kir::PlayerAction> {
+        RulesTxn::player_restrictions_with_sources(self, player, None).unwrap()
     }
     fn granted_mana_abilities(
         &self,
@@ -950,9 +1009,6 @@ impl GameTestkit for Game {
     fn handle_for(&self, viewer: PlayerId, id: ObjectId) -> Result<ObjectHandle, String> {
         RulesTxn::handle_for(self, viewer, id)
     }
-    fn has_color(source: &Characteristics) -> bool {
-        RulesTxn::has_color(source)
-    }
     fn has_keyword<'a>(
         &self,
         object: impl Into<KeywordSource<'a>>,
@@ -972,7 +1028,7 @@ impl GameTestkit for Game {
         player: PlayerId,
         source: &Characteristics,
     ) -> bool {
-        RulesTxn::has_target_domain(self, program, player, source, None, None, None).unwrap()
+        RulesTxn::has_target_domain(self, program, player, source, None, None).unwrap()
     }
     fn history_charge(&self) -> usize {
         RulesTxn::history_charge(self).expect("valid fixture continuation")
@@ -1062,7 +1118,7 @@ impl GameTestkit for Game {
         RulesTxn::offer_commander_sba(self, resume)
     }
     fn pay_announcement_costs(&mut self, cast: &Casting) -> Result<AnnouncementPayment, String> {
-        RulesTxn::pay_announcement_costs(self, cast, &[])
+        RulesTxn::pay_announcement_costs(self, cast, &Default::default())
     }
     fn payment_pool(
         &self,
@@ -1091,7 +1147,7 @@ impl GameTestkit for Game {
         &self,
         viewer: PlayerId,
         request: Option<&Decision<Viewer>>,
-    ) -> Option<DecisionContext> {
+    ) -> Result<Option<DecisionContext>, QueryRejection> {
         RulesTxn::permitted_decision_context(self, viewer, request)
     }
     fn phase_in_for_next_untap(
@@ -1185,11 +1241,11 @@ impl GameTestkit for Game {
         RulesTxn::resolve_trigger_handle(self, viewer, handle)
     }
 
-    fn retain_source_facts(&mut self, fact: &ObjectBefore) {
-        RulesTxn::retain_source_facts(self, fact)
+    fn retain_source_facts(&mut self, fact: &ObjectBefore, departs: bool) {
+        RulesTxn::retain_source_facts(self, fact, departs)
     }
-    fn retain_source_lki(&mut self, object: ObjectId) -> Result<(), String> {
-        RulesTxn::retain_source_lki(self, object)
+    fn retain_source_lki(&mut self, object: ObjectId, departs: bool) -> Result<(), String> {
+        RulesTxn::retain_source_lki(self, object, departs)
     }
     fn sacrifice_candidates(&self, player: PlayerId, filter: &kir::Pred) -> Vec<ObjectId> {
         RulesTxn::sacrifice_candidates(self, player, filter)
@@ -1256,13 +1312,6 @@ impl GameTestkit for Game {
     fn trigger_order_ids(&self) -> Vec<TriggerId> {
         RulesTxn::trigger_order_ids(self)
     }
-    fn trigger_source_label(
-        &self,
-        source: ObjectId,
-        ability: EffectiveTriggerAbility,
-    ) -> Option<std::borrow::Cow<'_, str>> {
-        RulesTxn::trigger_source_label(self, self.values_key(source).ok(), ability)
-    }
     fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventFacts) {
         RulesTxn::update_library_position_memory(self, event, actual)
     }
@@ -1293,8 +1342,9 @@ impl GameTestkit for Game {
             crate::engine::copiable_identity::CopiableView::Fact {
                 source,
                 transforms: 0,
-                face_down: false,
+                face_down: None,
                 copy: None,
+                lock: None,
             },
             self.current(source)?.zone,
             c,
@@ -1357,13 +1407,6 @@ impl GameTestkit for Game {
         RulesTxn::validate_trigger_state(self)
     }
 
-    fn visible_damage_effect_candidate(
-        &self,
-        viewer: PlayerId,
-        pair: &DamageEffectCandidate,
-    ) -> Result<VisibleDamageEffectCandidate, String> {
-        RulesTxn::visible_damage_effect_candidate(self, viewer, pair)
-    }
     fn visible_effect(&self, viewer: PlayerId, key: &EffectKey) -> Result<VisibleEffect, String> {
         RulesTxn::visible_effect(self, viewer, key)
     }

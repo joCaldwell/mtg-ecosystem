@@ -1,32 +1,23 @@
 //! CR 107.3a, 107.4e–f, 119.4, 601.2b/f–h, 602.2b: activated abilities announcing hybrid, Phyrexian, and X mana.
 use mtg_contracts::ColorHybridSymbol;
 use mtg_core::testkit::*;
-use mtg_witness::{exec, record, setup};
+use mtg_witness::{exec, outcome, record, run_cases, setup};
 
 const AZORIUS_LOCKET: &str = record!("ca13dda2-fbb0-4b6b-9126-3c8df04dee2b");
 const KESSIG_WOLF_RUN: &str = record!("c6911265-54ef-4c16-bcf2-1ffb24b7d426");
 const INSATIABLE_SOULEATER: &str = record!("f81c0ddc-cd3c-42c0-a7d9-0057b69a5df1");
 const SILKLASH_SPIDER: &str = record!("2d0c73da-ed8c-44fc-abd9-7c344b1f890d");
+const MURDEROUS_BETRAYAL: &str = record!("a2fe1e2b-b621-4406-b5e0-f2eebd12c2ba");
+const CAVES_OF_KOILOS: &str = record!("33de01e9-ce5a-42d4-afcb-343cd54a6d80");
+const WAR_ROOM: &str = record!("71c52bf5-2a5d-488e-8b15-7ef290e4b77d");
+const FRODO: &str = record!("58ee8c10-7be8-4889-944d-13cae0a4166d");
+const SAM: &str = record!("2837be10-23ad-49d2-943e-b1e00edbbbd9");
+const DAWNING_ARCHAIC: &str = record!("a3e10b9b-9349-4b44-a46c-c825293dbd05");
 
-fn hybrid(p: HybridPayment) -> Candidate<Rules> {
-    Candidate::HybridPayment { payment: p }
-}
-
-fn announce(g: &mut Game, want_cands: &[HybridPayment], picks: &[HybridPayment]) {
+fn announce(g: &mut Game, outcomes: usize, picks: &[HybridPayment]) {
     let d = g.expect_decision(0, Reason::ManaCostChoices);
-    assert_eq!(
-        d.candidates,
-        want_cands.iter().map(|&p| hybrid(p)).collect::<Vec<_>>()
-    );
-    let Shape::Pick { slots, .. } = &d.shape else {
-        panic!("pick")
-    };
-    assert_eq!(slots.len(), picks.len());
-    let picks = picks
-        .iter()
-        .map(|&p| vec![d.index(&hybrid(p)).unwrap()])
-        .collect();
-    g.reply(&d, Answer::Pick { picks });
+    assert_eq!(d.candidates.len(), outcomes);
+    g.reply(&d, d.pick_one(&outcome(picks)).unwrap());
 }
 
 fn develop(g: &mut Game) -> (Vec<Candidate<Rules>>, Option<Quantity>) {
@@ -69,20 +60,24 @@ fn hybrid_x_and_phyrexian_activated_announcements() {
         &[AZORIUS_LOCKET],
         "profile=r4-cost-witness; unstarted; 0B Azorius Locket; 0B Plains*2; 0B Island*2; libs Island*4",
     );
-    exec(&mut g, "act 0; req; chk cost=0");
-    announce(
-        &mut g,
-        &[Mana(Color::W), Mana(Color::U)],
-        &[
-            Mana(Color::W),
-            Mana(Color::U),
-            Mana(Color::W),
-            Mana(Color::U),
-        ],
-    );
     exec(
         &mut g,
-        "req; chk reason=Pay; chk cost=0+W,U,W,U; restore; pay 1..=4; settle; chk zone 0=G0; chk hand 0=2",
+        "chk can_act 0={W/U}{W/U}{W/U}{W/U}, {T}, sacrifice this: Draw cards=-; act 0; req; chk cost=0",
+    );
+    let locket = [
+        Mana(Color::W),
+        Mana(Color::W),
+        Mana(Color::U),
+        Mana(Color::U),
+    ];
+    announce(&mut g, 5, &[Mana(Color::W); 4]);
+    // Back from the activation's payment unlocks its cost (CR 602.2b).
+    let d = g.req();
+    g.reply(&d, Answer::Back);
+    announce(&mut g, 5, &locket);
+    exec(
+        &mut g,
+        "req; chk reason=Pay; chk cost=0+W,W,U,U; restore; pay 1..=4; settle; chk zone 0=G0; chk hand 0=2",
     );
 
     // Kessig Wolf Run: X announced before target, adds generic + pumps power & grants trample.
@@ -117,7 +112,7 @@ fn hybrid_x_and_phyrexian_activated_announcements() {
             ),
         );
         exec(&mut g, "act 0");
-        announce(&mut g, &[Mana(Color::G), PayTwoLife], &[pay]);
+        announce(&mut g, 2, &[pay]);
         if pay != PayTwoLife {
             exec(&mut g, "pay 1");
         }
@@ -169,6 +164,48 @@ fn simulator_develop_announces_x_and_hybrid_phyrexian_activations() {
         .libraries("Island", 4)
         .game(TraceMode::Detailed);
     let (hyb, x) = develop(&mut g);
-    assert!(x == Some(2.into()) && hyb == [hybrid(HybridPayment::PayTwoLife)]);
+    assert!(x == Some(2.into()) && hyb == [outcome(&[HybridPayment::PayTwoLife])]);
     exec(&mut g, "chk life 0=38; settle; recover; chk zone 3=G1");
+}
+
+/// CR 601.2f-h, 107.1a, 903.4f: a computed life cost locks with the total
+/// and pays that number even after mana damage; commander colors count
+/// partners' shared color once, a colorless commander pays 0, and with no
+/// commander the ability isn't offered.
+#[test]
+fn computed_life_costs_lock_with_the_total() {
+    let war_room = &[WAR_ROOM, FRODO, SAM, DAWNING_ARCHAIC][..];
+    let board = |commanders: &str| format!("any; life 0=20; 0B War Room; 0B Island*3{commanders}");
+    let partners = board("; 0C! Frodo, Adventurous Hobbit; 0C! Sam, Loyal Attendant");
+    let colorless = board("; 0C! The Dawning Archaic");
+    run_cases(&[
+        (
+            "half of 7 rounded up locks at 4; Caves' damage then doesn't change it",
+            &[MURDEROUS_BETRAYAL, CAVES_OF_KOILOS],
+            "life 0=7; 0B Murderous Betrayal; 0B Caves of Koilos; 0B Swamp; 1B Grizzly Bears",
+            "act 0; t 3; req; chk reason 4=Pay; mana 1.1=1; req; recover; chk reason 4=Pay; pay 2; req; chk receipt 1=life:4; settle",
+            "life 0=2; zone 3=G1",
+        ),
+        (
+            "partners W/B and G/W pay 3",
+            war_room,
+            &partners,
+            "act 0; pay 1,2,3; settle",
+            "life 0=17; hand 0=1",
+        ),
+        (
+            "a colorless commander pays 0",
+            war_room,
+            &colorless,
+            "act 0; pay 1,2,3; settle",
+            "life 0=20; hand 0=1",
+        ),
+        (
+            "no commander, no offer",
+            war_room,
+            &board(""),
+            "",
+            "can_act 0=n",
+        ),
+    ]);
 }

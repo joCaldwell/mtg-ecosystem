@@ -66,6 +66,14 @@ export function loadTextCards(account: string | undefined, storage: DisplayStora
 export function saveTextCards(account: string | undefined, on: boolean, storage: DisplayStorage | undefined = browserStorage()): void {
   save(account && `${TEXT_CARDS_KEY}:${account}`, on ? 'text' : 'images', storage);
 }
+/** The Gallery's grid or list and card size as stored, for game-ui's
+ * `galleryDisplay` to read; null when absent or unreadable. */
+export function loadGallery(account: string | undefined, storage: DisplayStorage | undefined = browserStorage()): unknown {
+  try { return JSON.parse(load(account && `game.gallery:${account}`, storage) ?? 'null'); } catch { return null; }
+}
+export function saveGallery(account: string | undefined, display: object, storage: DisplayStorage | undefined = browserStorage()): void {
+  save(account && `game.gallery:${account}`, JSON.stringify(display), storage);
+}
 /** A short tone when it becomes the viewer's move: off by default. */
 export function loadMoveSound(account: string | undefined, storage: DisplayStorage | undefined = browserStorage()): boolean {
   return load(account && `${SOUND_KEY}:${account}`, storage) === 'on';
@@ -80,4 +88,15 @@ export function loadManaWarning(account: string | undefined): boolean {
 }
 export function saveManaWarning(account: string | undefined, on: boolean): void {
   save(account && `multiverse.game.mana-warning:${account}`, on ? 'on' : 'off', browserStorage());
+}
+/** How long the live stack's resolution beats play (Instant, Normal or
+ * Slow): normal by default. */
+export type ResolutionSpeed = 'instant' | 'normal' | 'slow';
+const SPEED_KEY = 'multiverse.game.resolution-speed.v1';
+export function loadResolutionSpeed(account: string | undefined, storage: DisplayStorage | undefined = browserStorage()): ResolutionSpeed {
+  const value = load(account && `${SPEED_KEY}:${account}`, storage);
+  return value === 'instant' || value === 'slow' ? value : 'normal';
+}
+export function saveResolutionSpeed(account: string | undefined, speed: ResolutionSpeed, storage: DisplayStorage | undefined = browserStorage()): void {
+  save(account && `${SPEED_KEY}:${account}`, speed, storage);
 }

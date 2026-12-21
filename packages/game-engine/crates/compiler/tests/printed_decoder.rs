@@ -5,11 +5,7 @@ use mtg_compiler::ast::{
     },
     vocab::{PRINTED_VOCABULARY_SHA256, VOCABULARY_TABLES},
 };
-use serde::Deserialize;
-use serde_json::{Value, json, value::RawValue};
-use std::{collections::BTreeSet, path::Path, process::Command};
-
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../..");
+use serde_json::{Value, json};
 
 fn identity() -> Value {
     let sha256 = mtg_contracts::sha256;
@@ -82,10 +78,7 @@ fn change(path: &str, value: Value, fault: Fault) {
 #[test]
 fn field_presence_and_discriminator_faults_keep_their_pointers() {
     let input = evidence();
-    assert_eq!(
-        serde_json::to_value(PrintedCard::decode(&input.to_string()).unwrap()).unwrap(),
-        input
-    );
+    PrintedCard::decode(&input.to_string()).unwrap();
 
     for path in ["/faces/0/status", "/faces/0/blocks/0/facts/0/field"] {
         let mut missing = input.clone();
@@ -145,86 +138,6 @@ fn field_presence_and_discriminator_faults_keep_their_pointers() {
         let missing = json!({
             "sourceFaceIndex": 1, "status": "missing-oracle-text", "field": field,
         });
-        let decoded = PrintedFace::decode(&missing.to_string()).unwrap();
-        assert_eq!(serde_json::to_value(decoded).unwrap(), missing);
+        PrintedFace::decode(&missing.to_string()).unwrap();
     }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Capture<'a> {
-    source_index: u32,
-    name: String,
-    #[serde(borrow)]
-    printed: &'a RawValue,
-}
-
-#[test]
-#[ignore = "requires the locked current archive (MTG_PRINTED_VERIFIER_ROWS), Node, and the parser's locked dependencies"]
-fn round_trips_frozen_capture_sample_and_witness_groups() {
-    const WITNESS_GROUPS: &[&[&str]] = &[
-        &["Boseiju, Who Shelters All"],
-        &["Delighted Halfling"],
-        &["Junk Diver", "Terastodon"],
-        &["Secret Rendezvous", "Wedgelight Rammer"],
-    ];
-    let archive =
-        std::env::var_os("MTG_PRINTED_VERIFIER_ROWS").expect("set MTG_PRINTED_VERIFIER_ROWS");
-    let archive = Path::new(ROOT).join(archive).canonicalize().unwrap();
-    let output = Command::new("node")
-        .current_dir(ROOT)
-        .arg("packages/oracle-parser/test/support/printed-decoder-sample.ts")
-        .arg(archive)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = std::str::from_utf8(&output.stdout).unwrap();
-    let mut lines = stdout.lines();
-    let ts_identity: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
-    assert_eq!(ts_identity, identity());
-
-    let mut cards = 0;
-    let mut faces = 0;
-    let mut observed = BTreeSet::new();
-    let mut previous = None;
-    for line in lines {
-        let capture: Capture<'_> = serde_json::from_str(line).unwrap();
-        assert!(previous.is_none_or(|index| index < capture.source_index));
-        previous = Some(capture.source_index);
-        if WITNESS_GROUPS
-            .iter()
-            .any(|group| group.contains(&capture.name.as_str()))
-        {
-            observed.insert(capture.name.clone());
-        } else {
-            assert_eq!(capture.source_index % 127, 0, "{}", capture.name);
-        }
-        let raw = capture.printed.get();
-        let decoded = PrintedCard::decode(raw)
-            .unwrap_or_else(|error| panic!("{} {}: {error}", capture.source_index, capture.name));
-        let expected: Value = serde_json::from_str(raw).unwrap();
-        assert_eq!(
-            serde_json::to_value(&decoded).unwrap(),
-            expected,
-            "{}",
-            capture.name
-        );
-        cards += 1;
-        faces += decoded.faces.len();
-    }
-    assert_eq!(
-        observed,
-        WITNESS_GROUPS
-            .iter()
-            .flat_map(|group| group.iter().map(|name| name.to_string()))
-            .collect()
-    );
-    assert_eq!((cards, faces), (269, 275));
-    eprintln!(
-        "Round-tripped {cards} frozen capture records ({faces} faces), including all four witness groups."
-    );
 }

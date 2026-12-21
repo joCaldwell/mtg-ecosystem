@@ -3,7 +3,7 @@
 //!
 //! A library is a hidden zone (CR 401.2). Only the player who searches,
 //! scries or surveils looks at its cards. Each player names its own library: "you", or the
-//! last-known controller of one filtered announced target (CR 608.2h), the
+//! last-known controller of one announced target (CR 608.2h), the
 //! player Path to Exile-style text calls "its controller".
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
@@ -17,6 +17,7 @@ impl VerbDesc for Library {
         StepFacts {
             result_zone: match verb {
                 Verb::ExileLibraryTop { .. } => Some(ResultZone::Exile),
+                Verb::Mill { .. } => Some(ResultZone::MillDestination),
                 Verb::Search { search, .. } if search.battlefield_result() => {
                     Some(ResultZone::Battlefield)
                 }
@@ -123,9 +124,10 @@ impl VerbDesc for Library {
 
 impl Walk<'_, '_> {
     /// A library operation acts on the controller's library, a target
-    /// player's (CR 115.1), or the last-known controller's of a filtered
-    /// target whose facts the frame captures (CR 608.2h). Returns true for
-    /// a targeted player or target controller.
+    /// player's (CR 115.1), each player's own (CR 101.4), or the
+    /// last-known controller's of a target whose controller the frame
+    /// records (CR 608.2h). Returns true for a targeted player or target
+    /// controller.
     pub(super) fn library_player(&self, player: &PlayerExpr) -> Result<bool, KirError> {
         match player {
             PlayerExpr::Is {
@@ -133,20 +135,33 @@ impl Walk<'_, '_> {
             } => Ok(false),
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },
-            } if self.target_controller_facts(*slot) => Ok(true),
+            } if self.target_records_controller(*slot) => Ok(true),
             PlayerExpr::Is {
                 who: Ref::Target { slot },
             } if self.target_player(*slot) => Ok(true),
+            // CR 101.4: each player, or each of your opponents, acts on
+            // their own library.
+            PlayerExpr::EachPlayer => Ok(false),
+            PlayerExpr::OpponentsOf { player } if player.is_you() => Ok(false),
+            // CR 608.2c: the members of such a group that meet a condition.
+            PlayerExpr::Where { players, .. } if players.is_group() => self.library_player(players),
             _ => unaudited("library player"),
         }
     }
 
-    /// CR 608.2h: the last-known controller of a filtered target, the
+    /// CR 608.2h: the last-known controller of a target, the
     /// chooser Path to Exile-style text calls "its controller".
     pub(super) fn target_controller_chooser(&self, chooser: &PlayerExpr) -> bool {
-        matches!(chooser, PlayerExpr::ControllerOf {
-            object: Ref::Target { slot },
-        } if self.target_controller_facts(*slot))
+        match chooser {
+            PlayerExpr::ControllerOf {
+                object: Ref::Target { slot },
+            } => self.target_records_controller(*slot),
+            // CR 603.7c, 608.2h: a departed target's captured controller.
+            PlayerExpr::ControllerOf {
+                object: Ref::Captured,
+            } => self.captured_facts == Some(true),
+            _ => false,
+        }
     }
 
     /// CR 115.1: `slot` targets a player, whose library the player searches
@@ -167,18 +182,6 @@ impl Walk<'_, '_> {
             Node::Do(Verb::Search { player: p, .. } | Verb::Shuffle { player: p }) => p == player,
             _ => false,
         }
-    }
-
-    /// A filtered battlefield-permanent or stack-spell target, whose current
-    /// or last-known controller the resolving frame captures (CR 608.2h).
-    pub(super) fn target_controller_facts(&self, slot: u32) -> bool {
-        self.env.targets.get(slot as usize).is_some_and(|target| {
-            target.filter.is_some()
-                && matches!(
-                    target.domain,
-                    TargetDomain::BattlefieldPermanent | TargetDomain::Stack { .. }
-                )
-        })
     }
 
     /// CR 701.23a-e: a player searches their own library for up to
@@ -202,7 +205,13 @@ impl Walk<'_, '_> {
             return unaudited("optional library search");
         }
         let target_controller = self.library_player(player)?;
-        Self::library_card_filter(&search.filter)?;
+        // Only the search's main filter is measured. Separate slots and
+        // other card choices still require printed, fixed comparisons.
+        search
+            .filter
+            .0
+            .iter()
+            .try_for_each(|atom| Self::library_card_atom(atom, true))?;
         if search.maximum.as_fixed().is_some() {
             Self::fixed_at_least(&search.maximum, 1, "search maximum")?;
         } else if search.group.is_some() || search.filter.0.is_empty() {
@@ -278,19 +287,50 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    /// CR 608.2c-d, 400.7: the controller chooses up to `maximum` cards of
-    /// their own hand or graveyard with printed qualities while resolving
-    /// and moves them together. A hand card goes only onto the battlefield
-    /// under its owner's control or, from an ability, into exile linked to
-    /// its source; a graveyard card onto the battlefield or
-    /// into its owner's hand. Nothing is revealed, and only a "may" or "up
-    /// to" choice may choose fewer than it can.
+    /// CR 608.2c-d, 400.7: the acting player chooses up to `maximum` cards of
+    /// their own hand or graveyard while resolving and moves them together.
+    /// Nothing is revealed. Only a "may" or "up to" choice can take fewer
+    /// cards than it can move.
     fn audit_selection(&self, player: &PlayerExpr, search: &SearchSpec) -> Result<(), KirError> {
-        if self.library_player(player)? || search.reveal || search.group.is_some() {
+        // CR 406.2-3: only a single announced or event player chooses
+        // graveyard cards to exile face up.
+        // CR 607.2a: a face-up linked exile is admitted as a plain one.
+        let to = self.linked_as_plain(&search.to);
+        let to = to.as_ref().unwrap_or(&search.to);
+        let exile = matches!(to, Destination::Exile { counters } if counters.is_empty())
+            && search.from == SelectionZone::Graveyard
+            && !search.optional;
+        let admitted = if exile {
+            player
+                .target_slot()
+                .is_some_and(|slot| self.target_player(slot))
+                || self.supplies_event_player(player)
+        } else if search.returns_from_graveyard() {
+            self.you_or_chosen_opponent(player)
+        } else {
+            // A group acts only on libraries (CR 101.4).
+            !player.is_group() && !self.library_player(player)?
+        };
+        if !admitted || search.reveal || search.group.is_some() {
             return unaudited("resolution card choice player");
         }
         Self::library_card_filter(&search.filter)?;
         Self::fixed_at_least(&search.maximum, 1, "card choice maximum")?;
+        // CR 401.4, 609.3: the hand itself bounds a required ordered
+        // choice, even when the printed number exceeds its size.
+        if search.from == SelectionZone::Hand && search.to == Destination::OwnerLibraryTop {
+            if search.optional
+                || !search.filter.is_empty()
+                || search
+                    .maximum
+                    .as_fixed()
+                    .and_then(Quantity::to_u32)
+                    .is_none()
+            {
+                return unaudited("ordered hand selection");
+            }
+            return Ok(());
+        }
         if search
             .maximum
             .as_fixed()
@@ -303,10 +343,11 @@ impl Walk<'_, '_> {
                 SelectionZone::Hand | SelectionZone::Graveyard,
                 Destination::Battlefield { controller, .. },
             ) if controller == player => Ok(()),
+            _ if exile => Ok(()),
             (SelectionZone::Graveyard, Destination::OwnerHand) => Ok(()),
             // CR 607.2a: an ability exiles a chosen card from its
             // controller's hand, linked to its source.
-            (SelectionZone::Hand, Destination::ExileLinkedToSource)
+            (SelectionZone::Hand, Destination::ExileLinkedToSource { face_down: false })
                 if matches!(self.env.context, Context::Triggered | Context::Activated) =>
             {
                 Ok(())
@@ -321,12 +362,15 @@ impl Walk<'_, '_> {
     }
 
     /// CR 701.20e, 701.22a, 701.25a: the controller privately looks at a
-    /// fixed positive number for an audited library procedure.
+    /// fixed positive number, or a number the step measures (CR 608.2h; 0
+    /// is no event, CR 701.22b, 701.25c), for an audited library procedure.
     fn audit_look(&self, player: &PlayerExpr, amount: &Amount) -> Result<(), KirError> {
         if self.library_player(player)? {
             return unaudited("look player");
         }
-        Self::fixed_at_least(amount, 1, "look amount")?;
+        if amount.as_fixed().is_some() {
+            Self::fixed_at_least(amount, 1, "look amount")?;
+        }
         if amount.as_fixed().is_some_and(|n| n.to_u32().is_none()) {
             return kind("look amount exceeds the card bound");
         }
@@ -338,7 +382,32 @@ impl Walk<'_, '_> {
     /// mana value comparisons, and alternatives of these (CR 205, 208,
     /// 202.3). Status, control, ownership and keyword atoms reject.
     pub(in crate::kir) fn library_card_filter(filter: &Pred) -> Result<(), KirError> {
-        filter.0.iter().try_for_each(Self::library_card_atom)
+        filter
+            .0
+            .iter()
+            .try_for_each(|atom| Self::library_card_atom(atom, false))
+    }
+
+    /// The cards a public reveal "until" stops at: a library card's printed
+    /// characteristics, and at most one shared with an object the trigger
+    /// event supplies, measured once before the reveal (CR 608.2h).
+    pub(super) fn until_filter(&mut self, filter: &Pred) -> Result<(), KirError> {
+        let mut printed = filter.clone();
+        let shared = printed
+            .0
+            .iter()
+            .position(|atom| matches!(atom, Atom::SharesValue { .. }))
+            .map(|at| printed.0.remove(at));
+        if let Some(Atom::SharesValue { set, .. }) = &shared {
+            let SetExpr::One {
+                object: object @ Ref::EventObject { .. },
+            } = set
+            else {
+                return unaudited("revealed card comparison");
+            };
+            self.expect(object, &[RefKind::Object], "shared characteristic")?;
+        }
+        Self::library_card_filter(&printed)
     }
 
     /// A graveyard card's printed characteristics (as a library card's),
@@ -348,12 +417,12 @@ impl Walk<'_, '_> {
             if super::candidate_move(atom, CandidateRoute::Departure) {
                 super::candidate_move_check(atom)
             } else {
-                Self::library_card_atom(atom)
+                Self::library_card_atom(atom, false)
             }
         })
     }
 
-    pub(super) fn library_card_atom(atom: &Atom) -> Result<(), KirError> {
+    pub(super) fn library_card_atom(atom: &Atom, search: bool) -> Result<(), KirError> {
         match atom {
             Atom::Type { .. }
             | Atom::NotType { .. }
@@ -364,6 +433,7 @@ impl Walk<'_, '_> {
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            | Atom::ManaCostX {}
             | Atom::Color { .. }
             | Atom::NotColor { .. } => {}
             // CR 201.2: a card's names are printed characteristics.
@@ -374,19 +444,26 @@ impl Walk<'_, '_> {
             Atom::Power { value, .. }
             | Atom::Toughness { value, .. }
             | Atom::ManaValue { value, .. } => {
-                if value.as_fixed().is_none() {
+                if value.as_fixed().is_none()
+                    && !(search && target_bound(value, BoundReads::default()))
+                {
                     return unaudited("computed library comparison");
                 }
             }
             Atom::AnyOf { alternatives } => {
                 alternatives
                     .iter()
-                    .try_for_each(Self::library_card_filter)?;
+                    .flat_map(|pred| &pred.0)
+                    .try_for_each(|atom| Self::library_card_atom(atom, search))?;
             }
-            Atom::Designated { .. }
+            Atom::ClassLevel { .. }
+            | Atom::Designated { .. }
             | Atom::Tapped
             | Atom::Untapped
-            | Atom::Attacking
+            | Atom::FaceUp
+            | Atom::FaceDown
+            | Atom::Attacking { .. }
+            | Atom::Unblocked
             | Atom::Blocking
             | Atom::Token
             | Atom::NotToken
@@ -410,4 +487,15 @@ impl Walk<'_, '_> {
         }
         Ok(())
     }
+}
+
+/// Whether `body` only puts every card the inspection `var` revealed into
+/// its owner's graveyard. With several libraries revealed, "that card" and
+/// "the rest" would each be one per player, which no binding holds.
+pub(super) fn moves_every_revealed_card(var: u32, body: &Node) -> bool {
+    matches!(body, Node::Seq(steps) if matches!(steps.as_slice(),
+        [Node::Do(Verb::Move {
+            what: SetExpr::Revealed { var: moved, filter, except: None },
+            to: Destination::OwnerGraveyard,
+        })] if *moved == var && filter.is_empty()))
 }

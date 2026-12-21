@@ -1,5 +1,6 @@
 use super::*;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "continuation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CommanderContinuation {
@@ -141,7 +142,7 @@ fn casting_cost(
     cost: &PlayCost,
     permission: Option<casting::PlayPermissionId>,
 ) -> Result<ManaCost, String> {
-    let lock = txn.cost_lock_inputs(source, caster, from, 0, x)?;
+    let lock = txn.cost_lock_inputs(source, caster, from, 0, &[], x)?;
     txn.construct_spell_cost(
         source,
         from,
@@ -309,6 +310,7 @@ fn revalidate_commander_departure(txn: &mut RulesTxn) -> Result<(), String> {
     let rules = txn.rules_mut();
     let objects = &rules.objects;
     rules
+        .cold
         .commander_returns
         .retain(|id| objects.get(&id.card).is_some_and(|o| o.id == *id));
     if let Frame::CommanderReturn {

@@ -3,7 +3,7 @@
 use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
 use mtg_contracts::kir::{
-    Atom, Destination, MoveCause, MoveSubject, Pred, ReplacementRule, Scope, ZoneExpr,
+    Destination, MoveCause, MoveSubject, ObjectDesignation, Pred, ReplacementRule, Scope, ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,7 +88,7 @@ pub(in crate::engine) fn settle_move(
     object: ObjectId,
     original: Zone,
     context: MoveContext<'_>,
-    entrant: Option<&mut Object>,
+    entrant: Option<&Object>,
 ) -> Result<Option<ZoneRedirect>, RuleError> {
     let subject = txn.current(object)?;
     let owner = txn.state.rules.cards[&object.card].owner;
@@ -111,119 +111,121 @@ pub(in crate::engine) fn settle_move(
         MoveOffer::new(address, context.member, original),
         owner,
         controller,
-        entrant.map(|draft| EntryProposal {
-            txn,
-            draft,
-            token: None,
-        }),
+        entrant,
         |proposed, entrant| move_candidates(txn, subject, owner, proposed, entrant, context),
         |chooser, offer| txn.replacement_answer(request(txn, chooser, subject, offer)),
     )
 }
 
-pub(in crate::engine) fn settle_token_entry(
-    txn: &RulesTxn,
-    draft: &mut Object,
-    token: &TokenIdentity,
-) -> Result<(), RuleError> {
-    settle_proposal(
-        MoveOffer::new(None, 0, Zone::Battlefield),
-        draft.controller,
-        draft.controller,
-        Some(EntryProposal {
-            txn,
-            draft,
-            token: Some(token),
-        }),
-        |_, _| Ok(vec![]),
-        |_, _| Err("unexpected token entry replacement question".into()),
-    )?;
-    Ok(())
+#[derive(Default)]
+pub(in crate::engine) struct EntryRules {
+    pub tapped: bool,
+    pub additions: BTreeMap<CounterKind, Quantity>,
+    /// CR 723.3a: settled once the entrant is live (`tokens::settle_entry`).
+    pub prepared: bool,
 }
 
-/// CR 614.1c, 707.5: whether `draft`, after it chose to enter as a copy,
-/// enters tapped by its copied values or another rule.
-pub(in crate::engine) fn copy_enters_tapped(
+/// CR 614.12, 616.1c, 707.5: cards and tokens share one lookahead,
+/// after the destination and the entrant's copiable values have settled.
+pub(in crate::engine) fn entry_rules(
     txn: &RulesTxn,
-    draft: &mut Object,
+    draft: &Object,
     token: Option<&TokenIdentity>,
-) -> Result<bool, String> {
-    EntryProposal { txn, draft, token }.enters_tapped()
-}
-
-struct EntryProposal<'a> {
-    txn: &'a RulesTxn,
-    draft: &'a mut Object,
-    token: Option<&'a TokenIdentity>,
-}
-
-impl EntryProposal<'_> {
-    fn enters_tapped(&self) -> Result<bool, String> {
-        let Self { txn, draft, token } = self;
-        // CR 614.12: the entrant's own rule must affect only itself.
-        // Other rules must already function in the common prior, even
-        // when this event brings several permanents in simultaneously.
-        let own = battlefield_entry::entry_definition(txn, draft, *token)?;
-        let external = txn
-            .battlefield_static_sources(None)
-            .filter(|source| source.id.card != draft.id.card)
-            .map(|source| txn.copiable_definition(source.id).map(|d| (source, d)));
-        let sources = std::iter::once(Ok((&**draft, own))).chain(external);
-        let mut lookahead = None;
-        for source in sources {
-            let (source, definition) = source?;
-            let self_entry = source.id == draft.id;
-            for ability in &definition.static_abilities {
-                let StaticEffect::EntersTapped { affects, condition } = &ability.effect else {
-                    continue;
-                };
-                if self_entry != matches!(affects, Scope::Source) {
-                    continue;
+    own: &Definition,
+) -> Result<EntryRules, String> {
+    let mut rules = EntryRules::default();
+    // CR 614.12: the entrant's own rule must affect only itself.
+    // Other rules must already function in the common prior, even
+    // when this event brings several permanents in simultaneously.
+    let external = txn
+        .battlefield_static_sources(None)
+        .filter(|source| source.id.card != draft.id.card)
+        .map(|source| txn.copiable_definition(source.id).map(|d| (source, d)));
+    let sources = std::iter::once(Ok((draft, own))).chain(external);
+    let mut lookahead = None;
+    for source in sources {
+        let (source, definition) = source?;
+        let self_entry = source.id == draft.id;
+        for ability in &definition.static_abilities {
+            let affects = match &ability.effect {
+                StaticEffect::EntersTapped { affects, .. } if !draft.tapped && !rules.tapped => {
+                    affects
                 }
-                let (preview, characteristics, controller) = match &mut lookahead {
-                    Some(view) => view,
-                    None => {
-                        let preview = battlefield_entry::entry_preview(txn, draft, *token)?;
-                        let characteristics =
-                            preview.structural_characteristics(draft.id)?.into_owned();
-                        let controller = preview
-                            .derived_controllers()?
-                            .get(&draft.id)
-                            .copied()
-                            .ok_or("entry proposal has no controller")?;
-                        lookahead.insert((preview, characteristics, controller))
-                    }
-                };
-                if preview.static_matches(affects, source, draft, characteristics, *controller)?
-                    && !preview.printed_abilities_lost(source.id)?
-                    && match condition {
+                StaticEffect::EntersWithCounters { affects, .. } => affects,
+                StaticEffect::EntersDesignated { .. } => &Scope::Source,
+                _ => continue,
+            };
+            if self_entry != matches!(affects, Scope::Source) {
+                continue;
+            }
+            let (preview, characteristics, controller) = match &mut lookahead {
+                Some(view) => view,
+                None => {
+                    let preview = battlefield_entry::entry_preview(txn, draft, token)?;
+                    let characteristics =
+                        preview.structural_characteristics(draft.id)?.into_owned();
+                    let controller = preview
+                        .derived_controllers()?
+                        .get(&draft.id)
+                        .copied()
+                        .ok_or("entry proposal has no controller")?;
+                    lookahead.insert((preview, characteristics, controller))
+                }
+            };
+            if !preview.static_matches(affects, source, draft, characteristics, *controller)?
+                || preview.printed_abilities_lost(source.id)?
+            {
+                continue;
+            }
+            match &ability.effect {
+                StaticEffect::EntersTapped { condition, .. } => {
+                    rules.tapped = match condition {
                         Some(condition) => txn.entry_condition(draft, condition)?,
                         None => true,
-                    }
-                {
-                    return Ok(true);
+                    };
                 }
+                StaticEffect::EntersWithCounters { kind, amount, .. } => {
+                    // Own amounts and recipient filters must agree on "you".
+                    if *controller != draft.controller {
+                        return Err("entry counter controller differs from the proposal".into());
+                    }
+                    if !self_entry {
+                        let count = amount
+                            .as_fixed()
+                            .ok_or("nonfixed external entry addition")?;
+                        rules.additions.entry(kind.clone()).or_default().add(count);
+                    }
+                }
+                StaticEffect::EntersDesignated { designation } => {
+                    // CR 723.3c: the exile copy's controller is the
+                    // entrant's, settled at insertion.
+                    if *controller != draft.controller {
+                        return Err("entry designation controller differs from the proposal".into());
+                    }
+                    if *designation != ObjectDesignation::Prepared {
+                        return Err("unadmitted entry designation".into());
+                    }
+                    rules.prepared = true;
+                }
+                _ => unreachable!(),
             }
         }
-        Ok(false)
     }
+    Ok(rules)
 }
 
 fn settle_proposal(
     mut offer: MoveOffer,
     owner: PlayerId,
     controller: PlayerId,
-    mut entry: Option<EntryProposal<'_>>,
+    entry: Option<&Object>,
     mut applicable: impl FnMut(Zone, Option<&Object>) -> Result<Vec<MoveCandidate>, String>,
     mut answer: impl FnMut(PlayerId, MoveOffer) -> Result<ReplacementAnswer, RuleError>,
 ) -> Result<Option<ZoneRedirect>, RuleError> {
     loop {
         // CR 614.12: a battlefield proposal reads the incoming draft, not
         // the card in its current zone.
-        let entrant = entry
-            .as_ref()
-            .filter(|_| offer.proposed == Zone::Battlefield)
-            .map(|entry| &*entry.draft);
+        let entrant = entry.filter(|_| offer.proposed == Zone::Battlefield);
         let mut candidates = applicable(offer.proposed, entrant)?;
         if candidates
             .iter()
@@ -252,19 +254,6 @@ fn settle_proposal(
             }
         }
         let [first, rest @ ..] = options.as_slice() else {
-            // All admitted destination rewrites take the proposal out of
-            // the battlefield and cannot bring it back. A pure tap modifier
-            // before such a rewrite has the same result as the rewrite
-            // alone (CR 614.6, 616.1, 616.2). Equivalent tap modifiers
-            // likewise produce one proposal, with no order question.
-            if offer.proposed == Zone::Battlefield
-                && let Some(entry) = &mut entry
-                && !entry.draft.tapped
-                && entry.enters_tapped()?
-            {
-                entry.draft.tapped = true;
-                continue;
-            }
             break;
         };
         let chosen = if rest.is_empty() {
@@ -399,6 +388,13 @@ fn move_candidates(
         // counts as leaving for a destination other than exile.
         add(MoveReplacementKey::ExileOnLeave, Zone::Exile);
     }
+    // CR 122.1h: one or more finality counters create a single effect.
+    if subject.zone == Zone::Battlefield
+        && to_graveyard
+        && subject.counter_count(&CounterKind::Finality) > Quantity::zero()
+    {
+        add(MoveReplacementKey::Finality, Zone::Exile);
+    }
     if txn
         .state
         .rules
@@ -474,10 +470,15 @@ fn printed_moves(
                     member: None,
                     zone: ZoneExpr::Battlefield,
                 } if source.present_on_battlefield() && (token.is_none() || is_token) => {
-                    matches_subject(filter, is_token, &|kind| {
-                        Ok(subject.exiled_face_down.is_none()
-                            && txn.characteristics(subject.id)?.has_type(kind))
-                    })?
+                    matches_subject(
+                        filter,
+                        &MoveSubjectFacts::Live {
+                            txn,
+                            subject,
+                            token: is_token,
+                        },
+                        source.controller,
+                    )?
                 }
                 _ => false,
             };
@@ -555,6 +556,34 @@ pub(in crate::engine) fn paid_move_destination(
     {
         return Ok(false);
     }
+    // CR 702.84a, 903.9b, 616.2: unearth still replaces a departure
+    // redirected to command. Once redirected to exile neither rule applies.
+    if let Zone::Hand { owner } = proposed {
+        if before.zone != Zone::Battlefield || owner != before.owner {
+            return Ok(false);
+        }
+        let commander = || {
+            txn.state
+                .rules
+                .commanders
+                .history(before.object.card)
+                .is_some()
+        };
+        return Ok(match redirect.applied.as_slice() {
+            [MoveReplacementKey::Commander] => {
+                commander()
+                    && !before.exile_on_leave
+                    && movement.destination == Zone::Command { owner }
+            }
+            [prior @ .., MoveReplacementKey::ExileOnLeave] => {
+                before.exile_on_leave
+                    && movement.destination == Zone::Exile
+                    && (prior.is_empty()
+                        || matches!(prior, [MoveReplacementKey::Commander] if commander()))
+            }
+            _ => false,
+        });
+    }
     // CR 701.9a: every paid move from hand to a graveyard is a discard.
     let discard =
         matches!(before.zone, Zone::Hand { .. }) && matches!(proposed, Zone::Graveyard { .. });
@@ -572,6 +601,14 @@ pub(in crate::engine) fn paid_move_destination(
             if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
         {
             return Ok(before.exile_on_leave && movement.destination == Zone::Exile);
+        }
+        [MoveReplacementKey::Finality]
+            if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
+        {
+            return Ok(movement.destination == Zone::Exile
+                && before.counters.iter().any(|stack| {
+                    stack.kind == CounterKind::Finality && stack.count > Quantity::zero()
+                }));
         }
         [MoveReplacementKey::Resolved { effect }]
             if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
@@ -607,9 +644,11 @@ pub(in crate::engine) fn paid_move_destination(
             && (*source != before.object || before.zone == Zone::Battlefield) =>
         {
             let token = txn.state.rules.tokens.contains_key(&before.object.card);
-            matches_subject(filter, token, &|kind| {
-                Ok(before.characteristics.has_type(kind))
-            })?
+            matches_subject(
+                filter,
+                &MoveSubjectFacts::Before { before, token },
+                before.controller,
+            )?
         }
         _ => false,
     })
@@ -664,31 +703,74 @@ fn zone_matches(proposed: Zone, zone: &ZoneExpr) -> bool {
     )
 }
 
-fn matches_subject(
-    filter: &Pred,
-    token: bool,
-    has_type: &impl Fn(CardKind) -> Result<bool, String>,
-) -> Result<bool, String> {
-    for atom in &filter.0 {
-        let matched = match atom {
-            Atom::Type { kind } => has_type(*kind)?,
-            Atom::Token => token,
-            Atom::NotToken => !token,
-            Atom::AnyOf { alternatives } => {
-                let mut found = false;
-                for alternative in alternatives {
-                    if matches_subject(alternative, token, has_type)? {
-                        found = true;
-                        break;
-                    }
-                }
-                found
-            }
-            _ => return Err("unaudited move replacement filter".into()),
-        };
-        if !matched {
-            return Ok(false);
+enum MoveSubjectFacts<'a> {
+    Live {
+        txn: &'a RulesTxn,
+        subject: &'a Object,
+        token: bool,
+    },
+    Before {
+        before: &'a ObjectBefore,
+        token: bool,
+    },
+}
+
+impl crate::query::ObjectFacts for MoveSubjectFacts<'_> {
+    fn zone(&self) -> Zone {
+        match self {
+            Self::Live { subject, .. } => subject.zone,
+            Self::Before { before, .. } => before.zone,
         }
     }
-    Ok(true)
+    fn controller(&self) -> PlayerId {
+        match self {
+            Self::Live { subject, .. } => subject.controller,
+            Self::Before { before, .. } => before.controller,
+        }
+    }
+    fn is_token(&self) -> crate::query::Tri {
+        match self {
+            Self::Live { token, .. } | Self::Before { token, .. } => (*token).into(),
+        }
+    }
+}
+
+impl crate::query::TryObjectFacts for MoveSubjectFacts<'_> {
+    type Error = String;
+    type Facts = Self;
+
+    fn base(&self) -> &Self {
+        self
+    }
+    fn try_structural(&self) -> Result<Option<std::borrow::Cow<'_, Characteristics>>, String> {
+        Ok(match self {
+            Self::Live { txn, subject, .. } => {
+                if subject.exiled_face_down.is_some() {
+                    return Ok(None);
+                }
+                Some(std::borrow::Cow::Owned(txn.characteristics(subject.id)?))
+            }
+            Self::Before { before, .. } => {
+                Some(std::borrow::Cow::Borrowed(&before.characteristics))
+            }
+        })
+    }
+}
+
+fn matches_subject(
+    filter: &Pred,
+    subject: &MoveSubjectFacts<'_>,
+    you: PlayerId,
+) -> Result<bool, String> {
+    use crate::query::Tri;
+    match crate::query::try_matches_pred(subject, you.into(), filter)? {
+        Tri::Yes => Ok(true),
+        Tri::No => Ok(false),
+        Tri::Unknown => match subject {
+            MoveSubjectFacts::Live { subject, .. } if subject.exiled_face_down.is_some() => {
+                Ok(false)
+            }
+            _ => Err("unaudited move replacement filter".into()),
+        },
+    }
 }

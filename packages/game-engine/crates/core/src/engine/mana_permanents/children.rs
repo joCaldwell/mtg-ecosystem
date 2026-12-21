@@ -158,7 +158,7 @@ fn mana_child_output(
                     1 => ManaProduction::Fixed { symbols: colors },
                     _ => ManaProduction::Choose {
                         colors,
-                        amount: Quantity::from(1),
+                        amount: Box::new(mtg_contracts::kir::Amount::fixed(1)),
                         source_chosen: false,
                     },
                 }
@@ -188,10 +188,7 @@ fn continue_mana_children(
                 };
                 return Ok(());
             }
-            let units =
-                txn.mana_production_units(recipient, None, &production, chosen.take(), |_| {
-                    Err("immediate mana output cannot read another production".into())
-                })?;
+            let units = child_units(txn, recipient, &production, chosen.take())?;
             let parent = mana
                 .receipt
                 .credits
@@ -205,7 +202,7 @@ fn continue_mana_children(
                 recipient,
             };
             let settled = txn
-                .credit_mana_production(recipient, source, None, cause, units, None)?
+                .credit_mana_production(recipient, source, None, false, cause, units, None)?
                 .ok_or("immediate mana production was empty")?;
             mana.receipt.retain_production(&settled, Some(trigger.id))?;
         }
@@ -221,6 +218,16 @@ fn continue_mana_children(
         super::resolve::abandon_mana_resume(txn, &resume)
     }
 }
+fn child_units(
+    txn: &RulesTxn,
+    recipient: PlayerId,
+    production: &ManaProduction,
+    color: Option<Color>,
+) -> Result<Vec<(Color, Quantity)>, String> {
+    txn.mana_production_units(recipient, None, production, color, |_| {
+        Err("immediate mana output cannot read another production".into())
+    })
+}
 fn mana_child_request(txn: &RulesTxn, mana: &ManaChildren) -> Result<Decision<Rules>, String> {
     let trigger = mana
         .ordered
@@ -232,12 +239,17 @@ fn mana_child_request(txn: &RulesTxn, mana: &ManaChildren) -> Result<Decision<Ru
     if matches!(production, ManaProduction::Fixed { .. }) {
         return Err("mana child does not choose a mana type".into());
     }
+    let colors = txn.mana_colors(recipient, &production, trigger.source)?;
+    let amount = resolve::common_amount(&colors, |&color| {
+        child_units(txn, recipient, &production, Some(color))
+    })?;
     Ok(txn.pick(
         recipient,
         Reason::ManaColor {
             source: trigger.source,
+            amount,
         },
-        txn.mana_colors(recipient, &production, trigger.source)?
+        colors
             .into_iter()
             .map(|color| Candidate::Color { color })
             .collect(),

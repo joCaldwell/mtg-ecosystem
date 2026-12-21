@@ -120,7 +120,7 @@ impl Walk<'_, '_> {
     }
 
     fn stack_operand(&mut self, what: &Ref) -> Result<(), KirError> {
-        if *what == Ref::Source && self.env.context == Context::Spell {
+        if !self.scan && *what == Ref::Source && self.env.context == Context::Spell {
             return Ok(());
         }
         self.expect(what, &[RefKind::StackObject], "stack object")
@@ -136,10 +136,7 @@ impl Walk<'_, '_> {
             // here. Operand checking proves the cost announces it.
             value
                 if value.is_announced_x()
-                    && self
-                        .env
-                        .event
-                        .is_some_and(|event| event.pattern().casts_source()) =>
+                    && self.env.event.is_some_and(|event| event.casts_source()) =>
             {
                 Ok(())
             }
@@ -172,7 +169,7 @@ impl Walk<'_, '_> {
         node: &Node,
     ) -> Result<bool, KirError> {
         // CR 702.21a, 118.12a: "counter that spell or ability unless its
-        // controller pays [a fixed mana or life cost]".
+        // controller pays [cost]".
         if let (
             PlayerExpr::ControllerOf {
                 object: Ref::EventStackObject,
@@ -184,6 +181,10 @@ impl Walk<'_, '_> {
         {
             return Ok(self.targeting_event()
                 && match payment {
+                    ResolutionCost::Object { cost } => {
+                        self.object_payment(payer, cost)?;
+                        true
+                    }
                     ResolutionCost::PayLife { amount } => {
                         amount.as_fixed().is_some_and(|v| !v.is_negative())
                     }
@@ -206,10 +207,9 @@ impl Walk<'_, '_> {
         if object != what
             || !cost.colored.is_empty()
             || !cost.hybrid_mana.is_empty()
-            || (!self.scan
-                && !self
-                    .domain(*slot)?
-                    .stack_allows(crate::StackTargetClass::Spell))
+            || !self
+                .domain(*slot)?
+                .stack_allows(crate::StackTargetClass::Spell)
         {
             return Ok(false);
         }

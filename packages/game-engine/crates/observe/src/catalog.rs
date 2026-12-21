@@ -91,7 +91,10 @@ fn walk(value: &Value, out: &mut Vec<String>) {
                 if matches!(
                     k.as_str(),
                     "name" | "oracle_id" | "source_labels" | "provenance"
-                ) {
+                ) || (k == "labels" && v.is_object())
+                // This skips token recipe labels and any future object-valued
+                // `labels` field. A modal spell's labels are a list.
+                {
                     continue;
                 }
                 out.push(format!("key:{k}"));

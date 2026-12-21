@@ -10,8 +10,6 @@
 //! or a referent KIR cannot name here, rejects at a located operand code.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-#[cfg(test)]
-use crate::reference_trace::{self, Bound};
 use crate::references::{self, Resolved};
 use crate::resolution::vocabulary::{PlayerRelation, RefEntry, ResolvedRef};
 
@@ -29,17 +27,32 @@ pub(super) fn target_group(
     let Some(resolved) = references::object(object) else {
         return Ok(None);
     };
-    let Ok(ResolvedRef::Target(target)) = referent(&resolved) else {
+    let (selection, count) = match referent(&resolved) {
+        Ok(ResolvedRef::Target(target)) if cx.floor.targets == 0 => (
+            references::selection_of(target.slot),
+            cx.program.target_group(),
+        ),
+        Ok(ResolvedRef::SpellTarget(target)) if target.plural => {
+            let count = match cx.program.variable_target_count() {
+                Some(kir::VariableTargetCount::X | kir::VariableTargetCount::Computed { .. }) => {
+                    Some(1)
+                }
+                _ => cx.program.target_group(),
+            };
+            (Some(target.selection.clone()), count)
+        }
+        _ => return Ok(None),
+    };
+    let (Some(selection), Some(count)) = (selection, count) else {
         return Ok(None);
     };
-    let (Some(selection), Some(count)) = (
-        references::selection_of(target.slot),
-        cx.program.target_group(),
-    ) else {
-        return Ok(None);
-    };
-    if cx.floor.targets != 0 || cx.program.targets[0].selection_id != selection {
-        return Ok(None);
+    if cx
+        .program
+        .targets
+        .first()
+        .is_none_or(|t| t.selection_id != selection)
+    {
+        return Err(operand("object", "target:unbound"));
     }
     let slots: Vec<u32> = (0..count as u32).collect();
     for &slot in &slots {
@@ -66,14 +79,57 @@ pub(super) fn event_members(object: &ast::ObjectRef) -> Result<Option<SetExpr>, 
     Ok(Some(SetExpr::EventMembers { role }))
 }
 
+/// CR 400.7d, 702.51c: "each creature that convoked this spell" or, as the
+/// spell's own permanent enters, "that convoked it". Any other term leaves
+/// the operand to the plain filters.
+pub(super) fn tapped_for(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
+    let ast::ObjectRef::Each(each) = object else {
+        return None;
+    };
+    let filter = &each.filter;
+    let Some(ast::ObjectRelation::TappedForCost(relation)) = filter.relation.as_deref() else {
+        return None;
+    };
+    let ast::ObjectRelationTappedForCost {
+        period: None,
+        who: None,
+        action: ast::ObjectRelationTappedForCostAction::Convoke,
+        of,
+    } = relation.as_ref()
+    else {
+        return None;
+    };
+    let entered = cx.event_is_source
+        && references::object(of).and_then(|of| of.event_object_role())
+            == Some(kir::EventObjectRole::Entered);
+    let creatures = crate::operands::present_fields(filter).len() == 2
+        && filter
+            .types
+            .as_deref()
+            .is_some_and(|types| types == ["creature"]);
+    (creatures && !references::in_quoted() && (entered || references::names_source(of))).then_some(
+        SetExpr::TappedFor {
+            cost: kir::TapCost::Convoke,
+        },
+    )
+}
+
 /// CR 301.5, 303.4, 608.2c: a battlefield "all"/"each" set whose printed
 /// "attached to it" names the permanent the account resolved the pronoun
 /// to, read as the set is. Any other set lowers unchanged.
 pub(super) fn board_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
-    if matches!(what, ast::ObjectRef::All(set) if set.filter.characteristic_relations.is_some())
-        || matches!(what, ast::ObjectRef::Each(set) if set.filter.characteristic_relations.is_some())
-    {
-        return super::pilot_board_set(cx, what, None);
+    let filter = match what {
+        ast::ObjectRef::All(set) => Some(&set.filter),
+        ast::ObjectRef::Each(set) => Some(&set.filter),
+        _ => None,
+    };
+    if let Some(filter) = filter {
+        if filter.characteristic_relations.is_some() {
+            return super::pilot_board_set(cx, what, None);
+        }
+        if super::names_controller(filter) {
+            return Ok(SetExpr::battlefield(super::named_board_filter(cx, filter)?));
+        }
     }
     let mut plain = what.clone();
     let measured = match (what, &mut plain) {
@@ -134,10 +190,10 @@ fn unmeasured_board_set(
     let filter = match printed {
         ast::ObjectRef::All(set) => &set.filter,
         ast::ObjectRef::Each(set) => &set.filter,
-        _ => return lower_board_set(what, cx.context),
+        _ => return lower_board_set(what, cx.context, cx.x.is_none()),
     };
     let Some(host) = filter.attached_to.as_deref() else {
-        return lower_board_set(what, cx.context);
+        return lower_board_set(what, cx.context, cx.x.is_none());
     };
     let ast::DamageHistoryPredicateSourceTo::ObjectRef(host) = host else {
         return Err(operand("filter", "attached_to:player"));
@@ -149,7 +205,9 @@ fn unmeasured_board_set(
         ast::ObjectRef::Each(set) => set.filter.attached_to = None,
         _ => unreachable!("checked set shape"),
     }
-    let SetExpr::Matching { zone, mut filter } = lower_board_set(&plain, cx.context)? else {
+    let SetExpr::Matching { zone, mut filter } =
+        lower_board_set(&plain, cx.context, cx.x.is_none())?
+    else {
         unreachable!("board set lowering always matches the battlefield");
     };
     filter.0.push(Atom::AttachedTo { host });
@@ -158,10 +216,7 @@ fn unmeasured_board_set(
 
 /// CR 608.2c: the object `object` names.
 pub(super) fn resolve(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
-    let resolved = convert(cx, object, false)?;
-    #[cfg(test)]
-    record(cx, object, &resolved);
-    Ok(resolved)
+    convert(cx, object, false)
 }
 
 /// The permanent `object` names when a step acts on it. A cast spell, or a
@@ -199,8 +254,6 @@ pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
             },
         ));
     }
-    #[cfg(test)]
-    record(cx, object, &resolved);
     Ok(resolved)
 }
 
@@ -251,8 +304,6 @@ pub(super) fn own_graveyard_card(
     if moved(cx, Ref::Target { slot }) {
         return Err(operand("object", "pronoun:moved_target"));
     }
-    #[cfg(test)]
-    record(cx, object, &Ref::Target { slot });
     Ok(Some(slot))
 }
 
@@ -290,12 +341,14 @@ pub(super) fn pronoun(
         return Ok(Some(set));
     }
     match object {
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) if captured_event_object(cx, object) => {
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_)
+            if captured_event_object(cx, object) || captured_target(cx, object) =>
+        {
             Ok(Some(SetExpr::Captured {}))
         }
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
             if cx.captured_result.is_some_and(|producer| {
-                references::objects_result_instruction(object) == Some(producer as usize)
+                references::capture_instruction(object) == Some(producer as usize)
             }) =>
         {
             Ok(Some(SetExpr::Captured {}))
@@ -305,6 +358,15 @@ pub(super) fn pronoun(
         })),
         _ => Ok(None),
     }
+}
+
+/// CR 603.7c: whether the account names the creator's target this delayed
+/// ability captured.
+fn captured_target(cx: &StepCx<'_>, object: &ast::ObjectRef) -> bool {
+    references::object(object).is_some_and(|resolved| {
+        matches!(referent(&resolved), Ok(ResolvedRef::Target(target))
+            if cx.captured_target == Some(target.slot))
+    })
 }
 
 /// Whether the account identifies this mention as the delayed capture (CR 603.7c).
@@ -322,7 +384,7 @@ pub(super) fn captured_event_object(cx: &StepCx<'_>, object: &ast::ObjectRef) ->
 /// public zone finds the new object it became there. A move of the event
 /// object (the source included) acts on that successor, when the event
 /// supplies one (a death, CR 700.4) and the move takes it on from its public
-/// zone: to exile, its owner's hand or graveyard, or the battlefield (CR
+/// zone: to exile, its owner's hand, graveyard, library or the battlefield (CR
 /// 603.6c: found only in the zone it first went to). The operand must name
 /// the card ("it", "that card", "this card"); "that creature" names the
 /// permanent, which no longer exists. `None` leaves every other operand to
@@ -332,6 +394,13 @@ pub(super) fn successor(
     object: &ast::ObjectRef,
     to: &Destination,
 ) -> Result<Option<Ref>, Failure> {
+    // CR 400.7f, 603.6e: the account bound an Aura's host-departure
+    // mention of itself to the card it became in its owner's graveyard.
+    if let Some(resolved) = references::object(object)
+        && let Ok(ResolvedRef::SourceSuccessor(_)) = referent(&resolved)
+    {
+        return Ok(Some(Ref::SourceSuccessor));
+    }
     let names_card = match object {
         ast::ObjectRef::It(_) => true,
         ast::ObjectRef::That(that) => that.filter.cls == Some(ast::ObjectFilterCls::Card),
@@ -352,10 +421,12 @@ pub(super) fn successor(
     if !departed(role) {
         return Ok(None);
     }
-    if role != kir::EventObjectRole::Died
-        || !cx
-            .event
-            .supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
+    if !matches!(
+        role,
+        kir::EventObjectRole::Died | kir::EventObjectRole::LeftBattlefield
+    ) || !cx
+        .event
+        .supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
     {
         return Err(operand("object", "successor:event"));
     }
@@ -367,6 +438,7 @@ pub(super) fn successor(
         Destination::Exile { .. }
             | Destination::OwnerHand
             | Destination::OwnerGraveyard
+            | Destination::OwnerLibraryShuffled
             | Destination::Battlefield { .. }
     ) {
         return Err(operand("destination", "successor"));
@@ -374,8 +446,6 @@ pub(super) fn successor(
     let successor = Ref::EventObject {
         role: kir::EventObjectRole::ZoneChangeSuccessor,
     };
-    #[cfg(test)]
-    record(cx, object, &successor);
     Ok(Some(successor))
 }
 
@@ -410,16 +480,10 @@ pub(super) fn damage_source(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<
             {
                 return Err(operand("object", "pronoun:nonpermanent_target"));
             }
-            #[cfg(test)]
-            record(cx, object, &resolved);
             Ok(resolved)
         }
         Ref::AttachedTo => Err(operand("object", "attached:damage_source")),
-        resolved => {
-            #[cfg(test)]
-            record(cx, object, &resolved);
-            Ok(resolved)
-        }
+        resolved => Ok(resolved),
     }
 }
 
@@ -453,6 +517,65 @@ pub(super) fn zone_owner(
         .transpose()
 }
 
+/// CR 101.4, 608.2c: "each player exiles/returns all ... from their
+/// graveyard": whether the account proves that "their" names each acting
+/// player, so together the players move the matching cards of every
+/// graveyard.
+pub(super) fn each_graveyard(who: &ast::PlayerRef, what: &ast::ObjectRef) -> bool {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    matches!(who, ast::PlayerRef::EachPlayer(_))
+        && matches!(what, ast::ObjectRef::All(set)
+            if set.filter.zone.as_deref().is_some_and(|zone| {
+                zone.zone == ast::Zone::Graveyard && zone.owner.as_deref() == Some(&Owner::Their)
+            }) && references::zone_owner(&set.filter)
+                .zip(references::player_path(who))
+                .is_some_and(|(owner, who)| owner.names_member(&who)))
+}
+
+/// CR 608.2c: prove that the printed zone owner or permanent controller
+/// names the acting player. Read the account before copying the filter.
+pub(super) fn mover_matches(
+    cx: &StepCx<'_>,
+    who: &ast::PlayerRef,
+    mover: &PlayerExpr,
+    what: &ast::ObjectRef,
+) -> Result<bool, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::PlayerRef as P;
+    let filter = match what {
+        ast::ObjectRef::LibraryCards(prefix) => {
+            let Some(owner) = references::library_owner(what) else {
+                return Ok(false);
+            };
+            return Ok(
+                prefix.of.owner.as_deref() == Some(&Owner::Their) && &answer(cx, &owner)? == mover
+            );
+        }
+        ast::ObjectRef::All(set) => &set.filter,
+        ast::ObjectRef::Filter(set) => &set.filter,
+        _ => return Ok(false),
+    };
+    if let Some(zone) = &filter.zone {
+        return Ok(match zone.owner.as_deref() {
+            Some(Owner::Your) => matches!(who, P::You(_)),
+            Some(Owner::Their | Owner::ThatPlayer) => {
+                !mover.is_group() && zone_owner(cx, filter)?.as_ref() == Some(mover)
+            }
+            _ => false,
+        });
+    }
+    Ok(match (filter.controlled_by.as_deref(), filter.control) {
+        (Some(P::You(_)), None) | (None, Some(ast::ObjectFilterControl::You)) => {
+            matches!(who, P::You(_))
+        }
+        (Some(they @ P::They(_)), None) => {
+            matches!(who, P::EachPlayer(_) | P::EachOpponent(_))
+                || (!matches!(who, P::You(_)) && player(cx, they)?.as_ref() == Some(mover))
+        }
+        _ => false,
+    })
+}
+
 /// Whether a zone owner reads the same announced player as this mention.
 pub(super) fn zone_owner_names(filter: &ast::ObjectFilter, who: &ast::PlayerRef) -> bool {
     let target = |account: Option<Resolved>| match account?.entry {
@@ -469,7 +592,7 @@ pub(super) fn zone_owner_names(filter: &ast::ObjectFilter, who: &ast::PlayerRef)
 /// The account's player, spelled in KIR. Event roles must be supplied by
 /// the checked pattern. An object relation outside the trigger description
 /// reads the object's current or last known information (CR 608.2h).
-fn answer(cx: &StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr, Failure> {
+pub(super) fn answer(cx: &StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr, Failure> {
     match &resolved.entry {
         RefEntry::Ref(entry) => match &*entry.r#ref {
             ResolvedRef::Target(target) => Ok(PlayerExpr::target(slot(cx, target.slot)?)),
@@ -515,13 +638,16 @@ fn bound_ref(
 fn related(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
     Ok(match of {
         ResolvedRef::Source(_) => Ref::Source,
+        // CR 603.7c, 608.2h: the creator's target this delayed ability captured.
+        ResolvedRef::Target(target) if cx.captured_target == Some(target.slot) => Ref::Captured,
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
-            slot: spell_slot(cx, &target.selection)?,
+            slot: spell_slot(cx, target)?,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
+        ResolvedRef::SourceSuccessor(_) => Ref::SourceSuccessor,
         ResolvedRef::EventObject(object) => Ref::EventObject {
             role: accounted_event_object(cx, object)?,
         },
@@ -552,13 +678,17 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
             Ref::Grantor
         }
         ResolvedRef::Source(_) => Ref::Source,
+        ResolvedRef::Target(target) if !acting && cx.captured_target == Some(target.slot) => {
+            Ref::Captured
+        }
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
-            slot: spell_slot(cx, &target.selection)?,
+            slot: spell_slot(cx, target)?,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
+        ResolvedRef::SourceSuccessor(_) => Ref::SourceSuccessor,
         ResolvedRef::EventObject(object) => {
             let role = accounted_event_object(cx, object)?;
             // CR 110.1: a permanent action never acts on a spell.
@@ -595,7 +725,7 @@ pub(super) fn other_antecedent(
             slot: slot(cx, target.slot)?,
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
-            slot: spell_slot(cx, &target.selection)?,
+            slot: spell_slot(cx, target)?,
         },
         ResolvedRef::EventObject(event) => Ref::EventObject {
             role: accounted_event_object(cx, event)?,
@@ -624,7 +754,14 @@ fn slot(cx: &StepCx<'_>, slot: i64) -> Result<u32, Failure> {
 
 /// CR 601.2c: the program slot an earlier paragraph of this spell bound
 /// its target selection to.
-fn spell_slot(cx: &StepCx<'_>, selection: &str) -> Result<u32, Failure> {
+fn spell_slot(
+    cx: &StepCx<'_>,
+    target: &crate::resolution::ResolvedRefSpellTarget,
+) -> Result<u32, Failure> {
+    if target.plural {
+        return Err(operand("object", "target:plural"));
+    }
+    let selection = target.selection.as_str();
     // An earlier paragraph's slots are out of this block's slot map; the
     // program's targets still carry its selection.
     cx.program
@@ -641,35 +778,4 @@ fn battlefield(domain: &TargetDomain) -> bool {
         domain,
         TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
     )
-}
-
-/// Record a bound pronoun for a tracing witness (test builds only).
-#[cfg(test)]
-pub(super) fn record(cx: &StepCx<'_>, object: &ast::ObjectRef, resolved: &Ref) {
-    reference_trace::record(|| Bound {
-        block: cx.source_block,
-        word: if matches!(object, ast::ObjectRef::It(_)) {
-            "it"
-        } else {
-            "that"
-        },
-        resolved: match *resolved {
-            Ref::Target { slot } => reference_trace::Resolved::Target {
-                selection: cx
-                    .program
-                    .targets
-                    .get(slot as usize)
-                    .map(|target| target.selection_id.clone())
-                    .unwrap_or_default(),
-            },
-            Ref::EventObject { role } => reference_trace::Resolved::EventObject {
-                role: format!("{role:?}"),
-                is_source: cx.event.source_object(role),
-            },
-            Ref::Source => reference_trace::Resolved::Source,
-            other => reference_trace::Resolved::Other {
-                reference: format!("{other:?}"),
-            },
-        },
-    });
 }

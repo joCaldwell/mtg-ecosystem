@@ -22,16 +22,18 @@ fn json(root: &Path, name: &Path) -> Option<serde_json::Value> {
 }
 fn main() {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../tests/fixtures");
-    // Directory watches recurse: only the manifest directory is discoverable.
-    // Source records/archives are watched individually below, including missing
-    // paths so repairing an input retriggers the build.
+    // Watch directories for new manifests and per-card pins, and the
+    // referenced inputs individually so repairing one retriggers the build.
     // https://doc.rust-lang.org/cargo/reference/build-scripts.html#rerun-if-changed
     println!("cargo:rerun-if-changed={}", root.join("catalogs").display());
     let mut files: BTreeSet<PathBuf> = ["accepted-archives.json", "provenance.json"]
         .into_iter()
         .map(PathBuf::from)
         .collect();
-    let mut provenances = BTreeSet::from([PathBuf::from("provenance.json")]);
+    let mut provenances = BTreeSet::from([
+        PathBuf::from("provenance.json"),
+        PathBuf::from("witness-only/provenance.json"),
+    ]);
     if let Ok(entries) = fs::read_dir(root.join("catalogs")) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -52,15 +54,13 @@ fn main() {
         let base = provenance.parent().unwrap();
         files.insert(provenance.clone());
         files.insert(base.join("accepted-archives.json"));
-        if let Some(p) = json(&root, &provenance)
-            && let Some(rows) = p["records"].as_array()
-        {
-            for row in rows {
-                for key in ["file", "archive"] {
-                    if let Some(name) = row[key].as_str() {
-                        files.insert(relative(base, name));
-                    }
-                }
+        let rows = base.join("provenance");
+        println!("cargo:rerun-if-changed={}", root.join(&rows).display());
+        for entry in fs::read_dir(root.join(&rows)).expect("read fixture provenance") {
+            let name = entry.expect("read fixture pin").file_name();
+            files.insert(rows.join(&name));
+            if base != Path::new("witness-only") {
+                files.insert(base.join("cards").join(name));
             }
         }
     }
@@ -83,21 +83,49 @@ fn main() {
     );
     let header = fs::read_to_string(root.join(header_file)).expect("read current archive header");
     files.insert(PathBuf::from(header_file));
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let mut main_blob = Vec::new();
+    let mut witness_blob = Vec::new();
     let mut generated = format!(
-        "pub const CURRENT_HEADER_FILE: &str = {header_file:?};\npub const CURRENT_HEADER: &str = {header:?};\n",
+        "pub const CURRENT_HEADER_FILE: &str = {header_file:?};\npub const CURRENT_HEADER: &str = {header:?};\n\
+         static MAIN_BLOB: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/fixtures.bin\"));\n\
+         #[cfg(any(test, feature = \"frozen-witness\"))]\n\
+         static WITNESS_BLOB: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/fixtures-witness.bin\"));\n\
+         pub static FILES: std::sync::LazyLock<Vec<(&'static str, &'static str)>> = std::sync::LazyLock::new(|| {{\n\
+             let mut out = Vec::new();\n\
+             const MAIN: &[(&str, usize, usize)] = &[\n",
     );
-    generated += "pub const FILES: &[(&str, &str)] = &[\n";
-    // Embed the exact inputs needed to lower each reviewed manifest.
+    let mut witness_table = String::new();
+    // Embed the exact inputs needed to lower each reviewed manifest as raw byte
+    // blobs instead of 20 MB of escaped Rust string literals.
     for name in &files {
         println!("cargo:rerun-if-changed={}", root.join(name).display());
         if let Ok(raw) = fs::read_to_string(root.join(name)) {
-            generated += &format!("({:?}, {raw:?}),\n", name.to_str().unwrap());
+            let key = name.to_str().unwrap();
+            let bytes = raw.as_bytes();
+            if name.starts_with("witness-only") {
+                let start = witness_blob.len();
+                witness_blob.extend_from_slice(bytes);
+                witness_table += &format!("({key:?}, {start}, {}),\n", bytes.len());
+            } else {
+                let start = main_blob.len();
+                main_blob.extend_from_slice(bytes);
+                generated += &format!("({key:?}, {start}, {}),\n", bytes.len());
+            }
         }
     }
-    generated += "];\n";
-    fs::write(
-        PathBuf::from(env::var("OUT_DIR").unwrap()).join("fixtures.rs"),
-        generated,
-    )
-    .unwrap();
+    generated += "];\n\
+        out.extend(MAIN.iter().map(|&(name, start, len)| (name, std::str::from_utf8(&MAIN_BLOB[start..start + len]).expect(\"utf8 fixture\"))));\n\
+        #[cfg(any(test, feature = \"frozen-witness\"))]\n\
+        {\n\
+            const WITNESS: &[(&str, usize, usize)] = &[\n";
+    generated += &witness_table;
+    generated += "];\n\
+            out.extend(WITNESS.iter().map(|&(name, start, len)| (name, std::str::from_utf8(&WITNESS_BLOB[start..start + len]).expect(\"utf8 fixture\"))));\n\
+        }\n\
+        out\n\
+    });\n";
+    fs::write(out_dir.join("fixtures.bin"), main_blob).unwrap();
+    fs::write(out_dir.join("fixtures-witness.bin"), witness_blob).unwrap();
+    fs::write(out_dir.join("fixtures.rs"), generated).unwrap();
 }

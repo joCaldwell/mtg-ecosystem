@@ -1,0 +1,37 @@
+.log {
+  max-block-size: clamp(12rem, 100dvh - 35rem, 36rem);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.empty { margin: var(--s-7) 0; text-align: center; color: var(--muted); }
+.message {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--s-4);
+  padding: var(--s-4) 0;
+}
+.message strong { font-weight: 600; }
+.message time { margin-left: var(--s-3); color: var(--faint); font-size: var(--text-xs); }
+.message p { margin: var(--s-1) 0 0; white-space: pre-wrap; }
+.message a { text-decoration: underline; text-underline-offset: 3px; }
+.composer {
+  margin-block-start: var(--s-4);
+  padding: var(--s-3);
+  border-radius: var(--r-xl);
+  background: var(--field-bg);
+}
+.composer:focus-within { box-shadow: var(--field-focus-halo); }
+.composer textarea, .composer textarea:focus {
+  max-height: 8lh;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); margin-top: var(--s-2); }
+.tools > :last-child { margin-left: auto; }
+.option { max-width: min(18rem, 70vw); white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 719px) {
+  .tools > button { padding-inline: var(--s-4); }
+  .log { max-block-size: 42dvh; }
+}

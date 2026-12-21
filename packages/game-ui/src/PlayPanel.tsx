@@ -1,8 +1,18 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ImgHTMLAttributes, type ReactNode } from 'react';
 import styles from './PlayPanel.module.css';
 
 /** A seat's colour as `--game-panel-seat`, for a run or a name in it. */
 export const seatTone = (seat: number) => ({ '--game-panel-seat': `var(--game-seat-${seat})` }) as CSSProperties;
+
+/** A card image that gives way to `fallback` (nothing by default) once its
+ * source is refused, never a broken-image box. `onError` hears the refusal;
+ * a retrying host keys the image by attempt to ask again. */
+export function PlayImg({ src, fallback = null, onError, ...rest }: { src: string | null | undefined; fallback?: ReactNode }
+  & Omit<ImgHTMLAttributes<HTMLImageElement>, 'src' | 'children'>) {
+  const [refused, setRefused] = useState<string | null>(null);
+  if (!src || src === refused) return <>{fallback}</>;
+  return <img src={src} {...rest} onError={(e) => { setRefused(src); onError?.(e); }} />;
+}
 
 /** A side panel in the table's drawer (the playtester's log, the live
  * table's effects): a scrolling feed of groups over rows pinned below it.
@@ -70,13 +80,38 @@ export function PlayPanelGroup({ label, summary, open, onToggle, children, ...re
   );
 }
 
+/** A line in a group. With `details` the whole line is a button, its chevron
+ * at the end, that opens them one step in under it. */
+export function PlayPanelLine({ details, open = false, onToggle, children, ...rest }: {
+  /** What the line opens to, rendered while it is open. */
+  details?: (() => ReactNode) | undefined;
+  open?: boolean;
+  onToggle?: (() => void) | undefined;
+  children: ReactNode;
+} & Omit<HTMLAttributes<HTMLLIElement>, 'children' | 'className'>) {
+  const id = useId();
+  if (!details) return <li {...rest}>{children}</li>;
+  return <li className={styles.parent} {...rest}>
+    <button type="button" className={styles.line} aria-expanded={open} aria-controls={id} onClick={onToggle}>{children}<PanelChevron /></button>
+    <ol id={id} className={styles.details} hidden={!open}>{open && details()}</ol>
+  </li>;
+}
+/** A line's outcome in a few faint words after it, after a `PlayPanelDigestMark`. */
+export function PlayPanelDigest({ children }: { children: ReactNode }) {
+  return <span className={styles.digest}>{' '}{children}</span>;
+}
+/** The faint "·" before a digest. The line keeps it with its last word or
+ * chip, so a wrapped line never starts with "·". */
+export function PlayPanelDigestMark() {
+  return <span className={styles.digest}>{'\u00a0·'}</span>;
+}
+
 /** A row pinned under the feed, such as totals: a label column and a summary. */
 export function PlayPanelRow({ label, children, ...rest }: { label: ReactNode; children: ReactNode }
   & Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'className'>) {
   return <div className={styles.row} role="group" {...rest}>
     <span className={styles.label} aria-hidden="true">{label}</span>
     {children}
-    <span />
   </div>;
 }
 
@@ -124,19 +159,16 @@ export function PlayPanelWords({ text, names }: { text: string; names: PlayPanel
     : piece))}</>;
 }
 
-/** A card in a line: a chip with its art that fits the line's rhythm, or with
- * `bare` (the line before showed it) its name alone. */
-export function PlayPanelCard({ name, image, art, bare, ...rest }: {
+/** A card in a line: a chip with its art that fits the line's rhythm. */
+export function PlayPanelCard({ name, image, art, ...rest }: {
   name: string;
-  /** The card's art crop. */
+  /** The full card print. */
   image?: string | null | undefined;
   /** Art drawn some other way, in place of `image`, sized by the host. */
   art?: ReactNode;
-  bare?: boolean | undefined;
 } & Omit<HTMLAttributes<HTMLSpanElement>, 'children' | 'className'>) {
-  if (bare) return <span className={styles.name} {...rest}>{name}</span>;
   return <span className={styles.chip} {...rest}>
-    {art ?? (image ? <img src={image} alt="" decoding="async" loading="lazy" /> : <span className={styles.noArt} />)}
+    {art ?? <PlayImg src={image} alt="" decoding="async" loading="lazy" />}
     <span className={styles.chipName}>{name}</span>
   </span>;
 }

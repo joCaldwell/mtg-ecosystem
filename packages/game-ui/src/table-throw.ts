@@ -103,15 +103,21 @@ function collide(bodies: Body[], width: number, height: number) {
   }
 }
 
+/** The felt a throw gets on a whole canvas of this aspect, in scene units. */
+export function sceneSize(result: ThrowResult, aspect: number) {
+  const height = Math.max(11.5, Math.sqrt((pieces(result).length * 12) / aspect), 8 / aspect);
+  return { width: height * aspect, height };
+}
+
 /** Simulate before drawing so the already-decided result can be engraved
- * on the winning face from frame one. Only the motion uses this seed. */
-export function simulate(result: ThrowResult, aspect: number) {
+ * on the winning face from frame one. Only the motion uses this seed.
+ * `box` sets the walls instead, such as a free lane of the table. */
+export function simulate(result: ThrowResult, aspect: number, box?: { width: number; height: number }) {
   let seed = Math.imul(result.id, 2654435761);
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   const items = pieces(result);
-  const height = Math.max(11.5, Math.sqrt((items.length * 12) / aspect), 8 / aspect);
-  const width = height * aspect;
-  const columns = Math.min(items.length, Math.floor(width / 2.1));
+  const { width, height } = box ?? sceneSize(result, aspect);
+  const columns = Math.max(1, Math.min(items.length, Math.floor(width / 2.1)));
   const drift = (random() - 0.5) * Math.min(width - columns * 2.05, 4);
   const bodies = items.map((piece, i): Body => {
     const flip = piece.shape.faces.length === 2;

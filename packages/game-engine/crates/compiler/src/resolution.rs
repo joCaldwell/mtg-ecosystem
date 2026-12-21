@@ -33,9 +33,9 @@ pub(super) use vocabulary::{
     BlockResolutionSpans, LitBullet, LitSelection, PlayerRelation, RefEntryDerived,
     RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRefAnnouncedX,
     ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController, ResolvedRefEventObject,
-    ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource, ResolvedRefSpellTarget,
-    ResolvedRefStepResult, ResolvedRefTarget, SpanCertificate, SpanSegmentFields,
-    SpanSegmentTrivia, StepResultRole,
+    ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource, ResolvedRefSourceSuccessor,
+    ResolvedRefSpellTarget, ResolvedRefStepResult, ResolvedRefTarget, SpanCertificate,
+    SpanSegmentFields, SpanSegmentTrivia, StepResultRole,
 };
 
 /// The verified resolution of a card, with a selected face's printed blocks.
@@ -45,10 +45,10 @@ pub(super) struct Resolution {
 }
 
 /// The one subtree of `ability` its lowerer reads whole, which the account
-/// and the reference check omit: [`closed_rider`] or [`closed_attack_cost`].
+/// and the reference check omit: [`closed_rider`] or [`closed_declaration_cost`].
 pub(super) fn closed_subtree(ability: &ast::Ability) -> Option<&'static str> {
     closed_rider(ability)
-        .or_else(|| closed_attack_cost(ability))
+        .or_else(|| closed_declaration_cost(ability))
         .or_else(|| closed_activation_clause(ability))
 }
 
@@ -98,23 +98,27 @@ fn non_mana_activation(trigger: &ast::Trigger, condition: &ast::Condition) -> bo
         && crate::operands::present_fields(&is.filter).len() == 2
 }
 
-/// CR 508.1h: an attack-cost static in the exact form its lowerer reads
-/// whole ("unless their controller pays ... for each creature they control
-/// that's attacking you"); its payer and count name the affected creatures'
-/// controller, so the account omits the rule subtree.
-pub(super) fn closed_attack_cost(ability: &ast::Ability) -> Option<&'static str> {
+/// CR 508.1h, 509.1d: the cost lowerer proves the payer and count together. Keep
+/// the affected set and any enclosing condition in the ordinary account.
+pub(super) fn closed_declaration_cost(ability: &ast::Ability) -> Option<&'static str> {
     let ast::Ability::Static(block) = ability else {
         return None;
     };
-    let ast::StaticEffect::CombatRule(effect) = block.effect.as_ref() else {
+    let (effect, path) = match block.effect.as_ref() {
+        ast::StaticEffect::Conditional(guard) if guard.otherwise.is_none() => {
+            (guard.effect.as_ref(), "/effect/effect/rule")
+        }
+        effect => (effect, "/effect/rule"),
+    };
+    let ast::StaticEffect::CombatRule(effect) = effect else {
         return None;
     };
     let ast::CombatRule::DeclarationCost(rule) = effect.rule.as_ref() else {
         return None;
     };
-    crate::rules::attack_cost(&effect.what, rule)
+    crate::rules::declaration_cost(&effect.what, rule)
         .is_ok()
-        .then_some("/effect/rule")
+        .then_some(path)
 }
 
 /// CR 106.6: the riders of a mana ability's spending restriction that the
@@ -183,12 +187,6 @@ impl Resolution {
     /// rejects. Every other resolved reference is lowered, or rejected at a
     /// located operand code, by the lowerer that reads it from the account
     /// ([`crate::references`]).
-    #[cfg(test)]
-    pub(super) fn references(&self, abilities: &serde_json::Value) -> Result<(), Failure> {
-        let typed: Vec<ast::Ability> = decode(&abilities.to_string(), "abilities")?;
-        self.references_with_types(&typed)
-    }
-
     pub(super) fn references_with_types(&self, typed: &[ast::Ability]) -> Result<(), Failure> {
         let blocks = self.blocks()?;
         if typed.len() != blocks.len() {
@@ -255,7 +253,7 @@ impl Resolution {
     /// CR 608.2c: every reference operand the AST prints (`{"ref":..}` or
     /// `{"player":..}`) carries its resolution entry; a deleted entry would
     /// otherwise leave the lowerer reading the operand by shape alone. A
-    /// spending rider the mana-rider lowerer reads whole and an attack-cost
+    /// spending rider the mana-rider lowerer reads whole and a declaration-cost
     /// rule the static lowerer reads whole are the exceptions
     /// ([`closed_subtree`]), as are the literal operands of a cast-keyword
     /// grant (`rules::cast_keyword_operands`).
@@ -566,42 +564,38 @@ impl Resolution {
         }))
     }
 
-    pub(super) fn binds_target_player_selection(
+    /// CR 118.12a: a cost repeats the printed player's reference or
+    /// names the exact selection made when evaluating that player.
+    pub(super) fn repeats_ref(
         &self,
         index: usize,
-        who: &str,
-        implicit: &str,
-        slot: u32,
+        from: &str,
+        copy: &str,
     ) -> Result<bool, Failure> {
-        let block = self
-            .blocks()?
-            .get(index)
-            .ok_or_else(|| invalid("resolution", "missing block"))?;
-        let of = format!("{who}/of");
-        let selection = block.refs.iter().any(
-            |entry| matches!(entry, RefEntry::Evaluated(e) if e.path == who && e.scope.is_none()),
-        );
-        let target = block.refs.iter().any(|entry| {
-            matches!(entry, RefEntry::Ref(r) if r.path == of && r.scope.is_none()
-                && matches!(&*r.r#ref, ResolvedRef::Target(t) if t.slot == i64::from(slot)))
-        });
-        let payer = block
-            .refs
-            .iter()
-            .find(|entry| entry_path(entry) == implicit);
-        Ok(selection
-            && target
-            && payer.is_some_and(|entry| {
-                matches!(entry, RefEntry::Ref(r) if r.scope.is_none()
-                && matches!(&*r.r#ref, ResolvedRef::StepResult(p)
-                    if p.step == who && p.role == vocabulary::StepResultRole::Selection))
-            }))
+        let refs = self.block_refs(index)?;
+        let only = |path: &str| {
+            let mut rows = refs.iter().filter(|entry| entry_path(entry) == path);
+            let row = rows.next()?;
+            rows.next().is_none().then_some(row)
+        };
+        let Some(RefEntry::Ref(payer)) = only(copy) else {
+            return Ok(false);
+        };
+        Ok(payer.scope.is_none()
+            && match only(from) {
+                Some(RefEntry::Ref(r)) => r.scope.is_none() && r.r#ref == payer.r#ref,
+                Some(RefEntry::Evaluated(e)) => {
+                    e.scope.is_none()
+                        && matches!(&*payer.r#ref, ResolvedRef::StepResult(p)
+                    if p.step == from && p.role == vocabulary::StepResultRole::Selection)
+                }
+                _ => false,
+            })
     }
 
     /// CR 109.5, 603.2, 608.2d: the kernel player a printed player operand
-    /// of block `index` at `path` resolves to: the block's own controller
-    /// ("you") or a kernel event player of its own trigger. Any other
-    /// resolution, or none, is no control chooser or payer.
+    /// of block `index` at `path` resolves to. An event object's controller
+    /// must be bound before it can decide.
     pub(super) fn control_player(
         &self,
         index: usize,
@@ -629,25 +623,30 @@ impl Resolution {
         let in_scope = |at: &Option<String>| at.as_deref() == scope;
         let kind = BlockKind::of(ability);
         let of = format!("{path}/of");
+        // CR 608.2h: the explicit reference and a cost's derived payer
+        // must identify the same object, measured at resolution.
+        let controller = |reference: &ResolvedRef| {
+            let object = match reference {
+                ResolvedRef::Target(t) => kir::Ref::Target {
+                    slot: u32::try_from(t.slot).ok()?,
+                },
+                ResolvedRef::EventObject(e) if kind == BlockKind::Triggered => {
+                    kir::Ref::EventObject {
+                        role: object_role(&e.role)?,
+                    }
+                }
+                _ => return None,
+            };
+            Some(kir::PlayerExpr::ControllerOf { object })
+        };
         Ok(block.refs.iter().find_map(|entry| match entry {
-            // CR 608.2h: "its controller" the account evaluates, whose
-            // object is one of the block's announced targets.
             RefEntry::Evaluated(e)
                 if e.path == path
                     && in_scope(&e.scope)
                     && matches!(nodes.player(path), Some(ast::PlayerRef::Controller(_))) =>
             {
                 block.refs.iter().find_map(|entry| match entry {
-                    RefEntry::Ref(r) if r.path == of && in_scope(&r.scope) => {
-                        match &*r.r#ref {
-                            ResolvedRef::Target(t) => u32::try_from(t.slot).ok().map(|slot| {
-                                kir::PlayerExpr::ControllerOf {
-                                    object: kir::Ref::Target { slot },
-                                }
-                            }),
-                            _ => None,
-                        }
-                    }
+                    RefEntry::Ref(r) if r.path == of && in_scope(&r.scope) => controller(&r.r#ref),
                     _ => None,
                 })
             }
@@ -676,19 +675,12 @@ impl Resolution {
                 }
                 _ => None,
             },
-            // CR 608.2h: "its controller", the current or last-known
-            // controller of one of the block's announced targets.
-            RefEntry::Derived(d) if d.path == path && in_scope(&d.scope) => {
-                match (&d.derived.relation, &*d.derived.of) {
-                    (vocabulary::PlayerRelation::Controller, ResolvedRef::Target(t)) => {
-                        u32::try_from(t.slot)
-                            .ok()
-                            .map(|slot| kir::PlayerExpr::ControllerOf {
-                                object: kir::Ref::Target { slot },
-                            })
-                    }
-                    _ => None,
-                }
+            RefEntry::Derived(d)
+                if d.path == path
+                    && in_scope(&d.scope)
+                    && d.derived.relation == vocabulary::PlayerRelation::Controller =>
+            {
+                controller(&d.derived.of)
             }
             _ => None,
         }))
@@ -884,6 +876,17 @@ pub(crate) fn object_role_label(role: kir::EventObjectRole) -> &'static str {
     }
 }
 
+/// The entry of the node at `path` that names the spell of its event.
+pub(crate) fn event_spell(path: &str) -> RefEntry {
+    RefEntry::Ref(Box::new(RefEntryRef {
+        path: path.to_owned(),
+        scope: None,
+        r#ref: Box::new(ResolvedRef::EventObject(Box::new(ResolvedRefEventObject {
+            role: object_role_label(kir::EventObjectRole::CastSpell).to_owned(),
+        }))),
+    }))
+}
+
 pub(crate) fn object_role(label: &str) -> Option<kir::EventObjectRole> {
     kir::EventObjectRole::ALL
         .into_iter()
@@ -1011,9 +1014,9 @@ impl<'a> Members<'a> {
     }
 }
 
-/// CR 113.10: whether `path` lies inside an ability a static grants in
-/// quotes.
-fn in_quoted(path: &str) -> bool {
+/// CR 113.10: whether `path` lies inside an ability a static or an effect
+/// grants in quotes.
+pub(crate) fn in_quoted(path: &str) -> bool {
     path.match_indices("/abilities/").any(|(at, list)| {
         let rest = &path[at + list.len()..];
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
@@ -1022,131 +1025,4 @@ fn in_quoted(path: &str) -> bool {
                 .strip_prefix("/ability")
                 .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::{Value, json};
-
-    fn block(refs: Value, steps: Value) -> Resolution {
-        Resolution::proved(serde_json::from_value(json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{"sourceFaceIndex":0,"blocks":[{"refs":refs,"steps":steps,"spans":{"certificate":{"bytes":0,"segments":[]}}}]}]})).unwrap())
-    }
-
-    #[test]
-    fn modal_steps_closed_riders_exclusions_and_linked_results() {
-        let row: Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/cards/387ae7be-1cb5-4ae8-bb63-edf4941945a9.json"
-        ))
-        .unwrap();
-        let typed: Vec<ast::Ability> =
-            serde_json::from_value(row["faces"][0]["result"]["abilities"].clone()).unwrap();
-        let entries = step_entries(&typed[0]).unwrap();
-        assert_eq!(
-            serde_json::to_string(&entries).unwrap(),
-            r#"[{"path":"/effects/0/steps/0","astEffect":"modal","scope":"member-steps"},{"path":"/effects/0/steps/0/options/0/effects/0/steps/0","astEffect":"return-to-hand","event":"return-to-hand"},{"path":"/effects/0/steps/0/options/1/effects/0/steps/0","astEffect":"pump","event":"pump"},{"path":"/effects/0/steps/0/options/2/effects/0/steps/0","astEffect":"pump","event":"pump"}]"#
-        );
-        let verify = |s: &[StepEntry]| {
-            block(json!([]), serde_json::to_value(s).unwrap()).unaccounted_steps(&typed)
-        };
-        assert!(verify(&entries).unwrap().is_empty());
-        let mut reordered = entries.clone();
-        reordered.swap(2, 3);
-        let mut wrong = entries;
-        if let StepEntry::Scope(m) = &mut wrong[0] {
-            m.scope = vocabulary::StructuralScope::Iteration;
-        }
-        assert!(verify(&reordered).is_err() && verify(&wrong).is_err());
-
-        let row: Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/cards/36937483-30cb-449a-8028-75017a124922.json"
-        ))
-        .unwrap();
-        let ab = row.pointer("/faces/0/result/abilities/1").unwrap().clone();
-        let closed = |v| closed_rider(&serde_json::from_value(v).unwrap());
-        let path = "/effects/0/steps/0/riders";
-        assert_eq!(closed(ab.clone()), Some(path));
-        let mut sites = Vec::new();
-        serde_json::from_value::<ast::Ability>(ab.clone())
-            .unwrap()
-            .visit_steps(|p, s| sites.push((p.to_owned(), s.tag())));
-        assert_eq!(
-            sites,
-            [
-                ("/effects/0/steps/0".into(), "add-mana"),
-                (format!("{path}/0/effects/0/steps/0"), "cant")
-            ]
-        );
-        let (mut bad, mut moved) = (ab.clone(), ab.clone());
-        bad.pointer_mut(path).unwrap()[0]["spentOn"] = json!([]);
-        let steps = moved["effects"][0]["steps"].as_array_mut().unwrap();
-        let mut plain = steps[0].clone();
-        plain.as_object_mut().unwrap().remove("riders");
-        steps.insert(0, plain);
-        assert!(
-            [bad, moved, json!({"kind":"spell","effects":ab["effects"]})]
-                .into_iter()
-                .all(|v| closed(v).is_none())
-        );
-
-        let set = json!({"ref":"all","filter":{"types":["creature"],"other":true}});
-        let ab = |a, b, sep| {
-            let (ta, tb) = (
-                json!({"effect":"tap","what":a}),
-                json!({"effect":"tap","what":b}),
-            );
-            let eff = if sep {
-                json!([{"steps":[ta]},{"steps":[tb]}])
-            } else {
-                json!([{"steps":[ta,tb]}])
-            };
-            ast::Ability::deserialize(json!({"kind":"activated","costs":[],"effects":eff})).unwrap()
-        };
-        let acc = |r| {
-            block(
-                json!([{"path":"/effects/0/steps/0/what/filter/other","ref":r}]),
-                json!([]),
-            )
-        };
-        let src = acc(json!({"ref":"source"}));
-        let id = ab(set.clone(), set.clone(), false);
-        src.source_exclusions(std::slice::from_ref(&id)).unwrap();
-        let (mut diff, mut neg) = (set.clone(), set.clone());
-        diff["filter"]["types"] = json!(["artifact"]);
-        neg["filter"]["other"] = json!(false);
-        for r in [
-            acc(json!({"ref":"target","slot":0})).source_exclusions(&[id]),
-            src.source_exclusions(&[ab(set.clone(), diff, false)]),
-            src.source_exclusions(&[ab(neg.clone(), neg, false)]),
-            src.source_exclusions(&[ab(set.clone(), set, true)]),
-        ] {
-            assert!(r.unwrap_err().reason == "ref:other:unproved:activated");
-        }
-
-        let draw = json!({"effect":"draw","who":{"player":"you"},"forEach":{"types":["creature"],"other":true},"amount":{"amount":"fixed","value":1}});
-        let sp = |s| {
-            ast::Ability::deserialize(json!({"kind":"spell","effects":[{"steps":[s]}]})).unwrap()
-        };
-        let sp_acc = block(
-            json!([{"path":"/effects/0/steps/0/forEach/other","ref":{"ref":"source"}}]),
-            json!([]),
-        );
-        sp_acc.source_exclusions(&[sp(draw.clone())]).unwrap();
-        assert!(
-            sp_acc
-                .source_exclusions(&[sp(
-                    json!({"effect":"optional-group","who":{"player":"you"},"steps":[draw]})
-                )])
-                .unwrap_err()
-                .reason
-                == "ref:other:unproved:spell"
-        );
-
-        let sb = json!([{"kind":"static","effect":{"static":"modify","what":{"ref":"each","filter":{"types":["creature"],"chosenColor":{"choice":"chosen-value","category":"color","which":"chosen"}}},"modifiers":[]}}]);
-        let der = json!([{"path":"/effect/what/filter/control","derived":{"relation":"controller","of":{"ref":"linked-result","block":0,"step":"/effect/effects/0/steps/0","role":"choice"}}}]);
-        assert!(
-            block(der, json!([])).references(&sb).unwrap_err().reason
-                == "ref:derived:controller:linked-result:static"
-        );
-    }
 }

@@ -11,6 +11,12 @@ pub(super) use retarget::{
     valid_target_update, validate_live_target_update, validate_target_occurrence,
 };
 
+/// CR 707.10: whether a trigger copies the spell of its event, so its
+/// witness freezes that spell's announcement.
+pub(super) fn freezes_announcement(definition: &TriggeredAbility) -> bool {
+    definition.programs().any(copies_event_spell)
+}
+
 pub(super) fn copies_event_spell(program: &SpellProgram) -> bool {
     program
         .instructions
@@ -42,15 +48,24 @@ pub struct SpellAnnouncement {
     hybrid: Vec<HybridPayment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     paid: Vec<chosen_cost::PaidObject>,
-    targets: Vec<AnnouncedTarget>,
+    /// CR 702.51c: a copy was convoked by the original's creatures.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) convoked_by: Vec<PaidPermanent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) bound: Option<Box<publish::PaymentReads>>,
+    pub targets: Vec<AnnouncedTarget>,
     /// CR 601.2c, 707.10: a per-player pick's player for each target.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     target_players: Vec<PlayerId>,
+    /// CR 707.10, 115.7f: the copy keeps the original's division.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    divided: Vec<Quantity>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "target", rename_all = "snake_case", deny_unknown_fields)]
-enum AnnouncedTarget {
+pub enum AnnouncedTarget {
     Object {
         object: ObjectId,
         handles: Vec<publish::StoredObjectHandle>,
@@ -296,7 +311,7 @@ impl RulesTxn {
     }
 }
 
-fn freeze_spell_announcement(
+pub fn freeze_spell_announcement(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<SpellAnnouncement, String> {
@@ -309,13 +324,21 @@ fn freeze_spell_announcement(
         hybrid: entry.hybrid_colors.clone(),
         // CR 707.10: a copy refers to the object the original paid.
         paid: txn.copied_payment(entry)?,
+        convoked_by: entry.convoked_by.clone(),
+        bound: entry
+            .bound
+            .as_deref()
+            .and_then(publish::StackBound::payment)
+            .cloned()
+            .map(Box::new),
         targets,
         target_players: entry.target_players.clone(),
+        divided: entry.divided.clone(),
     })
 }
 /// CR 601.2c, 707.10: the selected program orders occurrences. Storage
 /// columns keep their own offsets and do not determine printed order.
-fn freeze_target_tuple(
+pub fn freeze_target_tuple(
     entry: &StackInstance,
     program: &SpellProgram,
 ) -> Result<Vec<AnnouncedTarget>, String> {
@@ -499,6 +522,25 @@ fn validate_frozen_announcement(
     {
         return Ok(false);
     }
+    let expected = match (announcement.paid.as_slice(), program.printed_cost_object()) {
+        ([paid], Some(cost)) => paid.bound_reads(
+            txn,
+            program,
+            mtg_contracts::kir::Context::Spell,
+            cost.action,
+        )?,
+        _ => None,
+    };
+    publish::StackBound::validate(
+        txn,
+        announcement
+            .bound
+            .clone()
+            .map(|reads| publish::StackBound::Payment(*reads))
+            .as_ref(),
+        expected.map(|reads| publish::StackBound::Payment(*reads)),
+    )?;
+    last_known::validate_paid(txn, &announcement.convoked_by)?;
     let objects = announcement
         .targets
         .iter()
@@ -510,7 +552,7 @@ fn validate_frozen_announcement(
     Ok(objects.into_iter().eq(cast.targets.iter().copied())
         && txn.valid_target_tuple(program, announcement, Some(cast.caster), cast.stack_id))
 }
-fn valid_target_tuple(
+pub fn valid_target_tuple(
     txn: &RulesTxn,
     program: &SpellProgram,
     announcement: &SpellAnnouncement,
@@ -524,12 +566,7 @@ fn valid_target_tuple(
         .is_some_and(|(min, max)| (min as usize..=max as usize).contains(&count));
     check_tuple_domains(program).is_ok()
         && count_valid
-        && divided_counters::valid_target_players(
-            program,
-            count,
-            &announcement.target_players,
-            original,
-        )
+        && division::valid_target_players(program, count, &announcement.target_players, original)
         && targets.iter().enumerate().all(|(slot, target)| {
             let Some(spec) = target_spec_at(program, slot, count) else {
                 return false;
@@ -744,6 +781,66 @@ fn validate_copy_choice(
     }
     Ok(())
 }
+/// CR 707.10: what a copy-target choice copies, read from the copy plan
+/// rather than the live original, which may have left the stack.
+pub(super) enum CopiedSpell<'a> {
+    Spell {
+        definition: &'a Definition,
+        face_down: bool,
+    },
+    AbilitySource(ObjectId),
+}
+/// The spell, or the ability's source, a copy-target choice copies; none
+/// for a retarget.
+pub(super) fn copied_spell<'txn>(
+    txn: &'txn RulesTxn,
+    frame: &Resolving,
+    choice: &ResolutionChoice,
+) -> Option<CopiedSpell<'txn>> {
+    let ResolutionChoice::CopyTargets { .. } = choice else {
+        return None;
+    };
+    match txn.copy_plan(frame).ok()??.copied {
+        Copied::Spell {
+            definition,
+            face_down,
+            ..
+        } => Some(CopiedSpell::Spell {
+            definition,
+            face_down,
+        }),
+        Copied::Ability { entry, .. } => entry.source_id().ok().map(CopiedSpell::AbilitySource),
+    }
+}
+/// CR 115.7, 707.10. Use the same frozen tuple and cursor as the pending offer.
+/// An unconstrained copy asks for one occurrence at a time.
+pub(super) fn original_targets(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    choice: &ResolutionChoice,
+) -> Result<Vec<Candidate<Rules>>, String> {
+    let targets = match choice {
+        ResolutionChoice::Retarget { affected } => {
+            let entry = txn.entry(*affected)?;
+            freeze_target_tuple(entry, txn.program_for(entry)?)?
+        }
+        ResolutionChoice::CopyTargets { progress } => {
+            let copy = txn.copy_plan(frame)?.ok_or("missing copy plan")?;
+            let targets = &copy.announcement.targets;
+            if !constrained(copy.program()?) || targets.len() <= 1 {
+                let slot = progress
+                    .selected
+                    .len()
+                    .checked_rem(targets.len())
+                    .ok_or("missing copy target")?;
+                return Ok(vec![targets[slot].candidate()]);
+            }
+            copy.announcement.targets
+        }
+    };
+    Ok(targets.iter().map(AnnouncedTarget::candidate).collect())
+}
+
 fn copy_target_request(
     txn: &RulesTxn,
     frame: &Resolving,
@@ -919,18 +1016,21 @@ fn target_alternatives(
                         TargetingSpell::Live(entry) => {
                             txn.object_target_legal_for(entry, row.id, spec, pick)?
                         }
-                        TargetingSpell::Copy(copy) => txn.object_target_legal_by(
-                            row.id,
-                            controller,
-                            copy.characteristics(),
-                            None,
-                            spec,
-                            XBound::Entry(copy.announcement.x.as_ref()),
-                            removal::TargetBinding {
-                                event: copy.event(),
-                                pick,
-                            },
-                        )?,
+                        TargetingSpell::Copy(copy) => {
+                            let ability = copy.ability();
+                            txn.object_target_legal_by(
+                                row.id,
+                                controller,
+                                copy.characteristics(),
+                                ability.and_then(|entry| entry.source),
+                                spec,
+                                XBound::Entry(copy.announcement.x.as_ref()),
+                                removal::TargetBinding {
+                                    entry: ability,
+                                    pick,
+                                },
+                            )?
+                        }
                     };
                     if legal {
                         candidates.push(Candidate::Object { object: row.id });
@@ -1197,13 +1297,14 @@ fn place_spell_copies(
                     tokens::TokenIdentity {
                         source: *original,
                         origin: None,
+                        replaced_by: None,
                         spec: TokenTemplate::SpellCopy {
                             original: *original,
                             stack_id: id,
                             original_face_down: *original_face_down,
                             copied_oracle_id: copied_oracle_id.clone(),
                         },
-                        definition: tokens::token_copy_definition(definition, card),
+                        definition: Some(tokens::token_copy_definition(definition, card)),
                     },
                 );
                 let object = txn.new_zone_object(
@@ -1238,7 +1339,15 @@ fn place_spell_copies(
             .selected_additional_costs
             .clone_from(&announcement.costs);
         entry.x.clone_from(&announcement.x);
+        entry.divided.clone_from(&announcement.divided);
         entry.chosen_payment.clone_from(&announcement.paid);
+        entry.convoked_by.clone_from(&announcement.convoked_by);
+        // CR 707.10: an ability copy keeps the original's bound, its
+        // trigger event's reads or its payment's (`ability_copy`).
+        if matches!(template, CopyTemplate::Spell { .. }) {
+            entry.bound = (announcement.bound.clone())
+                .map(|reads| Box::new(publish::StackBound::Payment(*reads)));
+        }
         let targets = if selected.is_empty() {
             announcement.targets.as_slice()
         } else {
@@ -1251,6 +1360,9 @@ fn place_spell_copies(
             .target_players
             .clone_from(&announcement.target_players);
         txn.rules_mut().stack.push(entry);
+        if let Some(events) = &mut txn.table_events {
+            events.push(publish::table_events::Beat::Push(id));
+        }
         txn.stage_target_triggers()?;
         txn.finish_target_triggers(id)?;
         if matches!(template, CopyTemplate::Spell { .. }) {
@@ -1262,7 +1374,7 @@ fn place_spell_copies(
     rules
         .stack
         .iter_mut()
-        .chain(rules.detached.values_mut())
+        .chain(rules.cold.detached.values_mut())
         .find(|entry| entry.id == frame.stack_id)
         .ok_or("missing resolving copy owner")?
         .cast_children
@@ -1282,9 +1394,13 @@ fn copy_entry(kind: StackKind, controller: PlayerId) -> StackInstance {
         hybrid_colors: vec![],
         selected_additional_costs: None,
         x: None,
+        divided: vec![],
         counter_removal: None,
         death_controller: None,
         chosen_payment: vec![],
+        bound: None,
+        paid_costs: None,
+        convoked_by: vec![],
         effect_source_handles: vec![],
         source_facts: None,
         entity_targets: vec![],
@@ -1304,6 +1420,7 @@ fn copy_entry(kind: StackKind, controller: PlayerId) -> StackInstance {
         announced_targets: vec![vec![]; 4],
         paid: Some(zero_mana_cost()),
         mana_uncounterable: false,
+        mana_entry_counters: Vec::new(),
         play_cost: PlayCost::Printed,
         cast_children: vec![],
         departure: StackDeparture::Unchanged,
@@ -1328,6 +1445,7 @@ fn ability_copy(original: &StackInstance, copier: PlayerId) -> StackInstance {
         source: original.source,
         copy_of: Some(original.copy_of.unwrap_or(original.controller)),
         cast_from: original.cast_from,
+        bound: original.bound.clone(),
         ..copy_entry(original.kind.clone(), copier)
     }
 }
@@ -1354,12 +1472,13 @@ impl Copies<'_> {
         }
     }
 
-    /// CR 707.10: a triggered ability's copy has its event, so its targets
-    /// read the same bound players.
-    fn event(&self) -> Option<&triggers::EventBinding> {
+    /// CR 113.7a, 707.10: an ability's copy has its source and event, so its
+    /// targets read the same ones. A copied spell is its own source, which
+    /// has no identity yet.
+    fn ability(&self) -> Option<&StackInstance> {
         match &self.copied {
             Copied::Spell { .. } => None,
-            Copied::Ability { entry, .. } => entry.kind.event_binding().ok(),
+            Copied::Ability { entry, .. } => Some(entry),
         }
     }
 }
@@ -1388,61 +1507,4 @@ fn constrained(program: &SpellProgram) -> bool {
             .targets
             .iter()
             .any(|spec| !spec.announcement.distinct_from.is_empty())
-}
-
-#[cfg(test)]
-mod tuple_tests {
-    use super::*;
-
-    #[test]
-    fn copy_tuple_does_not_authenticate_a_foreign_graveyard_card() {
-        let raw = include_str!("../../../../tests/fixtures/expected-ir.json");
-        let prep =
-            Prepared::admit(Catalog::read(raw).unwrap(), ScenarioConfig::land_return()).unwrap();
-        let mut txn = RulesTxn::new(prep);
-        let source = txn.state.rules.objects[&CardId(1)].id;
-        let mut entry: StackInstance = serde_json::from_str(r#"{"id":1,"source":null,"controller":0,"kind":{"entry":"spell"},"targets":[],"announced_targets":[[],[],[],[]],"total_cost":{"generic":"0","colored":[]},"cast_from":{"zone":"hand","owner":0}}"#).unwrap();
-        entry.source = Some(source);
-        let mut prog = txn.program_for(&entry).unwrap().clone();
-        prog.targets = vec![
-            TargetSpec::new(0, "t0", TargetDomain::AnyPlayer),
-            TargetSpec::new(
-                1,
-                "t1",
-                TargetDomain::PlayerGraveyardCards {
-                    owner_slot: 0,
-                    maximum: 1,
-                },
-            ),
-        ];
-        let mut ann = freeze_spell_announcement(&txn, &entry).unwrap();
-        let (own, foreign) = (
-            txn.state.rules.objects[&CardId(0)].id,
-            txn.state.rules.objects[&CardId(2)].id,
-        );
-        txn.rules_mut().objects.get_mut(&own.card).unwrap().zone =
-            Zone::Graveyard { owner: PlayerId(0) };
-        txn.rules_mut().objects.get_mut(&foreign.card).unwrap().zone =
-            Zone::Graveyard { owner: PlayerId(1) };
-        ann.targets = vec![
-            AnnouncedTarget::Player {
-                player: PlayerId(1),
-            },
-            AnnouncedTarget::Object {
-                object: own,
-                handles: (0..4).map(|s| publish::HandleId::new(s, 1, None)).collect(),
-            },
-        ];
-        assert!(!valid_target_tuple(
-            &txn,
-            &prog,
-            &ann,
-            Some(entry.controller),
-            entry.id
-        ));
-        assert_eq!(
-            freeze_target_tuple(&entry, &prog).unwrap_err(),
-            "retarget:dependent_target_domain"
-        );
-    }
 }

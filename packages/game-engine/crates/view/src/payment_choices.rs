@@ -1,4 +1,5 @@
-use crate::{JointRule, Slot};
+use crate::{PayStep, Shape, Slot, SlotRole, Space, TapPay, TapPayer, TapPick, TapSymbol};
+use mtg_contracts::{Color, ManaCost, Quantity};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Find a legal assignment for mana-payment slots. Each object can cover one
@@ -56,12 +57,200 @@ pub fn distinct_payment_choices(
     Some(picks)
 }
 
-pub fn payment_choice_minimum(rules: &[JointRule]) -> u32 {
-    rules
-        .iter()
-        .find_map(|rule| match rule {
-            JointRule::Total { min, .. } => Some(*min),
-            _ => None,
-        })
-        .unwrap_or_default()
+fn before_taps(cost: &ManaCost, tapped: &[TapPick]) -> Result<ManaCost, String> {
+    let mut due = cost.clone();
+    for pick in tapped {
+        match pick.pay.ok_or("unassigned staged tap")?.symbol {
+            TapSymbol::Color(c) => due.colored.push(c),
+            TapSymbol::Generic => due.generic.add(&1.into()),
+        }
+    }
+    Ok(due)
+}
+
+// Without a pool every payer must fit. With a pool, taps must cover each
+// colour's shortfall and enough units in total; surplus mana pays generic.
+// Bound the generic slot by payer count, even for an arbitrarily large X.
+fn tap_coverage(
+    cost: &ManaCost,
+    payers: &[&TapPayer],
+    pool: Option<&BTreeMap<Color, Quantity>>,
+) -> Option<Vec<Vec<u32>>> {
+    let count = payers.len() as u32;
+    let minimum = if let Some(pool) = pool {
+        let mut missing = cost.generic.clone();
+        missing.add(&(cost.colored.len() as i64).into());
+        for n in pool.values() {
+            missing.subtract(n);
+        }
+        if missing > i64::from(count).into() {
+            return None;
+        }
+        missing.to_u32().unwrap_or(0)
+    } else {
+        count
+    };
+    let slot = |symbol, min, max| Slot {
+        role: SlotRole::Choice,
+        subject: None,
+        repeat: false,
+        min,
+        max,
+        allowed: payers
+            .iter()
+            .filter(|p| p.pays.iter().any(|pay| pay.symbol == symbol))
+            .map(|p| p.candidate)
+            .collect(),
+    };
+    let mut colors = BTreeMap::new();
+    for &color in &cost.colored {
+        *colors.entry(color).or_insert(0u32) += 1;
+    }
+    let mut slots = Vec::new();
+    for (color, max) in colors {
+        let min = pool.map_or(0, |mana| {
+            max.saturating_sub(
+                mana.get(&color)
+                    .map_or(0, |n| n.to_u32().unwrap_or(u32::MAX)),
+            )
+        });
+        slots.push(slot(TapSymbol::Color(color), min, max));
+    }
+    let generic = cost.generic.to_u32().unwrap_or(count).min(count);
+    if generic > 0 {
+        slots.push(slot(TapSymbol::Generic, 0, generic));
+    }
+    distinct_payment_choices(&slots, minimum, minimum)
+}
+
+impl TapPayer {
+    /// Retain precisely the edges compatible with the staged set, reopening
+    /// every staged symbol. A staged payer replaces its own edge.
+    pub fn retain_payable(
+        payers: &mut [Self],
+        cost: &ManaCost,
+        tapped: &[TapPick],
+    ) -> Result<(), String> {
+        let full = before_taps(cost, tapped)?;
+        let staged = tapped
+            .iter()
+            .map(|pick| {
+                payers
+                    .iter()
+                    .find(|p| p.candidate == pick.candidate)
+                    .cloned()
+                    .ok_or("missing staged tap payer")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for payer in payers {
+            let others: Vec<_> = staged
+                .iter()
+                .filter(|p| p.candidate != payer.candidate)
+                .collect();
+            payer.pays.retain(|pay| {
+                let mut due = full.clone();
+                pay.symbol.deduct(&mut due).is_ok()
+                    && (others.is_empty() || tap_coverage(&due, &others, None).is_some())
+            });
+        }
+        Ok(())
+    }
+}
+
+impl<S: Space> Shape<S> {
+    /// Complete the remaining cost from the pool and the fewest additional
+    /// payers. Preserve staged taps and leave new symbols to assign_taps.
+    pub fn funding_taps(&self) -> Option<Vec<TapPick>> {
+        let Self::Pay {
+            cost,
+            pool,
+            step: PayStep::Produce {
+                tap_payers, tapped, ..
+            },
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let available: Vec<_> = tap_payers
+            .iter()
+            .filter(|p| !tapped.iter().any(|t| t.candidate == p.candidate))
+            .collect();
+        let payment = tap_coverage(cost, &available, Some(&pool.available()))?;
+        let mut picks = tapped.clone();
+        picks.extend(payment.into_iter().flatten().map(|candidate| TapPick {
+            candidate,
+            pay: None,
+        }));
+        (picks.len() > tapped.len()).then_some(picks)
+    }
+
+    /// CR 702.51a, 702.126a. Fix explicit taps first, then prefer a complete
+    /// payment and break ties in answer order by each payer's listed symbols.
+    pub fn assign_taps(&self, picks: &[TapPick]) -> Result<Vec<TapPay>, String> {
+        let Self::Pay {
+            cost,
+            pool,
+            step: PayStep::Produce {
+                tap_payers, tapped, ..
+            },
+            ..
+        } = self
+        else {
+            return Err("tap payment not offered".into());
+        };
+        if tap_payers.is_empty() {
+            return Err("tap payment not offered".into());
+        }
+        let mut due = before_taps(cost, tapped)?;
+        let mut available: BTreeMap<_, _> = tap_payers.iter().map(|p| (p.candidate, p)).collect();
+        let mut open = vec![];
+        for pick in picks {
+            let payer = available
+                .remove(&pick.candidate)
+                .ok_or("tap payer unavailable or duplicated")?;
+            if let Some(pay) = pick.pay {
+                if !payer.pays.contains(&pay) {
+                    return Err("tap payment symbol not offered".into());
+                }
+                pay.symbol.deduct(&mut due)?;
+            } else {
+                open.push(payer);
+            }
+        }
+        let mana = pool.available();
+        let mandatory = open.len();
+        // Prefer finishing with the chosen payers and pool alone. For a
+        // partial selection keep an extension to the other payers possible.
+        let complete = if mandatory == 0 {
+            false
+        } else if tap_coverage(&due, &open, Some(&mana)).is_some() {
+            true
+        } else {
+            open.extend(available.into_values());
+            tap_coverage(&due, &open, Some(&mana)).is_some()
+        };
+        let mut next = 0;
+        picks
+            .iter()
+            .map(|pick| {
+                if let Some(pay) = pick.pay {
+                    return Ok(pay);
+                }
+                let payer = open[next];
+                next += 1;
+                for &pay in &payer.pays {
+                    let mut rest = due.clone();
+                    if pay.symbol.deduct(&mut rest).is_ok()
+                        && tap_coverage(&rest, &open[next..mandatory], None).is_some()
+                        && (!complete || tap_coverage(&rest, &open[next..], Some(&mana)).is_some())
+                    {
+                        due = rest;
+                        return Ok(pay);
+                    }
+                }
+                Err("no matching tap payment".into())
+            })
+            .collect()
+    }
 }

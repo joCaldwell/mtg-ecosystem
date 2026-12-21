@@ -5,8 +5,9 @@
 // neither alone can change what runs. Nothing is installed until every file
 // matches.
 import { createHash } from "node:crypto";
-import { closeSync, constants, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
 import type { GameIdentity } from "../shared/contracts.ts";
 import { validIdentity, type ServerRelease } from "./relay-protocol.ts";
@@ -42,7 +43,7 @@ export function payloadDigest(files: readonly PackagedFile[]): string {
 
 function parseBuild(value: unknown): PackagedBuild {
   const b = value as PackagedBuild;
-  if (!b || typeof b !== "object" || !/^[a-f0-9]{40}$/.test(String(b.build)) || !Number.isSafeInteger(b.release) || b.release <= 0
+  if (!b || typeof b !== "object" || typeof b.build !== "string" || !/^[a-f0-9]{40}$/.test(b.build) || !Number.isSafeInteger(b.release) || b.release <= 0
     || !validIdentity(b.identity) || !/^[a-f0-9]{64}$/.test(String(b.payload_sha256)) || typeof b.node !== "string" || !Array.isArray(b.files)) throw new Error("build.json is not a Multiverse Server build");
   const paths = new Set<string>();
   for (const file of b.files) {
@@ -117,7 +118,7 @@ export function verifyInstall(root: string): PackagedBuild {
 const stateOf = (root: string) => {
   const directory = join(dirname(root), `.${basename(root)}-state`);
   mkdirSync(join(directory, "running"), { recursive: true, mode: 0o700 });
-  return { lock: join(directory, "update.lock"), running: join(directory, "running") };
+  return { lock: join(directory, "update.lock"), running: join(directory, "running"), interrupted: join(directory, "interrupted.tar.gz") };
 };
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
 const pidAt = (path: string) => { try { const pid = Number(readFileSync(path, "utf8")); return Number.isSafeInteger(pid) && pid > 1 ? pid : null; } catch { return null; } };
@@ -167,8 +168,25 @@ export function lockInstall(root: string): () => void {
   return unlock;
 }
 
+/** Preserve only the original bytes on an intentional stop during handoff.
+ * Never trust an unpacked tree as a substitute for the site's checksum. */
+export function saveInterrupted(root: string, archive: Buffer) {
+  try { writeFileSync(stateOf(root).interrupted, archive, { flag: "wx", mode: 0o600 }); }
+  catch (error) { console.error(`Could not save the interrupted download: ${error}`); }
+}
+
 /** Reads the download into memory, refusing more than `release.bytes`. */
-async function download(release: ServerRelease, signal: AbortSignal): Promise<Buffer> {
+async function download(root: string, release: ServerRelease, signal: AbortSignal): Promise<Buffer> {
+  const path = stateOf(root).interrupted;
+  const cached = lstatSync(path, { throwIfNoEntry: false });
+  if (cached) {
+    try {
+      if (cached.isFile() && cached.size === release.bytes) {
+        const bytes = readFileSync(path);
+        if (sha256(bytes) === release.sha256) return bytes;
+      }
+    } finally { rmSync(path, { force: true }); }
+  }
   const response = await fetch(release.url, { redirect: "follow", signal });
   if (!response.ok || !response.body) throw new Error(`GitHub answered ${response.status} for ${release.url}`);
   const bytes = Buffer.alloc(release.bytes);
@@ -188,39 +206,116 @@ export function installableOffer(required: boolean, release: ServerRelease | nul
   return required && release && current && release.release > current.release ? release : null;
 }
 
-/** The install is neither the old build nor the new one. */
+/** Rollback could not restore the selected build. Keep both for recovery. */
 export class InstallBroken extends Error {}
 
-/** Replaces the install at `root` (running `current`) with `release`. Throws
- * with the install unchanged, or InstallBroken if it could not be restored;
- * resolves with a note when the old copy could not be removed. */
-export async function installRelease(root: string, current: PackagedBuild, release: ServerRelease, signal: AbortSignal, log: (line: string) => void): Promise<string | null> {
-  if (release.release <= current.release) throw new Error(`The site offered ${release.build.slice(0, 12)}, which is not newer than this build.`);
-  log(`Downloading ${release.url}`);
-  // The bytes hashed are the bytes unpacked: nothing is read back from disk.
-  const files = readArchive(await download(release, signal));
-  log("✓ Checksum matches the site's");
+const launcher = "multiverse-server";
+export const buildPath = (root: string, id: string) => join(root, "builds", id);
+
+/** The only commit point, also used for rollback. Both builds remain intact. */
+function select(root: string, id: string) {
+  const pending = join(root, ".current.pending");
+  rmSync(pending, { force: true });
+  symlinkSync(join("builds", id), pending);
+  renameSync(pending, join(root, "current"));
+}
+
+function stage(root: string, id: string, write: (dir: string) => void) {
+  const builds = join(root, "builds"), pending = join(builds, ".pending");
+  mkdirSync(builds, { recursive: true });
+  if (!lstatSync(builds).isDirectory()) throw new Error("Expected an install builds directory");
+  rmSync(pending, { recursive: true, force: true });
+  mkdirSync(pending);
+  try {
+    write(pending);
+    const target = buildPath(root, id);
+    // A previous interrupted attempt may have staged this exact release.
+    rmSync(target, { recursive: true, force: true });
+    renameSync(pending, target);
+  } catch (error) { rmSync(pending, { recursive: true, force: true }); throw error; }
+}
+
+function activate(root: string, id: string, signal?: AbortSignal) {
+  try {
+    signal?.throwIfAborted();
+    select(root, id);
+  } catch (error) { rmSync(buildPath(root, id), { recursive: true, force: true }); throw error; }
+}
+
+/** A flat ustar also works with the original updater, which refuses links.
+ * On first launch link its verified files into place before retiring any. */
+export function prepareInstall(root: string, selected: string, build: PackagedBuild) {
+  const pointer = join(root, "current");
+  if (selected === root) {
+    const unlock = lockInstall(root);
+    try {
+      if (lstatSync(pointer, { throwIfNoEntry: false })) throw new Error("Another launch selected a build. Start again.");
+      const paths = [...build.files.map(file => file.path), MANIFEST_FILE];
+      stage(root, build.build, dir => {
+        for (const path of paths) {
+          mkdirSync(dirname(join(dir, path)), { recursive: true });
+          linkSync(join(root, path), join(dir, path));
+        }
+      });
+      activate(root, build.build);
+      const dirs = new Set<string>();
+      for (const path of paths) {
+        if (path === launcher) continue;
+        try { unlinkSync(join(root, path)); } catch { continue; }
+        for (let d = dirname(path); d !== "."; d = dirname(d)) dirs.add(d);
+      }
+      for (const d of [...dirs].sort().reverse()) {
+        try { rmdirSync(join(root, d)); } catch { /* leave any unrelated files */ }
+      }
+    } finally { unlock(); }
+  } else if (selected !== buildPath(root, build.build) || readlinkSync(pointer) !== join("builds", build.build)) {
+    throw new Error("The selected build changed. Start again.");
+  }
+  if (build.files.find(file => file.path === launcher)?.sha256 !== sha256(readFileSync(join(root, launcher)))) {
+    throw new Error("The installed launcher does not match build.json");
+  }
+}
+
+/** Called only after the new host connects, or a manual install commits. */
+export function pruneBuilds(root: string, active: string, previous: string) {
+  try {
+    for (const id of readdirSync(join(root, "builds"))) {
+      if (/^[a-f0-9]{40}$/.test(id) && id !== active && id !== previous) rmSync(buildPath(root, id), { recursive: true, force: true });
+    }
+  } catch (error) { console.error(`Could not remove an older build: ${error}`); }
+}
+
+export function rollback(root: string, previous: string, failed: string) {
+  try { select(root, previous); }
+  catch (error) {
+    throw new InstallBroken(`Could not restore current (${error}). Point ${join(root, "current")} at ${buildPath(root, previous)}. The attempted build remains at ${buildPath(root, failed)}.`);
+  }
+  try { rmSync(buildPath(root, failed), { recursive: true, force: true }); }
+  catch (error) { console.error(`Could not remove the failed build: ${error}`); }
+}
+
+/** Under the install lock, stage the exact bytes hashed and select them in
+ * place. The caller holds the lock through restart or rollback. */
+export async function installRelease(root: string, current: PackagedBuild, release: ServerRelease, signal: AbortSignal) {
+  if (release.release <= current.release || release.build === current.build) throw new Error(`The site offered ${release.build.slice(0, 12)}, which is not newer than this build.`);
+  const archive = await download(root, release, signal);
+  const files = readArchive(archive);
   const built = verifyPackage(files);
   if (built.build !== release.build || built.release !== release.release) throw new Error("The download names a different build");
-  log("✓ Every file matches its build.json");
-  const staging = join(dirname(root), `.${basename(root)}-${release.build.slice(0, 12)}`);
-  const previous = join(dirname(root), `.${basename(root)}-previous`);
-  try {
-    rmSync(staging, { recursive: true, force: true });
+  if (!files.get(launcher)?.data.equals(readFileSync(join(root, launcher)))) throw new Error("The download needs a different launcher");
+  if (!files.get("bin/node")?.executable || !files.get(ENGINE_FILE)?.executable || !files.has("app/self-hosted-main.mjs")) throw new Error("The download is missing its server executable");
+  if (readlinkSync(join(root, "current")) !== join("builds", current.build)) throw new Error("The selected build changed");
+  signal.throwIfAborted();
+  stage(root, built.build, dir => {
     for (const [path, file] of files) {
-      mkdirSync(dirname(join(staging, path)), { recursive: true, mode: 0o755 });
-      writeFileSync(join(staging, path), file.data, { flag: "wx", mode: file.executable ? 0o755 : 0o644 });
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), file.data, { flag: "wx", mode: file.executable ? 0o755 : 0o644 });
     }
-    rmSync(previous, { recursive: true, force: true });
-    renameSync(root, previous);
-  } catch (error) { rmSync(staging, { recursive: true, force: true }); throw error; }
-  try { renameSync(staging, root); }
-  catch (error) {
-    try { renameSync(previous, root); }
-    catch { throw new InstallBroken(`The previous build is at ${previous} and the new one at ${staging}; move one of them to ${root}.`); }
-    rmSync(staging, { recursive: true, force: true });
-    throw error;
-  }
-  try { rmSync(previous, { recursive: true, force: true }); return null; }
-  catch { return `The previous build is still at ${previous}; delete it when convenient.`; }
+    signal.throwIfAborted();
+  });
+  // Let pending disconnect, withdrawal or shutdown notifications through
+  // after the synchronous archive verification and writes.
+  await setImmediate();
+  activate(root, built.build, signal);
+  return { manifest: built, archive, offer: release };
 }

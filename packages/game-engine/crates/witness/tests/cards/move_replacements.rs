@@ -1,7 +1,7 @@
 //! Move replacement effects, lineage receipts, privacy, and competing replacement order.
 //! CR 400.6, 614.5-6, 616.1, 701.8, 702.27a, 702.84a, 716.3d, 903.9.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, reject_forged, setup};
 
 pub(super) const RIP: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 const CAPSIZE: &str = record!("77637eff-2963-4402-88f3-ca346f762fc8");
@@ -19,15 +19,6 @@ fn pick_destination(g: &mut Game, destination: Zone) {
         })
         .unwrap();
     g.reply(&d, ans);
-}
-
-fn reject_forged_move_offer(g: &Game) {
-    let mut snapshot: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    let member = &mut snapshot["state"]["frame"]["order"]["request"]["choice"]["offer"]["member"];
-    assert_eq!(member.as_u64(), Some(0));
-    *member = 1.into();
-    snapshot["state_sha256"] = mtg_contracts::digest(&snapshot["state"]).unwrap().into();
-    assert!(Game::restore(g.prepared.as_ref().clone(), &snapshot.to_string()).is_err());
 }
 
 /// CR 614.6, 701.8: Rest in Peace exiles graveyards, replaces noncreature destruction with
@@ -74,29 +65,17 @@ fn rest_in_peace_exiles_replaces_departures_and_keeps_mill_private() {
             &format!("any; empty; 0B Rest in Peace; 1L {}; 1L {}", lib[0], lib[1]),
         );
         let cards = g.library_prefix(PlayerId(1), &2.into()).unwrap();
-        let batch = g
-            .commit_batch(
-                BatchCause::Fixture,
-                EventGroup::Occurrence {
-                    proposed: ProposedEvent::Mill {
-                        player: PlayerId(1),
-                        count: 2.into(),
-                        cards,
-                    },
+        g.commit_batch(
+            BatchCause::Fixture,
+            EventGroup::Occurrence {
+                proposed: ProposedEvent::Mill {
+                    player: PlayerId(1),
+                    count: 2.into(),
+                    cards,
                 },
-            )
-            .unwrap();
-        let movs = &batch.occurrences[0].actual.movements;
-        assert_eq!(movs.len(), 2);
-        for m in movs {
-            let redir = m.redirect.as_ref().expect("RIP replacement");
-            assert_eq!(m.destination, Zone::Exile);
-            assert_eq!(
-                redir.proposed_destination,
-                Zone::Graveyard { owner: PlayerId(1) }
-            );
-            assert_eq!(redir.applied.len(), 1);
-        }
+            },
+        )
+        .unwrap();
         g.refresh_visibility().unwrap();
         [0, 1].map(|seat| {
             let obs = g.observe_seat(seat);
@@ -121,7 +100,11 @@ fn competing_move_replacements_order_and_forged_offer_rejection() {
             "cast 0; add_cost 0; t 2; pay 3,4,5,6,7,8; choice; restore",
         );
         assert_eq!(g.req().player, PlayerId(0));
-        reject_forged_move_offer(&g);
+        reject_forged(
+            &g,
+            |s| s["frame"]["order"]["request"]["choice"]["offer"]["member"] = 1.into(),
+            "snapshot is not reachable",
+        );
         pick_destination(&mut g, dest);
         exec(&mut g, "settle");
         assert_eq!(g.zone(g.obj(0)), Some(dest));

@@ -75,7 +75,7 @@ export function createJobs(db: Database, opts: {
    * behind its async transaction rather than accidentally joining it. */
   writeFailure?: (write: () => void) => Promise<void>;
 } = {}) {
-  const pending = new Set<JobName>();
+  const pending = new Map<JobName, "scheduled" | "requested">();
   let active: JobName | null = null, child: ChildProcess | null = null, stopped = false;
   const initialNight = nextNight(Date.now());
   const run = (name: JobName): JobRun | null => {
@@ -92,7 +92,7 @@ export function createJobs(db: Database, opts: {
     return Math.max(freshUntil, last ? Date.parse(last.last_run) + DAY : 0);
   };
   const status = () => ({
-    active, queued: [...pending],
+    active, queued: [...pending.keys()],
     refresh: { last_run: null, result: null, finished_at: null, ...run("refresh"), next_run: new Date(Math.max(Date.now(), next("refresh"))).toISOString() },
     backup: { last_run: null, result: null, finished_at: null, ...run("backup"),
       last_success_at: read(db, "job:backup:last_success") ?? (run("backup")?.result === "success" ? run("backup")!.finished_at : null),
@@ -103,7 +103,7 @@ export function createJobs(db: Database, opts: {
     if (stopped || active || !pending.size) return;
     const lock = read(db, "job:lock");
     if (lock && Date.now() - JSON.parse(lock).timestamp <= LOCK_MAX_AGE) return;
-    const name = pending.values().next().value!;
+    const [name, trigger] = pending.entries().next().value!;
     pending.delete(name);
     active = name;
     const lastRun = new Date().toISOString();
@@ -123,7 +123,9 @@ export function createJobs(db: Database, opts: {
       pump();
     };
     try {
-      child = opts.spawnJob?.(name) ?? spawn(process.execPath, [join(PKG_ROOT, "src", "cli.ts"), name], {
+      const args = [join(PKG_ROOT, "src", "cli.ts"), name];
+      if (trigger === "requested" && name === "refresh") args.push("--catalog-only");
+      child = opts.spawnJob?.(name) ?? spawn(process.execPath, args, {
         cwd: PKG_ROOT, env: { ...process.env, DECKBUILDER_DB: opts.dbPath ?? DEFAULT_DB_PATH, DECKBUILDER_DATA: opts.dataDir ?? DATA_DIR },
         stdio: ["ignore", "pipe", "pipe"],
       });
@@ -136,6 +138,8 @@ export function createJobs(db: Database, opts: {
           const line = buffers[stream].slice(0, end); buffers[stream] = buffers[stream].slice(end + 1);
           try {
             const record = JSON.parse(line);
+            if (record.event === "image_cap_refused" && [record.bytes, record.size, record.limit].every(Number.isSafeInteger))
+              logging.event("image_cap_refused", { level: "error", bytes: record.bytes, size: record.size, limit: record.limit });
             if (!errorLogged && record.event === "job_error" && record.error && typeof record.error === "object") {
               logging.event("job_error", { level: "error", job: name, error: logging.describeError(record.error) });
               errorLogged = true;
@@ -150,10 +154,10 @@ export function createJobs(db: Database, opts: {
     } catch (error) { void finish(null,error as Error).catch(()=>logging.event("job_record_failed", { level: "error", job: name })); }
     opts.onChange?.();
   }
-  const enqueue = (name: JobName) => { if (active !== name) pending.add(name); pump(); return status(); };
+  const enqueue = (name: JobName) => { if (active !== name && !pending.has(name)) pending.set(name, "requested"); pump(); return status(); };
   const tick = () => {
     if (stopped) return;
-    for (const name of ["refresh", "backup"] as const) if (active !== name && next(name) <= Date.now()) pending.add(name);
+    for (const name of ["refresh", "backup"] as const) if (active !== name && next(name) <= Date.now()) pending.set(name, "scheduled");
     pump();
   };
   const timer = setInterval(tick, 30_000);
@@ -161,7 +165,7 @@ export function createJobs(db: Database, opts: {
   const start = () => {
     const fresh = tokenStatus(db).ready && read(db, "price_stores_version") === PRICE_STORES_VERSION && [read(db, "last_ingest"), read(db, "prices_as_of")]
       .every(value => value != null && Date.now() - Date.parse(value) < DAY);
-    if (!fresh) pending.add("refresh");
+    if (!fresh) pending.set("refresh", "scheduled");
     tick();
   };
   return { status, enqueue, start, close: async () => {

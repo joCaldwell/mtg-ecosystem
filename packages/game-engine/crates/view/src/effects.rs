@@ -1,63 +1,9 @@
 use super::*;
-use mtg_contracts::kir::{
-    ChangeOp, CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, Destination,
-    HistoryZone, MoveSubject, PlayAction, PlayZone, PlayerAction, Pred, SpellRuleGift,
-    SubtypeFamily, ZoneExpr,
-};
-/// CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the
-/// KIR `Change` it came from with each amount read once at resolution and
-/// each player fixed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
-#[schemars(rename = "VisibleChange")]
-pub enum ResolvedChange {
-    /// Layer 7c (CR 613.4c): one signed delta for each entry of the
-    /// effect's targets, in the same order (CR 611.2c). A uniform change
-    /// repeats one delta; a delta read from each member's own stat
-    /// (CR 701.10b) differs per member.
-    PowerToughness { deltas: Vec<VisiblePtDelta> },
-    /// Layer 7b (CR 613.4b): either characteristic can be left alone.
-    SetPowerToughness {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        power: Option<Quantity>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        toughness: Option<Quantity>,
-    },
-    /// Layer 6.
-    AddKeywords { keywords: Vec<KeywordAbility> },
-    /// Layer 6 (CR 113.10, 613.1f).
-    RemoveAllAbilities { except_own_grants: bool },
-    /// Layer 6 (CR 113.10a, 611.2c): the quoted ability the change of the
-    /// source face's `step`th resolving grant instruction names, at the same
-    /// change position (`Definition::grant_steps`).
-    GrantAbility { step: u32 },
-    /// Layer 5.
-    Colors { op: ChangeOp, colors: Vec<Color> },
-    /// Layer 4.
-    AddTypes { kinds: Vec<CardKind> },
-    /// Layer 4 (CR 205.1b, 205.3d).
-    Subtypes {
-        op: ChangeOp,
-        family: SubtypeFamily,
-        subtypes: Vec<String>,
-    },
-    /// Layer 4 (CR 205.3m).
-    AllCreatureTypes,
-    /// Layer 2.
-    Controller { player: PlayerId },
-    /// Layer 2 (CR 108.3): each target's owner.
-    Owners,
-}
-/// CR 613.4c: one member's signed power and toughness delta.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct VisiblePtDelta {
-    pub power: Quantity,
-    pub toughness: Quantity,
-}
+
 /// How long a resolved effect lasts (CR 611.2a-b, 514.2). In every member
 /// that carries it, `turn` is the turn the effect was made in; each member
 /// states its own end from it.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "duration", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleDuration {
@@ -68,52 +14,48 @@ pub enum VisibleDuration {
     /// combat phase ends (CR 500.5a, 511.2).
     EndOfCombat { turn: u64 },
     /// Ends as `player`'s next turn begins, or would have begun if `player`
-    /// has left the game (CR 611.2a, 800.4m). A seat never sees one that
-    /// should already have ended: one made before `player`'s present turn
-    /// ended as that turn began. This holds while no extra turns exist.
+    /// has left the game (CR 611.2a, 800.4m).
     UntilTurnOf { player: PlayerId },
     /// `turn` is the turn the effect was made in. It ends in the cleanup
-    /// step of `player`'s first turn numbered after `turn` (CR 514.2). If
-    /// `player` leaves during that turn, the turn continues and its cleanup
-    /// step still ends it (CR 800.4j); if `player` leaves before that turn
-    /// begins, it ends as that turn would have begun (CR 800.4m).
+    /// step of `player`'s first turn numbered after `turn` (CR 514.2).
     ThroughTurnOf { player: PlayerId, turn: u64 },
-    /// Ends as `step` next begins in a turn of `player` (CR 500.4). If
-    /// `player` leaves during that turn, the turn continues and the step
-    /// still begins (CR 800.4j); if `player` leaves before that turn begins,
-    /// it ends as that turn would have begun (CR 800.4m). A seat sees the
-    /// effect only while no such beginning has happened since it was made,
-    /// so it ends at the next such step from every observation.
-    UntilStepOf {
-        player: PlayerId,
-        step: mtg_contracts::BeginningStep,
+    /// Ends as `step` next begins in a turn of `player` (CR 500.4).
+    /// `step` is already display-formatted ("upkeep", "end step", ...).
+    UntilStepOf { player: PlayerId, step: String },
+    /// CR 611.2b: lasts while `condition` holds (formatted for display, or
+    /// `None` for the fallback "a condition holds").
+    AsLongAs {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        condition: Option<String>,
+        pending: bool,
     },
-    /// CR 611.2b: lasts while `cond` holds, read with the effect's source
-    /// and controller. A `pending` effect was created during the current
-    /// resolution while `cond` was false and applies nothing yet; it starts
-    /// if `cond` holds after an event batch of that resolution.
-    AsLongAs { cond: Cond, pending: bool },
     /// No stated end.
     Indefinite {},
 }
+
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(transparent)]
 pub struct EffectHandle(pub String);
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct DamageHandle(pub String);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DamageEffectKind {
     PreventDamage,
     ModifyDamage,
     RedirectDamage,
-    ProtectionFromEachColor,
     ProtectionFromEverything,
     ProtectionFromColor,
+    ProtectionFromQuality,
+    /// CR 122.1c: a shield counter's prevention effect.
+    ShieldCounter,
 }
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleDamageEffectCandidate {
@@ -123,214 +65,112 @@ pub struct VisibleDamageEffectCandidate {
     pub damage: DamageHandle,
     pub kind: DamageEffectKind,
     pub effect_source: VisibleTarget,
-    pub effect_oracle_id: String,
     pub effect_controller: PlayerId,
     pub damage_source: VisibleTarget,
-    pub damage_oracle_id: String,
+    /// Public last-known face of a departed source (CR 608.2h).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_known_name: Option<String>,
+    /// One-based among distinct same-named sources in this offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_ordinal: Option<u32>,
     pub amount_before: Quantity,
     pub amount_after: Quantity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recipient_after: Option<VisibleTarget>,
 }
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleEffectSource")]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisibleEffectSource<O = ObjectHandle> {
-    pub source: VisibleTarget<O>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<VisibleTarget<O>>,
+    /// CR 113.7a: for a resolved effect, the card whose printed ability or
+    /// spell made it, even while `source` is a copy of another card. Empty
+    /// when no card may be named (CR 708.2a, 111.4).
     pub oracle_id: String,
     pub controller: PlayerId,
 }
+
 impl<O> VisibleEffectSource<O> {
-    fn convert<T: for<'a> From<&'a O>>(self) -> VisibleEffectSource<T> {
+    pub fn convert<T: for<'a> From<&'a O>>(self) -> VisibleEffectSource<T> {
         VisibleEffectSource {
-            source: self.source.convert(),
+            source: self.source.map(VisibleTarget::convert),
             oracle_id: self.oracle_id,
             controller: self.controller,
         }
     }
 }
-// Declare each effect once. Stored rows keep the issued integer while the
-// public projection exposes its viewer-scoped text.
-macro_rules! effect_field {
-    ($value:ident) => {
-        $value
-    };
-    ($value:ident, nested) => {
-        $value.convert()
-    };
-    ($value:ident, optional) => {
-        $value.map(|row| row.convert())
-    };
-    ($value:ident, targets) => {
-        $value.into_iter().map(|row| row.convert()).collect()
-    };
-    ($value:ident, handles) => {
-        $value.iter().map(P::from).collect()
-    };
-    ($value:ident, move_subject) => {
-        match $value {
-            MoveSubject::Target { target } => MoveSubject::Target {
-                target: target.convert(),
-            },
-            MoveSubject::Matching { filter } => MoveSubject::Matching { filter },
-            MoveSubject::Captured { objects, filter } => MoveSubject::Captured {
-                objects: objects.into_iter().map(|row| row.convert()).collect(),
-                filter,
-            },
-        }
-    };
-    ($value:ident, combat_scope) => {
-        match $value {
-            CombatProhibitionScope::Target { target } => CombatProhibitionScope::Target {
-                target: target.convert(),
-            },
-            CombatProhibitionScope::Matching { filter } => CombatProhibitionScope::Matching {
-                filter: filter.clone(),
-            },
-        }
-    };
-}
-macro_rules! visible_effects {
-    ($( $variant:ident $(($handle:ident))? {
-        $( $(#[$attr:meta])* $field:ident: $ty:ty $(=> $conversion:ident)?, )*
-    }, )*) => {
-        #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-        #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
-        #[schemars(rename = "VisibleEffect")]
-        pub enum VisibleEffect<H = EffectHandle, O = ObjectHandle> {
-            $( $variant { $( $handle: H, )? $( $(#[$attr])* $field: $ty, )* }, )*
-        }
-        impl<H,O> VisibleEffect<H,O> {
-            pub fn map_handle<T, P: for<'a> From<&'a O>>(self, convert: impl FnOnce(H) -> T) -> VisibleEffect<T,P> {
-                match self {
-                    $( Self::$variant { $( $handle, )? $( $field, )* } =>
-                        VisibleEffect::$variant { $( $handle: convert($handle), )? $( $field: effect_field!($field $(, $conversion)?), )* }, )*
-                }
-            }
-        }
-    }
+
+/// Flat display projection of an ongoing resolved effect or waiting delayed trigger.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>")
+)]
+#[schemars(rename = "VisibleEffect")]
+pub struct VisibleEffect<H = EffectHandle, O = ObjectHandle> {
+    pub handle: H,
+    pub kind: VisibleEffectKind,
+    pub origin: VisibleEffectSource<O>,
+    pub duration: VisibleDuration,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affects: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<O>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub players: Vec<PlayerId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub table: bool,
+    pub mark: EffectMark,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unmet: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmet_on: Vec<VisibleUnmet<O>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player_rule: Option<VisiblePlayerRule>,
+    /// Extra land plays granted to `origin.controller` (CR 305.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub additional_land_plays: Option<Quantity>,
+    /// CR 113.10: this continuous effect removes all abilities from `cards`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removes_all_abilities: bool,
+    /// CR 602.5: player rule banning activations of a tap-unstable filter.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tap_unstable_ban: bool,
 }
 
-visible_effects! {
-    RegenerationShield(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        target: VisibleTarget<O> => nested,
-        duration: VisibleDuration,
-    },
-    // CR 602.5, 701.35a, 400.7: a resolved ban on activating `abilities`
-    // of the announced incarnation. Shaped like `RegenerationShield`.
-    ActivationProhibition(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        target: VisibleTarget<O> => nested,
-        abilities: mtg_contracts::kir::ActivationBan,
-        duration: VisibleDuration,
-    },
-    // CR 502.3, 400.7: the incarnation doesn't untap during its
-    // controller's untap step; a `next` skip is spent by the first one.
-    UntapSkip(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        target: VisibleTarget<O> => nested,
-        next: bool,
-        duration: VisibleDuration,
-    },
-    // CR 707.2, 613.2a, 400.7: the incarnation's copiable values are the
-    // card `copied_oracle_id` names, or face-down values with none.
-    Copy(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        target: VisibleTarget<O> => nested,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        copied_oracle_id: Option<String>,
-        duration: VisibleDuration,
-    },
-    // CR 614.1a, 400.7: a matching move is redirected.
-    MoveReplacement(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        affects: MoveSubject<VisibleTarget<O>> => move_subject,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<ZoneExpr>,
-        to: ZoneExpr,
-        instead: Destination,
-        duration: VisibleDuration,
-    },
-    CombatProhibition(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        affects: CombatProhibitionScope<VisibleTarget<O>> => combat_scope,
-        restriction: CombatRequirement,
-        duration: VisibleDuration,
-    },
-    // CR 611.2c, 613.1: one resolved continuous effect on its captured
-    // objects, in KIR change order.
-    Continuous(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        targets: Vec<VisibleTarget<O>> => targets,
-        changes: Vec<ResolvedChange>,
-        duration: VisibleDuration,
-    },
-    // CR 615.1, 615.7: a resolved prevention effect; `remaining` is the
-    // shield left of "the next N damage".
-    PreventDamage(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        kind: DamageKindFilter,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to_player: Option<PlayerId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to_players: Option<Vec<PlayerId>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        to_object: Option<VisibleTarget<O>> => optional,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        by_object: Option<VisibleTarget<O>> => optional,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        by_filter: Option<Pred>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        remaining: Option<Quantity>,
-        duration: VisibleDuration,
-    },
-    AdditionalLandPlays(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        count: Quantity,
-        duration: VisibleDuration,
-    },
-    // CR 101.2, 611.2c: the players a resolved rule named as it was
-    // installed, in seat order, can't take `action`. A named player who
-    // has left the game stays listed: the rule still names them.
-    PlayerRestriction(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        players: Vec<PlayerId>,
-        action: PlayerAction,
-        duration: VisibleDuration,
-    },
-    // CR 615.12: a resolved rule; damage of `kind` can't be prevented.
-    DamageCantBePrevented(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        kind: DamageKindFilter,
-        duration: VisibleDuration,
-    },
-    // CR 113.10, 611.2a, 611.2f: spells `caster` casts from `from` and
-    // matching `spells` after the rule was installed get `gives`; a `next`
-    // rule only the first such spell, and it leaves this list once spent.
-    SpellRule(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        caster: PlayerId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        spells: Option<Pred>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<HistoryZone>,
-        next: bool,
-        gives: SpellRuleGift,
-        duration: VisibleDuration,
-    },
-    // CR 611.2a-b, 400.7: the origin's controller may play or cast these
-    // exact exiled cards. An indefinite permission lasts while each card
-    // remains exiled.
-    PlayPermission(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        targets: Vec<VisibleTarget<O>> => targets,
-        #[serde(default, skip_serializing_if = "PlayZone::is_exile")]
-        zone: PlayZone,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        filter: Option<Pred>,
-        action: PlayAction,
-        duration: VisibleDuration,
-    },
+impl<H, O> VisibleEffect<H, O> {
+    pub fn map_handle<T, P: for<'a> From<&'a O>>(
+        self,
+        convert: impl FnOnce(H) -> T,
+    ) -> VisibleEffect<T, P> {
+        VisibleEffect {
+            handle: convert(self.handle),
+            kind: self.kind,
+            origin: self.origin.convert(),
+            duration: self.duration,
+            text: self.text,
+            affects: self.affects,
+            cards: self.cards.iter().map(P::from).collect(),
+            players: self.players,
+            table: self.table,
+            mark: self.mark,
+            unmet: self.unmet,
+            unmet_on: self
+                .unmet_on
+                .into_iter()
+                .map(|row| VisibleUnmet {
+                    object: P::from(&row.object),
+                    text: row.text,
+                })
+                .collect(),
+            player_rule: self.player_rule,
+            additional_land_plays: self.additional_land_plays,
+            removes_all_abilities: self.removes_all_abilities,
+            tap_unstable_ban: self.tap_unstable_ban,
+        }
+    }
 }

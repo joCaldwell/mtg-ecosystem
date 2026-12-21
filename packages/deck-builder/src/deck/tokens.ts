@@ -33,7 +33,7 @@ export function deckTokens(db: Database, actor: Actor, deckId: number) {
  * tokens it shows, never the whole catalog. */
 export const TOKEN_PRINTINGS_LIMIT = 100;
 const ORACLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export type TokenPrinting = Pick<TokenFacts, "oracle_id" | "name" | "type_line" | "oracle_text" | "power" | "toughness" | "colors" | "image_normal">;
+export type TokenPrinting = Pick<TokenFacts, "oracle_id" | "name" | "type_line" | "oracle_text" | "power" | "toughness" | "colors" | "keywords" | "image_normal">;
 
 /** Each creator's tokens (Scryfall Related Card Objects, resolved by
  * printing id in `token-catalog.ts`), as token facts only: no deck or user
@@ -47,8 +47,8 @@ export function tokenPrintings(db: Database, creators: readonly string[]): { cre
     WHERE l.oracle_id IN (${ids.map(() => "?").join(",")}) ORDER BY l.oracle_id, t.oracle_id`).all(...ids) as unknown as Array<{ creator: string; facts_json: string }>;
   const out: Record<string, TokenPrinting[]> = {};
   for (const { creator, facts_json } of rows) {
-    const { oracle_id, name, type_line, oracle_text, power, toughness, colors, image_normal } = JSON.parse(facts_json) as TokenFacts;
-    (out[creator] ??= []).push({ oracle_id, name, type_line, oracle_text, power, toughness, colors, image_normal });
+    const { oracle_id, name, type_line, oracle_text, power, toughness, colors, keywords, image_normal } = JSON.parse(facts_json) as TokenFacts;
+    (out[creator] ??= []).push({ oracle_id, name, type_line, oracle_text, power, toughness, colors, keywords, image_normal });
   }
   return { creators: out };
 }

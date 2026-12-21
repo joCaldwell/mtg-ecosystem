@@ -15,6 +15,14 @@ export function TableSetAside({ count, word = 'mulligan' }: { count: number; wor
   </TableActionGroup>;
 }
 
+/** The mulligans set aside as a decision bar's progress mark: one small
+ * card back and the count, named in full for assistive tech. */
+export function TableSetAsideMark({ count, word = 'mulligan' }: { count: number; word?: string }) {
+  if (count <= 0) return null;
+  const name = `${count} ${word}${count === 1 ? '' : 's'}`;
+  return <span className={styles.asideMark} role="img" aria-label={name} title={name}><span aria-hidden="true" />{count}</span>;
+}
+
 /** Mulligan: its label (Mulligan, Redraw seven) and `free` when it costs no
  * card (CR 103.5c: the first mulligan in multiplayer). */
 export function TableMulligan({ label = 'Mulligan', free, ...props }: Omit<ComponentPropsWithoutRef<typeof TableAction>, 'children'> & {

@@ -49,15 +49,16 @@ pub fn oracle_id<'a>(catalog: &'a Catalog, name: &str) -> &'a str {
 
 /// Fluent four-seat private scenario builder assigning sequential `CardId`s.
 pub struct Board {
-    catalog: Catalog,
-    config: ScenarioConfig,
+    catalog: PreparedCatalog,
+    /// Scenario configuration mutated before `prepare()`.
+    pub config: ScenarioConfig,
 }
 
 impl Board {
     /// Start an empty four-seat board with `catalog` and `profile`.
-    pub fn new(catalog: Catalog, profile: &str) -> Self {
+    pub fn new(catalog: impl Into<PreparedCatalog>, profile: &str) -> Self {
         Self {
-            catalog,
+            catalog: catalog.into(),
             config: ScenarioConfig {
                 // No seat's library is stated yet; `prepare` requires all four.
                 initial: ScenarioInitial {
@@ -74,19 +75,17 @@ impl Board {
     }
 
     /// Start a precombat-main board with `catalog` and `profile`.
-    pub fn from_catalog(catalog: Catalog, profile: &str) -> Self {
+    pub fn from_catalog(catalog: impl Into<PreparedCatalog>, profile: &str) -> Self {
         Self::new(catalog, profile).step(TurnStep::PrecombatMain)
     }
 
     /// Start a precombat-main board backed by `FixtureCatalog::Witness`.
     pub fn witness(profile: &str) -> Self {
-        Self::from_catalog(FixtureCatalog::Witness.get().clone(), profile)
-    }
-
-    /// Set `seat`'s starting life total.
-    pub fn life(mut self, seat: PlayerId, life: Quantity) -> Self {
-        self.config.initial.life[usize::from(seat.0)] = life;
-        self
+        static WITNESS: OnceLock<PreparedCatalog> = OnceLock::new();
+        let catalog = WITNESS
+            .get_or_init(|| PreparedCatalog::new(FixtureCatalog::Witness.get().clone()))
+            .clone();
+        Self::from_catalog(catalog, profile)
     }
 
     /// Set the starting turn step.
@@ -108,7 +107,7 @@ impl Board {
         }
         self.config.cards.push(CardSetup {
             id,
-            oracle_id: oracle_id(&self.catalog, name).into(),
+            oracle_id: oracle_id(self.catalog.catalog(), name).into(),
             owner: PlayerId(owner),
             controller: PlayerId(controller),
             zone,
@@ -139,22 +138,6 @@ impl Board {
             self = self.battlefield(seat, name);
         }
         self
-    }
-
-    /// Place `name` in `owner`'s hand when `hand` is true, else battlefield.
-    pub fn permanent_or_hand(self, name: &str, owner: u8, controller: u8, hand: bool) -> Self {
-        self.card(
-            name,
-            owner,
-            controller,
-            if hand {
-                Zone::Hand {
-                    owner: PlayerId(owner),
-                }
-            } else {
-                Zone::Battlefield
-            },
-        )
     }
 
     /// Place `count` copies of `name` in each of the four seats' libraries.

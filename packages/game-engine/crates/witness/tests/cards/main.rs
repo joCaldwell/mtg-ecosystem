@@ -1,9 +1,9 @@
 mod ability_loss;
 mod activation_bans;
 mod activation_costs;
-mod actuals;
 mod added_phases;
 mod additional_triggers;
+mod all_graveyards;
 mod antecedents;
 mod artifact_lands;
 mod attachments;
@@ -58,6 +58,7 @@ mod move_replacements;
 mod moved_reads;
 mod names;
 mod next_step_permissions;
+mod observe_tests;
 mod payment_advice;
 mod per_part_damage;
 mod per_player;
@@ -70,6 +71,7 @@ mod player_activation_bans;
 mod player_condition_bindings;
 mod player_counts;
 mod player_rules;
+mod preparation;
 mod removal_wipes;
 mod repeat_process;
 mod replacement_prevention;
@@ -90,6 +92,7 @@ mod spell_rule_scopes;
 mod split;
 mod stack_spell_filters;
 mod step_results;
+mod table_log;
 mod target_operands;
 mod token_controllers;
 mod token_creation;
@@ -101,6 +104,16 @@ mod untap_step;
 mod verb_operands;
 mod votes;
 mod ward;
+
+/// Index distinct-mode answers by the mask published on the stack.
+fn distinct_modes(
+    d: &mtg_core::testkit::Decision<mtg_core::testkit::Rules>,
+) -> std::collections::BTreeMap<u8, mtg_core::testkit::Answer> {
+    d.mode_answers()
+        .into_iter()
+        .map(|(modes, answer)| (modes.into_iter().fold(0, |mask, i| mask | (1 << i)), answer))
+        .collect()
+}
 
 fn checked_decision_labels(
     game: &mtg_core::testkit::Game,
@@ -114,7 +127,16 @@ fn checked_decision_labels(
     };
     let seen = observe(game);
     let decision = seen.decision.as_ref().unwrap();
-    assert_eq!(decision.shape, choice.shape);
+    // The seat's shape names the payment anchor by handle; the rest matches.
+    fn unanchored<S: Space>(shape: Shape<S>) -> Shape {
+        shape
+            .map_anchor(|_| Ok::<_, ()>(PaymentAnchor::Declaration))
+            .unwrap()
+    }
+    assert_eq!(
+        unanchored(decision.shape.clone()),
+        unanchored(choice.shape.clone())
+    );
     assert_eq!(decision.candidates.len(), choice.candidates.len());
     assert_eq!(
         seen.decision_context.as_ref().unwrap().candidates.len(),
@@ -236,12 +258,7 @@ fn placed_on_creature(g: &mtg_core::testkit::Game, seat: u8) -> bool {
     read == 1.into()
 }
 
-/// CR 701.34a: answers proliferate's two nested picks for `seat`, passing
-/// priority until the first. Each permanent with a counter is asked in turn
-/// and named by its decision instruction (`objects`: the permanent, and
-/// whether to include it). Then, only when some player has a
-/// counter, one pick offers exactly `players.0` and names `players.1`. Every
-/// pick is checked for state validity and an exact snapshot round trip.
+/// CR 701.34a: check and answer the permanent and player offers in turn.
 #[track_caller]
 fn proliferate(
     g: &mut mtg_core::testkit::Game,
@@ -254,39 +271,25 @@ fn proliferate(
 ) {
     use mtg_core::testkit::*;
     let next = |g: &mut Game| {
-        for _ in 0..24 {
-            let d = Driver::request(g, u64::MAX);
-            if d.reason != Reason::Priority {
-                assert_eq!(d.player, PlayerId(seat), "{d:?}");
-                assert_restorable(g);
-                return d;
-            }
-            Driver::pass(g);
-        }
-        panic!("expected a proliferate pick");
+        let d = g.next_choice();
+        assert_eq!(d.player, PlayerId(seat));
+        assert_eq!(d.reason, Reason::ResolveEntityChoice);
+        assert_restorable(g);
+        d
     };
-    for &(object, include) in objects {
+    if !objects.is_empty() {
         let d = next(g);
-        assert_eq!(d.reason, Reason::OptionalEffect, "{object:?}: {d:?}");
-        let handle = g.handle_for(PlayerId(seat), object).unwrap().0;
-        let QueryResult::Complete(QueryValue::Observation(o)) =
-            g.observe(PlayerId(seat), Budget::unlimited())
-        else {
-            panic!("missing observation");
-        };
-        let text = o.decision_context.unwrap().instruction.unwrap().text;
-        assert_eq!(text, format!("Include {handle} among the chosen objects?"));
-        let flag = if include { Flag::Accept } else { Flag::Decline };
-        g.respond(
-            d.player,
-            d.id,
-            d.pick_one(&Candidate::Flag { flag }).unwrap(),
-        )
-        .unwrap();
+        let mut offered: Vec<_> = objects.iter().map(|&(id, _)| id).collect();
+        offered.sort_by_key(|&id| g.handle_for(d.player, id).unwrap().0);
+        assert_eq!(d.objects_offered(), offered);
+        let chosen = objects
+            .iter()
+            .filter_map(|&(id, take)| take.then_some(id))
+            .collect();
+        g.reply(&d, d.pick_objects(chosen));
     }
     if let Some((offered, chosen)) = players {
         let d = next(g);
-        assert_eq!(d.reason, Reason::ResolveEntityChoice, "{d:?}");
         let candidates: Vec<_> = offered
             .iter()
             .map(|&player| Candidate::Player { player })

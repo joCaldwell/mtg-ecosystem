@@ -1,0 +1,460 @@
+use super::*;
+
+/// Returns `Ok(true)` when the block already ran `printed::choices_printed`
+/// (modal declarations) or short-circuited before target slot verification.
+pub(super) fn lower_spell_block(
+    ability: &ast::AbilitySpell,
+    face: &FaceCtx<'_>,
+    block: &BlockCtx<'_>,
+    definition: &mut Definition,
+    slots: &mut BTreeMap<String, u32>,
+) -> Result<bool, Failure> {
+    let ast::AbilitySpell {
+        ability_word: word,
+        effects,
+        variable_constraints,
+        cleaved,
+    } = ability;
+    check_block_fields(&[
+        ("variableConstraints", variable_constraints.is_some()),
+        ("cleaved", cleaved.is_some()),
+    ])?;
+    ability_word(word, &face.result.lines[block.block].text)?;
+    slots.clear();
+    let optional_placement = definition.spell.as_ref().and_then(|program| {
+        let [cost] = program.optional_additional_costs.as_slice() else {
+            return None;
+        };
+        cost.terms
+            .iter()
+            .any(|term| term.chosen_counter_placement().is_some())
+            .then(|| cost.identity.clone())
+    });
+    let site = control::Site {
+        resolution: face.resolution,
+        index: block.block,
+        typed: &face.typed_blocks[block.block],
+        context: Context::Spell,
+        optional_placement: optional_placement.as_deref(),
+        vars: block.vars,
+        trigger: None,
+    };
+    if modal::declared(effects) {
+        if definition.modal_spell.is_some() {
+            return Err(unsupported(
+                "compose.effects",
+                "multiple modal declarations",
+            ));
+        }
+        let program = definition.spell.as_ref().expect("spell program");
+        definition.modal_spell = Some(modal::lower(
+            effects,
+            program.timing,
+            &face.result.lines[block.block],
+            &site,
+            keywords::mode_cost(face.typed_blocks, &face.result.lines)?,
+        )?);
+        printed::choices_printed(
+            &face.result.lines[block.block].text,
+            &face.typed_blocks[block.block],
+            block.segments,
+            &face.result.lines[block.block].node_starts,
+        )?;
+        return Ok(true);
+    }
+    let program = definition.spell.as_mut().expect("spell program");
+    let peeled = control::peel(effects)?;
+    let refs = face.resolution.block_refs(block.block)?;
+    let counted = control::counted_operand(refs)?;
+    let binding = counted.map(|path| block.vars.bind_named(path));
+    let base = lower_controlled(
+        program,
+        slots,
+        &peeled,
+        &site,
+        |program, slots, sentences| {
+            append_effects(
+                program,
+                sentences,
+                face.label_base + block.block,
+                slots,
+                Context::Spell,
+                Scope::default(),
+                block.vars,
+            )
+        },
+    )?;
+    if let Some((path, binding)) = counted.zip(binding) {
+        if !peeled.is_plain() {
+            return Err(unsupported("compose.control", "conditional_count"));
+        }
+        control::bind_counted(&mut program.instructions, base, path, binding.id())?;
+    }
+    let base = control::join_capture(refs, &mut program.instructions, base)?;
+    control::admitted(
+        &peeled,
+        &program.instructions[base..],
+        &control_env(
+            Context::Spell,
+            FunctioningZone::Stack,
+            &program.targets,
+            None,
+        ),
+    )?;
+    Ok(false)
+}
+
+pub(super) fn lower_loyalty_block(
+    ability: &ast::AbilityLoyalty,
+    face: &FaceCtx<'_>,
+    block: &BlockCtx<'_>,
+    definition: &mut Definition,
+    labels: &mut SourceLabels,
+) -> Result<(), Failure> {
+    let ast::AbilityLoyalty {
+        cost,
+        effects,
+        restriction,
+        cost_modifications,
+        permission,
+    } = ability;
+    check_block_fields(&[
+        ("restriction", restriction.is_some()),
+        ("costModifications", cost_modifications.is_some()),
+        ("permission", permission.is_some()),
+    ])?;
+    // CR 606.4: fixed printed loyalty change is the sole cost.
+    // CR 107.3a: a [-X] cost announces X on activation, which
+    // the loyalty payment does not read.
+    let text = &face.result.lines[block.block].text;
+    let ast::AbilityLoyaltyCost { sign, amount } = &**cost;
+    let ast::AbilityLoyaltyCostAmount::Number(amount) = **amount else {
+        return Err(unsupported("compose.cost", "loyalty cost with X"));
+    };
+    let sign = match **sign {
+        ast::AbilityLoyaltyCostSign::N1 => 1,
+        ast::AbilityLoyaltyCostSign::Minus1 => -1,
+        ast::AbilityLoyaltyCostSign::N0 => 0,
+    };
+    let printed_cost = match (sign, amount) {
+        (1, amount) if amount > 0 => format!("+{amount}"),
+        (-1, amount) if amount > 0 => format!("-{amount}"),
+        (0, 0) => "0".to_owned(),
+        _ => return Err(unsupported("compose.cost", "unsupported loyalty cost")),
+    };
+    if face.kind != CardKind::Planeswalker
+        || text.split_once(": ").map(|(cost, _)| cost) != Some(printed_cost.as_str())
+    {
+        return Err(unsupported(
+            "compose.cost",
+            "printed loyalty cost differs from the AST",
+        ));
+    }
+    let peeled = control::peel(effects)?;
+    let lower = |sentences: &[ast::Sentence]| -> Result<SpellProgram, Failure> {
+        direct_sentences(sentences)?;
+        let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
+        append_effects(
+            &mut program,
+            sentences,
+            block.block,
+            &mut BTreeMap::new(),
+            Context::Activated,
+            Scope::default(),
+            block.vars,
+        )?;
+        Ok(program)
+    };
+    let mut program = lower(&peeled.sentences)?;
+    let site = control::Site {
+        resolution: face.resolution,
+        index: block.block,
+        typed: &face.typed_blocks[block.block],
+        context: Context::Activated,
+        optional_placement: None,
+        vars: block.vars,
+        trigger: None,
+    };
+    let instructions = (&mut program.instructions, &program.targets[..]);
+    control::apply(&peeled, &site, instructions, 0, |prefix| {
+        Ok(lower(prefix)?.instructions)
+    })?;
+    control::admitted(
+        &peeled,
+        &program.instructions,
+        &control_env(
+            Context::Activated,
+            FunctioningZone::Battlefield,
+            &program.targets,
+            None,
+        ),
+    )?;
+    definition.activated.push(ActivatedAbility {
+        keyword: None,
+        name: None,
+        x_mana: 0,
+        hybrid_mana: vec![],
+        modal: None,
+        cost_changes: vec![],
+        functioning_zone: FunctioningZone::Battlefield,
+        restriction: None,
+        cost: ActivationCost(vec![CostTerm::Loyalty {
+            change: Quantity::from(sign * amount),
+        }]),
+        program,
+    });
+    labels.activated.push(block.label);
+    Ok(())
+}
+
+/// Returns `Ok(true)` when the block finished early (modal or conditional
+/// mana ability) before the shared post-block checks.
+pub(super) fn lower_activated_block(
+    ability: &ast::AbilityActivated,
+    face: &FaceCtx<'_>,
+    block: &BlockCtx<'_>,
+    definition: &mut Definition,
+    labels: &mut SourceLabels,
+) -> Result<bool, Failure> {
+    let idx = block.block;
+    let label = block.label;
+    let immediate = is_mana_activation(&face.typed_blocks[idx])?;
+    let printed_costs =
+        costs::PrintedCosts::outer(&face.result.lines[idx], &face.typed_blocks[idx])?;
+    let ast::AbilityActivated {
+        ability_word: word,
+        restriction,
+        costs,
+        effects,
+        cost_modifications,
+        variable_constraints,
+        variable_definitions,
+        payment_restriction,
+        keyword,
+        permission,
+    } = ability;
+    check_block_fields(&[
+        ("variableConstraints", variable_constraints.is_some()),
+        ("variableDefinitions", variable_definitions.is_some()),
+        ("paymentRestriction", payment_restriction.is_some()),
+        ("keyword", keyword.is_some()),
+        ("permission", permission.is_some()),
+    ])?;
+    ability_word(word, &face.result.lines[idx].text)?;
+    let cost_changes = cost_modifications
+        .iter()
+        .flatten()
+        .map(activation_cost_change)
+        .collect::<Result<Vec<_>, _>>()?;
+    let (timing, restriction) = activation_restrictions::lower(restriction.as_deref(), &|path| {
+        face.resolution
+            .control_player(idx, &face.typed_blocks[idx], path, Context::Activated)
+    })?;
+    let mana_restriction = restriction
+        .as_ref()
+        .filter(|r| r.once_each_turn && r.window.is_none())
+        .map(|_| ManaActivationRestriction::OnceEachTurn);
+    // CR 602.2b, 700.2: the stack routes choose modes as
+    // the ability is activated.
+    if modal::declared(effects) {
+        if !cost_changes.is_empty() {
+            return Err(unsupported("compose.block", "modal activation cost change"));
+        }
+        let line = &face.result.lines[idx];
+        let site = control::Site {
+            resolution: face.resolution,
+            index: idx,
+            typed: &face.typed_blocks[idx],
+            context: Context::Activated,
+            optional_placement: None,
+            vars: block.vars,
+            trigger: None,
+        };
+        let (mut ability, modal) = modal::lower_ability(
+            effects,
+            line,
+            modal::Header::Activated,
+            &site,
+            |sentences| {
+                direct_sentences(sentences)?;
+                activation(costs, sentences, timing, idx, printed_costs, block.vars)
+            },
+            None,
+            |a: &mut ActivatedAbility| &mut a.program,
+        )?;
+        if face.spell_kind {
+            return Err(unsupported(
+                "compose.block",
+                "battlefield activation on a spell card",
+            ));
+        }
+        ability.restriction = restriction;
+        ability.name = shown_name(word, ability.functioning_zone);
+        ability.modal = Some(modal);
+        labels.activated.push(label);
+        definition.activated.push(ability);
+        printed::choices_printed(
+            &line.text,
+            &face.typed_blocks[idx],
+            block.segments,
+            &face.result.lines[idx].node_starts,
+        )?;
+        return Ok(true);
+    }
+    if immediate
+        && let Some(mana) = conditional_mana::lower(effects, costs, idx, &|path| {
+            face.resolution
+                .control_player(idx, &face.typed_blocks[idx], path, Context::Activated)
+        })?
+    {
+        if face.spell_kind
+            || restriction.is_some()
+            || !cost_changes.is_empty()
+            || kir::mana_ability_tiers(&mana).is_err()
+        {
+            return Err(conditional_mana::reject());
+        }
+        labels.mana.push(label);
+        definition.mana_abilities.push(mana);
+        return Ok(true);
+    }
+    let peeled = control::peel(effects)?;
+    // CR 605.1a, 605.3b: mana abilities use the complete
+    // typed cost, production and restriction, without
+    // resolution-time control.
+    let mana = if immediate {
+        if !peeled.is_plain() {
+            return Err(unsupported("mana.activation", "unsupported mana control"));
+        }
+        Some(
+            lower_mana_ability(
+                costs,
+                &peeled.sentences,
+                mana_restriction,
+                idx,
+                Some(definition.triggered.len() as u32),
+            )?
+            .ok_or_else(|| unsupported("mana.activation", "unproved mana production"))?,
+        )
+    } else {
+        None
+    };
+    if let Some(mut mana) = mana {
+        if !cost_changes.is_empty() {
+            return Err(unsupported("compose.block", "mana ability cost change"));
+        }
+        if mana.costs.chosen().is_some() {
+            costs::printed(costs, printed_costs)?;
+        }
+        if face.spell_kind
+            || timing != SpellTiming::Instant
+            || restriction
+                .as_ref()
+                .is_some_and(|r| r.window.is_some() || r.times_each_turn.is_some())
+        {
+            return Err(unsupported(
+                "restriction",
+                "timing restriction on a mana ability",
+            ));
+        }
+        // CR 602.5, 605.3a: "Activate only if" gates the
+        // mana ability as its activation begins.
+        mana.condition = restriction.and_then(|r| r.condition);
+        // CR 603.7a: the rider's delayed trigger is carried
+        // on the face at the index the spend rule names.
+        if let Some(rider) = spend_trigger_rider(&peeled.sentences) {
+            let trigger = crate::rules::lower_spend_trigger(rider, idx)?;
+            labels.triggered.push(label);
+            definition.triggered.push(trigger);
+        }
+        labels.mana.push(label);
+        definition.mana_abilities.push(mana);
+    } else {
+        let lower = |sentences: &[ast::Sentence]| {
+            activation(costs, sentences, timing, idx, printed_costs, block.vars)
+        };
+        let mut ability = lower(&peeled.sentences)?;
+        if face.spell_kind && ability.functioning_zone == FunctioningZone::Battlefield {
+            return Err(unsupported(
+                "compose.block",
+                "battlefield activation on a spell card",
+            ));
+        }
+        ability.restriction = restriction;
+        ability.name = shown_name(word, ability.functioning_zone);
+        ability.cost_changes = cost_changes;
+        let site = control::Site {
+            resolution: face.resolution,
+            index: idx,
+            typed: &face.typed_blocks[idx],
+            context: Context::Activated,
+            optional_placement: None,
+            vars: block.vars,
+            trigger: None,
+        };
+        control::apply(
+            &peeled,
+            &site,
+            (&mut ability.program.instructions, &ability.program.targets),
+            0,
+            |prefix| Ok(lower(prefix)?.program.instructions),
+        )?;
+        control::admitted(
+            &peeled,
+            &ability.program.instructions,
+            &control_env(
+                Context::Activated,
+                ability.functioning_zone,
+                &ability.program.targets,
+                None,
+            ),
+        )?;
+        if block.producer {
+            linked_exile::mark_producer(&mut ability.program.instructions)?;
+        }
+        labels.activated.push(label);
+        definition.activated.push(ability);
+    }
+    Ok(false)
+}
+
+pub(super) fn lower_additional_cost_block(
+    ability: &ast::AbilityAdditionalCost,
+    face: &FaceCtx<'_>,
+    block: &BlockCtx<'_>,
+    definition: &mut Definition,
+) -> Result<(), Failure> {
+    let ast::AbilityAdditionalCost {
+        ability_word: word,
+        costs,
+        optional,
+        cost_modifications,
+        variable_constraints,
+    } = ability;
+    ability_word(word, &face.result.lines[block.block].text)?;
+    for (field, present) in [
+        ("cost-modifications", cost_modifications.is_some()),
+        ("variable-constraints", variable_constraints.is_some()),
+    ] {
+        if present {
+            return Err(unsupported(
+                "additional-cost",
+                format!("kind:additional-cost:{field}"),
+            ));
+        }
+    }
+    let spell = definition
+        .spell
+        .as_mut()
+        .ok_or_else(|| unsupported("additional-cost", "source"))?;
+    if optional.is_some() {
+        costs::optional_additional(
+            costs,
+            &face.result.lines[block.block].text,
+            block.block,
+            spell,
+        )
+    } else {
+        costs::spell_additional(costs, &face.result.lines[block.block].text, spell)
+    }
+}

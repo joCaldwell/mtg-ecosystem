@@ -41,6 +41,7 @@ use mtg_contracts::kir::{
 
 /// One value a condition read: an operand, a boolean leaf (0 or 1), or the
 /// members of a player domain in seat order.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "read", content = "value", rename_all = "snake_case")]
 pub enum Observed {
@@ -318,7 +319,9 @@ impl Walk<'_, '_, '_> {
             Cond::Satisfies {
                 object: Ref::EventObject { role },
                 filter,
-            } if let CondCtx::Trigger(read) = self.ctx => {
+            } if let CondCtx::Trigger(read) = self.ctx
+                && triggers::frozen_role(*role) =>
+            {
                 // CR 109.5, 400.7: "other than this" names the trigger's
                 // source incarnation, even after either has changed zones.
                 let identity = |r: &Ref| (*r == Ref::Source).then_some(read.source);
@@ -326,7 +329,7 @@ impl Walk<'_, '_, '_> {
                     Some(facts) => Some(triggers::holds(
                         filter,
                         Some(&self.txn.frozen_event_fact(facts)),
-                        read.controller,
+                        read.controller.into(),
                         facts.object,
                         &identity,
                     )),
@@ -418,6 +421,13 @@ impl Walk<'_, '_, '_> {
                 .departure_facts(*role)
                 .map(|facts| facts.counter_balance(counter.as_ref()));
             return self.departure_value(&Bound::Count, value);
+        }
+        if let CondCtx::Trigger(read) = self.ctx
+            && amount.is_announced_x()
+        {
+            // CR 107.3m, 603.4: both reads see the same entry's X.
+            let value = super::kir::entry_x(self.txn, read.source, read.witness)?;
+            return self.departure_value(&Bound::Any, value);
         }
         let bound = Bound::of_amount(amount);
         self.value(&bound, |walk| walk.read_amount(amount))
@@ -641,8 +651,9 @@ impl Walk<'_, '_, '_> {
                 txn.current(read.source)
                     .is_ok_and(|o| o.phased_out.is_none()),
             ),
-            // CR 701.37b, 110.5: the source's monstrous designation and tap
-            // status, the facts the checker admits here.
+            // CR 701.37b, 110.5: the source's monstrous designation, class
+            // level and tap status, the facts the checker admits here without
+            // reading layers.
             (
                 CondCtx::Static { source, .. },
                 Cond::Satisfies {
@@ -650,18 +661,40 @@ impl Walk<'_, '_, '_> {
                     filter,
                 },
             ) => {
-                let mut holds = true;
-                for atom in &filter.0 {
-                    holds &= match atom {
-                        Atom::Designated {
-                            designation: mtg_contracts::kir::ObjectDesignation::Monstrous,
-                        } => source.designations.monstrous,
-                        Atom::Tapped => source.tapped,
-                        Atom::Untapped => !source.tapped,
-                        _ => return Err("unchecked static source condition".into()),
-                    };
+                struct SourceStatus<'a>(&'a Object);
+                impl ObjectFacts for SourceStatus<'_> {
+                    fn zone(&self) -> Zone {
+                        self.0.zone
+                    }
+                    fn controller(&self) -> PlayerId {
+                        self.0.controller
+                    }
+                    fn phased_out(&self) -> bool {
+                        self.0.phased_out.is_some()
+                    }
+                    fn level_matches(&self, cmp: Cmp, level: u8) -> Tri {
+                        self.0.designations.level_matches(cmp, level).into()
+                    }
+                    fn designated(
+                        &self,
+                        designation: mtg_contracts::kir::ObjectDesignation,
+                    ) -> Tri {
+                        match designation {
+                            mtg_contracts::kir::ObjectDesignation::Monstrous => {
+                                self.0.designations.monstrous.into()
+                            }
+                            _ => Tri::Unknown,
+                        }
+                    }
+                    fn tapped(&self) -> Tri {
+                        self.0.tapped.into()
+                    }
                 }
-                Some(holds)
+                match query::matches_pred(&SourceStatus(source), source.controller, filter) {
+                    Tri::Yes => Some(true),
+                    Tri::No => Some(false),
+                    Tri::Unknown => return Err("unchecked static source condition".into()),
+                }
             }
             (
                 CondCtx::Resolution { .. },
@@ -706,31 +739,31 @@ impl Walk<'_, '_, '_> {
                     _ => None,
                 }
             }
-            // CR 726.3: whether a player in `players` holds the designation
-            // now; with no holder, nobody does (CR 726.1).
+            // CR 602.5, 726.3, 702.131c. The activation site admits only "you".
+            (CondCtx::Activation { player, .. }, Cond::Designated { designation, .. }) => {
+                Some(txn.holds_designation(*player, *designation))
+            }
             (
                 CondCtx::Static { source, .. },
                 Cond::Designated {
                     designation,
                     players,
                 },
-            ) => Some(
-                txn.designation_holder(*designation)
-                    .is_some_and(|holder| txn.static_player(players, source.controller, holder)),
-            ),
+            ) => Some(txn.live_players().into_iter().any(|holder| {
+                txn.holds_designation(holder, *designation)
+                    && txn.static_player(players, source.controller, holder)
+            })),
             (
                 CondCtx::Trigger(_) | CondCtx::Resolution { .. } | CondCtx::Rule { .. },
                 Cond::Designated {
                     designation,
                     players,
                 },
-            ) => {
-                let players = self.read_players(players)?;
-                Some(
-                    txn.designation_holder(*designation)
-                        .is_some_and(|holder| players.contains(&holder)),
-                )
-            }
+            ) => Some(
+                self.read_players(players)?
+                    .into_iter()
+                    .any(|holder| txn.holds_designation(holder, *designation)),
+            ),
             // CR 118.12: an earlier sibling's does / doesn't / can't.
             (CondCtx::Resolution { task }, Cond::Decision { step, is }) => {
                 Some(txn.read_decision(task, *step)? == Some(*is))
@@ -740,6 +773,37 @@ impl Walk<'_, '_, '_> {
                 let denoted = self.read_players(player)?;
                 let players = self.read_players(players)?;
                 Some(denoted.iter().any(|player| players.contains(player)))
+            }
+            // CR 603.4, 608.2h: a live event object as it is now, or as it
+            // last existed, against bounds read from the source the same way.
+            // Both checks measure again; an unbound role is unsatisfied.
+            (
+                CondCtx::Trigger(read),
+                Cond::Satisfies {
+                    object: Ref::EventObject { role },
+                    filter,
+                },
+            ) => {
+                let Some(facts) = read.binding.measured_object(txn, *role) else {
+                    return Ok(Some(false));
+                };
+                let source = trigger_source_facts(txn, read);
+                let absent = Resolved::Absent(mtg_contracts::kir::AbsentReason::NotPerformed);
+                match filter.measured(&mut |value| {
+                    Ok::<_, String>(Some(
+                        source_bound(source.as_ref().map(|s| &s.characteristics), value)
+                            .map_or_else(|| absent.clone(), Resolved::Present),
+                    ))
+                })? {
+                    Resolved::Present(filter) => Some(triggers::holds(
+                        &filter,
+                        Some(&txn.frozen_event_fact(&facts)),
+                        read.controller.into(),
+                        facts.object,
+                        &|r: &Ref| (*r == Ref::Source).then_some(read.source),
+                    )),
+                    Resolved::Absent(_) => None,
+                }
             }
             // CR 506.4, 110.5: the source's own facts. At a trigger's match
             // its current facts; as it resolves, current facts or the facts
@@ -762,7 +826,7 @@ impl Walk<'_, '_, '_> {
                     && read.last_known.zone == Zone::Battlefield =>
                 {
                     let facts = triggers::Frozen {
-                        name: None,
+                        names: None,
                         facts: read.last_known,
                         token: txn.state.rules.tokens.contains_key(&read.source.card),
                         commander: None,
@@ -830,24 +894,50 @@ impl Walk<'_, '_, '_> {
                 query::matches_pred(&txn.object_facts(txn.current(*source)?), *player, filter)
                     == Tri::Yes,
             ),
-            // CR 603.12, 608.2h: use the same last battlefield appearance
-            // as the resolving ability's characteristic amounts.
+            // CR 603.12, 608.2h: the event's object as the resolving
+            // ability's characteristic amounts read it. A face-down
+            // permanent or spell reads its face-down values (CR 708.2a);
+            // a face-down exiled card or a hand or library card is hidden
+            // and gives no answer (CR 406.3a).
             (
                 CondCtx::Resolution { .. },
                 Cond::Satisfies {
-                    object:
-                        Ref::EventObject {
-                            role: role @ mtg_contracts::kir::EventObjectRole::Sacrificed,
-                        },
+                    object: Ref::EventObject { role },
                     filter,
                 },
             ) => {
                 let entry = txn.entry(txn.kernel_root()?.stack_id)?;
                 let facts = entry.kind.event_binding()?.measured_object(txn, *role);
-                facts.map(|facts| {
-                    query::matches_pred(&txn.frozen_event_fact(&facts), entry.controller, filter)
-                        == Tri::Yes
-                })
+                facts
+                    .filter(|facts| {
+                        facts.exiled_face_down.is_none()
+                            && !matches!(facts.zone, Zone::Hand { .. } | Zone::Library { .. })
+                    })
+                    .map(|facts| {
+                        query::matches_pred(
+                            &txn.frozen_event_fact(&facts),
+                            entry.controller,
+                            filter,
+                        ) == Tri::Yes
+                    })
+            }
+            // CR 301.5, 303.4, 608.2h: the source's host as it is now; no
+            // host is unsatisfied.
+            (
+                CondCtx::Resolution { .. },
+                Cond::Satisfies {
+                    object: Ref::AttachedTo,
+                    filter,
+                },
+            ) => {
+                let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+                let you = self.ctx.you(txn)?;
+                Some(txn.source_host(entry)?.is_some_and(|host| {
+                    txn.current(host).is_ok_and(|o| {
+                        o.present_on_battlefield()
+                            && query::matches_pred(&txn.object_facts(o), you, filter) == Tri::Yes
+                    })
+                }))
             }
             // CR 608.2h: the bound target incarnation (never its successor,
             // CR 400.7), read as it is now while it exists, otherwise from
@@ -878,7 +968,7 @@ impl Walk<'_, '_, '_> {
                                     .and_then(|facts| facts.object())
                                     .ok_or("missing last-known target")?;
                                 let facts = triggers::Frozen {
-                                    name: None,
+                                    names: None,
                                     facts,
                                     token: txn.state.rules.tokens.contains_key(&id.card),
                                     commander: None,
@@ -905,7 +995,7 @@ impl Walk<'_, '_, '_> {
         }
         match self.ctx {
             CondCtx::Static { source, types } => self.txn.static_amount(source, amount, *types),
-            CondCtx::Resolution { task } => self.txn.control_amount(task, amount).map(Some),
+            CondCtx::Resolution { task } => self.txn.signed_control_amount(task, amount).map(Some),
             CondCtx::Entry { entrant } => self.txn.entry_amount(entrant, amount).map(Some),
             CondCtx::Trigger(_) | CondCtx::Activation { .. } | CondCtx::Rule { .. } => {
                 self.current_amount(amount)
@@ -950,36 +1040,67 @@ impl Walk<'_, '_, '_> {
     }
 }
 
-/// CR 400.7d, 603.4, 607.2i, 707.10: the entry's completing spell can be a
-/// copy. The triggered ability keeps its own declaration owner at both
-/// checks, independent of what the source looks like at resolution.
+/// CR 608.2h: the trigger source's facts on the battlefield (or in exile,
+/// CR 702.62a) now, or as it last existed there once it resolves.
+fn trigger_source_facts(txn: &RulesTxn, read: &TriggerRead<'_>) -> Option<ObjectBefore> {
+    match txn.current(read.source) {
+        Ok(o) if o.present_on_battlefield() || o.zone == Zone::Exile => {
+            txn.object_before(read.source).ok()
+        }
+        _ => (read.stage == TriggerStage::Resolution
+            && read.last_known.object == read.source
+            && read.last_known.zone == Zone::Battlefield)
+            .then(|| read.last_known.clone()),
+    }
+}
+
+/// CR 107.1b, 208.3: a bound the checker admits for a measured event
+/// object: fixed, or the source's signed power or toughness (a comparison
+/// keeps the sign), or their sum. Absent when the source has no such stat.
+fn source_bound(source: Option<&Characteristics>, value: &Amount) -> Option<Quantity> {
+    let stat = |stat: &Stat| match stat {
+        Stat::Power => source?.power.clone(),
+        Stat::Toughness => source?.toughness.clone(),
+        Stat::ManaValue => None,
+    };
+    match value {
+        Amount::Fixed { value } => Some(value.clone()),
+        Amount::SignedStatOf {
+            object: Ref::Source,
+            stat: s,
+        }
+        | Amount::StatOf {
+            object: Ref::Source,
+            stat: s,
+        } => stat(s),
+        Amount::Sum { terms } => terms.iter().try_fold(Quantity::zero(), |mut total, term| {
+            total.add(&source_bound(source, term)?);
+            Some(total)
+        }),
+        _ => None,
+    }
+}
+
+/// CR 603.4, 608.2h: check the linked payment again on resolution.
 fn entry_paid_cost(
     txn: &RulesTxn,
     read: &TriggerRead<'_>,
     identity: &str,
 ) -> Result<Quantity, String> {
-    let TriggerEventWitness::ZoneChange { member, change, .. } = read.witness else {
-        return Ok(Quantity::zero());
-    };
-    if change.successor != read.source {
+    if !matches!(read.witness, TriggerEventWitness::ZoneChange { change, .. } if change.successor == read.source)
+    {
         return Ok(Quantity::zero());
     }
-    let Some(spell) = txn.state.rules.history.entry_completion(member, change)? else {
-        return Ok(Quantity::zero());
+    let count = if read.stage == TriggerStage::Resolution && txn.is_battlefield_object(read.source)
+    {
+        history_query::payments(txn, txn.current(read.source)?, identity, None)?
+    } else {
+        let at_match = (read.stage == TriggerStage::Match)
+            .then_some(read.key)
+            .flatten();
+        history_query::payments(txn, &read.last_known.restored_object(), identity, at_match)?
     };
-    let source = ObjectId {
-        face: read
-            .key
-            .map_or(read.source.face, copiable_identity::ValuesKey::face),
-        ..read.source
-    };
-    let (definition, face) =
-        history_query::completion_owner(txn, source, read.last_known.face_down.is_some())?;
-    Ok(Quantity::from(i64::from(
-        spell.costs.oracle_id == definition.oracle_id
-            && spell.costs.face == face
-            && spell.costs.selected.iter().any(|paid| paid == identity),
-    )))
+    Ok(Quantity::from(i64::from(count > Quantity::zero())))
 }
 
 /// The committed cast a trigger's event witnessed. CR 603.4, 608.2h: a cast
@@ -1066,7 +1187,12 @@ impl Walk<'_, '_, '_> {
         }
         let rest = Pred(rest);
         let source = self.source();
-        let identity = |r: &Ref| (*r == Ref::Source).then_some(source).flatten();
+        let identity = |r: &Ref| match r {
+            Ref::Source => source,
+            // CR 301.5a: a battlefield rule names the current host only.
+            Ref::AttachedTo => txn.current(source?).ok()?.attached_to?.object(),
+            _ => None,
+        };
         Ok(txn
             .state
             .rules
@@ -1080,7 +1206,15 @@ impl Walk<'_, '_, '_> {
             })
             .filter(|o| controller.is_none_or(|c| o.controller == c))
             .filter(|o| hosts.iter().all(|host| o.is_attached_to(*host)))
-            .filter(|o| triggers::holds(&rest, Some(&txn.object_facts(o)), you, o.id, &identity))
+            .filter(|o| {
+                triggers::holds(
+                    &rest,
+                    Some(&txn.object_facts(o)),
+                    you.into(),
+                    o.id,
+                    &identity,
+                )
+            })
             .map(|o| o.id)
             .collect())
     }
@@ -1098,7 +1232,7 @@ impl Walk<'_, '_, '_> {
             .filter(|o| {
                 let facts = txn.object_facts(o);
                 o.zone == (Zone::Graveyard { owner })
-                    && !facts.is_token()
+                    && facts.is_token() == Tri::No
                     && query::matches_pred(&facts, you, filter) == Tri::Yes
             })
             .collect())
@@ -1128,7 +1262,7 @@ impl Walk<'_, '_, '_> {
                     .filter(|o| {
                         let facts = txn.object_facts(o);
                         matches!(o.zone, Zone::Graveyard { .. })
-                            && !facts.is_token()
+                            && facts.is_token() == Tri::No
                             && query::matches_pred(&facts, you, filter) == Tri::Yes
                     })
                     .count()
@@ -1151,7 +1285,7 @@ impl Walk<'_, '_, '_> {
                     .count()
             }
             // CR 607.2a, 400.7: the cards linked to the activation's source.
-            SetExpr::LinkedExile {} if matches!(self.ctx, CondCtx::Activation { .. }) => txn
+            SetExpr::LinkedExile { .. } if matches!(self.ctx, CondCtx::Activation { .. }) => txn
                 .linked_cards(self.source().ok_or("linked exile read has no source")?)
                 .len(),
             _ => return Err("condition set has no current-state reader".into()),
@@ -1235,27 +1369,16 @@ impl Walk<'_, '_, '_> {
             Amount::Devotion { player, colors } if matches!(self.ctx, CondCtx::Rule { .. }) => {
                 txn.devotion(self.one_player(player)?, colors)?
             }
-            // CR 208.1, 208.3: total power of the matching creatures. Admission
-            // requires a filter that admits only creatures (`kir/condition.rs`),
-            // so every member has power; a missing one is an invariant break.
+            // CR 208.1, 208.3: total power or toughness of the matching
+            // permanents.
             Amount::Total {
                 set:
                     SetExpr::Matching {
                         zone: ZoneExpr::Battlefield,
                         filter,
                     },
-                stat: Stat::Power,
-            } => {
-                let mut total = Quantity::zero();
-                for object in self.board(filter)? {
-                    total.add(
-                        &txn.characteristics(object)?
-                            .power
-                            .ok_or("missing battlefield creature power")?,
-                    );
-                }
-                total
-            }
+                stat: stat @ (Stat::Power | Stat::Toughness),
+            } => txn.total_stat(self.board(filter)?, *stat)?,
             // CR 202.3: the greatest mana value among the matching
             // permanents; zero when none match.
             greatest @ Amount::Greatest { .. }
@@ -1267,7 +1390,11 @@ impl Walk<'_, '_, '_> {
                     stat,
                 )) = greatest.greatest_stat() =>
             {
-                txn.greatest_stat(self.board(filter)?, stat)?
+                txn.extreme_stat(
+                    self.board(filter)?,
+                    stat,
+                    mtg_contracts::kir::Extremum::Greatest,
+                )?
             }
             // CR 107.1b, 208.3, 613.4: negative and positive derived
             // powers both contribute one value, however many objects share it.
@@ -1298,15 +1425,17 @@ impl Walk<'_, '_, '_> {
                     },
                 characteristic: DistinctCharacteristic::CardType,
             } => {
-                let mut types = [false; Kind::CARD_TYPES.len()];
-                for o in self.graveyard(of, filter)? {
-                    let facts = txn.object_facts(o);
-                    let c = facts.derived().ok_or("graveyard card characteristics")?;
-                    for kind in std::iter::once(c.kind).chain(c.additional_types.iter().copied()) {
-                        types[kind.card_type_index()] = true;
-                    }
-                }
-                quantity(types.iter().filter(|t| **t).count())?
+                let cards = self
+                    .graveyard(of, filter)?
+                    .into_iter()
+                    .map(|o| {
+                        txn.object_facts(o)
+                            .derived()
+                            .map(std::borrow::Cow::into_owned)
+                            .ok_or("graveyard card characteristics")
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                crate::engine::effects::distinct_values(DistinctCharacteristic::CardType, &cards)?
             }
             // CR 608.2h, 702.30a: the source's current control interval, or
             // the interval it had as it departed. Absent when the player
@@ -1331,6 +1460,10 @@ impl Walk<'_, '_, '_> {
                     return Ok(None);
                 };
                 Quantity::from_u64(held)
+            }
+            // CR 903.4f: read only as an activation's locked life cost.
+            Amount::CommanderIdentityColors { .. } => {
+                return Err("commander identity colors outside an activation's life cost".into());
             }
             _ => return Err("condition amount has no current-state reader".into()),
         }))

@@ -13,12 +13,23 @@
 use super::*;
 use crate::{
     AcceptedArchive, Capability, ChosenCostAction, Definition, FunctioningZone, Instruction,
-    SpellProgram, TriggerCondition,
+    SpellProgram,
 };
 
 mod executes;
 pub use executes::Route as TargetRoute;
-pub(super) use executes::{activation_surfaces, validate_resolution_targets};
+pub(crate) use executes::labels_fit;
+#[doc(hidden)]
+pub fn check_executes_program(
+    p: &SpellProgram,
+    context: Context,
+    zone: FunctioningZone,
+    event: Option<&EventPattern>,
+    announced_x: bool,
+) -> Result<(), String> {
+    executes::program(p, context, zone, event, announced_x)
+}
+pub(super) use executes::validate_resolution_targets;
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
 /// non-kernel surface has an executor ([`executes`]) and every kernel node
@@ -148,6 +159,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::TransformingDoubleFacedV1
         | C::SplitV1
         | C::AdventurerV1
+        | C::PreparationV1
         | C::TransformSourceV1
         | C::PhaseOutV1
         | C::FaceDownCastV1
@@ -167,6 +179,9 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::MinusOneCountersV1
         | C::KeywordCountersV1
         | C::StunCountersV1
+        | C::ShieldCountersV1
+        | C::StaticDestructionReplacementV1
+        | C::FinalityCountersV1
         | C::SagaV1
         | C::NamedCountersV1 => Tiers::EXECUTES,
         C::CastArtifactV1
@@ -195,6 +210,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::BasicLandwalkV1
         | C::EvasionKeywordsV1
         | C::FixedColorProtectionV1
+        | C::QualityProtectionV1
         | C::CastHistoryV1
         | C::CastManaValueSweepV1
         | C::CastTriggerV1
@@ -259,6 +275,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::PopulateV1
         | C::PermanentCopyTokensV1
         | C::FlankingV1
+        | C::DecayedV1
         | C::PlayerCountersV1
         | C::RegenerationShieldV1
         | C::ResolvedMoveReplacementV1
@@ -297,12 +314,14 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::InterveningIfV1
         | C::ResolutionTriggerV1
         | C::EventTriggerV1
+        | C::StateTriggerV1
         | C::TriggerTurnHistoryV1
         | C::TriggerEventConditionV1
         | C::SacrificeSourceV1
         | C::OpeningHandActionV1
         | C::HandExileV1
         | C::SuspendV1
+        | C::LevelCountersV1
         | C::TimeCountersV1 => Tiers::EXECUTES,
     }
 }
@@ -326,21 +345,62 @@ pub(crate) fn activation_cost_object(a: &crate::ActivatedAbility) -> bool {
 /// declared capabilities. Every instruction still checks in its own context
 /// when another program or cast path already limits the result to Executes.
 fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
+    let mut tiers = ability_execution_tiers(d)?;
+    executes::surfaces(d).map_err(KirError::Unaudited)?;
+    if !reviewed_cast_and_activation_paths(d) {
+        tiers = Tiers::EXECUTES;
+    }
+    for face in d.back_face.iter().chain(&d.fused) {
+        tiers = tiers.meet(definition_execution_tiers(face)?);
+    }
+    // CR 709.5: a Room's lock states execute as its halves do.
+    for state in d
+        .room
+        .iter()
+        .flat_map(|room| [&room.locked, &room.unlocked])
+    {
+        tiers = tiers.meet(definition_execution_tiers(state)?);
+    }
+    Ok(tiers)
+}
+
+/// CR 111.3, 602.2, 603.1, 605.3: a token recipe's abilities check as the
+/// same abilities printed on a permanent: their programs, mana rows,
+/// activation and trigger surfaces, and statics (CR 111.4). A token has no
+/// printed card shell.
+pub(super) fn token_ability_tiers(d: &Definition) -> Result<Tiers, KirError> {
+    let tiers = ability_execution_tiers(d)?;
+    executes::ability_surfaces(d).map_err(KirError::Unaudited)?;
+    for a in &d.static_abilities {
+        a.validate_static(d).map_err(KirError::Unaudited)?;
+    }
+    Ok(tiers)
+}
+
+/// The kernel programs and mana rows of a face's abilities, each checked in
+/// its own context.
+fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     let mut tiers = Tiers::ALL;
     let mut add = |p: &SpellProgram,
                    context: Context,
                    source_zone: FunctioningZone,
-                   event: Option<&TriggerCondition>,
+                   event: Option<&EventPattern>,
                    announced_x: bool,
                    single_cost_object: bool,
+                   exiles_graveyard_source: bool,
                    chosen_counter_removal: bool,
                    granted: bool,
                    in_combat: bool,
                    linked_type: bool|
      -> Result<(), KirError> {
         let env = Env {
+            linked_costs: d
+                .spell
+                .as_ref()
+                .map_or(&[], |p| &p.optional_additional_costs),
             in_combat,
             linked_type,
+            aura: d.characteristics.subtypes.iter().any(|s| s == "Aura"),
             context,
             source_zone,
             targets: &p.targets,
@@ -348,7 +408,9 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             // CR 107.3a, 602.2b: a spell or an activated ability announces
             // its own X.
             announced_x,
+            divided: p.division.is_some(),
             single_cost_object,
+            exiles_graveyard_source,
             chosen_counter_removal,
             granted,
         };
@@ -369,6 +431,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             false,
             false,
             false,
+            false,
         )?;
     }
     for a in &d.activated {
@@ -378,12 +441,14 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.x_mana > 0,
+                a.announces_x(),
                 activation_cost_object(a),
+                a.cost
+                    .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD),
                 a.cost.chosen_counter_removal().is_some(),
                 false,
                 a.only_in_combat(),
-                false,
+                super::statics::entry_choice(d, false),
             )?;
         }
     }
@@ -393,8 +458,9 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 p,
                 Context::Triggered,
                 a.functioning_zone,
-                Some(&a.condition),
+                a.condition.event(),
                 d.trigger_reads_x(a),
+                false,
                 false,
                 false,
                 false,
@@ -413,8 +479,10 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.x_mana > 0,
+                a.announces_x(),
                 activation_cost_object(a),
+                a.cost
+                    .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD),
                 false,
                 true,
                 a.only_in_combat(),
@@ -431,7 +499,8 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 p,
                 Context::Triggered,
                 a.functioning_zone,
-                Some(&a.condition),
+                a.condition.event(),
+                false,
                 false,
                 false,
                 false,
@@ -478,15 +547,11 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                     mana_ability_tiers(a)?;
                     tiers = Tiers::EXECUTES;
                 }
+                if matches!(change, Change::AbilitiesOf { .. }) {
+                    tiers = Tiers::EXECUTES;
+                }
             }
         }
-    }
-    executes::surfaces(d).map_err(KirError::Unaudited)?;
-    if !reviewed_cast_and_activation_paths(d) {
-        tiers = Tiers::EXECUTES;
-    }
-    if let Some(back) = &d.back_face {
-        tiers = tiers.meet(definition_execution_tiers(back)?);
     }
     Ok(tiers)
 }
@@ -513,6 +578,7 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
         && !d.delve
         && d.flashback.is_none()
         && d.graveyard_costs.is_empty()
+        && d.play_permission_cost().is_none()
         && d.face_down.is_none()
         && !d.retrace
         && d.escape.is_none()
@@ -539,7 +605,7 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
 }
 
 fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
-    a.x_mana == 0
+    !a.announces_x()
         && a.hybrid_mana.is_empty()
         && a.restriction.is_none()
         && !crate::cycling::typecycling_activation(a)
@@ -550,7 +616,7 @@ fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
         && (a.cost.life().is_none() || a.cost.tap_life_sacrifice())
         && a.cost.chosen().is_none_or(|cost| {
             cost.action == ChosenCostAction::Sacrifice
-                && cost.count == 1
+                && cost.fixed_count() == Some(1)
                 && cost.filter.0.iter().any(|atom| {
                     matches!(
                         atom,

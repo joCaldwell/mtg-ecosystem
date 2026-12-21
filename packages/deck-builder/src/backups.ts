@@ -1,12 +1,12 @@
 import { backup, Database } from "./sqlite.ts";
-import { createReadStream, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { DATA_DIR, DEFAULT_DB_PATH, openDb } from "./db.ts";
 import { acquireJobLock } from "./jobs.ts";
 import { acquireProcessLock } from "./process-lock.ts";
+import { s3Store, type BucketObject } from "./s3-store.ts";
 
-type BucketObject = { Key?: string; LastModified?: Date };
 type BackupStore = { upload(file: string, key: string): Promise<void>; list(): Promise<BucketObject[]>; remove(keys: string[]): Promise<void>; close(): void };
 
 // The newest snapshot of each of the latest 14 UTC days, plus the newest
@@ -32,33 +32,6 @@ function expiredBackupKeys(objects: BucketObject[], now: Date): string[] {
   return snapshots.filter(s => !keep.has(s.key)).map(s => s.key);
 }
 
-async function s3Store(): Promise<BackupStore> {
-  const { S3Client, PutObjectCommand, ListObjectsV2Command, DeleteObjectsCommand } = await import("@aws-sdk/client-s3");
-  const Bucket = process.env.BACKUP_S3_BUCKET!;
-  const client = new S3Client({ endpoint: process.env.BACKUP_S3_ENDPOINT, region: "auto", forcePathStyle: true,
-    credentials: { accessKeyId: process.env.BACKUP_S3_ACCESS_KEY!, secretAccessKey: process.env.BACKUP_S3_SECRET_KEY! } });
-  return {
-    async upload(file, Key) { await client.send(new PutObjectCommand({ Bucket, Key, Body: createReadStream(file), ContentLength: statSync(file).size, ContentType: "application/vnd.sqlite3", IfNoneMatch: "*" })); },
-    async list() {
-      const objects: BucketObject[] = []; let ContinuationToken: string | undefined;
-      do {
-        const page = await client.send(new ListObjectsV2Command({ Bucket, Prefix: "backups/", ContinuationToken }));
-        objects.push(...page.Contents ?? []);
-        ContinuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
-        if (page.IsTruncated && !ContinuationToken) throw new Error("Backup listing was truncated without a continuation token");
-      } while (ContinuationToken);
-      return objects;
-    },
-    async remove(keys) {
-      for (let i = 0; i < keys.length; i += 1000) {
-        const result = await client.send(new DeleteObjectsCommand({ Bucket, Delete: { Objects: keys.slice(i, i + 1000).map(Key => ({ Key })), Quiet: true } }));
-        if (result.Errors?.length) throw new Error("Backup retention deletion failed");
-      }
-    },
-    close() { client.destroy(); },
-  };
-}
-
 /** Online SQLite backup includes committed WAL content. Never copy the .db. */
 export async function backupDatabase(db: Database, dataDir = DATA_DIR, now = new Date(), store?: BackupStore) {
   const dir = join(dataDir, "backups");
@@ -75,8 +48,7 @@ export async function backupDatabase(db: Database, dataDir = DATA_DIR, now = new
   const keys = ["BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_ACCESS_KEY", "BACKUP_S3_SECRET_KEY"] as const;
   if (store || keys.some(k => process.env[k])) {
     if (!store && !keys.every(k => process.env[k])) throw new Error(`S3 backup needs all of ${keys.join(", ")}`);
-    // https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/javascript_s3_code_examples.html
-    const client = store ?? await s3Store();
+    const client = store ?? await s3Store("BACKUP");
     try {
       const key = `backups/${file.split("/").at(-1)}`;
       await client.upload(file, key);

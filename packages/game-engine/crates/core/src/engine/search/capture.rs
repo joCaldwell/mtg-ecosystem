@@ -9,8 +9,8 @@ pub enum CaptureOutcome {
     Rejected(SearchRejection),
 }
 pub struct CaptureWork {
-    executor: Arc<()>,
-    state_token: Arc<()>,
+    executor: u64,
+    state_token: u64,
     viewer: PlayerId,
     query: Option<Box<Work>>,
     context: Option<Box<CapturedSearchContext>>,
@@ -74,7 +74,9 @@ fn classify_search_root(txn: &RulesTxn, viewer: PlayerId) -> Result<(), SearchRe
         || !txn.state.rules.linked_returns.is_empty()
         || !txn.state.rules.combat.is_empty()
         || txn.state.rules.combat_declared
+        || txn.state.rules.combat_entrants
         || !txn.state.rules.combat_defenders.is_empty()
+        || !txn.state.rules.assign_as_unblocked.is_empty()
         || !txn.state.rules.damage_choices.is_empty()
         || !txn.state.rules.commander_returns.is_empty()
         || txn.state.rules.cleanup_repeat
@@ -132,8 +134,8 @@ fn capture_admitted_root(txn: &RulesTxn, viewer: PlayerId, budget: Budget) -> Ca
     };
     txn.resume_search_capture(
         CaptureWork {
-            executor: txn.executor.clone(),
-            state_token: txn.state_token.clone(),
+            executor: txn.executor,
+            state_token: txn.state_token,
             viewer,
             query: Some(Box::new(query)),
             context: None,
@@ -152,9 +154,7 @@ fn resume_search_capture(
     mut work: CaptureWork,
     mut budget: Budget,
 ) -> CaptureOutcome {
-    if !Arc::ptr_eq(&work.executor, &txn.executor)
-        || !Arc::ptr_eq(&work.state_token, &txn.state_token)
-    {
+    if work.executor != txn.executor || work.state_token != txn.state_token {
         return CaptureOutcome::Rejected(SearchRejection::StaleWork);
     }
     while budget.consume() {
@@ -304,12 +304,17 @@ fn capture_unit(
             *held = (*held).max(*looked);
         }
     }
-    let looked: BTreeSet<_> = seat.looked_library.iter().map(|id| id.card).collect();
+    // CR 400.2, 701.20e: what this seat remembers, not a live look grant
+    // (CR 401.5), which the sampled world derives again.
+    let looked: BTreeSet<_> = seat
+        .looked_library
+        .union(&seat.public_tucked_cards)
+        .map(|id| id.card)
+        .collect();
     data.known_library_tops = txn
         .known_library_positions(w.viewer)
         .map_err(invariant)?
         .into_iter()
-        .filter(|row| row.library_owner != w.viewer)
         .filter(|row| {
             txn.state
                 .rules

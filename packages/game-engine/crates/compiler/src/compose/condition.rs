@@ -89,8 +89,8 @@ pub(crate) struct Site<'a> {
     /// CR 603.2: the event that must supply any accounted event role.
     pub(crate) event_pattern: Option<&'a kir::EventPattern>,
     pub(crate) set: &'a SetAt<'a>,
-    /// Any other printed amount the site reads.
-    pub(crate) amount: &'a dyn Fn(&ast::Amount) -> Result<kir::Amount, Failure>,
+    /// Any other printed amount the site reads, printed at the given path.
+    pub(crate) amount: &'a dyn Fn(&str, &ast::Amount) -> Result<kir::Amount, Failure>,
     /// A rejection naming the unread form.
     pub(crate) reject: &'a dyn Fn(&str) -> Failure,
     /// The objects the site binds to printed mentions.
@@ -188,6 +188,16 @@ fn lower_clause(
         return Ok(query.compare(cmp, value));
     }
     Ok(match clause {
+        // CR 508.5, 603.4: compare the individual attack's defender at
+        // both checks of the intervening condition.
+        C::IsDefendingPlayer(test)
+            if site.event_pattern.is_some() && matches!(*test.who, ast::PlayerRef::You(_)) =>
+        {
+            Cond::Among {
+                player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+                players: player(site, &format!("{path}/who"), &test.who)?,
+            }
+        }
         // CR 505.1: whose turn it is.
         C::YourTurn(_) => Cond::Among {
             player: PlayerExpr::active(),
@@ -305,8 +315,27 @@ fn lower_clause(
                 // CR 208.1, 107.4: "if this creature's power is N or greater".
                 ast::Amount::Attribute(attribute) => {
                     let ast::AmountAttribute { of, attribute } = attribute.as_ref();
-                    require(site, crate::references::names_source(of), "attribute")?;
                     let value = kir::Amount::fixed(n);
+                    // CR 608.2h: a mentioned object's power or toughness,
+                    // read through the object the resolution binds.
+                    if !crate::references::names_source(of)
+                        && site.at == ReadAt::Resolution
+                        && let Some(object) = site.object
+                    {
+                        return Ok(Cond::Satisfies {
+                            object: object(&format!("{path}/value/of"), of, false)?,
+                            filter: kir::Pred(vec![match attribute {
+                                ast::PropertyConstraintProperty::Power => {
+                                    Atom::Power { cmp, value }
+                                }
+                                ast::PropertyConstraintProperty::Toughness => {
+                                    Atom::Toughness { cmp, value }
+                                }
+                                _ => return Err(reject("attribute")),
+                            }]),
+                        });
+                    }
+                    require(site, crate::references::names_source(of), "attribute")?;
                     source(kir::Pred(vec![match attribute {
                         ast::PropertyConstraintProperty::Power => Atom::Power { cmp, value },
                         ast::PropertyConstraintProperty::Toughness => {
@@ -315,7 +344,7 @@ fn lower_clause(
                         _ => return Err(reject("attribute")),
                     }]))
                 }
-                value => fixed_compare(amount(site, value)?, cmp, n),
+                value => fixed_compare(amount(site, &format!("{path}/value"), value)?, cmp, n),
             }
         }
         // CR 400.1: the cards in a zone or the permanents matching a filter.
@@ -333,22 +362,48 @@ fn lower_clause(
         // CR 402.3: a player's hand size is public.
         C::CardsInHand(hand) => {
             let ast::ConditionCardsInHand { who, comparison } = hand.as_ref();
+            let hand_size = |of| kir::Amount::Count {
+                set: kir::SetExpr::Matching {
+                    zone: kir::ZoneExpr::Hand { of },
+                    filter: kir::Pred::default(),
+                },
+            };
+            if let ast::Amount::Count(count) = comparison.value.as_ref() {
+                let of = &count.of;
+                require(
+                    site,
+                    site.at == ReadAt::Resolution
+                        && present_fields(of) == ["cls", "zone"]
+                        && of.cls == Some(ast::ObjectFilterCls::Card)
+                        && of
+                            .zone
+                            .as_deref()
+                            .is_some_and(|z| is_zone(z, ast::Zone::Hand, true)),
+                    "comparison",
+                )?;
+                return measured(site, path, who, comparison.op, |player| {
+                    Ok(hand_size(player))
+                });
+            }
             let (cmp, n) = compared(site, comparison)?;
             fixed_compare(
-                kir::Amount::Count {
-                    set: kir::SetExpr::Matching {
-                        zone: kir::ZoneExpr::Hand {
-                            of: player(site, &format!("{path}/who"), who)?,
-                        },
-                        filter: kir::Pred::default(),
-                    },
-                },
+                hand_size(player(site, &format!("{path}/who"), who)?),
                 cmp,
                 n,
             )
         }
         C::LifeTotal(life) => {
             let ast::ConditionLifeTotal { who, comparison } = life.as_ref();
+            if let ast::Amount::LifeTotal(total) = comparison.value.as_ref() {
+                require(
+                    site,
+                    site.at == ReadAt::Resolution && matches!(*total.of, ast::PlayerRef::You(_)),
+                    "comparison",
+                )?;
+                return measured(site, path, who, comparison.op, |player| {
+                    Ok(kir::Amount::LifeOf { player })
+                });
+            }
             if matches!(
                 who.as_ref(),
                 ast::PlayerRef::APlayer(_) | ast::PlayerRef::AnOpponent(_)
@@ -521,14 +576,16 @@ fn lower_clause(
                 },
             }
         }
-        // CR 726.3: "you're the monarch", "an opponent is the monarch",
-        // "there is no monarch". Only the monarch has state; the other
-        // designations reject until theirs exists.
+        // CR 726.3, 702.131c: test membership, even for a single holder.
         C::Designation(held) => {
             let ast::ConditionDesignation { who, designation } = held.as_ref();
             let designation = match designation {
                 ast::PlayerDesignation::Monarch => kir::PlayerDesignation::Monarch,
-                other => return Err(reject(&format!("designation:{}", other.as_str()))),
+                ast::PlayerDesignation::CitySBlessing => kir::PlayerDesignation::CitysBlessing,
+                other @ (ast::PlayerDesignation::Initiative
+                | ast::PlayerDesignation::EnduringStory) => {
+                    return Err(reject(&format!("designation:{}", other.as_str())));
+                }
             };
             Cond::Designated {
                 designation,
@@ -542,6 +599,20 @@ fn lower_clause(
                 && crate::compose::attachment_status(&status.status).is_some() =>
         {
             attached(site, path, status)?
+        }
+        // CR 110.5, 608.2h: a mentioned object's tap or combat status.
+        C::Status(status)
+            if site.at == ReadAt::Resolution
+                && status.time.is_none()
+                && !crate::references::names_source(&status.what)
+                && let Some(object) = site.object =>
+        {
+            Cond::Satisfies {
+                object: object(&format!("{path}/what"), &status.what, false)?,
+                filter: kir::Pred(vec![
+                    status_atom(&status.status).ok_or_else(|| reject("status"))?,
+                ]),
+            }
         }
         // CR 110.5, 506.4: the source's tap or combat status.
         C::Status(status) => source(kir::Pred(vec![
@@ -708,35 +779,10 @@ fn control_count(
         {
             return Err(reject());
         }
-        let opponents = matches!(who, ast::PlayerRef::AnOpponent(_));
-        // CR 102.2-102.3: each opponent in turn, bound while the comparison
-        // is read.
-        let member = opponents.then(|| site.vars.bind());
-        let them = if let Some(member) = &member {
-            PlayerExpr::Is {
-                who: kir::Ref::BoundVar { id: member.id() },
-            }
-        } else {
-            player(site, &format!("{path}/who"), who)?
-        };
-        let count = |player| -> Result<kir::Amount, Failure> {
+        return measured(site, path, who, comparison.op, |player| {
             Ok(kir::Amount::Count {
                 set: (site.set)(of, Some(player))?,
             })
-        };
-        let more = not(Cond::Compare {
-            left: count(them)?,
-            cmp: Cmp::AtMost,
-            right: count(site.you.clone())?,
-        });
-        return Ok(if let Some(member) = member {
-            Cond::AnyPlayer {
-                var: member.id(),
-                players: PlayerExpr::opponents_of(site.you.clone()),
-                condition: Box::new(more),
-            }
-        } else {
-            more
         });
     }
     let (cmp, n) = compared(site, comparison)?;
@@ -798,7 +844,7 @@ fn board_pred(
 }
 
 /// A printed amount compared against a fixed bound.
-fn amount(site: &Site<'_>, value: &ast::Amount) -> Result<kir::Amount, Failure> {
+fn amount(site: &Site<'_>, path: &str, value: &ast::Amount) -> Result<kir::Amount, Failure> {
     let reject = |what: &str| (site.reject)(what);
     Ok(match value {
         ast::Amount::Fixed(n) => kir::Amount::fixed(n.value),
@@ -856,7 +902,7 @@ fn amount(site: &Site<'_>, value: &ast::Amount) -> Result<kir::Amount, Failure> 
                 characteristic: kir::DistinctCharacteristic::CardType,
             }
         }
-        other => (site.amount)(other)?,
+        other => (site.amount)(path, other)?,
     })
 }
 
@@ -962,14 +1008,18 @@ fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
     if !crate::references::names_source(what) {
         return None;
     }
-    match status.as_str() {
+    status_atom(status)
+}
+
+fn status_atom(status: &str) -> Option<Atom> {
+    match status {
         "monstrous" => Some(Atom::Designated {
             designation: kir::ObjectDesignation::Monstrous,
         }),
         "goaded" => Some(Atom::Designated {
             designation: kir::ObjectDesignation::Goaded,
         }),
-        "attacking" => Some(Atom::Attacking),
+        "attacking" => Some(Atom::Attacking { defender: None }),
         "blocking" => Some(Atom::Blocking),
         "tapped" => Some(Atom::Tapped),
         "untapped" => Some(Atom::Untapped),
@@ -1018,6 +1068,83 @@ fn fixed_compare(left: kir::Amount, cmp: Cmp, n: Quantity) -> Cond {
         cmp,
         right: kir::Amount::fixed(n),
     }
+}
+
+/// CR 102.2–3, 608.2c,h: compare one player's measure with yours.
+/// An indefinite player ranges over the domain,
+/// whereas "that player" names the account's earlier choice.
+fn measured(
+    site: &Site<'_>,
+    path: &str,
+    who: &ast::PlayerRef,
+    op: ast::ComparisonOp,
+    read: impl Fn(PlayerExpr) -> Result<kir::Amount, Failure>,
+) -> Result<Cond, Failure> {
+    use crate::resolution::{RefEntry, ResolvedRef};
+    use ast::ComparisonOp::*;
+    let domain = match who {
+        ast::PlayerRef::APlayer(_) if site.at == ReadAt::Resolution => Some(PlayerExpr::EachPlayer),
+        ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::opponents_of(site.you.clone())),
+        _ => None,
+    };
+    let member = domain.map(|players| (players, site.vars.bind()));
+    let subject = if let Some((_, var)) = &member {
+        PlayerExpr::Is {
+            who: kir::Ref::BoundVar { id: var.id() },
+        }
+    } else if site.at == ReadAt::Resolution
+        && matches!(who, ast::PlayerRef::ThatPlayer(_))
+        && let Some(crate::references::Resolved {
+            entry: RefEntry::Ref(row),
+        }) = crate::references::player(who)
+        && let ResolvedRef::BoundVar(bound) = row.r#ref.as_ref()
+        && let Some(id) = site.vars.opponent_at(&bound.id)
+    {
+        PlayerExpr::Is {
+            who: kir::Ref::BoundVar { id },
+        }
+    } else {
+        player(site, &format!("{path}/who"), who)?
+    };
+    let mut left = read(subject)?;
+    let mut right = read(site.you.clone())?;
+    let test = if site.at == ReadAt::Resolution {
+        // CR 107.1b: use the next integer for a strict bound. Keep both
+        // reads positive in the condition tree so absence stays unknown.
+        let cmp = match op {
+            Ge => Cmp::AtLeast,
+            Le => Cmp::AtMost,
+            Eq => Cmp::Exactly,
+            Gt | Lt => {
+                if op == Lt {
+                    std::mem::swap(&mut left, &mut right);
+                }
+                right = kir::Amount::Sum {
+                    terms: vec![right, kir::Amount::fixed(1)],
+                };
+                Cmp::AtLeast
+            }
+        };
+        Cond::Compare { left, cmp, right }
+    } else {
+        // CR 603.4, 611.3a: outside resolution only control_count calls
+        // this helper. Both battlefield counts are always present and
+        // these sites read counts directly, without arithmetic.
+        require(site, op == Gt, "comparison")?;
+        not(Cond::Compare {
+            left,
+            cmp: Cmp::AtMost,
+            right,
+        })
+    };
+    Ok(match member {
+        Some((players, var)) => Cond::AnyPlayer {
+            var: var.id(),
+            players,
+            condition: Box::new(test),
+        },
+        None => test,
+    })
 }
 
 /// A fixed non-negative amount.

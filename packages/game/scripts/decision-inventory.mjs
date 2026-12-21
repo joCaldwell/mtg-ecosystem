@@ -38,17 +38,16 @@ const ast = ts.createSourceFile('controls.ts', controls, ts.ScriptTarget.Latest,
 function variants(definitions, name, tag) {
   return definitions[name].oneOf.map(row=>row.properties[tag].const).sort();
 }
-const {definitions: visible}=schema.resume;
-const {definitions: command}=schema.command;
-const shapes=variants(visible,'Shape','shape');
-const answers=variants(command,'Answer','answer');
+const defs = schema.$defs;
+const shapes = variants(defs, 'Shape', 'shape');
+const answers = variants(defs, 'Answer', 'answer');
 for (const fn of ['decisionSurface', 'answerFor']) {
   const declaration = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === fn);
   const dispatch = declaration?.body.statements.find((node) => ts.isSwitchStatement(node));
   const cases = dispatch?.caseBlock.clauses.map((clause) => clause.expression?.text).sort();
   if (JSON.stringify(cases) !== JSON.stringify(shapes)) throw Error('Incomplete shape dispatch in ' + fn);
 }
-// Cancel is offered alongside a shape, never as a shape of its own.
-const expectedAnswers = ['cancel', ...new Set(shapes.map(shape => shape === 'combat_distribute' ? 'distribute' : shape))].sort();
+// Cancel and Back are offered alongside a shape, never as shapes of their own.
+const expectedAnswers = ['back', 'cancel', ...new Set(shapes.map(shape => shape === 'combat_distribute' ? 'distribute' : shape))].sort();
 if (JSON.stringify(expectedAnswers) !== JSON.stringify(answers)) throw Error('Shape and answer families differ');
 console.log('Qualified inventory: ' + shapes.length + ' shapes, ' + answers.length + ' answers');

@@ -10,7 +10,8 @@ use std::collections::BTreeMap;
 /// The pool is a lower bound. Ambiguous sources keep a failed payment unknown:
 /// restricted units depend on the payment, printed mana can have costs or
 /// riders, and tokens need not have catalog rows.
-pub(super) fn intrinsic_supply(
+#[doc(hidden)]
+pub fn intrinsic_supply(
     catalog: &Catalog,
     view: &PermittedView,
 ) -> (BTreeMap<Color, Quantity>, bool) {
@@ -40,7 +41,7 @@ pub(super) fn intrinsic_supply(
             || !ch.has_type(CardKind::Land)
             || ch.has_type(CardKind::Creature)
                 && !object.attack_ready
-                && !object.keywords.contains(&KeywordAbility::Haste)
+                && !object.has_keyword_ability(KeywordAbility::Haste)
         {
             continue;
         }
@@ -80,11 +81,14 @@ pub(super) fn funding(
                 // CR 113.10a: a granted ability's grantor is priced by the
                 // exact rules decision.
                 Action::ActivateAbility { .. } => return 2,
-                // The exact rules decision prices a face-down cast and the
-                // special actions (CR 116.2b, 702.37a, e, 702.143a).
+                // The exact rules decision prices a face-down or fused cast
+                // and the special actions (CR 116.2b, 702.37a, e, 702.102c,
+                // 702.143a).
                 Action::CastFaceDown { .. }
+                | Action::CastFused { .. }
                 | Action::TurnFaceUp { .. }
-                | Action::ExileFromHand { .. } => return 2,
+                | Action::ExileFromHand { .. }
+                | Action::UnlockDoor { .. } => return 2,
                 _ => return 1,
             };
             let Some(obj) = v.objects.iter().find(|obj| &obj.handle == h) else {
@@ -106,7 +110,13 @@ pub(super) fn funding(
                     ..
                 } => match obj.gained_abilities.get(*index as usize) {
                     Some(gained) if gained.face.is_front() => {
-                        (gained.oracle_id.as_str(), gained.index)
+                        match gained.location {
+                            mtg_view::GainedAbilityLocation::Printed { index } => {
+                                (gained.oracle_id.as_str(), index)
+                            }
+                            // The exact decision prices a quoted activation.
+                            mtg_view::GainedAbilityLocation::Exception { .. } => return 2,
+                        }
                     }
                     _ => return 2,
                 },
@@ -143,14 +153,12 @@ pub(super) fn funding(
                         _ => def.characteristics.mana_cost.clone(),
                     };
                     if matches!(obj.zone, Zone::Command { .. })
-                        && let Some(n) = v
+                        && let Some(commander) = v
                             .commanders
                             .iter()
                             .find(|r| r.history.owner == v.viewer && r.oracle_id == obj.oracle_id)
-                            .and_then(|r| r.history.command_casts.get(&v.viewer))
                     {
-                        cost.generic.add(n);
-                        cost.generic.add(n);
+                        cost.generic.add(&commander.next_tax);
                     }
                     if let Some(printed) = &def.alternative_cost
                         && matches!(obj.zone, Zone::Hand { .. } | Zone::Command { .. })
@@ -202,30 +210,4 @@ pub(super) fn funding(
             }
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::catalog::ObservationCatalog;
-    use mtg_contracts::{CURRENT_IR_VERSION, RULES_EDITION, RULES_SHA256, RestrictedMana};
-    use std::sync::Arc;
-
-    #[test]
-    fn restricted_mana_leaves_intrinsic_supply_incomplete() {
-        let cat = ObservationCatalog::new(Arc::new(Catalog {
-            schema_version: CURRENT_IR_VERSION,
-            rules_edition: RULES_EDITION.into(),
-            rules_sha256: RULES_SHA256.into(),
-            definitions: vec![],
-        }));
-        let pool = BTreeMap::from([(Color::C, 2.into())]);
-        let turn = serde_json::to_string(&TurnState::new(1, TurnStep::PrecombatMain)).unwrap();
-        let raw = r#"{"viewer":0,"active":0,"turn_owner":0,"turn":$T,"live_turn_order":[0],"commanders":[],"priority":0,"objects":[],"stack":[],"players":[{"player":0,"status":"live","life":"40","mana":{"C":"2"},"restricted_mana":[],"hand_count":0,"library_count":0,"graveyard":[],"exile":[],"library_shuffles":0,"poison_counters":"0","energy_counters":"0","monarch":false,"restrictions":[]}],"effects":[],"combat":[]}"#;
-        let mut view: PermittedView = serde_json::from_str(&raw.replace("$T", &turn)).unwrap();
-        assert_eq!(intrinsic_supply(&cat, &view), (pool.clone(), true));
-        let rm: RestrictedMana = serde_json::from_str(r#"{"restriction":{"permit":[{"purchase":"activation","source":[],"battlefield":false}]},"color":"U","amount":"1"}"#).unwrap();
-        view.players[0].restricted_mana.push(rm);
-        assert_eq!(intrinsic_supply(&cat, &view), (pool, false));
-    }
 }

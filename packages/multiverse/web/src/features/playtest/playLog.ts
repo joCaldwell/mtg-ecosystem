@@ -63,6 +63,27 @@ export function lineText(parts: readonly LogPart[]): string {
   return parts.map((part) => (typeof part === "string" ? part : part.name)).join("");
 }
 
+/** An entry's cards by name. A nameless card, such as a copy of a face-down
+ * permanent, is described by what everyone sees of it, never as an empty name. */
+const chipsOf = (session: Session, entry: LogEntry): LogPart[] => (entry.cards ?? []).map((oracle) => {
+  const card = session.cards[oracle];
+  if (card?.name) return { oracle, name: card.name };
+  return card?.power != null && card.toughness != null
+    ? `a nameless ${card.power}/${card.toughness} ${(card.type_line || "card").toLowerCase()}` : "a card";
+});
+/** A line that lists several cards after its words, as the log panel opens
+ * it: the words, and each different card with how many of it. */
+export function listedCards(session: Session, line: LogLine): { head: LogPart[]; cards: { card: LogPart; n: number }[] } | null {
+  const at = line.parts.indexOf(": ");
+  if (at < 0 || !line.entry || line.entry.kind === "target") return null;
+  const cards = new Map<string, { card: LogPart; n: number }>();
+  for (const card of chipsOf(session, line.entry)) {
+    const key = typeof card === "string" ? card : card.oracle, n = cards.get(key)?.n ?? 0;
+    cards.set(key, { card, n: n + 1 });
+  }
+  return { head: line.parts.slice(0, at), cards: [...cards.values()] };
+}
+
 const MAX_NAMES = 5;
 /** The cards an entry acted on: one named card in the sentence; several as
  * a count, listed after a colon; unnamed cards as a count, their public
@@ -70,15 +91,9 @@ const MAX_NAMES = 5;
 function subject(session: Session, entry: LogEntry, bare = false): { inline: LogPart[]; list: LogPart[]; listed: boolean } {
   const n = entry.count ?? entry.cards?.length ?? 0;
   if (entry.cards?.length) {
-    // A nameless card, such as a copy of a face-down permanent, is described
-    // by what everyone sees of it, never as an empty name.
-    const chips: LogPart[] = entry.cards.map((oracle) => {
-      const card = session.cards[oracle];
-      if (card?.name) return { oracle, name: card.name };
-      return card?.power != null && card.toughness != null
-        ? `a nameless ${card.power}/${card.toughness} ${(card.type_line || "card").toLowerCase()}` : "a card";
-    });
-    if (chips.length === 1 && n <= 1) return { inline: chips, list: [], listed: false };
+    const chips = chipsOf(session, entry);
+    // One card made several times reads as its chip and a count: "Warrior ×3".
+    if (chips.length === 1) return { inline: n > 1 ? [chips[0]!, ` ×${n}`] : chips, list: [], listed: false };
     const shown = chips.slice(0, MAX_NAMES), more = chips.length - shown.length;
     const list = shown.flatMap((chip, i) => (i ? [", ", chip] : [chip]));
     return { inline: [bare ? String(n) : `${n} cards`], list: more > 0 ? [...list, ` and ${more} more`] : list, listed: true };
@@ -144,12 +159,12 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
   switch (entry.kind) {
     case "draw": return line("Drew ", entry.position === "bottom" ? " from the bottom" : "", true);
     case "mill": return line("Milled ", "", true);
-    case "reveal": return line("Revealed ", "", true);
+    case "reveal": return line("Revealed ", entry.from === "hand" ? from : "", true);
     case "look": return [`Looked at the top ${n === 1 ? "card" : `${n} cards`}`];
     case "top-revealed": return [entry.on ? "Started playing with the top card revealed" : "Stopped revealing the top card"];
     case "land": return line("Played ");
     case "cast": return line("Cast ", entry.from && entry.from !== "hand" ? from : "");
-    case "resolve": return entry.name ? line(`Resolved ${ability(entry.name)} of `) : line("Resolved ", entry.to === "graveyard" ? " into the graveyard" : "");
+    case "resolve": return entry.name ? line(`Resolved ${ability(entry.name)} of `) : line("Resolved ", entry.to === "graveyard" ? " into the graveyard" : entry.to === "exile" ? " into exile" : "");
     case "ability": return entry.on ? (entry.from ? line(`Copied ${ability(entry.name)} of `) : entry.name === "triggered" ? line("", " triggered") : line("Activated an ability of "))
       : line(`Removed ${ability(entry.name)} of `, " from the stack");
     case "move":
@@ -158,6 +173,7 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       if (entry.to === "hand" && entry.from && entry.from !== "library") return line("Returned ", ` to ${the("hand", their)}${from}`);
       return line("Put ", ` ${into(entry, their)}${from}`);
     case "token": return line("Created ", who ? ` for ${who}` : "");
+    case "copy": return line("Copied ");
     case "shuffle": return ["Shuffled the library"];
     case "face-down": return line("Turned ", " face down");
     case "face-up": return line("Turned ", " face up");
@@ -176,6 +192,19 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       return d >= 0 ? line(`Marked ${d} damage on `) : line(`Removed ${-d} damage from `);
     }
     case "block": return entry.on === false ? line("Stopped blocking with ") : line("Blocked with ");
+    case "target": return entry.on === false ? line(`Cleared the targets of ${entry.name ? `${ability(entry.name)} of ` : ""}`)
+      : [...line(`Chose targets for ${entry.name ? `${ability(entry.name)} of ` : ""}`), `: ${entry.labels?.join(", ") ?? ""}`];
+    case "mode": {
+      const of = entry.name ? `${ability(entry.name)} of ` : "";
+      return entry.on === false ? line(`Cleared the modes of ${of}`) : [...line(`Chose ${(entry.labels?.length ?? 0) > 1 ? "modes" : "a mode"} for ${of}`), `: ${entry.labels?.join(" · ") ?? ""}`];
+    }
+    case "prepared": return entry.on ? line("Marked ", " prepared") : line("Cleared the prepared mark from ");
+    case "class-level": return line("Set ", ` to level ${entry.value ?? 1}`);
+    // The door by its half's printed name; the entry names the Room.
+    case "door": {
+      const oracle = entry.cards?.[0] ?? "", door = session.cards[oracle]?.faces[entry.value ?? 0]?.name;
+      return door ? [entry.on ? "Unlocked " : "Locked ", { oracle, name: door }] : line(entry.on ? "Unlocked a door of " : "Locked a door of ");
+    }
     case "ring-bearer": return entry.on ? line("Chose ", " as Ring-bearer") : line("Cleared the Ring-bearer mark from ");
     case "proliferate":
       if (!entry.cards?.length && !entry.count) return [entry.on ? "Proliferated you" : "Proliferated nothing"];
@@ -193,7 +222,9 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       return [who ? `${who} ${text}` : text[0]!.toUpperCase() + text.slice(1)];
     }
     case "designation": {
-      const text = entry.name === "initiative"
+      const text = entry.name === "citys_blessing"
+        ? (entry.on ? "marked the city's blessing" : "removed the city's blessing marker")
+        : entry.name === "initiative"
         ? (entry.on ? "took the initiative" : "lost the initiative")
         : (entry.on ? "became the monarch" : "stopped being the monarch");
       return [who ? `${who} ${text}` : text[0]!.toUpperCase() + text.slice(1)];

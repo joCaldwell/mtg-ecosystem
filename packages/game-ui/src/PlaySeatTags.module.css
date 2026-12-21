@@ -1,0 +1,28 @@
+.tags {
+  position: relative;
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  min-inline-size: 0;
+  block-size: 1.25rem;
+  overflow: clip;
+  overflow-clip-margin: .1875rem; /* focus rings */
+}
+.tag { display: inline-flex; flex: none; align-items: center; }
+.more {
+  flex: none;
+  min-block-size: 0;
+  block-size: 1.25rem;
+  padding: 0 .1875rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--game-soft);
+  font: 650 .71875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.more:is(:hover, :focus-visible, [aria-expanded='true']) { background: rgb(255 255 255 / .13); color: var(--game-text); }
+/* Out of the line and out of reach, but still laid out to be measured. */
+.tags > .unseen { position: absolute; inline-size: max-content; visibility: hidden; }

@@ -1,0 +1,221 @@
+use super::*;
+
+impl Site<'_> {
+    pub(super) fn player(&self, path: &str) -> Result<PlayerExpr, Failure> {
+        self.resolution
+            .control_player(self.index, self.typed, path, self.context)?
+            .ok_or_else(|| unsupported("compose.control", "unbound_player"))
+    }
+
+    /// CR 118.12a, 608.2h: a printed base and its per-member surcharge
+    /// form one generic price. The board count is relative to this effect,
+    /// even when the instruction asks another player to pay it.
+    pub(super) fn condition_payment(
+        &self,
+        condition: &ast::ConditionPays,
+        x: Option<kir::Amount>,
+    ) -> Result<ResolutionCost, Failure> {
+        let (base, scaled, multiplier) = match condition.cost.as_slice() {
+            [ast::Cost::Mana(mana)]
+                if condition.multiplier.is_some() && mana.multiplier.is_none() =>
+            {
+                (None, mana, condition.multiplier.as_deref())
+            }
+            [ast::Cost::Mana(base), ast::Cost::Mana(scaled)]
+                if condition.multiplier.is_none() && base.multiplier.is_none() =>
+            {
+                (Some(base), scaled, scaled.multiplier.as_deref())
+            }
+            costs if condition.multiplier.is_none() => return sentence_payment(costs, x),
+            _ => return reject("payment_shape"),
+        };
+        let Some(ast::Amount::Count(count)) = multiplier else {
+            return reject("payment_shape");
+        };
+        let count = crate::operands::lower_count(count, self.context)?;
+        if x.is_some()
+            || !matches!(
+                &count,
+                kir::Amount::Count {
+                    set: SetExpr::Matching {
+                        zone: kir::ZoneExpr::Battlefield,
+                        ..
+                    }
+                }
+            )
+        {
+            return reject("payment_shape");
+        }
+        let factor = generic_mana(&scaled.symbols)?;
+        let scaled = if factor == Quantity::from(1) {
+            count
+        } else {
+            kir::Amount::Times {
+                factor,
+                of: Box::new(count),
+            }
+        };
+        let generic = match base {
+            Some(base) => kir::Amount::Sum {
+                terms: vec![kir::Amount::fixed(generic_mana(&base.symbols)?), scaled],
+            },
+            None => scaled,
+        };
+        Ok(ResolutionCost::mana(kir::ManaRequirement {
+            generic,
+            colored: vec![],
+            hybrid_mana: vec![],
+            contains_x: false,
+        }))
+    }
+
+    /// The payer the condition names; the cost's implicit payer, when the
+    /// resolution records one, is the same player.
+    pub(super) fn payer(
+        &self,
+        path: &str,
+        player: &ast::PlayerRef,
+        node: &Node,
+        targets: &[TargetSpec],
+    ) -> Result<PlayerExpr, Failure> {
+        let who = format!("{path}/who");
+        let implicit = format!("{path}/cost/0/payer");
+        let payer = self.player(&who)?;
+        self.implicit_payer(&who, &implicit, &payer)?;
+        // CR 700.2d: the account numbers a mode's target past earlier
+        // occurrences. Translate only the counter's own target.
+        if let PlayerExpr::ControllerOf {
+            object: Ref::Target { slot: account },
+        } = payer
+            && matches!(player, ast::PlayerRef::Controller(_))
+            && let Node::Do(Verb::Counter {
+                what: object @ Ref::Target { slot },
+            }) = node
+        {
+            if targets
+                .get(*slot as usize)
+                .and_then(|target| crate::references::slot_of_selection(&target.selection_id))
+                != Some(i64::from(account))
+            {
+                return reject("payer_disagrees");
+            }
+            return Ok(PlayerExpr::ControllerOf { object: *object });
+        }
+        Ok(payer)
+    }
+
+    /// A cost's implicit payer, when the resolution binds one, is exactly
+    /// the explicit payer at `who`: the same reference repeated (CR
+    /// 118.12a), or a binding that resolves to that player; any other
+    /// binding contradicts it.
+    pub(super) fn implicit_payer(
+        &self,
+        who: &str,
+        path: &str,
+        payer: &PlayerExpr,
+    ) -> Result<(), Failure> {
+        if self.resolution.binds(self.index, path)?
+            && !self.resolution.repeats_ref(self.index, who, path)?
+            && self
+                .resolution
+                .control_player(self.index, self.typed, path, self.context)?
+                .as_ref()
+                != Some(payer)
+        {
+            return reject("payer_disagrees");
+        }
+        Ok(())
+    }
+}
+
+/// CR 107.3: a mana payment whose first symbol is {X}.
+pub(super) fn reads_x(costs: &[ast::Cost]) -> bool {
+    matches!(costs, [ast::Cost::Mana(mana)] if mana.symbols.first().is_some_and(|symbol| symbol == "X"))
+}
+
+fn generic_mana(symbols: &[String]) -> Result<Quantity, Failure> {
+    let mana = crate::ingest::activation_mana(symbols, "compose.control")?;
+    if symbols.is_empty() || mana.x > 0 || !mana.hybrid.is_empty() || !mana.base.colored.is_empty()
+    {
+        return reject("payment:mana_symbol");
+    }
+    Ok(mana.base.generic)
+}
+
+/// CR 118.12a: the cost of one resolution payment. CR 107.3, 608.2h: an {X}
+/// is `x`, the sentence's bound X, read when the payment is offered.
+pub(in super::super) fn sentence_payment(
+    costs: &[ast::Cost],
+    x: Option<kir::Amount>,
+) -> Result<ResolutionCost, Failure> {
+    let [cost] = costs else {
+        return reject("payment_shape");
+    };
+    let term = match cost {
+        ast::Cost::Mana(mana) if mana.multiplier.is_none() => {
+            if mana.symbols.is_empty() {
+                return reject("payment_shape");
+            }
+            let mana = crate::ingest::activation_mana(&mana.symbols, "compose.control")
+                .map_err(|_| unsupported("compose.control", "payment:mana_symbol"))?;
+            if !mana.hybrid.is_empty() || mana.x != u8::from(x.is_some()) {
+                return reject("payment:mana_symbol");
+            }
+            CostTerm::Mana { cost: mana.base }
+        }
+        ast::Cost::Energy(pay) => crate::compose::costs::energy(pay)?,
+        ast::Cost::PayLife(life) if life.multiplier.is_none() => CostTerm::PayLife {
+            amount: fixed_positive_amount(&life.amount)?,
+        },
+        _ => CostTerm::Object {
+            cost: ObjectCost::Chosen(
+                crate::compose::costs::chosen::lower(cost)
+                    .map_err(|_| unsupported("compose.control", "payment_shape"))?,
+            ),
+        },
+    };
+    payment(term, x)
+}
+
+/// CR 118.12a: a sentence or keyword offers one term. Only a mana
+/// requirement can incorporate a bound X (CR 107.3).
+pub(in super::super) fn payment(
+    term: CostTerm,
+    x: Option<kir::Amount>,
+) -> Result<ResolutionCost, Failure> {
+    Ok(match (term, x) {
+        (CostTerm::Mana { cost }, None) => ResolutionCost::mana(cost),
+        (CostTerm::Mana { cost }, Some(x)) => ResolutionCost::mana(kir::ManaRequirement {
+            generic: if cost.generic == Quantity::zero() {
+                x
+            } else {
+                kir::Amount::Sum {
+                    terms: vec![
+                        kir::Amount::Fixed {
+                            value: cost.generic,
+                        },
+                        x,
+                    ],
+                }
+            },
+            colored: cost.colored,
+            hybrid_mana: vec![],
+            contains_x: true,
+        }),
+        (CostTerm::PayLife { amount }, _) => ResolutionCost::PayLife {
+            amount: kir::Amount::Fixed { value: amount },
+        },
+        (CostTerm::RemovePlayerCounters { counter, amount }, None) => {
+            ResolutionCost::RemovePlayerCounters { counter, amount }
+        }
+        (
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(cost),
+            },
+            None,
+        ) if cost.fixed_count() == Some(1) => ResolutionCost::Object {
+            cost: ObjectCost::Chosen(cost),
+        },
+        _ => return reject("payment_shape"),
+    })
+}

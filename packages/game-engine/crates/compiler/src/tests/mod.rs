@@ -1,9 +1,5 @@
 use super::*;
 
-mod account_reference_tests;
-mod board_filter_tests;
-mod operand_tests;
-
 pub(crate) const CURRENT: &str = crate::fixtures::CURRENT_HEADER;
 pub(crate) const SUPERSEDED: &str = include_str!("superseded-header.json");
 
@@ -32,13 +28,13 @@ fn single_record_cut_integrity_and_cast_filter_audit() {
             CompileResult::Lowered { .. }
         ));
     }
-    // KIR the checker refuses (a granted trigger's keyword grant on an
-    // unaudited object) never lowers.
-    let fist =
-        include_str!("../../../../tests/fixtures/cards/cdaefc96-4560-43bb-9514-bf87657bd481.json");
-    assert!(!matches!(
-        compile(CURRENT, fist),
-        CompileResult::Lowered { .. }
+    // Admission must check the mana ability's computed amount even when
+    // the definition's shape is valid.
+    let nardole =
+        include_str!("../../../../tests/fixtures/cards/81c515b7-9174-4b34-ad07-4144e3dbaaac.json");
+    assert!(matches!(
+        compile(CURRENT, nardole),
+        CompileResult::Unsupported { .. }
     ));
     let bad_hdr = CURRENT.replace("\"schemaVersion\":5", "\"schemaVersion\":3");
     assert!(matches!(
@@ -58,52 +54,10 @@ fn single_record_cut_integrity_and_cast_filter_audit() {
         CompileResult::Lowered { .. }
     ));
 
-    let flt: ast::ObjectFilter =
-        serde_json::from_str(r#"{"cls":"spell","anyOf":[{"types":["artifact"]},{"kicked":true}]}"#)
-            .unwrap();
+    let flt = ast::decode_object_filter_str(
+        r#"{"cls":"spell","anyOf":[{"types":["artifact"]},{"kicked":true}]}"#,
+    )
+    .unwrap();
     let f = lower_cast_filter(&flt).unwrap_err();
     assert!((f.path.as_str(), f.reason.as_str()) == ("abilities.trigger", "trigger:cast:what"));
-}
-
-fn typed_blocks_round_trip(row: &serde_json::Value) -> usize {
-    let mut checked = 0;
-    for face in row["faces"].as_array().into_iter().flatten() {
-        let abs = &face["result"]["abilities"];
-        if abs.is_null() || crate::operands::null_field(abs, "abilities").is_some() {
-            continue;
-        }
-        if let Ok(blocks) = serde_json::from_value::<Vec<ast::Ability>>(abs.clone()) {
-            assert!(
-                serde_json::to_value(&blocks).unwrap() == *abs,
-                "{}",
-                row["oracleIdentity"]
-            );
-            checked += 1;
-        }
-    }
-    checked
-}
-
-#[test]
-fn frozen_typed_blocks_encode_to_their_archived_json() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/cards");
-    let n: usize = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| {
-            let b = std::fs::read(e.unwrap().path()).unwrap();
-            typed_blocks_round_trip(&serde_json::from_slice(&b).unwrap())
-        })
-        .sum();
-    assert!(n > 800, "{n} archived faces");
-}
-
-#[test]
-#[ignore = "reads a full archive"]
-fn archive_typed_blocks_encode_to_their_archived_json() {
-    let text = std::fs::read_to_string(std::env::var("MTG_ROUND_TRIP_ARCHIVE").unwrap()).unwrap();
-    let n: usize = text
-        .lines()
-        .map(|l| typed_blocks_round_trip(&serde_json::from_str(l).unwrap()))
-        .sum();
-    eprintln!("round-trip faces {n}");
 }

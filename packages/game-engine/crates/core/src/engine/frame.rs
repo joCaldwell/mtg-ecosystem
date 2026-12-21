@@ -79,8 +79,9 @@ macro_rules! frame_walk {
                 | Frame::AnnounceX { cast: _ } | Frame::AnnounceCounterRemoval { cast: _ }
                 | Frame::HybridCost { cast: _ }
                 | Frame::SacrificeCost { cast: _ }
-                | Frame::ChosenObjectCost { cast: _, selected: _ }
+                | Frame::ChosenObjectCost { cast: _, counter_source: _ }
                 | Frame::EntityTargets { cast: _ }
+                | Frame::Divide { cast: _ }
                 | Frame::StackTargets { cast: _ }
                 | Frame::PlayerTargets { cast: _ }
                 | Frame::SpendMana { cast: _ }
@@ -90,10 +91,14 @@ macro_rules! frame_walk {
                 Frame::ResolutionPayment { frame, payment: _ } => visit($Held::Invocation(frame.stack_id)),
                 Frame::ManaAbility { activation: _ } | Frame::ManaTrigger { mana: _ } => {}
                 Frame::SpecialAction { payment: _ } => {}
-                Frame::AttackPayment { payment: _ } => {}
+                Frame::DeclarationPayment { payment: _ } => {}
                 Frame::CounterPlacement { transaction } => visit($Held::Invocation(transaction.frame.stack_id)),
                 Frame::TriggerOrder { placement: _ } => {}
                 Frame::TriggerTargets {
+                    placement: _,
+                    stack_id: _,
+                }
+                | Frame::TriggerDivide {
                     placement: _,
                     stack_id: _,
                 } => {},
@@ -191,7 +196,9 @@ macro_rules! frame_parent {
                     | CommanderContinuation::StateBasedBatch { resume, .. },
                 ..
             } => Some(resume),
-            Self::TriggerOrder { placement } | Self::TriggerTargets { placement, .. } => {
+            Self::TriggerOrder { placement }
+            | Self::TriggerTargets { placement, .. }
+            | Self::TriggerDivide { placement, .. } => {
                 Some(&$($mutable)? placement.resume)
             }
             Self::CounterPlacement { transaction } => match &$($mutable)? transaction.kernel {
@@ -207,6 +214,7 @@ macro_rules! frame_parent {
             | Self::SacrificeCost { cast }
             | Self::ChosenObjectCost { cast, .. }
             | Self::EntityTargets { cast }
+            | Self::Divide { cast }
             | Self::StackTargets { cast }
             | Self::PlayerTargets { cast }
             | Self::SpendMana { cast }
@@ -218,7 +226,7 @@ macro_rules! frame_parent {
 
 
             Self::SpecialAction { .. }
-            | Self::AttackPayment { .. }
+            | Self::DeclarationPayment { .. }
             | Self::Setup
             | Self::Attackers
             | Self::Blockers { .. }
@@ -286,6 +294,7 @@ impl Frame {
             | Frame::SacrificeCost { cast }
             | Frame::ChosenObjectCost { cast, .. }
             | Frame::EntityTargets { cast }
+            | Frame::Divide { cast }
             | Frame::StackTargets { cast }
             | Frame::PlayerTargets { cast }
             | Frame::SpendMana { cast }
@@ -317,7 +326,7 @@ impl Frame {
                 payment: _,
             }
             | Frame::SpecialAction { payment: _ }
-            | Frame::AttackPayment { payment: _ }
+            | Frame::DeclarationPayment { payment: _ }
             | Frame::Kernel { task: _ }
             | Frame::ManaAbility { activation: _ }
             | Frame::ManaTrigger { mana: _ }
@@ -325,6 +334,10 @@ impl Frame {
             | Frame::CounterPlacement { transaction: _ }
             | Frame::TriggerOrder { placement: _ }
             | Frame::TriggerTargets {
+                placement: _,
+                stack_id: _,
+            }
+            | Frame::TriggerDivide {
                 placement: _,
                 stack_id: _,
             }
@@ -443,14 +456,15 @@ fn unstack(txn: &mut RulesTxn, index: usize) -> Result<StackId, RuleError> {
     Ok(id)
 }
 fn release_detached(txn: &mut RulesTxn) {
-    let rules = txn.rules_mut();
-    if rules.detached.is_empty() {
+    if txn.state.rules.detached.is_empty() {
         return;
     }
+    let rules = txn.rules_mut();
     let frame = &rules.frame;
+    let frames = &rules.frames;
     let mut frozen_casts = Vec::new();
-    rules.detached.retain(|id, entry| {
-        if frame.holds(&rules.frames, *id) {
+    rules.cold.detached.retain(|id, entry| {
+        if frame.holds(frames, *id) {
             return true;
         }
         frozen_casts.extend(entry.kind.frozen_cast());
@@ -503,20 +517,33 @@ fn saved_frame_mut(txn: &mut RulesTxn, link: FrameLink) -> Result<&mut Frame, St
         .ok_or_else(|| "invalid saved frame link".into())
 }
 fn save_frame(txn: &mut RulesTxn, frame: Frame) -> FrameLink {
-    let frames = &mut txn.rules_mut().frames;
+    let frames = &mut txn.rules_mut_preserving_layers().frames;
     let link = FrameLink(frames.len());
     frames.push(frame);
     link
 }
 fn retire_returned_frames(txn: &mut RulesTxn) -> Result<(), String> {
-    let rules = txn.rules_mut();
-    let Some(top) = rules.frame.parent() else {
-        rules.frames.clear();
+    let Some(top) = txn.state.rules.frame.parent() else {
+        if !txn.state.rules.frames.is_empty() {
+            txn.rules_mut().frames.clear();
+        }
         return Ok(());
     };
-    if top.0 >= rules.frames.len() {
+    if top.0 >= txn.state.rules.frames.len() {
         return Err("invalid saved frame link".into());
     }
+    if top.0 + 1 == txn.state.rules.frames.len()
+        && txn
+            .state
+            .rules
+            .frames
+            .iter()
+            .enumerate()
+            .all(|(depth, frame)| frame.parent().map(|link| link.0) == depth.checked_sub(1))
+    {
+        return Ok(());
+    }
+    let rules = txn.rules_mut();
     rules.frames.truncate(top.0 + 1);
     if rules
         .frames

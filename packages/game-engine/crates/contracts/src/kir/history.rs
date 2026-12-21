@@ -44,6 +44,7 @@ pub enum HistoryPlayer {
     },
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryEvent {
@@ -136,6 +137,11 @@ pub enum HistoryZone {
 }
 
 impl HistoryZone {
+    /// CR 603.6a: origins supported by an enters-the-battlefield trigger.
+    pub fn is_entry_origin(self) -> bool {
+        self.is_graveyard() || self == Self::Exile
+    }
+
     pub fn is_graveyard(self) -> bool {
         matches!(self, Self::Graveyard | Self::OwnGraveyard)
     }
@@ -154,6 +160,7 @@ pub enum HistoryPhase {
     Ending,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "aggregate", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryAggregate {
@@ -163,11 +170,14 @@ pub enum HistoryAggregate {
         field: HistoryField,
     },
     DistinctDefenders {},
+    /// CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one
+    /// player, counting a participant only once across repeated combats.
+    DistinctParticipants {},
     /// CR 105.1, 105.2c, 601.2h, 702.44a: "the number of colors of mana
     /// spent": the colours among the mana paid on the matched casts.
     /// Colorless is not a colour.
     Colors {},
-    /// CR 119.3, 800.4i: the greatest total over the players the occurrences
+    /// CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences
     /// are keyed to, departed players included. With no field each matched
     /// occurrence weighs one; with a field it weighs that recorded value.
     MaxPerPlayer {
@@ -200,6 +210,7 @@ pub enum HistoryCombatRole {
     Either,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -466,6 +477,39 @@ impl HistoryQuery {
         )
     }
 
+    /// CR 903.8, 903.3d: how many times the card of the object read as
+    /// Source has been cast from the command zone this game, by anyone; the
+    /// commander tax keys the same facts by card.
+    pub fn source_command_casts() -> Self {
+        Self::command_casts_of(super::Ref::Source)
+    }
+
+    /// [`Self::source_command_casts`] of the card cast as the trigger's
+    /// event spell. [`Self::check`] refuses it: only an amount of a
+    /// triggered ability whose event supplies that spell reads it.
+    pub fn event_command_casts() -> Self {
+        Self::command_casts_of(Self::EVENT_SPELL)
+    }
+
+    /// The spell [`Self::event_command_casts`] reads.
+    pub const EVENT_SPELL: super::Ref = super::Ref::EventObject {
+        role: super::EventObjectRole::CastSpell,
+    };
+
+    fn command_casts_of(object: super::Ref) -> Self {
+        Self::count(
+            HistoryWindow::Game,
+            HistoryEvent::Cast {
+                filter: HistoryCast {
+                    from: Some(HistoryZone::Command),
+                    spell: Pred(vec![super::Atom::Is { object }]),
+                    ..HistoryCast::default()
+                },
+            },
+            HistoryPlayer::Any,
+        )
+    }
+
     pub fn command_zone_casts(&self) -> bool {
         self.window == HistoryWindow::Game
             && self.player == HistoryPlayer::Controller
@@ -489,7 +533,11 @@ impl HistoryQuery {
         use HistoryWindow::*;
 
         let error = |message: &str| KirError::Unaudited(format!("history: {message}"));
-        if self.window == Game && !self.command_zone_casts() && *self != Self::temptations() {
+        if self.window == Game
+            && !self.command_zone_casts()
+            && *self != Self::temptations()
+            && *self != Self::source_command_casts()
+        {
             return Err(error("game aggregate has no retained summary"));
         }
         if matches!(self.window, CastInProgress | CommittedCast)
@@ -545,22 +593,35 @@ impl HistoryQuery {
                 Cast { .. },
             ) if self.window != CastInProgress
                 || matches!(self.aggregate, Count {} | Exists {}) => {}
-            // CR 119.3: one player's settled life change, in points. Only a
-            // trigger condition's reader is witnessed for it.
+            // A sample starts at precombat main (CR 505.1a). Earlier turns
+            // can have detached public appearances without an identity.
+            (DistinctParticipants {}, CombatDeclaration { .. }) => {
+                if !matches!(self.window, Turn | Combat)
+                    || !matches!(
+                        self.player,
+                        HistoryPlayer::Controller
+                            | HistoryPlayer::CandidateController
+                            | HistoryPlayer::BoundVar { .. }
+                    )
+                {
+                    return Err(error(
+                        "distinct participants require one player this turn or combat",
+                    ));
+                }
+            }
+            // CR 119.3, 120.4: a single player's settled points. Only
+            // damage also has a resolving condition reader.
             (
                 MaxPerPlayer {
                     field: Some(HistoryField::Amount {}),
                 },
-                Life { .. },
-            ) if self.window != CastInProgress => {
-                if reader != HistoryReader::Trigger {
-                    return Err(error(
-                        "weighted per-player maximum is read only by a trigger",
-                    ));
-                }
-            }
+                Life { .. } | Damage { .. },
+            ) if reader == HistoryReader::Trigger
+                || (reader == HistoryReader::Shared && matches!(self.event, Damage { .. })) => {}
             (MaxPerPlayer { field: Some(_) }, _) => {
-                return Err(error("per-player maximum weighs only life amounts"));
+                return Err(error(
+                    "per-player amount unavailable for this event or reader",
+                ));
             }
             _ => return Err(error("aggregate field is unavailable for occurrence")),
         }
@@ -678,6 +739,7 @@ fn first_uncaptured(pred: &Pred, source: bool) -> Option<&Atom> {
         | Atom::NotSubtype { .. }
         | Atom::Legendary
         | Atom::NotLegendary
+        | Atom::ManaCostX {}
         | Atom::Color { .. }
         | Atom::NotColor { .. } => None,
         Atom::Is {

@@ -1,4 +1,4 @@
-import type { View } from './live-play.ts';
+import type { View } from './live-printings.ts';
 
 type Outcome = NonNullable<View['random_outcomes']>[number];
 

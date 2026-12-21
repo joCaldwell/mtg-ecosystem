@@ -1,6 +1,7 @@
 /* An effect in the side panel: its line, lit when the table lights it. The
    highlight reaches 4px past the text, inside the open group's tile. */
 .effect {
+  --game-mana-size: 1em;
   display: block;
   inline-size: calc(100% + 8px);
   margin-inline: -4px;
@@ -16,6 +17,20 @@
 }
 .effect:hover { background: rgb(255 255 255 / .06); }
 .effect:focus-visible { outline: 2px solid var(--game-accent); outline-offset: -2px; }
+/* The arrow stays with what it points at. */
+.affects { display: inline-block; }
+/* Another player's effect: their seat, as a chip in their colour. */
+.by {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--game-panel-seat) 18%, transparent);
+  color: var(--game-panel-seat);
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* What it gives that a card lacks now, on its own line. */
+.unmet { display: block; color: var(--game-muted); }
 /* A line the host lets the player end: the end control sits after it. */
 .removable { display: flex; align-items: start; gap: .25rem; }
 .removable > .effect { flex: 1; inline-size: auto; }
@@ -31,9 +46,9 @@
 .remove:hover { background: rgb(255 255 255 / .08); color: var(--game-text); }
 .remove:focus-visible { outline: 2px solid var(--game-accent); outline-offset: -2px; }
 .effect[data-active] { background: rgb(242 239 230 / .12); box-shadow: inset 0 0 0 1px rgb(242 239 230 / .45); }
-/* The source's art in its chip, the size of a log chip's art crop. */
+/* Match the size of a log chip. */
 .art.chipArt { flex: none; inline-size: 1.5rem; block-size: 1rem; aspect-ratio: auto; border-radius: 3px; }
-/* The art box of a card image: the image is scaled so its art fills the tile. */
+/* Keep the printed frame and credit visible even on a source chip. */
 .art {
   position: relative;
   display: block;
@@ -43,15 +58,12 @@
   border-radius: .1875rem;
   background: var(--game-card, #222);
 }
-.art > img {
-  position: absolute;
-  inset-inline-start: -10%;
-  inset-block-start: -25%;
-  inline-size: 120%;
-  max-inline-size: none;
-}
+.art > img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; }
+.artName { position: absolute; inset: 0; display: grid; place-items: center; color: var(--game-soft); font: 650 .75rem/1 var(--game-sans); }
 .body { display: grid; min-inline-size: 0; }
 .text { color: var(--game-text); line-height: 1.3; }
+/* A preview is narrow: the source and duration run under the art and the effects both. */
+.line > .sub { grid-column: 1 / -1; }
 .sub { color: var(--game-muted); font-size: var(--game-text-small); overflow-wrap: anywhere; }
 .pending {
   margin-inline-start: .375rem;
@@ -63,9 +75,10 @@
   vertical-align: .0625rem;
 }
 .line {
+  --game-mana-size: 1em;
   display: grid;
   grid-template-columns: 1.75rem minmax(0, 1fr);
-  gap: .5rem;
+  gap: 0 .5rem;
   align-items: start;
   padding-block: .3125rem;
   border-block-start: 1px solid rgb(255 255 255 / .08);
@@ -75,7 +88,7 @@
 .line .art { inline-size: 1.75rem; margin-block-start: .125rem; }
 
 /* Effect marks: an icon pill per glyph in a card's badge column or beside a
-   player's life ring, and their tip. */
+   player's life total, and their tip. */
 .mark {
   display: inline-flex;
   align-items: center;
@@ -100,6 +113,7 @@
 .markCount { font: 700 .625rem/1 var(--game-sans); font-variant-numeric: tabular-nums; }
 .mark:focus-visible { outline: 2px solid var(--game-accent); outline-offset: 1px; }
 .tip {
+  --game-mana-size: 1em;
   inline-size: max-content;
   max-inline-size: 15rem;
   padding: .5rem .625rem;
@@ -113,5 +127,9 @@
 .tipGroup + .tipGroup { margin-block-start: .5rem; padding-block-start: .5rem; border-block-start: 1px solid rgb(255 255 255 / .08); }
 .tipHead { display: flex; align-items: center; gap: .5rem; margin-block-end: .375rem; color: var(--game-text); font-weight: 600; }
 .tipHead > .art { inline-size: 1.875rem; flex: none; }
+/* No image, no frame: a chip or tip shows its name alone, a line keeps its column. */
+.chipArt:empty, .tipHead > .art:empty { display: none; }
+.line .art:empty { background: none; }
 .tipLines { margin: 0; padding-inline-start: .875rem; color: var(--game-soft); }
 .tipEnds { margin: .375rem 0 0; color: var(--game-muted); font-size: .6875rem; }
+.empty { margin: 0; padding: .5rem; color: var(--game-muted); }

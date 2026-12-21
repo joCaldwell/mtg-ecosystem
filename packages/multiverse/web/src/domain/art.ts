@@ -19,14 +19,9 @@ export interface CreditedArt {
   artist: string;
 }
 
-/** Only Scryfall's own art crops: https, its CDN host, and the art_crop path. */
+/** Only versioned, own-origin catalog crops, including profile selections. */
 export function isArtCrop(url: string): boolean {
-  try {
-    const u = new URL(url);
-    return u.protocol === "https:" && u.host === "cards.scryfall.io" && u.pathname.startsWith("/art_crop/");
-  } catch {
-    return false;
-  }
+  return /^\/api\/card-images\/(?:private|public)\/art\/(?:front|back)\/[a-f0-9-]{36}@\d{1,12}$/.test(url);
 }
 
 /** Up to two crops (a partner pair) that can be drawn with a named artist. */

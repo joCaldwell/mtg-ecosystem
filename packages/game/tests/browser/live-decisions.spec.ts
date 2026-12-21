@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import opening from '../current-opening.ts';
 import type { Decision, SeatResume } from '@multiverse/game-server-sdk';
@@ -9,23 +9,27 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
   const token = 'synthetic-current-decision';
   const base = {player:0,token};
   const pick = {shape:'pick',slots:[{role:{role:'choice'},subject:null,allowed:[0],min:1,max:1,repeat:false}],rules:[]} satisfies Decision['shape'];
-  const request: Decision = mode === 'discard' ? {...base,reason:{reason:'discard'},shape:pick,candidates:[{candidate:'object',object:hand[0]!.handle}]}
-    : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend'}}}
+  const asked = read.state.observation.decision!;
+  const announce: Decision = {...base,reason:{reason:'announce_x'},candidates:[],shape:{shape:'number',min:'1',max:'3'}};
+  // The fixture's own opening hand, after one mulligan.
+  const request: Decision = mode === 'opening' ? {...asked,reason:{...asked.reason,mulligans_taken:1,bottom_if_mulligan:1} as never}
+    : mode === 'discard' ? {...base,reason:{reason:'resolve_card_choice'},shape:{...pick,slots:[{...pick.slots[0]!,min:0}]},candidates:[{candidate:'object',object:hand[0]!.handle}]}
+    : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend',forced:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}}}}
     // A spell's mana payment on its produce step: two offered sources on hand objects.
-    : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
-      shape:{shape:'pay',cost:{generic:'1',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
+    : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:[...hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})), {candidate:'object',object:hand[2]!.handle}],
+      shape:{shape:'pay',anchor:options.declared ? {anchor:'declaration'} : {anchor:'stack',stack:'synthetic-stack'},cost:{generic:'2',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[{candidate:2,pays:[{via:'convoke',symbol:'generic'}]}],tapped:[],sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
     // Paying from a board: Plains ×5 (one tapped before), a dual and a Talisman stand-in.
     : mode === 'board' ? {...base,cancel:true,reason:{reason:'mana',source:null},candidates:hand.slice(1).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
-      shape:{shape:'pay',cost:{generic:'2',colored:['B']},pool:{unrestricted:{}},step:{step:'produce',sources:[0,1,2,3,4,5].map(candidate=>({candidate,
+      shape:{shape:'pay',anchor:{anchor:'stack',stack:'synthetic-stack'},cost:{generic:'2',colored:['B']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[],tapped:[],sources:[0,1,2,3,4,5].map(candidate=>({candidate,
         options: candidate === 5 ? [{outputs:[['C']],reversible:true}, {outputs:[['W'],['B']],effects:[{effect:'damage',amount:'1'}],reversible:false}]
-          : [{outputs:candidate === 4 ? [['W'],['B']] : [['W']],reversible:true}]})),equivalent:false}}}
+          : [{outputs:candidate === 4 ? [['W'],['B']] : [['W']],reversible:true,...candidate === 4 && {cost:{generic:'0',colored:[]},hybrid:[{colors:['W','B'] as ['W','B']}]}}]})),equivalent:false}}}
     : mode === 'land' ? {...base,reason:{reason:'priority'},shape:pick,candidates:[{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
     : mode === 'priority' || mode === 'trigger' ? {...base,reason:{reason:'priority'},shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]},candidates:[{candidate:'action',action:{action:'pass'}},{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
     // Priority over three hand objects: one only taps for mana, one has a mana
@@ -40,23 +44,75 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
       shape:{shape:'pick',slots:[{role:{role:'block_with'},subject:0,allowed:[1,2],min:0,max:2,repeat:false}],rules:[]}}
     // Up to two of six library cards; one creature type of twelve.
     : mode === 'search' ? {...base,reason:{reason:'search_library'},candidates:hand.slice(1).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5],min:0,max:2}]}}
+    // Scry N: core's bottom pick over the looked-at cards, top first.
+    // A counterspell's target: every candidate is a spell on the stack.
+    : mode === 'aim' ? {...base,cancel:true,reason:{reason:'targets',specs:[]},candidates:hand.slice(1,3).map(object=>({candidate:'stack' as const,stack:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
+    // Which of two permanents' replacement effects applies first (CR 616.1).
+    : mode === 'replace' ? {...base,reason:{reason:'replacement',affected:{entity:'player',player:0}},candidates:hand.slice(1,3).map(object=>({candidate:'replacement' as const,choice:options.hit ? {kind:'damage' as const,damage:'d',effect:`e-${object.handle}`} : options.umbras ? {kind:'destroy' as const,effect:`e-${object.handle}`} : {kind:'source' as const,object:object.handle}})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
+    : mode === 'keep' ? {...base,reason:{reason:'choose_for_each',member:1,slot:'creature'},candidates:hand.slice(1,3).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
+    : mode === 'scry' ? {...base,reason:{reason:'library_partition',destination:'bottom'},candidates:hand.slice(1,1+(options.looked ?? 1)).map(object=>({candidate:'object' as const,object:object.handle})),
+      shape:{...pick,slots:[{...pick.slots[0]!,allowed:[...Array(options.looked ?? 1).keys()],min:0,max:options.looked ?? 1}]}}
+    // Brainstorm: two of three hand cards back on top, first on top.
+    : mode === 'put-back' ? {...base,reason:{reason:'order_library_top'},candidates:hand.slice(1,4).map(object=>({candidate:'object' as const,object:object.handle})),shape:{shape:'order',items:[0,1,2],min:2,max:2}}
+    // One trigger, then three alike, to order.
+    : mode === 'triggers' ? {...base,reason:{reason:'order_triggers'},candidates:[0,1,2,3].map(i=>({candidate:'trigger' as const,trigger:`t${i}`})),shape:{shape:'order',items:[0,1,2,3],min:4,max:4}}
+    // Fact or Fiction: five revealed cards into two piles.
+    : options.piles ? {...base,reason:{reason:'separate_piles'},candidates:hand.slice(1,6).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4],min:0,max:5}]}}
+    // Impulse: one of three looked-at cards.
+    : mode === 'inspected' ? {...base,reason:{reason:'choose_inspected'},candidates:hand.slice(1,4).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2]}]}}
     : mode === 'type' ? {...base,reason:{reason:'choose_value',kind:'creature_type'},candidates:['Elf','Goblin','Human','Merfolk','Zombie','Angel','Dragon','Faerie','Giant','Knight','Soldier','Wizard'].map(kind=>({candidate:'creature_type' as const,kind})),
-      shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5,6,7,8,9,10,11]}]}}
-    : {...base,reason:{reason:'announce_x'},candidates:[],shape:{shape:'number',min:'1',max:'3'}};
-  if (mode === 'search') for (const object of hand.slice(1)) object.zone = { zone: 'library', owner: 0 } as never;
+      shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5,6,7,8,9,10,11],max:options.looked ?? 1}]}}
+    // Proliferate: any number of the other players.
+    : mode === 'players' ? {...base,reason:{reason:'choose_inspected'},candidates:[1,2,3].map(player=>({candidate:'player' as const,player})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2],min:0,max:3}]}}
+    // 4 damage divided over two creatures and a player, at least 1 each.
+    : mode === 'divide' ? {...base,reason:{reason:'divide'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'player',player:1}],
+      shape:{shape:'distribute',total:'4',default_amounts:['1','1','1'],buckets:[0,1,2].map(candidate=>({candidate,min:'1',max:'4'})),gates:[]}}
+    // Axebane Guardian's three in any combination of colours, as core splits it.
+    : mode === 'split' ? {...base,cancel:true,reason:{reason:'mana_color',source:hand[0]!.handle,amount:'3'},candidates:(['W','U','B','R','G'] as const).map(color=>({candidate:'color' as const,color})),
+      shape:{shape:'distribute',total:'3',buckets:[0,1,2,3,4].map(candidate=>({candidate,min:'0',max:'3'})),default_amounts:['3','0','0','0','0'],gates:[]}}
+    : announce;
+  if (mode === 'search' || mode === 'scry' || mode === 'inspected') for (const object of hand.slice(1)) object.zone = { zone: 'library', owner: 0 } as never;
   // Past the opening, so stops and yields read a turn step.
   // Priority waits in Main 1, a Standard stop on the viewer's own turn.
-  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board') {
+  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board' || mode === 'scry' || mode === 'search' || mode === 'put-back' || mode === 'inspected' || mode === 'divide' || mode === 'split' || mode === 'keep' || mode === 'aim' || mode === 'replace' || mode === 'players' || mode === 'triggers') {
     read.state.observation.view.setup = null;
     read.state.observation.view.turn.step = (options.step ?? (mode === 'attack' ? 'declare_attackers' : mode === 'block' ? 'declare_blockers' : 'precombat_main')) as never;
   }
+  // The first attacker stands on the battlefield, where its attack requirement's mark shows.
+  if (mode === 'attack' || mode === 'split') hand[0]!.zone = { zone: 'battlefield' } as never;
+  if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
+  if (mode === 'keep' || mode === 'replace') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
+  if (mode === 'keep') read.state.observation.view.choosing = { chooser: 0, member: 1, picks: [[1, hand[1]!.handle]], fate: 'kept', answers: [[1, true]] };
+  if (mode === 'aim') read.state.observation.view.stack = hand.slice(1, 3).map(object => (object.zone = { zone: 'stack' } as never, { handle: object.handle, spell: object.handle, controller: 1, cast_complete: true, targets: [] })) as never;
   // Another seat's triggered ability on top of the stack, from a hand object's card.
   // `aimed`: it targets the viewer, so the safety valve stops for it.
   if (mode === 'trigger') read.state.observation.view.stack = [{ handle: 'synthetic-trigger', spell: null, controller: 1, cast_complete: true, targets: [], player_targets: options.aimed ? [0] : [],
     triggered: { handle: 'synthetic-trigger-t', oracle_id: hand[0]!.oracle_id, source: { announced: hand[0]!.handle, current: hand[0]!.handle }, ability: { origin: 'intrinsic', index: 0 } } }] as never;
-  read.state.observation.decision_context = null;
+  const name = mode === 'type' ? 'Creature type' : mode === 'search' ? 'Library' : mode === 'scry' ? 'Opt' : mode === 'put-back' ? 'Brainstorm' : 'Test';
+  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'put-back' ? 'Put back' : mode === 'triggers' ? 'Stack' : mode === 'inspected' ? 'Confirm' : mode === 'divide' ? 'Deal damage' : 'Pay';
+  const prompt = mode === 'type' ? 'Choose a creature type' : mode === 'search' ? 'Find up to 2 cards' : 'Choose';
+  // The opening hand keeps core's own words, as core writes them after one mulligan.
+  read.state.observation.decision_context = mode === 'opening' ? { ...read.state.observation.decision_context!, candidates: [{ text: 'Keep 7' }, { text: 'Mulligan −1' }] } : { name, prompt, submit,
+    ...(request.cancel ? { cancel: 'Cancel cast' } : {}), ...(options.declared ? { production: { activate: 'Activate', finish: 'Redeclare', exit: true } } : {}), ...(mode === 'triggers' ? { direction: 'resolves_last_first' as const } : {}),
+    ...(mode === 'discard' ? { empty: 'Discard none' } : mode === 'search' ? { empty: 'Find nothing' } : mode === 'attack' ? { empty: 'No attacks' } : mode === 'block' ? { empty: 'No blocks' } : {}),
+    ...(mode === 'attack' ? { slots: [{ name: 'Card 1', requirement: 'Card 1 must attack' }, { name: 'Card 2' }] } : {}),
+    candidates: request.candidates.map((c, i) => ({
+      text: c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
+      verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'players' ? 'Proliferate' : 'Choose',
+      // As core does: the six searched cards are one oracle card and face.
+      ...(mode === 'replace' ? { source: { ability: 0, kind: 'effect', object: hand[i + 1]!.handle, oracle_id: hand[i + 1]!.oracle_id!, text: 'If one or more artifact tokens would be created under your control, those tokens plus an additional 1/1 colorless Thopter artifact creature token with flying are created instead. '.repeat(2) } } : {}),
+      ...(options.hit ? { text: `Card ${i + 1} · Bear · 6 → ${i} to you`, hit: { amount_before: '6', amount_after: `${i}`, damage: 'd', damage_source: { announced: 'x', current: null }, effect: `e${i}`, effect_controller: 0,
+        effect_source: { announced: hand[i + 1]!.handle, current: hand[i + 1]!.handle }, kind: 'prevent_damage' as const } } : {}),
+      ...(mode === 'triggers' ? { ...(i ? { text: 'Warden', ordinal: i } : {}), source: { ability: 0, kind: 'triggered' as const, object: hand[i && 1]!.handle, oracle_id: hand[i && 1]!.oracle_id!, text: 'You gain 1 life.' } } : {}),
+      ...(options.umbras ? { text: 'Destroy Hyena Umbra instead', ordinal: i + 1 } : {}),
+      ...(mode === 'search' ? { group: { first: 0, count: request.candidates.length } } : {}),
+    })),
+  };
   read.state.observation.decision = request;
-  if (options.floating) read.state.observation.view.players[0]!.mana = { U: '1' };
+  // Seat 2 chooses for the viewer, who only watches; core names the fate.
+  if (options.watching) hand[0]!.zone = { zone: 'battlefield' } as never;
+  if (options.watching) Object.assign(read.state.observation, { decision: null, view: { ...read.state.observation.view, priority: null, choosing: { chooser: 1, member: 0, picks: [[0, hand[0]!.handle]], fate: 'sacrificed', answers: [[0, true], [2, false]] } } });
+  if (options.floating) Object.assign(read.state.observation.view.players[0]!, { mana: { U: '1' }, emptying_mana: { U: '1' } });
   if (mode === 'board') {
     const [dual, talisman] = [hand[5]!, hand[6]!];
     for (const object of hand) object.zone = { zone: 'battlefield' } as never;
@@ -66,40 +122,95 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
     read.state.observation.view.players[0]!.hand_count = 0;
   }
   if (mode === 'produce' || mode === 'board') read.state.observation.view.stack = [{handle:'synthetic-stack',spell:catalog.definitions[0].oracle_id,controller:0,cast_complete:false,targets:[]}];
-  const plan = { kind: 'plan', stack: 'synthetic-stack', activations: [
-    { source: hand[1]!.handle, option: 0, output: 0, pool_after: { unrestricted: { G: '1' }, restricted: [] } },
-    { source: hand[0]!.handle, option: 0, output: 0, color: 'C', pool_after: { unrestricted: { G: '1', C: '1' }, restricted: [] } }] };
+  const taps = mode === 'produce' ? [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }] : [];
+  const plan = { kind: 'plan', anchor: options.declared ? { anchor: 'declaration' } : { anchor: 'stack', stack: 'synthetic-stack' }, taps, activations: [
+    { source: hand[1]!.handle, option: 0, output: 0 },
+    { source: hand[0]!.handle, option: 0, output: 0, color: 'C' }] };
   const advice: Record<string, object> = mode === 'produce' ? { [token]: plan } : mode === 'board' ? {
-    [token]: { ...plan, activations: [5, 1, 2].map((i, index) => ({ source: hand[i]!.handle, option: 0, output: index ? 0 : 1,
-      pool_after: { unrestricted: { B: '1', W: String(index) } } })) },
+    [token]: { ...plan, activations: [5, 1, 2].map((i, index) => ({ source: hand[i]!.handle, option: 0, output: index ? 0 : 1 })) },
   } : {};
+  // Core's judgement of a staged plan as this host answers it: each
+  // activation pays one symbol; a source with one plain output is recommended.
+  type Step = { source: string; option: number; output?: number };
+  const judge = (shape: Extract<Decision['shape'], { shape: 'pay' }>, staged: Step[], activations: Step[]) => {
+    if (shape.step.step !== 'produce') throw Error('fixture');
+    const { generic, colored } = shape.cost;
+    const progress = (n: number) => ({ covered: n >= Number(generic) + colored.length, colored: colored.map((_, i) => i < n), generic: [],
+      remaining: { generic: String(Math.max(0, Number(generic) - Math.max(0, n - colored.length))), colored: colored.slice(n) } });
+    const fill = staged.length ? [] : activations.map(({ source, option, output }) => ({ source, option, output }));
+    const recommended = shape.step.sources.flatMap(({ candidate, options: [only, ...rest] }) => {
+      const c = request.candidates[candidate];
+      const source = c?.candidate === 'action' && c.action.action === 'activate_mana' ? c.action.object : '';
+      return !rest.length && only?.outputs.length === 1 && !only.effects && !staged.some(p => p.source === source) ? [{ source, option: 0, output: 0 }] : [];
+    });
+    return { paid: progress(staged.length), fill, taps, ...(fill.length && { projected: progress(fill.length + taps.length) }), recommended };
+  };
   const advised: unknown[] = [], consumed = new Set<string>();
-  if (mode === 'payment') read.state.observation.decision_context = { source: { kind: 'spell', oracle_id: 'synthetic-source', text: '' } };
+
   const commands: unknown[] = [], payments: unknown[] = [];
-  // `late`: the first command's reply waits for `release`; Main 2's priority is already published.
+  // The seat's stops as this host holds them, and its answers for the seat.
+  let stops: { full: boolean; own: string[]; yields?: { until: { kind: string } }[]; rules?: { key: unknown; whose: string }[] } | null = null;
+  let answered = false;
+  const passed: unknown[] = [];
+  // `late`: the first answer (a command, or a plan the host pays) waits for `release`; the next view is already published.
   let release = () => {}; const released = new Promise<void>(resolve => { release = resolve; });
+  // The first answer commits the next view: Main 2's priority, or with
+  // `announce` core asking for X, a decision of another kind; with `handover` another player acts;
+  // with `leaves` the viewer has left the game.
+  let moved = false;
+  const commit = async (command?: string) => {
+    if (moved || read.state.status !== 'available') return;
+    if (command) consumed.add(command);
+    moved = true; read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
+    if (read.state.status === 'available' && options.leaves) { const { view } = read.state.observation; view.players.find(p => p.player === view.viewer)!.status = 'left'; }
+    if (read.state.status === 'available') Object.assign(read.state.observation, { decision: options.handover || options.leaves ? null : { ...options.announce ? announce : request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
+    if (options.announce && read.state.status === 'available') read.state.observation.decision_context!.candidates = [];
+    await released;
+  };
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route('**/v1/**', async route => {
     const incoming = route.request(), path = new URL(incoming.url()).pathname;
-    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog } }); return; }
+    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0 } }); return; }
     if (path.endsWith('/presentation')) { await route.fulfill({ status: 404, json: {} }); return; }
     if (path.endsWith('/resume')) { await route.fulfill({ json: read }); return; }
     // A view committed past the reader's cursor comes as one full view.
     if (path.endsWith('/events')) { const after = new URL(incoming.url()).searchParams.get('after') ?? read.next, fresh = read.state.status === 'available' && BigInt(after) < BigInt(read.next) ? read.state.observation : null;
       await route.fulfill({ json: { protocol_version: 2, entries: fresh ? [{ cursor: read.next, publication: { kind: 'view_replaced', observation: fresh } }] : [], next: fresh ? read.next : after, has_more: false } }); return; }
     if (path.endsWith('/autopilot')) {
-      const { pay } = incoming.postDataJSON();
+      const { pay, stops: sent, answer } = incoming.postDataJSON();
       if (pay) payments.push(pay);
-      await route.fulfill({ json: { protocol_version: 2, paying: !!pay } }); return;
+      // A paid plan the host runs to its end answers the payment.
+      if (pay && options.late) await commit();
+      stops = sent ?? stops;
+      if (read.state.status !== 'available') throw Error('fixture');
+      // This host's verdicts: a turn yield, an Always pass rule for the top trigger, or
+      // an empty stack at a step without a stop pass; floating mana passes only when asked.
+      const view = read.state.observation.view, top = view.stack.at(-1);
+      const key = (e: typeof top) => e?.triggered?.oracle_id ? { origin: 'intrinsic', oracle: e.triggered.oracle_id, index: 0 } : null;
+      const rule = stops?.rules?.find(r => JSON.stringify(r.key) === JSON.stringify(key(top)));
+      const why = !stops || stops.full || request.reason.reason !== 'priority' || answered ? null
+        : stops.yields?.some(y => y.until.kind === 'turn') ? { kind: 'yield', until: { kind: 'turn', turn: view.turn.number } }
+        : rule ? { kind: 'rule', key: rule.key, whose: rule.whose }
+        : !top && !stops.own.includes(view.turn.step) ? { kind: 'step' } : null;
+      if (why && answer === token) {
+        answered = true;
+        passed.push({ turn: view.turn.number, step: view.turn.step, own: true, object: top?.handle ?? null, oracle: top?.triggered?.oracle_id ?? null, why, times: 1 });
+      }
+      await route.fulfill({ json: { protocol_version: 2, paying: !!pay, status: { yields: stops?.yields ?? [], stack: view.stack.map((e) => ({ id: e.handle ?? e.spell ?? null, key: key(e) })), passed,
+        ...(!answered && request.reason.reason === 'priority' && { open: { token, verdict: why ? { verdict: 'pass', why, floating: !!options.floating } : { verdict: 'stop', why: { kind: 'stop' } } } }) } } }); return;
     }
     if (path.endsWith('/draft-check') && incoming.method() === 'POST') {
+      if (options.unchecked) return;
       const { expected_revision: revision, token, draft } = incoming.postDataJSON();
       const admissible = mode !== 'attack' || JSON.stringify(draft.picks) !== '[[3],[]]';
-      await route.fulfill({ json: { protocol_version: 2, revision, token, admissible, gates_met: [] } }); return;
+      const reason = admissible ? {} : { reason: 'Card 1 must attack.' };
+      await route.fulfill({ json: { protocol_version: 2, revision, token, admissible, gates_met: [], ...reason } }); return;
     }
     if (path.endsWith('/payment-advice') && incoming.method() === 'POST') {
       const asked = JSON.parse(incoming.postData()!); advised.push(asked);
-      await route.fulfill({ json: { protocol_version: 2, revision: asked.expected_revision, token: asked.token, ...(advice[asked.token] ?? { kind: 'none' }) } }); return;
+      const planned = advice[asked.token] as typeof plan | undefined;
+      await route.fulfill({ json: { protocol_version: 2, revision: asked.expected_revision, token: asked.token, advice: planned ?? { kind: 'none' },
+        ...(request.shape.shape === 'pay' && request.shape.step.step === 'produce' && { staged: judge(request.shape, asked.staged ?? [], planned?.activations ?? []) }) } }); return;
     }
     if (path.endsWith('/commands') && incoming.method() === 'POST') {
       const body = incoming.postData()!, command = JSON.parse(body);
@@ -109,13 +220,12 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
         finally { db.close(); }
       });
       if (read.state.status !== 'available') throw Error('fixture');
+      // A concession: the view moves (with `leaves` the seat is out) while the host still reports it pending.
+      if (command.command.kind === 'concede') { commands.push(command.command); await commit(); await route.fulfill({ json: { status: 'accepted', command_id: command.command_id } }); return; }
       await expect.poll(saved).toContain(body); expect(command.expected_revision).toBe(read.next); expect(command.command.token).toBe(read.state.observation.decision?.token);
       commands.push(command.command.answer);
-      if (options.late && commands.length === 1 && read.state.status === 'available') {
-        consumed.add(command.command_id); read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
-        if (read.state.status === 'available') Object.assign(read.state.observation, { decision: { ...request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
-        await released;
-      }
+      if (options.refuse) { await route.fulfill({ json: { status: 'rejected', reason: 'invalid_response', command_id: command.command_id } }); return; }
+      if (options.late && commands.length === 1) await commit(command.command_id);
       await route.fulfill({ json: { status: 'accepted', command_id: command.command_id } }); return;
     }
     if (/\/commands\/[a-f0-9]{32}$/.test(path)) { const id = path.split('/').at(-1)!; await route.fulfill({ json: { command_id: id, status: { status: consumed.has(id) ? 'consumed_by_rules' : 'pending' } } }); return; }
@@ -123,17 +233,101 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'board
   });
   await page.goto('/join');
   await page.getByLabel('Single-seat bootstrap file').setInputFiles({ name: 'synthetic-seat.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...identity, bootstrap_version: 1, server_origin: 'http://127.0.0.1:18741', viewer: 0, capability: 'a'.repeat(64) })) });
-  await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
+  // `held`: the command journal is held, so the seat is not yet connected.
+  if (!options.held) await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Open live table' }).click();
   await expect(page.getByRole('region', { name: 'Live table', exact: true })).toBeVisible();
-  return { commands, payments, advised, release, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
+  return { commands, payments, advised, release, passed, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
 }
+
+test('the opening hand after the setup row keeps its prompt clear of Mulligan, its count in the progress slot', async ({ page }) => {
+  // The command journal opens only when released: the setup row shows before the opening hand's draft is ready.
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open, held: (() => void)[] = [];
+    Object.assign(window, { releaseJournal: () => held.splice(0).forEach((go) => go()) });
+    IDBFactory.prototype.open = function (name, ...rest) {
+      const request = open.call(this, name, ...rest);
+      let hold = name === 'multiverse-command-journal';
+      request.addEventListener('success', (event) => { if (hold) { event.stopImmediatePropagation(); held.push(() => { hold = false; request.dispatchEvent(new Event('success')); }); } });
+      return request;
+    };
+  });
+  await host(page, 'opening', { held: true });
+  await expect(page.getByRole('region', { name: 'Opening hands', exact: true })).toBeVisible();
+  await page.evaluate(() => (window as unknown as { releaseJournal: () => void }).releaseJournal());
+  const bar = page.getByRole('region', { name: 'Opening hand', exact: true });
+  for (const width of [1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(bar.getByRole('img', { name: '1 mulligan' })).toBeVisible();
+    await expect(bar.getByRole('button', { name: 'Choices' })).toHaveCount(0);
+    await expect.poll(async () => {
+      const [prompt, mulligan] = [await bar.getByText('Keep this hand?').boundingBox(), await bar.getByRole('button', { name: /Mulligan/ }).boundingBox()];
+      return prompt!.x + prompt!.width <= mulligan!.x || prompt!.y + prompt!.height <= mulligan!.y;
+    }).toBe(true);
+  }
+});
+
+// Down to the table's narrowest window, no control in the bar is cut off, off its edge or under another.
+for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', 'search'] as const) {
+  test(`the ${mode} bar shows every control whole and apart`, async ({ page }) => {
+    await host(page, mode);
+    const bar = page.locator('[data-play-prompt] [data-play-keep], [data-play-opening-prompt] [data-play-keep]');
+    for (const width of [1024, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => bar.evaluate((section) => {
+        const box = (e: Element) => e.getBoundingClientRect(), outer = box(section);
+        const parts = [...section.querySelectorAll('button')].filter((e) => box(e).width > 0);
+        const name = (e: Element) => e.textContent!.trim().slice(0, 24);
+        const cut = parts.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => `cut ${name(e)}`);
+        const out = parts.filter((e) => box(e).left < outer.left - .5 || box(e).right > outer.right + .5).map((e) => `out ${name(e)}`);
+        const over = parts.flatMap((a, i) => parts.slice(i + 1).filter((b) => !a.contains(b) && !b.contains(a)).filter((b) => {
+          const p = box(a), q = box(b);
+          return Math.min(p.right, q.right) - Math.max(p.left, q.left) > .5 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > .5;
+        }).map((b) => `${name(a)} over ${name(b)}`));
+        return [...cut, ...out, ...over];
+      })).toEqual([]);
+    }
+  });
+}
+
+/** Waits for the table's entrance to finish: a retargeted transition (Firefox, as the entrance fit settles) cancels
+ * its predecessor, so until none runs (the decision void's ambient loops and the rules' scroll-driven fades never end
+ * and move nothing). */
+const settled = (page: Page) => page.evaluate(async () => { const ending = () => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity && a.timeline === document.timeline); while (ending().some(a => a.playState === 'running')) await Promise.allSettled(ending().map(a => a.finished)); });
+
+test('a paid cost gives way to the next decision', async ({ page }) => {
+  const proof = await host(page, 'produce', { late: true, announce: true });
+  proof.release();
+  // The strip's Pay hands the plan to the host; core's X announcement replaces the strip.
+  await page.getByRole('button', { name: 'Pay', exact: true }).first().click();
+  await expect(page.getByRole('textbox', { name: 'Choose', exact: true })).toHaveValue('1');
+});
+
+test('a seat that leaves mid-payment drops the payment', async ({ page }) => {
+  const proof = await host(page, 'produce', { late: true, leaves: true });
+  proof.release();
+  await page.getByRole('button', { name: 'Pay', exact: true }).first().click();
+  await expect(page.getByRole('button', { name: 'Pay', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Library, / }).first()).toBeVisible();
+});
+
+test('the concede dialog closes once the seat is out, though the host has not yet reported the concession', async ({ page }) => {
+  const proof = await host(page, 'priority', { leaves: true });
+  proof.release();
+  await page.getByRole('button', { name: 'Game', exact: true }).click();
+  await menuItem(page, 'Concede…').click();
+  await page.getByRole('dialog', { name: 'Concede this game?' }).getByRole('button', { name: 'Concede', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Concede this game?' })).toHaveCount(0);
+  expect(proof.commands).toEqual([{ kind: 'concede' }]);
+});
 
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
   const proof = await host(page, 'discard');
-  // A plain pick lights exactly its supplied candidate; one click answers it.
-  const lit = page.getByRole('button', { name: /^Choosable: Choose\b/ });
+  // A 0..1 pick offers the empty answer and sends a card click without a separate confirm.
+  const lit = page.getByRole('button', { name: /^Choosable: Discard\b/ });
   await expect(lit).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Discard none', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Discard', exact: true })).toHaveCount(0);
   await lit.click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
@@ -141,7 +335,7 @@ test('live supplied discard submits its original context and journals exact byte
 
 test('live source-bound mana payment preserves exact quantities beyond Number precision', async ({ page }) => {
   const proof = await host(page, 'payment');
-  await page.getByRole('button', { name: 'Spend 1 U, 9007199254740993 C', exact: true }).click();
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pay',pay:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}});
 });
@@ -151,13 +345,19 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   // The advice read is bound to this decision's token and revision.
   await expect.poll(() => proof.advised.length).toBe(1);
   expect(proof.advised[0]).toMatchObject({ protocol_version: 2, token: 'synthetic-current-decision' });
-  // Planned sources are suggested, not chosen.
+  // Planned sources and the proposed tap are suggested, not chosen.
   const lit = page.getByRole('button', { name: /^Choosable: .*auto-pay would use it for/ });
-  await expect(lit).toHaveCount(2);
-  await expect(page.getByRole('img', { name: /^\{1\}\{G\}, covered by advice/ })).toHaveText('1G');
+  await expect(lit).toHaveCount(3);
+  await expect(page.getByRole('img', { name: /^2 generic, green, covered by advice/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   await page.getByRole("region", { name: "Live table", exact: true }).focus();
   await page.keyboard.press('Space');
+  await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', taps: [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }], plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
+  expect(proof.commands).toEqual([]);
+});
+test('an attack cost waits for Auto-pay, though equivalent, which pays core\'s plan for the declaration', async ({ page }) => {
+  const proof = await host(page, 'produce', { declared: true, equivalent: true });
+  await page.getByRole('button', { name: /^Auto-pay/ }).click();
   await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
 });
 test('equivalent payments start once without asking for a plan', async ({ page }) => {
@@ -169,37 +369,45 @@ test('paying from stacked lands, a dual and a Talisman holds every land in place
   const proof = await host(page, 'board');
   const lands = page.getByRole('group', { name: 'Lands', exact: true }).first().locator('[data-play-card]');
   const boxes = () => lands.evaluateAll(cards => cards.map(card => { const { x, y, width, height } = card.getBoundingClientRect(); return [x, y, width, height]; }));
-  const plains = page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × .*Plains$/ });
+  const plains = page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × / });
   // The table's entrance has finished; from here nothing may move, mid-animation included.
   await expect(plains).toBeVisible();
-  await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished)));
+  await settled(page);
   const before = await boxes();
-  await plains.click({ position: { x: 10, y: 20 } });
+  await plains.click();
   // The tapped Plains stays in its stack, counted off.
   await expect(page.getByRole('button', { name: /4 × .*, 3 of 4 untapped/ })).toBeVisible();
   expect(await boxes()).toEqual(before);
   const talisman = page.locator('[data-play-id="' + proof.names[6] + '"]');
   await talisman.click();
-  await expect(page.getByRole('button', { name: 'B 1 damage' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'black 1 damage' })).toBeVisible();
   await page.keyboard.press('Escape');
   await talisman.click();
   await page.keyboard.press('b');
   await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeDisabled();
-  await page.getByRole('button', { name: /4 × .*, 3 of 4 untapped/ }).click({ position: { x: 10, y: 20 } });
+  await page.getByRole('button', { name: /4 × .*, 3 of 4 untapped/ }).click();
   await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeEnabled();
   await page.keyboard.press('Control+z');
   expect(await boxes()).toEqual(before);
   expect(proof.commands).toEqual([]);
   expect(proof.payments).toEqual([]);
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Pay · 1 damage' })).toBeHidden();
+  expect(proof.commands).toEqual([]);
+  await page.getByRole('button', { name: 'Cancel cast', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'cancel' }]);
 });
-test('a stop cannot discard floating mana, and dismissing returns priority', async ({ page }) => {
+test('a filter land staged by hand asks its hybrid half after its output and stages both', async ({ page }) => {
+  const proof = await host(page, 'board');
+  await page.locator('[data-play-id="' + proof.names[5] + '"]').click();
+  await page.keyboard.press('b');
+  await page.getByRole('button', { name: 'white pays white or black' }).click();
+  await expect.poll(() => proof.advised.at(-1)).toMatchObject({ staged: [{ source: proof.names[5], option: 0, output: 1, hybrid: ['W'] }] });
+});
+test('passing cannot discard floating mana unasked, and dismissing returns priority', async ({ page }) => {
   const proof = await host(page, 'priority', { floating: true });
-  const updated = page.waitForRequest(r => r.url().endsWith('/autopilot') && r.postDataJSON().stops?.own.includes('precombat_main') === false);
-  await ownSteps(page).getByRole('button', { name: 'Main 1', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await updated;
+  await page.getByRole('button', { name: 'Pass', exact: true }).click();
   await dialog.getByRole('button', { name: 'Keep priority' }).click();
   expect(proof.commands).toEqual([]);
   await page.getByRole('button', { name: 'Pass', exact: true }).click();
@@ -221,8 +429,8 @@ test('a yield answers only the offered priority pass, and cancelling it is one c
   await expect(page.getByRole('button', { name: 'Pass', exact: true })).toHaveAttribute('aria-keyshortcuts', 'Space');
   await page.getByRole('button', { name: 'Pass until', exact: true }).click();
   await menuItem(page, 'End of turn').click();
-  await expect.poll(() => proof.commands.length).toBe(1);
-  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
+  await expect.poll(() => proof.passed.length).toBe(1);
+  expect(proof.commands).toEqual([]);
   await expect(page.getByText('Passing until end of turn', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Cancel: Passing until end of turn', exact: true }).click();
   await expect(page.getByText('Passing until end of turn', { exact: true })).toHaveCount(0);
@@ -236,10 +444,35 @@ test('a played land shows on the battlefield before core answers', async ({ page
   await expect(page.getByRole('group', { name: /^Hand, / }).locator(`[data-play-id="${proof.handle}"]`)).toHaveCount(0);
 });
 
-test('Space passes priority from the table, once', async ({ page }) => {
+test('A hand card drags by pointer: Esc cancels, a drop reorders the hand, the land drops onto the field before the host answers', async ({ page }) => {
+  const proof = await host(page, 'land');
+  const hand = page.getByRole('group', { name: /^Hand, / });
+  const order = () => hand.locator('[data-play-slot]').evaluateAll((all) => all.map((e) => e.getAttribute('data-play-first')!));
+  const drag = async (id: string, to: Locator, end: () => Promise<void>) => {
+    const [from, at] = [(await hand.locator(`[data-play-id="${id}"][data-drag]`).boundingBox())!, (await to.boundingBox())!];
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width - 4, at.y + at.height / 2, { steps: 10 });
+    await end();
+  };
+  // Boxes are read once the hand has stopped moving in.
+  await expect(hand.locator(`[data-play-id="${proof.handle}"][data-drag]`)).toBeVisible();
+  await settled(page);
+  const before = await order(), [moved] = before.filter((id) => id !== proof.handle);
+  await drag(moved!, hand.locator(`[data-play-id="${before.at(-1)}"]`), () => page.mouse.up());
+  await expect.poll(order).toEqual([...before.filter((id) => id !== moved), moved]);
+  // Esc cancels: the release is no click that plays it.
+  const field = page.locator('[data-play-field]').last();
+  await drag(proof.handle, field, async () => { await page.keyboard.press('Escape'); await page.mouse.up(); });
+  await settled(page);
+  expect(proof.commands).toHaveLength(0);
+  await drag(proof.handle, field, () => page.mouse.up());
+  await expect.poll(() => proof.commands.length).toBe(1);
+  await expect(page.getByRole('group', { name: 'Lands', exact: true }).locator(`[data-play-id="${proof.handle}"]`)).toBeVisible();
+});
+
+test('Space as the first input after opening the table passes priority, once', async ({ page }) => {
   const proof = await host(page, 'priority');
-  // Focus on the table itself, not on a control that answers Space.
-  await page.getByRole('region', { name: 'Live table', exact: true }).focus();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
@@ -255,17 +488,16 @@ test('Space on the next priority while the last pass is unanswered is sent when 
   await expect.poll(() => proof.commands.length).toBe(2);
 });
 
-test('turning off the current stop passes once, and without an account nothing is stored', async ({ page }) => {
+test('turning off the current stop leaves this decision open, and without an account nothing is stored', async ({ page }) => {
   const proof = await host(page, 'priority');
   const main = ownSteps(page).getByRole('button', { name: 'Main 1', exact: true });
   await main.click();
   await expect(main).toHaveAttribute('aria-pressed', 'false');
-  await expect.poll(() => proof.commands.length).toBe(1);
-  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
   // The standalone table has no product account: stops are per account, so this page keeps them in memory only.
   expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('multiverse.game.')))).toEqual([]);
-  await page.waitForTimeout(200);
-  expect(proof.commands.length, 'one pass per decision token').toBe(1);
+  await page.waitForTimeout(300);
+  expect(proof.passed.length + proof.commands.length, 'stops govern later steps only').toBe(0);
+  await expect(page.getByRole('button', { name: /^Pass/ }).first()).toBeEnabled();
 });
 test('Settings edits every stop in one dialog: presets, cells and stop rules', async ({ page }) => {
   await host(page, 'priority');
@@ -286,16 +518,26 @@ test('Settings edits every stop in one dialog: presets, cells and stop rules', a
   await expect(dialog).toHaveCount(0);
 });
 
+test('pointing at a stack row previews its card, though the row is wider than the preview', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await host(page, 'aim');
+  await page.getByRole('button', { name: 'View table', exact: true }).click();
+  await page.getByRole('button', { name: /^Stack, 2 objects/ }).click();
+  await page.locator('[data-stack-rows] [data-play-card]').first().hover();
+  await expect(page.locator('[data-play-popup][aria-hidden="true"]')).toBeVisible();
+});
+
 test('another seat\'s trigger stops; Always pass from its menu passes it now and lists it', async ({ page }) => {
   const proof = await host(page, 'trigger');
   await page.waitForTimeout(200);
   expect(proof.commands).toEqual([]);
   await expect(page.getByRole('button', { name: 'Resolve Unidentified card trigger', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /^Stack, 1 object/ }).click();
   await page.locator('[data-play-id="synthetic-trigger"]').click({ button: 'right' });
   await expect(page.getByText('Always pass this trigger', { exact: true })).toBeVisible();
   await menuItem(page, 'Always pass').click();
-  await expect.poll(() => proof.commands.length).toBe(1);
-  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
+  await expect.poll(() => proof.passed.length).toBe(1);
+  expect(proof.commands).toEqual([]);
   await page.getByRole('button', { name: /^Passed for you/ }).click();
   await expect(page.getByText(/^Always pass, anyone's$/)).toBeVisible();
 });
@@ -307,18 +549,31 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
   // Two choices: the first click arms the creature, a seat click pairs it.
   await attackers.first().click();
   await page.getByRole('button', { name: /^Attack with .*: Seat 3$/ }).click();
-  // A refused draft stays editable. Only confirmation waits for the next verdict.
-  await expect(page.getByRole('button', { name: 'Confirm', exact: true })).toBeDisabled();
+  // A draft core finds short stays editable: its reason is the prompt, not an
+  // error, Attack waits, and both go with the next pick.
+  const reason = page.getByText('Card 1 must attack.', { exact: true });
+  await expect(page.getByTitle('Card 1 must attack', { exact: true })).toBeVisible();
+  await expect(reason).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Attack', exact: true })).toBeDisabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
   // The second creature pairs at once even if the shared read slots are busy.
   await page.route('**/draft-check', route => route.fulfill({ status: 429 }), { times: 1 });
   await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
   await expect(page.getByRole('button', { name: /^Chosen: Attack\b/ })).toHaveCount(2);
   await expect(page.getByText('2 attackers', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(reason).toHaveCount(0);
+  await page.getByRole('button', { name: 'Attack', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[3],[3]]});
 });
 
+test('No attacks needs no draft verdict, and Space declares nothing while the draft is empty', async ({ page }) => {
+  const proof = await host(page, 'attack', { unchecked: true });
+  await expect(page.getByRole('button', { name: 'No attacks', exact: true })).toBeEnabled();
+  await page.getByRole('region', { name: 'Live table', exact: true }).focus();
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[], []] }]);
+});
 test('a blocker with room for more blocks several attackers before confirming', async ({ page }) => {
   const proof = await host(page, 'block');
   await page.getByRole('button', { name: /^Choosable: Block\b/ }).click();
@@ -330,22 +585,238 @@ test('a blocker with room for more blocks several attackers before confirming', 
   await expect(page.getByRole('button', { name: /^Chosen: Block\b/ })).toHaveCount(1);
   await expect(page.getByRole('button', { name: /^Choosable: Block with / })).toHaveCount(0);
   await expect(page.getByText('2 blocks', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await page.getByRole('button', { name: 'Block', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[1,2]]});
 });
 
-test('a library search opens its cards in a grid', async ({ page }) => {
+test('a divided amount steps on its cards by arrow keys, Esc keeps it, and the bar holds the player and sends the split', async ({ page }) => {
+  const proof = await host(page, 'divide');
+  await expect(page.getByRole('spinbutton')).toHaveCount(2);
+  await expect(page.getByText('1 left', { exact: true })).toBeVisible();
+  // The room left caps a step; the player's share in the bar holds at core's least.
+  const card = page.getByRole('spinbutton', { name: 'Choose: Card 1' });
+  await card.focus();
+  await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Escape');
+  await expect(card).toHaveAttribute('aria-valuenow', '2');
+  await expect(page.getByRole('button', { name: /^Less: / })).toBeDisabled();
+  await expect(page.getByText('0 left', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Deal damage', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'distribute', amounts: ['2', '1', '1'] }]);
+});
+
+test('Esc takes back one pick without sending, and a refused answer keeps the picks', async ({ page }) => {
+  const proof = await host(page, 'block', { refuse: true });
+  await page.getByRole('button', { name: /^Choosable: Block\b/ }).click();
+  for (const _ of [0, 1]) await page.getByRole('button', { name: /^Choosable: Block with / }).first().click();
+  await expect(page.getByText('2 blocks', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('1 block', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /^Choosable: Block with / }).first().click();
+  await page.getByRole('button', { name: 'Block', exact: true }).click();
+  await expect(page.getByText('Refused: not a legal answer')).toBeVisible();
+  await expect(page.getByText('2 blocks', { exact: true })).toBeVisible();
+  expect(proof.commands).toEqual([{ answer: 'pick', picks: [[1, 2]] }]);
+});
+
+test('a library search submits cards chosen in the library panel, identical ones as one tile', async ({ page }) => {
   const proof = await host(page, 'search');
-  const grid = page.getByRole('region', { name: 'Search your library, 6 cards' });
-  await grid.getByRole('button', { name: /^Choosable: Choose\b/ }).nth(1).click();
-  await grid.getByRole('button', { name: 'Confirm', exact: true }).click();
+  const bar = page.getByRole('region', { name: 'Library', exact: true });
+  await expect(bar.getByText('Find up to 2 cards', { exact: true })).toBeVisible();
+  const copies = page.getByRole('group', { name: 'Library, 6 shown', exact: true }).getByRole('button', { name: /^Choosable: Find, 6 × / });
+  await expect(bar.getByRole('button', { name: 'Find nothing', exact: true })).toBeEnabled();
+  await copies.click();
+  await copies.click();
+  await bar.getByRole('button', { name: 'Find', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0, 5]] }]);
+});
+
+test('a set kept for another seat opens its board, the earlier keep marked', async ({ page }) => {
+  await host(page, 'keep');
+  await expect(page.getByRole('button', { name: "Show Seat 2's board" })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: /Kept for Seat 2/ })).toHaveCount(1);
+  await expect(page.getByRole('region', { name: 'Test' })).toContainText('Seat 2 → yes');
+});
+
+test('a seat that watches another choice sees its announced pick and fate, and the answers given before it', async ({ page }) => {
+  await host(page, 'keep', { watching: true });
+  await expect(page.getByText('You → yes · Seat 3 → no', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Sacrificed for you/ })).toHaveCount(1);
+});
+
+test('a target only on the stack is chosen on the stage, never opening the stack list', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const proof = await host(page, 'aim');
+  const peek = page.getByRole('button', { name: /^Stack, 2 objects/ });
+  await page.locator('[data-stage-card]').first().getByRole('button', { name: /^Choose / }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
+  await expect(peek).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('which replacement applies first is chosen on the stage, its words whole, which Esc sets aside at once', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const proof = await host(page, 'replace');
+  await expect(page.locator('[data-stage-card]')).toHaveCount(2);
+  // Each card's text and the long note under it show whole, above the bar.
+  const cut = () => page.locator('[data-stage-card], [data-stage-card] *').evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().bottom > e.closest('[data-open]')!.getBoundingClientRect().bottom + 1
+    || getComputedStyle(e).overflow !== 'visible' && e.scrollHeight > e.clientHeight).length);
+  await expect.poll(cut).toBe(0);
+  // Pointing at a card previews it clear of both cards, their words and the bar.
+  const face = page.locator('[data-play-popup][aria-hidden="true"]'), card = page.locator('[data-stage-card] [data-face]').first();
+  await card.hover();
+  await expect(face).toContainText((await card.getAttribute('aria-label'))!);
+  const shown = (await face.boundingBox())!;
+  for (const part of await page.locator('[data-stage-card], [data-play-prompt] [data-play-keep]').all()) {
+    const [a, b] = [shown, (await part.boundingBox())!];
+    expect(a.x >= b.x + b.width || a.x + a.width <= b.x || a.y >= b.y + b.height || a.y + a.height <= b.y).toBe(true);
+  }
+  // The sources sit on another seat's board, yet the first Esc from a card sets the stage aside.
+  await page.locator('[data-stage-card] [data-face]').first().focus();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Show cards', exact: true }).click();
+  await page.locator('[data-stage-card]').nth(1).getByRole('button', { name: /^Choose / }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
+});
+
+test('two effects on one hit are chosen on the stage, each card saying what its effect does to the hit', async ({ page }) => {
+  await host(page, 'replace', { hit: true });
+  await expect(page.getByRole('button', { name: /^Choose / })).toHaveCount(2);
+  for (const left of [0, 1]) await expect(page.getByText(`Bear · 6 → ${left} to you`).first()).toBeVisible();
+});
+
+test('two effects that replace a destroy say what each does instead, told apart', async ({ page }) => {
+  await host(page, 'replace', { umbras: true });
+  for (const n of [1, 2]) await expect(page.getByRole('button', { name: /^Choose / }).nth(n - 1)).toHaveAccessibleDescription(`Destroy Hyena Umbra instead · ${n}`);
+});
+
+test('a combination of colours splits on its source from nothing: letters add, Shift+letter takes back, Enter confirms once none is left', async ({ page }) => {
+  const proof = await host(page, 'split');
+  const split = page.locator('[data-play-overlay]');
+  await expect(split.getByRole('status')).toHaveText('3 left');
+  for (const key of ['g', 'g', 'g', 'Shift+G', 'u', 'Enter']) await page.keyboard.press(key);
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'distribute', amounts: ['0', '1', '0', '0', '2'] }]);
+});
+
+test('Scry 1 puts its card on the bottom at once, with no confirm', async ({ page }) => {
+  const proof = await host(page, 'scry');
+  await page.getByRole('button', { name: 'Put on bottom', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0]] }]);
+});
+
+test('Scry 3: keys and a drag reorder and move cards, View table and back keep the draft, Confirm sends it', async ({ page }) => {
+  const proof = await host(page, 'scry', { looked: 3 });
+  const order = () => page.locator('[data-stage-card]').evaluateAll((all) => all.map((e) => `${e.hasAttribute('data-lower') ? 'B' : 'T'}:${e.getAttribute('data-stage-card')}`));
+  const [a, b, c] = (await order()).map((x) => x.slice(2));
+  // On the first card, → swaps it with the next and B puts it on the bottom.
+  await page.locator('[data-stage-card] [data-face]').first().focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(order).toEqual([`T:${b}`, `T:${a}`, `T:${c}`]);
+  await page.keyboard.press('b');
+  await expect.poll(order).toEqual([`T:${b}`, `T:${c}`, `B:${a}`]);
+  // A card let go on the next one takes its place.
+  const face = (id?: string) => page.locator(`[data-stage-card="${id}"] [data-face]`);
+  await settled(page);
+  const [from, to] = [(await face(b).boundingBox())!, (await face(c).boundingBox())!];
+  await page.mouse.move(from.x + 20, from.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 20, to.y + 20, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('[data-ghost]')).toHaveCount(0);
+  await expect.poll(order).toEqual([`T:${c}`, `T:${b}`, `B:${a}`]);
+  await page.getByRole('button', { name: 'View table', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect.poll(order).toEqual([`T:${c}`, `T:${b}`, `B:${a}`]);
+  expect(proof.commands).toEqual([]);
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0]] }]);
+});
+
+test('Brainstorm: row keys put two hand cards on top, in order, and Put back sends them', async ({ page }) => {
+  const proof = await host(page, 'put-back');
+  const card = (i: number) => page.locator('[data-stage-card] [data-face]').nth(i);
+  const order = () => page.locator('[data-stage-card]').evaluateAll((all) => all.map((e) => `${e.hasAttribute('data-lower') ? 'H' : 'T'}:${e.getAttribute('data-stage-card')}`));
+  const [a, b] = (await order()).map((x) => x.slice(2));
+  await card(1).focus();
+  await page.keyboard.press('t');
+  await card(1).focus();
+  await page.keyboard.press('t');
+  await expect.poll(async () => (await order()).slice(0, 2)).toEqual([`T:${b}`, `T:${a}`]);
+  await page.getByRole('button', { name: 'Put back', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [1, 0] }]);
+});
+
+test('alike triggers order as one pile until it is split', async ({ page }) => {
+  const proof = await host(page, 'triggers'), cards = page.locator('[data-stage-card] [data-face]');
+  await cards.nth(1).focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(cards.first()).toHaveAccessibleName(/^Warden ×3/);
+  await page.getByRole('button', { name: 'Split Warden ×3' }).click();
+  await expect(cards).toHaveCount(4);
+  await page.getByRole('button', { name: 'Stack', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [0, 3, 2, 1] }]);
+});
+
+for (const [what, mode, options] of [['six cards to scry', 'scry', { looked: 6 }], ['five cards to split', 'inspected', { piles: true }]] as const)
+  test(`every pick for ${what} is whole and clear of the bar beside an open drawer`, async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await host(page, mode, options);
+    await page.getByRole('button', { name: /^Effects/ }).first().click();
+    // The drawer has narrowed the stage, and every slide has ended.
+    await page.waitForTimeout(700);
+    const faults = await page.getByRole('group', { name: /: put on$/ }).getByRole('button').evaluateAll((picks) => picks.map((pick) => {
+      const box = pick.getBoundingClientRect(), words = document.createRange();
+      words.selectNodeContents(pick);
+      const covered = [box.top + 2, box.bottom - 2].some((y) => !pick.contains(document.elementFromPoint((box.left + box.right) / 2, y)));
+      return [covered && 'covered', words.getBoundingClientRect().right > box.right && 'cut'].filter(Boolean).join();
+    }));
+    expect(faults.length).toBeGreaterThan(0);
+    expect(faults.filter(Boolean)).toEqual([]);
+  });
+
+test('a click on the list Gallery’s large card previews it until another row is pointed at', async ({ page }) => {
+  await host(page, 'search');
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await page.getByRole('complementary', { name: 'Preview' }).getByRole('button').click();
+  const preview = page.locator('[data-play-popup][aria-hidden="true"]');
+  await page.waitForTimeout(600);
+  await expect(preview).toBeVisible();
+  await page.getByRole('group', { name: / shown$/ }).getByRole('button').first().hover();
+  await expect(preview).toHaveCount(0);
+});
+
+test('a looked-at card is chosen on the stage by its face, and the stage closes once another player acts', async ({ page }) => {
+  const proof = await host(page, 'inspected', { late: true, handover: true });
+  await page.locator('[data-stage-card] [data-face]').nth(2).click();
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[2]] }]);
+  proof.release();
+  await expect(page.locator('[data-stage-card]')).toHaveCount(0);
 });
 
 test('a long list of values finds by name', async ({ page }) => {
   const types = await host(page, 'type');
-  await page.getByRole('searchbox', { name: 'Find: Choose a creature type' }).fill('gob');
+  await page.getByRole('searchbox', { name: 'Find: Choose a creature type', exact: true }).fill('gob');
   await page.getByRole('button', { name: 'Goblin', exact: true }).click();
   await expect.poll(() => types.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
+});
+
+test('picking a seat moves no seat', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await host(page, 'players');
+  const seats = page.getByRole('button', { name: /^Proliferate: Seat/ });
+  await expect(seats).toHaveCount(3);
+  const boxes = () => seats.evaluateAll((all) => all.map((seat) => JSON.stringify(seat.getBoundingClientRect())));
+  const before = await boxes();
+  await seats.first().click();
+  await expect(seats.first()).toHaveAttribute('aria-pressed', 'true');
+  expect(await boxes()).toEqual(before);
+});
+test('at its max a pick dims its other choices until one is deselected', async ({ page }) => {
+  await host(page, 'type', { looked: 2 });
+  const choice = (name: string) => page.getByRole('button', { name, exact: true });
+  for (const name of ['Elf', 'Goblin']) await choice(name).click();
+  await expect(choice('Human')).toBeDisabled();
+  await choice('Elf').click();
+  await expect(choice('Human')).toBeEnabled();
 });

@@ -1,7 +1,7 @@
 //! The same ordered decision in rules identity space and in one seat's
 //! permitted identity space. Only the latter is exported to the host schema.
 use super::*;
-use mtg_contracts::{CardFace, Color, HybridPayment, ManaCost, Quantity, TargetSpec};
+use mtg_contracts::{Color, ManaCost, Quantity};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::fmt::Debug;
@@ -19,6 +19,10 @@ pub trait Space: Clone + Debug + Eq {
     type Entity: Identity;
     type Commander: Identity;
     type PreviousCommanderChoice: Identity;
+    type TargetSpecs: Identity + Default;
+    type CreatureType: Identity;
+    type CounterKind: Identity;
+    type CardTypeName: Identity;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, JsonSchema)]
@@ -34,12 +38,16 @@ impl Space for Viewer {
     type Entity = PlayerTargetEntity;
     type Commander = String;
     type PreviousCommanderChoice = VisibleCommanderReturnChoice;
+    type TargetSpecs = Vec<VisibleTargetSpec>;
+    type CreatureType = String;
+    type CounterKind = String;
+    type CardTypeName = String;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, bound = "")]
 #[schemars(
-    bound = "S: JsonSchema, S::Id: JsonSchema, Candidate<S>: JsonSchema, Reason<S>: JsonSchema"
+    bound = "S: JsonSchema, S::Id: JsonSchema, Candidate<S>: JsonSchema, Reason<S>: JsonSchema, Shape<S>: JsonSchema"
 )]
 pub struct Decision<S: Space> {
     #[serde(rename = "token")]
@@ -47,24 +55,57 @@ pub struct Decision<S: Space> {
     pub player: PlayerId,
     pub reason: Reason<S>,
     pub candidates: Vec<Candidate<S>>,
-    pub shape: Shape,
+    pub shape: Shape<S>,
     /// `Answer::Cancel` is legal: a spell or ability is being put on the
     /// stack, or a mana ability activated, and can still be reversed (CR 734.1).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cancel: bool,
+    /// `Answer::Back` is legal: the spell or ability's hybrid announcement
+    /// may be made again; nothing has been chosen or paid since (CR 601.2b).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub back: bool,
+    /// Presentation only. Never removes an announcement or changes a legal answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_hint: Option<ManaHint>,
+}
+
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ManaHint {
+    /// The priority candidates this player provably can't pay for, by index:
+    /// casts, activations, and the special actions that cost mana (unlock a
+    /// door, turn face up, foretell, suspend).
+    ShortCasts {
+        candidates: Vec<u32>,
+    },
+    /// A cost announcement's outcomes by candidate index: `short` provably
+    /// can't be paid; `only`, the one outcome left, pays no life and may be
+    /// announced by the host, after which `Answer::Back` is offered.
+    CostOutcomes {
+        short: Vec<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only: Option<u32>,
+    },
+    Insufficient,
+    Delve,
 }
 
 impl<S: Space> Decision<S> {
-    /// The shape's structural check, plus `Answer::Cancel` where offered.
+    /// The shape's structural check, plus `Answer::Cancel` and
+    /// `Answer::Back` where offered.
     pub fn check(&self, answer: &Answer) -> Result<(), String> {
         match answer {
             Answer::Cancel if self.cancel => Ok(()),
             Answer::Cancel => Err("cancel not offered".into()),
+            Answer::Back if self.back => Ok(()),
+            Answer::Back => Err("back not offered".into()),
             _ => self.shape.check(answer),
         }
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     tag = "candidate",
@@ -73,7 +114,7 @@ impl<S: Space> Decision<S> {
     bound = ""
 )]
 #[schemars(
-    bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema, S::Effect: JsonSchema, S::Damage: JsonSchema, S::Trigger: JsonSchema"
+    bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema, S::Effect: JsonSchema, S::Damage: JsonSchema, S::Trigger: JsonSchema, S::CreatureType: JsonSchema, S::CounterKind: JsonSchema, S::CardTypeName: JsonSchema"
 )]
 pub enum Candidate<S: Space> {
     Object {
@@ -99,15 +140,15 @@ pub enum Candidate<S: Space> {
         order: Vec<u8>,
     },
     CreatureType {
-        kind: mtg_contracts::kir::CreatureType,
+        kind: S::CreatureType,
     },
     /// CR 122.5: a kind present on the permanent supplying a counter.
     CounterKind {
-        counter: mtg_contracts::kir::CounterKind,
+        counter: S::CounterKind,
     },
     /// CR 205.2a: one card type a value choice names.
     CardType {
-        kind: mtg_contracts::kir::CardTypeName,
+        kind: S::CardTypeName,
     },
     /// CR 608.2d: one option of a resolving instruction choice, by its
     /// position among the printed options; for a vote (CR 701.38a), one
@@ -126,15 +167,16 @@ pub enum Candidate<S: Space> {
         mana: ManaCost,
     },
     Modes {
-        /// Selection key within the modal declaration.
-        mask: u8,
-        labels: Vec<String>,
         /// Zero-based printed mode indices, with repeats.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         chosen_modes: Vec<u8>,
     },
-    HybridPayment {
-        payment: HybridPayment,
+    /// CR 601.2b, 107.4e-f: one announcement of the hybrid and Phyrexian
+    /// symbols: the mana they add and the life they pay.
+    CostOutcome {
+        cost: ManaCost,
+        #[serde(default, skip_serializing_if = "crate::visible::quantity_is_zero")]
+        life: Quantity,
     },
     Flag {
         flag: Flag,
@@ -145,6 +187,7 @@ pub enum Candidate<S: Space> {
 }
 
 /// The offered instance, paired with its hit when a shield may cover several hits.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     tag = "kind",
@@ -166,6 +209,11 @@ pub enum ReplacementOption<S: Space> {
     Move {
         destination: Zone,
         grants_play: bool,
+    },
+    /// CR 616.1: the effect, a regeneration shield or a shield counter's
+    /// (CR 122.1c), that replaces the affected permanent's destruction.
+    Destroy {
+        effect: S::Effect,
     },
 }
 
@@ -191,6 +239,7 @@ pub enum Flag {
     Destination,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     tag = "action",
@@ -213,9 +262,14 @@ pub enum Action<S: Space> {
     CastBackFace {
         card: S::Object,
     },
+    // CR 702.102a: a split card with fuse cast from its owner's hand as
+    // both halves.
+    CastFused {
+        card: S::Object,
+    },
     CastGranted {
         card: S::Object,
-        face: CardFace,
+        face: ViewCardFace,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<S::Object>,
     },
@@ -232,6 +286,11 @@ pub enum Action<S: Space> {
     ExileFromHand {
         card: S::Object,
     },
+    /// CR 709.5e, 116.2m: unlock a locked half of this Room.
+    UnlockDoor {
+        permanent: S::Object,
+        half: DoorHalf,
+    },
     ActivateMana {
         object: S::Object,
     },
@@ -243,28 +302,80 @@ pub enum Action<S: Space> {
 
 /// The action displayed for an object selected to pay a checked cost.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum CostChoiceAction {
+#[serde(
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound(deserialize = "C: Deserialize<'de>")
+)]
+#[schemars(rename = "CostChoiceAction")]
+pub enum CostChoiceAction<C = String> {
     Discard,
     Exile {
-        from: mtg_contracts::CostCardZone,
+        from: CostZone,
     },
     Reveal,
     ReturnToHand,
     Sacrifice,
     Tap,
     PlaceCounters {
-        counter: mtg_contracts::kir::CounterKind,
+        counter: C,
+        amount: Quantity,
+    },
+    /// CR 118.3, 601.2h: no kind means one counter of any kind present.
+    RemoveCounters {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counter: Option<C>,
         amount: Quantity,
     },
 }
 
-impl From<mtg_contracts::ChosenCostAction> for CostChoiceAction {
+impl<C> CostChoiceAction<C> {
+    pub fn map_counter<D>(self, f: impl FnOnce(C) -> D) -> CostChoiceAction<D> {
+        match self {
+            Self::Discard => CostChoiceAction::Discard,
+            Self::Exile { from } => CostChoiceAction::Exile { from },
+            Self::Reveal => CostChoiceAction::Reveal,
+            Self::ReturnToHand => CostChoiceAction::ReturnToHand,
+            Self::Sacrifice => CostChoiceAction::Sacrifice,
+            Self::Tap => CostChoiceAction::Tap,
+            Self::PlaceCounters { counter, amount } => CostChoiceAction::PlaceCounters {
+                counter: f(counter),
+                amount,
+            },
+            Self::RemoveCounters { counter, amount } => CostChoiceAction::RemoveCounters {
+                counter: counter.map(f),
+                amount,
+            },
+        }
+    }
+}
+
+impl<S: Space> Action<S> {
+    /// CR 709.3, 712.8, 702.102a: the ordinary action casting `card` as `face`.
+    pub fn cast(card: S::Object, face: mtg_contracts::CardFace) -> Self {
+        match face {
+            mtg_contracts::CardFace::Front => Self::Cast { card },
+            mtg_contracts::CardFace::Back => Self::CastBackFace { card },
+            mtg_contracts::CardFace::Fused => Self::CastFused { card },
+        }
+    }
+    /// CR 305.1, 712.8: the action playing `object` as `face`; a fused
+    /// split spell is never a land (CR 702.102b).
+    pub fn play_land(object: S::Object, face: mtg_contracts::CardFace) -> Option<Self> {
+        match face {
+            mtg_contracts::CardFace::Front => Some(Self::PlayLand { object }),
+            mtg_contracts::CardFace::Back => Some(Self::PlayLandBackFace { object }),
+            mtg_contracts::CardFace::Fused => None,
+        }
+    }
+}
+
+impl<C> From<mtg_contracts::ChosenCostAction> for CostChoiceAction<C> {
     fn from(action: mtg_contracts::ChosenCostAction) -> Self {
         use mtg_contracts::ChosenCostAction;
         match action {
             ChosenCostAction::Discard => Self::Discard,
-            ChosenCostAction::Exile { from } => Self::Exile { from },
+            ChosenCostAction::Exile { from } => Self::Exile { from: from.into() },
             ChosenCostAction::Reveal => Self::Reveal,
             ChosenCostAction::ReturnToHand => Self::ReturnToHand,
             ChosenCostAction::Sacrifice => Self::Sacrifice,
@@ -275,6 +386,7 @@ impl From<mtg_contracts::ChosenCostAction> for CostChoiceAction {
 
 /// Describes why a decision was issued. During execution a rule may inspect a
 /// recomputed reason. Only the shape determines whether an answer is legal.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     tag = "reason",
@@ -284,12 +396,12 @@ impl From<mtg_contracts::ChosenCostAction> for CostChoiceAction {
 )]
 #[schemars(
     description = "Display facts. Bounds and joint constraints are carried by the shape.",
-    bound = "S: JsonSchema, S::Object: JsonSchema, S::Entity: JsonSchema, S::Commander: JsonSchema, S::PreviousCommanderChoice: JsonSchema"
+    bound = "S: JsonSchema, S::Object: JsonSchema, S::Entity: JsonSchema, S::Commander: JsonSchema, S::PreviousCommanderChoice: JsonSchema, S::TargetSpecs: JsonSchema, S::CounterKind: JsonSchema, S::CardTypeName: JsonSchema"
 )]
 pub enum Reason<S: Space> {
     Priority,
     Targets {
-        specs: Vec<TargetSpec>,
+        specs: S::TargetSpecs,
     },
     Mana {
         source: Option<S::Object>,
@@ -308,9 +420,11 @@ pub enum Reason<S: Space> {
         previous: Vec<S::PreviousCommanderChoice>,
     },
     OptionalEffect,
-    /// CR 101.4b: public choices already made for this same instruction.
+    /// CR 101.4b: public choices already made for this same instruction,
+    /// as the number of cards each player chose to draw. An "up to N" draw
+    /// asks a number from 0 to N; any other asks Accept or Decline.
     OptionalResolution {
-        previous: Vec<(PlayerId, bool)>,
+        previous: Vec<(PlayerId, Quantity)>,
     },
     /// The destination of an attack. The shape identifies the legal players and permanents.
     AttackDestination,
@@ -327,16 +441,25 @@ pub enum Reason<S: Space> {
     Sacrifice,
     SacrificeCost,
     ChosenObjectCost {
-        action: CostChoiceAction,
+        action: CostChoiceAction<S::CounterKind>,
     },
-    ForcedSacrifice {
-        previous: Vec<(PlayerId, S::Object)>,
+    ForcedSacrifice,
+    /// CR 101.4, 101.4b: choose for `member`, one of the players a choice is
+    /// made for in APNAP order: the permanent of type `slot`, or the objects
+    /// a counted choice takes. The picks already announced are the view's
+    /// `choosing`.
+    ChooseForEach {
+        member: PlayerId,
+        slot: Option<S::CardTypeName>,
     },
     AnnounceX,
+    /// CR 601.2d, 603.3d: divide an amount among the announced targets,
+    /// at least one to each.
+    Divide,
     /// CR 601.2b, 602.2b: announce how many counters to remove as a cost.
     CounterRemovalCost {
         source: S::Object,
-        counter: mtg_contracts::kir::CounterKind,
+        counter: S::CounterKind,
     },
     LegendRule {
         previous: Vec<S::Object>,
@@ -354,6 +477,10 @@ pub enum Reason<S: Space> {
     },
     ManaColor {
         source: Option<S::Object>,
+        /// Mana added by this choice, omitted when totals differ or a
+        /// replacement changes the amount. Excludes separate triggers.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        amount: Option<Quantity>,
     },
     SpendMana {
         source: Option<S::Object>,
@@ -364,7 +491,7 @@ pub enum Reason<S: Space> {
     SearchLibrary,
     /// CR 701.22a, 701.25a: choose which looked-at cards leave the prefix.
     LibraryPartition {
-        destination: mtg_contracts::kir::LibraryPartitionDestination,
+        destination: LibraryPartitionEnd,
     },
     /// CR 701.22a, 701.25a: the cards going back on top, topmost first.
     OrderLibraryTop,
@@ -380,14 +507,16 @@ pub enum Reason<S: Space> {
     ResolveEntityChoice,
     /// CR 608.2d: name a value of `kind` (CR 205.3m creature type, CR 205.2a
     /// card type) or choose one of an instruction's options while applying
-    /// it.
+    /// it. CR 601.2h also lets a payer choose which kind of counter to remove.
     ChooseValue {
-        kind: mtg_contracts::kir::ValueKind,
+        kind: ChooseValueKind,
     },
     /// CR 608.2d: the found land to put onto the battlefield tapped.
     SearchSplitBattlefield,
     /// CR 701.20e, 608.2d: choose among cards only the chooser looked at.
     ChooseInspected,
+    /// CR 700.3a,d: pick the first pile, leaving the rest in the second.
+    SeparatePiles,
     /// CR 608.2c-d: choose cards of the decider's own hand or graveyard while
     /// applying an instruction. The shape's bounds say how many must be chosen.
     ResolveCardChoice,
@@ -418,7 +547,7 @@ impl<S: Space> Reason<S> {
             Self::BottomOpening => 13,
             Self::Sacrifice => 14,
             Self::SacrificeCost => 15,
-            Self::ForcedSacrifice { .. } => 16,
+            Self::ForcedSacrifice => 16,
             Self::AnnounceX => 17,
             Self::LegendRule { .. } => 18,
             Self::AdditionalCosts => 19,
@@ -429,10 +558,10 @@ impl<S: Space> Reason<S> {
             Self::ResolveDiscard => 24,
             Self::SearchLibrary => 25,
             Self::LibraryPartition {
-                destination: mtg_contracts::kir::LibraryPartitionDestination::Bottom,
+                destination: LibraryPartitionEnd::Bottom,
             } => 26,
             Self::LibraryPartition {
-                destination: mtg_contracts::kir::LibraryPartitionDestination::Graveyard,
+                destination: LibraryPartitionEnd::Graveyard,
             } => 27,
             Self::OrderLibraryTop => 28,
             Self::OrderLibraryBottom => 29,
@@ -452,6 +581,9 @@ impl<S: Space> Reason<S> {
             Self::CounterRemovalCost { .. } => 46,
             Self::OpeningHandAction => 47,
             Self::UntapStep { .. } => 48,
+            Self::Divide => 49,
+            Self::ChooseForEach { .. } => 50,
+            Self::SeparatePiles => 51,
         }
     }
 }
@@ -467,6 +599,66 @@ impl<S: Space> Decision<S> {
             .get(index as usize)
             .ok_or_else(|| "index outside decision candidates".into())
     }
+    /// Read an indexed announcement in printed order, including repeats
+    /// across all filled slots (CR 700.2d).
+    pub fn selected_modes(&self, answer: &Answer) -> Result<Vec<u8>, String> {
+        let (Reason::ChooseModes, Answer::Pick { picks }) = (&self.reason, answer) else {
+            return Err("expected a mode selection".into());
+        };
+        self.shape.check(answer)?;
+        let mut modes = vec![];
+        for &index in picks.iter().flatten() {
+            let Candidate::Modes { chosen_modes } = self.candidate(index)? else {
+                return Err("expected a mode row".into());
+            };
+            modes.extend_from_slice(chosen_modes);
+        }
+        modes.sort_unstable();
+        Ok(modes)
+    }
+
+    /// Canonical answers to a bounded mode pick, keyed by printed indices
+    /// in resolution order (CR 700.2d). Repeated modes keep their multiplicity.
+    pub fn mode_answers(&self) -> BTreeMap<Vec<u8>, Answer> {
+        let mut answers = BTreeMap::new();
+        let (Reason::ChooseModes, Shape::Pick { slots, .. }) = (&self.reason, &self.shape) else {
+            return answers;
+        };
+        // One bounded ordinary slot (or complete vectors), plus an optional
+        // all-modes slot. Enumerate independently of the legal program keys.
+        if !(1..=2).contains(&slots.len())
+            || slots.iter().any(|slot| {
+                slot.max as usize > ModalSpell::MAX_MODES
+                    || (slot.max > 1 && slot.allowed.len() > ModalSpell::MAX_MODES)
+            })
+        {
+            return answers;
+        }
+        let mut drafts = vec![(0, vec![vec![]; slots.len()])];
+        while let Some((slot, picks)) = drafts.pop() {
+            for i in slot..slots.len() {
+                if picks[i].len() >= slots[i].max as usize {
+                    continue;
+                }
+                for &index in &slots[i].allowed {
+                    if picks[i]
+                        .last()
+                        .is_none_or(|&last| last < index || (slots[i].repeat && last == index))
+                    {
+                        let mut next = picks.clone();
+                        next[i].push(index);
+                        drafts.push((i, next));
+                    }
+                }
+            }
+            let answer = Answer::Pick { picks };
+            if let Ok(modes) = self.selected_modes(&answer) {
+                answers.insert(modes, answer);
+            }
+        }
+        answers
+    }
+
     pub fn pick_one(&self, candidate: &Candidate<S>) -> Result<Answer, String> {
         let index = self.index(candidate).ok_or("candidate not offered")?;
         let answer = Answer::Pick {

@@ -1,9 +1,14 @@
 //! Amounts: fixed, referenced and computed quantities (CR 107.1-107.3).
 use super::*;
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "amount", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Amount {
+    /// CR 400.7d, 607.2i: payments of this source's linked repeatable cost.
+    CostPayments {
+        identity: String,
+    },
     History {
         query: Box<HistoryQuery>,
     },
@@ -25,7 +30,9 @@ pub enum Amount {
         players: PlayerExpr,
     },
     /// A characteristic of one object, using last known information if it
-    /// has left (CR 608.2h).
+    /// has left (CR 608.2h). The read keeps its sign; the consuming effect
+    /// uses zero for a negative result unless it sets a power or toughness
+    /// or compares (CR 107.1b).
     StatOf {
         object: Ref,
         stat: Stat,
@@ -33,7 +40,7 @@ pub enum Amount {
     /// CR 107.1b: a power or toughness of one object read with its sign,
     /// where a rule keeps a negative value ("double its power", CR
     /// 701.10b-c). Every other read of a stat as an amount is a
-    /// [`Self::StatOf`], which reads a negative value as zero.
+    /// [`Self::StatOf`].
     SignedStatOf {
         object: Ref,
         stat: Stat,
@@ -44,6 +51,16 @@ pub enum Amount {
     /// stat of each object; "the greatest number of cards a player
     /// discarded this way" counts per player.
     Greatest {
+        var: u32,
+        over: Domain,
+        of: Box<Amount>,
+    },
+    /// CR 701.39a: the least value of `of` over the members of `over`,
+    /// each bound in turn as `BoundVar { id: var }`; the twin of
+    /// [`Self::Greatest`]. Zero when `over` is empty: a reader is sound only
+    /// where nothing acts on that zero, as when a choice compares against the
+    /// least over the same set it chooses from (an empty set offers nothing).
+    Least {
         var: u32,
         over: Domain,
         of: Box<Amount>,
@@ -60,6 +77,12 @@ pub enum Amount {
         var: u32,
         word: u32,
     },
+    /// CR 608.2d: the share the resolution division bound as `var` gave
+    /// the counter recipient being placed on (or moved to). Read only as
+    /// a per-recipient counter amount inside that division's body.
+    Share {
+        var: u32,
+    },
     /// CR 700.5: count matching mana symbols in permanents this player controls.
     Devotion {
         player: PlayerExpr,
@@ -69,8 +92,16 @@ pub enum Amount {
     LifeOf {
         player: PlayerExpr,
     },
+    /// CR 903.4f, 702.124c: the number of colors in the color identity of
+    /// `player`'s commanders, partners counted together. Undefined, and a
+    /// cost that reads it unpayable, if that player has no commander.
+    CommanderIdentityColors {
+        player: PlayerExpr,
+    },
     /// CR 122.1, 608.2h: how many counters of the named kind (or of all
     /// kinds) are on one object, using last known information if it has left.
+    /// CR 701.10e: only in AddExistingCounters, Recipient with no named
+    /// kind reads the balance of the current kind instead of the total.
     CountersOn {
         object: Ref,
         counter: Option<CounterKind>,
@@ -136,6 +167,14 @@ pub enum Amount {
     },
 }
 
+/// Which end of a set's values an [`Amount::Greatest`] or [`Amount::Least`]
+/// reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extremum {
+    Greatest,
+    Least,
+}
+
 /// The characteristic an [`Amount::Distinct`] counts the values of.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
@@ -149,12 +188,18 @@ pub enum DistinctCharacteristic {
 }
 
 impl Amount {
-    /// CR 205.2a, 404.2: the union of card types in all public graveyards.
+    /// CR 205.2a, 404.2: the card types among the cards in all graveyards,
+    /// or in the graveyard of the ability's controller. Both are public.
     pub fn counts_graveyard_types(&self) -> bool {
         matches!(self, Self::Distinct {
             characteristic: DistinctCharacteristic::CardType,
-            set: SetExpr::Matching { zone: ZoneExpr::Graveyards, filter },
-        } if filter.0.is_empty())
+            set: SetExpr::Matching { zone, filter },
+        } if filter.0.is_empty()
+            && match zone {
+                ZoneExpr::Graveyards => true,
+                ZoneExpr::Graveyard { of } => of.is_you(),
+                _ => false,
+            })
     }
 
     pub fn fixed(value: impl Into<Quantity>) -> Self {
@@ -188,19 +233,33 @@ impl Amount {
     /// The set and stat of a [`Self::Greatest`] that reads one stat of each
     /// object of a set.
     pub fn greatest_stat(&self) -> Option<(&SetExpr, Stat)> {
-        let Self::Greatest {
-            var,
-            over: Domain::Objects { set },
-            of,
-        } = self
-        else {
-            return None;
+        match self.extremum_stat() {
+            Some((Extremum::Greatest, set, stat)) => Some((set, stat)),
+            _ => None,
+        }
+    }
+
+    /// Which extreme, the set and the stat of a [`Self::Greatest`] or
+    /// [`Self::Least`] that reads one stat of each object of a set.
+    pub fn extremum_stat(&self) -> Option<(Extremum, &SetExpr, Stat)> {
+        let (extremum, var, set, of) = match self {
+            Self::Greatest {
+                var,
+                over: Domain::Objects { set },
+                of,
+            } => (Extremum::Greatest, var, set, of),
+            Self::Least {
+                var,
+                over: Domain::Objects { set },
+                of,
+            } => (Extremum::Least, var, set, of),
+            _ => return None,
         };
         match &**of {
             Self::StatOf {
                 object: Ref::BoundVar { id },
                 stat,
-            } if id == var => Some((set, *stat)),
+            } if id == var => Some((extremum, set, *stat)),
             _ => None,
         }
     }
@@ -211,14 +270,56 @@ impl Amount {
             of: Ref::AnnouncedX,
         }
     }
+    /// CR 601.2c, 603.3d: a number read as targets are announced, before
+    /// any target, step result, event value or vote exists: a fixed value,
+    /// counters, devotion, life or a stat of the source or its players, and
+    /// (only for a `trigger`, reading its own source) cost payments.
+    pub fn announcement_readable(&self, trigger: bool) -> bool {
+        let object = |r: &Ref| {
+            matches!(
+                r,
+                Ref::Source
+                    | Ref::AttachedTo
+                    | Ref::Grantor
+                    | Ref::Controller { .. }
+                    | Ref::ActivePlayer
+            )
+        };
+        let player = |p: &PlayerExpr| match p {
+            PlayerExpr::Is { who } => object(who),
+            PlayerExpr::ControllerOf { object: o } | PlayerExpr::OwnerOf { object: o } => object(o),
+            _ => false,
+        };
+        match self {
+            Self::Fixed { .. } => true,
+            Self::CostPayments { .. } => trigger,
+            Self::CountersOn { object: o, .. }
+            | Self::StatOf { object: o, .. }
+            | Self::SignedStatOf { object: o, .. } => object(o),
+            Self::Devotion { player: p, .. }
+            | Self::LifeOf { player: p }
+            | Self::PlayerCounters { player: p, .. } => player(p),
+            Self::Times { of, .. } | Self::Half { of, .. } => of.announcement_readable(trigger),
+            Self::Sum { terms } => terms.iter().all(|t| t.announcement_readable(trigger)),
+            Self::Difference {
+                minuend,
+                subtrahend,
+            } => {
+                minuend.announcement_readable(trigger) && subtrahend.announcement_readable(trigger)
+            }
+            _ => false,
+        }
+    }
     /// CR 608.2h: a number the game state supplies when the verb reads it.
     pub fn is_resolution_count(&self) -> bool {
         match self {
             Self::Count { .. }
             | Self::Greatest { .. }
+            | Self::Least { .. }
             | Self::Devotion { .. }
             | Self::CountersOn { .. }
             | Self::BlockersOf { .. }
+            | Self::CostPayments { .. }
             | Self::History { .. }
             | Self::CountPlayers { .. } => true,
             Self::Times { of, .. } => of.is_resolution_count(),
@@ -274,9 +375,21 @@ impl Amount {
     pub fn is_recipient_signed_stat(&self, axis: Stat) -> bool {
         matches!(self, Self::SignedStatOf { object: Ref::Recipient, stat } if *stat == axis)
     }
-    /// CR 701.10e: number of these counters already on each placement recipient.
-    pub fn reads_recipient_balance(&self, kind: &CounterKind) -> bool {
-        matches!(self, Self::CountersOn { object: Ref::Recipient, counter: Some(counter) } if counter == kind)
+    /// CR 701.10e: the per-kind amount inside AddExistingCounters.
+    pub fn reads_held_kind(&self) -> bool {
+        matches!(
+            self,
+            Self::CountersOn {
+                object: Ref::Recipient,
+                counter: None
+            }
+        )
+    }
+    /// An amount read once for each placement recipient: the number of these
+    /// counters already on it (CR 701.10e) or its divided share (CR 608.2d).
+    pub fn reads_per_recipient(&self, kind: &CounterKind) -> bool {
+        matches!(self, Self::Share { .. })
+            || matches!(self, Self::CountersOn { object: Ref::Recipient, counter: Some(counter) } if counter == kind)
     }
     /// The magnitude of a signed delta and whether it is negated.
     pub fn sign_split(&self) -> (bool, &Self) {

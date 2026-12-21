@@ -34,6 +34,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, mill: &ast::EffectMill) -> Result<Instr
         Ok(Instruction::Kernel {
             node: kir::Node::Optional {
                 chooser: PlayerExpr::you(cx.context),
+                up_to: false,
                 node: Box::new(kir::Node::Do(verb)),
             },
             source_block: cx.source_block,

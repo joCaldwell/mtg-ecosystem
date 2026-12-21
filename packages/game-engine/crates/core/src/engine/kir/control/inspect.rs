@@ -54,8 +54,9 @@ impl RulesTxn {
         &mut self,
         cards: &[ObjectId],
         shown: Shown,
+        source: Option<ObjectId>,
     ) -> Result<(), String> {
-        remember_inspection_impl(self, cards, shown)
+        remember_inspection_impl(self, cards, shown, source)
     }
 }
 
@@ -106,8 +107,9 @@ fn remember_inspection_impl(
     txn: &mut RulesTxn,
     cards: &[ObjectId],
     shown: Shown,
+    source: Option<ObjectId>,
 ) -> Result<(), String> {
-    remember_inspection(txn, cards, shown)
+    remember_inspection(txn, cards, shown, source)
 }
 
 fn inspected_cards(
@@ -134,40 +136,50 @@ fn inspected_cards(
             count,
             until,
         } => {
-            let Some(player) = inspected(player)? else {
+            // CR 608.2e, 701.20a: a group reveals as one action, each member
+            // until their own library shows enough cards.
+            let mut players = txn.control_players(task, player)?;
+            players.retain(|&player| txn.is_live(player));
+            if players.is_empty() {
                 return Ok(None);
-            };
+            }
             // CR 701.20b: inspecting leaves each card in its place. A token
             // that was put in the library is not a card (111.6).
             // CR 701.20a: "until" reveals through the `count`th matching
             // card, or the whole library when fewer match.
             let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
-            let library = txn.state.rules.libraries[&player].clone();
+            let until_filter = until
+                .as_ref()
+                .map(|until| until_filter(txn, &until.filter))
+                .transpose()?;
             let (mut cards, mut found) = (vec![], vec![]);
-            for card in library {
-                if txn.state.rules.tokens.contains_key(&card) {
-                    continue;
-                }
-                let object = txn
-                    .object_id(card)
-                    .ok_or("missing inspected library card")?;
-                cards.push(object);
-                let enough = match until {
-                    None => cards.len(),
-                    Some(until) => {
-                        if txn.damage_fact_matches(
-                            &until.filter,
-                            you,
-                            None,
-                            &txn.object_before(object)?,
-                        ) {
-                            found.push(object);
-                        }
-                        found.len()
+            for player in players {
+                let mut enough = 0;
+                for &card in &txn.state.rules.libraries[&player] {
+                    if enough >= *count as usize {
+                        break;
                     }
-                };
-                if enough >= *count as usize {
-                    break;
+                    if txn.state.rules.tokens.contains_key(&card) {
+                        continue;
+                    }
+                    let object = txn
+                        .object_id(card)
+                        .ok_or("missing inspected library card")?;
+                    cards.push(object);
+                    let Some((printed, shared)) = &until_filter else {
+                        enough += 1;
+                        continue;
+                    };
+                    if !txn.damage_fact_matches(printed, you, None, &txn.object_before(object)?) {
+                        continue;
+                    }
+                    if let Some(shared) = shared
+                        && !shared.shared_by(&txn.object_facts(txn.current(object)?))
+                    {
+                        continue;
+                    }
+                    found.push(object);
+                    enough += 1;
                 }
             }
             Ok(Some((
@@ -187,7 +199,7 @@ fn inspected_cards(
                 .objects
                 .values()
                 .filter(|object| object.zone == Zone::Hand { owner: player });
-            let cards = actuals::unordered_visibility_order(txn, hand.map(|object| object.id));
+            let cards = actuals::unordered_visibility_order(txn, hand.map(|object| object.id))?;
             Ok(Some((viewer, cards, vec![], None)))
         }
         // CR 701.20a: cards an enclosing inspection bound, still where it
@@ -207,33 +219,82 @@ fn inspected_cards(
     }
 }
 
-fn remember_inspection(txn: &mut RulesTxn, cards: &[ObjectId], shown: Shown) -> Result<(), String> {
+/// The printed tests of a reveal "until", and the characteristic it shares
+/// with the trigger's object, measured once before the first card is
+/// revealed, as that object last existed (CR 205.3m, 608.2h).
+fn until_filter<'a>(
+    txn: &'a RulesTxn,
+    filter: &Pred,
+) -> Result<(Pred, Option<triggers::SharedValues<'a>>), String> {
+    let mut printed = filter.clone();
+    let shared = printed
+        .0
+        .iter()
+        .position(|atom| matches!(atom, Atom::SharesValue { .. }))
+        .map(|at| printed.0.remove(at));
+    let shared = match shared {
+        None => None,
+        Some(Atom::SharesValue {
+            characteristic,
+            set: SetExpr::One {
+                object: Ref::EventObject { role },
+            },
+        }) => {
+            let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+            let facts = entry
+                .kind
+                .event_binding()?
+                .measured_object(txn, role)
+                .ok_or("missing comparison subject")?;
+            Some(triggers::SharedValues::measured(
+                txn,
+                &facts,
+                characteristic,
+            )?)
+        }
+        Some(_) => return Err("unsupported comparison reference".into()),
+    };
+    Ok((printed, shared))
+}
+
+fn remember_inspection(
+    txn: &mut RulesTxn,
+    cards: &[ObjectId],
+    shown: Shown,
+    source: Option<ObjectId>,
+) -> Result<(), String> {
     if shown == Shown::Nobody {
         return Ok(());
     }
-    let mut hands = BTreeMap::<PlayerId, Vec<ObjectId>>::new();
-    let mut libraries = BTreeMap::<PlayerId, Vec<ObjectId>>::new();
-    for object in cards {
-        match txn.current(*object)?.zone {
-            Zone::Hand { owner } => hands.entry(owner).or_default().push(*object),
-            Zone::Library { owner } => libraries.entry(owner).or_default().push(*object),
-            _ => return Err("inspected card outside a hidden zone".into()),
+    // Each zone in the order it was shown: a group's libraries in turn order.
+    let mut zones = Vec::<(PlayerId, Zone, Vec<ObjectId>)>::new();
+    for &object in cards {
+        let zone = txn.current(object)?.zone;
+        let (Zone::Hand { owner } | Zone::Library { owner }) = zone else {
+            return Err("inspected card outside a hidden zone".into());
+        };
+        match zones.iter_mut().find(|(_, shown, _)| *shown == zone) {
+            Some((_, _, cards)) => cards.push(object),
+            None => zones.push((owner, zone, vec![object])),
         }
     }
-    for (owner, cards) in hands {
-        match shown {
-            Shown::All => txn.remember_revealed_hand_cards(owner, &cards)?,
-            // CR 402.3: a player's own hand is always known to them.
-            Shown::Only(viewer) if viewer == owner => {}
-            Shown::Only(viewer) => txn.remember_looked_hand_cards(viewer, owner, &cards)?,
-            Shown::Nobody => unreachable!("an unshown inspection remembers nothing"),
+    // CR 701.20a, 701.20e: one table event per shown zone; a player's own
+    // look already shows them the cards.
+    for (owner, zone, cards) in &zones {
+        if shown != Shown::Only(*owner) {
+            publish::table_events::push_reveal(txn, shown, *owner, *zone, cards, source)?;
         }
     }
-    for (owner, cards) in libraries {
+    for (owner, zone, cards) in zones {
+        let hand = matches!(zone, Zone::Hand { .. });
         match shown {
+            Shown::All if hand => txn.remember_revealed_hand_cards(owner, &cards)?,
             Shown::All => cards
                 .iter()
                 .for_each(|object| txn.remember_revealed_library_top(*object)),
+            // CR 402.3: a player's own hand is always known to them.
+            Shown::Only(viewer) if hand && viewer == owner => {}
+            Shown::Only(viewer) if hand => txn.remember_looked_hand_cards(viewer, owner, &cards)?,
             // CR 701.20e: the viewer knows the order of the prefix of
             // their own library they looked at.
             Shown::Only(viewer) if viewer == owner => txn.remember_library_order(owner, &cards)?,

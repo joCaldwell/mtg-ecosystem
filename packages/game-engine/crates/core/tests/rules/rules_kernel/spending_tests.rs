@@ -99,17 +99,29 @@ fn restricted_pool_buckets_are_public_to_every_seat_and_omitted_when_empty() {
     exp.entry(G).or_default().add(&q(1));
     for (seen, old) in after.iter().zip(&before) {
         let row = &seen.view.players[0];
-        assert!(row.mana == unres && row.restricted_mana == buckets && row.mana_total() == exp);
+        let pairs: Vec<_> = row
+            .restricted_mana
+            .iter()
+            .map(|u| (u.color, u.amount.clone()))
+            .collect();
+        let want_pairs: Vec<_> = buckets
+            .iter()
+            .map(|u| (u.color, u.amount.clone()))
+            .collect();
+        assert!(row.mana == unres && pairs == want_pairs && row.mana_total() == exp);
+        assert!(
+            row.restricted_mana
+                .iter()
+                .all(|u| !u.label.is_empty() && !u.short_label.is_empty())
+        );
         assert_eq!(seen.view.players, after[0].view.players);
         let mut stripped = seen.view.clone();
         stripped.players[0].restricted_mana.clear();
+        stripped.players[0].emptying_mana = old.view.players[0].emptying_mana.clone();
         let sc = seen.decision.as_ref().map(|d| &d.candidates);
         let oc = old.decision.as_ref().map(|d| &d.candidates);
         assert!(stripped == old.view && sc == oc);
     }
     let json = serde_json::to_value(&after[1].view.players[0]).unwrap();
-    assert_eq!(
-        json["restricted_mana"],
-        serde_json::to_value(&buckets).unwrap()
-    );
+    assert_eq!(json["restricted_mana"].as_array().unwrap().len(), 2);
 }

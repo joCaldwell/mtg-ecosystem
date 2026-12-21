@@ -31,6 +31,7 @@ const POLL_LINGER: Duration = Duration::from_millis(50);
 pub struct HostedMatch {
     pub credentials: CredentialHashes,
     pub manifest: PublicManifest,
+    pub catalog: mtg_contracts::Catalog,
     pub broker: Broker,
     /// Per-seat long-poll owner: a new poll takes the seat and the held one
     /// returns 429, so a dropped browser poll never locks the seat out.
@@ -41,6 +42,7 @@ impl HostedMatch {
     pub fn new(
         credentials: CredentialHashes,
         manifest: PublicManifest,
+        catalog: mtg_contracts::Catalog,
         broker: Broker,
     ) -> Result<Self, String> {
         if credentials.match_id != manifest.match_id || !valid_match_id(&manifest.match_id) {
@@ -49,6 +51,7 @@ impl HostedMatch {
         Ok(Self {
             credentials,
             manifest,
+            catalog,
             broker,
             polls: std::array::from_fn(|_| watch::Sender::new(0)),
             resumes: std::array::from_fn(|_| Arc::new(Semaphore::new(1))),
@@ -144,6 +147,16 @@ impl Host {
         id: &str,
         headers: &HeaderMap,
     ) -> Result<(Arc<HostedMatch>, u8), StatusCode> {
+        match self.authorize(id, headers)? {
+            (item, Principal::Seat(seat)) => Ok((item, seat)),
+            (_, Principal::Operator) => Err(StatusCode::UNAUTHORIZED),
+        }
+    }
+    fn authorize(
+        &self,
+        id: &str,
+        headers: &HeaderMap,
+    ) -> Result<(Arc<HostedMatch>, Principal), StatusCode> {
         if !valid_match_id(id) {
             return Err(StatusCode::NOT_FOUND);
         }
@@ -157,12 +170,24 @@ impl Host {
         if values.next().is_some() {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let seat = item
-            .credentials
-            .authenticate_seat(value)
-            .ok_or(StatusCode::UNAUTHORIZED)?;
-        Ok((item, seat))
+        let principal = match item.credentials.authenticate_seat(value) {
+            Some(seat) => Principal::Seat(seat),
+            // Supervision reads seat 0, so a revoked seat 0 revokes it too.
+            None if item.credentials.seats[0].is_some()
+                && item.credentials.authenticate_operator(value) =>
+            {
+                Principal::Operator
+            }
+            None => return Err(StatusCode::UNAUTHORIZED),
+        };
+        Ok((item, principal))
     }
+}
+enum Principal {
+    Seat(u8),
+    /// The host-only operator capability; the relay forwards only the human
+    /// seat's bearer, so browsers never hold or present it.
+    Operator,
 }
 fn valid_match_id(id: &str) -> bool {
     !id.is_empty()
@@ -177,7 +202,8 @@ fn valid_command_id(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-fn response(status: StatusCode, body: String) -> Response {
+#[doc(hidden)]
+pub fn response(status: StatusCode, body: String) -> Response {
     (
         status,
         [
@@ -189,7 +215,8 @@ fn response(status: StatusCode, body: String) -> Response {
     )
         .into_response()
 }
-fn failure(status: StatusCode) -> Response {
+#[doc(hidden)]
+pub fn failure(status: StatusCode) -> Response {
     response(status, "{\"error\":\"request_failed\"}".into())
 }
 fn json<T: Serialize>(value: &T) -> Response {
@@ -341,7 +368,8 @@ async fn events(
     .await
 }
 /// Run `work` as the owner's only poll: a later call replaces it (429).
-async fn replaceable(
+#[doc(hidden)]
+pub async fn replaceable(
     owner: &watch::Sender<u64>,
     work: impl std::future::Future<Output = Response>,
 ) -> Response {
@@ -493,9 +521,20 @@ async fn resume(
     Query(query): Query<ResumeQuery>,
     request: Request,
 ) -> Response {
-    let (item, seat) = match host.authenticate(&id, request.headers()) {
+    let (item, principal) = match host.authorize(&id, request.headers()) {
         Ok(value) => value,
         Err(status) => return failure(status),
+    };
+    let seat = match principal {
+        Principal::Seat(seat) => seat,
+        // Supervision reads the lifecycle's human seat once, on its own permit.
+        Principal::Operator if query.after.is_none() && query.wait_ms.is_none() => {
+            return match read_body(request.into_body(), 0).await {
+                Ok(body) if body.is_empty() => checked(item.broker.supervise_json(0).await),
+                _ => failure(StatusCode::BAD_REQUEST),
+            };
+        }
+        Principal::Operator => return failure(StatusCode::BAD_REQUEST),
     };
     let wait = match (query.after, query.wait_ms) {
         (None, None) => None,
@@ -518,11 +557,11 @@ async fn resume(
             return broker_failure(error);
         }
     }
-    match item.broker.resume(seat).await {
-        Ok(resume) => match protocol::checked_resume(&resume) {
-            Ok(body) => response(StatusCode::OK, body),
-            Err(_) => failure(StatusCode::SERVICE_UNAVAILABLE),
-        },
+    checked(item.broker.resume_json(seat).await)
+}
+fn checked(resume: Result<String, BrokerError>) -> Response {
+    match resume {
+        Ok(body) => response(StatusCode::OK, body),
         Err(error) => broker_failure(error),
     }
 }
@@ -539,7 +578,7 @@ async fn payment_advice(
         protocol::MAX_PAYMENT_ADVICE_REQUEST_BYTES,
         |r: &PaymentAdviceRequest| r.protocol_version,
         |item, request, resume| {
-            PaymentAdviceResponse::for_publication(&item.manifest.catalog, request, resume)
+            PaymentAdviceResponse::for_publication(&item.catalog, request, resume)
         },
     )
     .await
@@ -648,7 +687,8 @@ async fn public_asset(State(host): State<Host>, request: Request) -> Response {
         .response(&path, &method)
         .unwrap_or_else(|| failure(StatusCode::NOT_FOUND))
 }
-async fn browser_boundary(
+#[doc(hidden)]
+pub async fn browser_boundary(
     State(policy): State<OriginPolicy>,
     request: Request,
     next: Next,
@@ -696,71 +736,4 @@ async fn browser_boundary(
     );
     headers.insert("x-frame-options", "DENY".parse().unwrap());
     result
-}
-
-#[cfg(test)]
-mod delivery_tests {
-    use super::*;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    #[tokio::test]
-    async fn a_new_poll_replaces_the_held_one() {
-        let owner = watch::Sender::new(0);
-        let held = replaceable(&owner, std::future::pending());
-        let next = replaceable(&owner, async { response(StatusCode::OK, "{}".into()) });
-        let (held, next) = tokio::join!(held, next);
-        assert_eq!(held.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(next.status(), StatusCode::OK);
-    }
-    #[tokio::test]
-    async fn delivery_boundary_enforces_security_and_bounded_errors_over_http() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let router = Router::new()
-            .route("/", get(|| async { response(StatusCode::OK, "{}".into()) }))
-            .route(
-                "/v1/read",
-                get(|| async { response(StatusCode::OK, "{}".into()) }),
-            )
-            .fallback(|| async { failure(StatusCode::NOT_FOUND) })
-            .layer(middleware::from_fn_with_state(
-                OriginPolicy::new(address).unwrap(),
-                browser_boundary,
-            ));
-        let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        for (target, host, origin, status) in [
-            ("/", address.to_string(), None, 200),
-            ("/", "rebind.invalid".into(), None, 403),
-            ("/", address.to_string(), Some("null"), 403),
-            ("/", address.to_string(), Some("http://evil.example"), 403),
-            ("/%2e%2e/operator.json", address.to_string(), None, 400),
-            ("/operator.json", address.to_string(), None, 404),
-            ("/assets/no.js", address.to_string(), None, 404),
-        ] {
-            let mut connection = tokio::net::TcpStream::connect(address).await.unwrap();
-            let extra = origin
-                .map(|v| format!("Origin: {v}\r\n"))
-                .unwrap_or_default();
-            connection
-                .write_all(
-                    format!(
-                        "GET {target} HTTP/1.1\r\nHost: {host}\r\n{extra}Connection: close\r\n\r\n"
-                    )
-                    .as_bytes(),
-                )
-                .await
-                .unwrap();
-            let mut raw = String::new();
-            connection.read_to_string(&mut raw).await.unwrap();
-            assert!(raw.starts_with(&format!("HTTP/1.1 {status}")), "{raw}");
-            assert!(raw.contains("cache-control: no-store\r\n"));
-            assert!(raw.contains("content-security-policy: default-src 'none'"));
-            assert!(!raw.contains("access-control-allow-origin"));
-            assert!(raw.contains("x-content-type-options: nosniff"));
-            if status != 200 {
-                assert!(raw.ends_with("{\"error\":\"request_failed\"}"));
-            }
-        }
-        task.abort();
-        let _ = task.await;
-    }
 }

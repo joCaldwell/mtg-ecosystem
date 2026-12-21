@@ -1,5 +1,6 @@
 //! The pending decision and the validation of a proposed answer.
 mod build;
+mod hints;
 pub(in crate::engine) use build::candidate_index;
 #[cfg(any(test, feature = "testkit"))]
 mod intent;
@@ -11,8 +12,6 @@ pub(in crate::engine) use selected::PendingInput;
 pub use selected::PendingInput;
 mod model;
 pub use model::*;
-#[cfg(test)]
-mod tests;
 
 use crate::engine::*;
 
@@ -64,15 +63,22 @@ fn pending_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     }
     if matches!(txn.state.rules.frame, Frame::Priority) {
         if let Some(decision) = txn.priority_cache.get() {
-            return Ok(Some(decision.clone()));
+            #[cfg(debug_assertions)]
+            debug_assert_eq!(
+                **decision,
+                txn.priority_decision(txn.state.rules.priority)?,
+                "priority_cache differs from fresh priority_decision"
+            );
+            return Ok(Some((**decision).clone()));
         }
         let decision = txn.priority_decision(txn.state.rules.priority)?;
-        let _ = txn.priority_cache.set(decision.clone());
+        let _ = txn.priority_cache.set(Arc::new(decision.clone()));
         return Ok(Some(decision));
     }
     let mut decision = txn.frame_decision()?;
     if let Some(decision) = &mut decision {
         decision.cancel = txn.cancellable()?;
+        decision.back = txn.backable()?;
     }
     Ok(decision)
 }
@@ -90,7 +96,9 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         Frame::SacrificeCost { .. } => {
             return txn.sacrifice_request();
         }
-        Frame::ChosenObjectCost { selected, .. } => return txn.chosen_cost_request(selected),
+        Frame::ChosenObjectCost { counter_source, .. } => {
+            return txn.chosen_cost_request(*counter_source);
+        }
         Frame::Payment {
             cast,
             order: Some(order),
@@ -113,6 +121,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         | Frame::PlayerTargets { .. }
         | Frame::EntityTargets { .. }
         | Frame::StackTargets { .. } => txn.target_decision()?,
+        Frame::Divide { .. } | Frame::TriggerDivide { .. } => txn.division_decision()?,
         Frame::ChooseModes { .. } => return txn.mode_decision(),
         Frame::AdditionalCosts { .. } => {
             let entry = txn.top()?;
@@ -197,21 +206,20 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             vec![],
             Shape::Number {
                 min: txn.x_target_selection_minimum()?,
-                // CR 107.3a, 601.2b-c: the lesser of the target and life bounds.
-                max: match (
+                // CR 107.3a, 601.2b-c: the least of the target, life and
+                // cost-object bounds.
+                max: [
                     txn.x_target_selection_limit()?,
                     txn.life_x_limit(txn.top()?)?,
-                ) {
-                    (Some(targets), Some(life)) => Some(targets.min(life)),
-                    (targets, life) => targets.or(life),
-                },
+                    txn.object_x_limit(txn.top()?)?,
+                ]
+                .into_iter()
+                .flatten()
+                .min(),
             },
         ),
         Frame::AnnounceCounterRemoval { cast } => txn.counter_removal_decision(cast)?,
         Frame::SpendMana { cast } if let Some(decision) = txn.delve_decision(cast)? => decision,
-        Frame::SpendMana { cast } if let Some(decision) = txn.tap_payment_decision(cast)? => {
-            decision
-        }
         Frame::Mana { cast } if txn.free_mana(cast)? => return Ok(None),
         Frame::Mana { cast } | Frame::SpendMana { cast } => {
             // CR 601.2g–h: the outer quote belongs to the unfinished top
@@ -220,10 +228,11 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             let entry = txn.top()?;
             txn.payment_decision(
                 entry.controller,
+                Some(PaymentAnchor::Stack { stack: entry.id }),
                 txn.mana_due(entry, cast)?,
+                Some(txn.announcement_life_cost(entry)?),
                 None,
                 matches!(txn.state.rules.frame, Frame::Mana { .. }),
-                txn.announced_mana_use(entry)?,
             )?
         }
         Frame::ManaSourceChoice {
@@ -260,15 +269,23 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 *player,
                 Reason::ManaColor {
                     source: Some(*source),
+                    amount: mana_permanents::tap_mana_amount(
+                        txn,
+                        *player,
+                        *source,
+                        Quantity::from(1),
+                    )?,
                 },
                 candidates,
                 1,
                 1,
             )
         }
-        Frame::ResolutionPayment { payment, .. } => txn.resolution_payment_request(payment)?,
+        Frame::ResolutionPayment { frame, payment } => {
+            txn.resolution_payment_request(frame.stack_id, payment)?
+        }
         Frame::SpecialAction { payment } => txn.special_action_request(payment)?,
-        Frame::AttackPayment { payment } => txn.attack_payment_request(payment)?,
+        Frame::DeclarationPayment { payment } => txn.declaration_payment_request(payment)?,
         Frame::ManaAbility { activation } => return txn.permanent_mana_request(activation),
         Frame::ManaTrigger { mana } => txn.mana_child_request(mana)?,
         Frame::CommanderReturn {
@@ -322,9 +339,9 @@ fn check_response(
         .ok_or("stale or unauthorized decision")?;
     decision.check(&answer)?;
     Ok(ValidatedResponse {
-        executor: txn.executor.clone(),
+        executor: txn.executor,
         revision: decision_id,
-        state_token: txn.state_token.clone(),
+        state_token: txn.state_token,
         input: PendingInput {
             input: AcceptedInput {
                 decision_id,

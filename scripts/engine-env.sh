@@ -35,6 +35,14 @@ elif [ -z "${CARGO_TARGET_DIR:-}" ]; then
     CARGO_TARGET_DIR="$engine_root/target/engine"
     export CARGO_TARGET_DIR
 fi
+# Pin PYO3_PYTHON when unset so pyo3-build-config does not emit
+# cargo:rerun-if-env-changed=PATH (PATH contains this worktree's engine-bin),
+# which would otherwise rebuild pyo3-ffi/pyo3/numpy/mtg-env on every worktree
+# and npm-vs-cargo switch.
+if [ -z "${PYO3_PYTHON:-}" ] && [ -x /usr/bin/python3 ]; then
+    PYO3_PYTHON=/usr/bin/python3
+    export PYO3_PYTHON
+fi
 # CARGO_INCREMENTAL stays unset unless chosen: Cargo profiles make dev/test/quick
 # incremental and keep release (retained binaries) non-incremental.
 # https://doc.rust-lang.org/cargo/reference/profiles.html#incremental
@@ -57,6 +65,21 @@ elif [ -z "${CARGO_BUILD_JOBS:-}" ] && [ -z "${CARGO_MAKEFLAGS:-}" ]; then
     [ "$CARGO_BUILD_JOBS" -le "$engine_cpus" ] || CARGO_BUILD_JOBS=$engine_cpus
     export CARGO_BUILD_JOBS
 fi
+# The jobserver bounds CPU, not memory: scripts/engine-bin/cargo also caps how
+# many building Cargo commands run machine-wide (MTG_ENGINE_BUILD_SLOTS).
+case "$PATH" in
+    "$engine_root/scripts/engine-bin":*) ;;
+    *)
+        if [ -z "${MTG_ENGINE_REAL_CARGO:-}" ] && engine_cargo=$(command -v cargo); then
+            MTG_ENGINE_REAL_CARGO=$engine_cargo
+            export MTG_ENGINE_REAL_CARGO
+        fi
+        if [ -n "${MTG_ENGINE_REAL_CARGO:-}" ]; then
+            PATH="$engine_root/scripts/engine-bin:$PATH"
+            export PATH
+        fi
+        ;;
+esac
 if [ "$#" -eq 0 ]; then
     echo 'Usage: sh scripts/engine-env.sh COMMAND [ARG ...]' >&2
     exit 2

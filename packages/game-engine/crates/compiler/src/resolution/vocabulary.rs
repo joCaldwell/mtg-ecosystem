@@ -87,11 +87,18 @@ pub struct ResolvedRefTarget {
 #[serde(deny_unknown_fields)]
 pub struct ResolvedRefSpellTarget {
     pub selection: String,
+    pub plural: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResolvedRefAttachedTo {}
+
+/// CR 400.7f, 603.6e: the card an Aura became in its owner's graveyard
+/// after its host left, as the Aura's host-departure trigger finds it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolvedRefSourceSuccessor {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -114,6 +121,9 @@ pub struct ResolvedRefEventPlayer {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
 pub enum StepResultRole {
+    /// The public set an instruction acted on or counted, by operand path.
+    #[serde(rename = "group")]
+    Group,
     #[serde(rename = "player")]
     Player,
     #[serde(rename = "choice")]
@@ -160,6 +170,7 @@ pub enum ResolvedRef {
     Target(Box<ResolvedRefTarget>),
     SpellTarget(Box<ResolvedRefSpellTarget>),
     AttachedTo(Box<ResolvedRefAttachedTo>),
+    SourceSuccessor(Box<ResolvedRefSourceSuccessor>),
     EventObject(Box<ResolvedRefEventObject>),
     EventMembers(Box<ResolvedRefEventMembers>),
     EventPlayer(Box<ResolvedRefEventPlayer>),
@@ -181,6 +192,9 @@ impl Serialize for ResolvedRef {
             }
             ResolvedRef::AttachedTo(member) => {
                 tagged(member, &[("ref", "\"attached-to\"")], serializer)
+            }
+            ResolvedRef::SourceSuccessor(member) => {
+                tagged(member, &[("ref", "\"source-successor\"")], serializer)
             }
             ResolvedRef::EventObject(member) => {
                 tagged(member, &[("ref", "\"event-object\"")], serializer)
@@ -240,6 +254,12 @@ impl<'de> Deserialize<'de> for ResolvedRef {
                     strict(Value::Object(object))
                         .map(ResolvedRef::AttachedTo)
                         .map_err(|e| format!("ResolvedRef::AttachedTo: {e}"))
+                }
+                Some("\"source-successor\"") => {
+                    object.remove("ref");
+                    strict(Value::Object(object))
+                        .map(ResolvedRef::SourceSuccessor)
+                        .map_err(|e| format!("ResolvedRef::SourceSuccessor: {e}"))
                 }
                 Some("\"event-object\"") => {
                     object.remove("ref");

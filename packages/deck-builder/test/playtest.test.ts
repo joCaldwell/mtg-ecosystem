@@ -4,6 +4,7 @@ import { changePlaytest, getPlaytest, savePlaytestUi, startPlaytest } from "../s
 import type { PlaytestAction, PlaytestView } from "../src/playtest/service.ts";
 import { ServiceError } from "../src/errors.ts";
 import { framesOf, stepsOf } from "../src/playtest/history.ts";
+import { heldSinceTurnBegan } from "../src/playtest/model.ts";
 import { OWNER } from "./actors.ts";
 import { add, newDeck, testDb } from "./helpers.ts";
 
@@ -149,6 +150,10 @@ test("counters stop at zero, and a mixed batch is one undo step", () => {
   assert.equal(t.view.session.frame.zones.battlefield.length, 2);
   assert.deepEqual({ ...t.view.session.frame.objects[a].counters }, {});
   assert.equal(t.view.session.future.length, 1);
+  // A counted token is one step and one counted line.
+  t.act({ type: "token", copy_id: a, count: 3 });
+  assert.equal(t.view.session.frame.zones.battlefield.length, 5);
+  assert.deepEqual(t.view.session.log.filter((e) => e.kind === "token").map((e) => [e.step, e.count]), [[t.view.session.frame.step, 3]]);
 });
 
 test("commander tax counts casts, not resolution or putting onto the battlefield", () => {
@@ -197,6 +202,10 @@ test("library tools: draw from the bottom, mill, reveal and the revealed top car
   assert.equal(shown(t)[0].position, "bottom");
   t.act({ type: "undo" });
   assert.equal(t.view.session.frame.player.top_revealed, false);
+  const drawn = ids(t).hand.slice(-1);
+  assert.throws(() => t.act({ type: "reveal", ids: [ids(t).library[0]!] }), /from your hand/);
+  t.act({ type: "reveal", ids: drawn });
+  assert.deepEqual([shown(t).at(-1)!.from, shown(t).at(-1)!.cards, ids(t).hand.slice(-1)], ["hand", [cards(drawn[0]!)], drawn]);
 });
 test("phasing by hand: battlefield only, saved until phased in or moved off, logged each way", () => {
   const t = table();
@@ -351,9 +360,9 @@ test("game totals live in the frames: undo, redo, log trimming, and a stored cou
   t.act({ type: "move", ids: [find(t, "hand", "id-forest")], zone: "battlefield", intent: "land" });
   assert.deepEqual(t.view.session.frame.stats, { drawn: 2, lands: 1, spells: 0, since_turn: null });
   t.act({ type: "undo" });
-  assert.equal(t.view.session.frame.stats.lands, 0);
+  assert.deepEqual([t.view.session.frame.stats.lands, t.view.session.frame.lands_played], [0, undefined]);
   t.act({ type: "redo" });
-  assert.equal(t.view.session.frame.stats.lands, 1);
+  assert.deepEqual([t.view.session.frame.stats.lands, reload(t).frame.lands_played], [1, 1]);
   // Over ten thousand entries trims the oldest without changing the totals.
   store(t, (stored) => {
     const step = stored.frame.step;
@@ -368,7 +377,7 @@ test("game totals live in the frames: undo, redo, log trimming, and a stored cou
   t.act({ type: "next-turn" });
   storeFramed(t, (stored) => { for (const f of [stored.frame, ...stored.past]) f.stats.since_turn = 2; });
   const read = reload(t);
-  assert.equal(read.frame.stats.since_turn, 2);
+  assert.deepEqual([read.frame.stats.since_turn, read.frame.lands_played], [2, undefined], "a new turn has no land played");
   t.act({ type: "undo" });
   assert.equal(t.view.session.frame.stats.since_turn, 2);
 });
@@ -393,15 +402,30 @@ test("the service enforces what each intent means, whatever the client sends", (
   t.act({ type: "move", ids: [ring], zone: "battlefield", intent: "resolve" });
   assert.equal(spells(), before + 2);
 });
-test("a token copy enters untapped with no counters (CR 707.2)", () => {
-  const t = table();
-  const ring = find(t, "hand", "id-solring");
-  t.act({ type: "move", ids: [ring], zone: "battlefield" });
+test("an Adventure resolves into exile as its creature, on an adventure until it leaves; its copy only goes (CR 716.3d)", () => {
+  const t = table(["id-bonecrusher"]);
+  const giant = find(t, "hand", "id-bonecrusher");
+  t.act({ type: "edit", id: giant, face: 1 });
+  t.act({ type: "move", ids: [giant], zone: "stack", intent: "cast" });
+  t.act({ type: "copy", id: giant });
+  assert.throws(() => t.act({ type: "move", ids: [giant], zone: "graveyard", intent: "resolve" }), /exile/);
+  t.act({ type: "move", ids: [...ids(t).stack], zone: "exile", intent: "resolve" });
+  const saved = reload(t).frame;
+  assert.deepEqual([saved.zones.stack, saved.zones.exile, saved.objects[giant]!.on_adventure, saved.objects[giant]!.face], [[], [giant], true, 0]);
+  t.act({ type: "move", ids: [giant], zone: "stack", intent: "cast" });
+  assert.equal(reload(t).frame.objects[giant]!.on_adventure, undefined);
+  t.act({ type: "move", ids: [giant], zone: "exile" });
+  assert.equal(reload(t).frame.objects[giant]!.on_adventure, undefined, "put into exile, it is on no adventure");
+});
+test("a token copy enters untapped with no counters, damage or block (CR 707.2)", () => {
+  const t = table(["id-squadron-hawk"], 1);
+  const [ring, hawk] = field(t, "id-solring", "id-squadron-hawk");
+  for (const action of [{ type: "attack", ids: [hawk], defender: 1 }, { type: "block", ids: [ring], attackers: [hawk] }, { type: "damage", ids: [ring], delta: 2 }] as PlaytestAction[]) t.act(action);
   t.act({ type: "tap", ids: [ring], tapped: true });
   t.act({ type: "counter", id: ring, name: "p1p1", delta: 3 });
   t.act({ type: "token", copy_id: ring });
   const copy = t.view.session.frame.objects[ids(t).battlefield.at(-1)!];
-  assert.deepEqual([copy.oracle_id, copy.token, copy.tapped, { ...copy.counters }], [oracle(t, ring), true, false, {}]);
+  assert.deepEqual([copy.oracle_id, copy.token, copy.tapped, { ...copy.counters }, copy.damage, copy.blocking], [oracle(t, ring), true, false, {}, undefined, undefined]);
   const original = t.view.session.frame.objects[ring];
   assert.deepEqual([original.tapped, { ...original.counters }], [true, { p1p1: 3 }]);
 });
@@ -649,6 +673,11 @@ test("an opponent plays one of your decks: its own library, hand, command zone a
   t.act({ type: "mill", count: 2, seat: 1 });
   assert.deepEqual(seatZone(t.view, "library", 0), yourLibrary);
   assert.equal(seatZone(t.view, "graveyard", 1).length, 2);
+  // A copy of the seat's spell saves as a table that loads again (CR 707.10).
+  const spell = seatZone(t.view, "command", 1)[0]!;
+  t.act({ type: "move", ids: [spell], zone: "stack", intent: "cast" });
+  t.act({ type: "copy", id: spell });
+  assert.equal(reload(t).frame.zones.stack.length, 2);
 });
 
 test("turns pass in seat order among you and deck seats; only your turns count, and the new active player's permanents untap", () => {
@@ -805,6 +834,35 @@ test("entering the battlefield stamps the turn and leaving drops it; a roll is l
   t.act({ type: "roll", roll: { kind: "dice", dice: [{ sides: 6, value: 4 }] } });
   assert.deepEqual(shown(t).at(-1)!.roll, { kind: "dice", dice: [{ sides: 6, value: 4 }] });
 });
+test("timestamps renew on entering, attaching, turning over and transforming, never on a drag or a control change, and follow undo and reload", () => {
+  const t = table(["id-ball", "id-squadron-hawk", "id-witch"], 1), [witch, ball, hawk] = field(t, "id-witch", "id-ball", "id-squadron-hawk");
+  const oldest = () => { const f = reload(t).frame, at = (id: string) => f.objects[id]!.timestamp ?? 0; return [...f.zones.battlefield].sort((a, b) => at(a) - at(b)); };
+  const attach = { type: "attach" as const, id: ball!, host: hawk! };
+  for (const action of [attach, { type: "edit", id: witch, face: 1 }, attach, { type: "move", ids: [hawk], zone: "battlefield", index: 0 }, { type: "control", ids: [hawk], seat: 1 }] as PlaytestAction[]) t.act(action);
+  assert.deepEqual(oldest(), [hawk, ball, witch], "attached again to its host, an attachment keeps its place");
+  t.act({ type: "face-down", ids: [hawk, ball], face_down: true });
+  assert.deepEqual(oldest(), [witch, ball, hawk], "at once, the active player's come first (CR 613.7m)");
+  t.act({ type: "undo" });
+  assert.deepEqual(oldest(), [hawk, ball, witch]);
+  store(t, (stored) => { for (const o of Object.values(stored.frame.objects) as { timestamp?: number }[]) delete o.timestamp; });
+  t.act({ type: "attach", id: hawk, host: null, player: 0 });
+  assert.deepEqual(oldest(), [witch, ball, hawk], "a table saved without marks opens, its order the battlefield's");
+});
+test("a permanent is held since its controller's last turn began only once that turn passes, however control changed (CR 302.6)", () => {
+  const t = table(["id-squadron-hawk"], 1), [hawk] = field(t, "id-squadron-hawk");
+  const held = () => heldSinceTurnBegan(reload(t).frame, hawk!), seen = [held()];
+  for (const action of [{ type: "next-turn" }, { type: "control", ids: [hawk!], seat: 1 }, { type: "next-turn" }, { type: "out", seat: 1 }, { type: "undo" }, { type: "redo" }, { type: "next-turn" }] as PlaytestAction[]) seen.push((t.act(action), held()));
+  assert.deepEqual(seen, [false, true, false, true, false, true, false, true]);
+  const u = table([], 2), llanowar = { type: "token", oracle_id: "id-llanowar", for: 1 } as const, seats = [1, 2].map((n) => ({ type: "seat-deck" as const, seat: n, deck_id: u.deck }));
+  for (const [held, actions] of [[false, [{ type: "new-game" }, ...seats, { type: "next-turn" }, llanowar, { type: "keep" }]], [true, [{ type: "next-turn" }, llanowar, { type: "opponents", count: 1 }, { type: "next-turn" }]]] as [boolean, PlaytestAction[]][])
+    assert.equal(heldSinceTurnBegan((actions.forEach(u.act), u.view.session.frame), ids(u).battlefield.at(-1)!), held); // Kept in seat 1's first turn; then seat 2 removed in its own.
+});
+test("an emblem for any seat saves as a table that loads again", () => {
+  const t = table([], 1);
+  t.db.prepare("INSERT INTO token_catalog (oracle_id, facts_json) VALUES ('emblem', ?)").run(JSON.stringify({ kind: "emblem", oracle_id: "emblem", name: "Emblem" }));
+  for (const seat of [0, 1]) t.act({ type: "token", oracle_id: "emblem", for: seat });
+  assert.equal(reload(t).frame.zones.command.length, 3);
+});
 test("blocks clear when an attacker leaves and marked damage stays until cleared or its permanent leaves", () => {
   const t = table(["id-ball", "id-squadron-hawk"], 1);
   const [ball, hawk] = field(t, "id-ball", "id-squadron-hawk"), objects = () => t.view.session.frame.objects;
@@ -816,6 +874,22 @@ test("blocks clear when an attacker leaves and marked damage stays until cleared
   assert.deepEqual([seat(t, 1).life, objects()[ball]!.blocking, objects()[ball]!.damage, objects()[hawk]!.damage], [40, undefined, 2, undefined]);
   t.act({ type: "clear-damage" });
   assert.equal(objects()[ball]!.damage, undefined);
+});
+test("recorded targets save as picked, drop a target that leaves the table and clear when their object leaves the stack", () => {
+  const t = table(["id-squadron-hawk"], 1);
+  const [hawk] = field(t, "id-squadron-hawk"), objects = () => t.view.session.frame.objects;
+  t.act({ type: "token", oracle_id: "id-llanowar" });
+  const elf = ids(t).battlefield.at(-1)!;
+  t.act({ type: "ability", source: hawk, kind: "activated", text: "Deal 1 damage." });
+  const ability = ids(t).stack[0]!;
+  t.act({ type: "targets", id: ability, targets: [{ id: elf }, { seat: 1 }, { id: hawk }] });
+  assert.deepEqual(shown(t).at(-1)!.labels, ["Llanowar Elves", "Opponent 1", "Squadron Hawk"]);
+  t.act({ type: "remove-token", ids: [elf] });
+  assert.deepEqual(reload(t).frame.objects[ability]!.targets, [{ seat: 1 }, { id: hawk }]);
+  t.act({ type: "move", ids: [hawk], zone: "stack", intent: "cast" });
+  t.act({ type: "targets", id: hawk, targets: [{ seat: 0 }] });
+  t.act({ type: "move", ids: [hawk], zone: "battlefield", intent: "resolve" });
+  assert.deepEqual([objects()[hawk]!.targets, objects()[ability]!.targets], [undefined, [{ seat: 1 }, { id: hawk }]]);
 });
 test("an attack on a face-down permanent keeps only its public name when it leaves", () => {
   const t = table([], 1);
@@ -835,10 +909,27 @@ test("an ability goes on the stack with its source's card, and is gone once it l
   t.act({ type: "ability", source: hawk, kind: "triggered", text: "Search for a card." });
   t.act({ type: "ability", source: ids(t).stack[0]!, kind: "triggered", text: "Search for a card." });
   const copy = reload(t).frame.zones.stack[1]!;
+  assert.deepEqual([reload(t).frame.objects[ids(t).stack[0]!]!.ability!.copy, reload(t).frame.objects[copy]!.ability!.copy], [undefined, true]);
   assert.throws(() => t.act({ type: "token", copy_id: copy }), /onto the stack/);
   t.act({ type: "move", ids: [copy], zone: "graveyard", intent: "resolve" });
   t.act({ type: "move", ids: [ids(t).stack[0]!], zone: "battlefield" });
   assert.deepEqual([ids(t).stack, ids(t).graveyard, ids(t).battlefield], [[], [], [hawk]]);
   assert.deepEqual(shown(t).slice(-4).map((e) => [e.kind, e.on, e.from]),
     [["ability", true, undefined], ["ability", true, "stack"], ["resolve", undefined, undefined], ["ability", false, undefined]]);
+});
+test("a copied spell keeps its targets and modes and is gone once it leaves the stack; mana and a tap are one step", () => {
+  const t = table(["id-squadron-hawk"]);
+  const [hawk] = field(t, "id-squadron-hawk");
+  t.act({ type: "move", ids: [hawk], zone: "stack", intent: "cast" });
+  t.act({ type: "targets", id: hawk, targets: [{ seat: 0 }] });
+  t.act({ type: "modes", id: hawk, modes: ["Draw a card", "Draw a card"] });
+  t.act({ type: "copy", id: hawk });
+  const copy = reload(t).frame.objects[ids(t).stack[1]!]!;
+  assert.deepEqual([copy.copy, copy.token, copy.targets, copy.modes], [true, true, [{ seat: 0 }], ["Draw a card", "Draw a card"]]);
+  t.act({ type: "move", ids: [copy.id], zone: "graveyard" });
+  t.act({ type: "move", ids: [hawk], zone: "battlefield", intent: "resolve" });
+  assert.deepEqual([ids(t).stack, ids(t).graveyard, reload(t).frame.objects[hawk]!.modes], [[], [], undefined]);
+  const steps = t.view.session.past.length;
+  t.act({ type: "batch", actions: [{ type: "mana", delta: { G: 2 } }, { type: "tap", ids: [hawk], tapped: true }] });
+  assert.deepEqual([t.view.session.frame.player.mana, t.view.session.frame.objects[hawk]!.tapped, t.view.session.past.length], [{ G: 2 }, true, steps + 1]);
 });

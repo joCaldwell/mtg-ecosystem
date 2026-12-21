@@ -4,6 +4,7 @@ use super::*;
 
 /// Zero-based ordinals in the accepted decision/concession journals. Response
 /// contents are deliberately absent; these identities belong to trusted hosts.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "input", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CoreInputIdentity {

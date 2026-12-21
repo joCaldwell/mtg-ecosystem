@@ -2,19 +2,33 @@
 //! instruction outcomes a resolving invocation records.
 use crate::engine::*;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TokenCreationSpec {
+    /// CR 111.3-111.4: make tokens with exactly this recipe's values.
     Recipe {
-        token: Box<mtg_contracts::kir::TokenSpec>,
+        token: Box<mtg_contracts::TokenRecipe>,
     },
-    /// CR 707.2: read the chosen token's copiable values.
-    Copy { original: ObjectId },
+    /// CR 707.2, 707.9: read the original's copiable values, with the
+    /// recipe's exceptions (the resolving node's `Copy` recipe, checked by
+    /// the batch).
+    Copy {
+        original: ObjectId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        exceptions: Vec<mtg_contracts::kir::CopyException>,
+    },
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProposedEvent {
+    /// CR 717.2a: a change in the level of the bar’s source.
+    SetClassLevel {
+        object: ObjectId,
+        level: u8,
+    },
     DesignateObject {
         object: ObjectId,
         designation: mtg_contracts::kir::ObjectDesignation,
@@ -66,6 +80,8 @@ pub enum ProposedEvent {
     RevealFound {
         player: PlayerId,
         objects: Vec<ObjectId>,
+        /// The object whose ability or cost reveals them.
+        source: Option<ObjectId>,
     },
 
     Attach {
@@ -88,6 +104,9 @@ pub enum ProposedEvent {
         /// CR 614.1c: the tokens enter tapped.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tapped: bool,
+        /// CR 508.4: the tokens enter attacking.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacking: Option<EntryAttack>,
     },
     RemovePlayerCounters {
         player: PlayerId,
@@ -244,6 +263,7 @@ pub struct ZoneRedirect {
 }
 
 /// CR 614.5: identify each rule in a move's lineage independently.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MoveReplacementKey {
@@ -271,6 +291,8 @@ pub enum MoveReplacementKey {
         stack: StackId,
     },
     ExileOnLeave,
+    /// CR 122.1h: a finality counter exiles it instead.
+    Finality,
     Commander,
 }
 
@@ -292,6 +314,7 @@ pub struct PlayerDrawAttempts {
     pub failed: Quantity,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InstructionOutcome {
@@ -379,6 +402,7 @@ impl InstructionOutcome {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
@@ -474,6 +498,7 @@ pub enum Event {
 }
 
 /// The exact counter term of an authenticated payment.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "term", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CounterCost {
@@ -495,6 +520,22 @@ pub enum CounterCost {
 pub struct CounterAmount {
     pub counter: mtg_contracts::kir::CounterKind,
     pub amount: Quantity,
+}
+
+/// CR 508.4: what an entrant put onto the battlefield attacking attacks, as
+/// evaluated when the effect is performed: a defender its controller
+/// chooses as it enters, or the one the effect specifies.
+#[mtg_de::via_value]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "attack", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EntryAttack {
+    Chosen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player: Option<PlayerId>,
+    },
+    Defender {
+        defender: AttackDefender,
+    },
 }
 
 /// CR 702.116a: an opponent, or a chosen planeswalker they control.

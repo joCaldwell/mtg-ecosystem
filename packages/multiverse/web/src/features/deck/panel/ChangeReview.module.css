@@ -112,7 +112,7 @@
   width: calc(var(--s-8) + var(--s-6) + var(--s-2));
   height: calc(var(--s-8) + var(--s-3));
   border-radius: var(--r-sm);
-  object-fit: cover;
+  object-fit: contain;
   background: var(--raised);
 }
 

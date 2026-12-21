@@ -54,13 +54,6 @@ fn evaluate_procedure(
 ) -> Result<(), String> {
     let frame = txn.begin_evaluated_procedure(task.clone())?;
     match operands {
-        Evaluated::TapStatus { what, tap } => {
-            let objects = match txn.evaluated_objects(&task, what)? {
-                Resolved::Present(objects) => objects,
-                Resolved::Absent(_) => vec![],
-            };
-            txn.kernel_tap_objects(frame, objects, tap, block)
-        }
         Evaluated::PhaseOut { what } => {
             let objects = match txn.evaluated_objects(&task, what)? {
                 Resolved::Present(objects) => objects,

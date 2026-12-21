@@ -19,9 +19,9 @@ export interface WebSocketPeer {
 export interface WebSocketHandlers {
   message(text: string): void;
   closed(code: number): void;
-  /** Charged for every inbound frame, control and continuation frames
-   * included; it may close the peer to refuse it. */
-  frame?(): void;
+  /** Called for every inbound frame, control and continuation frames
+   * included, before its payload is read; it may close the peer to refuse it. */
+  frame?(control: boolean): void;
 }
 
 /** Rejects a handshake before upgrading: the socket gets a plain HTTP reply. */
@@ -100,7 +100,7 @@ function frames(socket: Duplex, head: Buffer, maxMessageBytes: number, handlers:
       if (control && (!fin || length > 125)) return fail(1002);
       if (!control && messageBytes + length > maxMessageBytes) return fail(1009);
       if (buffer.length < offset + 4 + length) { need = offset + 4 + length; return; }
-      handlers.frame?.();
+      handlers.frame?.(control);
       if (closing) return;
       const mask = buffer.subarray(offset, offset + 4);
       const payload = Buffer.from(buffer.subarray(offset + 4, offset + 4 + length));

@@ -2,6 +2,7 @@
 use mtg_witness::{record, run_cases};
 
 const WHALE: &str = record!("53b2c8f2-db9a-4ab0-a4e8-17385b2fa3bd");
+const SCURRY: &str = record!("ff24d18d-9c5d-4ffe-846f-a8d568b32724");
 const HUB: &str = record!("61c89b11-65c9-4fda-bbcd-d84de25df801");
 
 #[test]
@@ -33,13 +34,27 @@ fn energy_payments() {
             "energy 0=0; mana 0=U:1,C:1,R:1",
         ),
         (
+            "Scurry counts both new Gremlins and the Bear",
+            &[SCURRY],
+            "any; 0H Scurry of Gremlins; 0B Grizzly Bears; 0B Mountain*2; 0B Plains*2",
+            "play 0 pay=2..=5; settle",
+            "tok 0=2; energy 0=3",
+        ),
+        (
+            "Caress gives poison to the player who drew and lost life",
+            &[record!("8253fcac-0c07-41e8-afa4-34021f9ef6f4")],
+            "any; 0H Caress of Phyrexia; 0B Swamp*5; libs Forest*5",
+            "play 0 t=p1 pay=1..=5; settle",
+            "lib 1=2; life 1=37; poison 1=3; poison 0=0",
+        ),
+        (
             "undo the later sacrifice before reversing the mixed bundle",
             &[
                 record!("931d3dcb-4bbb-4f1a-95e2-7e315faf4158"),
                 record!("68e1f7e0-a9b3-437f-8086-0c0cb85f2880"),
             ],
             "any; 0B Conversion Apparatus; 0B Krark-Clan Ironworks; 0H Colossal Dreadmaw; 0B Island*3; libs Forest*5",
-            "use 0 pay=3..=5; to_main 1; to_main 0; chk energy 0=3; cast 2; mana 0; pick 1; req; recover; chk energy 0=0; pick 1; req; chk mana 0=W:2,U:1; mana 1; pickc 0; req; recover; chk zone 0=G0; finish_undo; req; recover",
+            "use 0 pay=3..=5; to_main 1; to_main 0; chk energy 0=3; cast 2; mana 0; pick 1; req; recover; chk energy 0=0; cols W,W,U; req; chk mana 0=W:2,U:1; mana 1; pickc 0; req; recover; chk zone 0=G0; finish_undo; req; recover",
             "mana 0=-; energy 0=3; zone 0=B; tap 0=n; zone 2=H0",
         ),
         (

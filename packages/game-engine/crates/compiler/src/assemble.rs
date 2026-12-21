@@ -54,7 +54,12 @@ pub(crate) fn shell(
     };
     let labels = SourceLabels {
         text: source.oracle_text.clone(),
-        blocks: result.lines.iter().map(|l| l.text.clone()).collect(),
+        blocks: result
+            .lines
+            .iter()
+            .map(|line| line.printed(0..line.text.len()))
+            .collect::<Option<_>>()
+            .ok_or_else(|| unsupported("labels.blocks", "unprintable self-reference"))?,
         ..SourceLabels::default()
     };
     let loyalty = source
@@ -66,11 +71,14 @@ pub(crate) fn shell(
     let definition = Definition {
         layout: FaceLayout::Single,
         back_face: None,
+        fused: None,
+        room: None,
         source_labels: None,
         flashback: None,
         graveyard_costs: vec![],
         face_down: None,
         retrace: false,
+        aftermath: false,
         rebound: None,
         escape: None,
         delve: false,
@@ -115,6 +123,7 @@ pub(crate) fn shell(
         triggered: vec![],
         static_abilities: vec![],
         keywords: vec![],
+        protection_qualities: vec![],
         capabilities: BTreeSet::new(),
         provenance: SourceProvenance {
             printing_id: card.source.id.clone(),

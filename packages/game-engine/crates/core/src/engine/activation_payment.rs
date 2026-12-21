@@ -1,7 +1,9 @@
 //! CR 601.2h, 602.2b, 605.3: check and settle spell and activation payments.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use activation_life::{ActivationLife, LifeQuote};
 use history_query::{HistoryId, HistoryLedger};
+use mtg_contracts::kir::CounterKind;
 use payments::{AnnouncementCompleted, AnnouncementPayment};
 use std::borrow::Cow;
 
@@ -18,16 +20,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn payment_order_label(&self, order: &[u8]) -> Option<String> {
-        payment_order_label_impl(self, order)
-    }
-
-    #[inline]
-    pub(super) fn check_activation_source_terms(
+    pub(super) fn check_activation_source_terms<A: LifeQuote>(
         &self,
         player: PlayerId,
         source: ObjectId,
-        terms: &ActivationCost,
+        terms: &ActivationCost<A>,
     ) -> Result<(), String> {
         check_activation_source_terms(self, player, source, terms)
     }
@@ -43,11 +40,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn check_cost_term(
+    fn check_cost_term<A: LifeQuote>(
         &self,
         player: PlayerId,
         source: ObjectId,
-        term: &CostTerm,
+        term: &CostTerm<ManaCost, A>,
     ) -> Result<(), String> {
         check_cost_term(self, player, source, term)
     }
@@ -64,26 +61,24 @@ fn can_pay_counters(
         && txn.player_counter_total(player, Some(counter)) >= *amount
 }
 
-fn payment_order_label_impl(txn: &RulesTxn, order: &[u8]) -> Option<String> {
-    match &txn.state.rules.frame {
-        Frame::ManaAbility { activation } => {
-            payment_order_label(activation.ability.costs.0.iter(), order)
-        }
+/// CR 601.2h: describe the same nonmana slots that produced the order choices.
+pub(super) fn payment_terms(txn: &RulesTxn) -> Option<Vec<BoundCostTerm>> {
+    let payment = match &txn.state.rules.frame {
+        Frame::ManaAbility { activation } => activation.order_payment(txn).ok()?,
         Frame::Payment {
             cast,
             order: Some(selection),
-        } => {
-            let payment = txn.stack_payment(cast, &selection.selected).ok()??;
-            payment_order_label(payment.terms.iter().map(|term| &term.term), order)
-        }
-        _ => None,
-    }
+        } => txn.stack_payment(cast, &selection.binding).ok()??,
+        _ => return None,
+    };
+    Some(payment.terms)
 }
-fn check_activation_source_terms(
+
+fn check_activation_source_terms<A: LifeQuote>(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    terms: &ActivationCost,
+    terms: &ActivationCost<A>,
 ) -> Result<(), String> {
     for term in &terms.0 {
         txn.check_cost_term(player, source, term)?;
@@ -166,11 +161,11 @@ pub(super) fn bind_counter_removal_terms<'a>(
     }
 }
 
-fn check_cost_term(
+fn check_cost_term<A: LifeQuote>(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    term: &CostTerm,
+    term: &CostTerm<ManaCost, A>,
 ) -> Result<(), String> {
     match term {
         CostTerm::TapSource if !txn.source_tap_payable(player, source)? => {
@@ -181,14 +176,21 @@ fn check_cost_term(
         {
             Err(ILLEGAL_ORDER.into())
         }
-        CostTerm::PayLife { amount } if !txn.can_pay_life(player, amount)? => {
-            Err(ILLEGAL_ORDER.into())
-        }
+        // CR 601.2h, 903.4f: a computed amount pays what it reads now.
+        CostTerm::PayLife { amount } => match amount.quote(txn, player)? {
+            ActivationLife::Pay(life) if txn.can_pay_life(player, &life)? => Ok(()),
+            _ => Err(ILLEGAL_ORDER.into()),
+        },
         CostTerm::RemoveSourceCounters { cost } => {
             if txn.counter_removal_balance(player, source, cost)? < *cost.amount.minimum() {
                 return Err(ILLEGAL_ORDER.into());
             }
             Ok(())
+        }
+        CostTerm::RemoveChosenCounters { .. } => {
+            (!chosen_cost::counter_term_choices(txn, player, term).is_empty())
+                .then_some(())
+                .ok_or_else(|| ILLEGAL_ORDER.into())
         }
         CostTerm::PlaceCounters { subject, .. } => {
             let payable = match subject {
@@ -207,17 +209,19 @@ fn check_cost_term(
             cost: ObjectCost::Source { action },
         } => {
             let allowed = match *action {
-                ChosenCostAction::Discard => txn.hand_activation_source_payable(player, source),
+                // CR 602.2a, 702.49a: a hand card discards or reveals itself.
+                ChosenCostAction::Discard | ChosenCostAction::Reveal => {
+                    txn.hand_activation_source_payable(player, source)
+                }
                 ChosenCostAction::EXILE_FROM_GRAVEYARD => {
                     txn.graveyard_activation_source_payable(player, source)
                 }
-                ChosenCostAction::EXILE_FROM_BATTLEFIELD | ChosenCostAction::Sacrifice => txn
+                ChosenCostAction::EXILE_FROM_BATTLEFIELD
+                | ChosenCostAction::Sacrifice
+                | ChosenCostAction::ReturnToHand => txn
                     .current(source)
                     .is_ok_and(|o| o.present_on_battlefield() && o.controller == player),
-                ChosenCostAction::Exile { .. }
-                | ChosenCostAction::Reveal
-                | ChosenCostAction::ReturnToHand
-                | ChosenCostAction::Tap => false,
+                ChosenCostAction::Exile { .. } | ChosenCostAction::Tap => false,
             };
             if !allowed {
                 return Err(ILLEGAL_ORDER.into());
@@ -228,50 +232,23 @@ fn check_cost_term(
     }
 }
 
-fn payment_order_label<'a>(
-    terms: impl Iterator<Item = &'a CostTerm>,
-    order: &[u8],
-) -> Option<String> {
-    let action_label = |action, source| match (action, source) {
-        (ChosenCostAction::Discard, true) => "Discard this card",
-        (ChosenCostAction::Discard, false) => "Discard the chosen cards",
-        (ChosenCostAction::Exile { .. }, true) => "Exile this card",
-        (ChosenCostAction::Exile { .. }, false) => "Exile the chosen cards",
-        (ChosenCostAction::Reveal, true) => "Reveal this card",
-        (ChosenCostAction::Reveal, false) => "Reveal the chosen cards",
-        (ChosenCostAction::ReturnToHand, _) => "Return the chosen permanents",
-        (ChosenCostAction::Sacrifice, true) => "Sacrifice this permanent",
-        (ChosenCostAction::Sacrifice, false) => "Sacrifice the chosen permanents",
-        (ChosenCostAction::Tap, _) => "Tap the chosen permanents",
-    };
-    let labels = terms
-        .filter_map(|term| {
-            Some(match term {
-                CostTerm::Mana { .. } => return None,
-                CostTerm::TapSource => "Tap this permanent".into(),
-                CostTerm::RemovePlayerCounters { amount, .. } => format!("Pay {amount} energy"),
-                CostTerm::PayLife { amount } => format!("Pay {amount} life"),
-                CostTerm::RemoveSourceCounters { .. } => {
-                    "Remove counters from this permanent".into()
-                }
-                CostTerm::Loyalty { .. } => "Pay loyalty".into(),
-                CostTerm::PlaceCounters { amount, .. } => format!("Put {amount} counters"),
-                CostTerm::Object {
-                    cost: ObjectCost::Source { action },
-                } => action_label(*action, true).into(),
-                CostTerm::Object {
-                    cost: ObjectCost::Chosen(cost),
-                } => action_label(cost.action, false).into(),
-            })
-        })
-        .collect::<Vec<String>>();
-    Some(
-        order
-            .iter()
-            .map(|&i| labels.get(i as usize).map(String::as_str))
-            .collect::<Option<Vec<_>>>()?
-            .join(", then "),
-    )
+/// CR 601.2h: bind the payer's choice before enumerating payment orders.
+/// Even a forced kind is bound when the printed cost leaves it open.
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PaymentBinding {
+    pub(super) selected: Vec<ObjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) counter: Option<CounterKind>,
+}
+
+impl PaymentBinding {
+    pub(super) fn objects(selected: Vec<ObjectId>) -> Self {
+        Self {
+            selected,
+            counter: None,
+        }
+    }
 }
 
 /// CR 601.2h: the exact selected subjects stay private. A choice stores one
@@ -279,7 +256,7 @@ fn payment_order_label<'a>(
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PaymentOrder {
-    selected: Vec<ObjectId>,
+    binding: PaymentBinding,
     order: Option<Vec<u8>>,
 }
 
@@ -290,6 +267,7 @@ pub(super) fn object_cost_event(
     player: PlayerId,
     object: ObjectId,
     action: ChosenCostAction,
+    source: Option<ObjectId>,
 ) -> Result<ProposedEvent, String> {
     Ok(match action {
         ChosenCostAction::Discard => ProposedEvent::DiscardCard { object, player },
@@ -316,6 +294,7 @@ pub(super) fn object_cost_event(
         ChosenCostAction::Reveal => ProposedEvent::RevealFound {
             player,
             objects: vec![object],
+            source,
         },
     })
 }
@@ -327,9 +306,10 @@ pub(super) fn life_cost_event(player: PlayerId, amount: Quantity) -> ProposedEve
 #[derive(Clone)]
 pub(super) struct BoundCostTerm {
     player: PlayerId,
-    source: ObjectId,
-    term: CostTerm,
-    selected: Vec<ObjectId>,
+    pub(super) source: ObjectId,
+    pub(super) term: CostTerm,
+    pub(super) selected: Vec<ObjectId>,
+    pub(super) counter: Option<CounterKind>,
 }
 
 impl BoundCostTerm {
@@ -370,7 +350,7 @@ impl BoundCostTerm {
         {
             return Err("unbound total power payment".into());
         }
-        let label = program.keyword.ok_or("missing contribution label")?;
+        let label = program.keyword;
         for (&object, event) in self.selected.iter().zip(events) {
             if event.proposed != (ProposedEvent::Tap { object })
                 || event.actual.object != Some(object)
@@ -416,6 +396,25 @@ impl BoundCostTerm {
         )
     }
 
+    /// The same proposals identify the chosen term at settlement and in its receipt.
+    fn chosen_events<'a>(
+        &'a self,
+        txn: &'a RulesTxn,
+        action: ChosenCostAction,
+    ) -> impl Iterator<Item = Result<ProposedEvent, String>> + 'a {
+        self.selected.iter().map(move |&object| {
+            object_cost_event(txn, self.player, object, action, Some(self.source))
+        })
+    }
+
+    /// The one event a non-object term proposes.
+    pub(super) fn proposed(&self, txn: &RulesTxn) -> Result<ProposedEvent, String> {
+        match self.group(txn)? {
+            EventGroup::Occurrence { proposed } => Ok(proposed),
+            _ => Err("cost term proposes several events".into()),
+        }
+    }
+
     fn group(&self, txn: &RulesTxn) -> Result<EventGroup, String> {
         let player = self.player;
         let source = self.source;
@@ -423,15 +422,13 @@ impl BoundCostTerm {
             CostTerm::TapSource => ProposedEvent::Tap { object: source },
             CostTerm::Object {
                 cost: ObjectCost::Source { action },
-            } => object_cost_event(txn, player, source, *action)?,
+            } => object_cost_event(txn, player, source, *action, Some(source))?,
             CostTerm::Object {
                 cost: ObjectCost::Chosen(cost),
             } => {
                 return Ok(EventGroup::Simultaneous {
                     occurrences: self
-                        .selected
-                        .iter()
-                        .map(|&o| object_cost_event(txn, player, o, cost.action))
+                        .chosen_events(txn, cost.action)
                         .collect::<Result<_, _>>()?,
                 });
             }
@@ -474,6 +471,30 @@ impl BoundCostTerm {
                     },
                 },
             },
+            // CR 601.2h: one event removes the counters from the chosen
+            // permanent. With no printed kind, the payer picks one present.
+            CostTerm::RemoveChosenCounters {
+                counter, amount, ..
+            } => {
+                let object = *self
+                    .selected
+                    .first()
+                    .ok_or("missing counter cost subject")?;
+                let counter = counter
+                    .as_ref()
+                    .or(self.counter.as_ref())
+                    .ok_or(ILLEGAL_ORDER)?
+                    .clone();
+                ProposedEvent::PayCounterCost {
+                    object,
+                    cost: CounterCost::Remove {
+                        counters: CounterAmount {
+                            counter,
+                            amount: amount.clone(),
+                        },
+                    },
+                }
+            }
             CostTerm::Mana { .. } => unreachable!("mana has a fixed position in payment"),
         };
         Ok(EventGroup::Occurrence { proposed })
@@ -500,8 +521,8 @@ impl BoundCostTerm {
             if !payable {
                 return Err(ILLEGAL_ORDER.into());
             }
-        } else if let Some((filter, ..)) = self.term.chosen_counter_placement() {
-            if !matches!(self.selected.as_slice(), [id] if txn.counter_cost_recipient(self.player, *id, Some(filter)))
+        } else if self.term.chosen_counter_subject().is_some() {
+            if !matches!(self.selected.as_slice(), [id] if chosen_cost::counter_term_recipient(txn, self.player, *id, &self.term, self.counter.as_ref()))
             {
                 return Err(ILLEGAL_ORDER.into());
             }
@@ -534,7 +555,7 @@ impl BoundPayment {
         cause: BatchCause,
         fixed: Vec<ProposedEvent>,
         additional_life: Quantity,
-        selected: &[ObjectId],
+        mut binding: PaymentBinding,
     ) -> Self {
         // CR 400.7, 601.2h: a chosen subject is bound before ordering.
         // Every admitted term acts on that incarnation. An action seeking
@@ -560,11 +581,16 @@ impl BoundPayment {
                     player,
                     source,
                     selected: if term.chosen_object().is_some()
-                        || term.chosen_counter_placement().is_some()
+                        || term.chosen_counter_subject().is_some()
                     {
-                        selected.to_vec()
+                        std::mem::take(&mut binding.selected)
                     } else {
                         vec![]
+                    },
+                    counter: if matches!(term, CostTerm::RemoveChosenCounters { .. }) {
+                        binding.counter.take()
+                    } else {
+                        None
                     },
                     term,
                 })
@@ -640,13 +666,30 @@ impl BoundPayment {
             fork.in_rule_step = true;
             fork.trace = TraceEvidence::new(TraceMode::Off);
             fork.actual_journal = None;
-            fork.replacement_answers = Arc::from([]);
+            fork.replacement_answers = None;
             match self.settle(&mut fork, &order) {
                 Ok(occurrences) => {
-                    let history = std::mem::replace(
+                    let mut history = std::mem::replace(
                         &mut fork.rules_mut().history,
                         txn.state.rules.history.clone(),
                     );
+                    // CR 603.3b: the controller orders waiting triggers at
+                    // placement. Only forget positions in this proof's batch.
+                    let batch = txn.state.rules.next_batch_id;
+                    let erase_position = |id: &mut OccurrenceId| {
+                        if id.batch == batch {
+                            id.path.clear();
+                        }
+                    };
+                    for trigger in &mut fork.rules_mut().pending_triggers {
+                        trigger.visit_occurrences(&erase_position);
+                    }
+                    for row in &mut history.records[txn.state.rules.history.records.len()..] {
+                        if let HistoryId::Actual(id) | HistoryId::Declaration(id) = &mut row.id {
+                            erase_position(&mut id.occurrence);
+                            id.member = 0;
+                        }
+                    }
                     // Evidence bytes vary with the order of otherwise equal
                     // occurrences. The fork already checked the capacity,
                     // so that trace accounting is not a payment outcome.
@@ -697,14 +740,14 @@ impl BoundPayment {
 
 struct OrderOutcome {
     state: RulesState,
-    history: HistoryLedger,
+    history: Shared<HistoryLedger>,
     occurrences: Vec<OccurrenceResult>,
 }
 
 impl OrderOutcome {
     fn equivalent(&self, other: &Self, observed_tap: Option<ObjectId>) -> bool {
-        // Pending triggers (including their captures and witness lineage)
-        // belong to the post-state. Only actual occurrence order is erased.
+        // All trigger captures, witness lineage and pre-payment history
+        // still compare exactly.
         let base = self.state.history.records.len();
         self.state == other.state
             && self.history.combat == other.history.combat
@@ -712,20 +755,7 @@ impl OrderOutcome {
             && same_members(
                 &self.history.records[base..],
                 &other.history.records[base..],
-                |a, b| {
-                    let same_id = match (&a.id, &b.id) {
-                        (HistoryId::Actual(a), HistoryId::Actual(b))
-                        | (HistoryId::Declaration(a), HistoryId::Declaration(b)) => {
-                            a.occurrence.batch == b.occurrence.batch
-                        }
-                        _ => a.id == b.id,
-                    };
-                    same_id
-                        && a.turn == b.turn
-                        && a.combat == b.combat
-                        && a.player == b.player
-                        && a.fact == b.fact
-                },
+                PartialEq::eq,
             )
             && same_members(&self.occurrences, &other.occurrences, |a, b| {
                 a.proposed == b.proposed
@@ -771,9 +801,9 @@ impl RulesTxn {
     fn stack_activation_payment(
         &self,
         cast: &Casting,
-        selected: &[ObjectId],
+        binding: &PaymentBinding,
     ) -> Result<Option<BoundPayment>, String> {
-        stack_activation_payment(self, cast, selected)
+        stack_activation_payment(self, cast, binding)
     }
 
     #[inline]
@@ -791,27 +821,27 @@ impl RulesTxn {
     pub(crate) fn pay_announcement_costs(
         &mut self,
         cast: &Casting,
-        selected: &[ObjectId],
+        binding: &PaymentBinding,
     ) -> Result<AnnouncementPayment, String> {
-        pay_announcement_costs(self, cast, selected)
+        pay_announcement_costs(self, cast, binding)
     }
 
     #[inline]
     pub(super) fn start_stack_payment(
         &mut self,
         cast: Casting,
-        selected: &[ObjectId],
+        binding: &PaymentBinding,
     ) -> Result<(), String> {
-        start_stack_payment(self, cast, selected)
+        start_stack_payment(self, cast, binding)
     }
 
     #[inline]
     fn stack_payment(
         &self,
         cast: &Casting,
-        selected: &[ObjectId],
+        binding: &PaymentBinding,
     ) -> Result<Option<BoundPayment>, String> {
-        stack_payment(self, cast, selected)
+        stack_payment(self, cast, binding)
     }
 
     #[inline]
@@ -852,15 +882,14 @@ impl RulesTxn {
 fn stack_activation_payment(
     txn: &RulesTxn,
     cast: &Casting,
-    selected: &[ObjectId],
+    binding: &PaymentBinding,
 ) -> Result<Option<BoundPayment>, String> {
     let stack = txn.top()?;
     let StackKind::Activated { ability, .. } = stack.kind else {
         return Err("activation payment requires a stack ability".into());
     };
-    let terms = txn
-        .stack_cost_terms(stack)
-        .ok_or("missing activation terms")?;
+    // CR 601.2f, 602.2b: an X count pays the announced X.
+    let terms = txn.locked_activation_terms(stack)?;
     let player = stack.controller;
     let source = stack.source_id()?;
     if stack.id != cast.stack_id || stack.paid.is_some() || cast.origin.is_spell() {
@@ -877,7 +906,7 @@ fn stack_activation_payment(
         txn,
         player,
         source,
-        terms,
+        &terms,
         announcement.map(|removal| &removal.count),
     ) else {
         return Ok(None);
@@ -892,24 +921,32 @@ fn stack_activation_payment(
     {
         return Ok(None);
     }
-    txn.check_sacrifice_payment(stack, cast)?;
+    if !txn.sacrifice_payable(stack, cast) {
+        return Ok(None);
+    }
+    let counter_term = terms
+        .0
+        .iter()
+        .find(|term| term.chosen_counter_subject().is_some());
+    if binding.counter.is_some()
+        != matches!(
+            counter_term,
+            Some(CostTerm::RemoveChosenCounters { counter: None, .. })
+        )
+    {
+        return Err("activation payment counter kind invariant".into());
+    }
+    let selected = binding.selected.as_slice();
     let subjects = match terms.chosen() {
         Some(chosen) if chosen.action == ChosenCostAction::Sacrifice && selected.is_empty() => {
-            &cast.sacrifices
+            cast.sacrifices.as_slice()
         }
         Some(_) if cast.sacrifices.is_empty() => selected,
-        None if selected.is_empty()
-            || terms
-                .0
-                .iter()
-                .any(|term| term.chosen_counter_placement().is_some()) =>
-        {
-            selected
-        }
+        None if selected.is_empty() || counter_term.is_some() => selected,
         _ => return Err("activation payment subject invariant".into()),
     };
-    if let Some((filter, ..)) = terms.0.iter().find_map(CostTerm::chosen_counter_placement)
-        && !matches!(subjects, [id] if txn.counter_cost_recipient(player, *id, Some(filter)))
+    if let Some(term) = counter_term
+        && !matches!(subjects, [id] if chosen_cost::counter_term_recipient(txn, player, *id, term, binding.counter.as_ref()))
     {
         return Ok(None);
     }
@@ -923,7 +960,7 @@ fn stack_activation_payment(
             return Err("activation's source cannot pay two tap costs".into());
         }
         if !txn.chosen_cost_payable(player, source, chosen, terms.taps_source(), subjects)? {
-            return Err("chosen-object cost is not payable".into());
+            return Ok(None);
         }
     }
     let spending = cast
@@ -951,7 +988,10 @@ fn stack_activation_payment(
         },
         mana.into_iter().collect(),
         life,
-        subjects,
+        PaymentBinding {
+            selected: subjects.to_vec(),
+            counter: binding.counter.clone(),
+        },
     )))
 }
 fn complete_stack_payment(
@@ -961,8 +1001,7 @@ fn complete_stack_payment(
     order: &[u8],
 ) -> Result<AnnouncementPayment, String> {
     let stack = txn.top()?.clone();
-    let uncounterable =
-        stack.kind.is_spell() && txn.cast_spending_prevents_countering(&stack, cast)?;
+    let riders = txn.cast_spending_riders(&stack, cast)?;
     let chosen = payment
         .terms
         .iter()
@@ -980,7 +1019,77 @@ fn complete_stack_payment(
         }
         _ => vec![],
     };
+    let attacks = match chosen {
+        Some((term, _)) => txn.chosen_cost_attacks(&term.selected),
+        None => vec![],
+    };
+    // CR 601.2h, 602.2b, 702.51c, 702.126a. Retain the battlefield
+    // incarnation of each convoking or improvising permanent.
+    let tapped_via = |keyword| {
+        cast.tap_payment
+            .iter()
+            .flatten()
+            .filter(move |(_, pay)| pay.via == keyword)
+            .map(|&(object, _)| object)
+            .collect::<BTreeSet<_>>()
+    };
+    let convokers = tapped_via(mtg_view::TapPayKind::Convoke);
+    let improvisers = tapped_via(mtg_view::TapPayKind::Improvise);
+    let before = (!convokers.is_empty()
+        || !improvisers.is_empty()
+        || payment.terms.iter().any(|bound| {
+            matches!(bound.term, CostTerm::Object { .. })
+                || bound.term.chosen_counter_subject().is_some()
+        }))
+    .then(|| txn.pre_event());
     let occurrences = payment.settle(txn, order)?;
+    let mut receipt = StackPaymentReceipt {
+        counters: payment_receipt::counter_rows(
+            before.as_deref().unwrap_or(txn),
+            &stack,
+            stack.controller,
+            &payment.terms,
+            &occurrences,
+        )?,
+        ..Default::default()
+    };
+    let mut convoked_by = vec![];
+    if let Some(before) = &before {
+        for paid in &occurrences {
+            let ProposedEvent::Tap { object } = paid.proposed else {
+                continue;
+            };
+            let rows = if paid.actual.tapped != Some(true) {
+                continue;
+            } else if convokers.contains(&object) {
+                &mut convoked_by
+            } else if improvisers.contains(&object) {
+                &mut receipt.improvised
+            } else {
+                continue;
+            };
+            rows.push(payment_receipt::paid_permanent(before, object)?);
+        }
+        // CR 608.2h: a creature tapped for convoke may also be sacrificed
+        // for the same cost, before the spell names it.
+        let departed = convoked_by
+            .iter()
+            .filter(|row| txn.current(row.object).is_err())
+            .map(|row| before.object_before(row.object))
+            .collect::<Result<Vec<_>, _>>()?;
+        for fact in departed {
+            last_known::remember(txn.rules_mut(), fact);
+        }
+    }
+    if !receipt.is_empty() || !convoked_by.is_empty() {
+        let entry = txn
+            .rules_mut()
+            .stack
+            .last_mut()
+            .ok_or("missing paid invocation")?;
+        entry.convoked_by = convoked_by;
+        entry.paid_costs = (!receipt.is_empty()).then(|| Box::new(receipt));
+    }
     if let Some(removal) = &stack.counter_removal
         && removal.count > Quantity::zero()
     {
@@ -1002,7 +1111,7 @@ fn complete_stack_payment(
             .ok_or("missing counter removal announcement")?
             .paid = Some(fact.clone());
     }
-    if let Some((chosen, _)) = chosen {
+    if let Some((chosen, cost)) = chosen {
         let mut receipts = vec![];
         if payment.terms.iter().any(|t| t.term == CostTerm::TapSource) {
             let source = stack.source_id()?;
@@ -1015,33 +1124,36 @@ fn complete_stack_payment(
                     .cloned(),
             );
         }
-        for subject in &chosen.selected {
-            receipts.extend(
-                occurrences
-                    .iter()
-                    .filter(|o| match o.proposed {
-                        ProposedEvent::Tap { object }
-                        | ProposedEvent::Sacrifice { object, .. }
-                        | ProposedEvent::DiscardCard { object, .. }
-                        | ProposedEvent::Move { object, .. } => object == *subject,
-                        ProposedEvent::RevealFound { ref objects, .. } => objects == &[*subject],
-                        _ => false,
-                    })
-                    .cloned(),
-            );
+        // CR 601.2h, 602.2b: a source or convoke tap may name the same
+        // permanent as a later sacrifice or return. Match the proposal,
+        // not the destination after replacement.
+        for proposed in chosen.chosen_events(before.as_deref().unwrap_or(txn), cost.action) {
+            let proposed = proposed?;
+            let paid = occurrences
+                .iter()
+                .find(|o| o.proposed == proposed)
+                .ok_or("missing chosen-object payment occurrence")?;
+            receipts.push(paid.clone());
         }
-        txn.record_chosen_payment(receipts, tap_facts)?;
+        let pre = before.as_deref().ok_or("missing pre-payment facts")?;
+        txn.record_chosen_payment(pre, receipts, tap_facts, &attacks)?;
     }
     txn.rules_mut()
         .stack
         .last_mut()
         .ok_or("missing paid invocation")?
         .paid = Some(stack.total_cost.clone());
+    let bound = chosen_cost::payment_reads(txn, txn.top()?)?;
+    txn.rules_mut()
+        .stack
+        .last_mut()
+        .ok_or("missing paid invocation")?
+        .bound = bound.map(|reads| Box::new(publish::StackBound::Payment(*reads)));
     match stack.kind {
         StackKind::Activated { ability, .. } => {
             txn.record_ability_activated(stack.id, stack.source_id()?, stack.controller, ability)?;
         }
-        StackKind::Spell => txn.finish_paid_cast(&stack, cast, uncounterable)?,
+        StackKind::Spell => txn.finish_paid_cast(&stack, cast, riders)?,
         _ => return Err("stack payment completion invariant".into()),
     }
     Ok(AnnouncementPayment::Completed(AnnouncementCompleted {
@@ -1101,9 +1213,9 @@ pub(super) fn paid_counter_removal<'a>(
 fn pay_announcement_costs(
     txn: &mut RulesTxn,
     cast: &Casting,
-    selected: &[ObjectId],
+    binding: &PaymentBinding,
 ) -> Result<AnnouncementPayment, String> {
-    let Some(payment) = txn.stack_payment(cast, selected)? else {
+    let Some(payment) = txn.stack_payment(cast, binding)? else {
         return Ok(AnnouncementPayment::Unpayable);
     };
     let orders = payment.orders(txn);
@@ -1115,9 +1227,9 @@ fn pay_announcement_costs(
 fn start_stack_payment(
     txn: &mut RulesTxn,
     cast: Casting,
-    selected: &[ObjectId],
+    binding: &PaymentBinding,
 ) -> Result<(), String> {
-    let result = if let Some(payment) = txn.stack_payment(&cast, selected)? {
+    let result = if let Some(payment) = txn.stack_payment(&cast, binding)? {
         let orders = payment.orders(txn);
         match orders.as_slice() {
             [] => AnnouncementPayment::Unpayable,
@@ -1126,7 +1238,7 @@ fn start_stack_payment(
                 txn.rules_mut().frame = Frame::Payment {
                     cast,
                     order: Some(PaymentOrder {
-                        selected: selected.to_vec(),
+                        binding: binding.clone(),
                         order: None,
                     }),
                 };
@@ -1141,12 +1253,15 @@ fn start_stack_payment(
 fn stack_payment(
     txn: &RulesTxn,
     cast: &Casting,
-    selected: &[ObjectId],
+    binding: &PaymentBinding,
 ) -> Result<Option<BoundPayment>, String> {
     if cast.origin.is_spell() {
-        txn.stack_spell_payment(cast, selected)
+        if binding.counter.is_some() {
+            return Err("unexpected counter kind in spell payment".into());
+        }
+        txn.stack_spell_payment(cast, &binding.selected)
     } else {
-        txn.stack_activation_payment(cast, selected)
+        txn.stack_activation_payment(cast, binding)
     }
 }
 fn payment_order_decision(
@@ -1158,7 +1273,7 @@ fn payment_order_decision(
         return Ok(None);
     }
     let payment = txn
-        .stack_payment(cast, &order.selected)?
+        .stack_payment(cast, &order.binding)?
         .ok_or("unpayable ordered payment")?;
     Ok(Some(payment.decision(txn, payment.orders(txn))))
 }
@@ -1168,7 +1283,7 @@ fn validate_payment_order(
     selection: &PaymentOrder,
 ) -> Result<(), String> {
     let payment = txn
-        .stack_payment(cast, &selection.selected)?
+        .stack_payment(cast, &selection.binding)?
         .ok_or("unpayable snapshot payment order")?;
     validate_order_representative(&payment.orders(txn), selection.order.as_deref())
 }
@@ -1181,7 +1296,7 @@ fn revalidate_payment_order_departure(txn: &mut RulesTxn) -> Result<(), String> 
         return Ok(());
     };
     let orders = txn
-        .stack_payment(cast, &selection.selected)
+        .stack_payment(cast, &selection.binding)
         .ok()
         .flatten()
         .map_or_else(Vec::new, |payment| payment.orders(txn));
@@ -1207,7 +1322,7 @@ fn payment_order_step(
     mut selection: PaymentOrder,
 ) -> Result<(), String> {
     let payment = txn
-        .stack_payment(&cast, &selection.selected)?
+        .stack_payment(&cast, &selection.binding)?
         .ok_or("unpayable ordered payment")?;
     if let Some(order) = &selection.order {
         let completed = txn.complete_stack_payment(&cast, &payment, order)?;

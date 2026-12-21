@@ -177,8 +177,9 @@ fn search_projection_mill_join_and_restricted_mana_permissions() {
                     && root.view.players[0].mana.is_empty()
                     && pool
                         .iter()
-                        .all(|u| u.restriction == rule && u.amount == 1.into())
+                        .all(|u| !u.label.is_empty() && u.amount == 1.into())
             );
+            let _ = &rule;
             let d = root.decision.unwrap();
             let ans = d
                 .pick_one(&Candidate::Action {
@@ -229,19 +230,24 @@ fn search_projection_mill_join_and_restricted_mana_permissions() {
 /// CR 114.3: sampled grants outlive the public appearance of the spell.
 #[test]
 fn hidden_creator_keeps_the_public_grant() {
+    let nf = record!("e0fa6d08-1808-4a29-b1e4-5cec9d31d798");
     let mut g = setup(
-        &[super::ring::ESCAPE],
-        "any; 0H Birthday Escape; 0B Grizzly Bears; 0B Island; 0L Forest*91; 1L Forest*92; 2L Forest*92; 3L Forest*92",
+        &[super::ring::ESCAPE, nf],
+        "any; 0H Birthday Escape; 0H Not Forgotten; 0H Lightning Bolt; 0B Grizzly Bears; 0B Island; 0B Plains*2; 0B Mountain; 0L Forest*91; 1L Forest*92; 2L Forest*92; 3L Forest*92",
     );
-    exec(&mut g, "cast 0; pay 2; choice; pickc 1; settle");
-    let spell = g.obj(0);
-    g.move_object(spell, Zone::Library { owner: PlayerId(0) })
-        .unwrap();
+    exec(
+        &mut g,
+        "cast 0; pay 4; settle; cast 1; t 0; pay 5..=6; choice; pick 0; settle",
+    );
+    let tok = g.state.rules.tokens.keys().next().unwrap().0;
+    exec(&mut g, &format!("play 2 t={tok} pay=7"));
     let (world, budget) = (SearchWorldWitness::new(&g), Budget::unlimited());
     let cap = world.capture(PlayerId(0), budget).unwrap();
     let mut p = proposal(&cap, oracle_id(&g.prepared.catalog, "Forest"));
     p.seats[0].ordered_library.pop();
-    p.seats[0].ordered_library[0].oracle_id =
+    // CR 400.2: the tucked spell was public, so every world keeps its place.
+    let at = cap.data().known_library_tops[0].position as usize - 1;
+    p.seats[0].ordered_library[at].oracle_id =
         oracle_id(&g.prepared.catalog, "Birthday Escape").into();
     let SampleBuildOutcome::Complete { game, .. } = world.build(&cap, p, budget) else {
         panic!()

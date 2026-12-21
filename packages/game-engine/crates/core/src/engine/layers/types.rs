@@ -26,6 +26,31 @@ pub(in crate::engine) struct TypeLayer<'a> {
     pub applied: Vec<StaticKey>,
 }
 
+/// CR 205.1a: removing a card type also removes its unshared subtypes.
+pub(in crate::engine) fn retain_correlated_subtypes(facts: &mut Characteristics) {
+    let keeps = |facts: &Characteristics, s: &str| match mtg_contracts::kir::subtype_card_type(s) {
+        None => true,
+        Some(CardKind::Creature) => facts.can_have_creature_types(),
+        Some(CardKind::Instant | CardKind::Sorcery) => {
+            facts.has_type(CardKind::Instant) || facts.has_type(CardKind::Sorcery)
+        }
+        Some(kind) => facts.has_type(kind),
+    };
+    let subtypes = std::mem::take(&mut facts.subtypes);
+    facts.subtypes = subtypes.into_iter().filter(|s| keeps(facts, s)).collect();
+    if !facts.can_have_creature_types() {
+        facts.all_creature_types = false;
+    }
+}
+
+/// CR 205.3i,m: a subtype setter replaces only its own family.
+pub(in crate::engine) fn family_contains(family: SubtypeFamily, subtype: &str) -> bool {
+    match family {
+        SubtypeFamily::Creature => mtg_contracts::kir::is_creature_subtype(subtype),
+        SubtypeFamily::Land => mtg_contracts::kir::is_land_subtype(subtype),
+    }
+}
+
 /// CR 205.1a: canonical primary type, then the others in order.
 pub(in crate::engine) fn set_card_types(
     facts: &mut Characteristics,
@@ -49,17 +74,7 @@ pub(in crate::engine) fn set_card_types(
     facts.additional_types = kinds.iter().copied().filter(|k| *k != primary).collect();
     facts.additional_types.sort_unstable();
     facts.additional_types.dedup();
-    // CR 205.1a: subtypes stay only with a correlated remaining card type.
-    let keeps = |facts: &Characteristics, s: &str| match mtg_contracts::kir::subtype_card_type(s) {
-        None => true,
-        Some(CardKind::Creature) => facts.can_have_creature_types(),
-        Some(CardKind::Instant | CardKind::Sorcery) => {
-            facts.has_type(CardKind::Instant) || facts.has_type(CardKind::Sorcery)
-        }
-        Some(kind) => facts.has_type(kind),
-    };
-    let subtypes = std::mem::take(&mut facts.subtypes);
-    facts.subtypes = subtypes.into_iter().filter(|s| keeps(facts, s)).collect();
+    retain_correlated_subtypes(facts);
     if facts.has_type(CardKind::Creature) {
         // CR 208.1: a creature has power and toughness; a later 7b setter of
         // the same effect supplies them for a card printed without.
@@ -68,9 +83,6 @@ pub(in crate::engine) fn set_card_types(
             facts.toughness = Some(printed.toughness.clone().unwrap_or_default());
         }
     } else {
-        if !facts.can_have_creature_types() {
-            facts.all_creature_types = false;
-        }
         facts.power = None;
         facts.toughness = None;
     }
@@ -115,7 +127,7 @@ pub(in crate::engine) fn apply_resolved_type_change(
 }
 
 /// One layer-4 change in the order the effect lists them (CR 613.6).
-pub(in crate::engine) fn apply_type_change(
+pub fn apply_type_change(
     facts: &mut Characteristics,
     change: &Change,
     printed: &Characteristics,
@@ -133,28 +145,25 @@ pub(in crate::engine) fn apply_type_change(
                 }
             }
         }
-        // CR 205.3d: creatures and kindreds can gain creature types.
+        // CR 205.1a-b, 205.3d, 305.7: only replacement clears the
+        // previous family and, for basic land types, the rules text.
         Change::Subtypes {
-            op: ChangeOp::Add,
-            family: SubtypeFamily::Creature,
+            op,
+            family,
             subtypes,
-        } if facts.can_have_creature_types() => {
-            for subtype in subtypes {
-                if !facts.subtypes.contains(subtype) {
-                    facts.subtypes.push(subtype.clone());
+        } if change_takes_effect(change, facts) => {
+            if *op == ChangeOp::Set {
+                facts.subtypes.retain(|s| !family_contains(*family, s));
+                match family {
+                    SubtypeFamily::Creature => facts.all_creature_types = false,
+                    SubtypeFamily::Land => *rules_text_removed = true,
                 }
-            }
-        }
-        // CR 205.1b, 205.3d, 305.6: a land gains land types in addition to
-        // its others and keeps its abilities (unlike CR 305.7).
-        Change::Subtypes {
-            op: ChangeOp::Add,
-            family: SubtypeFamily::Land,
-            subtypes,
-        } if facts.has_type(CardKind::Land) => {
-            for subtype in subtypes {
-                if !facts.subtypes.contains(subtype) {
-                    facts.subtypes.push(subtype.clone());
+                facts.subtypes.extend(subtypes.iter().cloned());
+            } else {
+                for subtype in subtypes {
+                    if !facts.subtypes.contains(subtype) {
+                        facts.subtypes.push(subtype.clone());
+                    }
                 }
             }
         }
@@ -171,29 +180,6 @@ pub(in crate::engine) fn apply_type_change(
                 set_card_types(facts, &remaining, printed);
             }
         }
-        // CR 205.1a, 205.3d: replace the shared creature subtype family.
-        Change::Subtypes {
-            op: ChangeOp::Set,
-            family: SubtypeFamily::Creature,
-            subtypes,
-        } if facts.can_have_creature_types() => {
-            facts
-                .subtypes
-                .retain(|s| !mtg_contracts::kir::is_creature_subtype(s));
-            facts.all_creature_types = false;
-            facts.subtypes.extend(subtypes.iter().cloned());
-        }
-        Change::Subtypes {
-            op: ChangeOp::Set,
-            family: SubtypeFamily::Land,
-            subtypes,
-        } if facts.has_type(CardKind::Land) => {
-            facts
-                .subtypes
-                .retain(|s| !mtg_contracts::kir::is_land_subtype(s));
-            facts.subtypes.extend(subtypes.iter().cloned());
-            *rules_text_removed = true;
-        }
         _ => {}
     }
 }
@@ -208,7 +194,7 @@ pub(in crate::engine) fn members(application: &Application) -> Vec<ObjectId> {
 
 /// Whether a layer-4 change does anything to `facts` (CR 205.3d: only a
 /// creature or a land can have that kind of subtype).
-pub(in crate::engine) fn change_takes_effect(change: &Change, facts: &Characteristics) -> bool {
+pub fn change_takes_effect(change: &Change, facts: &Characteristics) -> bool {
     match change {
         Change::Subtypes {
             family: SubtypeFamily::Creature,
@@ -278,6 +264,11 @@ pub(in crate::engine) struct GlobalTypes {
     /// Whether a battlefield static reaches another zone (`Scope::zone`).
     /// Without one, an object off the battlefield has its copiable values.
     pub(in crate::engine) zoned: bool,
+}
+impl GlobalTypes {
+    pub(in crate::engine) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
 }
 
 /// CR 109.2a-b, 611.3a: whether a static scope's zone reaches `object`. A
@@ -428,6 +419,19 @@ fn global_types(txn: &RulesTxn) -> Result<&GlobalTypes, String> {
     Ok(cache.get().expect("layer cache was just set"))
 }
 fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
+    let summary = txn.static_summary();
+    if txn.state.rules.effects.is_empty()
+        && txn.state.rules.emblems.is_empty()
+        && !summary.unresolved
+        && !summary.layer_type
+        && !summary.zoned_continuous
+    {
+        return Ok(GlobalTypes {
+            entries: BTreeMap::new(),
+            ambiguous: false,
+            zoned: false,
+        });
+    }
     let mut effects: Vec<Eff<'_>> = vec![];
     for effect in &txn.state.rules.effects {
         if let ResolvedEffectKind::Continuous {
@@ -832,40 +836,4 @@ fn apply_layer4_effect(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn subtype_setters_take_effect_only_on_matching_types() {
-        let mut f: Characteristics = serde_json::from_str(r#"{"kind":"land","subtypes":["Forest"],"basic":false,"legendary":false,"mana_cost":{"generic":"0","colored":[]},"colors":[],"color_identity":[]}"#).unwrap();
-        let mtn: Change = serde_json::from_str(
-            r#"{"change":"subtypes","op":"set","family":"land","subtypes":["Mountain"]}"#,
-        )
-        .unwrap();
-        let elk: Change = serde_json::from_str(
-            r#"{"change":"subtypes","op":"set","family":"creature","subtypes":["Elk"]}"#,
-        )
-        .unwrap();
-        assert!(change_takes_effect(&mtn, &f) && !change_takes_effect(&elk, &f));
-        let printed = f.clone();
-        apply_type_change(
-            &mut f,
-            &Change::SetCardTypes {
-                kinds: vec![CardKind::Creature],
-            },
-            &printed,
-            &mut false,
-        );
-        assert!(f.subtypes.is_empty() && f.power.is_some());
-        assert!(!change_takes_effect(&mtn, &f) && change_takes_effect(&elk, &f));
-        assert!(!change_takes_effect(
-            &Change::RemoveCardTypes {
-                kinds: vec![CardKind::Land]
-            },
-            &f
-        ));
-    }
 }

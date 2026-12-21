@@ -1,21 +1,14 @@
-import type { CommandEnvelope } from '../generated/command.js';
-import type { StreamPage, StreamEntry } from '../generated/stream.js';
-import type { SubmissionResult } from '../generated/submission.js';
-import type { CommandExecution } from '../generated/execution.js';
-import type { PublicManifest } from '../generated/manifest.js';
-import type { SeatResume } from '../generated/resume.js';
-import type { DraftCheckRequest } from '../generated/draft_check_request.js';
-import type { DraftCheckResponse } from '../generated/draft_check.js';
-import type { PaymentAdviceRequest } from '../generated/payment_advice_request.js';
-import type { PaymentAdviceResponse } from '../generated/payment_advice.js';
+import type {
+  AutopilotRequest, AutopilotResult, CommandEnvelope, CommandExecution,
+  DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceRequest,
+  PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage, SubmissionResult,
+} from '../generated/protocol-types.js';
 import type { SeatBootstrap } from '../generated/bootstrap.js';
-import type { AutopilotRequest } from '../generated/autopilot_request.js';
-import type { AutopilotResult } from '../generated/autopilot.js';
 import { autopilotRequest, autopilotResult, command, commandIdentifier, counter, execution, manifest, stream, submission, resume, bootstrap, draftCheckRequest, draftCheckResponse, paymentAdviceRequest, paymentAdviceResponse, ProtocolError } from './validation.ts';
 import { strictJSON } from './strict-json.ts';
 import { requestJSON } from './transport.ts';
-import { resolvePage } from './views.ts';
-import type { Observation } from '../generated/stream.js';
+import { resolvePage, type ResolvedEntry } from './views.ts';
+export type { ResolvedEntry, ResolvedPage } from './views.ts';
 export { ViewMismatch, resolvePage } from './views.ts';
 import { presentationDescriptor, presentationArtifact } from './public.ts';
 import type { PresentationDescriptor, PresentationArtifact } from './public.ts';
@@ -24,18 +17,19 @@ export type { ClientConfig, PresentationDescriptor, PresentationArtifact } from 
 export { HttpError, TransportError } from './transport.ts';
 import { ROUTES } from '../generated/routes.ts';
 export { ProtocolError, counter, PROTOCOL_VERSION, PROTOCOL_SCHEMA_SHA256 } from './validation.ts';
-export type { CommandEnvelope, Answer, PayAnswer, ExactQuantity } from '../generated/command.js';
-export type { StreamPage, StreamEntry, ViewChanges, Observation, DecisionContext, DecisionSource, Decision, Shape, Candidate, Action, Reason, Publication, ExecutionStatus, RulesResult, DecimalU64Counter } from '../generated/stream.js';
-export type { SubmissionResult, RejectionReason } from '../generated/submission.js';
-export type { CommandExecution, CommandExecutionStatus } from '../generated/execution.js';
-export type { PublicManifest, Catalog, Decklist, DeckEntry } from '../generated/manifest.js';
-export type { SeatResume, ResumeState } from '../generated/resume.js';
-export type { DraftCheckRequest, DraftCheckResponse };
-export type { PaymentAdviceRequest } from '../generated/payment_advice_request.js';
-export type { PaymentAdviceResponse, PaymentActivation } from '../generated/payment_advice.js';
+export type {
+  CommandEnvelope, Answer, PayAnswer, ExactQuantity,
+  StreamPage, StreamEntry, ViewChanges, VisibleTableEvent, VisibleStackOutcome, VisiblePaidCosts, VisiblePaidCounters, VisiblePaidObject, PaidAction, Observation, DecisionContext, DecisionSource, Decision, Shape, Candidate, Action, Reason, Publication, ExecutionStatus, RulesResult, DecimalU64Counter,
+  SubmissionResult, RejectionReason,
+  CommandExecution, CommandExecutionStatus,
+  PublicManifest, Decklist, DeckEntry,
+  SeatResume, ResumeState,
+  DraftCheckRequest, DraftCheckResponse,
+  PaymentAdviceRequest, PaymentAdviceResponse, PaymentActivation,
+  AutopilotRequest, PassStops,
+  AutopilotResult, PilotPass, PilotStatus, PilotWhy, StopWhy, Verdict,
+} from '../generated/protocol-types.js';
 export type { SeatBootstrap } from '../generated/bootstrap.js';
-export type { AutopilotRequest, PassStops } from '../generated/autopilot_request.js';
-export type { AutopilotResult } from '../generated/autopilot.js';
 
 
 /** Parse only an explicitly imported single-seat file; never persist or log it. */
@@ -160,9 +154,10 @@ export class GameClient {
   checkDraft(request: DraftCheckRequest, options: { signal?: AbortSignal } = {}): Promise<DraftCheckResponse> {
     return this.#decisionRead('check_draft', request, 65_536, draftCheckRequest, draftCheckResponse, options.signal);
   }
-  /** Read a preview or exact next answer for the authenticated committed decision. */
+  /** Read a preview or exact next answer for the authenticated committed
+   * decision, and core's judgement of the `staged` plan. */
   paymentAdvice(request: PaymentAdviceRequest, options: { signal?: AbortSignal } = {}): Promise<PaymentAdviceResponse> {
-    return this.#decisionRead('get_payment_advice', request, 4096, paymentAdviceRequest, paymentAdviceResponse, options.signal);
+    return this.#decisionRead('get_payment_advice', request, 8192, paymentAdviceRequest, paymentAdviceResponse, options.signal);
   }
   /** Replace the seat's priority stops the host passes with, and start
    * auto-pay of the named payment decision (game-server/src/autopilot.rs). */
@@ -188,7 +183,7 @@ export class GameClient {
   }
   async poll(options: PollOptions): Promise<StreamPage> {
     const after = counter(options.after), limit = options.limit ?? 32, waitMs = options.waitMs ?? 20_000;
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 32 || !Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 20_000) throw new Error('Invalid long-poll bounds');
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 64 || !Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 20_000) throw new Error('Invalid long-poll bounds');
     const query = new URLSearchParams({ after, limit: String(limit), wait_ms: String(waitMs) });
     const page = stream(await this.#request('poll_events', undefined, options.signal, { query }), after);
     if (page.entries.length > limit) throw new ProtocolError('Server exceeded requested page limit');
@@ -197,7 +192,7 @@ export class GameClient {
   /** Reconnect from the last entry the consumer processed; no hidden acknowledgment.
    * Views arrive full (`resolvePage`) from `base`, the view at `after`. On
    * ViewMismatch, resume and continue from its cursor and observation. */
-  async *events(options: PollOptions & { base?: Observation | null }): AsyncGenerator<StreamEntry, void, void> {
+  async *events(options: PollOptions & { base?: Observation | null }): AsyncGenerator<ResolvedEntry, void, void> {
     let after = counter(options.after), view = options.base ?? null;
     for (;;) {
       const page = await resolvePage(view, await this.poll({ ...options, after }));

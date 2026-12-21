@@ -1,0 +1,26 @@
+#!/bin/sh
+# Cargo as seen through scripts/engine-env.sh: building subcommands wait in FIFO
+# order for one of MTG_ENGINE_BUILD_SLOTS (default 3) machine-wide slots, seed a
+# fresh worktree target if needed, and lease a private jobserver FIFO from
+# scripts/engine-jobserver.py so killed builds cannot permanently leak tokens.
+# Non-building subcommands (`fmt`, `metadata`, `tree`, ...) exec real Cargo directly.
+set -u
+real=${MTG_ENGINE_REAL_CARGO:?engine-env.sh sets MTG_ENGINE_REAL_CARGO}
+subcommand=
+for arg in "$@"; do
+    case $arg in
+        --) break ;;
+        -V | --version | -h | --help) exec "$real" "$@" ;;
+        -* | +*) ;;
+        *) [ -z "$subcommand" ] && subcommand=$arg ;;
+    esac
+done
+case $subcommand in
+    build | b | check | c | test | t | clippy | doc | d | bench | rustc | rustdoc | install) ;;
+    *) exec "$real" "$@" ;;
+esac
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ -f "$here/engine-cargo.py" ] && command -v python3 >/dev/null 2>&1; then
+    exec python3 -B "$here/engine-cargo.py" "$@"
+fi
+exec "$real" "$@"

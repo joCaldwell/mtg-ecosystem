@@ -1,5 +1,6 @@
 import { Fragment, type MouseEvent, type ReactNode } from "react";
 import type { CardInfo } from "./CardInfo.ts";
+import { cardImageUrl } from "./cardImage.ts";
 import { useCardHover } from "./CardHover.tsx";
 import { ManaCost } from "./ManaCost.tsx";
 import { ManaSymbol } from "./ManaSymbol.tsx";
@@ -39,6 +40,7 @@ export interface CardResultProps {
  * on one line, the highlighted row growing to two. Hovering shows the card. */
 export function CardResult({ card, id, highlighted, onPick, onHighlight, end, flags, note, compact = false }: CardResultProps) {
   const hover = useCardHover();
+  const print = compact && cardImageUrl(card);
   const text = note ? note.text : oneLine(card.oracle_text);
   return (
     <div
@@ -52,7 +54,7 @@ export function CardResult({ card, id, highlighted, onPick, onHighlight, end, fl
       {...hover(card)}
     >
       {compact && <span className={styles.art} aria-hidden="true">
-        {card.image_art_crop && <img src={card.image_art_crop} alt="" loading="lazy" decoding="async"
+        {print && <img src={print} alt="" loading="lazy" decoding="async"
           // Fades in once loaded; a cached image can finish before React attaches onLoad.
           ref={(img) => { if (img?.complete && img.naturalWidth > 0) img.dataset.loaded = ""; }}
           onLoad={(e) => { e.currentTarget.dataset.loaded = ""; }} />}

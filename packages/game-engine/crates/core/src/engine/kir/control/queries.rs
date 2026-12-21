@@ -163,6 +163,7 @@ impl RulesTxn {
         chooser(self, task, expression)
     }
 
+    /// CR 107.1b: an amount an effect uses; a negative result is 0.
     #[inline]
     pub(in crate::engine) fn control_amount(
         &self,
@@ -170,6 +171,16 @@ impl RulesTxn {
         amount: &Amount,
     ) -> Result<Quantity, String> {
         control_amount(self, task, amount)
+    }
+
+    /// CR 107.1b: an amount a comparison uses keeps its sign.
+    #[inline]
+    pub(in crate::engine) fn signed_control_amount(
+        &self,
+        task: &Task,
+        amount: &Amount,
+    ) -> Result<Quantity, String> {
+        signed_control_amount(self, task, amount)
     }
 
     /// CR 608.2c-608.2h: a condition the resolving ability reads.
@@ -314,6 +325,14 @@ fn kernel_root(txn: &RulesTxn) -> Result<&Resolving, String> {
 }
 
 fn node_at<'txn>(txn: &'txn RulesTxn, task: &Task) -> Result<(&'txn Node, u32), String> {
+    node_at_path(txn, task.path())
+}
+
+/// Read an instruction or one of its ancestors without cloning task bindings.
+pub(super) fn node_at_path<'txn>(
+    txn: &'txn RulesTxn,
+    path: &[u32],
+) -> Result<(&'txn Node, u32), String> {
     let frame = txn.kernel_root()?;
     let Some(Instruction::Kernel { node, source_block }) = txn
         .program_for(txn.entry(frame.stack_id)?)?
@@ -322,9 +341,7 @@ fn node_at<'txn>(txn: &'txn RulesTxn, task: &Task) -> Result<(&'txn Node, u32), 
     else {
         return Err("missing kernel instruction".into());
     };
-    let node = node
-        .at(&task.path)
-        .ok_or("invalid kernel continuation address")?;
+    let node = node.at(path).ok_or("invalid kernel continuation address")?;
     Ok((node, *source_block))
 }
 
@@ -398,7 +415,25 @@ fn bound_set(
         }
         _ => true,
     });
-    let mut objects = txn.kernel_set(txn.kernel_root()?, zone, &rest)?.0;
+    // CR 404.1: the owner's subset of the same public graveyards.
+    // The shared kernel query evaluates each candidate's move history.
+    let frame = txn.kernel_root()?;
+    let mut objects = if matches!(zone, ZoneExpr::Graveyard { of } if of.is_you()) {
+        let owner = txn.entry(frame.stack_id)?.controller;
+        let mut cards = txn.kernel_set(frame, &ZoneExpr::Graveyards, &rest)?.0;
+        cards.retain(|id| {
+            txn.current(*id)
+                .is_ok_and(|o| o.zone == Zone::Graveyard { owner })
+        });
+        cards
+    } else {
+        // CR 101.4: a member bound by a choice for each player names the
+        // controller its slot reads.
+        match crate::engine::kir::resolved_kernel_set(txn, frame, Some(task), zone, &rest)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => Vec::new(),
+        }
+    };
     objects.retain(|object| !excluded.contains(object));
     for id in owners {
         let Some(Binding::Players(owners)) = task.bindings.get(&id) else {
@@ -413,6 +448,37 @@ fn bound_set(
         });
     }
     Ok(objects)
+}
+
+impl RulesTxn {
+    /// CR 400.7: the public zone of this lexical capture, recovered from
+    /// the checked program without testing the printed predicate again.
+    #[inline]
+    pub(super) fn counted_zone(&self, task: &Task, id: u32) -> Result<Option<Zone>, String> {
+        counted_zone(self, task, id)
+    }
+}
+
+fn counted_zone(txn: &RulesTxn, task: &Task, id: u32) -> Result<Option<Zone>, String> {
+    let mut prefix = task.clone();
+    while prefix.path.pop().is_some() {
+        if let Node::BindObjects {
+            var,
+            set: SetExpr::Matching { zone, .. },
+            ..
+        } = txn.node_at(&prefix)?.0
+            && *var == id
+        {
+            return Ok(Some(match zone {
+                ZoneExpr::Battlefield => Zone::Battlefield,
+                ZoneExpr::Graveyard { of } if of.is_you() => Zone::Graveyard {
+                    owner: txn.entry(txn.kernel_root()?.stack_id)?.controller,
+                },
+                _ => return Err("invalid count zone".into()),
+            }));
+        }
+    }
+    Ok(None)
 }
 
 fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<ObjectId>, String> {
@@ -470,10 +536,25 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
         | SetExpr::Pool {
             pool: Ref::BoundVar { id },
         } => {
-            let Some(Binding::Objects(objects)) = task.bindings.get(id) else {
-                return Err("missing kernel object binding".into());
+            let objects = match task.bindings.get(id) {
+                Some(Binding::Objects(objects)) => objects.clone(),
+                // CR 608.2d: a division's chosen members.
+                Some(Binding::Shares(shares)) => shares.iter().map(|(object, _)| *object).collect(),
+                _ => return Err("missing kernel object binding".into()),
             };
-            objects.clone()
+            if let Some(zone) = txn.counted_zone(task, *id)? {
+                return Ok(objects
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        txn.current(*id).is_ok_and(|object| {
+                            object.zone == zone
+                                && (zone != Zone::Battlefield || object.present_on_battlefield())
+                        })
+                    })
+                    .collect());
+            }
+            objects
         }
         _ => return Err("unsupported kernel object expression".into()),
     })
@@ -496,8 +577,7 @@ fn revealed_objects(
     // CR 608.2c-d: an enclosing choice's value, and CR 607.2d, 113.7a: the
     // source's linked choice, as last known once the source has left.
     let bound = bound_values(task, filter)?;
-    let linked = bound.with_source_choice(None);
-    let filter = if linked == bound {
+    let filter = if !bound.reads_source_type() {
         bound
     } else {
         let chosen = txn
@@ -553,6 +633,7 @@ fn player_action_scope<'txn>(
         {
             child
         }
+        (Node::Choose { body, .. }, [0, 0]) if node.distributes_selection() => body.as_ref(),
         (_, [0, ..]) => node,
         _ => return Ok(None),
     };
@@ -631,17 +712,22 @@ fn saved_member_tasks(
 
 /// CR 120.3, 608.2h: the task for an object-distributed action has the
 /// leaf's address and no member; its members each deal their own damage
-/// in the one event.
+/// in the one event. A direct sequence's step may be the owner return
+/// (CR 608.2c, 110.2a); every other such action is the whole instruction.
 fn object_action_scope<'txn>(
     txn: &'txn RulesTxn,
     task: &Task,
 ) -> Result<Option<(u32, &'txn SetExpr)>, String> {
-    if task.path.first() != Some(&0) {
-        return Ok(None);
-    }
     let mut root = task.clone();
     root.path.clear();
     Ok(match txn.node_at(&root)?.0 {
+        Node::Seq(steps) => match task.path.as_slice() {
+            [index, 0] => steps
+                .get(*index as usize)
+                .and_then(Node::returned_to_owners),
+            _ => None,
+        },
+        _ if task.path.first() != Some(&0) => None,
         Node::ForEach {
             var,
             over: Domain::Objects { set },
@@ -729,6 +815,10 @@ fn chooser(
 }
 
 fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quantity, String> {
+    Ok(signed_control_amount(txn, task, amount)?.max(Quantity::zero()))
+}
+
+fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quantity, String> {
     let evaluated = match amount {
         Amount::Count {
             set:
@@ -753,6 +843,7 @@ fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quanti
                     ..
                 },
         }
+        | Amount::LifeOf { .. }
         | Amount::Sum { .. }
         | Amount::Difference { .. }
         | Amount::PlayerCounters { .. }
@@ -864,11 +955,17 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     ) {
         return txn.move_request(task);
     }
+    if let Stage::Order { remaining, .. } = &task.stage {
+        return in_turn::request(txn, remaining);
+    }
     let Some(player) = task.chooser().filter(|p| txn.is_live(*p)) else {
         return Ok(None);
     };
     if !txn.still_offered(task)? {
         return Ok(None);
+    }
+    if matches!(task.stage, Stage::Ask(AskKind::Divide { .. })) {
+        return txn.division_request(task, player);
     }
     if matches!(task.stage, Stage::Step(StepProgress::Collect { .. })) {
         return txn.collect_request(task);
@@ -980,6 +1077,8 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                 )
             }
             ChoiceDomain::Objects { .. }
+            | ChoiceDomain::Division { .. }
+            | ChoiceDomain::PerType { .. }
             | ChoiceDomain::Players { .. }
             | ChoiceDomain::Words { .. }
             | ChoiceDomain::Value {
@@ -990,11 +1089,14 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         };
         return Ok(Some(txn.pick(
             player,
-            Reason::ChooseValue { kind },
+            Reason::ChooseValue { kind: kind.into() },
             candidates,
             minimum,
             maximum,
         )));
+    }
+    if matches!(task.stage, Stage::Ask(AskKind::Each { .. })) {
+        return txn.each_request(task, player);
     }
     // CR 701.38a: the voter names one of the vote's words; the ballots
     // already cast are public in the vote record (CR 101.4b).
@@ -1019,7 +1121,7 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         return Ok(Some(txn.pick(
             player,
             Reason::ChooseValue {
-                kind: ValueKind::Vote,
+                kind: mtg_view::ChooseValueKind::Vote,
             },
             candidates,
             1,
@@ -1027,11 +1129,24 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         )));
     }
     if let Stage::Ask(AskKind::OptionalDraws { choices, .. }) = &task.stage {
+        let reason = Reason::OptionalResolution {
+            previous: choices.clone(),
+        };
+        // CR 107.1c: "up to N" names any count from 0 to N.
+        if matches!(txn.node_at(task)?.0, Node::Optional { up_to: true, .. }) {
+            return Ok(Some(txn.decision(
+                player,
+                reason,
+                vec![],
+                Shape::Number {
+                    min: Quantity::zero(),
+                    max: Some(txn.optional_draw_count(task)?),
+                },
+            )));
+        }
         return Ok(Some(txn.pick_flags(
             player,
-            Reason::OptionalResolution {
-                previous: choices.clone(),
-            },
+            reason,
             &[Flag::Accept, Flag::Decline],
         )));
     }
@@ -1075,7 +1190,11 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         return Ok(Some(
             txn.pick(
                 player,
-                Reason::ChooseInspected,
+                if txn.node_at(task)?.0.pile_partition().is_some() {
+                    Reason::SeparatePiles
+                } else {
+                    Reason::ChooseInspected
+                },
                 offered
                     .into_iter()
                     .map(|object| Candidate::Object { object })
@@ -1085,24 +1204,23 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
             ),
         ));
     }
-    if let Some((_, remaining, minimum, maximum)) = task.object_pick(txn.node_at(task)?.0) {
-        let candidates: Vec<_> = remaining
-            .iter()
-            .copied()
-            .filter(|object| txn.current(*object).is_ok())
+    if let Some((_, remaining, minimum, maximum)) = task.object_pick() {
+        let (objects, minimum, maximum) =
+            offered_pick(txn, task, txn.node_at(task)?.0, remaining, minimum, maximum)?;
+        let candidates: Vec<_> = objects
+            .into_iter()
             .map(|object| Candidate::Object { object })
             .collect();
-        let maximum = maximum.min(candidates.len());
         let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
         return Ok(if candidates.is_empty() {
             None
         } else {
             Some(txn.pick(
                 player,
-                if minimum == 0 {
-                    Reason::ResolveEntityChoice
-                } else {
+                if minimum == 1 && maximum == 1 {
                     Reason::ResolveObjectChoice
+                } else {
+                    Reason::ResolveEntityChoice
                 },
                 candidates,
                 bound(minimum)?,
@@ -1117,6 +1235,33 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     )))
 }
 
+/// CR 608.2d, 609.3, 800.4a: keep the original order and exclude
+/// newly eligible objects. Only surviving legal choices count toward bounds.
+pub(super) fn offered_pick(
+    txn: &RulesTxn,
+    task: &Task,
+    node: &Node,
+    remaining: &[ObjectId],
+    minimum: usize,
+    maximum: usize,
+) -> Result<(Vec<ObjectId>, usize, usize), String> {
+    let Node::Choose {
+        domain: ChoiceDomain::Objects { set, .. },
+        ..
+    } = node
+    else {
+        return Err("missing object choice".into());
+    };
+    let permitted: BTreeSet<_> = txn.control_objects(task, set)?.into_iter().collect();
+    let objects: Vec<_> = remaining
+        .iter()
+        .copied()
+        .filter(|id| txn.current(*id).is_ok() && permitted.contains(id))
+        .collect();
+    let size = objects.len();
+    Ok((objects, minimum.min(size), maximum.min(size)))
+}
+
 fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
     match (&task.stage, txn.node_at(task)?.0) {
         (Stage::Ask(AskKind::Optional { .. }), Node::Optional { node, .. }) => {
@@ -1125,6 +1270,7 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         (Stage::Ask(AskKind::PickPlayers { candidates, .. }), _) => {
             Ok(candidates.iter().any(|player| txn.is_live(*player)))
         }
+        (Stage::Ask(AskKind::Divide { candidates, .. }), _) => Ok(txn.division_offered(candidates)),
         // CR 701.20e, 800.4a: asked while any inspected card remains, even
         // when none qualifies.
         (
@@ -1140,17 +1286,8 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         ) => Ok(!txn
             .revealed_objects(task, *var, &Pred::default(), *except)?
             .is_empty()),
-        // CR 608.2d, 800.4a: an up-to-N choice asks about one candidate at
-        // a time; one that has left the game since the choice began is
-        // passed over, not offered. A single pick offers its current
-        // candidates as a whole.
         (Stage::Ask(AskKind::Pick { .. }), node) if node.attachment_operands().is_some() => {
             execution::current_pick(txn, task, node)
-        }
-        (Stage::Ask(AskKind::Pick { remaining, .. }), node) if task.object_pick(node).is_none() => {
-            Ok(remaining
-                .last()
-                .is_some_and(|object| txn.current(*object).is_ok()))
         }
         (Stage::Ask(AskKind::ObjectPayment { payer }), node)
             if RulesTxn::is_sacrifice_payment(node) =>
@@ -1184,27 +1321,11 @@ fn object_payment_candidates(
     node: &Node,
 ) -> Result<Vec<ObjectId>, String> {
     let cost = RulesTxn::resolution_object_cost(node).ok_or("missing resolution object cost")?;
-    match cost.action {
-        // CR 701.21a, 109.5: a permanent the payer controls that the cost
-        // names, of any type; "another" excludes the resolving source.
-        ChosenCostAction::Sacrifice => {
-            let source = cost
-                .another
-                .then(|| txn.entry(txn.kernel_root()?.stack_id)?.source_id())
-                .transpose()?;
-            return Ok(txn.sacrifice_cost_candidates(player, &cost.filter, source));
-        }
-        ChosenCostAction::Discard => {}
-        _ => return Err("unsupported resolution object cost".into()),
-    }
-    let mut eligible = Vec::new();
-    for card in txn.action_hand(player) {
-        let facts = txn.object_facts(txn.current(card)?);
-        if crate::query::matches_pred(&facts, player, &cost.filter) == crate::query::Tri::Yes {
-            eligible.push(card);
-        }
-    }
-    Ok(eligible)
+    // CR 118.12a: the activation cost's candidates for any action; "another"
+    // excludes the resolving source. A resolution payment keeps no receipt,
+    // so a token may pay a return (it then ceases to exist, CR 111.7).
+    let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+    txn.eligible_cost_objects(player, source, cost, false, false)
 }
 
 fn kernel_choice_context(txn: &RulesTxn, task: &Task) -> Result<(u32, Option<ObjectId>), String> {

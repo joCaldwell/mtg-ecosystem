@@ -15,7 +15,7 @@ export function inspectDecision(request: Decision | null): TableView['decision']
   return {title:title[0]!.toUpperCase()+title.slice(1),description:'',details:[]};
 }
 
-export function cardView(object: VisibleObject, metadata: PresentationArtifact | null, showPrint = false): CardView {
+export function cardView(object: VisibleObject, metadata: PresentationArtifact | null): CardView {
   const printed = metadata?.cards.find(card => card.oracle_id === object.oracle_id);
   // Core names the active face of a double-faced or adventurer card (CR 712.6,
   // 716.3b); match producer faces only by that exact name. Never guess the
@@ -54,7 +54,6 @@ export function cardView(object: VisibleObject, metadata: PresentationArtifact |
     inspectionId: object.handle, name: object.token?.name ?? face?.name ?? activeName,
     printedType: face?.type_line ?? null, printedMana: face?.mana_cost ?? null,
     oracleText: face?.oracle_text ?? null,
-    ...(showPrint && !object.token && face?.image_url ? { printImage: face.image_url } : {}),
     ...(object.zone.zone === 'battlefield' ? { tapped: object.tapped } : {}),
     sourceIdentity: `Oracle ${object.oracle_id}${printed ? ` · Printing ${printed.printing_id} · Source SHA-256 ${printed.source_sha256}` : ' · Presentation metadata unavailable'}`,
     zoneLabel: `Seat ${object.owner + 1} · ${object.zone.zone === 'command' ? 'Command zone' : object.zone.zone[0]!.toUpperCase() + object.zone.zone.slice(1)}`,
@@ -70,7 +69,7 @@ export function openingFixtureTable(resume: SeatResume, metadata: PresentationAr
   const { view, decision } = resume.state.observation;
   if (view.viewer !== resume.viewer) throw new Error('Fixture viewer mismatch');
   if (view.stack.length || view.combat.length || view.objects.some(object => !['hand', 'command', 'battlefield'].includes(object.zone.zone))) throw new Error('Unsupported opening fixture shape');
-  const display = (object: VisibleObject) => cardView(object, metadata, true);
+  const display = (object: VisibleObject) => cardView(object, metadata);
   return {
     title: 'Commander table',
     sourceLabel: `Foundations opening fixture · seat ${view.viewer + 1} · committed cursor ${resume.next} · observation v${resume.state.observation.observation_version}`,

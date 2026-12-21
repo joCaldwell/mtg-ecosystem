@@ -28,19 +28,53 @@ impl VerbDesc for Tokens {
             }
             Verb::CreateTokens {
                 controller,
-                count,
-                token,
+                parts,
+                attacking,
                 ..
             } => {
-                match token {
-                    TokenSpec::Creature { spec } => spec.validate().map_err(KirError::Type)?,
-                    TokenSpec::Copy { original } => {
-                        walk.expect(original, &[RefKind::Object, RefKind::Pool], "copy original")?;
-                    }
-                    TokenSpec::Predefined { .. } => {}
+                walk.attack_entry(attacking.as_ref())?;
+                if parts.is_empty()
+                    || (parts.len() > 1
+                        && parts
+                            .iter()
+                            .any(|part| matches!(part.token, TokenSpec::Copy { .. })))
+                {
+                    return Err(KirError::Type(
+                        "token creation needs recipes or a sole copy".into(),
+                    ));
                 }
                 walk.player(controller)?;
-                walk.amount(count)
+                for TokenPart { count, token } in parts {
+                    walk.amount(count)?;
+                    match token {
+                        TokenSpec::Recipe(recipe) => {
+                            recipe.validate().map_err(KirError::Type)?;
+                            for stat in recipe.power.iter().chain(&recipe.toughness) {
+                                // CR 107.2: an unavailable stat can be zero
+                                // without preventing creation of the token.
+                                walk.partial_operand(|part| part.amount(stat))?;
+                                walk.amount(stat)?;
+                            }
+                        }
+                        TokenSpec::Copy {
+                            original,
+                            exceptions,
+                        } => {
+                            walk.expect(
+                                original,
+                                &[RefKind::Object, RefKind::Pool],
+                                "copy original",
+                            )?;
+                            // CR 707.9b: each exception changes a characteristic
+                            // the token keeps; "this ability" (CR 707.9a) is a
+                            // resolving copy's alone.
+                            if !exceptions.iter().all(CopyException::valid_change) {
+                                return Err(KirError::Type("token copy exception".into()));
+                            }
+                        }
+                    }
+                }
+                Ok(())
             }
             _ => foreign(verb),
         }
@@ -58,16 +92,27 @@ impl VerbDesc for Tokens {
         match operands {
             Evaluated::Tokens {
                 controller,
-                count,
-                token,
+                parts,
+                attacking,
                 ..
-            } => walk.audit_evaluated_tokens(controller, count, token),
+            } => {
+                walk.audit_attack_entry(attacking)?;
+                parts.iter().try_fold(Tiers::ALL, |tiers, part| {
+                    walk.audit_quantity(&part.count)?;
+                    Ok(tiers.meet(walk.audit_evaluated_tokens(
+                        controller,
+                        &part.count,
+                        &part.token,
+                        attacking.is_none(),
+                    )?))
+                })
+            }
             // CR 707.12: the cards an earlier exile of this instruction
             // moved, or the source's linked exile, a fixed number of times.
             Evaluated::CopyCard { what, count } => {
                 let exiled = match what {
                     SetExpr::LiveResult { zone, .. } => *zone == ResultZone::Exile,
-                    SetExpr::LinkedExile {} => true,
+                    SetExpr::LinkedExile { .. } => true,
                     _ => false,
                 };
                 if !exiled || count.as_fixed().is_none() {
@@ -85,10 +130,7 @@ impl VerbDesc for Tokens {
             // durable provenance is the `Copy` recipe in the source's
             // program (core `validate_tokens_state`), wherever the step is
             // nested.
-            Verb::CreateTokens {
-                token: TokenSpec::Copy { .. },
-                ..
-            } => Ok(()),
+            Verb::CreateTokens { parts, .. } if TokenPart::sole_copy(parts).is_some() => Ok(()),
             Verb::CreateTokens { .. } => walk.nested_durable(verb, false),
             _ => nested_default(verb),
         }
@@ -96,7 +138,11 @@ impl VerbDesc for Tokens {
 
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
-            Verb::CreateTokens { token, .. } => capabilities(token, out),
+            Verb::CreateTokens { parts, .. } => {
+                for part in parts {
+                    capabilities(&part.token, out);
+                }
+            }
             Verb::CopyCard { .. } => {}
             _ => foreign(verb),
         }
@@ -104,21 +150,84 @@ impl VerbDesc for Tokens {
 }
 
 impl Walk<'_, '_> {
+    /// CR 508.4: a named defender is a player; "the same as" names an
+    /// object whose attack is read.
+    pub(super) fn attack_entry(&mut self, attacking: Option<&AttackEntry>) -> Result<(), KirError> {
+        match attacking {
+            None | Some(AttackEntry::Chosen { player: None }) => Ok(()),
+            Some(
+                AttackEntry::Chosen {
+                    player: Some(player),
+                }
+                | AttackEntry::Player { player },
+            ) => self
+                .expect(player, &[RefKind::Player], "attack defender")
+                .map(drop),
+            Some(AttackEntry::SameAs { object }) => self
+                .expect(object, &[RefKind::Object], "attack like")
+                .map(drop),
+        }
+    }
+
+    /// CR 508.4, 506.3: the entrant's controller chooses its defender as it
+    /// enters, or the effect names a player its executor reads as the step
+    /// is performed, or the cost-moved object whose paid attack it attacks
+    /// like (CR 702.49c, 506.4c); with none, it doesn't attack.
+    pub(super) fn audit_attack_entry(
+        &self,
+        attacking: Option<&AttackEntry>,
+    ) -> Result<(), KirError> {
+        match attacking {
+            None
+            | Some(AttackEntry::Chosen { player: None })
+            | Some(AttackEntry::SameAs {
+                object:
+                    Ref::CostResult {
+                        role: StepRole::Objects,
+                    },
+            }) => Ok(()),
+            Some(AttackEntry::SameAs { .. }) => unaudited("attack like"),
+            Some(
+                AttackEntry::Chosen {
+                    player: Some(player),
+                }
+                | AttackEntry::Player { player },
+            ) => {
+                let fixed = matches!(attacking, Some(AttackEntry::Player { .. }));
+                match player {
+                    Ref::BoundVar { id } if self.player_group == Some(*id) => Ok(()),
+                    Ref::Target { .. } if fixed => Ok(()),
+                    Ref::EventPlayer { role }
+                        if (fixed || *role == EventPlayerRole::DefendingPlayer)
+                            && self.supplies_event_player(&PlayerExpr::Is { who: *player }) =>
+                    {
+                        Ok(())
+                    }
+                    _ => unaudited("attack defender"),
+                }
+            }
+        }
+    }
+
     /// CR 111.1-111.4, 111.10: the ability's controller, the event's player,
     /// an announced player target (CR 111.2: its owner and controller; an
     /// illegal target creates nothing, CR 608.2b), or the current or
     /// last-known controller of an announced permanent target or of the
-    /// event's object (CR 608.2h) creates tokens of one exact recipe.
+    /// event's object (CR 608.2h) creates this part's tokens.
     /// CR 107.3, 608.2h: the count is a positive fixed number or a quantity
     /// the shared evaluator reads once as the step is performed
-    /// (`audit_evaluated` has checked it); zero creates nothing.
-    /// A positive fixed number of plain creature tokens for "you" keeps its
-    /// Hosting review.
+    /// and zero creates nothing. A computed
+    /// power or toughness audits as the same kind of quantity.
+    /// CR 111.3, 602.2, 603.1, 605.3: a recipe's mana, activated and
+    /// triggered abilities check as the same abilities printed on a
+    /// permanent would. A positive fixed number of creature tokens for "you"
+    /// with none of them keeps its Hosting review.
     fn audit_evaluated_tokens(
         &self,
         controller: &PlayerExpr,
         count: &Amount,
         token: &TokenSpec,
+        settled: bool,
     ) -> Result<Tiers, KirError> {
         let you = matches!(
             controller,
@@ -139,31 +248,54 @@ impl Walk<'_, '_> {
             } => {}
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },
-            } if self.target_has_facts(*slot) => {}
+            } if self.target_records_controller(*slot) => {}
             PlayerExpr::ControllerOf {
                 object: Ref::EventObject { .. },
             } => {}
             player if player.is_group() => self.audit_evaluated_player(player)?,
             _ => return unaudited("token controller"),
         }
-        if let TokenSpec::Copy { original } = token {
+        if let TokenSpec::Copy { original, .. } = token {
             self.copied_original(original)?;
             if !you {
                 return unaudited("token copy controller");
             }
         }
-        if let TokenSpec::Predefined { kind } = token {
-            super::super::tiers::activation_surfaces(&kind.definition(String::new()))
-                .map_err(KirError::Unaudited)?;
-        }
+        let plain = match token {
+            TokenSpec::Recipe(recipe) => {
+                // CR 608.2h: a computed power or toughness is read once, as
+                // the tokens are created, for every creator alike; a
+                // per-member read would differ between creators.
+                for stat in recipe.power.iter().chain(&recipe.toughness) {
+                    if stat.as_fixed().is_none() {
+                        if self.player_group.is_some() {
+                            return unaudited("token stat read per member");
+                        }
+                        self.audit_quantity(stat)?;
+                    }
+                }
+                let abilities = &recipe.abilities;
+                let plain = abilities.mana_abilities.is_empty()
+                    && abilities.activated.is_empty()
+                    && abilities.triggered.is_empty()
+                    && abilities.static_abilities.is_empty();
+                if !plain {
+                    super::super::tiers::token_ability_tiers(&recipe.definition(String::new()))?;
+                }
+                plain
+                    && recipe.evaluated()
+                    && recipe.kind == CardKind::Creature
+                    && recipe.additional_types.is_empty()
+                    && !recipe.legendary
+            }
+            TokenSpec::Copy { .. } => false,
+        };
         if count.as_fixed().is_some() {
             Self::fixed_at_least(count, 1, "token count")?;
             if count.as_fixed().and_then(Quantity::to_u32).is_none() {
                 return kind("token count above the supported range");
             }
-            if you
-                && matches!(token, TokenSpec::Creature { spec } if spec.additional_types.is_empty())
-            {
+            if you && plain && settled {
                 return Ok(Tiers::HOSTING);
             }
         }
@@ -172,20 +304,22 @@ impl Walk<'_, '_> {
 
     /// CR 111.1, 707.2, 608.2b: the original is a battlefield permanent the
     /// step reads as it is performed: an announced battlefield-permanent
-    /// target, the object an enclosing battlefield choice named, or the
-    /// source of an activated or triggered ability that functions on the
-    /// battlefield (CR 113.6), read as it last existed once it has left (CR
-    /// 608.2h), including a source that left as its leaves-the-battlefield
-    /// trigger looked back (CR 603.10a). Which capability it needs is
-    /// [`copy_original`]'s answer.
+    /// target, the object an enclosing battlefield choice named, or an
+    /// object a reference of an activated or triggered ability that
+    /// functions on the battlefield (CR 113.6) names there: its source, the
+    /// permanent it is attached to (CR 301.5, 303.4), or its event's
+    /// battlefield object (CR 603.2). A referenced original is read as it
+    /// last existed once it has left (CR 400.7, 608.2h), including a source
+    /// that left as its leaves-the-battlefield trigger looked back (CR
+    /// 603.10a). Which capability it needs is [`copy_original`]'s answer.
     fn copied_original(&self, original: &Ref) -> Result<CopyOriginal, KirError> {
         let proof = match original {
             Ref::BoundVar { id } => self
                 .permanent_choices
                 .iter()
                 .rev()
-                .find(|(var, _)| var == id)
-                .and_then(|(_, set)| copy_original(OriginalDomain::Chosen(set))),
+                .find(|(var, _, single)| var == id && *single)
+                .and_then(|(_, set, _)| copy_original(OriginalDomain::Chosen(set))),
             Ref::Target { slot } => {
                 self.domain(*slot)?;
                 self.env
@@ -194,10 +328,27 @@ impl Walk<'_, '_> {
                     .and_then(|target| copy_original(OriginalDomain::Target(target)))
             }
             Ref::Source
+                if self.env.context == Context::Activated
+                    && self.env.source_zone == FunctioningZone::Graveyard
+                    && self.env.exiles_graveyard_source =>
+            {
+                copy_original(OriginalDomain::Reference)
+            }
+            Ref::Source | Ref::AttachedTo
                 if matches!(self.env.context, Context::Activated | Context::Triggered)
                     && self.env.source_zone == FunctioningZone::Battlefield =>
             {
-                copy_original(OriginalDomain::Source)
+                copy_original(OriginalDomain::Reference)
+            }
+            Ref::EventObject { role }
+                if self.env.context == Context::Triggered
+                    && self.env.source_zone == FunctioningZone::Battlefield
+                    && self
+                        .env
+                        .event
+                        .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
+            {
+                copy_original(OriginalDomain::Reference)
             }
             _ => None,
         };
@@ -215,8 +366,9 @@ pub(crate) enum OriginalDomain<'a> {
     Target(&'a TargetSpec),
     /// The set an enclosing object choice binds from.
     Chosen(&'a SetExpr),
-    /// The ability's own battlefield source (CR 113.7a, 608.2h).
-    Source,
+    /// An object a reference of a battlefield ability names there: its
+    /// source, host or event object (CR 113.7a, 608.2h).
+    Reference,
 }
 
 /// What a token copy's original is proved to be (CR 707.2).
@@ -226,7 +378,7 @@ pub(crate) enum CopyOriginal {
     /// whose definition is its whole set of copiable values.
     Token,
     /// Any battlefield permanent: double-faced, face down or a nontoken
-    /// (CR 707.8a, 708.2), or an ability's source as it last existed.
+    /// (CR 707.8a, 708.2), or a referenced object as it last existed.
     Permanent,
 }
 
@@ -260,43 +412,45 @@ pub(crate) fn copy_original(domain: OriginalDomain<'_>) -> Option<CopyOriginal> 
         } else {
             CopyOriginal::Permanent
         }),
-        OriginalDomain::Source => Some(CopyOriginal::Permanent),
+        OriginalDomain::Reference => Some(CopyOriginal::Permanent),
         _ => None,
     }
 }
 
 /// The capabilities of the token copies `node` makes from `targets` and
 /// its own object choices (requirements' side of [`copy_original`]).
-pub(crate) fn copy_capabilities(
-    targets: &[TargetSpec],
-    node: &Node,
-    out: &mut BTreeSet<Capability>,
-) {
+#[doc(hidden)]
+pub fn copy_capabilities(targets: &[TargetSpec], node: &Node, out: &mut BTreeSet<Capability>) {
     visit_verbs(node, &mut |verb| {
-        let Verb::CreateTokens {
-            token: TokenSpec::Copy { original },
-            ..
-        } = verb
-        else {
+        let Verb::CreateTokens { parts, .. } = verb else {
+            return;
+        };
+        let Some(TokenSpec::Copy { original, .. }) = TokenPart::sole_copy(parts) else {
             return;
         };
         let domain = match original {
             Ref::Target { slot } => targets.get(*slot as usize).map(OriginalDomain::Target),
             Ref::BoundVar { id } => {
-                // Sibling scopes may reuse a binder id, so every choice that
-                // binds it is classified: the requirement may over-state the
-                // checker's nearest-binder reading, never under-state it.
+                // Sibling scopes may reuse a binder id, so every choice or
+                // object for-each (CR 608.2f) that binds it is classified:
+                // the requirement may over-state the checker's
+                // nearest-binder reading, never under-state it.
                 let mut sets = Vec::new();
                 node.any_node(&mut |node| {
-                    if let Node::Choose {
-                        var,
-                        domain: ChoiceDomain::Objects { set: from, .. },
-                        ..
-                    } = node
-                        && var == id
-                    {
-                        sets.push(from.clone());
-                    }
+                    let from = match node {
+                        Node::Choose {
+                            var,
+                            domain: ChoiceDomain::Objects { set, .. },
+                            ..
+                        }
+                        | Node::ForEach {
+                            var,
+                            over: Domain::Objects { set },
+                            ..
+                        } if var == id => set,
+                        _ => return false,
+                    };
+                    sets.push(from.clone());
                     false
                 });
                 for set in &sets {
@@ -304,7 +458,9 @@ pub(crate) fn copy_capabilities(
                 }
                 return;
             }
-            Ref::Source => Some(OriginalDomain::Source),
+            Ref::Source | Ref::AttachedTo | Ref::EventObject { .. } => {
+                Some(OriginalDomain::Reference)
+            }
             _ => None,
         };
         insert(domain, out);
@@ -316,13 +472,14 @@ pub(crate) fn copy_capabilities(
     }
 }
 
-/// CR 111.10: predefined artifact tokens; CR 111.3-111.4: creature tokens,
-/// with the reviewed multi-type, hexproof/shroud and fixed-colour
-/// protection (CR 702.16) surfaces.
+/// CR 111.10: noncreature (predefined) tokens; CR 111.3-111.4: creature
+/// tokens, with the reviewed multi-type, hexproof/shroud, indestructible
+/// (CR 702.12) and fixed-colour protection (CR 702.16) surfaces.
 fn capabilities(token: &TokenSpec, out: &mut BTreeSet<Capability>) {
     match token {
-        TokenSpec::Predefined { .. } => {
+        TokenSpec::Recipe(spec) if !spec.is_creature() => {
             out.insert(Capability::PredefinedArtifactTokensV1);
+            out.extend(indestructible(spec));
         }
         // CR 701.36a, 707.2: populate's capability names every token copy;
         // a copy of a permanent not proved a token also needs
@@ -330,24 +487,33 @@ fn capabilities(token: &TokenSpec, out: &mut BTreeSet<Capability>) {
         TokenSpec::Copy { .. } => {
             out.insert(Capability::PopulateV1);
         }
-        TokenSpec::Creature { spec } => {
+        TokenSpec::Recipe(spec) => {
             out.insert(Capability::CreatureTokensV1);
             if !spec.additional_types.is_empty() {
                 out.insert(Capability::MultiTypeCreatureTokensV1);
             }
-            if spec
-                .keywords
+            out.extend(indestructible(spec));
+            let keywords = &spec.abilities.keywords;
+            if keywords
                 .iter()
                 .any(|k| matches!(k, KeywordAbility::Hexproof | KeywordAbility::Shroud))
             {
                 out.insert(Capability::AttachmentsV1);
             }
             out.extend(
-                spec.keywords
+                keywords
                     .iter()
                     .filter(|k| k.fixed_protection_color().is_some())
                     .filter_map(|k| crate::intrinsic_keyword_capability(*k)),
             );
         }
     }
+}
+
+fn indestructible(recipe: &TokenRecipe) -> Option<Capability> {
+    recipe
+        .abilities
+        .keywords
+        .contains(&KeywordAbility::Indestructible)
+        .then_some(Capability::IndestructibleV1)
 }

@@ -1,0 +1,82 @@
+{
+  "stops": { "own": ["precombat_main"], "others": ["end", "declare_blockers"], "stack": "always", "attacked": true, "idle": false, "full": false },
+  "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 },
+  "cases": [
+    {
+      "name": "an Always pass rule passes the opponent's trigger",
+      "stack": [{ "handle": "s1", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t1", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } }],
+      "rules": [{ "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 }, "whose": "anyone", "stop_if_targeted": true }],
+      "pass": true
+    },
+    {
+      "name": "idle passes an opponent's spell with only mana and pass offered",
+      "stack": [{ "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o9", "targets": [] }],
+      "idle": true,
+      "pass": true
+    },
+    {
+      "name": "idle passes a sacrificed token's ability, and its pass names the token",
+      "stack": [{ "handle": "s2", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "ability": { "handle": "a2", "source": { "announced": "o8", "current": null }, "oracle_id": "", "source_name": "Blood Token", "creator_oracle_id": "o-fountain", "ability": { "ability": "printed", "index": 0 } } }],
+      "idle": true,
+      "pass": true
+    },
+    {
+      "name": "idle passes an opponent's spell while the only cast in hand is short",
+      "stack": [{ "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o9", "targets": [] }],
+      "idle": true,
+      "short_cast": true,
+      "pass": true
+    },
+    {
+      "name": "idle passes an opponent's spell when the only activation is muted",
+      "stack": [{ "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o9", "targets": [] }],
+      "idle": true,
+      "activation": true,
+      "mutes": [{ "origin": "printed", "oracle": "bc71ebf6-2056-41f7-be35-b2e5c34afa99", "index": 0 }],
+      "pass": true
+    },
+    {
+      "name": "idle passes the attacked stop after blockers",
+      "step": "declare_blockers",
+      "combat": [{ "attacker": "o1", "defender": 0, "blocked": false, "blockers": [] }],
+      "stack": [],
+      "idle": true,
+      "pass": true
+    },
+    {
+      "name": "the safety valve stops that trigger aimed at the viewer",
+      "idle": true,
+      "stack": [{ "handle": "s1", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "player_targets": [0], "triggered": { "handle": "t1", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } }],
+      "rules": [{ "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 }, "whose": "anyone", "stop_if_targeted": true }],
+      "pass": false
+    },
+    {
+      "name": "the safety valve pauses the End-of-turn yield; it resumes once the targeting spell leaves",
+      "stack": [{ "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o9", "targets": [], "player_targets": [0] }],
+      "yields": [{ "until": { "kind": "turn", "turn": 1 } }],
+      "pass": false,
+      "then": { "stack": [], "pass": true }
+    },
+    {
+      "name": "Pass all of these passes the run of identical triggers above a spell",
+      "stack": [
+        { "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o9", "targets": [] },
+        { "handle": "s1", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t1", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } },
+        { "handle": "s2", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t2", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } }
+      ],
+      "yields": [{ "until": { "kind": "run", "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 }, "covers": ["s0", "s1", "s2"], "count": 2 }, "at": "d1" }],
+      "pass": true
+    },
+    {
+      "name": "the run ends under another trigger put on top",
+      "stack": [
+        { "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o9", "targets": [] },
+        { "handle": "s1", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t1", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } },
+        { "handle": "s2", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t2", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } },
+        { "handle": "s3", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t3", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 1 } } }
+      ],
+      "yields": [{ "until": { "kind": "run", "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 }, "covers": ["s0", "s1", "s2"], "count": 2 }, "at": "d1" }],
+      "pass": false
+    }
+  ]
+}

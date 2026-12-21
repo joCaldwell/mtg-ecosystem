@@ -129,6 +129,7 @@ pub enum MoveKind {
 }
 
 /// CR 122.1: a counter belongs to a particular incarnation or player.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "holder", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CounterHolder {
@@ -204,6 +205,7 @@ pub struct LifeChange {
 
 /// The action that caused a movement (CR 701.9, 701.17, 701.21, 702.29).
 /// A cycle is one discard with an additional predicate on that same member.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ZoneAction {
@@ -511,7 +513,9 @@ impl Origin {
             | C::ControlReconciliation
             | C::RevealAsDrawn { .. }
             | C::Fixture => (Root::Rule, None),
-            C::LinkedReturn | C::TriggeredMana { .. } => (Root::Effect, None),
+            C::LinkedReturn | C::TriggeredMana { .. } | C::PreventionFollowUp { .. } => {
+                (Root::Effect, None)
+            }
         };
         let step = match cause {
             C::Instruction {
@@ -598,7 +602,7 @@ impl RulesTxn {
     /// step results. Every step runs whether or not anything matches, and
     /// none reads the trace.
     #[inline]
-    pub(super) fn publish_actuals(
+    pub fn publish_actuals(
         &mut self,
         before: &RulesTxn,
         cause: &BatchCause,
@@ -766,7 +770,8 @@ fn committed_counter_changes(
         BatchCause::Instruction { player, .. }
         | BatchCause::AbilityActivation { player, .. }
         | BatchCause::Payment { player, .. }
-        | BatchCause::SpecialAction { player, .. } => Some(*player),
+        | BatchCause::SpecialAction { player, .. }
+        | BatchCause::PreventionFollowUp { player, .. } => Some(*player),
         BatchCause::PrecombatMainLore => prior.state.rules.active,
         _ => None,
     };
@@ -849,6 +854,7 @@ fn committed_counter_changes(
         }
         Ok(())
     };
+    let mut objects = BTreeSet::new();
     match proposed {
         ProposedEvent::PutCounters { object, .. }
         | ProposedEvent::PayCounterCost { object, .. }
@@ -857,24 +863,37 @@ fn committed_counter_changes(
             object,
             change: mtg_contracts::kir::FaceChange::RevealFront,
         }
-        | ProposedEvent::Untap { object } => on_object(*object, None)?,
+        | ProposedEvent::Untap { object } => {
+            objects.insert(*object);
+        }
+        // CR 122.1c: a shield counter can prevent all of a hit, so every
+        // permanent a settled hit named is read, not only damaged ones.
+        ProposedEvent::Damage { group } => {
+            let cancelled = outcome.damage.as_ref().map(|d| &d.cancelled);
+            for entry in &group.entries {
+                if cancelled.is_some_and(|c| c.contains(&entry.id)) {
+                    continue;
+                }
+                for recipient in [entry.original_recipient, entry.recipient] {
+                    if let DamageRecipient::Permanent { object } = recipient
+                        && txn.current(object).is_ok()
+                    {
+                        objects.insert(object);
+                    }
+                }
+            }
+        }
         _ => {}
     }
-    if let EventFacts {
-        damage: Some(DamageSettlement { hits: actual, .. }),
-        ..
-    } = outcome
+    // CR 122.1c: a replacement may remove a counter instead of the event.
+    if outcome.prevented
+        && let Some(object) = outcome.object
+        && txn.current(object).is_ok()
     {
-        let recipients: BTreeSet<_> = actual
-            .iter()
-            .filter_map(|damage| match damage.recipient {
-                DamageRecipient::Permanent { object } => Some(object),
-                DamageRecipient::Player { .. } => None,
-            })
-            .collect();
-        for object in recipients {
-            on_object(object, None)?;
-        }
+        objects.insert(object);
+    }
+    for object in objects {
+        on_object(object, None)?;
     }
 
     let entry = &mut |member: usize, object| {
@@ -1425,8 +1444,10 @@ fn counter_placement_route(
         return Ok(Route::Damage);
     }
     let (route, placer) = match (cause, &occurrence.proposed, change.holder) {
+        // CR 615.5: a prevention's follow-up places counters as its
+        // instruction does.
         (
-            BatchCause::Instruction { player, .. },
+            BatchCause::Instruction { player, .. } | BatchCause::PreventionFollowUp { player, .. },
             ProposedEvent::PutCounters { object, counters },
             CounterHolder::Object { object: holder, .. },
         ) if *object == holder && counters.iter().any(|row| row.counter == change.counter) => {
@@ -1540,6 +1561,9 @@ fn member_lineage(
             resolved_effect: None,
         }));
     }
+    // Only a resolved effect is named. A static regeneration or an Aura's
+    // static rule replaces the destruction with no lineage: the receipt says
+    // what happened to the permanent, and nothing reads which static did it.
     if let EventFacts {
         replacement: Some(effect),
         prevented: true,
@@ -1664,6 +1688,7 @@ fn reduce_history<'a>(
                     completed_cast,
                     completing_spell,
                     exiling_instruction: None,
+                    state_based: false,
                 },
             );
         }
@@ -1677,6 +1702,7 @@ fn reduce_history<'a>(
                     completed_cast: None,
                     completing_spell: None,
                     exiling_instruction: exiling_instruction(txn, actual),
+                    state_based: actual.origin.root == Root::StateBased,
                 },
             );
         }
@@ -1787,11 +1813,7 @@ fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruc
     else {
         return None;
     };
-    if *from != cursor
-        || producer
-            .battlefield_exile_target(&program.targets)
-            .is_none()
-    {
+    if *from != cursor || !producer.battlefield_exile_set(&program.targets) {
         return None;
     }
     Some(ExilingInstruction {
@@ -1809,14 +1831,14 @@ fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruc
 pub(super) fn unordered_visibility_order(
     txn: &RulesTxn,
     objects: impl Iterator<Item = ObjectId>,
-) -> Vec<ObjectId> {
+) -> Result<Vec<ObjectId>, String> {
     unordered_visibility_order_with(txn, objects.map(|id| (id, ())))
 }
 
 fn unordered_visibility_order_with<K: Copy + Ord>(
     txn: &RulesTxn,
     objects: impl Iterator<Item = (ObjectId, K)>,
-) -> Vec<ObjectId> {
+) -> Result<Vec<ObjectId>, String> {
     let mut rows = objects
         .map(|(id, continuing_position)| {
             // A departed searcher can retain its found set in the saved
@@ -1839,29 +1861,37 @@ fn unordered_visibility_order_with<K: Copy + Ord>(
                 .records
                 .keys()
                 .position(|card| *card == id.card);
-            let selection = match object.and_then(|row| row.entry_selection) {
-                Some(EntrySelection::Color { color }) => (Some(color), None, None),
-                Some(EntrySelection::CreatureType { kind }) => (None, Some(kind), None),
-                Some(EntrySelection::Player { player }) => (None, None, Some(player)),
-                None => (None, None, None),
+            let selection = match object.and_then(|row| row.entry_selection.as_ref()) {
+                Some(EntrySelection::Color { color }) => (Some(*color), None, None, None),
+                Some(EntrySelection::CreatureType { kind }) => (None, Some(*kind), None, None),
+                Some(EntrySelection::Player { player }) => (None, None, Some(*player), None),
+                Some(EntrySelection::Anchor { word }) => (None, None, None, Some(word.clone())),
+                None => (None, None, None, None),
             };
             // A generated definition's Oracle ID embeds an engine ID. Its
             // visible template has a name and public printed characteristics.
-            let token = txn.state.rules.tokens.get(&id.card).map(|token| {
-                let definition = &token.definition;
-                let chars = &definition.characteristics;
-                (
-                    definition.name.as_str(),
-                    chars.kind,
-                    &chars.additional_types,
-                    &chars.subtypes,
-                    &chars.colors,
-                    chars.all_creature_types,
-                    &chars.power,
-                    &chars.toughness,
-                    &definition.keywords,
-                )
-            });
+            let token = txn
+                .state
+                .rules
+                .tokens
+                .get(&id.card)
+                .map(|_| txn.physical_definition(id.card))
+                .transpose()?
+                .map(|definition| {
+                    let chars = &definition.characteristics;
+                    (
+                        definition.name.as_str(),
+                        chars.kind,
+                        &chars.additional_types,
+                        &chars.subtypes,
+                        &chars.colors,
+                        chars.all_creature_types,
+                        &chars.power,
+                        &chars.toughness,
+                        &definition.keywords,
+                        &definition.protection_qualities,
+                    )
+                });
             let key = (
                 card.owner,
                 zone,
@@ -1877,18 +1907,18 @@ fn unordered_visibility_order_with<K: Copy + Ord>(
                     .and_then(AttachmentHost::player),
                 continuing_position,
             );
-            (key, id)
+            Ok((key, id))
         })
-        .collect::<Vec<_>>();
-    rows.sort_by_key(|(key, _)| *key);
-    rows.into_iter().map(|(_, successor)| successor).collect()
+        .collect::<Result<Vec<_>, String>>()?;
+    rows.sort_by(|(a, _), (b, _)| a.cmp(b));
+    Ok(rows.into_iter().map(|(_, successor)| successor).collect())
 }
 
 fn graveyard_arrivals<'a>(
     txn: &RulesTxn,
     before: &RulesTxn,
     movements: impl Iterator<Item = &'a MoveOutcome>,
-) -> Vec<ObjectId> {
+) -> Result<Vec<ObjectId>, String> {
     let arrivals = movements.filter_map(|movement| {
         let Zone::Graveyard { .. } = movement.destination else {
             return None;
@@ -1936,7 +1966,7 @@ fn publish_actuals(
         });
     // Reserve at the settlement boundary, before a trigger can capture a
     // successor and before general visibility walks the physical table.
-    let public_order = unordered_visibility_order(txn, hidden_departures.map(|object| object.id));
+    let public_order = unordered_visibility_order(txn, hidden_departures.map(|object| object.id))?;
     let battlefield = public_order
         .iter()
         .copied()
@@ -1950,7 +1980,7 @@ fn publish_actuals(
     }
     // CR 404.1–3: append once per settled wave. Only actual graveyard
     // arrivals enter the pile, and simultaneous arrivals use public facts.
-    for object in graveyard_arrivals(txn, before, movements()) {
+    for object in graveyard_arrivals(txn, before, movements())? {
         let Zone::Graveyard { owner } = txn.current(object)?.zone else {
             return Err("graveyard arrival changed zone before publication".into());
         };
@@ -1968,7 +1998,7 @@ fn publish_actuals(
             .filter(|movement| matches!(movement.from, Zone::Library { .. }))
             .filter_map(|movement| txn.current(movement.successor).ok())
             .filter(|object| matches!(object.zone, Zone::Hand { .. }));
-        let hand_order = unordered_visibility_order(txn, found.map(|object| object.id));
+        let hand_order = unordered_visibility_order(txn, found.map(|object| object.id))?;
         if hand_order.len() > 1 {
             for object in hand_order {
                 if let Zone::Hand { owner } = txn.current(object)?.zone {
@@ -1993,7 +2023,7 @@ fn publish_actuals(
             .filter(|o| o.zone == Zone::Battlefield)
         {
             if txn.current(o.id).is_err() {
-                txn.retain_source_facts(&before.object_before(o.id)?);
+                txn.retain_source_facts(&before.object_before(o.id)?, true);
             }
         }
     }
@@ -2096,6 +2126,7 @@ fn publish_actuals(
     if reconcile || durations {
         txn.reconcile_controllers()?;
     }
+    txn.grant_ascend()?;
     if reserve_per_seat {
         publish::visibility::reserve_battlefield_arrivals(txn, &battlefield)?;
     }
@@ -2130,7 +2161,13 @@ fn publish_actuals(
     } else {
         &[]
     };
+    if let Some(events) = &mut txn.table_events {
+        events.settled(before, cause, occurrences, &actuals);
+    }
     txn.collect_triggers(before, occurrences, &actuals, trigger_order)?;
+    // CR 603.8: a state trigger checks after every settled batch, even one
+    // in the middle of a resolution.
+    txn.collect_state_triggers()?;
     txn.collect_linked_returns();
     // 5. Bounded procedures and the resolving counter step bind the
     // members from this publication.

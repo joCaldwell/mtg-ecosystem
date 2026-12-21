@@ -7,25 +7,20 @@ pub(super) fn lower(
     optional: bool,
     regeneration_forbidden: bool,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
-    // CR 608.2h: every member of an "all"/"each" set.
-    if is_set(what) {
-        if optional || regeneration_forbidden {
-            return Err(step("destroy", "qualified set"));
+    // CR 608.2h, 701.19c: the prohibition applies to the entire
+    // destruction event, regardless of how its permanents are selected.
+    let what = if is_set(what) {
+        if optional {
+            return Err(step("destroy", "optional_set"));
         }
-        let what = destroy_set(cx, what)?;
-        return Ok(cx.act(Verb::Destroy {
-            what,
-            regeneration_forbidden: false,
-        }));
-    }
-    // CR 301.5f, 303.4m: "destroy enchanted creature".
-    let what = match attached_host(cx, what, TargetRequirement::Permanent)? {
-        Some(object) => SetExpr::One { object },
-        None => match referent::pronoun(cx, what)? {
-            Some(pronoun) => pronoun,
-            None => SetExpr::target(printed_target(cx, what, TargetRequirement::Permanent)?),
-        },
+        destroy_set(cx, what)?
+    } else if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
+        // CR 301.5f, 303.4m: "destroy enchanted creature".
+        SetExpr::One { object }
+    } else if let Some(pronoun) = referent::pronoun(cx, what)? {
+        pronoun
+    } else {
+        printed_set(cx, what, TargetRequirement::Permanent)?
     };
     match (optional, regeneration_forbidden) {
         (false, forbidden) => match what {
@@ -45,6 +40,7 @@ pub(super) fn lower(
         (true, false) => Ok(Instruction::Kernel {
             node: kir::Node::Optional {
                 chooser: PlayerExpr::you(cx.context),
+                up_to: false,
                 node: Box::new(kir::Node::Do(Verb::Destroy {
                     what,
                     regeneration_forbidden: false,
@@ -79,7 +75,9 @@ fn destroy_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Fa
         _ => unreachable!("checked set shape"),
     };
     filter.controller_matches = None;
-    let SetExpr::Matching { zone, mut filter } = lower_board_set(&ordinary, context)? else {
+    let SetExpr::Matching { zone, mut filter } =
+        lower_board_set(&ordinary, context, cx.x.is_none())?
+    else {
         unreachable!("board set lowering always matches the battlefield");
     };
     filter.0.push(Atom::History {

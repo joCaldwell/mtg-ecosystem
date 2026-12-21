@@ -65,18 +65,24 @@ impl TargetFacts {
         )
     }
 }
-/// CR 601.2c, 603.3d, 608.2b: the players a target filter's bound
-/// controller terms read: a trigger's frozen event binding and the player a
-/// per-player pick was made for.
+/// CR 601.2c, 603.3d, 608.2b: what a target's description reads beyond its
+/// source: the targeting spell or ability once it is on the stack (its
+/// event and the source's last known facts) and the player a per-player
+/// pick was made for.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TargetBinding<'a> {
-    pub(crate) event: Option<&'a triggers::EventBinding>,
+    pub(crate) entry: Option<&'a StackInstance>,
     pub(crate) pick: Option<PlayerId>,
 }
 
 impl<'a> TargetBinding<'a> {
-    pub(crate) fn event(event: Option<&'a triggers::EventBinding>) -> Self {
-        Self { event, pick: None }
+    pub(crate) fn entry(entry: Option<&'a StackInstance>) -> Self {
+        Self { entry, pick: None }
+    }
+
+    /// The triggered ability's frozen event.
+    pub(crate) fn event(&self) -> Option<&'a triggers::EventBinding> {
+        self.entry?.kind.event_binding().ok()
     }
 }
 
@@ -180,15 +186,13 @@ impl RulesTxn {
 }
 
 fn tracks_stack_target_facts(domain: &TargetDomain) -> bool {
-    domain.stack_allows(mtg_contracts::StackTargetClass::Spell)
+    matches!(domain, TargetDomain::Stack { .. })
 }
 fn tracks_target_slot(domain: &TargetDomain) -> bool {
-    RulesTxn::tracks_stack_target_facts(domain)
+    domain.records_controller()
         || matches!(
             domain,
-            TargetDomain::BattlefieldPermanent
-                | TargetDomain::ControlledBattlefieldPermanent
-                | TargetDomain::GraveyardCard { .. }
+            TargetDomain::GraveyardCard { .. }
                 | TargetDomain::OwnGraveyardCard
                 | TargetDomain::OwnGraveyardCreatureCard
         )
@@ -199,7 +203,50 @@ fn tracks_target_facts(program: &SpellProgram) -> bool {
         .iter()
         .any(|spec| RulesTxn::tracks_target_slot(&spec.domain))
 }
+fn target_information_frame_ref(rules: &RulesTables) -> Option<&Resolving> {
+    let mut frame = &rules.frame;
+    let mut frames = rules.frames.as_slice();
+    loop {
+        let resume = match frame {
+            Frame::Stabilize { resume, .. }
+            | Frame::LegendRule { resume, .. }
+            | Frame::CommanderReturn {
+                continuation:
+                    CommanderContinuation::StateBased { resume }
+                    | CommanderContinuation::StateBasedBatch { resume, .. },
+                ..
+            } => *resume,
+            Frame::ReplacementOrder { order } => order.resume,
+            _ => break,
+        };
+        let (rest, top) = frames.split_at(resume.0);
+        frame = &top[0];
+        frames = rest;
+    }
+
+    if matches!(frame, Frame::Kernel { .. })
+        || matches!(frame, Frame::SettleBatch { batch } if matches!(batch.completion, BatchCompletion::Evaluated { .. }))
+        || matches!(frame, Frame::CounterPlacement { transaction } if transaction.kernel.is_some())
+    {
+        return match frames.first() {
+            Some(Frame::Resolve { frame }) => Some(frame),
+            _ => None,
+        };
+    }
+
+    match frame {
+        Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => Some(frame),
+        Frame::SettleBatch { batch } => match &batch.completion {
+            BatchCompletion::Instruction { frame, .. } => Some(frame),
+            BatchCompletion::Fight { frame } => Some(frame),
+            _ => None,
+        },
+        Frame::CounterPlacement { transaction } => Some(&transaction.frame),
+        _ => None,
+    }
+}
 fn target_information_frame(txn: &mut RulesTxn) -> Option<&mut Resolving> {
+    target_information_frame_ref(&txn.state.rules)?;
     let rules = txn.rules_mut();
     let mut frame = &mut rules.frame;
     let mut frames = rules.frames.as_mut_slice();
@@ -239,7 +286,7 @@ fn target_information_frame(txn: &mut RulesTxn) -> Option<&mut Resolving> {
     }
 }
 fn refresh_removal_target_facts(txn: &mut RulesTxn) -> Result<(), String> {
-    let (id, legal) = match txn.target_information_frame() {
+    let (id, legal) = match target_information_frame_ref(&txn.state.rules) {
         Some(frame) if !frame.target_facts.is_empty() => {
             (frame.stack_id, frame.legal_targets.clone())
         }
@@ -333,7 +380,7 @@ fn permanent_spec_matches(
                     },
             } => {
                 let player = binding
-                    .event
+                    .event()
                     .and_then(|event| event.role_player(*role))
                     .ok_or_else(|| format!("target controller {role:?} outside its trigger"))?;
                 Ok(Some((current.controller == player).into()))

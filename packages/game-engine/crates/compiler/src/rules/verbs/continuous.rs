@@ -23,10 +23,11 @@ pub(super) fn until(
     recipient: Option<&SetExpr>,
 ) -> Option<Until> {
     match duration {
-        None => Some(Until::Indefinite),
+        None | Some(ast::Duration::RestOfGame(_)) => Some(Until::Indefinite),
         Some(ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_)) => Some(Until::EndOfTurn),
         Some(ast::Duration::EndOfCombat(_)) => Some(Until::EndOfCombat),
         Some(ast::Duration::YourNextTurn(_)) => Some(Until::ControllerNextTurn),
+        Some(ast::Duration::EndOfYourNextTurn(_)) => Some(Until::EndOfControllerNextTurn),
         Some(ast::Duration::AsLongAs(d)) => {
             as_long_as(cx, &d.condition, recipient).map(|cond| Until::AsLongAs { cond })
         }
@@ -121,7 +122,7 @@ pub(super) fn as_long_as(
         resolved: None,
         event_pattern: None,
         set: &|_, _| Err(reject()),
-        amount: &|_| Err(reject()),
+        amount: &|_, _| Err(reject()),
         reject: &|_| reject(),
         object: recipient.is_some().then_some(&object),
         at: crate::compose::condition::ReadAt::Duration,
@@ -133,7 +134,7 @@ pub(super) fn as_long_as(
 
 fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
     if is_set(what) {
-        return lower_board_set(what, cx.context);
+        return referent::board_set(cx, what);
     }
     if crate::references::names_source(what) && cx.context != Context::Spell {
         return Ok(SetExpr::source());
@@ -142,6 +143,9 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
         return Ok(SetExpr::One { object });
     }
     if let Some(set) = card_result::battlefield_result(cx, what)? {
+        return Ok(set);
+    }
+    if let Some(set) = card_result::acted_selection(cx, what)? {
         return Ok(set);
     }
     if let Some(set) = referent::pronoun(cx, what)? {
@@ -158,8 +162,7 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     }
     // CR 611.2c, 109.2b, 400.7a: a resolved change can reach a spell; the checker
     // admits which changes may.
-    let slot = printed_target(cx, what, TargetRequirement::SpellOrPermanent(cx.context))?;
-    Ok(SetExpr::target(slot))
+    printed_set(cx, what, TargetRequirement::SpellOrPermanent)
 }
 
 pub(super) fn control(
@@ -168,7 +171,6 @@ pub(super) fn control(
     what: &ast::ObjectRef,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     let spelled = duration.map(variant).unwrap_or_default();
     let unread = || step("gain-control", &format!("duration:{spelled}"));
     if matches!(
@@ -272,7 +274,7 @@ fn owners_regain(
     };
     Ok(Instruction::Kernel {
         node: kir::Node::Do(effect(
-            SetExpr::battlefield(board_filter(&filter, cx.context, true)?),
+            SetExpr::battlefield(board_filter(&filter, cx.context, cx.x.is_none())?),
             vec![Change::Controller {
                 player: PlayerExpr::OwnerOf {
                     object: Ref::Recipient,
@@ -290,10 +292,10 @@ pub(super) fn lower_become(
     spec: &ast::BecomeSpec,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     // CR 707.2, 611.2c: "becomes a copy of [permanent]", with no other
-    // change, for its printed duration, except it has the ability that made
-    // it (CR 707.9a). Other exceptions (CR 707.9) reject.
+    // change, for its printed duration. Its exceptions are the ability that
+    // made it (CR 707.9a) and the characteristics an entry copy changes
+    // (CR 707.9b); others reject.
     if let ast::BecomeSpec {
         copy_of: Some(original),
         copy_exceptions,
@@ -305,19 +307,25 @@ pub(super) fn lower_become(
         in_addition: None,
     } = spec
     {
-        let exceptions = match copy_exceptions.as_deref() {
-            None => vec![],
-            Some([ast::CopyCharacteristicChange::Abilities(change)])
-                if matches!(
-                    change.abilities.as_slice(),
-                    [ast::GainedAbility::ThisAbility(_)]
-                ) =>
-            {
-                vec![CopyException::ThisAbility {}]
+        let mut exceptions = Vec::new();
+        for change in copy_exceptions.iter().flatten() {
+            match change {
+                ast::CopyCharacteristicChange::Abilities(change)
+                    if matches!(
+                        change.abilities.as_slice(),
+                        [ast::GainedAbility::ThisAbility(_)]
+                    ) =>
+                {
+                    exceptions.push(CopyException::ThisAbility {});
+                }
+                change => {
+                    exceptions.extend(crate::rules::statics::copy_change(change, None, &|code| {
+                        step("become", &format!("copy_exception:{code}"))
+                    })?)
+                }
             }
-            Some(_) => return Err(step("become", "copy_exception")),
-        };
-        let of = super::tokens::copied_permanent(cx, original, "become")?;
+        }
+        let of = super::tokens::copied_permanent(cx, original, "become", false)?;
         return setter(cx, what, vec![Change::Copy { of, exceptions }], duration);
     }
     let ast::BecomeSpec {
@@ -380,6 +388,15 @@ pub(super) fn lower_become(
                 kinds: vec![CardKind::Artifact],
             }]
         }
+        // CR 205.1b, 205.3d: "becomes a [creature type] in addition to its
+        // other types" keeps every card type and subtype it has.
+        (None, Some(ast::BecomeSpecInAddition::Types))
+            if subtypes.as_deref().is_some_and(|s| {
+                !s.is_empty() && s.iter().all(|t| kir::is_creature_subtype(t))
+            }) =>
+        {
+            vec![creature_subtypes(ChangeOp::Add)]
+        }
         _ => return Err(step("become", "type_operation")),
     };
     if let Some(colors) = colors {
@@ -428,6 +445,7 @@ pub(super) fn modify(
     let mut chosen = None;
     // Each modifier kind is stated once; the changes keep layer order.
     let (mut types, mut colors, mut base, mut keywords) = (None, None, None, None);
+    let mut quoted = vec![];
     for modifier in modifiers {
         use ast::ResolvingCharacteristicModifier as M;
         match modifier {
@@ -449,7 +467,7 @@ pub(super) fn modify(
                     change.subtypes = None;
                 }
                 if change.card_types.is_some() || !all {
-                    changes.extend(animation(&change)?);
+                    changes.extend(type_changes::Site::Resolving.lower(&change)?);
                 }
                 if all {
                     changes.push(Change::AllCreatureTypes);
@@ -528,29 +546,36 @@ pub(super) fn modify(
                     }
                 };
             }
-            M::Abilities(m) if keywords.is_none() && !m.abilities.is_empty() => {
-                keywords = Some(Change::AddKeywords {
-                    keywords: m
-                        .abilities
-                        .iter()
-                        .map(gain_abilities::keyword)
-                        .collect::<Result<_, _>>()?,
-                });
+            M::Abilities(m)
+                if keywords.is_none() && quoted.is_empty() && !m.abilities.is_empty() =>
+            {
+                let mut granted = vec![];
+                for ability in &m.abilities {
+                    match ability {
+                        ast::GainedAbility::Quoted(grant) => quoted.push(
+                            gain_abilities::quoted_grant(&grant.ability, "modify-characteristics")?,
+                        ),
+                        _ => granted.push(gain_abilities::keyword(ability)?),
+                    }
+                }
+                keywords =
+                    (!granted.is_empty()).then_some(Change::AddKeywords { keywords: granted });
             }
             other => return Err(step("modify-characteristics", &variant(other))),
         }
     }
-    if !cx.x_consumed {
-        uncounted(cx)?;
-    }
-    // CR 611.2e: admitted objects already exist on the battlefield. "Is"
-    // or "has" tied to an entering step's result needs a different route.
-    let _ = stated_as;
     let mut changes = types.unwrap_or_default();
     changes.extend(colors);
     changes.extend(keywords);
+    changes.extend(quoted);
     changes.extend(base);
     let instruction = setter(cx, what, changes, duration)?;
+    if stated_as.is_some()
+        && crate::references::objects_step(what).is_some()
+        && (cx.result_from.is_none() || chosen.is_some() || duration.is_some())
+    {
+        return Err(step("modify-characteristics", "entry_timing"));
+    }
     let Some((bound, minimum, maximum)) = chosen else {
         return Ok(instruction);
     };
@@ -566,6 +591,69 @@ pub(super) fn modify(
         },
         source_block,
     })
+}
+
+/// CR 611.2e: the block account bound the statement to this Move's
+/// successor. Keep its instruction address and produce no later setter.
+pub(super) fn on_entry(
+    program: &mut SpellProgram,
+    from: usize,
+    instruction: Instruction,
+    context: Context,
+) -> Result<(), Failure> {
+    let gap = || step("modify-characteristics", "entry_result");
+    let Instruction::Kernel {
+        node:
+            kir::Node::Do(Verb::Continuous {
+                what:
+                    SetExpr::LiveResult {
+                        step: 0,
+                        zone: kir::ResultZone::Battlefield,
+                        ..
+                    },
+                changes,
+                until: Until::Indefinite,
+            }),
+        source_block,
+    } = instruction
+    else {
+        return Err(gap());
+    };
+    let [
+        Instruction::Kernel {
+            node:
+                kir::Node::Do(Verb::Move {
+                    what:
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        },
+                    to,
+                }),
+            source_block: block,
+        },
+    ] = &mut program.instructions[from..]
+    else {
+        return Err(gap());
+    };
+    if *block != source_block
+        || !program
+            .targets
+            .get(*slot as usize)
+            .is_some_and(TargetSpec::graveyard_creature)
+        || !matches!(to, kir::Destination::Battlefield { controller, tapped: false, counters, attacking: None, face_down: None }
+            if *controller == PlayerExpr::you(context) && counters.is_empty())
+    {
+        return Err(gap());
+    }
+    if changes.iter().any(|change| matches!(change, Change::AddKeywords { keywords } if keywords.contains(&KeywordAbility::Haste))) {
+        return Err(step("modify-characteristics", "entry_haste"));
+    }
+    *to = kir::Destination::BattlefieldWithEffects {
+        changes,
+        haste: false,
+        exile_on_leave: false,
+    };
+    Ok(())
 }
 
 fn all_creature_types(change: &ast::TypeChange, op: ast::TypeChangeCardTypesOperation) -> bool {
@@ -620,13 +708,10 @@ pub(super) fn set_pt(
             let shared = pilot_amount(cx, power)?;
             (shared.clone(), shared)
         }
-        (ast::Amount::Fixed(_), ast::Amount::Fixed(_)) => {
-            uncounted(cx)?;
-            (
-                Amount::fixed(fixed_stat(power)?),
-                Amount::fixed(fixed_stat(toughness)?),
-            )
-        }
+        (ast::Amount::Fixed(_), ast::Amount::Fixed(_)) => (
+            Amount::fixed(fixed_stat(power)?),
+            Amount::fixed(fixed_stat(toughness)?),
+        ),
         _ => return Err(step("set-pt", "base_stat_amount")),
     };
     let mut changes = vec![];
@@ -638,70 +723,6 @@ pub(super) fn set_pt(
         toughness: Some(stat.1),
     });
     setter(cx, what, changes, Some(duration))
-}
-
-/// CR 205.1b: become a creature (and an artifact) keeping the existing card
-/// types, adding or replacing creature subtypes.
-fn animation(change: &ast::TypeChange) -> Result<Vec<Change>, Failure> {
-    use ast::TypeChangeCardTypesOperation as Op;
-    let ast::TypeChange {
-        card_types: Some(card_types),
-        subtypes,
-        chosen_subtype: None,
-        supertypes: None,
-    } = change
-    else {
-        return Err(step("modify-characteristics", "type_operation"));
-    };
-    let ast::TypeChangeCardTypes {
-        operation: Op::Add,
-        types,
-    } = &**card_types
-    else {
-        return Err(step("modify-characteristics", "card_type_operation"));
-    };
-    let add_artifact = types.iter().any(|kind| kind == "artifact");
-    if types.len() != 1 + usize::from(add_artifact) || !types.iter().any(|kind| kind == "creature")
-    {
-        return Err(step("modify-characteristics", "animation_card_types"));
-    }
-    let (replace_creature_subtypes, creature_subtypes) = match subtypes.as_deref() {
-        None => (false, vec![]),
-        Some(
-            [
-                ast::TypeChangeSubtypesItem {
-                    family: ast::SubtypeFamily::Creature,
-                    operation: operation @ (Op::Add | Op::Set),
-                    types,
-                },
-            ],
-        ) => match &**types {
-            ast::TypeChangeSubtypesItemTypes::Array(types) if !types.is_empty() => {
-                (*operation == Op::Set, types.clone())
-            }
-            _ => return Err(step("modify-characteristics", "animation_subtypes")),
-        },
-        _ => return Err(step("modify-characteristics", "type_family")),
-    };
-    let mut changes = vec![Change::AddTypes {
-        kinds: if add_artifact {
-            vec![CardKind::Artifact, CardKind::Creature]
-        } else {
-            vec![CardKind::Creature]
-        },
-    }];
-    if replace_creature_subtypes || !creature_subtypes.is_empty() {
-        changes.push(Change::Subtypes {
-            op: if replace_creature_subtypes {
-                ChangeOp::Set
-            } else {
-                ChangeOp::Add
-            },
-            family: SubtypeFamily::Creature,
-            subtypes: creature_subtypes,
-        });
-    }
-    Ok(changes)
 }
 
 /// CR 611.2a-c: a setter for its printed duration; none is indefinite. The
@@ -724,24 +745,57 @@ fn setter(
     Ok(cx.act(effect(what, changes, until)))
 }
 
-/// CR 113.10, 613.1f: "[object] loses all abilities", for its printed
-/// duration or indefinitely.
+/// CR 113.10, 613.1f: remove all abilities or just the listed keywords.
 pub(super) fn lose_abilities(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     removal: &ast::AbilityRemoval,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
-    let ast::AbilityRemoval::All(_) = removal else {
-        return Err(step("lose-abilities", &variant(removal)));
+    let change = match removal {
+        ast::AbilityRemoval::All(_) => Change::RemoveAllAbilities {
+            except_own_grants: false,
+        },
+        ast::AbilityRemoval::Listed(list) => Change::RemoveKeywords {
+            keywords: list
+                .abilities
+                .iter()
+                .map(|ability| {
+                    let ast::GainedAbility::Keyword(k) = ability else {
+                        return Err(step("lose-abilities", &variant(ability)));
+                    };
+                    let ast::GainedAbilityKeyword {
+                        keyword,
+                        protection_attachment_exception: None,
+                        cost_definition: None,
+                    } = &**k
+                    else {
+                        return Err(step("lose-abilities", "qualified_keyword"));
+                    };
+                    bare_keyword_ability(keyword)
+                })
+                .collect::<Result<_, _>>()?,
+        },
+        _ => return Err(step("lose-abilities", &variant(removal))),
     };
+    setter(cx, what, vec![change], duration)
+}
+
+/// CR 113.11: the recipients cannot have any of the listed abilities.
+pub(super) fn forbid_abilities(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    abilities: &[ast::KeywordInstance],
+    duration: Option<&ast::Duration>,
+) -> Result<Instruction, Failure> {
+    let keywords = abilities
+        .iter()
+        .map(bare_keyword_ability)
+        .collect::<Result<_, _>>()?;
     setter(
         cx,
         what,
-        vec![Change::RemoveAllAbilities {
-            except_own_grants: false,
-        }],
+        vec![Change::ForbidKeywords { keywords }],
         duration,
     )
 }
@@ -753,7 +807,6 @@ pub(super) fn land_plays(
     allowance: &ast::LandPlayAllowance,
     duration: &ast::EffectGrantPlayPermissionDuration,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     use ast::EffectGrantPlayPermissionDuration as D;
     if !matches!(duration, D::ThisTurn(_) | D::EndOfTurn(_)) {
         return Err(operand("land_play_duration", variant(duration)));
