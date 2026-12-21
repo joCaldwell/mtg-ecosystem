@@ -142,6 +142,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // across transient reads; identity changes reset the table's draft synchronously.
   // A seat that has left, or a game with an outcome, asks nothing more.
   const gone = ended || view?.players.some((p) => p.player === view.viewer && p.status === 'left');
+  // Out of the game, nothing is left to concede. A concession that ended the
+  // game stops the session, so its command never reads as answered.
+  if (gone && conceding) setConceding(null);
   let draft = captured;
   if ((!snapshot.binding || gone) && captured) { draft = null; setCaptured(null); }
   else if (!gone && currentContext && request && JSON.stringify(currentContext) !== JSON.stringify(captured?.context)) {

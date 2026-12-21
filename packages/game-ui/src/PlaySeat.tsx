@@ -15,6 +15,7 @@ import { PlayIcon } from './PlayIcon.tsx';
 import { PlayManaChips, poolHeld, poolWords } from './PlayMana.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { PlaySeatTags, type PlaySeatTag } from './PlaySeatTags.tsx';
+import { focusBoardChoice } from './PlayTableZones.tsx';
 import styles from './PlaySeat.module.css';
 
 /** At or below `low` a life total reads as low, whatever the seat. */
@@ -215,14 +216,11 @@ export function PlaySeatView({ seat, width, cells, rowStart, peeking = false, pl
     { id: 'seat-counters', label: 'Counters and designations…', separated: seatItems.length + showItem.length > 0,
       onSelect: () => { if (opened.current) setPanel(opened.current); } },
   ];
-  // The count leaves once its board shows: focus that board's first
-  // candidate, else a pile holding one, or the table, rather than dropping
-  // focus to the page.
+  // The count leaves once its board shows.
   function showChoices() {
     const table = drop.ref.current?.closest<HTMLElement>('[data-play-table]');
     onShow?.();
-    requestAnimationFrame(() => (table?.querySelector<HTMLElement>('[data-play-field] [data-play-card][data-candidate]')
-      ?? table?.querySelector<HTMLElement>('[data-play-rail] [data-play-pile][data-candidates] > button') ?? table)?.focus());
+    requestAnimationFrame(() => focusBoardChoice(table));
   }
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
   const step = (delta: 1 | -1) => setLife && <button type="button" className={styles.step} aria-label={`${seat.name}: ${delta < 0 ? 'lose' : 'gain'} one life`}
