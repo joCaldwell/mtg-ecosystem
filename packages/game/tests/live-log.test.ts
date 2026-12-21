@@ -171,6 +171,8 @@ test('a departure the host publishes reads its outcome in its controller\'s colo
     { kind: 'departed', handle: 'k2', outcome: { result: 'countered', by: 'k3' }, destination: yard(1) },
     { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: yard() }] }]);
   assert.deepEqual(lines(log), ['You: [Zap] resolved · countered Relic', '  Targeted your [Bear]', "  Seat 2's [Relic] countered by [Zap]"]);
+  // CR 702.34a: a spell cast with flashback is exiled as it leaves the stack.
+  assert.deepEqual(lines(observeLog(null, 'match', steps(a, b).map((step, i) => (i ? { ...step, events: [ended('k3', { destination: { zone: 'exile' } })] } : step)))).find((line) => line.startsWith('You')), 'You: [Zap] resolved, then exiled');
   // A copy resolves apart from the spell it copies (CR 707.10).
   const [held, gone] = steps(view({ objects: [card('s4', 'bolt', stack)], stack: [spell('s4', 0, { handle: 'k4', copy: true })] }), view());
   assert.deepEqual(lines(observeLog(null, 'match', [held!, { ...gone!, events: [{ kind: 'departed', handle: 'k4', outcome: { result: 'resolved' }, destination: null }] }])), ['You: [Zap] copy resolved']);

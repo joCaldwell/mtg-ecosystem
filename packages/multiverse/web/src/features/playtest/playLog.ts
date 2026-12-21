@@ -194,6 +194,10 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "block": return entry.on === false ? line("Stopped blocking with ") : line("Blocked with ");
     case "target": return entry.on === false ? line(`Cleared the targets of ${entry.name ? `${ability(entry.name)} of ` : ""}`)
       : [...line(`Chose targets for ${entry.name ? `${ability(entry.name)} of ` : ""}`), `: ${entry.labels?.join(", ") ?? ""}`];
+    case "mode": {
+      const of = entry.name ? `${ability(entry.name)} of ` : "";
+      return entry.on === false ? line(`Cleared the modes of ${of}`) : [...line(`Chose ${(entry.labels?.length ?? 0) > 1 ? "modes" : "a mode"} for ${of}`), `: ${entry.labels?.join(" · ") ?? ""}`];
+    }
     case "prepared": return entry.on ? line("Marked ", " prepared") : line("Cleared the prepared mark from ");
     case "class-level": return line("Set ", ` to level ${entry.value ?? 1}`);
     // The door by its half's printed name; the entry names the Room.
