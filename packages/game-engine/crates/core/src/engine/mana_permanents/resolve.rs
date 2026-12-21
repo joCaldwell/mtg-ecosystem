@@ -202,15 +202,25 @@ fn mana_count(
     zone: &mtg_contracts::kir::ZoneExpr,
     filter: &mtg_contracts::kir::Pred,
 ) -> usize {
+    mana_objects(txn, player, zone, filter).count()
+}
+
+/// The objects of `zone` an immediate mana amount reads.
+fn mana_objects<'a>(
+    txn: &'a RulesTxn,
+    player: PlayerId,
+    zone: &'a mtg_contracts::kir::ZoneExpr,
+    filter: &'a mtg_contracts::kir::Pred,
+) -> impl Iterator<Item = ObjectId> + 'a {
     txn.state
         .rules
         .objects
         .values()
-        .filter(|object| {
+        .filter(move |object| {
             crate::query::matches_zone_pred(&txn.object_facts(object), player, zone, filter)
                 .is_yes()
         })
-        .count()
+        .map(|object| object.id)
 }
 
 enum ManaCountSource<'a> {
@@ -312,6 +322,32 @@ fn read_immediate_mana_count(
             Ok(Quantity::from(
                 i64::try_from(count).map_err(|_| "mana count exceeds object limit")?,
             ))
+        }
+        // CR 107.1b, 208.1, 608.2h: the greatest current stat, zero when
+        // nothing matches or it is negative. "Other" leaves the source out.
+        greatest @ Amount::Greatest { .. }
+            if let Some((SetExpr::Matching { zone, filter }, stat)) = greatest.greatest_stat() =>
+        {
+            let source = match source {
+                ManaCountSource::Settled(receipt) => Some(receipt.source.object),
+                ManaCountSource::Live(source) => source,
+            };
+            let other = mtg_contracts::kir::Atom::IsNot {
+                object: Ref::Source,
+            };
+            let mut rest = filter.clone();
+            rest.0.retain(|atom| *atom != other);
+            let excluded = if rest.0.len() < filter.0.len() {
+                Some(source.ok_or("\"other\" mana requires its source")?)
+            } else {
+                None
+            };
+            let objects = mana_objects(txn, player, zone, &rest)
+                .filter(|object| Some(*object) != excluded)
+                .collect();
+            let greatest =
+                txn.extreme_stat(objects, stat, mtg_contracts::kir::Extremum::Greatest)?;
+            Ok(greatest.max(Quantity::zero()))
         }
         Amount::CountersOn {
             object: Ref::Source,
