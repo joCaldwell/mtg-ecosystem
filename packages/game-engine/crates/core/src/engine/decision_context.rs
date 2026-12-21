@@ -717,7 +717,7 @@ fn object_candidate_text(
     }
     match txn.current(id).ok().map(|object| object.zone) {
         Some(Zone::Battlefield) => "Face-down permanent",
-        Some(Zone::Stack) => "Face-down spell",
+        Some(Zone::Stack) => face_down::SPELL_LABEL,
         Some(Zone::Exile) => "the face-down card",
         _ => "Card",
     }
@@ -913,7 +913,7 @@ fn stack_candidate_label(
             ..
         } => face_down::WARD_LABEL.into(),
         StackKind::Spell if entry.source.is_some_and(|id| txn.is_face_down(id)) => {
-            "Face-down spell".into()
+            face_down::SPELL_LABEL.into()
         }
         StackKind::Spell => object
             .and_then(|_| txn.stack_definition(entry).ok())
@@ -1577,11 +1577,16 @@ fn candidate_label(
 /// that name only when the decision has no subject of its own.
 fn entry_context(txn: &RulesTxn, viewer: PlayerId, entry: &StackInstance) -> DecisionContext {
     let named = publish::visibility::stack_ability_source(txn, entry);
+    let face_down = entry.kind.is_spell() && entry.source.is_some_and(|id| txn.is_face_down(id));
     DecisionContext {
-        name: named
-            .ok()
-            .and_then(|source| source.name)
-            .unwrap_or_default(),
+        name: if face_down {
+            face_down::SPELL_LABEL.into()
+        } else {
+            named
+                .ok()
+                .and_then(|source| source.name)
+                .unwrap_or_default()
+        },
         source: txn.stack_description(viewer, entry),
         ..Default::default()
     }

@@ -3,8 +3,23 @@ use crate::engine::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(in crate::engine) fn next_identity_token() -> u64 {
+    use std::cell::Cell;
+    const BLOCK: u64 = 65_536;
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
+    thread_local! {
+        static LOCAL: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+    }
+    LOCAL.with(|cell| {
+        let (next, end) = cell.get();
+        if next < end {
+            cell.set((next + 1, end));
+            next
+        } else {
+            let base = NEXT.fetch_add(BLOCK, Ordering::Relaxed);
+            cell.set((base + 1, base + BLOCK));
+            base
+        }
+    })
 }
 
 /// Full raw snapshot output receipt, returned only after the caller sink flushes.
@@ -34,7 +49,7 @@ testkit_fields! {
         pub(in crate::engine) state_token: u64,
         // Derived from this committed state's handles and rules. Shared across
         // committed `Game::fork()` calls; reset on any mutation or staged fork.
-        pub(in crate::engine) priority_cache: Arc<std::sync::OnceLock<Decision<Rules>>>,
+        pub(in crate::engine) priority_cache: std::sync::OnceLock<Arc<Decision<Rules>>>,
         // Private staging scope: nested event batches share the outer rollback.
         pub(in crate::engine) in_rule_step: bool,
         // Reconstructed from the admitted program and a saved node address.
@@ -49,9 +64,9 @@ testkit_fields! {
         // A proposal is addressed relative to its replayed step. Concessions
         // can commit other batches before that step resumes (CR 800.4a).
         pub(in crate::engine) step_first_batch: Option<u64>,
-        // CR 616.1 answers given while a suspended step replays; empty
+        // CR 616.1 answers given while a suspended step replays; None
         // otherwise. Every fork of the replaying step reads them.
-        pub(in crate::engine) replacement_answers: Arc<[replacement::OrderAnswer]>,
+        pub(in crate::engine) replacement_answers: Option<Arc<[replacement::OrderAnswer]>>,
         // Unanswered request on a failed stage. A fork starts with no request.
         pub(in crate::engine) replacement_request: Option<Box<replacement::OrderRequest>>,
         // The lineage of the leaf being applied, taken by its occurrence.
@@ -105,6 +120,11 @@ pub enum Advance {
 }
 impl RulesTxn {
     pub fn new(prepared: Prepared) -> Self {
+        Self::build(prepared).expect("an admitted configuration builds")
+    }
+    /// The one constructor. A board is admitted by building it, so its
+    /// facts can still be wrong here.
+    pub(in crate::engine) fn build(prepared: Prepared) -> Result<Self, String> {
         let cards: BTreeMap<_, _> = prepared
             .config
             .cards
@@ -206,52 +226,7 @@ impl RulesTxn {
         }
         let state = State {
             rules: RulesState::new(RulesTables {
-                mana_ability_uses: Shared::default(),
-                activation_uses: Shared::default(),
-                trigger_uses: Shared::default(),
-                action_uses: Shared::default(),
-                tokens: Arc::default(),
-                emblems: Vec::new(),
                 retained_auxiliary_charge: 0,
-                typed_fault: None,
-                match_state: prepared
-                    .match_start()
-                    .map(|(seed, starting_player)| {
-                        MatchState::new(
-                            seed,
-                            starting_player,
-                            opening_library_sizes[starting_player.0 as usize],
-                        )
-                    })
-                    .or_else(|| prepared.config.initial.seed.map(MatchState::scenario)),
-                effects: vec![].into(),
-                pending_effects: vec![],
-                next_effect_id: 0,
-                next_damage_transaction_id: 0,
-                random_outcomes: vec![],
-                next_random_outcome: 0,
-                votes: vec![],
-                next_vote: 0,
-                pending_triggers: vec![],
-                linked_exile: vec![],
-                linked_returns: vec![],
-                departed_facts: Vec::new(),
-                resolution_triggers: Shared::default(),
-                next_trigger_id: 0,
-                libraries: prepared.config.initial.libraries.clone().into(),
-                graveyards: graveyards.into(),
-                combat: vec![],
-                combat_declared: false,
-                combat_entrants: false,
-                combat_defenders: vec![],
-                assign_as_unblocked: vec![],
-                damage_choices: BTreeMap::new(),
-                defender_damage_choices: BTreeMap::new(),
-                first_strike_participants: BTreeSet::new(),
-                blocking_creatures: BTreeSet::new(),
-                cleanup_repeat: false,
-                simultaneous_losses: false,
-                losing_players: vec![],
                 revision: 0,
                 rule_steps: 0,
                 players: (0..4)
@@ -269,35 +244,82 @@ impl RulesTxn {
                         last_known: None,
                     })
                     .collect(),
-                cards: Arc::new(cards),
                 objects,
                 active: Some(PlayerId(0)),
                 turn_owner: PlayerId(0),
-                turn: TurnState::new(1, prepared.config.initial_turn_step()),
-                original_seating: (0..4).map(PlayerId).collect(),
-                play_permission_uses: std::array::from_fn(|_| vec![]),
+                turn: Shared::new(TurnState::new(1, prepared.config.initial_turn_step())),
                 history: Shared::default(),
-                commanders: Shared::new(CommanderLedger::new()),
-                commander_returns: BTreeSet::new(),
-                monarch: None,
-                citys_blessing: BTreeSet::new(),
-                pending_concessions: vec![],
-                priority: PlayerId(0),
-                passes: vec![],
                 timestamps,
+                priority: PlayerId(0),
+                passes: SmallPlayers::new(),
                 next_stack_id: 0,
                 stack: vec![].into(),
-                detached: BTreeMap::new(),
                 frames: vec![],
                 frame: Frame::Priority,
                 pending: None,
                 next_batch_id: 0,
                 next_event_sequence: 0,
+                cold: Shared::new(ColdRules {
+                    mana_ability_uses: Shared::default(),
+                    activation_uses: Shared::default(),
+                    trigger_uses: Shared::default(),
+                    action_uses: Shared::default(),
+                    tokens: Arc::default(),
+                    emblems: Vec::new(),
+                    typed_fault: None,
+                    match_state: prepared
+                        .match_start()
+                        .map(|(seed, starting_player)| {
+                            MatchState::new(
+                                seed,
+                                starting_player,
+                                opening_library_sizes[starting_player.0 as usize],
+                            )
+                        })
+                        .or_else(|| prepared.config.initial.seed.map(MatchState::scenario)),
+                    effects: vec![].into(),
+                    pending_effects: vec![],
+                    next_effect_id: 0,
+                    next_damage_transaction_id: 0,
+                    random_outcomes: vec![],
+                    next_random_outcome: 0,
+                    votes: vec![],
+                    next_vote: 0,
+                    pending_triggers: vec![],
+                    linked_exile: vec![],
+                    linked_returns: vec![],
+                    departed_facts: Vec::new(),
+                    resolution_triggers: Shared::default(),
+                    next_trigger_id: 0,
+                    libraries: prepared.config.initial.libraries.clone().into(),
+                    graveyards: graveyards.into(),
+                    combat: vec![],
+                    combat_declared: false,
+                    combat_entrants: false,
+                    combat_defenders: vec![],
+                    assign_as_unblocked: vec![],
+                    damage_choices: BTreeMap::new(),
+                    defender_damage_choices: BTreeMap::new(),
+                    first_strike_participants: BTreeSet::new(),
+                    blocking_creatures: BTreeSet::new(),
+                    cleanup_repeat: false,
+                    simultaneous_losses: false,
+                    losing_players: vec![],
+                    cards: Arc::new(cards),
+                    monarch: None,
+                    citys_blessing: BTreeSet::new(),
+                    original_seating: (0..4).map(PlayerId).collect(),
+                    play_permission_uses: std::array::from_fn(|_| vec![]),
+                    commanders: Shared::new(CommanderLedger::new()),
+                    commander_returns: BTreeSet::new(),
+                    pending_concessions: vec![],
+                    detached: BTreeMap::new(),
+                }),
             }),
             knowledge: KnowledgeState {
-                visibility: (0..4)
-                    .map(|_| visibility::Knowledge::default().into())
-                    .collect(),
+                visibility: ViewerSlots::four(std::array::from_fn(|_| {
+                    visibility::Knowledge::default().into()
+                })),
             },
             audit: AuditState {
                 external_inputs: Shared::default(),
@@ -315,13 +337,13 @@ impl RulesTxn {
             stream_buffer: Vec::new(),
             executor: next_identity_token(),
             state_token: next_identity_token(),
-            priority_cache: Default::default(),
+            priority_cache: std::sync::OnceLock::new(),
             in_rule_step: false,
             table_events: None,
             actual_journal: None,
             prospective_entry: None,
             step_first_batch: None,
-            replacement_answers: Arc::new([]),
+            replacement_answers: None,
             replacement_request: None,
             quantity_log: vec![],
             published: None,
@@ -335,12 +357,14 @@ impl RulesTxn {
             rules.priority = starting;
             rules.frame = Frame::Setup;
         }
-        game.initialize_commanders()
-            .expect("admitted commander configuration");
-        game.grant_ascend().expect("admitted initial battlefield");
-        game.refresh_visibility()
-            .expect("admitted initial visibility");
-        game
+        game.initialize_commanders()?;
+        if let Some(PreparedMatch::Board(loaded)) = &game.prepared.match_source {
+            let loaded = loaded.clone();
+            board::load(&mut game, &loaded)?;
+        }
+        game.grant_ascend()?;
+        game.refresh_visibility()?;
+        Ok(game)
     }
     pub fn fork(&self) -> Self {
         Self {
@@ -354,7 +378,7 @@ impl RulesTxn {
             stream_buffer: Vec::new(),
             executor: next_identity_token(),
             state_token: next_identity_token(),
-            priority_cache: Default::default(),
+            priority_cache: std::sync::OnceLock::new(),
             in_rule_step: false,
             published: self.published.clone(),
             table_events: self.table_events.as_ref().map(|_| Box::default()),

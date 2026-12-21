@@ -1463,7 +1463,7 @@ fn begin_spell_announcement(
         rules
             .stack
             .iter_mut()
-            .chain(rules.detached.values_mut())
+            .chain(rules.cold.detached.values_mut())
             .find(|entry| entry.id == resolution.owner)
             .ok_or("missing resolving cast owner")?
             .cast_children
@@ -1483,7 +1483,7 @@ fn begin_spell_announcement(
         stack_id: id,
         original_object,
         graveyard_slot,
-        prior_passes: txn.state.rules.passes.clone(),
+        prior_passes: txn.state.rules.passes.to_vec(),
         mana_activations: vec![],
         undo_mana: false,
         revealed_hand_consumed,
@@ -2281,13 +2281,21 @@ pub(super) fn permission_oracle_id(
     permission: Option<&PlayPermissionId>,
     spell: Option<CardId>,
 ) -> Option<String> {
-    let PlayPermissionId::Static { source, key, .. } = permission? else {
-        return None;
+    let (source, key) = match permission? {
+        PlayPermissionId::Static { source, key, .. } if !txn.is_face_down(*source) => {
+            (*source, *key)
+        }
+        // CR 113.7a: a resolved grant names the face whose program made it.
+        PlayPermissionId::Resolved(id) => {
+            let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;
+            (effect.origin.source, effect.origin.face_key())
+        }
+        _ => return None,
     };
-    if Some(source.card) == spell || txn.is_face_down(*source) {
+    if Some(source.card) == spell {
         return None;
     }
-    txn.key_oracle_id(*key).ok().flatten()
+    txn.key_oracle_id(key).ok().flatten()
 }
 fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
     Ok(entry.kind.is_spell()
@@ -2579,7 +2587,7 @@ fn reverse_cast(
         let owner = rules
             .stack
             .iter_mut()
-            .chain(rules.detached.values_mut())
+            .chain(rules.cold.detached.values_mut())
             .find(|entry| entry.cast_children.last() == Some(&cast.stack_id))
             .ok_or("missing resolving cast owner")?;
         owner.cast_children.pop();
@@ -2599,7 +2607,7 @@ fn reverse_cast(
             .filter(|p| live.contains(p))
             .collect()
     } else {
-        vec![]
+        SmallPlayers::new()
     };
     txn.rules_mut().frame = Frame::Priority;
     txn.record_event(Event::CastReversed {

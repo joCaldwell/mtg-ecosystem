@@ -8,7 +8,8 @@ export { seatHandle };
 export interface TableOption {
   readonly index: number;
   readonly slot: number;
-  /** What choosing it does, short: "Cast", "Target". */
+  /** What choosing it does, short: "Cast", "Target". Never core's copy
+   * number: alike copies must offer the same to share a pile. */
   readonly verb: string;
   /** Core's own action word ("Target") when `verb` names a target slot instead, for a seat's chip. */
   readonly action?: string;
@@ -99,7 +100,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     // The tray names the prior target. Seat chips use the shorter action.
     const role = slot.role.role === 'target' && shape.slots.length > 1 && !slotLabel?.original ? slotLabel?.name : null;
     const verb = role ?? label?.verb;
-    return { index, slot: i, verb: verb && label?.ordinal ? `${verb} · ${label.ordinal}` : verb ?? option.label, label: option.label,
+    return { index, slot: i, verb: verb ?? option.label, label: option.label,
       ...(role && label?.verb ? { action: label.verb } : {}),
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
       object: option.object ?? null, oracle: option.oracle ?? null, ...(label?.ordinal ? { ordinal: label.ordinal } : {}),

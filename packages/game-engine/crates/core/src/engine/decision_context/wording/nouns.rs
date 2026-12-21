@@ -103,7 +103,11 @@ pub(super) fn target_type(spec: &TargetSpec) -> Option<Noun> {
 
 fn target_words(spec: &TargetSpec, bare: bool) -> Option<Noun> {
     use TargetDomain::*;
-    if !bare && !spec.announcement.distinct_from.is_empty() {
+    // A player slot keeps its noun; only object words would mislead.
+    if !bare
+        && !spec.announcement.distinct_from.is_empty()
+        && !matches!(spec.domain, OpponentPlayer | AnyPlayer)
+    {
         return None;
     }
     let mut parts = match &spec.domain {

@@ -666,7 +666,7 @@ impl BoundPayment {
             fork.in_rule_step = true;
             fork.trace = TraceEvidence::new(TraceMode::Off);
             fork.actual_journal = None;
-            fork.replacement_answers = Arc::from([]);
+            fork.replacement_answers = None;
             match self.settle(&mut fork, &order) {
                 Ok(occurrences) => {
                     let mut history = std::mem::replace(

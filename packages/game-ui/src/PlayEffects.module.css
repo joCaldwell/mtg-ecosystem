@@ -81,7 +81,7 @@
   gap: 0 .5rem;
   align-items: start;
   padding-block: .3125rem;
-  border-block-start: 1px solid rgb(255 255 255 / .08);
+  border-block-start: 1px solid transparent;
   font-size: .75rem;
 }
 .line:first-child { border-block-start: 0; }
@@ -97,7 +97,7 @@
   padding: .125rem .3125rem;
   border-radius: 999px;
   background: rgb(10 10 10 / .88);
-  border: 1px solid rgb(255 255 255 / .22);
+  border: 1px solid transparent;
   color: var(--game-soft);
   font-size: .75rem;
   pointer-events: auto;
@@ -124,7 +124,7 @@
   font-size: .75rem;
   pointer-events: none;
 }
-.tipGroup + .tipGroup { margin-block-start: .5rem; padding-block-start: .5rem; border-block-start: 1px solid rgb(255 255 255 / .08); }
+.tipGroup + .tipGroup { margin-block-start: .5rem; padding-block-start: .5rem; border-block-start: 1px solid transparent; }
 .tipHead { display: flex; align-items: center; gap: .5rem; margin-block-end: .375rem; color: var(--game-text); font-weight: 600; }
 .tipHead > .art { inline-size: 1.875rem; flex: none; }
 /* No image, no frame: a chip or tip shows its name alone, a line keeps its column. */

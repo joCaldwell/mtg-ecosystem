@@ -78,7 +78,7 @@ export interface FitResult {
   /** The seats are compact cells (FIT.seatCell floors), no life steps;
    * see seatForm. */
   readonly seatCells: boolean;
-  /** Per seat: it opens a band row after the first, so it draws no divider. */
+  /** Per seat: it opens a band row after the first. */
   readonly seatBreaks: readonly boolean[];
   /** How many rows the battlefield shows: `rows` joined to this count with
    * `joinRows`, which `gaps` follows. */
