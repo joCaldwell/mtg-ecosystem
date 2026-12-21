@@ -33,6 +33,8 @@ export type LibraryLayout = ({
 } | {
   readonly mode: 'choose';
   readonly ids: readonly string[];
+  /** Those of `ids` the decision may not take: the rest of a revealed hand. */
+  readonly off?: ReadonlySet<string>;
   readonly max: number;
   readonly draft: (chosen: readonly string[]) => TableDraft;
   readonly progress: (chosen: readonly string[]) => string | null;
@@ -74,8 +76,9 @@ function pileChoice(request: Decision, shown: (handle: string) => boolean, conte
 
 /** The panel layout for a library decision, or null when the decision is
  * not one or a candidate is not a card the client can show. `piled`: the
- * card sits in a library, graveyard, exile or another player's revealed hand. */
-export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean, piled: (handle: string) => boolean, context?: DecisionContext | null): LibraryLayout | null {
+ * card sits in a library, graveyard, exile or another player's revealed hand;
+ * `hand`: every card shown in that revealed hand, none for a card elsewhere. */
+export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean, piled: (handle: string) => boolean, context?: DecisionContext | null, hand: (handle: string) => readonly string[] = () => []): LibraryLayout | null {
   const choice = pileChoice(request, shown, context);
   if (choice) return choice;
   const handles = request.candidates.map((c) => c.candidate === 'object' && shown(c.object) ? c.object : null);
@@ -126,7 +129,9 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     const slot = shape.slots[0]!;
     const draft = (chosen: readonly string[]): TableDraft => [chosen.map(index)];
     const label = inspected ? 'Cards you looked at' : reason === 'search_split_battlefield' ? 'Cards you found' : 'Cards to choose from';
-    return { mode: 'choose', label, stage: CARDS, ids: slot.allowed.map((i) => ids[i]!), max: slot.max, draft, progress: (chosen) => tableProgress(request, draft(chosen)) };
+    const allowed = slot.allowed.map((i) => ids[i]!), whole = hand(allowed[0]!);
+    const beside = allowed.every((id) => whole.includes(id)) ? { ids: whole, off: new Set(whole.filter((id) => !allowed.includes(id))) } : { ids: allowed };
+    return { mode: 'choose', label, stage: CARDS, ...beside, max: slot.max, draft, progress: (chosen) => tableProgress(request, draft(chosen)) };
   }
   return null;
 }

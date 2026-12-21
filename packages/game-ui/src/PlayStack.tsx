@@ -67,14 +67,16 @@ function targetGroups(info: PlayStackInfo | undefined): { mode?: string; targets
   return info?.modes?.map((mode) => ({ mode: mode.text, targets: mode.targets.map((i) => targets[i]!) })) ?? [{ targets }];
 }
 
-/** A stack object's targets, each after its mode, then its other modes, X and
+/** A stack object's one line: "Copy" ahead of all else, so a cut line still
+ * says it, then its targets, each after its mode, then its other modes, X and
  * costs (their mana as symbols; a target may be a player's own name, so stays
  * text); null when it has none. */
 export function stackLine(card: PlayCard): ReactNode {
-  const info = card.onStack, lines = info?.lines ?? [];
+  const info = card.onStack, all = info?.lines ?? [];
   const groups = info?.targets?.length ? targetGroups(info) : [];
+  const copy = groups.length > 0 && all[0] === 'Copy', lines = copy ? all.slice(1) : all;
   if (!groups.length && !lines.length) return null;
-  return <>{groups.map(({ mode, targets }, i) => <Fragment key={i}>{i > 0 && ' · '}{mode && <><PlayManaText text={mode} />{' '}</>}{targetText(targets)}</Fragment>)}
+  return <>{copy && (info?.modes ? 'Copy · ' : 'Copy ')}{groups.map(({ mode, targets }, i) => <Fragment key={i}>{i > 0 && ' · '}{mode && <><PlayManaText text={mode} />{' '}</>}{targetText(targets)}</Fragment>)}
     {groups.length && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></>;
 }
 
@@ -83,7 +85,8 @@ export function stackLine(card: PlayCard): ReactNode {
 function subline(card: PlayCard): ReactNode {
   const line = stackLine(card), kind = card.onStack?.kind;
   if (!line) return card.face.typeLine ?? '';
-  return kind === 'trigger' || kind === 'ability' ? <>{kind === 'trigger' ? 'Trigger' : 'Ability'}{card.onStack?.targets?.length && !card.onStack.modes ? ' ' : ' · '}{line}</> : line;
+  const info = card.onStack, arrow = info?.targets?.length && !info.modes && info.lines?.[0] !== 'Copy';
+  return kind === 'trigger' || kind === 'ability' ? <>{kind === 'trigger' ? 'Trigger' : 'Ability'}{arrow ? ' ' : ' · '}{line}</> : line;
 }
 
 /** The stack, top first, pinned at the top of the side drawer: the top

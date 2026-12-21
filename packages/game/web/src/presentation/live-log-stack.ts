@@ -71,7 +71,9 @@ export function departures(lines: Lines, prior: PreviousStack, events: readonly 
     }
     lines.at = i;
     const word = { word: OUTCOME_WORDS[e.outcome.result], player: entry.controller };
-    const to = e.outcome.result === 'removed' && e.destination ? [` for ${ZONE_WORDS[e.destination.zone]}`] : [];
+    // CR 702.34a: a card that leaves the stack for exile, not its graveyard, says so.
+    const to = e.outcome.result === 'removed' && e.destination ? [` for ${ZONE_WORDS[e.destination.zone]}`]
+      : entry.spell && !entry.copy && e.destination?.zone === 'exile' ? [', then exiled'] : [];
     const by = e.outcome.result === 'countered'
       ? [' by ', nameOf(prior.get(e.outcome.by) ?? pushes.get(e.outcome.by)?.entry) ?? 'An ability'] : [];
     const lights = [e.successor, ...(previous?.targets ?? []).map((t) => t.current)].flatMap((h) => (h && now.has(h) ? [h] : []));
