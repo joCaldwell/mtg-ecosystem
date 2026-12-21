@@ -372,6 +372,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn observe_for_policy<'c>(
+        &self,
+        viewer: PlayerId,
+        budget: Budget,
+        cache: &'c mut publish::stored_history::PublicViewCache,
+    ) -> Result<Option<&'c Observation>, QueryRejection> {
+        observe_for_policy(self, viewer, budget, cache)
+    }
+
+    #[inline]
     pub fn observe(&self, viewer: PlayerId, budget: Budget) -> QueryResult {
         observe(self, viewer, budget)
     }
@@ -451,6 +461,42 @@ impl RulesTxn {
     }
 }
 
+fn observe_for_policy<'c>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    budget: Budget,
+    cache: &'c mut publish::stored_history::PublicViewCache,
+) -> Result<Option<&'c Observation>, QueryRejection> {
+    if txn.setup_automatic() {
+        return Err(QueryRejection::UnavailableDuringSetup);
+    }
+    if viewer.0 >= 4 {
+        return Err(QueryRejection::InvalidViewer);
+    }
+    if !txn.state.rules.pending_concessions.is_empty() {
+        return Err(QueryRejection::UnsupportedBoundary);
+    }
+    if txn.published.is_some()
+        && let Some(row) = txn.state.knowledge.visibility[viewer.0 as usize]
+            .last_view
+            .as_ref()
+        && budget.remaining
+            >= 5 + txn.state.rules.objects.len() as u64
+                + txn.state.rules.stack.len() as u64
+                + row.effects.len() as u64
+        && let Ok(decision) = txn.viewer_decision_without_hints(viewer)
+    {
+        let decision_context = txn.policy_decision_context(viewer, decision.as_ref());
+        return Ok(Some(cache.update_seat(
+            viewer,
+            row,
+            decision,
+            decision_context,
+            crate::formats::OBSERVATION_VERSION,
+        )));
+    }
+    Ok(None)
+}
 fn observe_committed_view(
     txn: &RulesTxn,
     viewer: PlayerId,

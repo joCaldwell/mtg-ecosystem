@@ -27,7 +27,7 @@ impl<T: Clone> Clone for HistoryEntry<T> {
 }
 testkit_fields! {
     pub struct History<T> {
-        chunks: Vec<Arc<Vec<Arc<HistoryEntry<T>>>>>,
+        chunks: Arc<Vec<Arc<Vec<Arc<HistoryEntry<T>>>>>>,
         tail: Vec<Arc<HistoryEntry<T>>>,
         len: usize,
     }
@@ -35,7 +35,7 @@ testkit_fields! {
 impl<T> Default for History<T> {
     fn default() -> Self {
         Self {
-            chunks: vec![],
+            chunks: Arc::new(vec![]),
             tail: vec![],
             len: 0,
         }
@@ -44,7 +44,7 @@ impl<T> Default for History<T> {
 impl<T: Clone> Clone for History<T> {
     fn clone(&self) -> Self {
         Self {
-            chunks: self.chunks.clone(),
+            chunks: Arc::clone(&self.chunks),
             tail: self.tail.clone(),
             len: self.len,
         }
@@ -67,7 +67,7 @@ impl<T> History<T> {
             .checked_add(1)
             .expect("history address-space limit");
         if self.tail.len() == CHUNK {
-            self.chunks.push(Arc::new(std::mem::take(&mut self.tail)));
+            Arc::make_mut(&mut self.chunks).push(Arc::new(std::mem::take(&mut self.tail)));
         }
     }
     pub fn clear(&mut self) {
@@ -165,7 +165,9 @@ impl<T: Clone> IndexMut<usize> for History<T> {
         assert!(index < self.len);
         let chunk = index / CHUNK;
         let entry = if chunk < self.chunks.len() {
-            Arc::make_mut(&mut Arc::make_mut(&mut self.chunks[chunk])[index % CHUNK])
+            Arc::make_mut(
+                &mut Arc::make_mut(&mut Arc::make_mut(&mut self.chunks)[chunk])[index % CHUNK],
+            )
         } else {
             Arc::make_mut(&mut self.tail[index % CHUNK])
         };
@@ -194,12 +196,15 @@ impl<T: Eq> History<T> {
                     .all(|(left, right)| Arc::ptr_eq(left, right) || left.value == right.value)
         }
         self.len == other.len
-            && self.chunks.len() == other.chunks.len()
-            && self
-                .chunks
-                .iter()
-                .zip(&other.chunks)
-                .all(|(left, right)| Arc::ptr_eq(left, right) || entries_equal(left, right))
+            && (Arc::ptr_eq(&self.chunks, &other.chunks)
+                || (self.chunks.len() == other.chunks.len()
+                    && self
+                        .chunks
+                        .iter()
+                        .zip(other.chunks.iter())
+                        .all(|(left, right)| {
+                            Arc::ptr_eq(left, right) || entries_equal(left, right)
+                        })))
             && entries_equal(&self.tail, &other.tail)
     }
 }

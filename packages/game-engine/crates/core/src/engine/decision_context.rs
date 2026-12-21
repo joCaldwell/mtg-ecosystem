@@ -106,6 +106,15 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(crate) fn policy_decision_context(
+        &self,
+        viewer: PlayerId,
+        request: Option<&Decision<Viewer>>,
+    ) -> Option<DecisionContext> {
+        policy_decision_context(self, viewer, request)
+    }
+
+    #[inline]
     fn candidate_label(&self, viewer: PlayerId, candidate: &Candidate<Viewer>) -> CandidateLabel {
         candidate_label(self, viewer, candidate)
     }
@@ -505,6 +514,17 @@ fn recipient_description(
         ability: None,
         text: stack_ability_line(txn, entry)?.into_owned(),
     })
+}
+fn policy_decision_context(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    request: Option<&Decision<Viewer>>,
+) -> Option<DecisionContext> {
+    let decision = request.filter(|d| d.player == viewer)?;
+    if matches!(decision.reason, Reason::Priority) {
+        return None;
+    }
+    provenance(txn, viewer, &decision.reason)
 }
 fn permitted_decision_context(
     txn: &RulesTxn,

@@ -270,24 +270,44 @@ fn expire_at_step_start(
     // CR 701.15a, 800.4m: each dated goad ends at its own next turn,
     // even while phased out or if that turn would have been skipped.
     if new_turn {
-        for o in txn.rules_mut().objects.values_mut() {
-            o.designations.goaders.retain(|p| distance(*p) > boundary);
+        let goaded: Vec<CardId> = txn
+            .state
+            .rules
+            .objects
+            .iter()
+            .filter_map(|(card, o)| {
+                (!o.designations.goaders.is_empty()
+                    && o.designations
+                        .goaders
+                        .iter()
+                        .any(|p| distance(*p) <= boundary))
+                .then_some(card)
+            })
+            .collect();
+        if !goaded.is_empty() {
+            let objects = &mut txn.rules_mut().objects;
+            for card in goaded {
+                if let Some(o) = objects.get_mut(&card) {
+                    o.designations.goaders.retain(|p| distance(*p) > boundary);
+                }
+            }
         }
     }
+    if txn.state.rules.effects.is_empty() {
+        return vec![];
+    }
     let live: [bool; 4] = std::array::from_fn(|p| txn.is_live(PlayerId(p as u8)));
-    let mut ended = vec![];
-    txn.rules_mut().effects.retain(|effect| {
+    let expires = |effect: &ResolvedEffect| -> (bool, bool) {
         let controller = effect.origin.controller;
         // CR 500.4, 800.4j: the step begins in a turn its controller owns.
         if let Until::ControllerNextStep { step: bound } = effect.duration.until
             && owner == controller
             && crate::engine::triggers::step_begins(bound, &next_turn)
         {
-            ended.push(effect.id);
-            return false;
+            return (true, true);
         }
         if !new_turn {
-            return true;
+            return (false, false);
         }
         let passed_over = match effect.duration.until {
             Until::ControllerNextTurn => true,
@@ -299,7 +319,24 @@ fn expire_at_step_start(
             }
             _ => false,
         };
-        !passed_over || distance(controller) > boundary
+        (passed_over && distance(controller) <= boundary, false)
+    };
+    if !txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .any(|effect| expires(effect).0)
+    {
+        return vec![];
+    }
+    let mut ended = vec![];
+    txn.rules_mut().effects.retain(|effect| {
+        let (remove, record) = expires(effect);
+        if record {
+            ended.push(effect.id);
+        }
+        !remove
     });
     ended
 }

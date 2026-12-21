@@ -665,3 +665,40 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]) > .badges { display: none; }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]) .text { padding-block-end: calc(var(--game-h) * .03 + var(--game-badge-row)); }
 .slot:not([data-tapped], [data-size='mini']):has(> .card[data-text]):has(> [data-play-amount]):has(> .stats) .text { padding-block-end: calc(var(--game-stats-top) + var(--game-badge-row)); }
+/* A Room's locked doors (PlayDoors): the locked half of the art dims, a lock
+   at its centre, clear of the corners' marks and the badge column's edge. */
+.doors {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.door {
+  position: absolute;
+  inset-inline: 0;
+  block-size: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: rgb(0 0 0 / .58);
+  color: rgb(255 255 255 / .9);
+  font: inherit;
+}
+.door[data-half='0'] { inset-block-end: 0; }
+.door[data-half='1'] { inset-block-start: 0; }
+button.door { pointer-events: auto; cursor: pointer; }
+button.door:hover { background: rgb(0 0 0 / .42); }
+button.door:hover > .lock { box-shadow: 0 0 0 2px var(--game-good); }
+.lock {
+  display: grid;
+  place-items: center;
+  inline-size: clamp(.875rem, calc(var(--game-w) * .22), 1.5rem);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: rgb(10 10 10 / .85);
+}
+.lock > svg { inline-size: 62%; block-size: 62%; }

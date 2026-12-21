@@ -456,10 +456,10 @@ fn unstack(txn: &mut RulesTxn, index: usize) -> Result<StackId, RuleError> {
     Ok(id)
 }
 fn release_detached(txn: &mut RulesTxn) {
-    let rules = txn.rules_mut();
-    if rules.detached.is_empty() {
+    if txn.state.rules.detached.is_empty() {
         return;
     }
+    let rules = txn.rules_mut();
     let frame = &rules.frame;
     let mut frozen_casts = Vec::new();
     rules.detached.retain(|id, entry| {
@@ -516,20 +516,33 @@ fn saved_frame_mut(txn: &mut RulesTxn, link: FrameLink) -> Result<&mut Frame, St
         .ok_or_else(|| "invalid saved frame link".into())
 }
 fn save_frame(txn: &mut RulesTxn, frame: Frame) -> FrameLink {
-    let frames = &mut txn.rules_mut().frames;
+    let frames = &mut txn.rules_mut_preserving_layers().frames;
     let link = FrameLink(frames.len());
     frames.push(frame);
     link
 }
 fn retire_returned_frames(txn: &mut RulesTxn) -> Result<(), String> {
-    let rules = txn.rules_mut();
-    let Some(top) = rules.frame.parent() else {
-        rules.frames.clear();
+    let Some(top) = txn.state.rules.frame.parent() else {
+        if !txn.state.rules.frames.is_empty() {
+            txn.rules_mut().frames.clear();
+        }
         return Ok(());
     };
-    if top.0 >= rules.frames.len() {
+    if top.0 >= txn.state.rules.frames.len() {
         return Err("invalid saved frame link".into());
     }
+    if top.0 + 1 == txn.state.rules.frames.len()
+        && txn
+            .state
+            .rules
+            .frames
+            .iter()
+            .enumerate()
+            .all(|(depth, frame)| frame.parent().map(|link| link.0) == depth.checked_sub(1))
+    {
+        return Ok(());
+    }
+    let rules = txn.rules_mut();
     rules.frames.truncate(top.0 + 1);
     if rules
         .frames

@@ -144,6 +144,18 @@ export interface PlayCard {
   readonly current?: boolean;
   /** What a stack object shows in the stack section, from the rules host. */
   readonly onStack?: PlayStackInfo;
+  /** A Room's two doors, left then right (CR 709.5), when either is locked:
+   * the locked half of the art dims under a lock. The host says which are
+   * locked; the client never works it out. */
+  readonly doors?: readonly [PlayDoor, PlayDoor];
+}
+
+/** One door of a Room as its host reports it. */
+export interface PlayDoor {
+  readonly name: string;
+  readonly locked: boolean;
+  /** Its printed unlock cost, such as "{4}{R}", shown beside a locked door. */
+  readonly cost?: string;
 }
 
 /** A stack object as the stack section shows it. Absent fields show nothing:

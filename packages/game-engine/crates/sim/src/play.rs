@@ -3,9 +3,10 @@ use crate::policy::{Policy, Strategy};
 use mtg_contracts::{Catalog, sha256, strict_read};
 use mtg_core::{
     Advance, Budget, BuildIdentity, Game, MatchConfig, Observation, PlayerId, Prepared,
-    QueryResult, QueryValue, ReplayJournal, SnapshotVerifier, TraceMode,
+    PublicViewCache, QueryResult, QueryValue, ReplayJournal, SnapshotVerifier, TraceMode,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::borrow::Cow;
 #[cfg(test)]
 pub(crate) mod capacity_witness;
 #[cfg(test)]
@@ -100,6 +101,31 @@ pub fn observe(
         _ => Err("wrong match observation type".into()),
     }
 }
+pub fn observe_cached<'c>(
+    game: &Game,
+    player: PlayerId,
+    quantum: u64,
+    work: &mut usize,
+    queries: &mut usize,
+    cache: &'c mut PublicViewCache,
+) -> Result<Cow<'c, Observation>, String> {
+    if *work >= WORK_LIMIT {
+        return Err("shared host work limit".into());
+    }
+    match game.observe_for_policy(player, Budget::new(quantum), cache) {
+        Ok(Some(observation)) => {
+            *work += 1;
+            *queries += 1;
+            Ok(Cow::Borrowed(observation))
+        }
+        Ok(None) => observe(game, player, quantum, work, queries).map(Cow::Owned),
+        Err(r) => {
+            *work += 1;
+            *queries += 1;
+            Err(format!("match query rejected: {r:?}"))
+        }
+    }
+}
 /// Run an admitted match and emit the live journal in order. A sink error
 /// stops the run. Hosts that report wall time fill `Evidence::elapsed_millis`
 /// after flushing their sink. Supply the identity installed in `mtg_core`.
@@ -161,6 +187,7 @@ pub fn run_prepared<C: Serialize>(
         &serde_json::json!({"kind":"header","build_id":build.id,"config":config,"policy":policy,"mulligans":mulligans}),
     )?;
     let mut strategy = Strategy::new(catalog, policy, mulligans);
+    let mut view_cache = PublicViewCache::default();
     let selected_checkpoints = seed_zero && policy == Policy::Develop;
     let mut checkpoints = vec![];
     if selected_checkpoints {
@@ -235,9 +262,16 @@ pub fn run_prepared<C: Serialize>(
                     outcome = "host_limit".into();
                     break;
                 }
-                let response_result = (|| -> Result<Observation, String> {
-                    let observation =
-                        observe(&game, r.player, quantum, &mut work, &mut query_calls)?;
+                let mut sink_error = None;
+                let response_result = (|| -> Result<(), String> {
+                    let observation = observe_cached(
+                        &game,
+                        r.player,
+                        quantum,
+                        &mut work,
+                        &mut query_calls,
+                        &mut view_cache,
+                    )?;
                     let response = strategy
                         .choose_with_game(&observation, &game)
                         .map_err(|e| {
@@ -270,25 +304,24 @@ pub fn run_prepared<C: Serialize>(
                         QueryValue::Validated(receipt) => game.submit(receipt)?,
                         _ => return Err("wrong match receipt type".into()),
                     }
-                    Ok(observation)
-                })();
-                match response_result {
-                    Ok(o) => {
-                        if let Some(sink) = sink.as_deref_mut() {
-                            sink.decision(
-                                &o,
-                                &game
-                                    .journal()
-                                    .last()
-                                    .ok_or("missing accepted answer")?
-                                    .answer,
-                            )?;
+                    if let Some(sink) = sink.as_deref_mut() {
+                        match game.journal().last() {
+                            Some(last) => {
+                                if let Err(error) = sink.decision(&observation, &last.answer) {
+                                    sink_error = Some(error);
+                                }
+                            }
+                            None => sink_error = Some("missing accepted answer".into()),
                         }
                     }
-                    Err(e) => {
-                        outcome = format!("policy_or_query_failure: {e}");
-                        break;
-                    }
+                    Ok(())
+                })();
+                if let Some(error) = sink_error {
+                    return Err(error);
+                }
+                if let Err(e) = response_result {
+                    outcome = format!("policy_or_query_failure: {e}");
+                    break;
                 }
                 record(
                     &serde_json::json!({"kind":"accepted","input":game.journal().last().ok_or("missing accepted journal entry")?}),

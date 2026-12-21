@@ -48,32 +48,41 @@ fn reconcile_controllers(txn: &mut RulesTxn) -> Result<(), String> {
     // function of the rest of the state, so a wave that does neither
     // is followed by one that changes nothing. A pass past that bound
     // is an engine fault, never a rules outcome.
-    let durations = txn
-        .state
-        .rules
-        .effects
-        .iter()
-        .chain(&txn.state.rules.pending_effects)
-        .filter(|e| matches!(e.duration.until, mtg_contracts::kir::Until::AsLongAs { .. }))
-        .count();
-    let permanents = txn
-        .state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Battlefield)
-        .count();
-    let bound = 2 * (durations + permanents) + 2;
+    let mut bound = None;
     let mut passes = 0;
     loop {
         passes += 1;
-        if passes > bound {
-            return Err("control reconciliation bound (CR 800.4a)".into());
+        if passes > 1 {
+            let limit = *bound.get_or_insert_with(|| {
+                let durations = txn
+                    .state
+                    .rules
+                    .effects
+                    .iter()
+                    .chain(&txn.state.rules.pending_effects)
+                    .filter(|e| {
+                        matches!(e.duration.until, mtg_contracts::kir::Until::AsLongAs { .. })
+                    })
+                    .count();
+                let permanents = txn.state.rules.battlefield_cards().len();
+                2 * (durations + permanents) + 2
+            });
+            if passes > limit {
+                return Err("control reconciliation bound (CR 800.4a)".into());
+            }
         }
-        let ended = txn.end_durations()?;
+        let ended =
+            if txn.state.rules.effects.is_empty() && txn.state.rules.pending_effects.is_empty() {
+                false
+            } else {
+                txn.end_durations()?
+            };
         if !txn.reconcile_control_wave()? && !ended {
             break;
         }
+    }
+    if txn.state.rules.combat.is_empty() && txn.state.rules.blocking_creatures.is_empty() {
+        return Ok(());
     }
     // CR 506.4: a permanent that stops being a creature, such as a God
     // whose devotion falls (CR 700.5), is removed from combat.
@@ -119,6 +128,33 @@ fn reconcile_controllers(txn: &mut RulesTxn) -> Result<(), String> {
     Ok(())
 }
 fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
+    let summary = txn.static_summary();
+    if !summary.unresolved
+        && !summary.layer_control
+        && txn.state.rules.linked_exile.is_empty()
+        && !txn
+            .state
+            .rules
+            .effects
+            .iter()
+            .any(|effect| effect.kind.control_change().is_some())
+        && txn
+            .state
+            .rules
+            .battlefield_cards()
+            .iter()
+            .filter_map(|card| txn.state.rules.objects.get(card))
+            .all(|o| {
+                if o.phased_out.is_some() {
+                    txn.is_live(o.controller)
+                        || !txn.is_live(txn.card_owner(o.id.card).unwrap_or(o.controller))
+                } else {
+                    o.controller == o.default_controller && txn.is_live(o.default_controller)
+                }
+            })
+    {
+        return Ok(false);
+    }
     let ended = txn
         .state
         .rules

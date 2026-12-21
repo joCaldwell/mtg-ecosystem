@@ -362,6 +362,17 @@ fn handle_for(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -> Result<ObjectHa
 }
 
 fn reserve_trigger_options(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<(), String> {
+    if txn.state.rules.pending_triggers.is_empty()
+        && !decider.is_some_and(|decider| decider.reason == Reason::OrderTriggers)
+        && txn
+            .state
+            .knowledge
+            .visibility
+            .iter()
+            .all(|k| k.trigger_handles.is_empty())
+    {
+        return Ok(());
+    }
     let pending = txn
         .state
         .rules

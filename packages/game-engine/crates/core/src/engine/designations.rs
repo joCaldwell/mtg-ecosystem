@@ -146,15 +146,33 @@ fn holds_designation(txn: &RulesTxn, player: PlayerId, designation: PlayerDesign
 // Each nonempty wave adds at least one player and nobody loses the designation.
 fn grant_ascend(txn: &mut RulesTxn) -> Result<(), String> {
     loop {
-        let battlefield = txn
+        if !txn
             .state
             .rules
-            .objects
-            .values()
-            .filter(|o| o.present_on_battlefield());
+            .original_seating
+            .iter()
+            .any(|&p| txn.is_live(p) && !txn.state.rules.citys_blessing.contains(&p))
+        {
+            return Ok(());
+        }
+        let summary = txn.static_summary();
+        if Arc::ptr_eq(&txn.state.rules.cards, &txn.card_index.cards)
+            && !txn.card_index.data.has_ascend
+            && txn.state.rules.tokens.is_empty()
+            && txn.state.rules.effects.is_empty()
+            && txn.state.rules.emblems.is_empty()
+            && !summary.unresolved
+            && !summary.layer_ability
+        {
+            return Ok(());
+        }
         let mut counts = [0usize; 4];
-        for permanent in battlefield.clone() {
-            counts[usize::from(permanent.controller.0)] += 1;
+        let mut battlefield = Vec::new();
+        for permanent in txn.state.rules.objects.values() {
+            if permanent.present_on_battlefield() {
+                counts[usize::from(permanent.controller.0)] += 1;
+                battlefield.push(permanent);
+            }
         }
         let mut recipients = Vec::new();
         for &player in txn.state.rules.original_seating.iter() {
@@ -164,8 +182,10 @@ fn grant_ascend(txn: &mut RulesTxn) -> Result<(), String> {
             {
                 continue;
             }
-            for permanent in battlefield.clone().filter(|o| o.controller == player) {
-                if txn.has_keyword(permanent.id, KeywordAbility::Ascend)? {
+            for &permanent in &battlefield {
+                if permanent.controller == player
+                    && txn.has_keyword(permanent.id, KeywordAbility::Ascend)?
+                {
                     recipients.push(player);
                     break;
                 }
