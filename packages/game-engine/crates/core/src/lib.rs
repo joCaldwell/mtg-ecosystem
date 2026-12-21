@@ -62,7 +62,7 @@ pub use engine::{
     PaidResolutionCost, PayAnswer, PayStep, PermittedHistory, PermittedView, Phase, PhaseReturn,
     PhasingSchedule, PlayerBefore, PlayerId, PlayerLossReason, PlayerSession, PlayerStatus,
     PlayerTargetEntity, PreEventFacts, Prepared, PreparedDamage, ProfileError, ProposedEvent,
-    PublicSearchProfile, QueryRejection, QueryResult, QueryValue, RandomOutcome,
+    PublicSearchProfile, PublicViewCache, QueryRejection, QueryResult, QueryValue, RandomOutcome,
     RandomOutcomeSource, Reason, RememberedCard, ReplacementKey, ReplacementOption, ReplayJournal,
     ResolvedEffect, ResolvedEffectKind, RolledDie, Root, RootHandleMap, RuleFault, Rules,
     SEARCH_INFORMATION, SEARCH_RECONSTRUCTION, SEARCH_SAMPLER, SampleBuildOutcome, SampleBuildWork,

@@ -81,7 +81,15 @@ pub(super) fn settle_doors(
 }
 
 /// CR 709.5: whether `id`'s copiable values are a Room's.
-pub(super) fn is_room(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
+pub(in crate::engine) fn is_room(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
+    let live = txn.current(id)?;
+    if live.zone == Zone::Battlefield
+        && live.face_down.is_none()
+        && live.copy.is_none()
+        && txn.state.rules.copy_effects().is_empty()
+    {
+        return Ok(txn.physical_definition(id.card)?.room.is_some());
+    }
     Ok(txn
         .copiable_values(CopiableView::Live(id))?
         .definition

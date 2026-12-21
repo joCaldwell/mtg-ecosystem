@@ -44,6 +44,7 @@ pub(in crate::engine) struct CardIndexData {
     /// requirements). Only a printed ability is one, and every copy takes a
     /// card's values, so without one no object ever has a state trigger.
     pub(in crate::engine) state_triggers: bool,
+    pub(in crate::engine) has_ascend: bool,
 }
 
 impl RulesTxn {
@@ -204,11 +205,7 @@ fn card_index(catalog: &Catalog, cards: &Arc<BTreeMap<CardId, Card>>) -> CardInd
     let mut owners = vec![None; len];
     let mut rows = BTreeMap::<&str, u32>::new();
     for (card, physical) in cards.iter() {
-        let Some(slot) = definitions.get_mut(card.0 as usize) else {
-            continue;
-        };
-        owners[card.0 as usize] = Some(physical.owner);
-        *slot = *rows.entry(&physical.oracle_id).or_insert_with(|| {
+        let row = *rows.entry(&physical.oracle_id).or_insert_with(|| {
             catalog
                 .definition_by_oracle_id(&physical.oracle_id)
                 .and_then(|found| {
@@ -220,22 +217,45 @@ fn card_index(catalog: &Catalog, cards: &Arc<BTreeMap<CardId, Card>>) -> CardInd
                 .and_then(|row| u32::try_from(row).ok())
                 .unwrap_or(u32::MAX)
         });
+        if let Some(slot) = definitions.get_mut(card.0 as usize) {
+            owners[card.0 as usize] = Some(physical.owner);
+            *slot = row;
+        }
     }
-    let state_triggers = cards.values().any(|physical| {
-        catalog
-            .definition_by_oracle_id(&physical.oracle_id)
-            .is_some_and(|definition| {
-                definition
-                    .capabilities
-                    .contains(&mtg_contracts::Capability::StateTriggerV1)
-            })
-    });
+    let mut state_triggers = false;
+    let mut has_ascend = false;
+    for &row in rows.values() {
+        if let Some(def) = catalog.definitions.get(row as usize) {
+            if def
+                .capabilities
+                .contains(&mtg_contracts::Capability::StateTriggerV1)
+            {
+                state_triggers = true;
+            }
+            if def.keywords.contains(&KeywordAbility::Ascend)
+                || def
+                    .back_face
+                    .as_ref()
+                    .is_some_and(|b| b.keywords.contains(&KeywordAbility::Ascend))
+                || def
+                    .fused
+                    .as_ref()
+                    .is_some_and(|f| f.keywords.contains(&KeywordAbility::Ascend))
+            {
+                has_ascend = true;
+            }
+            if state_triggers && has_ascend {
+                break;
+            }
+        }
+    }
     CardIndex {
         cards: cards.clone(),
         data: Arc::new(CardIndexData {
             definitions: definitions.into_boxed_slice(),
             owners: owners.into_boxed_slice(),
             state_triggers,
+            has_ascend,
         }),
     }
 }

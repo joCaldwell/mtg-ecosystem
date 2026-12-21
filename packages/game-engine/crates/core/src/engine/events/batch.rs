@@ -1291,9 +1291,7 @@ fn apply_batch(
         before,
         occurrences,
     };
-    txn.record_evidence(EvidenceRecord::Batch {
-        batch: Box::new(result.clone()),
-    })?;
+    txn.record_batch(&result)?;
     txn.state_token = crate::engine::next_identity_token();
     Ok(result)
 }

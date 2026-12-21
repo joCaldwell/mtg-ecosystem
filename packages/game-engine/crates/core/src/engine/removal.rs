@@ -203,7 +203,50 @@ fn tracks_target_facts(program: &SpellProgram) -> bool {
         .iter()
         .any(|spec| RulesTxn::tracks_target_slot(&spec.domain))
 }
+fn target_information_frame_ref(rules: &RulesTables) -> Option<&Resolving> {
+    let mut frame = &rules.frame;
+    let mut frames = rules.frames.as_slice();
+    loop {
+        let resume = match frame {
+            Frame::Stabilize { resume, .. }
+            | Frame::LegendRule { resume, .. }
+            | Frame::CommanderReturn {
+                continuation:
+                    CommanderContinuation::StateBased { resume }
+                    | CommanderContinuation::StateBasedBatch { resume, .. },
+                ..
+            } => *resume,
+            Frame::ReplacementOrder { order } => order.resume,
+            _ => break,
+        };
+        let (rest, top) = frames.split_at(resume.0);
+        frame = &top[0];
+        frames = rest;
+    }
+
+    if matches!(frame, Frame::Kernel { .. })
+        || matches!(frame, Frame::SettleBatch { batch } if matches!(batch.completion, BatchCompletion::Evaluated { .. }))
+        || matches!(frame, Frame::CounterPlacement { transaction } if transaction.kernel.is_some())
+    {
+        return match frames.first() {
+            Some(Frame::Resolve { frame }) => Some(frame),
+            _ => None,
+        };
+    }
+
+    match frame {
+        Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => Some(frame),
+        Frame::SettleBatch { batch } => match &batch.completion {
+            BatchCompletion::Instruction { frame, .. } => Some(frame),
+            BatchCompletion::Fight { frame } => Some(frame),
+            _ => None,
+        },
+        Frame::CounterPlacement { transaction } => Some(&transaction.frame),
+        _ => None,
+    }
+}
 fn target_information_frame(txn: &mut RulesTxn) -> Option<&mut Resolving> {
+    target_information_frame_ref(&txn.state.rules)?;
     let rules = txn.rules_mut();
     let mut frame = &mut rules.frame;
     let mut frames = rules.frames.as_mut_slice();
@@ -243,7 +286,7 @@ fn target_information_frame(txn: &mut RulesTxn) -> Option<&mut Resolving> {
     }
 }
 fn refresh_removal_target_facts(txn: &mut RulesTxn) -> Result<(), String> {
-    let (id, legal) = match txn.target_information_frame() {
+    let (id, legal) = match target_information_frame_ref(&txn.state.rules) {
         Some(frame) if !frame.target_facts.is_empty() => {
             (frame.stack_id, frame.legal_targets.clone())
         }

@@ -227,9 +227,12 @@ fn collect_pass(
         .rules
         .objects
         .values()
-        .filter(|object| !public_order.contains(&object.id))
-        .chain(wave)
-        .filter(|o| !source_status || Some(o.id) == subject)
+        .filter(|object| {
+            !matches!(object.zone, Zone::Library { .. } | Zone::Command { .. })
+                && (!source_status || Some(object.id) == subject)
+                && !public_order.contains(&object.id)
+        })
+        .chain(wave.filter(|o| !source_status || Some(o.id) == subject))
         .map(Holder::Card);
     // CR 114.4: each emblem observes from the command zone.
     let emblems = observers
