@@ -3,9 +3,6 @@
 use super::*;
 use crate::rules::{acted_operand, object_choice};
 
-/// The operand of the instruction at `step` that a choice may bind.
-const OPERANDS: [&str; 2] = ["what", "on"];
-
 /// Whether the choice printed at `path` is read by the instruction right
 /// after it, which is what admits a choice of objects
 /// (`rules::verbs::choose_object::keep`).
@@ -53,11 +50,9 @@ pub(super) fn choice_read(
     paths: &AbilityPaths<'_>,
     path: &str,
 ) -> Option<(String, StepResultRole)> {
-    let (step, operand) = path.rsplit_once('/')?;
-    let what = paths.effect(step).and_then(acted_operand)?;
-    if !OPERANDS.contains(&operand) || paths.object(path) != Some(what) {
-        return None;
-    }
+    let (step, _) = path.rsplit_once('/')?;
+    let effect = paths.effect(step)?;
+    let what = acted_operand(effect).filter(|_| path == operand_path(step, effect))?;
     let mut before = before(paths, step)?;
     loop {
         let effect = paths.effect(&before)?;
@@ -65,13 +60,19 @@ pub(super) fn choice_read(
             return Some((format!("{before}{}", printed.at), role(&printed, what)?));
         }
         let stays = matches!(effect, ast::Effect::PutCounters(_) | ast::Effect::Goad(_));
-        let named = acted_operand(effect).filter(|_| stays)?;
-        let at = OPERANDS
-            .iter()
-            .map(|operand| format!("{before}/{operand}"))
-            .find(|at| paths.object(at) == Some(named))?;
-        choice_read(paths, &at)?;
+        if !stays {
+            return None;
+        }
+        choice_read(paths, &operand_path(&before, effect))?;
         before = self::before(paths, &before)?;
+    }
+}
+
+/// Where the instruction at `step` prints its [`acted_operand`].
+fn operand_path(step: &str, effect: &ast::Effect) -> String {
+    match effect {
+        ast::Effect::PutCounters(_) => format!("{step}/on"),
+        _ => format!("{step}/what"),
     }
 }
 
