@@ -9,7 +9,7 @@ import { useQuery } from "../../api/useQuery.ts";
 import { useCallback, useEffect, useMemo } from "react";
 import { href, navigate } from "../../app/routes.ts";
 import { CardOpenProvider, useCardLookup } from "../../mtg/index.ts";
-import { Button, ButtonLink, EmptyState, ErrorPanel, Loading, Page, pressesFocusedControl, useHotkeys } from "../../ui/index.ts";
+import { Button, ButtonLink, EmptyState, ErrorPanel, Icon, Loading, Page, pressesFocusedControl, useHotkeys } from "../../ui/index.ts";
 import { DeckBody } from "./DeckBody.tsx";
 import { DeckDialogs } from "./dialogs/DeckDialogs.tsx";
 import { DeckHeader } from "./DeckHeader.tsx";
@@ -125,13 +125,11 @@ function DeckScreen() {
     },
   });
 
-  const { commanders: [leader], groups, maybe, companions } = view.layout;
-  const starter = leader && state.deck.category !== "archived" && state.computed.card_count < FRESH_DECK
-    ? <ButtonLink variant="ghost" href={`${href({ page: "browse" })}?commander=${encodeURIComponent(leader.oracle_id)}`}>See public {leader.name} decks</ButtonLink>
+  const [leader] = view.layout.commanders;
+  const editable = state.deck.category !== "archived";
+  const browse = leader && editable && state.computed.card_count < FRESH_DECK
+    ? `${href({ page: "browse" })}?commander=${encodeURIComponent(leader.oracle_id)}`
     : undefined;
-  // Beside Import while the commander is alone (the list's empty state), else under the list.
-  const alone = groups.length === 0 && maybe.length === 0 && companions.length === 0;
-  const importList = <Button onClick={() => ui.openDialog("import")} aria-haspopup="dialog">Import a list</Button>;
 
   return (
     <CardOpenProvider onOpen={openByName}>
@@ -146,22 +144,21 @@ function DeckScreen() {
               list={
                 <>
                   <DeckFilterSummary />
-                  <DeckList view={view} EditorEffects={DeckListEditorEffects} starter={alone ? undefined : starter}
-                    emptyAction={state.deck.category === "archived" ? undefined : (
-                      <>
-                        {importList}{starter}
-                        {leader && starter && (
-                          <div className={styles.starterLinks}>
-                            <a href={edhrecCommanderUrl(leader.name)} target="_blank" rel="noopener noreferrer"
-                              aria-label={`View ${leader.name} on EDHREC (opens in a new tab)`}>
-                              View on EDHREC <span aria-hidden="true">↗</span>
-                            </a>
-                            <a href={`${href({ page: "settings" })}#connections`}>Work with an AI agent</a>
-                          </div>
-                        )}
-                      </>
-                    )} />
-                  {state.deck.category !== "archived" && <SelectionBar />}
+                  <DeckList view={view} EditorEffects={DeckListEditorEffects}
+                    starter={browse && <ButtonLink variant="ghost" href={browse}>See public {leader.name} decks</ButtonLink>}
+                    emptyAction={editable && <>
+                      <Button icon={<Icon name="import" />} onClick={() => ui.openDialog("import")} aria-haspopup="dialog">Import a list</Button>
+                      {browse && <>
+                        <ButtonLink icon={<Icon name="globe" />} href={browse}
+                          aria-label={`Browse public decks with ${leader.name}`}>Browse public decks</ButtonLink>
+                        <ButtonLink icon={<Icon name="arrowUp" className={styles.external} />} href={edhrecCommanderUrl(leader.name)}
+                          target="_blank" rel="noopener noreferrer" aria-label={`View on EDHREC for ${leader.name} (opens in a new tab)`}>
+                          View on EDHREC
+                        </ButtonLink>
+                        <ButtonLink icon={<Icon name="bot" />} href={`${href({ page: "settings" })}#connections`}>Work with an AI agent</ButtonLink>
+                      </>}
+                    </>} />
+                  {editable && <SelectionBar />}
                 </>
               }
               panel={<DeckPanel />}

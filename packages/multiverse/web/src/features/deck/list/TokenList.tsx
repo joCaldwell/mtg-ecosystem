@@ -22,28 +22,26 @@ export function TokenList({ filter }: { filter?: DeckFilterMatches }) {
   const filtering = !!filter?.active;
   const shown = filterTokens(tokens, filter);
   const fold = useReaderFold(shown, filtering);
-  if (filtering && shown.length === 0) return null;
+  if (!status.ready) return filtering ? null : <p className={styles.line}>Token list not available yet.</p>;
+  if (!shown.length) return null;
 
-  const line = !status.ready ? "Token list not available yet." : tokens.length === 0 ? "No related tokens or emblems found." : null;
   return (
     <section className={styles.board} aria-label="Tokens">
-      <GroupHeader board title="Tokens" count={line ? undefined : tokens.length} matched={filtering ? shown.length : undefined} />
+      <GroupHeader board title="Tokens" count={tokens.length} matched={filtering ? shown.length : undefined} />
       <div className={styles.cols}>
         <div data-card-list className={shown.length > LONG_LIST ? `${styles.tokens} ${styles.long}` : styles.tokens}>
-        {line
-          ? <p className={styles.line}>{line}</p>
-          : fold.rows.map((t) => {
-              const open = !!ui.openCard?.token && ui.openCard.oracleId === t.oracle_id;
-              return (
-                <TokenRow
-                  key={t.oracle_id}
-                  token={t}
-                  open={open}
-                  filterMatch={filtering}
-                  onOpen={() => ui.openCardPanel(open ? null : { oracleId: t.oracle_id, name: t.name, token: true })}
-                />
-              );
-            })}
+          {fold.rows.map((t) => {
+            const open = !!ui.openCard?.token && ui.openCard.oracleId === t.oracle_id;
+            return (
+              <TokenRow
+                key={t.oracle_id}
+                token={t}
+                open={open}
+                filterMatch={filtering}
+                onOpen={() => ui.openCardPanel(open ? null : { oracleId: t.oracle_id, name: t.name, token: true })}
+              />
+            );
+          })}
         </div>
       </div>
       {fold.more}
