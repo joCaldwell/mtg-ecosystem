@@ -125,7 +125,7 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
   };
   // CR 700.2c: a modal slot is named by its own mode, whatever the slot order.
   const modal = { ...request, reason: { reason: 'targets', specs: [{ mode: 1 }, { mode: 0 }] } as unknown as Decision['reason'] };
-  const named = modeSlotNames({ slots: [{ name: 'a' }, { name: 'b' }] } as unknown as DecisionContext, modal, ['Drain.', 'Discard.']);
+  const named = modeSlotNames({ slots: [{ name: 'a' }, { name: 'b' }] } as unknown as Parameters<typeof modeSlotNames>[0], modal, ['Drain.', 'Discard.']);
   assert.deepEqual(named!.slots!.map((s) => s.name), ['Discard', 'Drain']);
   const pick = tablePick(request, labels, null)!;
   let draft = emptyTableDraft(request);
