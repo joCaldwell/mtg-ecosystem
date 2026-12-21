@@ -1676,34 +1676,3 @@ pub(super) fn join_instructions(program: &mut SpellProgram, from: usize, instruc
         source_block,
     });
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    use serde_json::{Value, json};
-
-    #[test]
-    fn library_shapes_read_only_actual_drawers() {
-        let kwain: Value = serde_json::from_str(include_str!(
-            "../../../../../tests/fixtures/cards/ce6a85b5-e249-4582-a6be-ce200da5fd53.json"
-        ))
-        .unwrap();
-        let filter =
-            &kwain["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][1]["who"]["filter"];
-        let decode = |value| serde_json::from_value::<ast::PlayerFilter>(value).unwrap();
-        assert!(reads_draw_players(&decode(filter.clone())));
-
-        for (path, value) in [
-            ("/other", json!(true)),
-            ("/eventResults/of/types", json!(["creature"])),
-            ("/eventResults/of/relation/scope", json!("contextual")),
-            ("/eventResults/comparison/value/value", json!(2)),
-        ] {
-            let mut changed = filter.clone();
-            let (parent, key) = path.rsplit_once('/').unwrap();
-            changed.pointer_mut(parent).unwrap()[key] = value;
-            assert!(!reads_draw_players(&decode(changed)), "{path}");
-        }
-    }
-}

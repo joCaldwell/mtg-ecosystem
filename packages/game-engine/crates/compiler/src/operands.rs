@@ -688,21 +688,6 @@ pub(crate) struct Floor {
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 // ---------------------------------------------------------------------------
 
-/// Decode a JSON fixture as its generated AST operand type. Reject explicit
-/// nulls before decoding, as the compiler does at the whole-ability boundary.
-#[cfg(test)]
-pub(crate) fn typed<T: serde::de::DeserializeOwned>(
-    value: &impl serde::Serialize,
-    kind: &str,
-) -> Result<T, Failure> {
-    let value = serde_json::to_value(value)
-        .map_err(|e| invalid("operand", format!("operand:{kind}: {e}")))?;
-    if let Some(field) = null_field(&value, kind) {
-        return Err(operand(kind, format!("null:{field}")));
-    }
-    serde_json::from_value(value).map_err(|e| invalid("operand", format!("operand:{kind}: {e}")))
-}
-
 /// The field of the first `null` at any depth: an object member whose value
 /// is `null`, or a `null` element of an array, named by the array's field
 /// (`enclosing` for a top-level array, or for a root that is itself `null`).
@@ -4254,12 +4239,6 @@ pub(crate) fn player_filter_fields(filter: &ast::PlayerFilter) -> Vec<&'static s
     .into_iter()
     .filter_map(|(name, present)| present.then_some(name))
     .collect()
-}
-
-/// Decode a printed object operand (test fixtures spell operands as JSON).
-#[cfg(test)]
-pub(crate) fn object(what: &serde_json::Value) -> Result<ast::ObjectRef, Failure> {
-    typed(what, "object")
 }
 
 /// An "all"/"each" set operand.

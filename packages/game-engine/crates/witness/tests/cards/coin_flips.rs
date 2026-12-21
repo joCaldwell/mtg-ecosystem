@@ -91,7 +91,7 @@ fn called_uncalled_and_triggered_coin_flips_publish_and_resolve() {
     assert_eq!(seen, [true; 2]);
 
     // Uncalled flip (synthetic Boompile called=false): no call or winner; heads destroys.
-    let mut cat = mtg_witness::catalog_executes(&[BOOMPILE]);
+    let mut cat = mtg_witness::catalog(&[BOOMPILE]);
     let def = cat
         .definitions
         .iter_mut()

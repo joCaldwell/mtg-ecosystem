@@ -161,7 +161,8 @@ fn repeated_modes() {
             top.chosen_mode_labels,
             modes.map(|i| labels[i as usize].text.clone())
         );
-        g.settle_and_recover();
+        g.resolve_with(|_, d| panic!("expected Priority, got {d:?}"));
+        g.checked_recoverable();
         check(&g, want);
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::support::pick_flag;
 
 fn prepared() -> Prepared {
     let cfg = MatchConfig::for_profile("commander-foundations-v1", [0; 32], p(2)).unwrap();
