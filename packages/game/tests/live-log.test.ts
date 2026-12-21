@@ -506,6 +506,18 @@ test("core's designations: goaded, monstrous, and a Room's door by its printed h
   assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [designated('b1', 'goaded'), designated('b2', 'goaded'), designated('a1', 'monstrous'), designated('r1', { unlocked: { half: 'right' } })] }])),
     ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door]']);
 });
+test('a mutating spell says what it merged with or that it entered alone, and a merged creature says where each card went (CR 702.140, 731.3)', () => {
+  const merged = [{ oracle_id: 'alpha', name: 'Alpha' }, { oracle_id: 'bear', name: 'Bear' }], aim = { announced: 'b', current: 'b', legal: true, role: null };
+  const host = card('b', 'bear', field), cast = [card('s', 'alpha', stack)], pile = card('b', 'alpha', field, 0, { merged });
+  const after = (from: View, to: View, ...events: unknown[]) => { const [p, q] = steps(from, to); return lines(observeLog(null, 'match', [p!, { ...q!, events: events as Event[] }])); };
+  const lands = (successor: string) => [by('resolution', 's'), ended('s', { destination: field, successor })], went = (to: Zone) => ['alpha', 'bear'].map((oracle_id) => ({ kind: 'moved', from: field, to, previous: 'b', oracle_id }));
+  const aimed = [spell('s', 0, { handle: 's', targets: [aim] as never })];
+  assert.deepEqual(after(view({ objects: [host, ...cast], stack: aimed }), view({ objects: [pile] }), ...lands('b')), ['You: [Alpha] resolved · merged with your Bear', '  Targeted your [Bear]']);
+  assert.deepEqual(after(view({ objects: cast, stack: aimed }), view({ objects: [card('n', 'alpha', field)] }), ...lands('n')), ['You: [Alpha] resolved · entered as its own creature, its target was gone']);
+  assert.deepEqual(after(view({ objects: [pile] }), view(), ...went(hand())), ['You: Returned 2 to hand: [Alpha], [Bear]']);
+  assert.deepEqual(after(view({ objects: [pile] }), view(), ...went(yard())), ['You: [Alpha] died', 'You: [Bear] went to the graveyard']);
+  assert.deepEqual(after(view({ objects: [pile] }), view(), ...went(yard()).map((e) => ({ ...e, sacrificed: true }))), ['You: Sacrificed [Alpha]', 'You: [Bear] went to the graveyard']);
+});
 const exile: Zone = { zone: 'exile' };
 test('face-down cards pair by a shared identity, or as a face-down spell resolving', () => {
   const down = { face_down: true } as Partial<VisibleObject>;

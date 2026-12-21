@@ -224,9 +224,9 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const goaders = object.designations?.goaders.map(name) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
     const shown = facesOf(object, printed, images);
     const doors = roomDoors(object, printed);
-    // The cards beneath the one shown add their abilities to it (CR 702.140e).
+    // The cards beneath the one shown add their abilities to it (CR 702.140e), unless it is face down (CR 613.2b).
     const under = object.merged?.slice(1) ?? [];
-    const added = under.flatMap((part) => part.text?.split('\n') ?? []);
+    const added = object.face_down ? [] : under.flatMap((part) => part.text?.split('\n') ?? []);
     const rules = [...added, ...(object.granted_abilities?.length ? grantLines(object) ?? [] : [])];
     // The current types, only where they differ from the face's type line
     // (less its supertypes, of which only a lost Legendary is said). Art prints
@@ -246,7 +246,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaded ? goaded.label : null,
       commander ? 'Commander' : null,
-      under.length ? `Merged with ${under.map((part) => part.name ?? 'a face-down card').join(', ')}` : null,
+      under.length ? `Merged with ${under.map((part) => (part.name ? `${part.name}${part.face_down ? ' (face down)' : ''}` : 'a face-down card')).join(', ')}` : null,
       ...added,
       owned ? `Owned by ${object.owner === view.viewer ? 'you' : name(object.owner)}` : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
