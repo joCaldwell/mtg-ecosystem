@@ -1228,7 +1228,7 @@ mod policy {
         let picks = vec![vec![1, 2, 3]];
         assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
 
-        // CR 508.1d: a passive seat still attacks with a creature that must.
+        // A passive seat attacks if it must (CR 508.1d) and declines every "you may".
         let d = obs.decision.as_mut().unwrap();
         d.reason = mtg_core::Reason::Attackers;
         let (slots, rules) = (vec![slot], vec![]);
@@ -1236,7 +1236,6 @@ mod policy {
         let mut seats = super::seats("passive,bot,bot,bot");
         let picks = vec![vec![0]];
         assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
-        // It declines every "you may".
         let offer = [Flag::Accept, Flag::Decline].map(|flag| Candidate::Flag { flag });
         obs.decision.as_mut().unwrap().candidates = offer.into();
         let picks = vec![vec![1]];
