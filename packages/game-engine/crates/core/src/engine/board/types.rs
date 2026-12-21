@@ -394,7 +394,9 @@ pub enum DropKind {
     /// counter was put on it, or when a card that grants them from a
     /// graveyard went there.
     AbilityOrder,
-    NeverPhasesIn,
+    /// CR 702.26: it phases in at another time than a game started from the
+    /// board gives it, or never.
+    PhaseIn,
     /// An ability of it that works once a turn was used this turn.
     UsedThisTurn,
 }

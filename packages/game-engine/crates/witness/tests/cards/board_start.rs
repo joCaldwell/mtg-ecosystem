@@ -5,6 +5,7 @@ use mtg_core::testkit::*;
 use mtg_witness::{catalog, check, exec, record};
 
 const REALITY_RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
+const BLIND_WITH_ANGER: &str = record!("97913c3c-eec0-4510-921a-d70c022f7961");
 const SWIFTFOOT_BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
 const MOGG_WAR_MARSHAL: &str = record!("7b8f4879-578e-40e4-863a-41d0c32c6bdd");
 const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
@@ -900,6 +901,62 @@ fn what_outlasts_its_host_or_its_player_exports() {
     let boots = &out.board.battlefield[0];
     assert_eq!((boots.phased_out, &boots.attached_to), (true, &None));
     assert_eq!(exported(&start(&cards, &out.board)).board, out.board);
+}
+
+/// CR 702.26a, 702.26g, 702.26n: Boots that phased out before their host come
+/// back without it, and a stolen creature when its departed thief's turn would
+/// have begun.
+#[test]
+fn a_permanent_that_phases_in_at_another_time_is_named() {
+    let cards = catalog(&[SWIFTFOOT_BOOTS, REALITY_RIPPLE, BLIND_WITH_ANGER]);
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(2, "Swiftfoot Boots")
+            .battlefield(2, "Colossal Dreadmaw")
+            .battlefield(3, "Grizzly Bears")
+            .hand(2, "Reality Ripple")
+            .hand(3, "Reality Ripple")
+            .hand(0, "Blind with Anger")
+            .libraries("Island", 3),
+    );
+    board.battlefield[0].attached_to = host("2");
+    for seat in [0, 2, 3] {
+        player(&mut board, seat).mana = [(Color::U, 2.into()), (Color::R, 4.into())].into();
+    }
+    let start = || start(&cards, &board);
+    let find = |seat, name| id(&start(), &cards, seat, name);
+    let (boots, dreadmaw) = (find(2, "Swiftfoot Boots"), find(2, "Colossal Dreadmaw"));
+    let (bears, blind) = (find(3, "Grizzly Bears"), find(0, "Blind with Anger"));
+    let [ripple, other] = [2, 3].map(|seat| find(seat, "Reality Ripple"));
+    let cast = |spell, target| format!("cast {spell}; t {target}; finish; settle_stack");
+    let apart = format!("{}; pass; {}", cast(ripple, boots), cast(other, bears));
+    let stolen = format!(
+        "pass 2; {}; {}; concede 0; req",
+        cast(blind, dreadmaw),
+        cast(ripple, dreadmaw)
+    );
+    for (script, handle, permanent, turn, here, loaded) in [
+        (apart, "0", boots, 3, "y", "n"),
+        (stolen, "1", dreadmaw, 1, "n", "y"),
+    ] {
+        let mut g = start();
+        exec(&mut g, &script);
+        let out = exported(&g);
+        let mut rows = out
+            .dropped
+            .iter()
+            .filter(|row| row.kind == DropKind::PhaseIn);
+        assert_eq!(
+            (rows.next().map(|row| &row.at), rows.next()),
+            (Some(&card(handle)), None)
+        );
+        for (mut game, phased) in [(g, here), (self::start(&cards, &out.board), loaded)] {
+            exec(
+                &mut game,
+                &format!("to_turn {turn}; chk phased {permanent}={phased}"),
+            );
+        }
+    }
 }
 
 /// CR 614.12a, 708.8: turned face up, a manifested card was never asked.

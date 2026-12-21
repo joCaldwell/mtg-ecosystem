@@ -233,6 +233,7 @@ impl Export<'_> {
             .map(|object| self.permanent(object))
             .collect::<Result<Vec<_>, _>>()?;
         self.ability_order(&permanents)?;
+        self.phase_in(&permanents)?;
         let mut seats = [const { BoardSeat::Unused }; 4];
         for (seat, (player, facts)) in (0..4).map(PlayerId).zip(seats.iter_mut().zip(&**players)) {
             if txn.is_live(seat) {
@@ -521,9 +522,6 @@ impl Export<'_> {
         if let Some(FaceDown::Listed(_)) = face_down {
             self.drop_fact(at.clone(), None, DropKind::FaceDownKind);
         }
-        if let Some(PhaseReturn::Stranded) = phased_out {
-            self.drop_fact(at.clone(), None, DropKind::NeverPhasesIn);
-        }
         if *exile_on_leave || *entry_haste {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::LastingEffect);
         }
@@ -730,6 +728,57 @@ impl Export<'_> {
             }
         }
         Ok(())
+    }
+
+    /// CR 702.26a, 702.26g, 702.26n: what phases in with another player's
+    /// untap step once loaded, or never does here.
+    fn phase_in(&mut self, permanents: &[&Object]) -> Result<(), String> {
+        let phased = permanents.iter().filter(|o| o.phased_out.is_some());
+        let phased: Vec<_> = phased.map(|object| object.id).collect();
+        if phased.is_empty() {
+            return Ok(());
+        }
+        let txn = self.txn;
+        let mut loaded = txn.fork();
+        for object in loaded.rules_mut().objects.values_mut() {
+            if txn.lost_host(object) {
+                object.attached_to = None;
+            }
+            object.phased_out = None;
+        }
+        let loaded = loaded.phase_out_members(&phased)?;
+        let loaded: BTreeMap<_, _> = loaded.into_iter().collect();
+        let here = |id: ObjectId| Ok(txn.current(id)?.phased_out);
+        for id in phased {
+            let then = self.phases_in_with(id, |id| Ok(loaded.get(&id).copied()))?;
+            if let (true, Some(at)) = (self.phases_in_with(id, here)? != then, self.row(id)) {
+                self.drop_fact(at, None, DropKind::PhaseIn);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whose untap step `id` phases in with, by each phased-out permanent's
+    /// `status`. A departed player's is the next player's.
+    fn phases_in_with(
+        &self,
+        mut id: ObjectId,
+        status: impl Fn(ObjectId) -> Result<Option<PhaseReturn>, String>,
+    ) -> Result<Option<PlayerId>, String> {
+        loop {
+            match status(id)?.ok_or("a phased-out permanent has no status")? {
+                PhaseReturn::Indirect { attached_to } => id = attached_to,
+                PhaseReturn::Stranded => return Ok(None),
+                PhaseReturn::Direct {
+                    controller_at_phase_out: player,
+                } => {
+                    return Ok(match self.txn.is_live(player) {
+                        true => Some(player),
+                        false => self.txn.next_live(player),
+                    });
+                }
+            }
+        }
     }
 
     fn effect(&mut self, effect: &ResolvedEffect) -> Result<(), String> {
