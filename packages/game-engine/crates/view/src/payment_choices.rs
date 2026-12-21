@@ -1,4 +1,4 @@
-use crate::{PayStep, Shape, Space, Slot, SlotRole, TapPay, TapPayer, TapPick, TapSymbol};
+use crate::{PayStep, Shape, Slot, SlotRole, Space, TapPay, TapPayer, TapPick, TapSymbol};
 use mtg_contracts::{Color, ManaCost, Quantity};
 use std::collections::{BTreeMap, BTreeSet};
 

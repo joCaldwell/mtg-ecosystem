@@ -1,6 +1,7 @@
 //! Read-only payment advice preview: plan execution and ability/resolution payments.
 //! CR 601.2g-h, 602.2b, 605.3, 608.2d.
 use PayAnswer::{Finish, Spend};
+use mtg_contracts::kir::SplitHalf;
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
@@ -68,7 +69,7 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
     exec(&mut g, "cast 0; x 4; hyb G,U");
     let mut view = read(&mut g, 0);
     let Some(PaymentAdvice::Plan {
-        stack,
+        anchor: PaymentAnchor::Stack { stack },
         activations,
         taps,
     }) = advice(&g, &view)
@@ -88,7 +89,7 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
     }
     for expect_finish in [true, false] {
         let Some(PaymentAdvice::Answer {
-            stack: bound,
+            anchor: PaymentAnchor::Stack { stack: bound },
             answer: next,
         }) = advice(&g, &view)
         else {
@@ -130,8 +131,17 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
         exec(&mut g, steps);
         let view = read(&mut g, 0);
         let top = view.view.stack.last().unwrap();
-        let (PaymentAdvice::Plan { stack, .. } | PaymentAdvice::Answer { stack, .. }) =
-            advice(&g, &view).expect("advice");
+        let (PaymentAdvice::Plan {
+            anchor: PaymentAnchor::Stack { stack },
+            ..
+        }
+        | PaymentAdvice::Answer {
+            anchor: PaymentAnchor::Stack { stack },
+            ..
+        }) = advice(&g, &view).expect("advice")
+        else {
+            panic!("expected a stack anchor")
+        };
         assert_eq!(top.handle.as_ref(), Some(&stack));
         (top.ability.is_some(), top.cast_complete)
     };
@@ -153,7 +163,8 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
 }
 
 /// CR 701.36a, 707.2, 709.5: a populated Soldier or a Room with one
-/// unlocked door leaves the next spell's mana plan available.
+/// unlocked door leaves the next spell's mana plan available. CR 116.2b,
+/// 709.5e: a payable unlock, a special action, gets its own plan.
 #[test]
 fn payment_advice_after_populate_or_unlock() {
     for (cards, board, steps) in [
@@ -170,14 +181,47 @@ fn payment_advice_after_populate_or_unlock() {
             "any; 0H Bottomless Pool; 0H Grizzly Bears; 0B Island*5; 0B Forest*2",
             "cast_back 0; pay 2..=6; settle_stack; chk zone 0=B; cast 1",
         ),
+        (
+            &[record!(witness_only "b9ac4856-5cdb-479f-b0f5-7fa0b232a5ff")][..],
+            "any; 0B Bottomless Pool; 0B Island*5",
+            "unlock_right 0",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
-        let view = read(&mut g, 0);
-        assert!(
-            matches!(advice(&g, &view), Some(PaymentAdvice::Plan { .. })),
-            "{board}"
-        );
+        let mut view = read(&mut g, 0);
+        let Some(PaymentAdvice::Plan { anchor, .. }) = advice(&g, &view) else {
+            panic!("{board}")
+        };
+        // Following the advice completes the payment it names.
+        while let Some(next) = advice(&g, &view) {
+            match next {
+                PaymentAdvice::Plan { activations, .. } => {
+                    for step in activations {
+                        let d = view.decision.as_ref().unwrap();
+                        let pay = PayAnswer::Activate {
+                            source: source_index(d, &step.source).unwrap(),
+                            option: Some(step.option),
+                            output: step.output,
+                        };
+                        answer(&mut g, &view, Answer::Pay { pay });
+                        view = read(&mut g, 0);
+                    }
+                }
+                PaymentAdvice::Answer { answer: next, .. } => {
+                    answer(&mut g, &view, next);
+                    view = read(&mut g, 0);
+                }
+            }
+        }
+        let done = match anchor {
+            PaymentAnchor::Stack { stack } => (view.view.stack.iter())
+                .any(|row| row.handle.as_ref() == Some(&stack) && row.cast_complete),
+            PaymentAnchor::Object { object } => (view.view.objects.iter())
+                .any(|o| o.handle == object && o.designations.unlocked.contains(&SplitHalf::Right)),
+            PaymentAnchor::Declaration => false,
+        };
+        assert!(done, "{board}");
     }
 }
 

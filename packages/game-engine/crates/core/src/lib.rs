@@ -95,5 +95,5 @@ pub use mtg_view::{
     CostChoiceAction, GainedAbilityLocation, first_legal_pick, pick_feasible, pick_permits,
 };
 pub use mtg_view::{
-    ManaAmount, PaymentProgress, PlannedMana, StagedPayment, TapPick, staged_payment,
+    ManaAmount, PaymentAnchor, PaymentProgress, PlannedMana, StagedPayment, TapPick, staged_payment,
 };

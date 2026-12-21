@@ -17,9 +17,9 @@ use mtg_contracts::{Color, HybridOutcome, HybridPayment};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::{
     Action, ActivatedAbilityIdentity, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId,
-    ManaHint, ManaPool, ObjectHandle, Observation, PayAnswer, PayStep, PermittedView, PlayerId,
-    Reason, Shape, StackHandle, TapPick, TurnStep, Viewer, VisibleEffect, VisibleEntityTarget,
-    VisibleStackEntry, VisibleTriggerAbility,
+    ManaHint, ManaPool, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor,
+    PermittedView, PlayerId, Reason, Shape, TapPick, TurnStep, Viewer, VisibleEffect,
+    VisibleEntityTarget, VisibleStackEntry, VisibleTriggerAbility,
 };
 use std::collections::VecDeque;
 
@@ -47,14 +47,15 @@ pub struct Paused {
     yields: Vec<PassYield>,
 }
 
-/// An auto-pay in progress: the stack entry it pays for and the
-/// activations still to run, in order.
+/// An auto-pay in progress: the payment it pays for and the activations
+/// still to run, in order.
 pub struct Paying {
-    pub stack: StackHandle,
+    pub anchor: PaymentAnchor,
     /// Reserve before activating, then verify the next offer reflects those picks.
     pub taps: Vec<TapPick>,
     sent_taps: Option<Vec<ObjectHandle>>,
-    /// Whether the entry was still being put on the stack when the run began.
+    /// Whether a stack anchor's entry was still being put on the stack when
+    /// the run began.
     casting: Option<bool>,
     /// Set once the run spends: the payment is then done.
     spent: bool,
@@ -70,7 +71,7 @@ pub struct Paying {
 }
 impl Paying {
     fn new(
-        stack: StackHandle,
+        anchor: PaymentAnchor,
         plan: Vec<PlannedMana>,
         taps: Vec<TapPick>,
         observation: &Observation,
@@ -90,7 +91,7 @@ impl Paying {
             },
         };
         Self {
-            stack,
+            anchor,
             taps,
             sent_taps: None,
             casting: None,
@@ -313,19 +314,22 @@ fn logged(observation: &Observation, why: PilotWhy) -> PilotPass {
 /// cost or once the plan is done), finish and spend it, the run's mana
 /// first; otherwise activate the next planned source with its chosen
 /// option and output. A cast or activation ends once its entry is on the stack; any
-/// payment ends once it has spent, or when the plan no longer matches.
+/// payment ends once it has spent, when its anchor's payment is no longer
+/// the one asked, or when the plan no longer matches.
 fn pay(
     paying: &mut Paying,
     observation: &Observation,
     decision: &Decision<Viewer>,
 ) -> Option<Answer> {
-    let entry = observation
-        .view
-        .stack
-        .iter()
-        .find(|row| row.handle.as_ref() == Some(&paying.stack))?;
-    let casting = *paying.casting.get_or_insert(!entry.cast_complete);
-    if paying.spent || (casting && entry.cast_complete) {
+    if let PaymentAnchor::Stack { stack } = &paying.anchor {
+        let entry =
+            (observation.view.stack.iter()).find(|row| row.handle.as_ref() == Some(stack))?;
+        let casting = *paying.casting.get_or_insert(!entry.cast_complete);
+        if casting && entry.cast_complete {
+            return None;
+        }
+    }
+    if paying.spent {
         return None;
     }
     // CR 107.4e, 602.2b: the planned activation announces its hybrid
@@ -339,11 +343,19 @@ fn pay(
         return None;
     };
     let Shape::Pay {
-        cost, pool, step, ..
+        anchor,
+        cost,
+        pool,
+        step,
+        ..
     } = &decision.shape
     else {
         return None;
     };
+    // The run's own payment, or a mana ability's cost met on the way.
+    if source.is_none() && anchor.as_ref() != Some(&paying.anchor) {
+        return None;
+    }
     if !paying.taps.is_empty() {
         let (None, PayStep::Produce { tapped, .. }) = (source, step) else {
             return None;
@@ -468,17 +480,23 @@ pub fn plan(
                     ..
                 }
             );
-        let stack = observation.view.stack.last()?.handle.clone()?;
-        return open.then(|| Paying::new(stack, plan, taps, observation));
+        let Shape::Pay {
+            anchor: Some(anchor),
+            ..
+        } = &decision.shape
+        else {
+            return None;
+        };
+        return open.then(|| Paying::new(anchor.clone(), plan, taps, observation));
     }
-    let (stack, plan, taps) = match payment_advice(catalog, observation)? {
-        PaymentAdvice::Answer { stack, .. } => (stack, vec![], vec![]),
+    let (anchor, plan, taps) = match payment_advice(catalog, observation)? {
+        PaymentAdvice::Answer { anchor, .. } => (anchor, vec![], vec![]),
         PaymentAdvice::Plan {
-            stack,
+            anchor,
             activations,
             taps,
         } => (
-            stack,
+            anchor,
             activations
                 .into_iter()
                 .map(|step| PlannedMana {
@@ -491,7 +509,7 @@ pub fn plan(
             taps,
         ),
     };
-    Some(Paying::new(stack, plan, taps, observation))
+    Some(Paying::new(anchor, plan, taps, observation))
 }
 
 /// Mana the seat would lose as this step ends, as the view states it: the

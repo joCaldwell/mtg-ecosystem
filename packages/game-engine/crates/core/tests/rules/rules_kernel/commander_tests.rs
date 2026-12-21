@@ -14,7 +14,7 @@ fn command_casts_charge_exact_tax_failed_cast_reverses_and_forgeries_reject() {
     let mut g = action_game(ScenarioConfig::command_casting());
     let orig = g.obj(0);
     Driver::cast(&mut g, c(0));
-    let pay_ok = |s: &Shape, n: i64| matches!(s, Shape::Pay { cost, .. } if cost.generic == q(n) && cost.colored == [Color::W]);
+    let pay_ok = |s: &Shape<Rules>, n: i64| matches!(s, Shape::Pay { cost, .. } if cost.generic == q(n) && cost.colored == [Color::W]);
     assert!(pay_ok(&g.req().shape, 0));
     ans(&mut g, None, finish_pay(true));
     g.req();

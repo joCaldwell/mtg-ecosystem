@@ -10,7 +10,12 @@ use crate::{Space, Viewer};
 
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields, bound = "")]
+#[serde(
+    tag = "shape",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound = ""
+)]
 #[schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema")]
 pub enum Shape<S: Space = Viewer> {
     Pick {
@@ -55,7 +60,12 @@ pub enum Shape<S: Space = Viewer> {
 /// only to the payment they were made for.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "anchor", rename_all = "snake_case", deny_unknown_fields, bound = "")]
+#[serde(
+    tag = "anchor",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound = ""
+)]
 #[schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema")]
 pub enum PaymentAnchor<S: Space = Viewer> {
     /// The spell or ability being put on the stack (CR 601.2g-h, 602.2b),
