@@ -401,9 +401,7 @@ impl<'a> SharedValues<'a> {
         characteristic: kir::SharedCharacteristic,
     ) -> Result<Self, String> {
         Ok(match characteristic {
-            kir::SharedCharacteristic::Name => {
-                Self::Names(fact_name(txn, facts)?.into_iter().collect())
-            }
+            kir::SharedCharacteristic::Name => Self::Names(fact_names(txn, facts)?),
             kir::SharedCharacteristic::CreatureType => {
                 let mut types = CreatureTypeSet::default();
                 types.add(&facts.characteristics);
@@ -429,13 +427,18 @@ impl<'a> SharedValues<'a> {
 }
 
 /// CR 707.2, 708.2a: use the recorded battlefield face and copy, even
-/// after the permanent has left. A face-down permanent has no name.
-fn fact_name<'a>(txn: &'a RulesTxn, facts: &ObjectBefore) -> Result<Option<&'a str>, String> {
+/// after the permanent has left. A face-down permanent has no name; a
+/// Room has its unlocked doors' names (CR 709.5, 201.2).
+fn fact_names<'a>(txn: &'a RulesTxn, facts: &ObjectBefore) -> Result<Vec<&'a str>, String> {
     if facts.face_down.is_some() {
-        return Ok(None);
+        return Ok(vec![]);
+    }
+    let values = txn.copiable_values(facts.view())?;
+    if let Some(lock) = values.lock() {
+        return Ok(lock.names(values.definition));
     }
     let name = txn.fact_definition(facts)?.name.as_str();
-    Ok((!name.is_empty()).then_some(name))
+    Ok((!name.is_empty()).then_some(name).into_iter().collect())
 }
 
 /// CR 106.6, 903.3: whether a mana-spent trigger's spell predicate holds of
@@ -1802,7 +1805,7 @@ impl TriggerEventWitness {
 /// was at that moment: the entering permanent, the declared attacker, the
 /// cast spell or the damage source's battlefield appearance.
 pub(super) struct Frozen<'a> {
-    pub(super) name: Option<&'a str>,
+    pub(super) names: Option<Vec<&'a str>>,
     pub(super) facts: &'a ObjectBefore,
     pub(super) token: bool,
     pub(super) live: bool,
@@ -1844,7 +1847,7 @@ impl ObjectFacts for Frozen<'_> {
         self.token
     }
     fn names(&self) -> Option<Vec<&str>> {
-        self.name.map(|name| vec![name])
+        self.names.clone()
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
         Some(Cow::Borrowed(&self.facts.characteristics))
@@ -1914,11 +1917,14 @@ fn mana_producer_holds(
         return holds(pred, Some(&producer), players, subject, identity);
     }
     let Some(source) = source else { return false };
-    let Ok(Some(name)) = fact_name(txn, producer.facts) else {
+    let Ok(names) = fact_names(txn, producer.facts) else {
         return false;
     };
+    if names.is_empty() {
+        return false;
+    }
     let producer = Frozen {
-        name: Some(name),
+        names: Some(names),
         ..producer
     };
     let names = txn
@@ -2039,7 +2045,7 @@ fn copy_spell_holds(
 /// A cast or copied spell's facts, whose events no commander atom filters.
 fn cast_facts(facts: &ObjectBefore, copy: bool, live: bool) -> Frozen<'_> {
     Frozen {
-        name: None,
+        names: None,
         facts,
         token: copy,
         commander: None,
@@ -2260,7 +2266,7 @@ pub fn damage_matches(
     let identity = |r: &Ref| (*r == Ref::Source).then_some(source);
     condition.pattern().alternatives().any(|pattern| {
         let appearance = match_source.map(|facts| Frozen {
-            name: None,
+            names: None,
             facts,
             token: false,
             commander: None,
