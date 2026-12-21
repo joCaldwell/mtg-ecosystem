@@ -1139,3 +1139,23 @@ fn operand_words(value: &serde_json::Value) -> String {
         other => other.to_string(),
     }
 }
+
+/// CR 701.54a: the players whose tempting action, begun by the resolving
+/// stack object, is not done.
+pub(in crate::engine) fn unfinished_temptations(
+    txn: &RulesTxn,
+) -> Result<BTreeSet<PlayerId>, String> {
+    use mtg_contracts::kir::KeywordAction;
+    let rules = &txn.state.rules;
+    let mut players = BTreeSet::new();
+    for frame in rules.frames.iter().chain([&rules.frame]) {
+        if let Frame::Kernel { task } = frame
+            && let Stage::FinishPlayerAction { player, .. } = task.stage
+            && let (Node::Perform { action, .. }, _) = txn.node_at(task)?
+            && *action == KeywordAction::Tempt
+        {
+            players.insert(player);
+        }
+    }
+    Ok(players)
+}
