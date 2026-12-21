@@ -22392,6 +22392,36 @@
       ],
       "type": "string"
     },
+    "StackTargetList": {
+      "description": "The target list of a [`VisibleStackEntry`] a reference points into.",
+      "enum": [
+        "targets",
+        "player_targets",
+        "stack_targets",
+        "entity_targets"
+      ],
+      "type": "string"
+    },
+    "StackTargetRef": {
+      "additionalProperties": false,
+      "description": "One row of a stack entry's target lists.",
+      "properties": {
+        "index": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "list": {
+          "$ref": "#/$defs/StackTargetList"
+        }
+      },
+      "required": [
+        "list",
+        "index"
+      ],
+      "type": "object"
+    },
     "StagedPayment": {
       "additionalProperties": false,
       "properties": {
@@ -24288,6 +24318,16 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "mode": {
+          "description": "CR 700.2c-d: in a modal selection, the position among its announced\nmodes of the one this slot belongs to, each repeat its own position.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
           ]
         },
         "selection_id": {
@@ -29900,6 +29940,16 @@
             "integer",
             "null"
           ]
+        },
+        "mode_targets": {
+          "description": "CR 601.2c, 700.2c-d: each chosen mode's targets, in `chosen_modes`\norder, as references into the target lists of this entry.",
+          "items": {
+            "items": {
+              "$ref": "#/$defs/StackTargetRef"
+            },
+            "type": "array"
+          },
+          "type": "array"
         },
         "paid_costs": {
           "anyOf": [

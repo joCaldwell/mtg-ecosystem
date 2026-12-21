@@ -744,7 +744,8 @@ fn suspended_copy_targets(mut mode_samples: Option<&mut Vec<Game>>) -> Game {
     let cat = clone_def("Lightning Bolt", "Copy Source", oid, |cs| {
         if mode_samples.is_some() {
             let sp = SpellProgram::instructions(SpellTiming::Instant);
-            let mode = cs.spell.replace(sp).unwrap();
+            let mut mode = cs.spell.replace(sp).unwrap();
+            mode.targets[0].mode = Some(0);
             let sb = mode.instructions[0].source_block();
             let ms = json!({"source_block": sb, "min": 1, "max": 1, "labels": ["First mode", "Second mode"], "repeat": false, "mode_cost": {"for": "all", "terms": [j::<CostTerm>(sac2)]}, "conditional_count": null, "selections": {"1": mode, "2": mode, "3": mode}});
             cs.modal_spell = Some(jval(ms));
