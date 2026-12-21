@@ -2,12 +2,18 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-4) var(--s-5);
-  margin-block-start: var(--s-5);
-  padding: var(--s-4);
-  border-radius: var(--r-xl);
-  background: var(--surface);
+  justify-content: space-between;
+  gap: var(--s-5);
+  padding: var(--s-6) var(--s-7);
 }
-.text { flex: 1 1 12rem; min-width: 0; }
-.text h3 { margin: 0; font-size: inherit; font-weight: 600; }
-.text p { margin: 0; color: var(--muted); font-size: var(--text-md); }
+.text { flex: 0 1 48%; min-inline-size: min(100%, 13rem); overflow-wrap: anywhere; }
+.text h2 {
+  margin: 0;
+  font: var(--weight-heading) var(--text-2xl)/var(--leading-display) var(--font-heading);
+  letter-spacing: var(--tracking-heading);
+}
+.text p { margin: var(--s-2) 0 0; color: var(--text-soft); }
+@media (max-width: 719px) {
+  .game { padding-inline: var(--s-6); }
+  .text { flex-basis: 100%; }
+}
