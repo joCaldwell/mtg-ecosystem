@@ -75,7 +75,7 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
         // targetless spells do not fail the targeted-spell legality test.
         // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
         let program = txn.program_for(stack)?;
-        let destination = if resolved && program.resolution == SpellResolution::Permanent {
+        let destination = if resolved && program.resolution != SpellResolution::Instructions {
             Zone::Battlefield
         } else {
             Zone::Graveyard { owner }

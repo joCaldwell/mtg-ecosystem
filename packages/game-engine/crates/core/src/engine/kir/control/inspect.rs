@@ -244,7 +244,7 @@ fn until_filter<'a>(
             let facts = entry
                 .kind
                 .event_binding()?
-                .measured_object(txn, role)
+                .measured_object(txn, role)?
                 .ok_or("missing comparison subject")?;
             Some(triggers::SharedValues::measured(
                 txn,

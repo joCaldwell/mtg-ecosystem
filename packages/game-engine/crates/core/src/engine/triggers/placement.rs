@@ -43,7 +43,10 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn enqueue_trigger(
         &mut self,
-        ability: EffectiveTriggerAbility,
+        ability: (
+            EffectiveTriggerAbility,
+            Option<copiable_identity::ValuesKey>,
+        ),
         controller: PlayerView,
         source_facts: Option<ObjectBefore>,
         grantor: Option<ObjectBefore>,
@@ -379,7 +382,10 @@ fn followup_event_binding(
 
 fn enqueue_trigger(
     txn: &mut RulesTxn,
-    ability: EffectiveTriggerAbility,
+    (ability, source_key): (
+        EffectiveTriggerAbility,
+        Option<copiable_identity::ValuesKey>,
+    ),
     PlayerView {
         you: controller,
         enchanted_player,
@@ -436,12 +442,6 @@ fn enqueue_trigger(
     let id = TriggerId(txn.state.rules.next_trigger_id);
     txn.rules_mut().next_trigger_id += 1;
     let source = source_facts.as_ref().map(|fact| fact.object);
-    let source_key = match (&source_facts, ability) {
-        (Some(_), EffectiveTriggerAbility::FaceDown { .. }) => None,
-        (Some(_), EffectiveTriggerAbility::Gained { gained: origin }) => Some(origin.key),
-        (Some(fact), _) => txn.fact_key(fact)?,
-        (None, _) => None,
-    };
     let order_reads = order_reads::OrderReads::capture(
         txn,
         (ability, source, source_key),

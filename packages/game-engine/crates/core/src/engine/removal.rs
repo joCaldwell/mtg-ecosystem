@@ -372,6 +372,17 @@ fn permanent_spec_matches(
                 )?;
                 Ok(Some(condition::compare(&observed, *cmp, value).into()))
             }
+            // CR 702.140a: the same owner as the spell.
+            mtg_contracts::kir::Atom::OwnedBy {
+                player:
+                    mtg_contracts::kir::PlayerExpr::OwnerOf {
+                        object: mtg_contracts::kir::Ref::Source,
+                    },
+            } => {
+                let source = source.ok_or("a target owner without its source")?;
+                let owner = |id: ObjectId| txn.state.rules.cards.get(&id.card).map(|c| c.owner);
+                Ok(Some((owner(object) == owner(source)).into()))
+            }
             // CR 603.3d, 608.2b: the player the trigger bound, frozen with it.
             mtg_contracts::kir::Atom::ControlledBy {
                 player:

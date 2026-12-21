@@ -6,6 +6,25 @@ pub(crate) fn is_zero_u8(value: &u8) -> bool {
     *value == 0
 }
 
+/// CR 731.2: one card or token of a merged permanent, as one viewer sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleComponent {
+    /// The printed card; empty for a token and for a face-down card this
+    /// viewer may not look at (CR 708.5).
+    pub oracle_id: String,
+    /// Its printed or token name; absent where the viewer may not look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// CR 702.140e: the rules text its abilities have here, as its own or
+    /// copied values print it; absent for a component that gives none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// CR 731.2e: it is face down, on top or covered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub face_down: bool,
+}
+
 /// CR 709.5: one half of a split card (a Room's door).
 #[derive(
     Clone,

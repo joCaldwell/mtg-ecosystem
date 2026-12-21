@@ -59,7 +59,6 @@ fn evaluate(
         || suppression.text_removed
         || !suppression.resolved.is_empty()
         || !suppression.statics.is_empty()
-        || txn.fact_key(before)?.is_none()
     {
         return Ok((value, indices));
     }

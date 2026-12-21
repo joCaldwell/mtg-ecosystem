@@ -82,7 +82,7 @@ impl RulesTxn {
     pub(super) fn emblem_triggered_abilities(
         &self,
         emblem: &Emblem,
-    ) -> Result<Vec<(triggers::EffectiveTriggerAbility, &TriggeredAbility)>, String> {
+    ) -> Result<Vec<ability_layers::HeldTrigger<'_>>, String> {
         emblem_triggered_abilities(self, emblem)
     }
 
@@ -208,15 +208,16 @@ fn emblem_line<'txn>(
 fn emblem_triggered_abilities<'txn>(
     txn: &'txn RulesTxn,
     emblem: &Emblem,
-) -> Result<Vec<(triggers::EffectiveTriggerAbility, &'txn TriggeredAbility)>, String> {
+) -> Result<Vec<ability_layers::HeldTrigger<'txn>>, String> {
     Ok((0u32..)
         .zip(txn.emblem_abilities(emblem)?.0)
-        .map(|(index, ability)| {
-            let emblem = *emblem;
-            (
-                triggers::EffectiveTriggerAbility::Emblem { emblem, index },
-                ability,
-            )
+        .map(|(index, definition)| ability_layers::HeldTrigger {
+            ability: triggers::EffectiveTriggerAbility::Emblem {
+                emblem: *emblem,
+                index,
+            },
+            key: None,
+            definition,
         })
         .collect())
 }

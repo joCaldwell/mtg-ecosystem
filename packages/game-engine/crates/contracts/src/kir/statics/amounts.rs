@@ -302,6 +302,7 @@ pub fn cda_amount(amount: &Amount) -> bool {
         | Amount::CountersOn { .. }
         | Amount::Total { .. }
         | Amount::CostPayments { .. }
+        | Amount::Mutations {}
         | Amount::Distinct {
             characteristic: DistinctCharacteristic::Power,
             ..

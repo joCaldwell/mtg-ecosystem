@@ -432,7 +432,7 @@ fn live_grant_definition(txn: &RulesTxn, grant: ability_layers::GrantKey) -> Opt
     match grant {
         ability_layers::GrantKey::Static { grantor, .. } => txn.copiable_definition(grantor).ok(),
         ability_layers::GrantKey::Effect { .. } | ability_layers::GrantKey::Borrowed { .. } => txn
-            .face_definition(ability_layers::grant_face_key(txn, grant).ok()?)
+            .face_definition(ability_layers::grant_origin(txn, grant).ok()?.0)
             .ok(),
     }
 }
@@ -677,17 +677,26 @@ fn departed_label(txn: &RulesTxn, facts: &ObjectBefore) -> CandidateLabel {
     } else {
         txn.fact_key(facts).ok().flatten()
     };
+    // CR 731.2a: a merged permanent had its topmost component's name.
+    let top = facts.components()[0];
+    let merged = (facts.face_down.is_none() && !facts.merged.is_empty())
+        .then(|| txn.fact_definition(facts).ok())
+        .flatten();
     CandidateLabel {
         departed_creator_oracle_id: token
             .filter(|_| facts.zone == Zone::Battlefield && facts.face_down.is_none())
             .and_then(|t| txn.token_creator_oracle_id(t).ok().flatten()),
         text: key
             .and_then(|key| txn.face_definition(key).ok())
+            .or(merged)
             .map_or_else(
                 || "Face-down permanent".into(),
-                |d| rooms::label(txn, facts.object.card, &d.name),
+                |d| rooms::label(txn, top.card, &d.name),
             ),
-        departed_oracle_id: key.and_then(|key| txn.key_oracle_id(key).ok().flatten()),
+        departed_oracle_id: match merged {
+            Some(d) => (!d.oracle_id.starts_with("token:")).then(|| d.oracle_id.clone()),
+            None => key.and_then(|key| txn.key_oracle_id(key).ok().flatten()),
+        },
         ..Default::default()
     }
 }
@@ -1448,6 +1457,7 @@ fn candidate_label(
         }
         Candidate::CardType { kind } => kind.clone(),
         Candidate::Instruction { index } => wording::anchor_word(&txn.state.rules.frame, *index)
+            .or_else(|| wording::arranged_card(txn, viewer, *index))
             .or_else(|| {
                 let cards = txn.instruction_option_objects(*index)?;
                 let handles = cards

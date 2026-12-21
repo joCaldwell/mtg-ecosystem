@@ -11,7 +11,7 @@ mod nouns;
 mod offers;
 pub(in crate::engine) use offers::answer_words;
 pub(super) use offers::{
-    activation, anchor_word, cast_route, cost_name, mode, payment_order, term_words,
+    activation, anchor_word, arranged_card, cast_route, cost_name, mode, payment_order, term_words,
 };
 
 /// CR 608.2c, 614.1a: where a pending search or inspected pick is
@@ -989,6 +989,10 @@ pub(super) fn describe(
                     commit = Some("Put in hand");
                     ctx.detail = Some("The other pile goes to the graveyard.".into());
                     "Choose the pile that goes to hand"
+                }
+                ChooseValueKind::Instruction if offers::merging(frame) => {
+                    commit = Some("Merge");
+                    "Merge on top of the creature or under it?"
                 }
                 ChooseValueKind::Instruction => "Choose an outcome",
                 ChooseValueKind::Vote => "Vote for an outcome",
