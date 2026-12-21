@@ -275,6 +275,26 @@ fn payment_advice_pays_what_it_names() {
             "land 0; to_main 1; to_main 0; cast 1",
             "chk tap 0=y; chk ctr 0:charge=2",
         ),
+        (
+            &[
+                record!("cfdd5dc6-593e-495a-8cfe-3a56b3c4c7df"),
+                record!(witness_only "04c7f4fe-2098-4311-866d-6733c08d5178"),
+            ][..],
+            "any; 0H Grizzly Bears; 0B Temple of the False God; 0B Forest*2; 1B Nettlecyst",
+            "cast 0",
+            "",
+        ),
+        (
+            &[
+                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+                record!(witness_only "dba4fd31-8931-42dd-bd86-45479c2abf74"),
+                record!(witness_only "04c7f4fe-2098-4311-866d-6733c08d5178"),
+                record!("5c92f375-ae6a-4be5-a499-ab87d6bdc49b"),
+            ][..],
+            "any; 0H Palace Guard; 0B Lotus Petal; 0B Tolarian Academy; 0B Nettlecyst",
+            "cast 0",
+            "",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -360,12 +380,20 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("bb04f927-0348-4a14-9e74-381f18083f6a"),
         record!("4122720b-cad9-4ebb-b458-be71411c21e3"),
         record!("7a5dae5f-29ab-4996-b236-c754de8769bc"),
+        record!("ab9f03b4-eb67-4709-904d-abf4d491f0ee"),
+        record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361"),
+        record!("d75b9c82-1b49-4c3e-a1b5-aeef57d6644b"),
+        record!("24d0f5e7-0d9e-4b76-900e-a7274e80312d"),
+        record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3"),
+        record!(witness_only "dc36f81e-d1b0-44a4-bf82-4cd276bc0812"),
+        record!(witness_only "dba4fd31-8931-42dd-bd86-45479c2abf74"),
     ];
     let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
     let suns = format!("0H Sweltering Suns; {haven}; 0B Forest*2");
     let regent = format!("0H Thunderbreak Regent; {haven}; 0B Forest*2");
     let morph = format!("0H Ainok Survivalist; 0B Mountain*3; {haven}");
     let turned = format!("0H Ainok Survivalist; 0B Mountain*3; {haven}; 0B Forest");
+    let zealot = "0H Ash Zealot; 0B Haven of the Spirit Dragon; 0B Ancient Ziggurat; 0B Forest";
     let down = "cast_down 0; pay 1..=3; settle_stack";
     for (board, steps, take, short) in [
         (&*suns, "", "cast 0", true),
@@ -374,20 +402,34 @@ fn mana_hints_match_the_payment_that_follows() {
         ("0B Glassworks; 0B Mountain*5", "", "unlock_right 0", false),
         (&morph, down, "face_up 0", true),
         (&turned, down, "face_up 0", false),
+        (
+            "0H Grizzly Bears; 0H Thancred Waters; 0B Plains*5; 0B Tolarian Academy",
+            "cast 1; pay 2..=6; choice; t 7; settle_stack; chk has_kw 7=Indestructible",
+            "cast 0",
+            true,
+        ),
+        ("0H Glassworks", "", "cast_back 0", true),
+        ("0H Cyclonic Rift", "", "cast 0; add_cost overload", true),
+        ("0H Mulldrifter; 0B Island*3", "", "cast 0; add_cost evoke", false),
+        ("0H Dreamtail Heron; 0B Island*4", "", "cast 0; add_cost -", true),
+        (zealot, "", "cast 0", true),
     ] {
         let mut g = setup(&cards, &format!("any; {board}"));
         exec(&mut g, steps);
         let d = read(&mut g, 0).decision.unwrap();
         let card = g.handle_for(d.player, g.obj(0)).unwrap();
-        let offer = d.candidates.iter().position(|c| {
+        let mut offers = (0u32..).zip(&d.candidates).filter(|(_, c)| {
             matches!(c, Candidate::Action {
                 action: Action::Cast { card: o }
+                    | Action::CastBackFace { card: o }
                     | Action::TurnFaceUp { object: o, .. }
                     | Action::UnlockDoor { permanent: o, half: DoorHalf::Right }
             } if *o == card)
         });
-        let marked = matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })
-            if candidates.contains(&(offer.unwrap() as u32)));
+        let marked = offers.all(|(i, _)| {
+            matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })
+                if candidates.contains(&i))
+        });
         assert_eq!(marked, short, "{board}");
         exec(&mut g, take);
         let hint = read(&mut g, 0).decision.unwrap().mana_hint;
