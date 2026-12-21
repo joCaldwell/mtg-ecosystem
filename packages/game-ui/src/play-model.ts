@@ -6,7 +6,7 @@ import type { PlayEffect } from './play-effect-model.ts';
  * decides nothing about legality. Ids are opaque handles. */
 
 export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'citys_blessing' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'target' | 'more' | 'token'
-  | 'hand' | 'up' | 'down' | 'lock' | 'ban' | 'nolife' | 'bolt' | 'play' | 'shift' | 'search' | 'walker';
+  | 'hand' | 'up' | 'down' | 'lock' | 'ban' | 'nolife' | 'bolt' | 'play' | 'shift' | 'search' | 'walker' | 'layers';
 
 /** A count or total. A string is an exact value the host supplies, such as
  * an engine's arbitrary-precision decimal: shown as given, never stepped. */
@@ -111,6 +111,9 @@ export interface PlayCard {
   readonly stackKey?: string | null;
   /** Cards tucked under this one on the battlefield. */
   readonly attachments?: readonly PlayCard[];
+  /** The other cards of a merged permanent (CR 729), the one right under
+   * this face first. They are no permanents of their own. */
+  readonly covered?: readonly PlayCovered[];
   /** On its way out of the hand, such as a chosen bottom card: shown set
    * back, its marks still bright. */
   readonly setAside?: boolean;
@@ -148,6 +151,17 @@ export interface PlayCard {
    * the locked half of the art dims under a lock. The host says which are
    * locked; the client never works it out. */
   readonly doors?: readonly [PlayDoor, PlayDoor];
+}
+
+/** A card merged under another: `face`, `faceDown` and `hiddenFace` as on a PlayCard. */
+export interface PlayCovered {
+  readonly face: PlayFace;
+  readonly faceDown?: boolean;
+  readonly hiddenFace?: PlayFace | null;
+  /** What the host says of it, such as "Commander". */
+  readonly tag?: string;
+  /** The rules text it gives the permanent, a line each. */
+  readonly rules?: readonly string[];
 }
 
 /** One door of a Room as its host reports it. */

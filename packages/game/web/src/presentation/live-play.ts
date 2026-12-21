@@ -1,6 +1,6 @@
 import type { SeatResume } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
-import type { PlayBadge, PlayCard, PlayEffect, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
+import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { cardTypes, counters, faceOf, facesOf, grantLines, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
@@ -209,6 +209,15 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
   const attackLabel = (attack: View['combat'][number]) => attack.defender_removed ? `Attacking ${name(attack.defender)}'s planeswalker, which has left`
     : attack.planeswalker ? `Attacking ${faceOf(byHandle.get(attack.planeswalker), printed, images).name} (${name(attack.defender)})`
       : `Attacking ${name(attack.defender)}`;
+  /** A card beneath the one a merged permanent shows. It adds its abilities (CR 702.140e) unless
+   * the permanent is face down (CR 613.2b); core leaves out what this viewer may not see of it. */
+  const under = (object: VisibleObject, { oracle_id, name: called, face_down, text }: NonNullable<VisibleObject['merged']>[number]): PlayCovered => {
+    const card = printed.cards.get(oracle_id)?.faces.find((f) => f.name === called);
+    const face = { name: called ?? 'Token', image: card?.image_url ? images(card.image_url, 'battlefield') : null, manaCost: card?.mana_cost ?? null, typeLine: card?.type_line ?? null, text: card?.oracle_text ?? text ?? null };
+    const tag = oracle_id && view.commanders.some((c) => c.oracle_id === oracle_id && c.history.owner === object.owner) ? { tag: 'Commander' } : {};
+    if (face_down) return { face: EXILED_FACE_DOWN, faceDown: true, ...(called ? { hiddenFace: face, ...tag } : {}) };
+    return { face, ...tag, ...(object.face_down || !text ? {} : { rules: text.split('\n') }) };
+  };
   const card = (object: VisibleObject): PlayCard => {
     const attack = attacks.get(object.handle);
     const tone = attack ? tones.get(attack.defender) ?? 0 : 0;
@@ -224,10 +233,8 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const goaders = object.designations?.goaders.map(name) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
     const shown = facesOf(object, printed, images);
     const doors = roomDoors(object, printed);
-    // The cards beneath the one shown add their abilities to it (CR 702.140e), unless it is face down (CR 613.2b).
-    const under = object.merged?.slice(1) ?? [];
-    const added = object.face_down ? [] : under.flatMap((part) => part.text?.split('\n') ?? []);
-    const rules = [...added, ...(object.granted_abilities?.length ? grantLines(object) ?? [] : [])];
+    const covered = object.merged?.slice(1).map((part) => under(object, part)) ?? [];
+    const rules = object.granted_abilities?.length ? grantLines(object) ?? [] : [];
     // The current types, only where they differ from the face's type line
     // (less its supertypes, of which only a lost Legendary is said). Art prints
     // the copied card's own line, without what a copy's exceptions changed.
@@ -246,8 +253,6 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaded ? goaded.label : null,
       commander ? 'Commander' : null,
-      under.length ? `Merged with ${under.map((part) => (part.name ? `${part.name}${part.face_down ? ' (face down)' : ''}` : 'a face-down card')).join(', ')}` : null,
-      ...added,
       owned ? `Owned by ${object.owner === view.viewer ? 'you' : name(object.owner)}` : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
@@ -279,7 +284,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     // A basic land moves optimistically from hand before its new handle
     // arrives. Its type line is already in rest.characteristics, even in hand.
     const previewLand = object.zone.zone === 'hand' && c?.basic && c.kind === 'land';
-    const stackKey = (object.zone.zone === 'battlefield' || previewLand) && !object.attached_to && object.attached_player == null && !attached.length && !object.face_down
+    const stackKey = (object.zone.zone === 'battlefield' || previewLand) && !object.attached_to && object.attached_player == null && !attached.length && !covered.length && !object.face_down
       ? JSON.stringify([rest, attack ? attackLabel(attack) : null, blocking.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED && fact !== now)]) : null;
     return {
       id: object.handle,
@@ -314,6 +319,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       seat: seatHandle(object.controller),
       ...(owned ? { owner: { seat: seatHandle(object.owner), tone: object.owner === view.viewer ? 0 : tones.get(object.owner) ?? 0 } } : {}),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
+      ...(covered.length ? { covered } : {}),
       ...(attack ? { attack: { seat: seatHandle(attack.defender), short: `→ ${attackShort(attack)}`,
         label: attackLabel(attack), tone, ...walkerShort(attack) ? { planeswalker: true } : {} } } : {}),
       ...(object.attached_player != null ? { enchanting: { seat: seatHandle(object.attached_player),

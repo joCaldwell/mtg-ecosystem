@@ -148,7 +148,7 @@
    and title. Every slot takes the shift and the lane's start pads it back, so
    a wrapped line's first card stays inside the lane and the cards stay centred. */
 .lane[data-overlap] { padding-inline-start: calc(.25rem - var(--game-lane-shift)); }
-.lane[data-overlap] > [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
+.lane[data-overlap] > [data-play-slot] { margin-inline-start: calc(var(--game-lane-shift) + var(--game-sliver-room, 0px)); }
 /* Past touching, a slot after a whole tapped card hides as large a share of
    it as of an untapped card: RATIO times the shift (play-fit laneGaps). The
    caret before it shifts the same, so a drag never rewraps the lane. A split

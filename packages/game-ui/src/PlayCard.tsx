@@ -2,8 +2,9 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { usePlay } from './play-context.ts';
 import { dragQuiet, LONG_PRESS_MS, useDrop } from './play-drag.tsx';
 import type { PlayCandidate } from './play-adapter.ts';
+import { FIT } from './play-fit.ts';
 import { attachmentTree, encodeHandles } from './play-groups.ts';
-import { amountIsZero, type PlayAttack, type PlayAttackCount, type PlayBadge, type PlayCard, type PlayDoor, type PlayFace } from './play-model.ts';
+import { amountIsZero, type PlayAttack, type PlayAttackCount, spokenMana, type PlayBadge, type PlayCard, type PlayCovered, type PlayDoor, type PlayFace } from './play-model.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayColorIndicator, PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -100,7 +101,7 @@ const preloaded = new Set<string>();
 const PRELOAD_MEMORY = 512;
 /** Fetch a card's face images ahead of its preview, while the hover delay runs. */
 export function preloadFaces(card: PlayCard) {
-  for (const face of [card.face, card.otherFace, card.hiddenFace]) {
+  for (const face of [card.face, card.otherFace, card.hiddenFace, ...(card.covered ?? []).map((under) => under.hiddenFace ?? under.face)]) {
     const src = face?.image;
     if (!src || preloaded.has(src)) continue;
     preloaded.add(src);
@@ -164,6 +165,9 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
   </span>;
 }
 
+/** A covered card's name as this viewer may know it. */
+const coveredName = ({ face, faceDown, hiddenFace }: PlayCovered) => faceDown && hiddenFace ? `${hiddenFace.name} (face down)` : face.name;
+
 export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks: readonly PlayAttackCount[] = [], candidate: PlayCandidate | null = null,
   spent = 0, suggest: readonly string[] = []): string {
   return [
@@ -175,6 +179,7 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
     suggest.length ? `auto-pay would use it for ${suggest.map((s) => s === '1' ? 'generic' : s).join(' ')}` : null,
     card.tapped ? 'tapped' : null,
     card.token ? 'token' : null,
+    card.covered?.length ? `merged with ${card.covered.map(coveredName).join(', ')}` : null,
     attacks.length > 1 ? attacks.map(({ attack, count: n }) => `${n} ${attack.label.toLowerCase()}`).join(', ')
       : card.attack ? card.attack.label : null,
     ...(card.counters ?? []).map((c) => `${c.value ?? ''} ${c.label}`.trim()),
@@ -334,6 +339,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // Attachments tuck under their host on the battlefield, peeking out above
   // it; a chain (A on B on C) tucks every link so each keeps its handle.
   const tucked = size === 'field' ? attachmentTree(card) : [];
+  // The other cards of a merged permanent stick out on its left, whole in number only on its badge.
+  const covered = card.covered ?? [], slivers = size === 'field' ? covered.slice(0, FIT.slivers) : [];
   const counterButton = size === 'field' && !stackMenu && play.adapter.counterKinds !== undefined && play.actable(card.id);
   const counting = play.counting === card.id;
   function editCounters() {
@@ -376,7 +383,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const beside = size !== 'mini' && size !== 'hand' && size !== 'row' && size !== 'tucked';
   const oneRow = showText && beside, column = !showText && beside || edge;
   const folds = oneRow || column;
-  const badgeKey = [aim ? `${attack?.short}|${enchanting?.short}|${attacks?.length}` : '', tucked.length, ids.length, spent,
+  const badgeKey = [aim ? `${attack?.short}|${enchanting?.short}|${attacks?.length}` : '', covered.length, tucked.length, ids.length, spent,
     marks.map((m) => `${m.key}:${m.value}`).join(), effects.map((e) => e.id).join(), counterButton, counters.map((c) => `${c.key}:${c.value}`).join()].join('/');
   useLayoutEffect(() => {
     const row = badgesRef.current;
@@ -391,7 +398,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       const wide = (column ? parseFloat(style.maxInlineSize) : row.clientWidth) + .5, chip = parseFloat(style.fontSize) * 2.6 + gap;
       // The aim stays out; only a split aim too wide for the badges beside the chip folds like the rest.
       const aim = (item: HTMLElement) => item.hasAttribute('data-aim') && (!item.hasAttribute('data-split') || item.offsetWidth <= (column ? wide : wide - chip));
-      const kept = items.filter((item) => aim(item) || (column && (item.hasAttribute('data-identity') || (!edge && item.hasAttribute('data-choice')))));
+      const kept = items.filter((item) => aim(item) || item.hasAttribute('data-merged') || (column && (item.hasAttribute('data-identity') || (!edge && item.hasAttribute('data-choice')))));
       const rest = items.filter((item) => !kept.includes(item));
       let over: HTMLElement[];
       if (column) {
@@ -433,7 +440,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const overlays = <>
     {/* Badges have one place each, clear of the name line. Bottom-right:
         power/toughness. Lower-left, in one column that starts above the
-        power/toughness line: the seat this card attacks (or the player it
+        power/toughness line: how many cards are merged, the seat this card attacks (or the player it
         is attached to), the stack count, the decision's marks, counters (the
         counter pills open the counter panel), other marks, then how many cards are attached,
         which peek out above it anyway. A
@@ -441,8 +448,11 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         seat owns, a dot in that seat's colour in the top-left corner. */}
     {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
     {card.owner && !edge && <span className={styles.owner} style={{ '--game-owner': `var(--game-seat-${card.owner.tone})` } as CSSProperties} aria-hidden="true" />}
-    {((edge && stats) || aim || tucked.length > 0 || ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats && !edge ? '' : undefined} ref={badgesRef}>
+    {((edge && stats) || covered.length > 0 || aim || tucked.length > 0 || ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats && !edge ? '' : undefined} ref={badgesRef}>
       {edge && statsPill}
+      {covered.length > 0 && <span className={styles.chain} data-merged="" title={`${covered.length + 1} cards merged`} aria-hidden="true">
+        <PlayIcon name="layers" />{covered.length + 1}
+      </span>}
       {aim}
       {ids.length > 1 && <span className={styles.mark} data-identity="">
         <span className={styles.count} aria-hidden="true">{spent ? `${ids.length - spent}/${ids.length}` : `×${ids.length}`}</span>
@@ -473,7 +483,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     data-committed={card.committed || undefined} data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-phased-out={card.phasedOut || undefined} data-attacking={attack ? '' : undefined}
     data-tone={(attack ?? enchanting)?.tone ?? card.onStack?.tone} data-casting={card.onStack?.casting || undefined} data-lifted={lifted || undefined}
     data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
-    style={tucked.length ? { ...style, '--game-tucked': tucked.length } as CSSProperties : style}>
+    style={tucked.length || slivers.length ? { ...style, ...(tucked.length ? { '--game-tucked': tucked.length } : {}), ...(slivers.length ? { '--game-slivers': slivers.length } : {}) } as CSSProperties : style}>
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"
       style={{ '--game-tuck': tucked.length - index } as CSSProperties} />)}
     {children}
@@ -505,7 +515,18 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         onOpen={(half) => play.adapter.openDoor?.(card.id, half)} />}
       {card.faceDown && (peek ? <FaceDownMark /> : <span className={styles.back} aria-hidden="true" />)}
       {size === 'hand' && overlays}
+      {/* Inside the card, so they turn, dim, drag and take the pointer with it. */}
+      {slivers.map((under, i) => <span key={i} className={styles.under} style={{ '--game-under': i + 1 } as CSSProperties} aria-hidden="true">
+        {under.faceDown ? <span className={styles.back} /> : <PlayFaceView face={{ name: '', image: under.face.image ?? null }} textOnly={play.settings.textCards} />}
+      </span>)}
     </div>
+    {/* The keyboard's way to each covered card: in the tab order while its permanent holds focus. */}
+    {size === 'field' && covered.map((under, i) => {
+      const show = (inspect: boolean) => { if (cardRef.current) { if (inspect) play.inspect(card, cardRef.current, i); else play.hover(card, cardRef.current, false, i); } };
+      return <button key={i} type="button" className={styles.reach} onFocus={() => show(false)} onBlur={() => play.hover(null, null)} onClick={() => show(true)}>
+        {[`${coveredName(under)}, merged under ${card.face.name}`, under.tag, ...(under.rules ?? []).map(spokenMana)].filter(Boolean).join('. ')}
+      </button>;
+    })}
     {counterButton && <button type="button" className={styles.corner} aria-label={`Counters on ${card.face.name}`} aria-haspopup="dialog"
       aria-expanded={counting} onClick={(e) => { e.stopPropagation(); editCounters(); }}>
       <PlayIcon name="plus" />

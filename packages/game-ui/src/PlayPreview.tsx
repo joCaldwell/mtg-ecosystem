@@ -108,12 +108,14 @@ function placeBeside(lines: HTMLElement, { left, top, width, floor, bounds, card
 
 /** A large, readable view of the hovered or focused card, placed by PlayTable
  * at its fixed home. Counters and marks sit in a strip under the
- * image, then the attached cards' names as chips: pointing at a chip shows
+ * image, then a block for each card merged under it and the attached cards' names as chips: pointing at either shows
  * that card here until the pointer leaves these lines, and `onHold` keeps the preview open meanwhile. All that is
  * under the image moves beside it when the window ends first. It is not a
  * popover, so host shortcuts keep working on the hovered card. */
-export function PlayPreview({ card, dock, alternate, effects, offers, onHold, onMeasure }: {
+export function PlayPreview({ card, covered, dock, alternate, effects, offers, onHold, onMeasure }: {
   card: PlayCard;
+  /** Which of its covered cards the keyboard is on. */
+  covered?: number | undefined;
   dock: PreviewDock;
   /** Show the other face (Shift held). */
   alternate: boolean;
@@ -126,12 +128,15 @@ export function PlayPreview({ card, dock, alternate, effects, offers, onHold, on
   onMeasure?: ((height: number) => void) | undefined;
 }) {
   const attached = attachmentTree(card);
-  const [focus, setFocus] = useState<string | null>(null);
-  const current = (focus && attached.find((a) => a.id === focus)) || card;
-  const shown = current.face;
-  const face = alternate && current.otherFace ? current.otherFace : shown;
+  // An attached card's id, or the place of a covered one.
+  const [pointed, setFocus] = useState<string | number | null>(null), focus = pointed ?? covered ?? null;
+  const current = attached.find((a) => a.id === focus) ?? card;
+  // A covered card changes the face alone: the lines stay its permanent's.
+  const pile = card.covered ?? [], under = typeof focus === 'number' ? pile[focus] : undefined;
+  const shown = (under ?? current).face;
+  const face = !under && alternate && current.otherFace ? current.otherFace : shown;
   const counters = current.counters ?? [], marks = current.marks ?? [];
-  const stats = current.liveStats ?? current.manualStats;
+  const stats = under ? null : current.liveStats ?? current.manualStats;
   const on = effects?.filter((effect) => effect.cards?.includes(current.id)) ?? [];
   // Only rules text and a stack object's modes, X and costs (card and core text)
   // show mana as symbols; other facts can carry a player's own name.
@@ -144,11 +149,11 @@ export function PlayPreview({ card, dock, alternate, effects, offers, onHold, on
   // A face-down card is the real face for a viewer allowed to see it
   // (CR 708.5), otherwise its back; either way marked with the type line and
   // stats the host states for it face down (a 2/2, or a listed Forest land).
-  const down = current.faceDown;
-  const real = down ? current.hiddenFace : face;
+  const { faceDown: down, hiddenFace } = under ?? current;
+  const real = down ? hiddenFace : face;
   // Drawn as text (text cards, no art, or art that failed or is still being asked for), the face prints the line the image fact stands in for.
   const { textFace, onFail } = useTextFace(real?.image), [artText, setArtText] = useState(false), text = !!real && (textFace(real) || artText);
-  const facts = (current.facts ?? []).filter((fact) => !(text && real === shown && fact === current.imageFact));
+  const facts = (current.facts ?? []).filter((fact) => !(text && real === shown && fact === current.imageFact && !under));
   const frame = useRef<HTMLDivElement>(null), faceBox = useRef<HTMLDivElement>(null), lines = useRef<HTMLDivElement>(null), rows = useRef<HTMLDivElement>(null);
   // While a chip is pointed at, the shorter lines of its card keep the chips where they are.
   const [held, setHeld] = useState<string>();
@@ -167,7 +172,7 @@ export function PlayPreview({ card, dock, alternate, effects, offers, onHold, on
       delete under.dataset.over;
       under.removeAttribute('style');
       const height = element.offsetHeight;
-      if (!focus) onMeasure?.(height);
+      if (focus === null) onMeasure?.(height);
       // Over other choices, the chips leave them the pointer.
       if (stage?.over) under.dataset.over = '';
       const end = stage ? roomUnder(stage, boxAt(dock, width, 0)) : bounds.bottom;
@@ -184,14 +189,14 @@ export function PlayPreview({ card, dock, alternate, effects, offers, onHold, on
   return <div className={styles.preview} aria-hidden="true" data-play-popup="" data-above={dock.above || undefined}
     style={{ left: dock.left, top: dock.top, '--game-preview-w': `${dock.width}px` } as CSSProperties}>
     <div ref={frame} className={styles.frame}>
-      <div ref={faceBox} className={styles.card} data-tapped={current.tapped || undefined}>
+      <div ref={faceBox} className={styles.card} data-tapped={!under && current.tapped || undefined}>
         {real ? <PlayFaceView face={real} textOnly={!!real && textFace(real)} className={styles.face} priority="high" onFail={onFail} onText={setArtText} />
           : <span className={styles.back} />}
-        {real && !text && face === shown && <PlayDoors card={current} />}
+        {real && !under && !text && face === shown && <PlayDoors card={current} />}
         {down && <span className={styles.downMark}>Face-down{shown.typeLine && <small>{shown.typeLine}</small>}</span>}
         {stats && (down || face === shown) && <span className={styles.stats}>{stats}</span>}
       </div>
-      <div ref={lines} className={styles.lines} data-play-preview-lines="" data-held={focus ? '' : undefined}
+      <div ref={lines} className={styles.lines} data-play-preview-lines="" data-held={pointed !== null ? '' : undefined}
         onPointerEnter={() => { if (rows.current) setHeld(getComputedStyle(rows.current).blockSize); onHold?.(true); }} onPointerLeave={() => { setHeld(undefined); setFocus(null); onHold?.(false); }}>
         <div ref={rows} className={styles.rows} style={held ? { minBlockSize: held } : undefined}>
           {current === card && (offers?.length ?? 0) > 0 && <ul className={styles.offers} data-play-offers="">
@@ -201,7 +206,7 @@ export function PlayPreview({ card, dock, alternate, effects, offers, onHold, on
             {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
             {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
           </div>}
-          {!down && current.doors?.some((door) => door.locked) && <ul className={styles.facts} aria-label="Doors">
+          {!current.faceDown && current.doors?.some((door) => door.locked) && <ul className={styles.facts} aria-label="Doors">
             {current.doors.filter((door) => door.locked).map((door) => <li key={door.name}>
               <PlayManaText text={`${door.name}, locked${door.cost ? ` ${door.cost}` : ''}`} />
             </li>)}
@@ -210,9 +215,19 @@ export function PlayPreview({ card, dock, alternate, effects, offers, onHold, on
             {facts.map((fact, i) => <li key={i}>{factText(fact)}</li>)}
           </ul>}
           {on.length > 0 && <PlayEffectLines effects={on} card={current.id} className={styles.effects} />}
-          {current.otherFace && !down && <p className={styles.hint}>{alternate ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}
+          {current.otherFace && !current.faceDown && <p className={styles.hint}>{alternate && !under ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}
         </div>
-        {attached.length > 0 && <ul className={styles.attached} aria-label="Attached">
+        {pile.length > 0 && <ul className={styles.pile} aria-label="Merged" data-play-chips="">
+          {pile.map((part, i) => <li key={i} data-active={focus === i || undefined} onPointerEnter={() => setFocus(i)}>
+            {part.faceDown && !part.hiddenFace ? <span className={styles.thumb}><span className={styles.back} /></span>
+              : <span className={styles.thumb}><PlayFaceView face={{ ...(part.hiddenFace ?? part.face), text: null, typeLine: null, manaCost: null, stats: null }} /></span>}
+            <span className={styles.words}>
+              <b>{(part.hiddenFace ?? part.face).name}{[part.hiddenFace && 'Face-down', part.tag].filter(Boolean).map((tag) => <small key={tag as string}>{tag}</small>)}</b>
+              {part.rules?.map((line, at) => <span key={at}><PlayManaText text={line} /></span>)}
+            </span>
+          </li>)}
+        </ul>}
+        {attached.length > 0 && <ul className={styles.attached} aria-label="Attached" data-play-chips="">
           {attached.map((a) => <li key={a.id} className={styles.chip} data-active={focus === a.id || undefined}
             onPointerEnter={() => setFocus(a.id)}>{a.face.name}</li>)}
         </ul>}

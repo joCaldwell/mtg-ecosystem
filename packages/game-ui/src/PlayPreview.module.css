@@ -40,7 +40,7 @@
   background: var(--game-dialog);
   box-shadow: 0 1.25rem 3rem rgb(0 0 0 / .7);
 }
-.lines[data-beside] > .rows > :first-child, .lines[data-beside] > .rows:empty + .attached { border-block-start: 0; }
+.lines[data-beside] > .rows > :first-child, .lines[data-beside] > .rows:empty + :is(.pile, .attached) { border-block-start: 0; }
 .card {
   --game-w: var(--game-preview-w, 20rem);
   position: relative;
@@ -150,6 +150,28 @@
   font: 750 1.125rem/1 var(--game-sans, system-ui, sans-serif); font-variant-numeric: tabular-nums;
   box-shadow: 0 0 0 2px var(--game-accent, #f2efe6), 0 2px 8px rgb(0 0 0 / .6);
 }
+/* The cards merged under this one: each a block of its own, picture, name and
+   the rules text it gives; pointing at one shows it in the frame. */
+.pile {
+  --game-mana-size: 1em;
+  list-style: none;
+  display: grid;
+  gap: .375rem;
+  margin: 0;
+  padding: .5rem;
+  font-size: .75rem;
+  pointer-events: auto;
+}
+.pile > li { display: flex; align-items: flex-start; gap: .5rem; padding: .375rem .5rem .4375rem; border-radius: .5rem; background: rgb(255 255 255 / .055); cursor: default; }
+.pile > li[data-active] { background: rgb(242 239 230 / .18); }
+/* The art's window in the print. */
+.thumb { position: relative; flex: none; inline-size: 2.125rem; block-size: 1.5625rem; margin-block-start: .0625rem; overflow: hidden; border-radius: .25rem; background: var(--game-raised); }
+.thumb > :not(.back) { inset: -32% auto auto -9%; inline-size: 116%; block-size: auto; aspect-ratio: 488 / 680; --game-face-edge: transparent; }
+.thumb [data-face-text] { display: none; }
+.thumb > .back { border: 0; }
+.words { display: grid; gap: .125rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.words > b { font-weight: 650; color: var(--game-text, #f5f5f5); }
+.words small { margin-inline-start: .5em; font-size: 1em; font-weight: 500; color: var(--game-muted, #b0b0b0); }
 /* Attached cards by name; pointing at one shows it in the frame. */
 .attached {
   list-style: none;
@@ -162,7 +184,7 @@
   pointer-events: auto;
 }
 /* Over the previewed card, its chips would take the pointer from it. */
-.lines[data-over] > .attached { pointer-events: none; }
+.lines[data-over] > :is(.pile, .attached) { pointer-events: none; }
 .chip {
   max-inline-size: 100%;
   padding: .1875rem .5rem;
