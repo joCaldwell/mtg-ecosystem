@@ -7,7 +7,7 @@
 // `vite build` and bypasses the cache; MTG_ENGINE_GATE_NO_CACHE=1 also bypasses.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureFixturesPrepared } from './prepare-fixtures.mjs';
@@ -41,12 +41,27 @@ function walkFiles(dir, prefix = '') {
     });
 }
 
-function matchingRootFiles(dir, pattern, prefix = '') {
+function rootFiles(dir, pattern = null, prefix = '') {
   if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true })
-    .filter(entry => entry.isFile() && pattern.test(entry.name))
-    .map(entry => (prefix ? `${prefix}/${entry.name}` : entry.name))
+  return readdirSync(dir)
+    .filter(name => !pattern || pattern.test(name))
+    .filter(name => {
+      try {
+        return statSync(path.join(dir, name)).isFile();
+      } catch {
+        return false;
+      }
+    })
+    .map(name => (prefix ? `${prefix}/${name}` : name))
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+export function hasDotenvExpansion(pkgDir = defaultPkgDir) {
+  for (const rel of rootFiles(pkgDir, /^\.env(?:\.|$)/)) {
+    const content = readFileSync(path.resolve(pkgDir, rel), 'utf8');
+    if (content.includes('$')) return true;
+  }
+  return false;
 }
 
 function envSnapshot(env) {
@@ -71,13 +86,12 @@ export function computeBuildInputs(pkgDir = defaultPkgDir, env = process.env) {
     ...walkFiles(path.join(pkgDir, 'public'), 'public'),
     ...walkFiles(path.join(pkgDir, 'fixtures/foundations-opening'), 'fixtures/foundations-opening'),
   ];
+  // Hash every regular or symlinked file at the packages/game root (covers
+  // vite/postcss/tailwind/browserslist/tsconfig/package/dotenv files without a list).
+  const gameRootFiles = rootFiles(pkgDir).filter(name => !name.endsWith('.tsbuildinfo'));
   const requiredConfigs = [
-    'index.html',
-    'vite.config.ts',
     'scripts/proxy-policy.ts',
     'scripts/build-web.mjs',
-    'package.json',
-    'package-lock.json',
     'node_modules/vite/package.json',
     '../game-ui/package.json',
     '../game-ui/package-lock.json',
@@ -92,13 +106,9 @@ export function computeBuildInputs(pkgDir = defaultPkgDir, env = process.env) {
     '../game-ui/node_modules/.package-lock.json',
   ].filter(rel => existsSync(path.resolve(pkgDir, rel)));
 
-  const tsconfigs = [
-    ...matchingRootFiles(pkgDir, /^tsconfig(?:\.[^.]+)?\.json$/),
-    ...matchingRootFiles(gameUiDir, /^tsconfig(?:\.[^.]+)?\.json$/, '../game-ui'),
-  ];
-  const dotenvs = matchingRootFiles(pkgDir, /^\.env(?:\.|$)/);
+  const uiTsconfigs = rootFiles(gameUiDir, /^tsconfig(?:\.[^.]+)?\.json$/, '../game-ui');
 
-  const allPaths = [...new Set([...requiredConfigs, ...optionalConfigs, ...tsconfigs, ...dotenvs, ...treeFiles])]
+  const allPaths = [...new Set([...gameRootFiles, ...requiredConfigs, ...optionalConfigs, ...uiTsconfigs, ...treeFiles])]
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
   const files = allPaths.map(rel => ({
@@ -152,9 +162,10 @@ export async function ensureWebBuilt({
   if (!skipFixtures) {
     await ensureFixturesPrepared({ force: noCache, quiet: true });
   }
+  const effectiveBypass = bypassCache || hasDotenvExpansion(pkgDir);
 
-  const preInputs = bypassCache ? null : computeBuildInputs(pkgDir, env);
-  if (!bypassCache && isCurrent(pkgDir, preInputs)) {
+  const preInputs = effectiveBypass ? null : computeBuildInputs(pkgDir, env);
+  if (!effectiveBypass && isCurrent(pkgDir, preInputs)) {
     if (!quiet) console.log('Vite build current (digest match); skipping rebuild.');
     return false;
   }
@@ -169,7 +180,7 @@ export async function ensureWebBuilt({
     process.exit(result.status ?? 1);
   }
 
-  if (!bypassCache) {
+  if (!effectiveBypass && !hasDotenvExpansion(pkgDir)) {
     const postInputs = computeBuildInputs(pkgDir, env);
     const outputs = distOutputs(pkgDir);
     if (outputs && JSON.stringify(preInputs) === JSON.stringify(postInputs)) {

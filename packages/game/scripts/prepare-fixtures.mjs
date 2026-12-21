@@ -26,6 +26,14 @@ export const REQUIRED_FIXTURE_FILES = [
   'presentation.schema.json',
 ];
 
+export function rejectExternalRefs(value) {
+  if (!value || typeof value !== 'object') return;
+  if (typeof value.$ref === 'string' && !value.$ref.startsWith('#')) {
+    throw new Error(`External schema reference is forbidden: ${value.$ref}`);
+  }
+  for (const child of Object.values(value)) rejectExternalRefs(child);
+}
+
 export function collectFixtureInputs(pkgDir = defaultPkgDir) {
   const provenancePath = 'fixtures/foundations-opening/provenance.json';
   const pins = JSON.parse(readFileSync(path.resolve(pkgDir, provenancePath), 'utf8'));
@@ -36,6 +44,7 @@ export function collectFixtureInputs(pkgDir = defaultPkgDir) {
       throw new Error(`Fixture provenance missing required file: ${required}`);
     }
   }
+  rejectExternalRefs(JSON.parse(readFileSync(path.resolve(pkgDir, 'fixtures/foundations-opening/presentation.schema.json'), 'utf8')));
   const fixtureRelPaths = [...new Set([...REQUIRED_FIXTURE_FILES, ...pins.files.map(file => file.path)])]
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .map(file => `fixtures/foundations-opening/${file}`);
@@ -111,6 +120,7 @@ export async function ensureFixturesPrepared({ force = process.env.MTG_ENGINE_GA
   const protocol = JSON.parse(protocolBytes);
   const sdkRoot = new URL('../../game-server/sdk/', import.meta.url);
   const presentationSchema = JSON.parse(await read('presentation.schema.json'));
+  rejectExternalRefs(presentationSchema);
   const presentation = JSON.parse(await read('presentation.json'));
   const opening = JSON.parse(await read('opening-seat0.json'));
   const ajv = new Ajv({ strict: true, allErrors: false, coerceTypes: false, useDefaults: false, removeAdditional: false });

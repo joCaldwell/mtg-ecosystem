@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -52,7 +52,7 @@ function makeSandbox() {
 }
 
 test('build-web cache keys dotenv, game-ui tsconfig and public contents, and passes through Vite CLI args', async () => {
-  const { parseBuildArgs, computeBuildInputs } = await import(new URL('../scripts/build-web.mjs', import.meta.url).href);
+  const { parseBuildArgs, computeBuildInputs, hasDotenvExpansion } = await import(new URL('../scripts/build-web.mjs', import.meta.url).href);
   const parsed = parseBuildArgs(['--mode', 'staging', '--base', '/stage/', '--outDir', 'dist-staging'], {});
   assert.deepEqual(parsed.viteArgs, ['--mode', 'staging', '--base', '/stage/', '--outDir', 'dist-staging']);
   assert.equal(parsed.bypassCache, true);
@@ -63,12 +63,19 @@ test('build-web cache keys dotenv, game-ui tsconfig and public contents, and pas
   try {
     const key = (env = {}) => JSON.stringify(computeBuildInputs(game, env));
     const base = key();
-    write(root, 'packages/game/.env.production.local', 'NODE_ENV=development\n');
+    write(root, 'external.env', 'NODE_ENV=development\n');
+    symlinkSync(path.join(root, 'external.env'), path.join(game, '.env.production.local'));
     const withDotenv = key();
-    assert.notEqual(withDotenv, base, '.env.production.local must invalidate Vite cache');
+    assert.notEqual(withDotenv, base, 'symlinked .env.production.local must invalidate Vite cache');
+    assert.equal(hasDotenvExpansion(game), false);
+    write(root, 'external.env', 'VITE_LABEL=${SITE_LABEL}\n');
+    assert.equal(hasDotenvExpansion(game), true, 'dotenv $ expansion must bypass Vite cache');
+    write(root, 'packages/game/postcss.config.cjs', 'module.exports = {};\n');
+    const withPostcss = key();
+    assert.notEqual(withPostcss, withDotenv, 'root postcss.config.cjs must invalidate Vite cache');
     write(root, 'packages/game-ui/tsconfig.json', '{ "compilerOptions": { "strict": false } }\n');
     const withUiTsconfig = key();
-    assert.notEqual(withUiTsconfig, withDotenv, 'game-ui/tsconfig.json must invalidate Vite cache');
+    assert.notEqual(withUiTsconfig, withPostcss, 'game-ui/tsconfig.json must invalidate Vite cache');
     write(root, 'packages/game/public/robots.txt', 'User-agent: *\nDisallow: /\n');
     assert.notEqual(key(), withUiTsconfig, 'public/ file bytes must invalidate Vite cache');
   } finally {
@@ -76,11 +83,17 @@ test('build-web cache keys dotenv, game-ui tsconfig and public contents, and pas
   }
 });
 
-test('prepare-fixtures rejects provenance missing required fixture inputs', async () => {
+test('prepare-fixtures rejects missing provenance entries and external schema $ref', async () => {
   const { collectFixtureInputs } = await import(new URL('../scripts/prepare-fixtures.mjs', import.meta.url).href);
   const { root, game, fixtures } = makeSandbox();
   try {
     assert.ok(collectFixtureInputs(game).some((row: { path: string }) => row.path.endsWith('presentation.schema.json')));
+    const extSchema = '{"$ref":"./other.json"}';
+    write(root, 'packages/game/fixtures/foundations-opening/presentation.schema.json', extSchema);
+    write(root, 'packages/game/fixtures/foundations-opening/provenance.json', JSON.stringify({
+      files: Object.entries({ ...fixtures, 'presentation.schema.json': extSchema }).map(([filePath, body]) => ({ path: filePath, sha256: sha(body) })),
+    }));
+    assert.throws(() => collectFixtureInputs(game), /External schema reference is forbidden/);
     write(root, 'packages/game/fixtures/foundations-opening/provenance.json', JSON.stringify({
       files: Object.entries(fixtures).filter(([name]) => name !== 'presentation.schema.json').map(([filePath, body]) => ({ path: filePath, sha256: sha(body) })),
     }));
