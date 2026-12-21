@@ -18,8 +18,9 @@ export interface PlayMenuItem {
   /** Opens the table's counter panel for the menu's cards instead of `onSelect`. */
   readonly opens?: 'counters';
   readonly items?: readonly PlayMenuItem[];
-  /** A one-line text entry; Enter submits. */
-  readonly input?: { readonly placeholder: string; readonly initial?: string; readonly submitLabel: string; readonly onSubmit: (value: string) => void };
+  /** A one-line entry; Enter submits. `number` takes a whole number, 0 or
+   * more; `clears` also submits an emptied field, as "". */
+  readonly input?: { readonly number?: boolean; readonly clears?: boolean; readonly placeholder: string; readonly initial?: string; readonly submitLabel: string; readonly onSubmit: (value: string) => void };
 }
 
 export interface PlayMenuTarget {

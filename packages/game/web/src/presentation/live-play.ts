@@ -1,5 +1,5 @@
 import type { SeatResume } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, faceDownAbilityMarks, foretoldMark, handBadge, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
@@ -221,7 +221,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const foretold = object.exile_permission?.designation === 'foretold' ? object.exile_permission.after_turn ?? null : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const linked = exiles.get(object.handle);
-    const goaders = object.designations?.goaders.map(name) ?? [];
+    const goaders = object.designations?.goaders.map(name) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
     const shown = facesOf(object, printed, images);
     const doors = roomDoors(object, printed);
     // The cards beneath the one shown add their abilities to it (CR 702.140e).
@@ -242,9 +242,9 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const owned = object.zone.zone === 'battlefield' && object.owner !== object.controller;
     const lostQualities = object.keyword_changes?.lost_qualities ?? [];
     const facts = [
-      object.designations?.monstrous ? 'Monstrous' : null,
+      object.designations?.monstrous ? MONSTROUS.label : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
-      goaders.length ? `Goaded by ${goaders.join(', ')}` : null,
+      goaded ? goaded.label : null,
       commander ? 'Commander' : null,
       under.length ? `Merged with ${under.map((part) => part.name ?? 'a face-down card').join(', ')}` : null,
       ...added,
@@ -293,12 +293,12 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       counters: counters(object),
       marks: [
         ...faceDownAbilityMarks(object.face_down_abilities),
-        ...(object.designations?.monstrous ? [{ key: 'monstrous', short: 'Monstrous', label: 'Monstrous' }] : []),
+        ...(object.designations?.monstrous ? [MONSTROUS] : []),
         ...(object.designations?.ring_bearer ? [RING_BEARER] : []),
         // CR 717.2b: absent is level 1, which the printed card already shows.
         ...(level !== null ? [classLevelMark(level)] : []),
         ...(object.designations?.prepared ? [PREPARED] : []),
-        ...(goaders.length ? [{ key: 'goaded', short: 'Goaded', label: `Goaded by ${goaders.join(', ')}` }] : []),
+        ...(goaded ? [goaded] : []),
         ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
         // Keywords core says it lost (CR 613.1f), struck through over its printed face.
