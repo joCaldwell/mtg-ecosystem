@@ -77,10 +77,9 @@ pub(super) fn measured_object(
     }
 }
 
-/// CR 608.2h: the printed filter's comparisons with an object's power,
-/// toughness or mana value, read as the step is performed; `copy` (a clone
-/// of `printed`) loses them. Amounts lower from `printed`, whose nodes the
-/// referent account knows.
+/// CR 608.2h: the printed filter's comparisons with a number the step
+/// reads as it is performed; `copy` (a clone of `printed`) loses them.
+/// Amounts lower from `printed`, whose nodes the referent account knows.
 pub(super) fn measured_properties(
     cx: &mut StepCx<'_>,
     printed: &ast::ObjectFilter,
@@ -91,9 +90,9 @@ pub(super) fn measured_properties(
     // read once through `bound_x`; an unbound X stays the announced X.
     let bound = cx.x.is_some();
     let measured = |property: &ast::PropertyConstraint| match &*property.comparison.value {
-        ast::Amount::Attribute(_) => true,
+        ast::Amount::Fixed(_) => false,
         ast::Amount::X(_) => bound,
-        _ => false,
+        _ => true,
     };
     if let Some(properties) = copy.properties.as_mut() {
         properties.retain(|property| !measured(property));
@@ -165,7 +164,14 @@ pub(super) fn pilot_filter_relative(
     relative_player: Option<&PlayerExpr>,
 ) -> Result<Pred, Failure> {
     let controller = printed_controller(cx, printed, relative_player)?;
-    let mut filter = printed.clone();
+    let greatest = crate::operands::greatest_among(printed)?;
+    let mut filter = match &greatest {
+        Some(greatest) => {
+            greatest.check_population()?;
+            greatest.rest.clone()
+        }
+        None => printed.clone(),
+    };
     if controller.is_some() {
         filter.control = None;
         filter.controlled_by = None;
@@ -186,7 +192,14 @@ pub(super) fn pilot_filter_relative(
         .take()
         .map(|clause| crate::operands::zone_change_history(&clause, None, "filter"))
         .transpose()?;
-    let measured = measured_properties(cx, printed, &mut filter, relative_player)?;
+    let measured = match greatest {
+        Some(greatest) => {
+            let property = greatest.property;
+            let value = pilot_amount_relative(cx, &property.comparison.value, relative_player)?;
+            vec![crate::operands::measured_property(property, value)?]
+        }
+        None => measured_properties(cx, printed, &mut filter, relative_player)?,
+    };
     let mut result = lower_filter(&filter, cx.context)?;
     result.0.extend(relation);
     result.0.extend(entered);
