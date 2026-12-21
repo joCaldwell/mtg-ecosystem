@@ -160,12 +160,15 @@ test('a land drop, a cast and its resolution; another player casts from a hidden
   assert.deepEqual(turn.counts, { drawn: 0, lands: 1, spells: 2 });
   assert.deepEqual(turn.played.map((p) => [p.card.name, p.seat]), [['Plain Land', 0], ['Bear', 0], ['Relic', 1]]);
 });
-test('a land played from the graveyard reads as a land play from there', () => {
+test('a land played from the graveyard or the library reads as a land play from there', () => {
   const log = read(view({ objects: [card('g1', 'land', yard())] }), view({ lands: 1, objects: [card('b1', 'land', field)] }));
   assert.deepEqual(lines(log), ['You: Played [Plain Land] from the graveyard']);
   assert.equal(liveLogPanel(log, log.view!, metadata).turns[0]!.counts.lands, 1);
   const both = read(view({ objects: [card('g2', 'land', yard()), card('h2', 'land', hand())] }), view({ lands: 1, objects: [card('b2', 'land', field), card('b3', 'land', field)] }));
   assert.deepEqual(lines(both).sort(), ['You: Played [Plain Land]', 'You: Put [Plain Land] onto the battlefield from the graveyard']);
+  // Core names a card played off the library's top, never seen there.
+  const [c, d] = steps(view(), view({ lands: 1, objects: [card('b4', 'land', field)] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [c!, { ...d!, events: [{ kind: 'moved', from: { zone: 'library', owner: 0 }, to: field, previous: 't', successor: 'b4' }] }])), ['You: Played [Plain Land] from the library']);
 });
 test('core\'s phasing reads where it happened: out before the spell resolves, in under the new turn, as is an upkeep trigger', () => {
   const bear = (extra = {}) => card('b1', 'bear', field, 1, extra), zap = card('g3', 'bolt', yard()), triggered = { ability: { origin: 'intrinsic' as const, index: 0 }, handle: 't', oracle_id: 'alpha', source: null };
@@ -590,8 +593,9 @@ test('a player leaving reads after the life it cost, with the permanents removed
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'life_changed', player: 1, previous: '3', current: '-2' },
     { kind: 'player_left', player: 1, objects: ['l1', 'l2'], permanents: 2 }] }])), ['Seat 2: Lost 5 life (-2)', 'Seat 2: Left the game\u00a0· 2 permanents removed']);
 });
-test('the monarch and the city\'s blessing read once gained', () => {
-  assert.deepEqual(lines(read(view(), view({ players: [seat(0, { monarch: true, citys_blessing: true }), seat(1)] }))), ['You: Became the monarch', "You: Got the city's blessing"]);
+test('the monarch, the city\'s blessing and an emblem read once gained', () => {
+  const emblems = [{ owner: 0, creator: 'alpha', abilities: ['Fly.'] }], players = [seat(0, { monarch: true, citys_blessing: true }), seat(1)];
+  assert.deepEqual(lines(read(view(), view({ players, emblems }), view({ players, emblems }))), ['You: Became the monarch', "You: Got the city's blessing", 'You: Got an emblem from [Alpha]']);
 });
 
 test('rounds keep counting passes around the table after the first player leaves', () => {
