@@ -219,6 +219,7 @@ pub use trace::*;
 pub(crate) mod battlefield_entry;
 mod designations;
 mod emblems;
+mod ring;
 mod linked_returns;
 pub(crate) mod rooms;
 pub use designations::RuleTriggeredAbility;
