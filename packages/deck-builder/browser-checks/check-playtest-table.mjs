@@ -217,8 +217,13 @@ try {
   {
     const hand = await setupLanes(1, 3);
     await act({ type: "opponents", count: 1 });
+    for (const name of ["hexproof", "shroud"]) await act({ type: "toggle-keyword", name, seat: 0 });
     const [stray] = view.session.frame.zones.battlefield, game = "b".repeat(32), sent = { boards: [], launch: null };
-    const refused = (board) => board.battlefield.some((c) => c.handle === stray) ? { state: "refused", refusals: [{ at: { card: stray }, code: "zone_not_allowed" }] } : { state: "supported", launch_ready: true };
+    const refused = (board) => {
+      const refusals = [...(board.battlefield.some((c) => c.handle === stray) ? [{ at: { card: stray }, code: "zone_not_allowed" }] : []),
+        ...board.seats[0].playing.unexplained.map((fact) => ({ at: { player: 0 }, code: { unexplained: { fact } } }))];
+      return refusals.length ? { state: "refused", refusals } : { state: "supported", launch_ready: true };
+    };
     await page.route("**/api/games/board/check", (route) => {
       const { board } = route.request().postDataJSON();
       sent.boards.push(board);
@@ -248,9 +253,12 @@ try {
     await panel.waitFor({ state: "detached" });
     assert.deepEqual(await api("GET"), before, "closing the panel changes nothing");
     await openPanel();
-    const fixed = savedAction(page);
-    await fix.click();
-    await fixed;
+    // The board sends one fact for both keywords: the row still moves on to the second.
+    for (const button of [panel.getByRole("button", { name: "Clear hexproof" }), panel.getByRole("button", { name: "Clear shroud" }), fix]) {
+      const fixed = savedAction(page);
+      await button.click();
+      await fixed;
+    }
     await panel.getByRole("combobox", { name: "Opponent 1 plays" }).click();
     await page.getByRole("option", { name: "Choose a deck…" }).click();
     const decks = page.getByRole("dialog");

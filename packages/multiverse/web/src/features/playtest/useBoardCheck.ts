@@ -42,20 +42,27 @@ export interface BoardCheck {
   /** The answer is not about the board as it is now. */
   checking: boolean;
   retry: () => void;
-  /** What a launch answered, shown as a check's answer is. */
-  answer: (admission: BoardAdmission) => void;
+  /** What a launch of the board `key` answered, shown as a check's answer is
+   * unless the board changed since. */
+  answer: (key: string | null, admission: BoardAdmission) => void;
 }
 /** Asks the engine about the board, again whenever it changes: a newer board
  * drops the older question. No board or server, no question. */
 export function useBoardCheck(board: BoardStart | null, server: string | undefined | null, view: PlaytestView, choices: BoardChoices): BoardCheck {
   const [tries, setTries] = useState(0);
   const key = useMemo(() => board && server !== null ? JSON.stringify([tries, server ?? null, board]) : null, [board, server, tries]);
-  const [last, setLast] = useState<{ key: string | null; rows: readonly FixRow[]; admission: BoardAdmission | null; failed: string | null }>({ key: null, rows: [], admission: null, failed: null });
-  const latest = useRef({ board, server, view, choices });
-  latest.current = { board, server, view, choices };
+  const [last, setLast] = useState<{ key: string | null; admission: BoardAdmission | null; failed: string | null }>({ key: null, admission: null, failed: null });
+  const latest = useRef({ key, board, server });
+  latest.current = { key, board, server };
   const asked = useRef(false);
-  const settle = (key: string, admission: BoardAdmission) => setLast({ key, admission, failed: null,
-    rows: admission.state === "refused" ? admission.refusals.map((refusal) => fixRow(latest.current.view, latest.current.choices, refusal)) : [] });
+  const settle = (key: string, admission: BoardAdmission) => setLast({ key, admission, failed: null });
+  // Read from the table as it is while the answer holds: an edit the board
+  // doesn't show, such as one keyword of two cleared, still changes the fix.
+  const held = useRef<readonly FixRow[]>([]), current = key !== null && last.key === key;
+  const rows = useMemo(() => {
+    if (current) held.current = last.admission?.state === "refused" ? last.admission.refusals.map((refusal) => fixRow(view, choices, refusal)) : [];
+    return held.current;
+  }, [current, last.admission, view, choices]);
   useEffect(() => {
     if (key === null) return;
     const controller = new AbortController();
@@ -66,11 +73,11 @@ export function useBoardCheck(board: BoardStart | null, server: string | undefin
         (error) => {
           if (controller.signal.aborted) return;
           const words = errorWords(error), refused = error instanceof ApiError && error.status >= 400 && error.status < 500;
-          setLast({ key, rows: [], admission: null, failed: refused ? words : "Couldn't check this table. Check your connection and try again." });
+          setLast({ key, admission: null, failed: refused ? words : "Couldn't check this table. Check your connection and try again." });
         });
     }, asked.current ? SETTLE_MS : 0);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [key]);
-  return { key, rows: last.rows, admission: last.admission, failed: last.failed, checking: key !== null && last.key !== key,
-    retry: () => setTries((n) => n + 1), answer: (admission) => { if (key !== null) settle(key, admission); } };
+  return { key, rows, admission: last.admission, failed: last.failed, checking: key !== null && last.key !== key,
+    retry: () => setTries((n) => n + 1), answer: (asked, admission) => { if (asked !== null && asked === latest.current.key) settle(asked, admission); } };
 }

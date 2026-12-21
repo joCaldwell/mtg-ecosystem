@@ -4,6 +4,7 @@ import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../we
 import { playtestActions, type TableHost } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, listedCards, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
+import { fixRow, tableRow } from "../web/src/features/playtest/boardFixes.ts";
 import { boardStart, NO_CHOICES, opponentModes } from "../web/src/features/playtest/boardStart.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
 import { DEFAULT_TOGGLES, decodeToggles, nextTurn, stepBack, stepForward, stepTo } from "../web/src/features/playtest/phaseTrack.ts";
@@ -740,10 +741,11 @@ test("a mid-game table reaches the rules engine whole: what it recorded, what th
   const f = view.session.frame;
   Object.assign(f, { turn: 6, lands_played: 1, phase: "main2" });
   Object.assign(f.player, { temptations: 2, ring_bearer: "big", mana: { R: 1 } });
+  f.effects = [{ id: "e", text: "Can't block", cards: ["gone"], seats: [] }] as never;
   const treasure = { ...cards.treasure, oracle_text: "Sac it.", colors: [], power: null, toughness: null, keywords: [], makers: Array.from({ length: 20 }, (_, n) => `maker${n}`) };
   const choices = { ...NO_CHOICES, removed: new Set(["spare"]) }, before = structuredClone(view), board = boardStart(view.session, { treasure } as never, choices);
   const [you, bot, gone, idle] = board.seats as [any, any, any, any], on = Object.fromEntries(board.battlefield.map((x) => [x.handle, x]));
-  assert.partialDeepStrictEqual(board, { active: 0, turn: 21, step: "postcombat_main", lands_played: 1 });
+  assert.partialDeepStrictEqual(board, { active: 0, turn: 21, step: "postcombat_main", lands_played: 1, unexplained: ["note"] });
   assert.deepEqual(Object.keys(on), ["big", "aura", "odd", "gold", "copy", "hidden", "bot", "boss"], "in timestamp order");
   assert.partialDeepStrictEqual(on, {
     big: { damage: "2", counters: [["+1/+1", "1"]], ring_bearer: true, unexplained: ["power_toughness_set"], ready: true }, aura: { attached_to: { permanent: "big" } },
@@ -754,4 +756,8 @@ test("a mid-game table reaches the rules engine whole: what it recorded, what th
   assert.deepEqual([bot.playing.library.length, gone, idle.playing.life, idle.playing.library.length], [1, "unused", "12", 100], "a seat that does nothing gets lands to draw");
   assert.deepEqual(opponentModes(f, choices), ["bot", "passive", "passive"]);
   assert.deepEqual(view, before);
+  Object.assign(f.objects.big!, { prepared: true, monstrous: true });
+  assert.deepEqual(fixRow(view, choices, { at: { card: "big" }, code: "status_not_allowed" }).fixes.map((x) => x.label), ["Clear prepared", "Clear monstrous"], "the player says which mark is wrong");
+  f.opponents[1]!.monarch = true;
+  assert.deepEqual(tableRow(view)!.fixes.map((x) => x.label), ["You", "Opponent 1", "Opponent 3"], "a monarch who left passes it on");
 });

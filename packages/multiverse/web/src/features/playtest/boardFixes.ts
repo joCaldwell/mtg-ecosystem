@@ -1,5 +1,5 @@
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
-import { engineCounter, engineSeats, hasType, liveSeats, type BoardChoices, type FaceDownKind } from "./boardStart.ts";
+import { engineCounter, engineSeats, hasType, liveSeats, looseEffect, type BoardChoices, type FaceDownKind } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
 import { resolvesInto } from "./playAdapter.ts";
 import { counterLabel, playerState, publicNames, seatName } from "./playModel.ts";
@@ -59,7 +59,11 @@ const seatArg = (s: Subject) => s.seat ? { seat: s.seat } : {};
 const state = (s: Subject) => playerState(s.view, s.seat ?? 0);
 const whose = (s: Subject) => s.seat ? "Their" : "Your";
 const tokenGone = (s: Subject, reason: string): Answer => ({ reason, fixes: s.obj ? [bury(s)] : [] });
-const askFaceDown = (s: Subject, reason: string): Answer => ({
+const askFaceDown = (s: Subject, reason: string): Answer => s.obj?.token && !s.choices.printed.has(s.obj.id) ? {
+  // CR 111.6: a token isn't a card, so nothing the game knows turns one down.
+  reason: "The game can't start with a face-down token.", ask: "Choose a fix",
+  fixes: [{ label: "Turn face up", act: { type: "face-down", ids: [s.obj.id], face_down: false } }, bury(s)],
+} : ({
   reason, ask: "Choose how", fixes: FACE_DOWN_KINDS.map(({ kind, label }) => ({ label, choose: (c) => ({ ...c, faceDown: { ...c.faceDown, [s.id!]: kind } }) })),
 });
 /** A player who is out of the game at once: an opponent may simply be out. */
@@ -68,7 +72,8 @@ const lost = (s: Subject, reason: string, back: Fix | null): Answer => ({
   fixes: [...(back ? [back] : []), ...(s.seat ? [{ label: "Take them out", act: { type: "out" as const, seat: s.seat } }] : [])],
 });
 
-/** The first mark a card can't have, and what clears it. */
+/** A mark a card can't have, and what clears it. The engine doesn't say which
+ * mark it refused, so the player picks when a permanent wears several. */
 function wrongMark(s: Subject): Answer {
   const { obj, view } = s;
   if (!obj) return remove(s, "It has something the rules don't allow.");
@@ -80,13 +85,15 @@ function wrongMark(s: Subject): Answer {
     return loose.length ? { reason: "It can't have these counters here.", fixes: [{ label: "Remove counters", act: dropCounters(obj, loose) }] }
       : remove(s, "It has a mark this card can't have.");
   }
-  if (s.choices.faceDown[obj.id]) return askFaceDown(s, "This card can't be face down that way.");
-  if (obj.face > 0) return { reason: "It can't be on this face.", fixes: [{ label: "Turn to its front", act: { type: "edit", id: obj.id, face: 0 } }] };
-  if ((obj.attached_to || obj.attached_player !== undefined) && !["Aura", "Equipment"].some((type) => hasType(card, type)))
-    return { reason: "Only an Aura or Equipment can be attached.", fixes: [{ label: "Detach", act: { type: "attach", id: obj.id, host: null } }] };
-  if (obj.class_level) return { reason: "It can't have this Class level.", fixes: [{ label: "Clear level", act: { type: "class-level", id: obj.id, level: 1 } }] };
-  if (obj.prepared) return { reason: "This card can't be prepared.", fixes: [{ label: "Clear prepared", act: { type: "prepared", ids, prepared: false } }] };
-  if (obj.monstrous) return { reason: "This card can't be monstrous.", fixes: [{ label: "Clear monstrous", act: { type: "monstrous", ids, monstrous: false } }] };
+  const marks: Answer[] = [];
+  if (obj.face > 0) marks.push({ reason: "It can't be on this face.", fixes: [{ label: "Turn to its front", act: { type: "edit", id: obj.id, face: 0 } }] });
+  if ((obj.attached_to || obj.attached_player !== undefined) && (obj.face_down || !["Aura", "Equipment"].some((type) => hasType(card, type))))
+    marks.push({ reason: "Only an Aura or Equipment can be attached.", fixes: [{ label: "Detach", act: { type: "attach", id: obj.id, host: null } }] });
+  if (obj.class_level) marks.push({ reason: "It can't have this Class level.", fixes: [{ label: "Clear level", act: { type: "class-level", id: obj.id, level: 1 } }] });
+  if (obj.prepared) marks.push({ reason: "This card can't be prepared.", fixes: [{ label: "Clear prepared", act: { type: "prepared", ids, prepared: false } }] });
+  if (obj.monstrous) marks.push({ reason: "This card can't be monstrous.", fixes: [{ label: "Clear monstrous", act: { type: "monstrous", ids, monstrous: false } }] });
+  if (marks.length) return marks.length === 1 ? marks[0]! : { reason: "It has a mark this card can't have.", ask: "Clear one", fixes: marks.flatMap((mark) => mark.fixes) };
+  if (obj.face_down) return askFaceDown(s, "This card can't be face down that way.");
   if (obj.phased_out) return { reason: "It can't be phased out like this.", fixes: [{ label: "Phase in", act: { type: "phasing", ids, phased_out: false } }] };
   return remove(s, "It has a mark this card can't have.");
 }
@@ -114,7 +121,7 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
       fixes: obj ? [{ label: plain ? `Use printed ${printed!.power}/${printed!.toughness}` : "Use the calculated one", act: { type: "edit", id: obj.id, power: null, toughness: null } }] : [] };
   },
   note: (s) => {
-    const notes = (s.view.session.frame.effects ?? []).filter((e) => s.id ? e.cards.includes(s.id) : s.seat !== null ? e.seats.includes(s.seat) : !e.cards.length && !e.seats.length);
+    const notes = (s.view.session.frame.effects ?? []).filter((e) => s.id ? e.cards.includes(s.id) : s.seat !== null ? e.seats.includes(s.seat) : looseEffect(s.view.session.frame, s.choices, e));
     return { reason: `The game can't read your ${notes.length === 1 ? `effect “${notes[0]!.text}”` : "effects"}.`,
       fixes: [{ label: notes.length === 1 ? "Clear effect" : "Clear effects", act: { type: "effect-remove", ids: notes.map((e) => e.id) } }] };
   },
@@ -257,11 +264,19 @@ export function fixRow(view: PlaytestView, choices: BoardChoices, { at, code }: 
     ...(ANSWERS[name as keyof typeof ANSWERS] as (s: Subject, detail: unknown) => Answer)(s, detail),
   };
 }
-/** What no board can say, settled before it is checked: more than four players, or the turn of one who left. */
+/** What no board can say, settled before it is checked: more than four players, or
+ * the turn, monarchy or initiative of one who left. */
 export function tableRow(view: PlaytestView): FixRow | null {
-  const { active } = view.session.frame, others = liveSeats(view.session.frame).slice(1);
+  const { active, opponents } = view.session.frame, live = liveSeats(view.session.frame), others = live.slice(1);
   if (active && !others.includes(active)) return { key: "left", title: seatName(view, active), reason: "They left the game during their turn.", seat: active,
     fixes: [{ label: "Next turn", act: { type: "next-turn" } }] };
+  // CR 726.4, 727.4: another player gets it, and the table doesn't say who.
+  const had = (name: "monarch" | "initiative") => { const at = opponents.findIndex((o) => o.defeated_turn !== null && o[name]); return at < 0 ? null : at + 1; };
+  const monarch = had("monarch"), initiative = had("initiative");
+  if (monarch) return { key: "monarch", title: seatName(view, monarch), reason: "They left the game as the monarch.", ask: "Who is it now?",
+    fixes: live.map((seat) => ({ label: seat ? seatName(view, seat) : "You", act: { type: "designation", name: "monarch", value: true, ...(seat ? { seat } : {}) } })) };
+  if (initiative) return { key: "initiative", title: seatName(view, initiative), reason: "The game can't use the initiative yet.",
+    fixes: [{ label: "Clear initiative", act: { type: "batch", actions: [true, false].map((value) => ({ type: "designation" as const, name: "initiative" as const, value })) } }] };
   return others.length <= 3 ? null : { key: "crowded", title: "This table", reason: "A game has at most three opponents.", ask: "Remove one",
     fixes: others.map((seat) => ({ label: seatName(view, seat), act: { type: "out", seat } })) };
 }

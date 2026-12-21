@@ -128,7 +128,7 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
       if (!mounted.current) return;
       if (game?.state === "active" && admission.state === "supported" && admission.launch_ready) return gameBrowserHost.navigateGame(game.id, opening, game);
       request.current = null;
-      check.answer(admission);
+      check.answer(check.key, admission);
       if (game) games.reload();
     } catch (error) {
       if (!mounted.current) return;

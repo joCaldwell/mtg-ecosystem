@@ -106,6 +106,12 @@ function tokenFacts(token: KnownToken): Token {
 /** A copy of a face-down permanent: a nameless 2/2 (CR 707.2, 708.2a). */
 const NAMELESS: Token = { name: "", legendary: false, snow: false, types: ["creature"], subtypes: [], colors: [], power: "2", toughness: "2", keywords: [], text: "", makers: [] };
 const FACE_DOWN_COPY = "playtest:face-down-copy";
+/** An effect no permanent or player in this game carries: it named none, or
+ * those it named left. One on cards left out of this game goes with them. */
+export function looseEffect(f: Frame, choices: BoardChoices, { cards, seats }: NonNullable<Frame["effects"]>[number]): boolean {
+  if (seats.some((seat) => liveSeats(f).includes(seat)) || cards.some((id) => f.zones.battlefield.includes(id) && !choices.removed.has(id))) return false;
+  return !cards.length || !cards.every((id) => choices.removed.has(id));
+}
 /** The tokens whose facts a board needs: any it does not name is a copy. */
 export const tokenIds = (f: Frame): string[] =>
   [...new Set(f.zones.battlefield.flatMap((id) => f.objects[id]!.token && f.objects[id]!.oracle_id !== FACE_DOWN_COPY ? [f.objects[id]!.oracle_id] : []))].sort();
@@ -213,7 +219,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
     monarch: monarch < 0 ? null : monarch,
     // Timestamp order (CR 613.7); a permanent without one is older than any with.
     battlefield: held("battlefield").sort((a, b) => (f.objects[a]!.timestamp ?? 0) - (f.objects[b]!.timestamp ?? 0)).map(permanent),
-    unexplained: [...noted((effect) => !effect.cards.length && !effect.seats.length),
+    unexplained: [...noted((effect) => looseEffect(f, choices, effect)),
       ...(f.zones.stack.length ? ["on_stack" as const] : []), ...(f.day_night !== "neither" ? ["day_night" as const] : [])],
   };
 }
