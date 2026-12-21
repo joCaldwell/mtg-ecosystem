@@ -24,10 +24,10 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend',forced:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}}}}
     // A spell's mana payment on its produce step: two offered sources on hand objects.
     : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:[...hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})), {candidate:'object',object:hand[2]!.handle}],
-      shape:{shape:'pay',cost:{generic:'2',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[{candidate:2,pays:[{via:'convoke',symbol:'generic'}]}],tapped:[],sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
+      shape:{shape:'pay',anchor:{anchor:'stack',stack:'synthetic-stack'},cost:{generic:'2',colored:['G']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[{candidate:2,pays:[{via:'convoke',symbol:'generic'}]}],tapped:[],sources:[0,1].map(candidate=>({candidate,options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
     // Paying from a board: Plains ×5 (one tapped before), a dual and a Talisman stand-in.
     : mode === 'board' ? {...base,cancel:true,reason:{reason:'mana',source:null},candidates:hand.slice(1).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
-      shape:{shape:'pay',cost:{generic:'2',colored:['B']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[],tapped:[],sources:[0,1,2,3,4,5].map(candidate=>({candidate,
+      shape:{shape:'pay',anchor:{anchor:'stack',stack:'synthetic-stack'},cost:{generic:'2',colored:['B']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[],tapped:[],sources:[0,1,2,3,4,5].map(candidate=>({candidate,
         options: candidate === 5 ? [{outputs:[['C']],reversible:true}, {outputs:[['W'],['B']],effects:[{effect:'damage',amount:'1'}],reversible:false}]
           : [{outputs:candidate === 4 ? [['W'],['B']] : [['W']],reversible:true,...candidate === 4 && {cost:{generic:'0',colored:[]},hybrid:[{colors:['W','B'] as ['W','B']}]}}]})),equivalent:false}}}
     : mode === 'land' ? {...base,reason:{reason:'priority'},shape:pick,candidates:[{candidate:'action',action:{action:'play_land',object:hand[0]!.handle}}]}
@@ -123,7 +123,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   }
   if (mode === 'produce' || mode === 'board') read.state.observation.view.stack = [{handle:'synthetic-stack',spell:catalog.definitions[0].oracle_id,controller:0,cast_complete:false,targets:[]}];
   const taps = mode === 'produce' ? [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }] : [];
-  const plan = { kind: 'plan', stack: 'synthetic-stack', taps, activations: [
+  const plan = { kind: 'plan', anchor: { anchor: 'stack', stack: 'synthetic-stack' }, taps, activations: [
     { source: hand[1]!.handle, option: 0, output: 0 },
     { source: hand[0]!.handle, option: 0, output: 0, color: 'C' }] };
   const advice: Record<string, object> = mode === 'produce' ? { [token]: plan } : mode === 'board' ? {

@@ -13,8 +13,8 @@ const json = value => new Response(JSON.stringify(value), { headers: { 'content-
 test('payment advice is one authenticated read with revision and token in the body', async () => {
   const results = [
     { ...common, advice: { kind: 'none' } },
-    { ...common, advice: { kind: 'answer', stack: 'spell', answer: { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } } } },
-    { ...common, advice: { kind: 'plan', stack: 'spell', taps: [], activations: [{
+    { ...common, advice: { kind: 'answer', anchor: { anchor: 'stack', stack: 'spell' }, answer: { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } } } },
+    { ...common, advice: { kind: 'plan', anchor: { anchor: 'stack', stack: 'spell' }, taps: [], activations: [{
       source: 'lotus', option: 0, output: 1, color: 'G',
     }] }, staged: {
       paid: { covered: false, colored: [false], generic: [], remaining: { generic: '0', colored: ['G'] } },

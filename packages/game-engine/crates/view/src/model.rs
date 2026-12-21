@@ -39,7 +39,7 @@ impl Space for Viewer {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, bound = "")]
 #[schemars(
-    bound = "S: JsonSchema, S::Id: JsonSchema, Candidate<S>: JsonSchema, Reason<S>: JsonSchema"
+    bound = "S: JsonSchema, S::Id: JsonSchema, Candidate<S>: JsonSchema, Reason<S>: JsonSchema, Shape<S>: JsonSchema"
 )]
 pub struct Decision<S: Space> {
     #[serde(rename = "token")]
@@ -47,7 +47,7 @@ pub struct Decision<S: Space> {
     pub player: PlayerId,
     pub reason: Reason<S>,
     pub candidates: Vec<Candidate<S>>,
-    pub shape: Shape,
+    pub shape: Shape<S>,
     /// `Answer::Cancel` is legal: a spell or ability is being put on the
     /// stack, or a mana ability activated, and can still be reversed (CR 734.1).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

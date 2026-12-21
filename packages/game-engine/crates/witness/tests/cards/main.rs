@@ -127,7 +127,16 @@ fn checked_decision_labels(
     };
     let seen = observe(game);
     let decision = seen.decision.as_ref().unwrap();
-    assert_eq!(decision.shape, choice.shape);
+    // The seat's shape names the payment anchor by handle; the rest matches.
+    fn unanchored<S: Space>(shape: Shape<S>) -> Shape {
+        shape
+            .map_anchor(|_| Ok::<_, ()>(PaymentAnchor::Declaration))
+            .unwrap()
+    }
+    assert_eq!(
+        unanchored(decision.shape.clone()),
+        unanchored(choice.shape.clone())
+    );
     assert_eq!(decision.candidates.len(), choice.candidates.len());
     assert_eq!(
         seen.decision_context.as_ref().unwrap().candidates.len(),

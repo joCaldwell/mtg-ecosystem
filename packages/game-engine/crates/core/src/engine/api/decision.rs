@@ -228,6 +228,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             let entry = txn.top()?;
             txn.payment_decision(
                 entry.controller,
+                Some(PaymentAnchor::Stack { stack: entry.id }),
                 txn.mana_due(entry, cast)?,
                 Some(txn.announcement_life_cost(entry)?),
                 None,
@@ -280,7 +281,9 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 1,
             )
         }
-        Frame::ResolutionPayment { payment, .. } => txn.resolution_payment_request(payment)?,
+        Frame::ResolutionPayment { frame, payment } => {
+            txn.resolution_payment_request(frame.stack_id, payment)?
+        }
         Frame::SpecialAction { payment } => txn.special_action_request(payment)?,
         Frame::DeclarationPayment { payment } => txn.declaration_payment_request(payment)?,
         Frame::ManaAbility { activation } => return txn.permanent_mana_request(activation),
