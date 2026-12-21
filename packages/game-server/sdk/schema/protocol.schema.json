@@ -31042,6 +31042,10 @@
           },
           "type": "array"
         },
+        "mana_quiet": {
+          "description": "CR 111.3, 605.4a, 613.1f: a face-up battlefield token without a\ncopied card identity has active recipe text with no static abilities,\ntriggers on tapping for mana, or mana abilities that read power or\ntoughness. Keywords and grants are separate. Absence gives no proof.",
+          "type": "boolean"
+        },
         "mana_template": {
           "allOf": [
             {
@@ -31052,10 +31056,6 @@
         },
         "name": {
           "type": "string"
-        },
-        "quiet": {
-          "description": "CR 111.3, 613.1f, 707.2: the face-up battlefield token has\nactive recipe text with no static or triggered abilities, including\nwhen it copied that text. Keywords and grants are separate.\nAbsence gives no proof.",
-          "type": "boolean"
         }
       },
       "required": [

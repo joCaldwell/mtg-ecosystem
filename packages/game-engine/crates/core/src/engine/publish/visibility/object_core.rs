@@ -1,5 +1,6 @@
 //! Viewer-independent object projection core and ability source metadata.
 use super::*;
+use crate::query::production::{mana_reads_pt, triggers_on_mana_tap};
 
 pub(super) type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>>;
 #[derive(Clone)]
@@ -233,9 +234,13 @@ fn object_core(
         Some(VisibleToken {
             name: token.generated_definition()?.name.clone(),
             keywords: token.generated_definition()?.keywords.clone(),
-            quiet: recipe
+            mana_quiet: recipe
                 && definition.static_abilities.is_empty()
-                && definition.triggered.is_empty(),
+                && !definition.mana_abilities.iter().any(mana_reads_pt)
+                && definition
+                    .triggered
+                    .iter()
+                    .all(|ability| triggers_on_mana_tap(ability, |_| Some(())) == Some(false)),
             mana_template: if recipe
                 && !definition.mana_abilities.is_empty()
                 && copy_exceptions.is_empty()

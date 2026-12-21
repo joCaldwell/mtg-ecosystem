@@ -8,7 +8,7 @@ use mtg_contracts::kir::{
 };
 use mtg_contracts::{
     ActivationCost, CostTerm, CounterPlacementSubject, KeywordAbility, ManaAbility, ManaProduction,
-    ManaReplacementCondition, ObjectCost, StaticEffect,
+    ManaReplacementCondition, ObjectCost, StaticEffect, TriggeredAbility,
 };
 
 /// What the whole battlefield lets a payment change, read once per query.
@@ -55,10 +55,9 @@ pub(crate) fn static_interference(
                 let interferes = match change {
                     Change::GrantAbility { ability } => match ability {
                         // CR 613.1f: a tap can change which recipients qualify.
-                        GrantedAbility::Triggered(ability) => match ability.condition.event() {
-                            Some(event) => mana_tap(event, &mut charge)?,
-                            None => false,
-                        },
+                        GrantedAbility::Triggered(ability) => {
+                            triggers_on_mana_tap(ability, &mut charge)?
+                        }
                         GrantedAbility::Mana(mana) => {
                             reaches_source
                                 || matches!(
@@ -372,10 +371,19 @@ pub(crate) fn pred_reads_pt(filter: &Pred) -> bool {
     })
 }
 
-pub(crate) fn mana_tap(
-    event: &EventPattern,
-    charge: &mut impl FnMut(usize) -> Option<()>,
+/// CR 603.3, 605.1b, 605.4a: a mana tap can trigger immediate production.
+/// Ordinary tap and dies triggers wait for priority after payment.
+pub(crate) fn triggers_on_mana_tap(
+    ability: &TriggeredAbility,
+    mut charge: impl FnMut(usize) -> Option<()>,
 ) -> Option<bool> {
+    match ability.condition.event() {
+        Some(event) => mana_tap(event, &mut charge),
+        None => Some(false),
+    }
+}
+
+fn mana_tap(event: &EventPattern, charge: &mut impl FnMut(usize) -> Option<()>) -> Option<bool> {
     charge(1)?;
     Some(match event {
         EventPattern::BecomesTapped { activator, .. } => activator.is_some(),

@@ -186,6 +186,11 @@ fn payment_advice_after_populate_or_unlock() {
             "any; 0B Bottomless Pool; 0B Island*5",
             "unlock_right 0",
         ),
+        (
+            &[record!("e49b902f-a556-4dab-8928-93caf0a3f609")][..],
+            "any; 0H Spiked Corridor; 0H Grizzly Bears; 0B Mountain*4; 0B Forest*2",
+            "cast 0; pay 2..=5; settle_stack; chk tok 0=3; cast 1",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
