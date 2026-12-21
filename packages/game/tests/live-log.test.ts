@@ -491,6 +491,11 @@ test('face-down cards pair by a shared identity, or as a face-down spell resolvi
   // A prepared card's copy, cast from exile (CR 723.3a).
   const copy = { copied_oracle_id: 'bolt' } as Partial<VisibleObject>;
   assert.deepEqual(lines(read(view({ objects: [card('e3', 'bolt', exile, 0, copy)] }), view({ objects: [card('s5', 'bolt', stack, 0, copy)], stack: [spell('s5')] }))), ['You: Cast a copy of [Zap] from exile']);
+  // Its creation names the copy in exile, or the permanent when the copy is unseen (CR 723.3c).
+  for (const [seen, name] of [[true, 'Zap'], [false, 'Bear']] as const) {
+    const [p, q] = steps(view({ objects: [card('p1', 'bear', field)] }), view({ objects: [card('p1', 'bear', field), ...(seen ? [card('e4', 'bolt', exile, 0, copy)] : [])] }));
+    assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [{ kind: 'prepare_copy_created', creator: 0, source: 'p1', object: 'e4' }] }])), [`You: Created a prepare copy of [${name}]`]);
+  }
   // Another player's foretold card and a flashback: core's move to the stack names each source, one line a cast.
   const g = view({ active: 1, objects: [card('e2', '', exile, 1, down), card('g2', 'bolt', yard(1), 1)] });
   const h = view({ active: 1, objects: [card('s3', 'bolt', stack, 1), card('g2', 'bolt', yard(1), 1)], stack: [spell('s3', 1)] });
