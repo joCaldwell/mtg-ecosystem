@@ -986,8 +986,10 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                                     .and_then(|face| face.triggered.get(units.ability as usize))
                                     .is_some_and(|trigger| {
                                         matches!(
-                                            trigger.condition.pattern(),
-                                            mtg_contracts::kir::EventPattern::ManaSpent { .. }
+                                            trigger.condition.event(),
+                                            Some(
+                                                mtg_contracts::kir::EventPattern::ManaSpent { .. }
+                                            )
                                         )
                                     });
                             start = units.end;

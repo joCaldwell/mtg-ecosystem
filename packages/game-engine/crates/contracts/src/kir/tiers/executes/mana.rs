@@ -46,16 +46,20 @@ pub(super) fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
         return cell("trigger", "mana_spent:units");
     }
     for created in d.mana_abilities.iter().filter_map(creates) {
-        if !d
-            .triggered
-            .get(created)
-            .is_some_and(|a| matches!(a.condition.pattern(), kir::EventPattern::ManaSpent { .. }))
-        {
+        if !d.triggered.get(created).is_some_and(|a| {
+            matches!(
+                a.condition.event(),
+                Some(kir::EventPattern::ManaSpent { .. })
+            )
+        }) {
             return cell("trigger", "mana_spent:missing");
         }
     }
     for (index, a) in d.triggered.iter().enumerate() {
-        let spent = matches!(a.condition.pattern(), kir::EventPattern::ManaSpent { .. });
+        let spent = matches!(
+            a.condition.event(),
+            Some(kir::EventPattern::ManaSpent { .. })
+        );
         let creators = d
             .mana_abilities
             .iter()

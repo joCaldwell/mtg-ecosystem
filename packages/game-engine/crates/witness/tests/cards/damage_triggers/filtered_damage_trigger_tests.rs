@@ -63,7 +63,7 @@ fn grouped_combat_damage_and_stack_capacity_rollback() {
         .iter_mut()
         .find(|d| d.name == "Research Thief")
         .unwrap();
-    let pat = def.triggered[0].condition.pattern().clone();
+    let pat = def.triggered[0].condition.event().unwrap().clone();
     def.triggered[0].condition = TriggerCondition::on(EventPattern::Grouped {
         pattern: Box::new(pat),
         by: EventGroupBy::Recipient,

@@ -340,7 +340,10 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
     let creature = Atom::Type {
         kind: CardKind::Creature,
     };
-    let pattern = ability.condition.pattern();
+    // CR 603.8: a state trigger reads its state, not an event row.
+    let Some(pattern) = ability.condition.event() else {
+        return vec![Capability::StateTriggerV1];
+    };
     let mut caps = vec![];
     if ability.condition.intervening_if().is_some() {
         caps.push(Capability::InterveningIfV1);

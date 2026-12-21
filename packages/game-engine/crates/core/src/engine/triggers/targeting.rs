@@ -160,7 +160,7 @@ fn collect_target_drafts(
                     Ref::AttachedTo => object.attached_to.and_then(AttachmentHost::object),
                     _ => None,
                 };
-                let matched = ability.condition.pattern().alternatives().any(|event| {
+                let matched = ability.condition.event_alternatives().any(|event| {
                     matches!(event, EventPattern::BecomesTarget { object: pred, by, kind }
                             if kind.matches(is_spell)
                                 && player_in(by, Some(actor), object.controller.into())

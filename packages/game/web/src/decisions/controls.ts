@@ -208,7 +208,7 @@ export function candidateOption(
   const saw = [bearer && bearer !== name ? `on ${bearer}` : null, triggerSaw(label, nameOf)].filter(Boolean).join(' ');
   const detail = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
   return {
-    id: String(index), label: name + ordinal + (grantor ? ` (${grantor})` : '') + mana + terms, detail: detail || (c?.candidate === 'object' ? c.object : ''),
+    id: String(index), label: name + ordinal + (grantor ? ` (${grantor})` : '') + mana + terms, detail,
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
     ...(c?.candidate === 'color' ? { color: c.color } : {}),
   };

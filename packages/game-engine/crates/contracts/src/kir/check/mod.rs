@@ -78,7 +78,7 @@ pub struct Env<'a> {
     /// The program's announced target occurrences (CR 601.2c).
     pub targets: &'a [TargetSpec],
     /// The event of a triggered ability (CR 603.2).
-    pub event: Option<&'a TriggerCondition>,
+    pub event: Option<&'a EventPattern>,
     /// CR 601.2h, 602.2b, 118.8: the invocation's cost records exactly one
     /// object, which `Ref::CostResult` reads.
     pub single_cost_object: bool,

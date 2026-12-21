@@ -10,6 +10,7 @@ use kir::{
 mod cda;
 mod combat;
 mod conditions;
+pub(crate) use conditions::state_trigger_condition;
 mod costs;
 mod entry;
 mod entry_copy;

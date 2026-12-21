@@ -117,6 +117,10 @@ pub(super) fn trigger(
     block: usize,
     vars: &VarIds,
 ) -> Result<TriggeredAbility, Failure> {
+    // CR 603.8: a state trigger names no event to qualify.
+    if let Some(state) = events::state(event.0) {
+        return state_trigger(event.0, state, modifiers, effects, condition, block, vars);
+    }
     let your_turn = match modifiers.during {
         None => false,
         Some(ast::TurnOwner::Your) => true,
@@ -142,15 +146,21 @@ pub(super) fn trigger(
         .transpose()?;
     let mut ability = trigger_event(card, event, effects, condition, block, vars)?;
     let TriggerCondition::Event {
-        your_turn: window, ..
-    } = &mut ability.condition;
+        your_turn: window,
+        pattern,
+        match_if,
+        ..
+    } = &mut ability.condition
+    else {
+        return Err(invalid(
+            "abilities.trigger",
+            "event trigger lowered without its event",
+        ));
+    };
     *window = your_turn;
     let Some((nth, per_player)) = occurrence else {
         return Ok(ability);
     };
-    let TriggerCondition::Event {
-        pattern, match_if, ..
-    } = &mut ability.condition;
     if match_if.is_some() {
         return Err(reject("event_gated"));
     }
@@ -178,6 +188,44 @@ pub(super) fn trigger(
         .ok_or_else(|| reject(pattern.reporting_key()))?;
     *match_if = Some(query.compare(kir::Cmp::Exactly, i64::from(nth).into()));
     Ok(ability)
+}
+
+/// CR 603.8: a state trigger of a permanent ("When this has four or more
+/// page counters on it, ..."). Its condition is read as a static rule's is,
+/// over the current game with its controller as "you"; it has no event, so
+/// its effects read no event role. A turn window, ordinal, grouping,
+/// intervening "if" or any other printed field rejects by name.
+fn state_trigger(
+    trigger: &ast::Trigger,
+    state: &ast::TriggerState,
+    modifiers: &ast::TriggerModifiers,
+    effects: &[ast::Sentence],
+    intervening: Option<(&ast::Condition, &[crate::resolution::RefEntry])>,
+    block: usize,
+    vars: &VarIds,
+) -> Result<TriggeredAbility, Failure> {
+    let reject = |what: &str| unsupported("compose.block", format!("trigger:state:{what}"));
+    if let Some(field) = trigger.first_unread_field(&["condition"]) {
+        return Err(reject(field));
+    }
+    if modifiers.during.is_some() || modifiers.occurrence.is_some() || modifiers.grouped {
+        return Err(reject("modifier"));
+    }
+    if intervening.is_some() {
+        return Err(reject("intervening_if"));
+    }
+    let condition = TriggerCondition::State {
+        condition: crate::rules::state_trigger_condition(&state.condition)?,
+    };
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    triggered_effects(&condition, None, effects, block, &mut program, vars)?;
+    Ok(TriggeredAbility {
+        chapter: None,
+        modal: None,
+        functioning_zone: FunctioningZone::Battlefield,
+        condition,
+        program,
+    })
 }
 
 /// The zones one printed triggered ability lowers for, an ability each
@@ -248,36 +296,35 @@ fn trigger_event(
             events::intervening(clause, &pattern, Some(&leaf))
         })
         .transpose();
-    let mut condition = TriggerCondition::Event {
+    let functioning_zone = pattern.functioning_zone().ok_or_else(|| {
+        unsupported(
+            "abilities.trigger",
+            "alternatives differ in functioning zone",
+        )
+    });
+    // CR 113.6m: an effect moving this card "from your graveyard".
+    let graveyard = graveyard_source(&pattern, effects);
+    let object_effect = match effects {
+        [sentence] => events::object_effect(&pattern, sentence, block)?,
+        _ => None,
+    };
+    let condition = TriggerCondition::Event {
         pattern,
-        intervening_if: None,
+        intervening_if: intervening.as_ref().ok().cloned().flatten(),
         match_if,
         once_each_turn: false,
         action_once_each_turn: false,
         your_turn: false,
     };
-    if let Ok(Some(clause)) = &intervening {
-        let TriggerCondition::Event { intervening_if, .. } = &mut condition;
-        *intervening_if = Some(clause.clone());
-    }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    if let [sentence] = effects
-        && let Some(pump) = events::object_effect(condition.pattern(), sentence, block)?
-    {
+    if let Some(pump) = object_effect {
         program.instructions.push(pump);
     } else {
         let clause = intervening.as_ref().ok().and_then(Option::as_ref);
         triggered_effects(&condition, clause, effects, block, &mut program, vars)?;
     }
     intervening?;
-    let functioning_zone = condition.pattern().functioning_zone().ok_or_else(|| {
-        unsupported(
-            "abilities.trigger",
-            "alternatives differ in functioning zone",
-        )
-    })?;
-    // CR 113.6m: an effect moving this card "from your graveyard".
-    let graveyard = graveyard_source(condition.pattern(), effects);
+    let functioning_zone = functioning_zone?;
     let mut ability = TriggeredAbility {
         chapter: None,
         modal: None,
@@ -352,7 +399,15 @@ pub(super) fn finish_printed_trigger(
         once_each_turn,
         action_once_each_turn,
         ..
-    } = &mut ability.condition;
+    } = &mut ability.condition
+    else {
+        // CR 603.8: a state trigger already can't trigger again while it
+        // is pending or on the stack; a printed limit is not read.
+        if once || action_once {
+            return Err(unsupported("compose.block", "trigger:state:limit"));
+        }
+        return Ok(());
+    };
     *once_each_turn = once;
     *action_once_each_turn = action_once;
     Ok(())

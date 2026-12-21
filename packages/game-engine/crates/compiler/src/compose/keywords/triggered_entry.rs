@@ -175,11 +175,12 @@ pub(in crate::compose) fn partner_with(
 /// CR 702.157a, 603.4: each payment creates a copy. CR 113.7a, 608.2h:
 /// the source-copy recipe reads last known copiable values after departure.
 pub(in crate::compose) fn squad(block: u32) -> TriggeredAbility {
-    let mut condition = TriggerCondition::on(EventPattern::self_enters());
-    let TriggerCondition::Event { intervening_if, .. } = &mut condition;
-    *intervening_if = Some(
-        kir::HistoryQuery::paid_cost(mtg_contracts::SQUAD_COST)
-            .compare(kir::Cmp::AtLeast, 1.into()),
+    let condition = TriggerCondition::on_if(
+        EventPattern::self_enters(),
+        Some(
+            kir::HistoryQuery::paid_cost(mtg_contracts::SQUAD_COST)
+                .compare(kir::Cmp::AtLeast, 1.into()),
+        ),
     );
     let count = Amount::CostPayments {
         identity: mtg_contracts::SQUAD_COST.into(),
@@ -319,21 +320,7 @@ fn evolve(block: u32) -> TriggeredAbility {
         )),
         block,
     ));
-    let mut ability = trigger_on(
-        EventPattern::Enters {
-            from: None,
-            created: false,
-            object: Pred(vec![
-                creature(),
-                Atom::ControlledBy {
-                    player: PlayerExpr::you(Context::Triggered),
-                },
-            ]),
-        },
-        program,
-    );
-    let TriggerCondition::Event { intervening_if, .. } = &mut ability.condition;
-    *intervening_if = Some(kir::Cond::All {
+    let intervening = Some(kir::Cond::All {
         conditions: vec![
             kir::Cond::Satisfies {
                 object: Ref::Source,
@@ -349,7 +336,20 @@ fn evolve(block: u32) -> TriggeredAbility {
             },
         ],
     });
-    ability
+    trigger_on_if(
+        EventPattern::Enters {
+            from: None,
+            created: false,
+            object: Pred(vec![
+                creature(),
+                Atom::ControlledBy {
+                    player: PlayerExpr::you(Context::Triggered),
+                },
+            ]),
+        },
+        intervening,
+        program,
+    )
 }
 
 pub(super) fn lower_entry_trigger(
@@ -440,8 +440,5 @@ pub(super) fn lower_entry_trigger(
         "evolve" => return Ok(Some(evolve(block))),
         _ => return Ok(None),
     };
-    let mut ability = trigger_on(pattern, program);
-    let TriggerCondition::Event { intervening_if, .. } = &mut ability.condition;
-    *intervening_if = intervening;
-    Ok(Some(ability))
+    Ok(Some(trigger_on_if(pattern, intervening, program)))
 }

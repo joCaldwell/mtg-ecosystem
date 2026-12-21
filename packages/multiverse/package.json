@@ -15,7 +15,7 @@
     "dev:server": "node --watch src/server.ts",
     "dev:web": "vite",
     "check": "node scripts/run-check.mjs",
-    "build": "node ../game-server/sdk/scripts/build.mjs && tsc --noEmit && tsc -p web --noEmit",
+    "build": "node scripts/run-check.mjs --typecheck",
     "build:web": "node ../game-server/sdk/scripts/build.mjs && vite build",
     "test": "node ../game-server/sdk/scripts/build.mjs && node --test 'test/**/*.test.ts'",
     "install:launcher": "node scripts/install-launcher.mjs",

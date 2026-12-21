@@ -16,6 +16,8 @@
     "resolveJsonModule": true,
     "noEmit": true,
     "skipLibCheck": true,
+    "incremental": true,
+    "tsBuildInfoFile": "generated/tsc-web.tsbuildinfo",
     "types": ["vite/client", "node"]
   },
   "include": ["web/src", "tests", "scripts", "vite.config.ts", "playwright.config.ts"]

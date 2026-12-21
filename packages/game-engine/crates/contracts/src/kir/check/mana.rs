@@ -184,11 +184,7 @@ impl Walk<'_, '_> {
         rule: Option<&crate::ManaUnitRule>,
         kept: bool,
     ) -> Result<(), KirError> {
-        if self
-            .env
-            .event
-            .is_some_and(|event| event.pattern().taps_for_mana())
-        {
+        if self.env.event.is_some_and(|event| event.taps_for_mana()) {
             return if rule.is_none() && !kept && immediate_trigger_mana_output(player, production) {
                 Ok(())
             } else {
@@ -198,11 +194,7 @@ impl Walk<'_, '_> {
         if *player != PlayerExpr::you(self.env.context) {
             return unaudited("unbound mana recipient");
         }
-        if self.env.context == Context::Triggered
-            && !self
-                .env
-                .event
-                .is_some_and(|event| stack_mana_trigger(event.pattern()))
+        if self.env.context == Context::Triggered && !self.env.event.is_some_and(stack_mana_trigger)
         {
             return unaudited("trigger mana origin");
         }

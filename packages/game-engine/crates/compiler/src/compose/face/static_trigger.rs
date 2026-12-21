@@ -192,7 +192,11 @@ pub(super) fn lower_triggered_block(
             // source this lowered event proves.
             let site = control::Site {
                 trigger: Some(control::Trigger {
-                    roles: crate::operands::EventRoles::of(ability.condition.pattern()),
+                    roles: ability
+                        .condition
+                        .event()
+                        .map(crate::operands::EventRoles::of)
+                        .unwrap_or_default(),
                     zone: ability.functioning_zone,
                 }),
                 ..site
@@ -211,7 +215,7 @@ pub(super) fn lower_triggered_block(
                     Context::Triggered,
                     ability.functioning_zone,
                     &ability.program.targets,
-                    Some(&ability.condition),
+                    ability.condition.event(),
                 ),
             )?;
             if block.producer {

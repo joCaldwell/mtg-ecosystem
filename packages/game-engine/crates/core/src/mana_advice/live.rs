@@ -525,7 +525,10 @@ fn stable_production(
                 for ability in rows.triggered {
                     work.charge(1)?;
                     if functions_in(ability.functioning_zone, &object.zone)
-                        && mana_tap(ability.condition.pattern(), &mut |steps| work.charge(steps))?
+                        && match ability.condition.event() {
+                            Some(event) => mana_tap(event, &mut |steps| work.charge(steps))?,
+                            None => false,
+                        }
                     {
                         return Some(false);
                     }
@@ -536,7 +539,10 @@ fn stable_production(
             work.charge(1)?;
             match &grant.ability {
                 GrantedAbility::Triggered(ability)
-                    if mana_tap(ability.condition.pattern(), &mut |steps| work.charge(steps))? =>
+                    if match ability.condition.event() {
+                        Some(event) => mana_tap(event, &mut |steps| work.charge(steps))?,
+                        None => false,
+                    } =>
                 {
                     return Some(false);
                 }

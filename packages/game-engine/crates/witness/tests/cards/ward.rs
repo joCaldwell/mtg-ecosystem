@@ -63,7 +63,12 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
     let ward_idx = |d: &Definition| {
         d.triggered
             .iter()
-            .position(|t| matches!(t.condition.pattern(), EventPattern::BecomesTarget { .. }))
+            .position(|t| {
+                matches!(
+                    t.condition.event(),
+                    Some(EventPattern::BecomesTarget { .. })
+                )
+            })
             .unwrap()
     };
     let mut guard = mtg_witness::lower(TOMAKUL_HONOR_GUARD);
