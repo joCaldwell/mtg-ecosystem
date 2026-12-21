@@ -15,8 +15,7 @@
     }
   },
   "peerDependencies": {
-    "react": ">=19 <20",
-    "react-dom": ">=19 <20"
+    "react": ">=19 <20"
   },
   "scripts": {
     "check": "node scripts/run-check.mjs",
@@ -26,9 +25,7 @@
   },
   "devDependencies": {
     "@types/react": "19.3.0",
-    "@types/react-dom": "19.3.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1",
     "typescript": "6.0.3"
   },
   "sideEffects": [

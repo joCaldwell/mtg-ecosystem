@@ -1,12 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
 import { FloatPanel } from './FloatPanel.tsx';
 import { usePlay } from './play-context.ts';
 import { useDismiss } from './play-dismiss.ts';
 import { useDrop } from './play-drag.tsx';
 import type { PlayCard, PlayZone } from './play-model.ts';
 import { PlayEffectArt } from './PlayEffects.tsx';
-import { FOLD_AT, foldRows, PlayStackArrows, seatStyle, stackLabel, stackLine, stackName, useRetry, type PlayStackOrder } from './PlayStack.tsx';
+import { FOLD_AT, foldRows, seatStyle, stackLabel, stackLine, stackName, useRetry, type PlayStackOrder } from './PlayStack.tsx';
 import { TableBarButton, TableBarIcon } from './TableBar.tsx';
 import styles from './PlayStackButton.module.css';
 
@@ -24,16 +23,17 @@ function owned(card: PlayCard): string {
   return what ? `${info.controller}: ${what}` : info.controller;
 }
 
-/** The stack's button, drawn into the top bar's room for it (`slot`, a
- * TableBarStack). It shows the top object's art, ringed in its controller's
+/** What the open preview points at: PlayTable draws its target arrows. */
+export interface StackPeek { readonly source: RefObject<HTMLElement | null>; readonly shown: string | null }
+
+/** The stack's button, which the host puts in its top bar's room for it
+ * (PlayTable's `stackSlot`). It shows the top object's art, ringed in its controller's
  * colour and round for an ability, and the count; with nothing on the stack,
  * a plain glyph. Pointing at it or focusing it previews every object and
  * draws the target arrows of the one pointed at, else the top one's; a press
  * opens the whole stack (PlayStack) in the side drawer and closes it again.
  * A card dropped on it goes on the stack, where the host allows it. */
-export function PlayStackButton({ slot, table, zone, order, open, list, button, action, onToggle }: {
-  slot: HTMLElement;
-  table: RefObject<HTMLElement | null>;
+export function PlayStackButton({ zone, order, open, list, button, action, onPeek, onToggle }: {
   zone: PlayZone;
   /** Objects the viewer is ordering: they count, and lead the preview. */
   order?: PlayStackOrder | null | undefined;
@@ -44,6 +44,8 @@ export function PlayStackButton({ slot, table, zone, order, open, list, button, 
   button: RefObject<HTMLButtonElement | null>;
   /** The preview's own command, such as the playtester's "Resolve top". */
   action?: ReactNode;
+  /** The preview's object in view, null as it closes. */
+  onPeek: (peek: StackPeek | null) => void;
   onToggle: (keyboard: boolean) => void;
 }) {
   const play = usePlay(), drop = useDrop({ zone: zone.id }, false);
@@ -63,7 +65,7 @@ export function PlayStackButton({ slot, table, zone, order, open, list, button, 
     if (!button.current?.matches(':focus-visible') && !panel.current?.querySelector(':focus-visible')) setPeeked(false);
   });
   const id = useId();
-  return createPortal(<div ref={drop.ref} className={styles.slot} {...drop.state} data-play-stack-button="" data-open={open || undefined} data-wants={wants || undefined}>
+  return <div ref={drop.ref} className={styles.slot} {...drop.state} data-play-stack-button="" data-open={open || undefined} data-wants={wants || undefined}>
     <TableBarButton ref={(element) => { button.current = element; }} className={styles.button} label={`${stackLabel(count)}${top ? `: ${topName(top)} on top` : ''}${wants ? ', choice waiting' : ''}`}
       title={count ? '' : 'Stack'} badge={count || undefined} aria-expanded={open} aria-controls={open ? list : undefined} aria-describedby={peeked ? id : undefined}
       icon={<span className={styles.face} data-stack-top={top?.id}><Tile key={top?.face.art ?? top?.face.image} card={top} /></span>}
@@ -72,9 +74,9 @@ export function PlayStackButton({ slot, table, zone, order, open, list, button, 
       // Focus handed back by the drawer or the preview must not open it again.
       onFocus={(e) => { if (e.currentTarget.matches(':focus-visible') && !e.relatedTarget?.closest('[data-play-stack], [data-play-peek]')) peek(); }}
       onClick={(e) => { stop(); onToggle(e.detail === 0); }} />
-    {peeked && button.current && <StackPreview root={panel} id={id} button={button.current} table={table} cards={cards} order={order?.cards.length ?? 0} action={action}
+    {peeked && button.current && <StackPreview root={panel} id={id} button={button.current} onPeek={onPeek} cards={cards} order={order?.cards.length ?? 0} action={action}
       onClose={() => { stop(); setPeeked(false); }} onEnter={stop} onLeave={leave} />}
-  </div>, slot);
+  </div>;
 }
 
 const topName = (card: PlayCard) => [stackName(card), [card.onStack?.kind, card.onStack?.copy && 'copy'].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
@@ -89,11 +91,11 @@ function Tile({ card }: { card: PlayCard | undefined }) {
   return <PlayEffectArt key={retry.attempt} image={image} onError={retry.error} className={`${styles.tile} ${card.onStack?.ability ? styles.round : ''}`} style={seatStyle(card.onStack?.tone)} />;
 }
 
-function StackPreview({ root, id, button, table, cards, order, action, onClose, onEnter, onLeave }: {
+function StackPreview({ root, id, button, onPeek, cards, order, action, onClose, onEnter, onLeave }: {
   root: RefObject<HTMLDivElement | null>;
   id: string;
   button: HTMLElement;
-  table: RefObject<HTMLElement | null>;
+  onPeek: (peek: StackPeek | null) => void;
   /** Every object, the first to resolve first. */
   cards: readonly PlayCard[];
   /** How many of them the viewer is still ordering. */
@@ -128,23 +130,22 @@ function StackPreview({ root, id, button, table, cards, order, action, onClose, 
   const top = cards[order] ?? cards[0]!, stack = cards.slice(order + 1);
   const rows = [...cards.slice(0, order).map((card) => ({ card, ids: [card.id] })), ...order < cards.length ? [{ card: top, ids: [top.id] }] : [], ...foldRows(stack, cards.length - order >= FOLD_AT)];
   const shown = cards.some((card) => card.id === pointed) ? pointed : top.id;
-  return <>
-    <FloatPanel panelRef={root} className={styles.preview} data-play-peek="" role="group" aria-label="On the stack" prefer="below" layoutKey={rows.map(({ card }) => card.id).join()}
-      source={() => {
-        const box = button.getBoundingClientRect(), bar = button.closest('header')?.getBoundingClientRect() ?? box;
-        // FloatPanel stands 8px off its source.
-        return { left: box.left, right: box.right, top: box.top, bottom: bar.bottom + UNDER_BAR - 8 };
-      }}
-      onPointerEnter={onEnter} onPointerLeave={(e) => { setPointed(null); if (e.pointerType !== 'touch') onLeave(); }}
-      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
-      <ul id={id} className={styles.rows} data-long={rows.length > LONG_AT || undefined}>
-        {rows.map(({ card, ids }) => <li key={card.id} className={styles.row} style={seatStyle(card.onStack?.tone)} data-play-id={card.id} data-shown={card.id === shown || undefined}
-          onPointerEnter={() => setPointed(card.id)}><PreviewRow card={card} count={ids.length} /></li>)}
-      </ul>
-      {action && <div className={styles.action}>{action}</div>}
-    </FloatPanel>
-    {table.current && createPortal(<PlayStackArrows table={table} source={root} cards={cards} shown={[shown]} />, table.current)}
-  </>;
+  useLayoutEffect(() => onPeek({ source: root, shown }), [root, shown, onPeek]);
+  useLayoutEffect(() => () => onPeek(null), [onPeek]);
+  return <FloatPanel panelRef={root} className={styles.preview} data-play-peek="" role="group" aria-label="On the stack" prefer="below" layoutKey={rows.map(({ card }) => card.id).join()}
+    source={() => {
+      const box = button.getBoundingClientRect(), bar = button.closest('header')?.getBoundingClientRect() ?? box;
+      // FloatPanel stands 8px off its source.
+      return { left: box.left, right: box.right, top: box.top, bottom: bar.bottom + UNDER_BAR - 8 };
+    }}
+    onPointerEnter={onEnter} onPointerLeave={(e) => { setPointed(null); if (e.pointerType !== 'touch') onLeave(); }}
+    onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
+    <ul id={id} className={styles.rows} data-long={rows.length > LONG_AT || undefined}>
+      {rows.map(({ card, ids }) => <li key={card.id} className={styles.row} style={seatStyle(card.onStack?.tone)} data-play-id={card.id} data-shown={card.id === shown || undefined}
+        onPointerEnter={() => setPointed(card.id)}><PreviewRow card={card} count={ids.length} /></li>)}
+    </ul>
+    {action && <div className={styles.action}>{action}</div>}
+  </FloatPanel>;
 }
 
 function PreviewRow({ card, count }: { card: PlayCard; count: number }) {

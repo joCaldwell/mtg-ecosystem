@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useState, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { effectBoard, effectLine, focusStack, panelNames, PlayEffects, PlayLog, type PlayEffect, type PlayTableModel } from '@multiverse/game-ui';
 import type { LiveLogPanel } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
@@ -45,7 +46,8 @@ export function useLiveDrawers({
   const [hot, setHot] = useState<string | null>(null);
   const [keysOpen, setKeysOpen] = useState(false);
   // The bar's room for the stack's button, which PlayTable fills.
-  const [stackSlot, setStackSlot] = useState<HTMLElement | null>(null);
+  const [stackRoom, setStackRoom] = useState<HTMLElement | null>(null);
+  const stackSlot = (button: ReactNode) => stackRoom && createPortal(button, stackRoom);
   const [alternate, setAlternate] = useState(false);
 
   // Esc takes back one local step: a staged source, a pick, a pair, an
@@ -124,6 +126,6 @@ export function useLiveDrawers({
     logBar: { open: logOpen, id: logId, onToggle: () => { if (!logOpen) { setEffectsOpen(false); setHot(null); } setLogOpen(!logOpen); } },
     effectsBar: { count: effects.length, open: effectsOpen, id: effectsId, onToggle: () => { setEffectsOpen(!effectsOpen); setHot(null); } },
     openEffects: () => setEffectsOpen(true),
-    keysOpen, setKeysOpen, alternate, stackSlot, setStackSlot,
+    keysOpen, setKeysOpen, alternate, stackSlot, setStackRoom,
   };
 }

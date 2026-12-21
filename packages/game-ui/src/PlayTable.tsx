@@ -9,8 +9,8 @@ import type { PlayReveal } from './PlayRevealNotice.tsx';
 import { TableVoid } from './TableVoid.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayHorizon } from './PlayHorizon.tsx';
-import type { PlayStackDot, PlayStackOrder } from './PlayStack.tsx';
-import { PlayStackButton } from './PlayStackButton.tsx';
+import { PlayStackArrows, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
+import { PlayStackButton, type StackPeek } from './PlayStackButton.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
 import mana from './PlayMana.module.css';
 import { joinRows } from './play-fit.ts';
@@ -41,8 +41,9 @@ export interface PlayTableProps {
   /** Objects the viewer is putting on the stack in an order they choose:
    * shown above the stack's top, first to resolve first. */
   stackOrder?: PlayStackOrder | null | undefined;
-  /** Where the host's top bar keeps room for the stack's button (TableBarStack). */
-  stackSlot?: HTMLElement | null | undefined;
+  /** Puts the stack's button in the room the host's top bar keeps for it (a
+   * portal into TableBarStack's element). */
+  stackSlot?: ((button: ReactNode) => ReactNode) | undefined;
   /** A control in the stack section's header and its button's preview, such as "Resolve top". */
   stackAction?: ReactNode;
   /** The live table's pass dots in the stack header, in priority order. */
@@ -106,6 +107,7 @@ export interface PlayStage {
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
   label = 'Table', stackSlot, stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   const root = useRef<HTMLDivElement>(null), stageRef = useRef<HTMLDivElement>(null), listedRef = useRef<PlayZone | null>(null);
+  const [peek, setPeek] = useState<StackPeek | null>(null);
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
   const adapter = useMemo(() => guardAdapter(host, actable), [host, actable]);
@@ -244,8 +246,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         menuItems={menuItems} pendingCounters={pendingCounters} openCounters={openCounters} refocus={refocus} setMenu={setMenu}
         counters={counters} counterCard={counterCard} setCounters={setCounters} adapter={adapter} model={model}
         alternate={alternate} hold={hold} setFrameHeight={setFrameHeight} />
+      {peek && stack && <PlayStackArrows table={root} source={peek.source} cards={[...stack.cards, ...stackOrder?.cards ?? []]} shown={[peek.shown]} />}
     </div>
-    {stackSlot && stack && <PlayStackButton slot={stackSlot} table={root} zone={stack} order={stackOrder} open={Boolean(listed)} list={listId} button={stackButton} action={stackAction}
-      onToggle={(keyboard) => { focusList.current = keyboard && !listed; setListOpen(!listed); }} />}
+    {stack && stackSlot?.(<PlayStackButton zone={stack} order={stackOrder} open={Boolean(listed)} list={listId} button={stackButton} action={stackAction}
+      onPeek={setPeek} onToggle={(keyboard) => { focusList.current = keyboard && !listed; setListOpen(!listed); }} />)}
   </PlayContext.Provider>;
 }

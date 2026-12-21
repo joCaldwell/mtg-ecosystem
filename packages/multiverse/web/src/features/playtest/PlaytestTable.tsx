@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departStack, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
@@ -79,7 +80,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const rollButton = useRef<HTMLButtonElement>(null);
   const [throwState, setThrowState] = useState<"rolling" | "landed" | null>(null);
   // The bar's room for the stack's button, which PlayTable fills.
-  const [stackSlot, setStackSlot] = useState<HTMLElement | null>(null);
+  const [stackRoom, setStackRoom] = useState<HTMLElement | null>(null);
   const [dialog, setDialog] = useState<Dialogs>(null),
     [rolls, setRolls] = useState<TableRoll[]>([]),
     [alternate, setAlternate] = useState(false),
@@ -528,7 +529,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   })();
   return (
     <GameSurface className={styles.page} data-toast-rail="">
-      <PlaytestBar view={v} stackSlot={setStackSlot} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={deck.deck.revision}
+      <PlaytestBar view={v} stackSlot={setStackRoom} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={deck.deck.revision}
         side={side} effects={model.effects?.length ?? 0} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
         onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}
         settings={settings} onSettings={setSettings} toggles={toggles} onToggles={setToggles}
@@ -544,7 +545,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         <PlayTable key={game}
           label="Playtest table"
           turn={`${f.turn}:${f.active}`}
-          stackSlot={stackSlot}
+          stackSlot={(button) => stackRoom && createPortal(button, stackRoom)}
           stackAction={f.zones.stack.length ? <TableAction disabled={busy} onClick={() => play.resolve([f.zones.stack.at(-1)!])}>Resolve top</TableAction> : undefined}
           rollNotice={rollNotice}
           revealNotice={revealNotice}

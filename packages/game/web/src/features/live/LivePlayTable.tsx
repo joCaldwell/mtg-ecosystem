@@ -425,7 +425,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onCancelFull={autopilot.fullTurn === view.turn.number ? () => autopilot.setFullTurn(null) : null}
       manaWarning={manaWarning} onManaWarningChange={onManaWarningChange}
       moveSound={moveSound} onMoveSoundChange={onMoveSoundChange}
-      stackSlot={drawers.setStackSlot} log={drawers.logBar}
+      stackSlot={drawers.setStackRoom} log={drawers.logBar}
       effects={drawers.effectsBar}
       effectMarks={effectMarks} onEffectMarksChange={onEffectMarksChange} rows={rows} onRowsChange={onRowsChange}
       cardMarks={cardMarks} onCardMarksChange={onCardMarksChange} textCards={textCards} onTextCardsChange={onTextCardsChange}
