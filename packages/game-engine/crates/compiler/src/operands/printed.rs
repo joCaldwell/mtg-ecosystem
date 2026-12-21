@@ -24,6 +24,16 @@ pub(crate) fn lower_linked_card_filter(filter: &ast::ObjectFilter) -> Result<Pre
     lower_printed_filter(filter, PrintedSite::LinkedCard)
 }
 
+/// CR 107.3a, 607.2d, 608.2c: a card picked at resolution among cards an
+/// earlier step showed. "The chosen type" is the source's linked entry
+/// choice, and a comparison can read the X announced for this object.
+pub(crate) fn lower_picked_card_filter(
+    filter: &ast::ObjectFilter,
+    announced: bool,
+) -> Result<Pred, Failure> {
+    lower_printed_filter(filter, PrintedSite::PickedCard { announced })
+}
+
 /// CR 601.2i, 607.2d, 707.10: cast and copy triggers read frozen
 /// spell characteristics and the observing source's linked choice.
 pub(crate) fn lower_cast_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
@@ -68,6 +78,7 @@ pub(crate) fn lower_stack_control(
 enum PrintedSite {
     Card { announced: bool },
     LinkedCard,
+    PickedCard { announced: bool },
     Cast,
     StackTarget,
 }
@@ -89,8 +100,10 @@ fn printed_terms(
     depth: usize,
 ) -> Result<(Pred, bool), Failure> {
     use ast::PropertyConstraintProperty::{ManaValue, Power, Toughness};
-    let source_choice = matches!(site, PrintedSite::LinkedCard | PrintedSite::Cast)
-        && !crate::references::in_quoted();
+    let source_choice = matches!(
+        site,
+        PrintedSite::LinkedCard | PrintedSite::PickedCard { .. } | PrintedSite::Cast
+    ) && !crate::references::in_quoted();
     let spell = matches!(site, PrintedSite::Cast | PrintedSite::StackTarget);
     let mut needs_creature = false;
     if spell {
@@ -162,7 +175,10 @@ fn printed_terms(
     }
     // Context only names "you" for a control atom, which is rejected above.
     let terms = FilterSite {
-        announced: matches!(site, PrintedSite::Card { announced: true }),
+        announced: matches!(
+            site,
+            PrintedSite::Card { announced: true } | PrintedSite::PickedCard { announced: true }
+        ),
         source_choice,
         ..FilterSite::new(PlayerExpr::you(Context::Spell))
     };

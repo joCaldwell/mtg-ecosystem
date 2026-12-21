@@ -27,12 +27,13 @@ fn reject(detail: &str) -> Failure {
     step("reveal", detail)
 }
 
-/// CR 401.1, 608.2c, 608.2h: the revealing player's own top N cards. For a
-/// target's owner, resolve "their" through the account even after a shuffle.
+/// CR 401.1, 608.2c, 608.2h: the revealing player's own top N cards, or your
+/// own top X. For a target's owner, resolve "their" through the account even
+/// after a shuffle.
 fn library_prefix(
     cx: &mut StepCx<'_>,
     reveal: &ast::EffectReveal,
-) -> Result<(PlayerExpr, u32), Failure> {
+) -> Result<(PlayerExpr, kir::Amount), Failure> {
     let ast::ObjectRef::LibraryCards(prefix) = reveal.what.as_ref() else {
         return Err(reject("library_prefix"));
     };
@@ -41,11 +42,9 @@ fn library_prefix(
         count,
         of,
     } = prefix.as_ref();
-    let (ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top, ast::Amount::Fixed(count)) =
-        (position, count.as_ref())
-    else {
+    if *position != ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top {
         return Err(reject("library_prefix"));
-    };
+    }
     let ast::ZoneRef {
         zone: ast::Zone::Library,
         owner,
@@ -77,10 +76,7 @@ fn library_prefix(
         }
         _ => return Err(reject("library_owner")),
     };
-    let count = u32::try_from(count.value)
-        .ok()
-        .filter(|n| *n > 0)
-        .ok_or_else(|| reject("count"))?;
+    let count = look::prefix_count(cx, &player, count)?;
     Ok((player, count))
 }
 
@@ -497,7 +493,7 @@ pub(crate) fn until_put(
             viewer: you.clone(),
             source: kir::InspectSource::LibraryTop {
                 player,
-                count: reveal.count,
+                count: kir::Amount::fixed(i64::from(reveal.count)),
                 until: Some(kir::RevealUntil {
                     filter,
                     found: found.id(),
@@ -573,11 +569,10 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         return Err(reject("unlowered"));
     };
     let hand = matches!(source, kir::InspectSource::Hand { .. });
-    let prefix = matches!(source, kir::InspectSource::LibraryTop { .. });
     let var = cx.vars.bind().hold();
     crate::references::inspected(step, var, owner, hand);
-    if prefix {
-        crate::references::inspected_prefix(var);
+    if let kir::InspectSource::LibraryTop { count, .. } = &source {
+        crate::references::inspected_prefix(var, count);
     }
     Ok(Instruction::Kernel {
         node: Node::Inspect {
