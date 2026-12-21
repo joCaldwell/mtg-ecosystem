@@ -1,6 +1,6 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import type { PlayAmount, PlayBadge, PlayCard, PlayStackDot } from '@multiverse/game-ui';
-import { seatHandle, type View } from './live-play.ts';
+import { seatHandle, type View } from './live-printings.ts';
 
 type Zone = Extract<VisibleTableEvent, { kind: 'moved' }>['to'];
 type Counter = Extract<VisibleTableEvent, { kind: 'counters_changed' }>['counter'];

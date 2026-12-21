@@ -6,7 +6,7 @@ import { addYield, autoPassStep, dropRule, hostPassStops, hostYield, putRule, ty
 import { emptyTableDraft, offeredPass, tableAnswer, type TableDraft } from '../../decisions/table-choice.ts';
 import type { CommandSnapshot } from '../../session/command.ts';
 import { passLabel } from '../../presentation/your-move.ts';
-import type { PrintedSource, View } from '../../presentation/live-play.ts';
+import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { PassOffer } from './LiveBar.tsx';
 import { liveThumb } from './live-media.tsx';
 import { canonical, nothingToChoose, sourceName, type Move, type TableRules } from './live-table-model.ts';

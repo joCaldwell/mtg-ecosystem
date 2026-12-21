@@ -1,5 +1,8 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { attachmentTree, type PlayCandidate, type PlayCard, type PlayEffect } from './play-model.ts';
+import type { PlayCandidate } from './play-adapter.ts';
+import type { PlayEffect } from './play-effect-model.ts';
+import { attachmentTree } from './play-groups.ts';
+import type { PlayCard } from './play-model.ts';
 import { PlayBadgeView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectLines } from './PlayEffects.tsx';
 import { PlayManaText } from './PlayMana.tsx';

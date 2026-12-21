@@ -43,7 +43,7 @@ for arg in "$@"; do
     if [ -n "$test_name" ]; then
         tests=$((tests + 1))
         case $test_name in
-            cards|rules|recovery|host|printed_decoder|field_inventory) unique_tests=$((unique_tests + 1)) ;;
+            cards|rules|recovery|host|printed_decoder) unique_tests=$((unique_tests + 1)) ;;
         esac
     fi
     previous=$arg

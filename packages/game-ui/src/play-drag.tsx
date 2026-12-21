@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { usePlay } from './play-context.ts';
-import { decodeHandles, type PlayPlace } from './play-model.ts';
+import { decodeHandles } from './play-groups.ts';
+import type { PlayPlace } from './play-model.ts';
 import styles from './play-drag.module.css';
 
 /** What a drop target tells the drag (useDrop registers one per target). */

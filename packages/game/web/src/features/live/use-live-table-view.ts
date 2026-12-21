@@ -5,7 +5,8 @@ import { seatHandle, type TableDraft, type TablePick } from '../../decisions/tab
 import type { TablePairing } from '../../decisions/table-pairing.ts';
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { heldSeat } from '../../presentation/live-beats.ts';
-import { decisionImage, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
+import type { LiveTableModel } from '../../presentation/live-play.ts';
+import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
 import { withAttackers, withCurrent, withMove, withPairs, withSlotMarks, withTapped, type Move } from './live-table-model.ts';
 import type { LivePayment } from './use-live-payment.ts';
 

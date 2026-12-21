@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { groupCards } from '../../game-ui/src/play-model.ts';
+import { groupCards } from '../../game-ui/src/play-groups.ts';
 import type { SeatResume, Decision } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { decisionSurface, xCost } from '../web/src/decisions/controls.ts';
-import { decisionImage, departedToken, facesOf, livePlayModel, ownOriginImages, printedCards, printedSources, stackAliases } from '../web/src/presentation/live-play.ts';
+import { facesOf } from '../web/src/presentation/live-faces.ts';
+import { livePlayModel } from '../web/src/presentation/live-play.ts';
+import { decisionImage, departedToken, ownOriginImages, printedCards, printedSources } from '../web/src/presentation/live-printings.ts';
+import { stackAliases } from '../web/src/presentation/live-stack.ts';
 
 const resume = opening.resume as SeatResume;
 const metadata = presentation as PresentationArtifact;

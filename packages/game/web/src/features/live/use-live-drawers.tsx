@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState, type RefObject } from 'react';
 import { effectBoard, effectLine, panelNames, PlayEffects, PlayLog, type PlayEffect, type PlayTableModel } from '@multiverse/game-ui';
-import type { LiveLogPanel } from '../../presentation/live-log.ts';
+import type { LiveLogPanel } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
 

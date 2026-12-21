@@ -1,0 +1,172 @@
+import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
+import type { PlayCard, PlayFace } from '@multiverse/game-ui';
+import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
+
+/** A player's handle on the table: their seat, as PlaySeat.id. The decision
+ * layer keeps a copy (decisions/table-choice.ts); a test pins them equal. */
+export function seatHandle(player: number): string {
+  return `seat:${player}`;
+}
+
+/** The permitted view a live table renders. */
+export type View = Observation['view'];
+export type VisibleObject = View['objects'][number];
+export type ZoneName = VisibleObject['zone']['zone'];
+export type Printed = Pick<PresentationArtifact['cards'][number], 'oracle_id' | 'faces'>;
+
+/** A token printing the deck-builder's `/api/token-printings` returns:
+ * Scryfall Related Card Objects of a card, resolved by printing id
+ * (deck-builder `token-catalog.ts`). */
+export interface TokenPrinting {
+  readonly oracle_id: string;
+  readonly name: string;
+  readonly type_line: string;
+  readonly oracle_text: string;
+  readonly power: string | null;
+  readonly toughness: string | null;
+  readonly colors: string;
+  readonly keywords?: readonly string[];
+  readonly image_normal: string | null;
+}
+
+/** Each creator card's token printings, by its oracle id. */
+export type TokenPrintings = ReadonlyMap<string, readonly TokenPrinting[]>;
+export const NO_TOKENS: TokenPrintings = new Map();
+
+export interface Printings {
+  readonly cards: ReadonlyMap<string, Printed>;
+  readonly tokens: TokenPrintings;
+}
+
+export function printedCards(metadata: PresentationArtifact | null, tokens: TokenPrintings = NO_TOKENS): Printings {
+  return { cards: new Map(metadata?.cards.map((card) => [card.oracle_id, card])), tokens };
+}
+
+/** Printed faces without a current object, using the private-zone image rule. */
+export function printedFaces(printed: Printings, images: CardImages, oracle: string): PlayFace[] {
+  return (printed.cards.get(oracle)?.faces ?? []).map((f): PlayFace => ({
+    name: f.name, image: f.image_url ? images(f.image_url, 'hand') : null,
+    manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats: null,
+  }));
+}
+
+const keywordKey = (keywords: readonly string[]) => keywords.map((k) => k.toLowerCase().replaceAll('_', ' ')).sort().join(',');
+
+const subtypeName = (t: TokenPrinting) => t.type_line.endsWith(` — ${t.name}`);
+
+/** A creator's token printings by the token's name: TokenRecipe::token_name
+ * keeps explicit names or joins the subtypes and "Token". */
+export const namedPrintings = (related: readonly TokenPrinting[], name: string) =>
+  related.filter((t) => t.name === name || (subtypeName(t) && `${t.name} Token` === name));
+
+/** A unique exact printing survives changes to live characteristics. */
+export function tokenPrinting(object: VisibleObject, tokens: TokenPrintings): TokenPrinting | undefined {
+  const { token, characteristics: c } = object;
+  if (!token?.creator_oracle_id) return;
+  const related = tokens.get(token.creator_oracle_id);
+  if (!related) return;
+  let candidates = namedPrintings(related, token.name);
+  if (candidates.length === 1) return candidates[0];
+
+  // Some printings predate a subtype addition ("Wurm" for "Phyrexian
+  // Wurm Token"). Only consider whole trailing subtypes of a derived name.
+  if (!c || !token.keywords.length) return;
+  const subtypes = c.subtypes ?? [];
+  if (!candidates.length && token.name === `${subtypes.join(' ')} Token`) {
+    const names = subtypes.slice(1).map((_, i) => subtypes.slice(i + 1).join(' '));
+    candidates = related.filter((t) => subtypeName(t) && names.includes(t.name));
+  }
+  // Only recipe keywords can break a tie. When all printings share the
+  // same stats and colours, counters and continuous effects must not hide
+  // the art. Otherwise require corroboration from the visible object.
+  if (candidates.some((t) => !t.keywords)) return;
+  const key = keywordKey(token.keywords);
+  const matches = candidates.filter((t) => keywordKey(t.keywords!) === key);
+  const t = matches[0];
+  if (!t || matches.length !== 1) return;
+  if (candidates.length > 1 && candidates.every((other) => other.type_line === t.type_line
+      && other.power === t.power && other.toughness === t.toughness && other.colors === t.colors)) return t;
+  if (t.power === c.power && t.toughness === c.toughness && [...t.colors].sort().join('') === [...c.colors].sort().join('')) return t;
+}
+
+/** Standalone inspection has no product session or image route. */
+export type CardImages = (url: string, zone: ZoneName) => string | null;
+export const textOnlyImages: CardImages = () => null;
+const UUID = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
+const SCRYFALL_IMAGE = new RegExp(`^https://cards\\.scryfall\\.io/(?:normal|small|large)/(front|back)/([a-f0-9])/([a-f0-9])/(${UUID})\\.jpg\\?(\\d{1,12})$`);
+const PRIVATE_GRID = new RegExp(`^/api/card-images/private/grid/(?:front|back)/${UUID}@\\d{1,12}$`);
+// A same-origin, root-relative path: `/segment/segment`. Absolute URLs,
+// protocol-relative `//host` and `/\host` (browsers read both as a host),
+// queries, fragments and dot segments are refused.
+const OWN_ORIGIN_ROUTE = /^(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9._~-]+)+$/;
+export const isOwnOriginRoute = (route: string): boolean => OWN_ORIGIN_ROUTE.test(route);
+/** A routed face's art crop: the image store keeps one beside every grid image. */
+export const artOf = (image: string | null | undefined): string | null =>
+  image && PRIVATE_GRID.test(image) ? image.replace('/private/grid/', '/private/art/') : null;
+
+/** Every zone, log, effect and stack source shares the private namespace.
+ * Native artifacts carry source facts, product token printings are already routed. */
+export function ownOriginImages(route: string): CardImages {
+  if (route !== '/api/card-images') return textOnlyImages;
+  return url => {
+    if (PRIVATE_GRID.test(url)) return url;
+    const m = SCRYFALL_IMAGE.exec(url);
+    if (!m || m[4]![0] !== m[2] || m[4]![1] !== m[3]) return null;
+    return route + '/private/grid/' + m[1] + '/' + m[4] + '@' + m[5];
+  };
+}
+
+/** Each other player's colour on the table, by player: the seats in view
+ * order after the viewer's, five colours round. */
+export function seatTones(view: Pick<View, 'players' | 'viewer'>): ReadonlyMap<number, number> {
+  return new Map(view.players.filter((player) => player.player !== view.viewer).map((player, i) => [player.player, (i % 5) + 1]));
+}
+
+/** A printed card a decision source names by `oracle_id` alone. */
+export interface PrintedSource {
+  readonly oracle_id: string;
+  readonly name: string;
+  readonly image: string | null;
+}
+
+/** Single-face printed cards from producer metadata, for a decision source
+ * the viewer is permitted by `oracle_id` without an object handle. A
+ * multi-face card is left out: which face applies is unknown without its
+ * object. With no object the zone is unknown too, so the image follows the
+ * private-zone rule. */
+export function printedSources(metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, zone: ZoneName = 'hand'): ReadonlyMap<string, PrintedSource> {
+  return new Map((metadata?.cards ?? []).flatMap((card) => {
+    const face = card.faces.length === 1 ? card.faces[0] : undefined;
+    return face ? [[card.oracle_id, { oracle_id: card.oracle_id, name: face.name, image: face.image_url ? images(face.image_url, zone) : null }] as const] : [];
+  }));
+}
+
+/** A decision option's image. An object the table shows keeps its own
+ * face's image decision, even none (face-down, token, private zone); the
+ * printed card stands in only when no object resolves. */
+export function decisionImage(card: Pick<PlayCard, 'face'> | undefined, printed: Pick<PlayFace, 'image'> | null | undefined): string | null {
+  return card ? card.face.image ?? null : printed?.image ?? null;
+}
+
+/** The abilities and triggers a step's stack held or took. */
+export const steppedAbilities = ({ observation, events }: { readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }) =>
+  [...observation.view.stack, ...(events ?? []).filter((e) => e.kind === 'pushed')].flatMap((entry) => entry.ability ?? entry.triggered ?? []);
+
+/** What names an ability's token source: a stack row and the host's passes keep it. */
+export type TokenNamed = Pick<ReturnType<typeof steppedAbilities>[number], 'source_name' | 'creator_oracle_id'>;
+
+/** The face of a token source that may have left: the name its ability kept
+ * (CR 111.4), with the one printing its creator and that name give. */
+export function departedToken(source: TokenNamed, tokens: TokenPrintings, images: CardImages): PlayFace | null {
+  if (!source.source_name) return null;
+  const prints = namedPrintings(tokens.get(source.creator_oracle_id ?? '') ?? [], source.source_name);
+  const print = prints.length === 1 ? prints[0] : undefined;
+  return { name: source.source_name, image: print?.image_normal ? images(print.image_normal, 'stack') : null, text: print?.oracle_text ?? null };
+}
+
+/** Whether core names an ability's or effect's source as a card other than
+ * the one `object` shows: the source has become a copy of something else
+ * since (CR 113.7a, 707.2), or is face down. Otherwise the object's own face
+ * says it better, as a double-faced card's active one does. */
+export const namedApart = (object: VisibleObject, oracleId: string | null | undefined): boolean =>
+  !!oracleId && (object.face_down || (object.copied_oracle_id ?? object.oracle_id) !== oracleId);

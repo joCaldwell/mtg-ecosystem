@@ -1,0 +1,101 @@
+import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
+import { ended, eventAt, ZONE_WORDS, type Lines, type ZoneName } from './live-log-drafts.ts';
+import type { LogPart, VisibleObject } from './log-lines.ts';
+import { namedApart, type View } from './live-printings.ts';
+
+type Moved = Extract<VisibleTableEvent, { kind: 'moved' }>;
+export type Pushed = Extract<VisibleTableEvent, { kind: 'pushed' }>;
+export type Departed = Extract<VisibleTableEvent, { kind: 'departed' }>;
+export type PreviousStack = ReadonlyMap<string, View['stack'][number]>;
+export type StackIdentity = View['stack'][number] | Pushed;
+
+const OUTCOME_WORDS: Record<Exclude<Departed['outcome']['result'], 'withdrawn'>, string> = { resolved: 'resolved', countered: 'countered', fizzled: 'fizzled', removed: 'left the stack' };
+
+/** CR 113.7a: the source can be gone by the time its ability resolves. */
+export function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>): LogPart | undefined {
+  const row = entry?.ability ?? entry?.triggered;
+  const handle = entry?.spell ?? row?.source?.current ?? row?.source?.announced;
+  const object = handle ? now.get(handle) ?? was.get(handle) : undefined;
+  // A printed ability keeps the card it was activated from (CR 113.7a); a
+  // face-down source the row names was revealed as it left (CR 708.9).
+  const apart = object && (object.face_down || entry?.ability?.ability.ability === 'printed') && namedApart(object, row?.oracle_id);
+  if (object && !apart) return { object };
+  if (row?.oracle_id) return { oracle_id: row.oracle_id };
+  if (row?.source_name) return row.source_name;
+  const trigger = entry?.triggered?.ability;
+  return trigger?.origin === 'emblem' || trigger?.origin === 'rule' ? trigger.label : undefined;
+}
+
+/** A row's name from the one view it was in. */
+export const rowName = (row: StackIdentity, view: View) => { const objects = new Map(view.objects.map((o) => [o.handle, o])); return stackName(row, objects, objects); };
+
+function abilityLine(lines: Lines, entry: StackIdentity, name: LogPart | undefined, turn = lines.earlier): void {
+  const trigger = entry.triggered?.ability;
+  if (entry.handle && name) lines.called.set(entry.handle, name);
+  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry)], {}, turn).pushes = entry.handle ?? undefined;
+  else if (trigger?.origin === 'emblem') lines.add(entry.controller, [`Emblem triggered — ${trigger.label}`], {}, turn);
+  else if (trigger?.origin === 'rule') lines.add(entry.controller, [`Triggered — ${trigger.label}`], {}, turn);
+  else if (trigger) lines.add(entry.controller, [name ?? 'An ability', ' triggered'], {}, turn);
+}
+
+/** CR 608.2a–b, 701.6a. A push and its departure can both fall between
+ * views. A withdrawal never completed announcement (CR 734.1). Answers the
+ * objects these lines account for: each spell, and the card a spell this
+ * view never showed on the stack became. */
+export function departures(lines: Lines, prior: PreviousStack, events: readonly VisibleTableEvent[], was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, casting: Record<string, ZoneName | null>): Set<string> {
+  const named = new Set<string>();
+  const pushes = new Map<string, { entry: Pushed; at: number }>();
+  // An ability keeps the name it went on the stack under, though its source turned over since.
+  const nameOf = (entry: StackIdentity | undefined) => lines.called.get(entry?.handle ?? '') ?? (entry?.spell ? stackName(entry, was, now) : stackName(entry, now, was));
+  for (const [i, e] of events.entries()) {
+    if (e.kind === 'pushed') pushes.set(e.handle, { entry: e, at: i });
+    if (e.kind !== 'departed' || e.outcome.result === 'withdrawn') continue;
+    const previous = prior.get(e.handle);
+    const push = pushes.get(e.handle);
+    const entry = previous ?? push?.entry;
+    if (!entry) continue;
+    const became = entry.spell && !previous ? ended(events, e.successor, now) : undefined;
+    const name = became ? { object: became } : nameOf(entry);
+    // A copy made and gone between views was never seen.
+    if (entry.spell && !name) continue;
+    if (entry.spell) named.add(entry.spell);
+    if (!previous?.cast_complete) {
+      // An incomplete row in the previous view was already pushed there.
+      lines.at = push?.at ?? -1;
+      const object = became ?? (entry.spell ? was.get(entry.spell) : undefined);
+      if (became) named.add(became.handle);
+      if (!entry.spell) abilityLine(lines, entry, name);
+      else if (object && !entry.copy) cast(lines, entry, object, casting[entry.spell] ?? events.find((m): m is Moved => m.kind === 'moved' && m.successor === entry.spell)?.from.zone ?? null);
+    }
+    lines.at = i;
+    const word = { word: OUTCOME_WORDS[e.outcome.result], player: entry.controller };
+    const to = e.outcome.result === 'removed' && e.destination ? [` for ${ZONE_WORDS[e.destination.zone]}`] : [];
+    const by = e.outcome.result === 'countered'
+      ? [' by ', nameOf(prior.get(e.outcome.by) ?? pushes.get(e.outcome.by)?.entry) ?? 'An ability'] : [];
+    const lights = [e.successor, ...(previous?.targets ?? []).map((t) => t.current)].flatMap((h) => (h && now.has(h) ? [h] : []));
+    // A card's ability or copy reads as one, as its Resolve button names it, so it is not read as the card itself resolving.
+    const kind = name && typeof name !== 'string' ? `${entry.ability ? ' ability' : entry.triggered ? ' trigger' : ''}${entry.copy ? ' copy' : ''}` : '';
+    const what = e.outcome.result === 'countered' ? { did: { what: 'countered' as const, cards: name && typeof name !== 'string' && 'object' in name ? [name.object] : [] } } : {};
+    lines.add(entry.controller, [name ?? 'An ability', `${kind} `, word, ...by, ...to], { ...(lights.length ? { lights } : {}), ...what }).departs = e.handle;
+  }
+  lines.at = undefined;
+  return named;
+}
+
+export function cast(lines: Lines, entry: StackIdentity, object: VisibleObject, source: ZoneName | null): void {
+  const permission = 'permission_oracle_id' in entry ? entry.permission_oracle_id : null;
+  const via = permission ? [' (', { oracle_id: permission }, ')'] : [];
+  lines.add(entry.controller, ['Cast ', ...(object.copied_oracle_id ? ['a copy of '] : []), { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry)], { counts: { spells: 1 }, played: object }, lines.now).pushes = entry.handle ?? undefined;
+}
+
+/** CR 107.3a: the X a spell or ability was put on the stack with, as its stack row shows it; only on the Cast or Activated line. */
+const paidX = (entry: StackIdentity): LogPart[] => ('x' in entry && entry.x != null ? [`\u00a0· X = ${entry.x}`] : []);
+
+/** Activated and triggered abilities once they are on the stack (CR 602.2, 603.3). */
+export function abilities(lines: Lines, prior: PreviousStack, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const entry of view.stack) {
+    if (!entry.handle || entry.spell || !entry.cast_complete || prior.get(entry.handle)?.cast_complete) continue;
+    lines.at = eventAt(events, (e) => e.kind === 'pushed' && e.handle === entry.handle) ?? -1;
+    abilityLine(lines, entry, stackName(entry, was, now), lines.now);
+  }
+}
