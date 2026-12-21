@@ -2712,6 +2712,33 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 110.5, 708.2: status of the permanent, independent of its copiable values.",
+          "properties": {
+            "atom": {
+              "const": "face_up",
+              "type": "string"
+            }
+          },
+          "required": [
+            "atom"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "atom": {
+              "const": "face_down",
+              "type": "string"
+            }
+          },
+          "required": [
+            "atom"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "CR 506.4: an attacking creature; with `defender`, one attacking a\nplayer or planeswalker that passes the test (CR 506.2, 508.1b). A\ncreature whose planeswalker was removed from combat attacks no one\n(CR 506.4c).",
           "properties": {
             "atom": {
@@ -3460,6 +3487,33 @@
           "properties": {
             "atom": {
               "const": "untapped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "atom"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 110.5, 708.2: status of the permanent, independent of its copiable values.",
+          "properties": {
+            "atom": {
+              "const": "face_up",
+              "type": "string"
+            }
+          },
+          "required": [
+            "atom"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "atom": {
+              "const": "face_down",
               "type": "string"
             }
           },
@@ -9440,7 +9494,7 @@
               "type": "null"
             }
           ],
-          "description": "CR 702.37a-b: the morph or megamorph ability of this card."
+          "description": "CR 702.37a-b, 702.168a: the morph, megamorph or disguise ability of this card."
         },
         "flashback": {
           "anyOf": [
@@ -11577,7 +11631,7 @@
     },
     "FaceDownEntry": {
       "additionalProperties": false,
-      "description": "CR 708.2a: absent a listing, a face-down entrant is a textless 2/2.",
+      "description": "CR 708.2a: absent a listing, a face-down entrant is a 2/2 creature.",
       "properties": {
         "listing": {
           "anyOf": [
@@ -11588,12 +11642,16 @@
               "type": "null"
             }
           ]
+        },
+        "ward": {
+          "description": "CR 701.58a: the default creature also has ward {2}.",
+          "type": "boolean"
         }
       },
       "type": "object"
     },
     "FaceDownKind": {
-      "description": "The printed keyword that lets a card be cast face down (CR 702.37a-b).",
+      "description": "The printed keyword that lets a card be cast face down (CR 702.37a-b, 702.168a).",
       "oneOf": [
         {
           "const": "morph",
@@ -11603,6 +11661,11 @@
         {
           "const": "megamorph",
           "description": "CR 702.37b: \"Megamorph [cost]\"; a +1/+1 counter as it is turned face\nup for that cost.",
+          "type": "string"
+        },
+        {
+          "const": "disguise",
+          "description": "CR 702.168a: the face-down values include ward {2}.",
           "type": "string"
         }
       ]
@@ -29212,6 +29275,13 @@
         },
         "face_down": {
           "type": "boolean"
+        },
+        "face_down_abilities": {
+          "description": "CR 708.2, 613.1f: current abilities from face-down values, including copies.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "faces": {
           "anyOf": [

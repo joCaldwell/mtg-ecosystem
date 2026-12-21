@@ -463,6 +463,7 @@ export function condition(cond: Cond, cx: CondContext): string | null {
       const states: string[] = [];
       for (const atom of cond.filter) {
         if (atom.atom === 'tapped' || atom.atom === 'untapped' || atom.atom === 'attacking' || atom.atom === 'blocking') states.push(atom.atom);
+        else if (atom.atom === 'face_up' || atom.atom === 'face_down') states.push(atom.atom.replace('_', ' '));
         else if (atom.atom === 'controlled_by' && cond.filter.length === 1) {
           const who = controllerOf(atom.player, cx);
           return who === null ? null : `${controls(who, cx.names)} ${object}`;
@@ -688,6 +689,7 @@ export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'permanen
       case 'subtype': subtypes.push(atom.subtype); break;
       case 'not_subtype': before.push(`non-${atom.subtype}`); break;
       case 'legendary': case 'basic': case 'tapped': case 'untapped': case 'attacking': case 'blocking': case 'modified': before.push(atom.atom); break;
+      case 'face_up': case 'face_down': before.push(atom.atom.replace('_', '-')); break;
       case 'not_legendary': before.push('nonlegendary'); break;
       case 'not_basic': before.push('nonbasic'); break;
       case 'color': before.push(color(atom.color)); break;
