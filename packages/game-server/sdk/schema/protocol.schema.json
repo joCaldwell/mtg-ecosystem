@@ -9384,8 +9384,11 @@
           "type": "array"
         },
         "creator": {
-          "description": "Oracle identity of the face that created the emblem.",
-          "type": "string"
+          "description": "Oracle identity of the face that created the emblem; none for The\nRing, which the rules make.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "name": {
           "type": [
@@ -9402,7 +9405,6 @@
       },
       "required": [
         "owner",
-        "creator",
         "abilities"
       ],
       "type": "object"

@@ -11,8 +11,7 @@ mod rules;
 mod tokens;
 
 pub use changes::{
-    Change, ChangeOp, ColorsValue, CopyException, EmblemText, GrantedAbility, Layer, SubtypeFamily,
-    Supertype,
+    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily, Supertype,
 };
 pub use continuous::{CombatProhibitionScope, ContinuousKind, Until};
 pub use counters::{
@@ -116,9 +115,6 @@ pub enum Verb {
     /// match it (CR 114.5).
     CreateEmblem {
         player: PlayerExpr,
-        /// CR 114.2, 701.54c: a uniquely named grant and its public lines.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        printed: Option<Box<EmblemText>>,
         triggered: Vec<crate::TriggeredAbility>,
         statics: Vec<crate::StaticAbility>,
     },
