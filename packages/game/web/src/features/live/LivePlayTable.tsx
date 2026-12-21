@@ -350,9 +350,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const pickBoard = pickBoards?.size === 1 ? [...pickBoards][0] : null;
   // A payment, or a pick among the viewer's own permanents, shows the viewer's board.
   const ownField = useMemo(() => new Set(view.objects.flatMap((o) => o.zone.zone === 'battlefield' && o.controller === view.viewer ? [o.handle] : [])), [view]);
-  const ownBoard = !model.player.out && (!!payment.payment || current && asked?.shape.shape === 'pay' || !!pickBoards && pick!.options.some((o) => o.handle)
-    && pick!.options.every((o) => !o.handle || ownField.has(o.handle)));
-  useDecisionBoard(identity, form.splitBoard, pickBoard, ownBoard, !current && request?.player !== view.viewer, boardFocus);
+  const handles = pickBoards ? pick!.options.flatMap((o) => o.handle ? [o.handle] : []) : [];
+  const boardPick = handles.some((handle) => ownField.has(handle) || opponentCards.has(handle));
+  const ownBoard = !model.player.out && (!!payment.payment || current && asked?.shape.shape === 'pay' || handles.length > 0 && handles.every((handle) => ownField.has(handle)));
+  useDecisionBoard(identity, form.splitBoard, pickBoard, ownBoard, catching || inFlight, !current && request?.player !== view.viewer, boardFocus);
 
   // A Space pressed while catching up, for that decision's key; `unseen`
   // when its bar had not shown yet.
@@ -383,7 +384,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({
     own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
-    request, asked, explanation, current, pick, pairing, picks: state.picks, adapter, move, payment,
+    request, asked, explanation, current, pick, pairing, boardPick, picks: state.picks, adapter, move, payment,
     acting: bar.acting, passing: autopilot.passing, beat, ended, coin, coinSources, onCoinDone, reveal, onRevealDone,
   });
 
