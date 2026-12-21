@@ -2,9 +2,9 @@
 //! for payment plans and the funding proof. No access to hidden game state.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{
-    ActivationProhibition, Amount, Atom, Change, EventPattern, GrantedAbility, PlayerAction,
-    PlayerExpr, PlayerRestriction, Pred, QuantityEvent, Ref, ReplacementRule, Scope, SetExpr,
-    StaticRule,
+    ActivationProhibition, Amount, Atom, Change, Cond, EventPattern, GrantedAbility, Measure,
+    PlayerAction, PlayerExpr, PlayerRestriction, Pred, QuantityEvent, Ref, ReplacementRule, Scope,
+    SetExpr, StaticRule,
 };
 use mtg_contracts::{
     ActivationCost, CostTerm, CounterPlacementSubject, KeywordAbility, ManaAbility, ManaProduction,
@@ -317,7 +317,7 @@ pub(crate) fn damage_moves_counters(effect: &StaticEffect) -> bool {
 /// Whether a mana ability's amount, condition or cost filter may read
 /// power or toughness; unknown forms read them.
 pub(crate) fn mana_reads_pt(ability: &ManaAbility) -> bool {
-    ability.condition.is_some()
+    ability.condition.as_ref().is_some_and(cond_reads_pt)
         || production_reads_pt(&ability.production)
         || ability.costs.0.iter().any(|term| match term {
             CostTerm::Object {
@@ -338,17 +338,16 @@ fn production_reads_pt(production: &ManaProduction) -> bool {
             amount_reads_pt(count)
         }
         ManaProduction::Choose { amount, .. } => amount_reads_pt(amount),
-        ManaProduction::EachColorAmong { set } => match set {
-            SetExpr::Matching { filter, .. } => pred_reads_pt(filter),
-            _ => true,
-        },
+        ManaProduction::EachColorAmong { set } => set_reads_pt(set),
         ManaProduction::Instead {
             condition,
             original,
             replacement,
         } => {
-            !matches!(condition, ManaReplacementCondition::LandPlayedThisTurn)
-                || production_reads_pt(original)
+            (match condition {
+                ManaReplacementCondition::Controlled { condition } => cond_reads_pt(condition),
+                ManaReplacementCondition::LandPlayedThisTurn => false,
+            }) || production_reads_pt(original)
                 || production_reads_pt(replacement)
         }
         ManaProduction::Fixed { .. }
@@ -365,11 +364,54 @@ fn production_reads_pt(production: &ManaProduction) -> bool {
 fn amount_reads_pt(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { .. } | Amount::CountersOn { .. } | Amount::Var { .. } => false,
-        Amount::Count {
-            set: SetExpr::Matching { filter, .. },
-        } => pred_reads_pt(filter),
+        Amount::Count { set } => set_reads_pt(set),
         Amount::Times { of, .. } => amount_reads_pt(of),
         _ => true,
+    }
+}
+
+/// Unknown sets read them.
+fn set_reads_pt(set: &SetExpr) -> bool {
+    match set {
+        SetExpr::Matching { filter, .. } => pred_reads_pt(filter),
+        _ => true,
+    }
+}
+
+/// CR 602.5, 605.1a: whether a mana ability's condition may read power or
+/// toughness.
+fn cond_reads_pt(cond: &Cond) -> bool {
+    match cond {
+        Cond::Compare { left, right, .. } => amount_reads_pt(left) || amount_reads_pt(right),
+        Cond::Exists { set } => set_reads_pt(set),
+        Cond::Satisfies { filter, .. } => pred_reads_pt(filter),
+        Cond::Measured { measure, .. } => match measure {
+            Measure::SharedName { filter } => pred_reads_pt(filter),
+            Measure::LifeAboveStarting {} | Measure::SourceEnteredThisTurn {} => false,
+        },
+        Cond::Not { condition } => cond_reads_pt(condition),
+        Cond::All { conditions } => conditions.iter().any(cond_reads_pt),
+        Cond::AnyPlayer {
+            players, condition, ..
+        } => players_read_pt(players) || cond_reads_pt(condition),
+        Cond::Among { player, players } => players_read_pt(player) || players_read_pt(players),
+        Cond::Designated { players, .. } => players_read_pt(players),
+        Cond::Decision { .. } => false,
+    }
+}
+
+/// CR 608.2h: only a filtered player set holds a condition.
+fn players_read_pt(players: &PlayerExpr) -> bool {
+    match players {
+        PlayerExpr::Where {
+            players, condition, ..
+        } => players_read_pt(players) || cond_reads_pt(condition),
+        PlayerExpr::OpponentsOf { player } => players_read_pt(player),
+        PlayerExpr::Union { members } => members.iter().any(players_read_pt),
+        PlayerExpr::Is { .. }
+        | PlayerExpr::ControllerOf { .. }
+        | PlayerExpr::OwnerOf { .. }
+        | PlayerExpr::EachPlayer => false,
     }
 }
 

@@ -116,47 +116,100 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 let supply = ceiling.for_use(|| face_down::special_action_use(txn, kind, object));
                 return bound_short(&cost, supply.all, 0)?.then_some(i as u32);
             }
-            let Action::Cast { card } = action else {
-                return None;
+            let (card, face, face_down) = match *action {
+                Action::Cast { card } => (card, CardFace::Front, false),
+                Action::CastBackFace { card } => (card, CardFace::Back, false),
+                Action::CastFused { card } => (card, CardFace::Fused, false),
+                Action::CastFaceDown { card } => (card, CardFace::Front, true),
+                _ => return None,
             };
-            // CR 903.8: a commander is offered from its owner's command
-            // zone, and its quote already holds the tax.
-            if !matches!(
-                txn.current(*card).ok()?.zone,
-                Zone::Hand { owner } | Zone::Command { owner } if owner == player
-            ) {
-                return None;
-            }
-            let def = txn.proposal_definition(*card, false).ok()?;
-            if !def.characteristics.hybrid_mana.is_empty()
-                || def.alternative_spell.is_some()
-                || def.alternative_cost.is_some()
-            {
-                return None;
-            }
-            let handle = txn.handle_for(player, *card).ok()?;
-            let cost = txn.quote_cast_cost(player, &handle, None).ok()?;
-            let mana = ceiling
-                .for_use(|| {
-                    Ok(payments::ManaUse::Spell {
-                        spell: txn.derived_characteristics_with_sources(*card, None)?,
-                        x_cost: def.announces_x(),
-                    })
-                })
-                .all;
-            // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
-            let keywords = payments::proposed_tap_keywords(txn, player, *card, def).ok()?;
-            // CR 601.2c, 601.2f: targets are announced before the total, so a
-            // reduction that counts them can still drop this bound; leave the
-            // cast unmarked, as `activation_quote` does for abilities.
-            (short(txn, player, def, keywords, &cost, mana)?
-                && !txn
-                    .cast_cost_reduced_by_targets(player, &handle, CardFace::Front)
-                    .ok()?)
-            .then_some(i as u32)
+            cast_short(txn, player, &ceiling, card, face, face_down)?.then_some(i as u32)
         })
         .collect();
     (!candidates.is_empty()).then_some(ManaHint::ShortCasts { candidates })
+}
+
+/// CR 601.2b, 601.2f, 118.9: whether every way to pay for this offered cast
+/// is short: its mana cost and, when offered, its alternative cost.
+fn cast_short(
+    txn: &RulesTxn,
+    player: PlayerId,
+    ceiling: &chosen_cost::ManaCeiling,
+    card: ObjectId,
+    face: CardFace,
+    face_down: bool,
+) -> Option<bool> {
+    // CR 903.8: a commander is offered from its owner's command zone, and
+    // its quote already holds the tax.
+    let object = txn.current(card).ok()?;
+    if !matches!(
+        object.zone,
+        Zone::Hand { owner } | Zone::Command { owner } if owner == player
+    ) {
+        return None;
+    }
+    let source = ObjectId { face, ..card };
+    let def = txn.proposal_definition(source, face_down).ok()?;
+    if !def.characteristics.hybrid_mana.is_empty() {
+        return None;
+    }
+    let handle = txn.handle_for(player, card).ok()?;
+    // CR 601.2c, 601.2f: targets are announced before the total, so a
+    // reduction that counts them can still drop this bound; leave the cast
+    // unmarked, as `activation_quote` does for abilities. A face-down spell
+    // has no targets (CR 708.4).
+    if !face_down
+        && txn
+            .cast_cost_reduced_by_targets(player, &handle, face)
+            .ok()?
+    {
+        return None;
+    }
+    let printed = &def.characteristics;
+    let values = casting::proposal_values(txn, object, face, face_down, player, printed).ok()?;
+    let blocked = |program: &SpellProgram| {
+        txn.spell_proposal_obstacle(program, player, &values, card)
+            .ok()
+            .map(|obstacle| obstacle.is_some())
+    };
+    let mut costs = vec![];
+    if face_down {
+        costs.push(txn.quote_face_down_cast_cost(player, &handle).ok()?);
+    } else {
+        // CR 601.2c: with no target for the ordinary spell, only its
+        // alternative (such as overload) can be cast.
+        if def.alternative_spell.is_none() || !blocked(def.spell.as_ref()?)? {
+            costs.push(txn.quote_face_cast_cost(player, &handle, face, None).ok()?);
+        }
+        if let Some(alternative) = &def.alternative_cost
+            && let Some((_, cost)) = txn
+                .quote_face_alternative_cast_cost(player, &handle, face)
+                .ok()?
+            && !match &def.alternative_spell {
+                Some(program) => blocked(program)?,
+                None => false,
+            }
+        {
+            alternative.mana_term()?;
+            costs.push(cost);
+        }
+    }
+    let mana = ceiling
+        .for_use(|| {
+            Ok(payments::ManaUse::Spell {
+                spell: values.clone().into_owned(),
+                x_cost: def.announces_x(),
+            })
+        })
+        .all;
+    // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
+    let keywords = payments::proposed_tap_keywords(txn, player, card, def).ok()?;
+    for cost in &costs {
+        if !short(txn, player, def, keywords, cost, mana)? {
+            return Some(false);
+        }
+    }
+    Some(!costs.is_empty())
 }
 
 /// CR 601.2b, 601.2f, 119.4: the announced outcomes the bound proves this

@@ -409,9 +409,19 @@ fn mana_hints_match_the_payment_that_follows() {
             true,
         ),
         ("0H Glassworks", "", "cast_back 0", true),
-        ("0H Cyclonic Rift", "", "cast 0; add_cost overload", true),
-        ("0H Mulldrifter; 0B Island*3", "", "cast 0; add_cost evoke", false),
-        ("0H Dreamtail Heron; 0B Island*4", "", "cast 0; add_cost -", true),
+        ("0H Cyclonic Rift; 0B Island*2", "", "cast 0", true),
+        (
+            "0H Mulldrifter; 0B Island*3",
+            "",
+            "cast 0; add_cost evoke",
+            false,
+        ),
+        (
+            "0H Dreamtail Heron; 0B Island*4",
+            "",
+            "cast 0; add_cost -",
+            true,
+        ),
         (zealot, "", "cast 0", true),
     ] {
         let mut g = setup(&cards, &format!("any; {board}"));
