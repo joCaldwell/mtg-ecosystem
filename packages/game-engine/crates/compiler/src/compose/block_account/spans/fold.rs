@@ -53,25 +53,24 @@ pub(super) fn owner(
 
 fn flashback_cost(effects: &[ast::Sentence], kept: usize) -> Option<String> {
     let i = kept.checked_sub(1)?;
-    let mut grants = effects
-        .get(i)?
-        .steps
-        .iter()
-        .enumerate()
-        .filter_map(|(j, step)| {
-            let ast::Effect::GainAbilities(gain) = step else {
-                return None;
-            };
-            let k = gain.abilities.iter().position(|ability| {
-                matches!(ability,
-            ast::GainedAbility::Keyword(grant) if grant.keyword.keyword == "flashback"
-                && grant.cost_definition.is_some())
-            })?;
-            Some((j, k))
-        });
-    let (j, k) = grants.next()?;
-    grants
-        .next()
-        .is_none()
-        .then(|| format!("/effects/{i}/steps/{j}/abilities/{k}/costDefinition"))
+    let mut owner = None;
+    for (j, step) in effects.get(i)?.steps.iter().enumerate() {
+        let ast::Effect::GainAbilities(gain) = step else {
+            continue;
+        };
+        for (k, ability) in gain.abilities.iter().enumerate() {
+            if let ast::GainedAbility::Keyword(grant) = ability
+                && grant.keyword.keyword == "flashback"
+                && grant.cost_definition.is_some()
+            {
+                if owner.is_some() {
+                    return None;
+                }
+                owner = Some(format!(
+                    "/effects/{i}/steps/{j}/abilities/{k}/costDefinition"
+                ));
+            }
+        }
+    }
+    owner
 }

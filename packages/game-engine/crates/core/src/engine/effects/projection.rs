@@ -706,6 +706,7 @@ fn project_effect<
             objects,
             filter,
             action,
+            ..
         } => VisibleEffect::PlayPermission {
             handle,
             origin,

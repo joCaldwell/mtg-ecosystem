@@ -319,13 +319,13 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         Node::Do(Verb::GrantPlay {
                             what,
                             action,
+                            cost,
                             until,
                         }),
                         ResolvedEffectKind::PlayPermission {
-                            zone,
                             objects,
-                            filter,
                             action: granted,
+                            ..
                         },
                     ) => {
                         action == granted
@@ -333,13 +333,12 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && txn.valid_play_scope(
                                 what,
                                 e.origin.controller,
-                                *zone,
-                                objects,
-                                filter.as_ref(),
+                                &e.kind,
+                                cost.as_ref(),
                                 false,
                             )
                             && objects.len() <= txn.event_group_limit()
-                            && objects.windows(2).all(|pair| pair[0] < pair[1])
+                            && (cost.is_none() || e.target_handles.len() == objects.len() * 4)
                     }
                     (
                         Node::Do(Verb::AdditionalLandPlays { amount, .. }),
