@@ -241,7 +241,10 @@ impl RulesTxn {
     /// activate when it has an intrinsic one (CR 305.6) or several printed
     /// or granted ones (CR 113.10a).
     #[inline]
-    pub(super) fn mana_ability_selection(&self, source: ObjectId) -> Result<bool, String> {
+    pub(in crate::engine) fn mana_ability_selection(
+        &self,
+        source: ObjectId,
+    ) -> Result<bool, String> {
         mana_ability_selection(self, source)
     }
 }

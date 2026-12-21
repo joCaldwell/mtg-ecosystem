@@ -155,8 +155,9 @@ pub fn rows(deck: &Decklist) -> Vec<DynamicDeckEntry> {
         .collect()
 }
 
-/// A new match's catalog: the definitions its four admissible decks or its
-/// board hold (`MatchStart::prepare` judges the board), with their pinned source text attached for the presentation.
+/// A new match's catalog: the definitions its four admissible decks hold, or
+/// `board_catalog`'s (`MatchStart::prepare` judges the board), with their
+/// pinned source text attached for the presentation.
 pub fn projection(
     artifact: &BulkArtifact,
     directory: &Path,
@@ -177,25 +178,25 @@ pub fn projection_indexed(
     if manifest_sha256(directory)? != artifact.manifest_sha256() {
         return Err("bulk manifest changed since load".into());
     }
-    let wanted = match start {
+    let bulk = artifact.catalog().catalog();
+    let mut catalog = match start {
         MatchStart::Decks(config) => {
             admissible(artifact, &config.decks)?;
             let rows = config.decks.iter().flat_map(|deck| &deck.cards);
-            rows.map(|row| row.oracle_id.as_str()).collect()
+            let ids: BTreeSet<_> = rows.map(|row| row.oracle_id.as_str()).collect();
+            let definitions = ids
+                .into_iter()
+                .map(|id| bulk.definition_by_oracle_id(id).cloned())
+                .collect::<Option<_>>()
+                .ok_or("a card is not in the bulk catalog")?;
+            Catalog {
+                schema_version: bulk.schema_version,
+                rules_edition: bulk.rules_edition.clone(),
+                rules_sha256: bulk.rules_sha256.clone(),
+                definitions,
+            }
         }
-        MatchStart::Board { board, .. } => board.oracle_ids(),
-    };
-    let bulk = artifact.catalog().catalog();
-    let definitions = wanted
-        .into_iter()
-        .map(|id| bulk.definition_by_oracle_id(id).cloned())
-        .collect::<Option<_>>()
-        .ok_or("a card is not in the bulk catalog")?;
-    let mut catalog = Catalog {
-        schema_version: bulk.schema_version,
-        rules_edition: bulk.rules_edition.clone(),
-        rules_sha256: bulk.rules_sha256.clone(),
-        definitions,
+        MatchStart::Board { board, .. } => mtg_core::board_catalog(bulk, board)?,
     };
     provenance.attach_projection(directory, &mut catalog, bulk)?;
     Ok(catalog)

@@ -2327,6 +2327,8 @@ mod worker {
     fn a_board_match_plays_on_and_recovers_and_a_refused_one_leaves_nothing() {
         const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
         const FOREST: &str = "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6";
+        // Bake into a Pie, which is on no seat's list.
+        const FOOD_MAKER: &str = "1b9ec782-0ba1-41f1-bc39-d3302494ecb3";
         let seats = [0, 1, 2, 3].map(|seat| {
             let cards = |zone: &str, n| -> Vec<_> {
                 let card = |i| {
@@ -2344,21 +2346,38 @@ mod worker {
                 "hand": cards("hand", 1), "library": cards("library", 9), "graveyard": [],
                 "exile": [], "command": [], "unexplained": []}})
         });
-        let board = |damage: &str| -> MatchStart {
-            let board = serde_json::from_value(serde_json::json!({
+        let food = serde_json::json!({"token": {
+            "name": "Food", "legendary": false, "snow": false, "types": ["artifact"],
+            "subtypes": ["Food"], "colors": [], "power": null, "toughness": null, "keywords": null,
+            "text": "{2}, {T}, Sacrifice this token: You gain 3 life.", "makers": [FOOD_MAKER]}});
+        let board = |damage: &str| -> mtg_core::BoardStart {
+            let permanent = |handle: &str, kind, damage: &str, goaded_by: &[u8]| {
+                serde_json::json!({"handle": handle, "kind": kind, "owner": 1, "controller": 1,
+                    "entered_this_turn": false, "ready": true, "tapped": false, "damage": damage,
+                    "counters": [], "unlocked": [], "prepared": false, "monstrous": false,
+                    "goaded_by": goaded_by, "back_face": false, "phased_out": false,
+                    "ring_bearer": false, "unexplained": []})
+            };
+            let bears = serde_json::json!({"card": {"oracle_id": BEARS}});
+            serde_json::from_value(serde_json::json!({
                 "seats": seats, "active": 0, "turn": 6, "step": "precombat_main", "lands_played": 0,
-                "battlefield": [{"handle": "bears", "kind": {"card": {"oracle_id": BEARS}},
-                    "owner": 1, "controller": 1, "entered_this_turn": false, "ready": true,
-                    "tapped": false, "damage": damage, "counters": [], "unlocked": [],
-                    "prepared": false, "monstrous": false, "goaded_by": [2], "back_face": false,
-                    "phased_out": false, "ring_bearer": false, "unexplained": []}],
+                "battlefield": [permanent("bears", bears, damage, &[2]),
+                    permanent("food", food.clone(), "0", &[])],
                 "unexplained": []}))
-            .unwrap();
-            let seed = [3; 32];
-            MatchStart::Board { board, seed }
+            .unwrap()
         };
         let mut cards = catalog();
-        (cards.definitions).retain(|d| [BEARS, FOREST].contains(&d.oracle_id.as_str()));
+        let composed =
+            include_str!("../../../game-engine/tests/fixtures/expected-composition-ir.json");
+        let composed = Catalog::read(composed).unwrap().definitions;
+        let maker = composed.into_iter().find(|d| d.oracle_id == FOOD_MAKER);
+        cards.definitions.extend(maker);
+        (cards.definitions).sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+        let cards = mtg_core::board_catalog(&cards, &board("1")).unwrap();
+        let board = |damage| {
+            let (board, seed) = (Box::new(board(damage)), [3; 32]);
+            MatchStart::Board { board, seed }
+        };
         let temp = Temp::new();
         // CR 704.5g: the first check would destroy it.
         assert!(
@@ -2410,6 +2429,10 @@ mod worker {
         let recovered = Worker::recover(&temp.pod(), cards, "a1", Instant::now()).unwrap();
         assert_eq!(recovered.head, head);
         assert_eq!(recovered.state_sha256().unwrap(), state);
+        let objects = observe(&recovered.game, 0).unwrap().view.objects;
+        let mut tokens = objects.iter().filter_map(|object| object.token.as_ref());
+        let food = tokens.next().unwrap();
+        assert_eq!(food.creator_oracle_id.as_deref(), Some(FOOD_MAKER));
     }
     #[test]
     fn rule_fault_pauses_at_the_last_good_boundary_and_replays() {

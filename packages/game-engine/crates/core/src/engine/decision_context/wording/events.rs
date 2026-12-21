@@ -117,7 +117,8 @@ pub(super) fn originals(
         };
         ctx.name = name.map_or_else(|| "Your copy".into(), |name| format!("Your copy · {name}"));
     }
-    for ((slot, label), old) in slots.iter().zip(&mut ctx.slots).zip(originals) {
+    for ((slot, label), (old, mode)) in slots.iter().zip(&mut ctx.slots).zip(originals) {
+        label.mode = mode;
         if slot.min == 0 {
             label.empty = Some("Keep target".into());
         }

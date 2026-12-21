@@ -147,7 +147,7 @@ impl BoardStart {
         }))
     }
 
-    pub fn oracle_ids(&self) -> BTreeSet<&str> {
+    fn oracle_ids(&self) -> BTreeSet<&str> {
         self.owned_cards().map(|(_, _, id)| id).collect()
     }
 }

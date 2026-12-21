@@ -8,6 +8,11 @@ pub struct VisibleAbility<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
     pub handle: H,
     pub source: VisibleTarget<O>,
     pub oracle_id: String,
+    /// CR 113.7a, 113.10, 608.2h: the card the source was last known as,
+    /// only when the ability is printed on another card, `oracle_id`. Absent
+    /// for a face-down source (CR 708.2) and a token that copies no card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_oracle_id: Option<String>,
     /// CR 111.4: a token source's name, only when `oracle_id` names no
     /// printed card; kept once the token has left. A face-down source has
     /// none (CR 708.2).
@@ -33,6 +38,7 @@ impl<H, O, E> VisibleAbility<H, O, E> {
             handle: convert(self.handle),
             source: self.source.convert(),
             oracle_id: self.oracle_id,
+            source_oracle_id: self.source_oracle_id,
             source_name: self.source_name,
             creator_oracle_id: self.creator_oracle_id,
             ability: self
