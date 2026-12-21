@@ -4,9 +4,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, BlockRestriction, BlockingSubject, Change, Cmp, Context,
-    DelayedEvent, EventObjectRole, EventPattern, HistoryQuery, Node, ObjectDesignation, PlayerExpr,
-    Pred, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule, Supertype, Verb, ZoneExpr,
+    Amount, Atom, BlockRestriction, BlockingSubject, Change, Cmp, Context, DelayedEvent,
+    EventObjectRole, EventPattern, HistoryQuery, Node, ObjectDesignation, PlayerExpr, Pred, Ref,
+    Scope, SetExpr, Stat, StaticEffect, StaticRule, Supertype, Verb, ZoneExpr,
 };
 use mtg_contracts::{BeginningStep, StaticAbility, TriggerCondition, TriggeredAbility};
 use std::sync::LazyLock;
@@ -22,8 +22,7 @@ pub(super) const TRIGGERED: [&str; 3] = [
 ];
 
 pub(super) fn abilities() -> (&'static [TriggeredAbility], &'static [StaticAbility]) {
-    static ABILITIES: LazyLock<(Vec<TriggeredAbility>, Vec<StaticAbility>)> =
-        LazyLock::new(build);
+    static ABILITIES: LazyLock<(Vec<TriggeredAbility>, Vec<StaticAbility>)> = LazyLock::new(build);
     (&ABILITIES.0, &ABILITIES.1)
 }
 

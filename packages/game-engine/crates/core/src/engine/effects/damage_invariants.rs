@@ -135,7 +135,10 @@ fn static_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
     // CR 701.54c: facts can outlive The Ring, whose owner's count stays.
     let rules = &txn.state.rules;
     let ring = (rules.emblems.iter()).any(|e| e.source == emblems::EmblemSource::Ring)
-        || rules.players.iter().any(|p| p.temptations != Quantity::zero());
+        || rules
+            .players
+            .iter()
+            .any(|p| p.temptations != Quantity::zero());
     let ring = ring.then(|| ring::abilities().1).unwrap_or_default();
     txn.prepared
         .catalog

@@ -227,7 +227,7 @@ fn search_projection_mill_join_and_restricted_mana_permissions() {
     }
 }
 
-/// CR 114.3: sampled grants outlive the public appearance of the spell.
+/// CR 114.3, 701.54c: a sampled Ring outlives the public appearance of the spell.
 #[test]
 fn hidden_creator_keeps_the_public_grant() {
     let nf = record!("e0fa6d08-1808-4a29-b1e4-5cec9d31d798");

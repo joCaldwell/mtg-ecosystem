@@ -369,7 +369,7 @@ fn the_ring_and_its_bearer_play_on() {
     exec(
         &mut g,
         &format!(
-            "blk {ox}->{bears}; settle; recover; chk zone {ox}=B; to Main2; chk zone {ox}=G2; chk zone {heron}=G2; chk zone {bears}=B; recover"
+            "blk {ox}->{bears}; settle; recover; chk zone {ox}=B; choice; order 0,1; to Main2; chk zone {ox}=G2; chk zone {heron}=G2; chk zone {bears}=B; recover"
         ),
     );
 }
