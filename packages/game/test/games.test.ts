@@ -111,6 +111,12 @@ test("a board starts a game once nothing in it is refused, and its host keeps it
     assert.deepEqual(await launch(), { admission: { state: "refused", refusals } });
     assert.deepEqual(await f.coordinator.list(OWNER), []);
     f.adapter.checkBoard = async () => ({ state: "checked", identity, refusals: [] });
+    // A game that ends before its host reports leaves no board behind.
+    sent.push(null); f.setStatus({ consumers: [] as never });
+    const stillborn = (await f.coordinator.launchBoard(OWNER, board, f.id, key + "_ended")).game!;
+    await f.coordinator.endGame(OWNER, stillborn.id);
+    assert.equal(JSON.stringify(exportAccount(f.db, OWNER)).includes("private-board"), false);
+    sent.length = 0; f.setStatus({ consumers: ["running", "running", "running"] });
     const game = (await launch()).game!;
     assert.deepEqual([game.state, game.bots, game.deck.deck_id], ["paused", null, f.id]);
     await assert.rejects(f.coordinator.launchBoard(OWNER, { ...board, turn: 2 } as BoardStart, f.id, key), { status: 409 });

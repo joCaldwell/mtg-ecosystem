@@ -403,6 +403,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   }
   function writeRecord(record: GameRecord): boolean {
     record.updated_at = now();
+    // The site keeps a board only until the host holds the match, or it is over.
+    if (!record.bots && (record.catalog_sha256 !== undefined || ended(record))) db.prepare("DELETE FROM game_boards WHERE game_id=?").run(record.id);
     return db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify(record), record.id).changes > 0;
   }
   const save = (record: GameRecord): Promise<boolean> => sql(() => writeRecord(record));
@@ -475,8 +477,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       // The host's first report names the match's own catalog for good.
       if (validStatus && record.catalog_sha256 === undefined) {
         record.catalog_sha256 = status.catalog_sha256;
-        // It holds the match now, so the site forgets the board.
-        await sql(() => { writeRecord(record); db.prepare("DELETE FROM game_boards WHERE game_id=?").run(record.id); });
+        await save(record);
       }
       if (!validStatus || !sameIdentity(record.identity, status.identity) || record.catalog_sha256 !== status.catalog_sha256) {
         diagnostic({ source: "coordinator", game_id: record.id, stage: "status", phase: "operation", cause: validStatus ? "identity_failure" : "status_invalid" });
@@ -627,6 +628,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       return fresh;
     }));
     if (!record) return { admission: { ...admission, launch_ready: false } };
+    // A check that finished meanwhile may have started another one.
+    void evictOwnerSpeculative(actor.user_id);
     return { admission, ...await runOpened(actor, record) };
   }
   async function launch(actor: Actor, seats: readonly SeatChoice[], requestId: string, server?: string): Promise<GameLaunchResult> {
