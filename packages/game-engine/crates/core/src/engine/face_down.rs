@@ -283,7 +283,7 @@ fn printed_hybrid(
 /// a spell nor an ability, so it spends mana as a resolution payment does.
 /// CR 107.3: only a manifested card's own mana cost can have an {X}; keyword
 /// costs with one do not compile.
-fn special_action_use(
+pub(super) fn special_action_use(
     txn: &RulesTxn,
     payment: &SpecialPayment,
 ) -> Result<payments::ManaUse, String> {
@@ -532,7 +532,6 @@ fn special_action_request(
         Some(payment.life()),
         None,
         payment.stage == SpecialStage::Mana,
-        special_action_use(txn, payment)?,
     )
 }
 fn abandon_special_action(txn: &mut RulesTxn, payment: &SpecialPayment) -> Result<(), String> {

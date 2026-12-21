@@ -287,9 +287,18 @@ fn spend_eligible(
     let (Some(rule), Some(use_on)) = (&ability.spend_restriction, use_on) else {
         return Ok(false);
     };
+    Ok(use_on.permits(&bound_spend_rule(txn, source, rule)?))
+}
+
+/// CR 607.2d: bind a prospective unit just as production will bind it.
+pub(in crate::engine) fn bound_spend_rule(
+    txn: &RulesTxn,
+    source: ObjectId,
+    rule: &ManaUnitRule,
+) -> Result<ManaUnitRule, String> {
     let kind = match txn.current(source)?.entry_selection {
         Some(EntrySelection::CreatureType { kind }) => Some(kind),
         _ => None,
     };
-    Ok(use_on.permits(&rule.clone().bind_creature_type(kind)))
+    Ok(rule.clone().bind_creature_type(kind))
 }
