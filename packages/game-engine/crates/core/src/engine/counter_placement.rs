@@ -485,6 +485,27 @@ fn begin_counter_transaction(
     txn.rules_mut().frame = Frame::CounterPlacement { transaction };
     txn.counter_placement_step()
 }
+/// CR 101.4, 122.6: "each player puts a counter on a creature they control":
+/// each player who chose is the one who puts theirs. The placement follows
+/// their choice at once, so the recipient's controller is its chooser.
+pub(super) fn chosen_placer(
+    txn: &RulesTxn,
+    proposed: &ProposedEvent,
+) -> Result<Option<PlayerId>, String> {
+    let (ProposedEvent::PutCounters { object, .. }, Frame::CounterPlacement { transaction }) =
+        (proposed, &txn.state.rules.frame)
+    else {
+        return Ok(None);
+    };
+    let Some(link) = transaction.kernel else {
+        return Ok(None);
+    };
+    let Frame::Kernel { task } = txn.saved_frame(link)? else {
+        return Err("missing counter placement task".into());
+    };
+    Ok(kir::places_own_choice(txn, task)?.then_some(txn.current(*object)?.controller))
+}
+
 fn has_object_counters(txn: &RulesTxn, object: ObjectId) -> bool {
     txn.current(object)
         .is_ok_and(|o| o.present_on_battlefield() && o.counter_kinds().next().is_some())

@@ -204,7 +204,9 @@ pub enum ChoiceBy {
     /// order). While a member's choice is made, `BoundVar { id: member }` is
     /// that player; it is decided by `decider`, or else by that player, who sees
     /// every earlier member's choice. The choices are bound together as
-    /// `var` (CR 101.4: the actions after them happen simultaneously). With
+    /// `var` (CR 101.4: the actions after them happen simultaneously), and
+    /// with no `decider` each member is the one who puts the counters `body`
+    /// puts on the objects they chose (CR 122.6). With
     /// one `decider` for every member the order is still APNAP: each member's
     /// choice is independent and known to the one chooser, so no order a
     /// chooser could take (CR 101.4c) reaches another outcome.
@@ -789,6 +791,23 @@ impl Node {
                 Some(verb) => verb.sole_counter_part().is_some_and(|part| part.on == pool),
                 None => false,
             })
+    }
+
+    /// CR 608.2c: whether a choice's instruction acts on what was not chosen
+    /// ("the rest"), so that what was chosen is kept.
+    pub fn keeps_chosen(&self) -> bool {
+        let Self::Choose { var, body, .. } = self else {
+            return false;
+        };
+        let unchosen = Atom::IsNot {
+            object: Ref::BoundVar { id: *var },
+        };
+        body.any_verb(&mut |verb| {
+            matches!(verb, Verb::Destroy { what: SetExpr::Matching { filter, .. }, .. }
+                | Verb::Sacrifice { what: SetExpr::Matching { filter, .. }, .. }
+                | Verb::Move { what: SetExpr::Matching { filter, .. }, .. }
+                if filter.0.contains(&unchosen))
+        })
     }
 
     /// CR 705.2: a called flip with no branches produces a numeric win indicator.
