@@ -99,7 +99,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 };
                 return bound_short(&cost, available, 0)?.then_some(i as u32);
             }
-            // CR 116.2b: the quote leaves out hybrid and Phyrexian symbols,
+            // CR 116.2: the quote leaves out hybrid and Phyrexian symbols,
             // so it can only be too low.
             let special = match *action {
                 Action::TurnFaceUp { object, route } => {

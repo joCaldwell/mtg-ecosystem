@@ -264,7 +264,7 @@ fn mana_hints_for_filter_lands_and_ward() {
     }
 }
 
-/// CR 106.6, 116.2b: priority marks just the casts and special actions whose
+/// CR 106.6, 116.2: priority marks just the casts and special actions whose
 /// payment can't then be made. Haven's coloured mana is only for the Dragon.
 #[test]
 fn mana_hints_match_the_payment_that_follows() {
