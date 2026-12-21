@@ -1153,7 +1153,7 @@ mod network {
 
 mod policy {
 
-    use mtg_core::{Answer, JointRule, Shape, Slot};
+    use mtg_core::{Answer, Candidate, Flag, JointRule, Shape, Slot};
     use mtg_server::policy::*;
 
     #[test]
@@ -1237,11 +1237,8 @@ mod policy {
         let picks = vec![vec![0]];
         assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
         // It declines every "you may".
-        let flags = [mtg_core::Flag::Accept, mtg_core::Flag::Decline];
-        let offer = flags
-            .map(|flag| mtg_core::Candidate::Flag { flag })
-            .to_vec();
-        obs.decision.as_mut().unwrap().candidates = offer;
+        let offer = [Flag::Accept, Flag::Decline].map(|flag| Candidate::Flag { flag });
+        obs.decision.as_mut().unwrap().candidates = offer.into();
         let picks = vec![vec![1]];
         assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
     }
