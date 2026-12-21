@@ -2,6 +2,7 @@
 //! event: no entry, cast or control change is recorded, so nothing triggers.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_contracts::kir::PlayAction;
 
 /// Every seat's upkeeps before the board; CR 702.30a compares only later ones.
 const PAST_UPKEEPS: u64 = 1;
@@ -18,13 +19,22 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     rules.turn.number = board.turn;
     rules.turn.lands_played = board.lands_played;
     rules.monarch = board.monarch;
+    // An attachment names its host by the face that host entered with.
+    for permanent in &board.battlefield {
+        load_face(txn, loaded.card(&permanent.handle)?, permanent)?;
+    }
     for permanent in &board.battlefield {
         load_permanent(txn, loaded, permanent)?;
     }
     load_default_controllers(txn, loaded)?;
+    load_phased_out(txn, loaded)?;
     for permanent in board.battlefield.iter().filter(|p| p.prepared) {
-        let object = battlefield_object(txn, loaded.card(&permanent.handle)?)?.id;
-        tokens::create_prepare_copy(txn, object)?;
+        let object = battlefield_object(txn, loaded.card(&permanent.handle)?)?;
+        // CR 723.3c: phasing in makes a new copy.
+        if object.phased_out.is_none() {
+            let id = object.id;
+            tokens::create_prepare_copy(txn, id)?;
+        }
     }
     let resume = txn.save_frame(Frame::Priority);
     txn.rules_mut().frame = Frame::Stabilize {
@@ -73,10 +83,77 @@ fn load_player(
             object_mut(txn, card)?.keyword_timestamp = Some(time);
         }
     }
-    for card in &facts.exile {
-        load_counters(txn, loaded.card(&card.handle)?, &card.counters)?;
+    let turn = loaded.board.turn;
+    for facts in &facts.exile {
+        let card = loaded.card(&facts.handle)?;
+        load_counters(txn, card, &facts.counters)?;
+        // The permissions a resolving Adventure and foretelling give.
+        let permission = |designation, action, after_turn| ExilePermission {
+            player: seat,
+            designation,
+            action,
+            after_turn,
+        };
+        let object = object_mut(txn, card)?;
+        match facts.exiled {
+            // CR 716.3d.
+            Some(BoardExile::OnAdventure) => {
+                object.exile_permission = Some(permission(
+                    ExileDesignation::Adventure,
+                    PlayAction::Play,
+                    None,
+                ));
+            }
+            // CR 702.143a: castable once the turn it was foretold is over.
+            Some(BoardExile::Foretold { this_turn }) => {
+                let foretold = turn - u64::from(!this_turn);
+                object.exiled_face_down = Some(FaceDownExile::seen_by(seat));
+                object.exile_permission = Some(permission(
+                    ExileDesignation::Foretold,
+                    PlayAction::Cast,
+                    Some(foretold),
+                ));
+            }
+            Some(BoardExile::FaceUp | BoardExile::FaceDown) | None => {}
+        }
     }
     Ok(())
+}
+
+/// CR 702.146b, 708.2, 712.10: which face of its card a permanent shows.
+fn load_face(txn: &mut RulesTxn, card: CardId, facts: &BoardPermanent) -> Result<(), String> {
+    let back_up = facts.back_face && enters_back_up(txn.physical_definition(card)?);
+    let object = object_mut(txn, card)?;
+    if back_up {
+        object.id.face = CardFace::Back;
+    }
+    // CR 701.27a: any other back is up because its permanent transformed.
+    object.transforms = u32::from(facts.back_face && !back_up);
+    object.face_down = match facts.face_down {
+        None => None,
+        Some(BoardFaceDown::Morph) => Some(FaceDown::Cast),
+        Some(BoardFaceDown::Disguise) => Some(FaceDown::Disguised),
+        Some(BoardFaceDown::Manifest) => Some(FaceDown::Manifested),
+        Some(BoardFaceDown::Cloak) => Some(FaceDown::Cloaked),
+        Some(BoardFaceDown::Unknown) => return Err("board permanent has no face-down kind".into()),
+    };
+    Ok(())
+}
+
+/// CR 702.26g: a phased-out permanent takes its attachments with it.
+fn load_phased_out(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
+    let marked = loaded.board.battlefield.iter().filter(|p| p.phased_out);
+    let marked = marked
+        .map(|p| Ok(battlefield_object(txn, loaded.card(&p.handle)?)?.id))
+        .collect::<Result<Vec<_>, String>>()?;
+    if marked.is_empty() {
+        return Ok(());
+    }
+    for (id, status) in txn.phase_out_members(&marked)? {
+        object_mut(txn, id.card)?.phased_out = Some(status);
+    }
+    // What phased out no longer explains who controls what is still here.
+    load_default_controllers(txn, loaded)
 }
 
 fn load_permanent(
@@ -150,6 +227,9 @@ fn load_default_controllers(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<
         }
         let card = loaded.card(&permanent.handle)?;
         let object = object_mut(txn, card)?;
+        if object.phased_out.is_some() {
+            continue;
+        }
         object.default_controller = permanent.owner;
         let id = object.id;
         if txn.derived_controllers()?.get(&id) != Some(&permanent.controller) {

@@ -862,23 +862,23 @@ fn replacement_candidates(
             .filter(|&p| txn.is_live(p) && (!opponent || request.chooser != p))
             .map(|player| Candidate::Player { player })
             .collect(),
-        ReplacementChoice::Entry { spec } => match ChoiceAsk::of(spec)
-            .ok_or("an entry choice has no listed answers")?
-        {
-            ChoiceAsk::Color { options } => options
-                .into_iter()
-                .map(|color| Candidate::Color { color })
-                .collect(),
-            ChoiceAsk::CreatureType { options } => options
-                .into_iter()
-                .map(|kind| Candidate::CreatureType { kind })
-                .collect(),
-            // CR 614.12c: one candidate per printed anchor word, in print order.
-            ChoiceAsk::Word { options } => (0..options.len())
-                .map(|index| u8::try_from(index).map(|index| Candidate::Instruction { index }))
-                .collect::<Result<_, _>>()
-                .map_err(|_| "too many anchor words")?,
-        },
+        ReplacementChoice::Entry { spec } => {
+            match ChoiceAsk::of(spec).ok_or("an entry choice has no listed answers")? {
+                ChoiceAsk::Color { options } => options
+                    .into_iter()
+                    .map(|color| Candidate::Color { color })
+                    .collect(),
+                ChoiceAsk::CreatureType { options } => options
+                    .into_iter()
+                    .map(|kind| Candidate::CreatureType { kind })
+                    .collect(),
+                // CR 614.12c: one candidate per printed anchor word, in print order.
+                ChoiceAsk::Word { options } => (0..options.len())
+                    .map(|index| u8::try_from(index).map(|index| Candidate::Instruction { index }))
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| "too many anchor words")?,
+            }
+        }
         ReplacementChoice::EntryCopy { candidates, .. } => candidates
             .iter()
             .map(|&object| Candidate::Object { object })
