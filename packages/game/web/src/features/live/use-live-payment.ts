@@ -37,7 +37,8 @@ export function useLivePayment({
   const { exchange, hostStops, hostKey, hostSent, topEntry } = autopilot;
   const sources = useMemo(() => asked ? paymentSources(asked) : null, [asked]);
   const production = explanation?.production;
-  const payAnchor = asked && !production ? paymentAnchor(asked, view) : null;
+  // Attack and block costs anchor to their declaration (COR-120), so they auto-pay too.
+  const payAnchor = asked ? paymentAnchor(asked, view) : null;
   const payKey = anchorKey(payAnchor);
   const payStack = payAnchor?.anchor === 'stack' ? payAnchor.stack : null;
   const payResolving = !!payStack && !!view.stack.at(-1)?.cast_complete;
@@ -57,6 +58,8 @@ export function useLivePayment({
   if (payment !== payHeld) setPayHeld(payment);
   const [run, setRun] = useState<AutoPayRun | null>(null);
   const [note, setNote] = useState<{ readonly key: string | null; readonly resolving: boolean; readonly text: string } | null>(null);
+  // A special action's or declaration's note ends with its payment: those anchors repeat, stack handles do not.
+  if (note && note.key !== payKey && !note.key?.startsWith('stack:') && !/^(mana|spend_mana|mana_ability|mana_color)$/.test(asked?.reason.reason ?? '')) setNote(null);
   const runState = run ? autoPayState(run, request, view) : null;
   const running = runState === 'running' ? run : null;
   // New stops replace the host's auto-pay, so they wait for it to end; this
@@ -92,7 +95,8 @@ export function useLivePayment({
   const resetEdit = () => setEdit(null);
   /** Opens a source's outputs on the card, keeping the picks staged now. */
   const openChooser = (id: string) => setEdit((e) => ({ key: identity, picks: e?.key === identity ? e.picks : null, chooser: id }));
-  const equivalent = !!produce?.equivalent && !!payKey && !!pilot && !edited && note?.key !== payKey;
+  // An attack or block tax waits for Auto-pay: the player sees it only once declaring.
+  const equivalent = !!produce?.equivalent && !!payKey && !production && !!pilot && !edited && note?.key !== payKey;
   const [adviceRead, setAdviceRead] = useState<AdviceRead | null>(null);
   const [retries, setRetries] = useState(0);
   // The revision of the latest decision's own context.
@@ -184,8 +188,9 @@ export function useLivePayment({
       runPlan({ anchor: payAnchor!, resolving: payResolving, token: asked.token, plan: [], taps: [] }, false);
     }
   });
-  // Without a payment anchor the server accepts one activation per decision.
-  const commit = (p: Production) => stage(payKey && pilot ? [...manual, p] : [p]);
+  // Without a payment anchor the server accepts one activation per decision;
+  // a declaration's Activate posts one too.
+  const commit = (p: Production) => stage(payKey && pilot && !production ? [...manual, p] : [p]);
   // CR 107.4e: a production stages once each hybrid symbol has its half;
   // until then the card asks for the next one.
   const commitHalves = (p: Production) => {
