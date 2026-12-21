@@ -1,7 +1,7 @@
 //! Advice for a committed payment offer, using only the seat's view and public definitions.
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::{Planner, Source, Work, active_face, departure_stable, token_abilities};
+use super::{Planner, Source, Work, active_face, departure_stable, object_rows};
 use crate::query::production::{
     BoardReads, damage_moves_counters, mana_reads_pt, mana_tap, static_interference, tap_stable,
 };
@@ -416,10 +416,7 @@ fn source<'a>(
         .len();
     // A departed object can change a count or event this source reads, so
     // only sources whose every mana ability ignores them keep their rows.
-    let printed = match object.token {
-        Some(_) => token_abilities(object).map(|abilities| &abilities.mana_abilities),
-        None => active_face(catalog, object).map(|definition| &definition.mana_abilities),
-    };
+    let printed = object_rows(catalog, object).and_then(|rows| rows.mana());
     let stable_after_departure = !(object.granted_abilities.iter())
         .any(|granted| matches!(granted.ability, GrantedAbility::Mana(_)))
         && printed.is_some_and(|abilities| abilities.iter().all(departure_stable));
@@ -511,35 +508,27 @@ fn stable_production(
         // CR 111.3, 708.2: only skip printed rows proved absent.
         // Grants below still apply independently of the token's recipe.
         if !object.face_down && !object.token.as_ref().is_some_and(|token| token.quiet) {
-            let (statics, triggered) = match object.token {
-                Some(_) => {
-                    let abilities = token_abilities(object)?;
-                    (&abilities.static_abilities, &abilities.triggered)
+            for rows in object_rows(catalog, object)?.possible() {
+                for ability in rows.statics {
+                    work.charge(1)?;
+                    if functions_in(ability.functioning_zone, &object.zone)
+                        && static_interference(
+                            &ability.effect,
+                            offered.contains(&object.handle.0),
+                            board,
+                            |steps| work.charge(steps),
+                        )?
+                    {
+                        return Some(false);
+                    }
                 }
-                None => {
-                    let definition = active_face(catalog, object)?;
-                    (&definition.static_abilities, &definition.triggered)
-                }
-            };
-            for ability in statics {
-                work.charge(1)?;
-                if functions_in(ability.functioning_zone, &object.zone)
-                    && static_interference(
-                        &ability.effect,
-                        offered.contains(&object.handle.0),
-                        board,
-                        |steps| work.charge(steps),
-                    )?
-                {
-                    return Some(false);
-                }
-            }
-            for ability in triggered {
-                work.charge(1)?;
-                if functions_in(ability.functioning_zone, &object.zone)
-                    && mana_tap(ability.condition.pattern(), &mut |steps| work.charge(steps))?
-                {
-                    return Some(false);
+                for ability in rows.triggered {
+                    work.charge(1)?;
+                    if functions_in(ability.functioning_zone, &object.zone)
+                        && mana_tap(ability.condition.pattern(), &mut |steps| work.charge(steps))?
+                    {
+                        return Some(false);
+                    }
                 }
             }
         }
@@ -615,25 +604,17 @@ fn board_reads(catalog: &Catalog, view: &PermittedView, work: &mut Work) -> Opti
         // A quiet token has no static rows, and no predefined token's mana
         // ability reads power or toughness.
         if !object.face_down && !object.token.as_ref().is_some_and(|token| token.quiet) {
-            let (mana, statics) = match object.token {
-                Some(_) => {
-                    let abilities = token_abilities(object)?;
-                    (&abilities.mana_abilities, &abilities.static_abilities)
-                }
-                None => {
-                    let definition = active_face(catalog, object)?;
-                    (&definition.mana_abilities, &definition.static_abilities)
-                }
-            };
-            board.reads_pt |= mana.iter().any(mana_reads_pt);
-            for ability in statics {
-                work.charge(1)?;
-                board.counters_move |= damage_moves_counters(&ability.effect);
-                if let StaticEffect::Continuous { changes, .. } = &ability.effect {
-                    board.reads_pt |= changes.iter().any(|change| {
+            for rows in object_rows(catalog, object)?.possible() {
+                board.reads_pt |= rows.mana.iter().any(mana_reads_pt);
+                for ability in rows.statics {
+                    work.charge(1)?;
+                    board.counters_move |= damage_moves_counters(&ability.effect);
+                    if let StaticEffect::Continuous { changes, .. } = &ability.effect {
+                        board.reads_pt |= changes.iter().any(|change| {
                         matches!(change, Change::GrantAbility { ability: GrantedAbility::Mana(mana) }
                             if mana_reads_pt(mana))
                     });
+                    }
                 }
             }
         }
