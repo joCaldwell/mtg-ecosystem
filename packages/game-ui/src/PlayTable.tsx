@@ -70,7 +70,7 @@ export interface PlayTableProps {
    * and the rest of the table dims; a seat whose board is not shown lights
    * its chip when it holds one of them or the effect applies to its player. */
   highlight?: PlayEffect | null | undefined;
-  rollNotice?: { outcome: PlayRollOutcome; early: boolean; onLand?: (id: number) => void; onDone: (id: number) => void } | null | undefined;
+  rollNotice?: { outcome: PlayRollOutcome; early: boolean; clear?: boolean; onLand?: (id: number) => void; onDone: (id: number) => void } | null | undefined;
   /** Cards a player revealed, shown under their seat chip after any roll. */
   revealNotice?: { reveal: PlayReveal; onDone: (id: number) => void } | null | undefined;
   /** A right-click on empty table space (not a card, pile, seat or

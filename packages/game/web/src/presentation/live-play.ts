@@ -91,16 +91,18 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const pileCards = new Map<string, readonly PlayCard[]>();
   const pilesOf = createPileBuilder({ view, byHandle, graveyards, printed, images, inZone, card, pileCards });
   const { names, effects } = buildEffects({ view, byHandle, printed, images, name });
+  // A seat that has left, or any seat once the game is over, holds no pool.
+  const pool = (player: View['players'][number]) => read.outcome || player.status === 'left' ? {} : { pool: livePool(player, names) };
   return withPlayerAttachments({
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? playerBadges(viewer) : [],
       keywords: viewer?.keywords?.map(playerKeywordBadge) ?? [],
       designations: viewer ? playerDesignations(viewer) : [], zones: [command('command', view.viewer)], damage: damage(view.viewer),
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
-      ...(viewer ? { pool: livePool(viewer, names), ...out(viewer) } : {}),
+      ...(viewer ? { ...pool(viewer), ...out(viewer) } : {}),
     },
     // Pools are public (CR 106.4): each seat's chip shows what it holds.
-    opponents: seats.map((seat, i) => ({ ...seat, pool: livePool(ordered[i]!, names), piles: pilesOf(ordered[i]!, `${seat.id}:`, seat.id) })),
+    opponents: seats.map((seat, i) => ({ ...seat, ...pool(ordered[i]!), piles: pilesOf(ordered[i]!, `${seat.id}:`, seat.id) })),
     battlefield: lanes(view.viewer),
     hand: zone('hand', 'Hand', inZone('hand', view.viewer)),
     piles: viewer ? pilesOf(viewer, '') : [],

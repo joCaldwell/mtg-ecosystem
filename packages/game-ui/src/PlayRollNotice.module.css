@@ -14,13 +14,14 @@
   border: 1px solid transparent;
   border-radius: .875rem;
   box-shadow: 0 14px 40px rgb(0 0 0 / .6);
+  /* Clicks reach the cards under it. */
+  pointer-events: none;
 }
 .panel[data-roll-placement="table"] {
   grid-area: field;
   inset-inline-end: 0;
   inset-block-end: 0;
   max-inline-size: var(--game-throw-inset, 17rem);
-  pointer-events: none;
 }
 .throw[data-fading], .panel[data-fading] { opacity: 0; }
 .source { display: flex; align-items: center; gap: .5rem; color: var(--game-muted); font-size: .75rem; }
