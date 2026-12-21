@@ -3,7 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{Planner, Source, Work, active_face, departure_stable, object_rows};
 use crate::query::production::{
-    BoardReads, damage_moves_counters, mana_reads_pt, mana_tap, static_interference, tap_stable,
+    BoardReads, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
+    triggers_on_mana_tap,
 };
 use mtg_contracts::kir::{Change, GrantedAbility, PlayerAction, StaticEffect};
 use mtg_contracts::{
@@ -505,9 +506,9 @@ fn stable_production(
         {
             continue;
         }
-        // CR 111.3, 708.2: only skip printed rows proved absent.
+        // CR 111.3, 708.2: skip printed rows only when they cannot affect production.
         // Grants below still apply independently of the token's recipe.
-        if !object.face_down && !object.token.as_ref().is_some_and(|token| token.quiet) {
+        if !object.face_down && !object.token.as_ref().is_some_and(|token| token.mana_quiet) {
             for rows in object_rows(catalog, object)?.possible() {
                 for ability in rows.statics {
                     work.charge(1)?;
@@ -525,10 +526,7 @@ fn stable_production(
                 for ability in rows.triggered {
                     work.charge(1)?;
                     if functions_in(ability.functioning_zone, &object.zone)
-                        && match ability.condition.event() {
-                            Some(event) => mana_tap(event, &mut |steps| work.charge(steps))?,
-                            None => false,
-                        }
+                        && triggers_on_mana_tap(ability, |steps| work.charge(steps))?
                     {
                         return Some(false);
                     }
@@ -539,10 +537,7 @@ fn stable_production(
             work.charge(1)?;
             match &grant.ability {
                 GrantedAbility::Triggered(ability)
-                    if match ability.condition.event() {
-                        Some(event) => mana_tap(event, &mut |steps| work.charge(steps))?,
-                        None => false,
-                    } =>
+                    if triggers_on_mana_tap(ability, |steps| work.charge(steps))? =>
                 {
                     return Some(false);
                 }
@@ -607,9 +602,7 @@ fn board_reads(catalog: &Catalog, view: &PermittedView, work: &mut Work) -> Opti
     let mut board = BoardReads::default();
     for object in view.objects.iter().filter(|o| relevant_zone(&o.zone)) {
         work.charge(1)?;
-        // A quiet token has no static rows, and no predefined token's mana
-        // ability reads power or toughness.
-        if !object.face_down && !object.token.as_ref().is_some_and(|token| token.quiet) {
+        if !object.face_down && !object.token.as_ref().is_some_and(|token| token.mana_quiet) {
             for rows in object_rows(catalog, object)?.possible() {
                 board.reads_pt |= rows.mana.iter().any(mana_reads_pt);
                 for ability in rows.statics {
