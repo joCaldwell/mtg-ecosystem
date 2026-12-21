@@ -69,38 +69,35 @@
   color: var(--text-soft);
 }
 
-/* Keep the next steps on the same left edge as the commander name.
-   Size the grid to the list pane, which can narrow independently of the window. */
 .content[data-starting] .frame {
-  max-width: calc(var(--deck-start-pair) + 2 * var(--s-3));
+  max-width: calc(var(--deck-start-commander) + 2 * var(--s-3));
   --card-name-white-space: normal;
 }
 .start {
-  container-type: inline-size;
-  padding-inline: var(--s-3);
-  margin-block-start: var(--s-7);
+  margin-inline: auto;
+  padding-block: var(--s-9);
+  max-width: calc(2 * var(--deck-start-action) + var(--s-4));
 }
-.start:first-child { margin-block-start: 0; }
-.start h2 { font-size: var(--text-xl); margin: 0 0 var(--s-5); }
+.start h2 {
+  text-align: center;
+  font-size: var(--text-xl);
+  margin: 0 0 var(--s-6);
+}
+/* Wrap whole buttons when the deck pane narrows, keeping a lone import centered. */
 .actions {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: var(--s-4);
-  max-width: calc(2 * var(--deck-start-pair) + var(--s-4));
 }
 .start .actions > * {
+  width: var(--deck-start-action);
   min-height: var(--tap);
   white-space: normal;
   text-align: start;
   overflow-wrap: anywhere;
 }
 .actions > * > svg { flex: none; color: var(--text-soft); }
-@container (width < 53rem) {
-  .actions { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: var(--deck-start-pair); }
-}
-@container (width < 24rem) {
-  .actions { grid-template-columns: minmax(0, 1fr); }
-}
 
 /* A fresh deck's way to other players' decks with its commander. */
 .starter { margin-top: var(--s-6); }

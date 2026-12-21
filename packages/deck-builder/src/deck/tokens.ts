@@ -46,9 +46,25 @@ export function tokenPrintings(db: Database, creators: readonly string[]): { cre
     JOIN token_catalog t ON t.oracle_id = l.token_oracle_id
     WHERE l.oracle_id IN (${ids.map(() => "?").join(",")}) ORDER BY l.oracle_id, t.oracle_id`).all(...ids) as unknown as Array<{ creator: string; facts_json: string }>;
   const out: Record<string, TokenPrinting[]> = {};
-  for (const { creator, facts_json } of rows) {
-    const { oracle_id, name, type_line, oracle_text, power, toughness, colors, keywords, image_normal } = JSON.parse(facts_json) as TokenFacts;
-    (out[creator] ??= []).push({ oracle_id, name, type_line, oracle_text, power, toughness, colors, keywords, image_normal });
-  }
+  for (const { creator, facts_json } of rows) (out[creator] ??= []).push(printing(facts_json));
   return { creators: out };
+}
+function printing(factsJson: string): TokenPrinting {
+  const { oracle_id, name, type_line, oracle_text, power, toughness, colors, keywords, image_normal } = JSON.parse(factsJson) as TokenFacts;
+  return { oracle_id, name, type_line, oracle_text, power, toughness, colors, keywords, image_normal };
+}
+
+/** A token's facts and every card known to make exactly it, by the same links. */
+export type KnownToken = TokenPrinting & { makers: string[] };
+/** The catalog tokens among these oracle ids;
+ * an id that is no token (a card a copy is of) is left out. */
+export function knownTokens(db: Database, tokens: readonly string[]): { tokens: Record<string, KnownToken> } {
+  const ids = [...new Set(tokens)];
+  if (!ids.length || ids.length > TOKEN_PRINTINGS_LIMIT || !ids.every(id => ORACLE_ID.test(id)))
+    throw new ServiceError(`ids takes 1 to ${TOKEN_PRINTINGS_LIMIT} Oracle IDs`);
+  const facts = db.prepare(`SELECT oracle_id, facts_json FROM token_catalog WHERE oracle_id IN (${ids.map(() => "?").join(",")})`)
+    .all(...ids) as unknown as Array<{ oracle_id: string; facts_json: string }>;
+  const makers = db.prepare("SELECT oracle_id FROM card_token_links WHERE token_oracle_id = ? ORDER BY oracle_id");
+  return { tokens: Object.fromEntries(facts.map((row) => [row.oracle_id, { ...printing(row.facts_json),
+    makers: (makers.all(row.oracle_id) as { oracle_id: string }[]).map((maker) => maker.oracle_id) }])) };
 }

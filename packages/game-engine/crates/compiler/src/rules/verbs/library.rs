@@ -355,6 +355,13 @@ pub(super) fn shuffle_into(
     library: &ast::ZoneRef,
 ) -> Result<Instruction, Failure> {
     let reject = || step("shuffle-into-library", "object_or_owner");
+    if matches!(who, ast::PlayerRef::You(_))
+        && let [one] = what
+        && zone_is(library, ast::Zone::Library, Some(&Owner::Your), None)
+        && let Some(shuffled) = selection::shuffle_rest(cx, one)?
+    {
+        return Ok(shuffled);
+    }
     // CR 701.24d: keep a single optional occurrence as a set. Combining
     // separate operands canonicalizes a lone slot to an individual target.
     let what = match what {

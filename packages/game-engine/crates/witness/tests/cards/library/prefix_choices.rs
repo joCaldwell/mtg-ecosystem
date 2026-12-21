@@ -7,6 +7,12 @@ const DIABOLIC_VISION: &str = record!("6b7b1a71-812d-4ff5-b38b-94d1cf634143");
 const COURT_HUSSAR: &str = record!("74fedfc4-3eb7-4845-9d3e-9d5243a0062a");
 const NESSIAN_WANDERER: &str = record!("45703364-660a-4e73-a467-5ee47d936c1a");
 const SEAL_OF_PRIMORDIUM: &str = record!("f14dbb39-c9f9-4f64-b22a-38dba28f5b1e");
+const URZAS_ARMOR: &str = record!("e5fa232a-c8f2-4532-88bf-60d1223181b0");
+const IZZET_SIGNET: &str = record!("2fda4fe7-8b0c-489c-a000-6d358e614e34");
+const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
+const MUZZIO: &str = record!("fc2768a5-621b-48de-9160-4dbaeddb3de1");
+const ICON_OF_ANCESTRY: &str = record!("2b4973cc-83b0-4986-a19e-b4252706527e");
+const GENESIS_ULTIMATUM: &str = record!("06f42f49-32f0-413b-8437-b8efa4d647c2");
 const EXPRESSIVE_ITERATION: &str = record!("c7aecca5-2f67-4245-ab2d-e723d8b23a67");
 
 #[test]
@@ -46,6 +52,33 @@ fn prefix_choice_table_scenarios() {
             "0H Expressive Iteration; 0B Island; 0B Mountain; 0L Storm Crow; 0L Grizzly Bears",
             "play 0 pay=1,2 prio; choice; pickc 3; choice; chk offer_objs=4; pickc 4; settle",
             "zone 3=H0; lib_order 0=4; exile=0",
+        ),
+        (
+            "muzzio counts your artifacts as the ability resolves, once",
+            &[
+                MUZZIO,
+                SEAL_OF_PRIMORDIUM,
+                URZAS_ARMOR,
+                IZZET_SIGNET,
+                ORNITHOPTER,
+            ],
+            "any; empty; 0B Muzzio, Visionary Architect; 0B Seal of Primordium; 0B Island*4; 0B Urza's Armor; 0B Izzet Signet; 0L Storm Crow; 0L Ornithopter; 0L Ornithopter; 0L Island",
+            "act 0; pay 2..=5; use 1 t=6 prio; choice; chk zone 6=G0; chk reason=0:ChooseInspected; chk private 0=2; chk offer_objs=9; chk offer_slot 0=0..1; recover; pickc 9; settle",
+            "zone 9=B; lib_order 0=10,11,8",
+        ),
+        (
+            "icon of ancestry offers its chosen type and shows only the pick",
+            &[ICON_OF_ANCESTRY],
+            "empty; 0H Icon of Ancestry; 0B Forest*6; 0L Storm Crow; 0L Grizzly Bears; 0L Island; 0L Llanowar Elves",
+            "play 0 pay=1..=3 prio; choice; ctype Bear; settle; use 0 pay=4..=6 prio; choice; chk private 0=3; chk offer_objs=8; recover; pickc 8; settle",
+            "zone 8=H0; known 1=1/; known 3=1/; lib 0=3",
+        ),
+        (
+            "genesis ultimatum puts any number onto the battlefield and the rest into hand",
+            &[GENESIS_ULTIMATUM],
+            "empty; 0H Genesis Ultimatum; 0B Forest*2; 0B Island*3; 0B Mountain*2; 0L Grizzly Bears; 0L Lightning Bolt; 0L Forest; 0L Storm Crow; 0L Llanowar Elves; 0L Island",
+            "play 0 pay=1..=7 prio; choice; chk private 0=5; chk offer_objs=8,10,11,12; chk offer_slot 0=0..4; pickc 8,10; settle",
+            "zone 0=E; zone 8=B; zone 10=B; zone 9=H0; zone 11=H0; zone 12=H0; lib_order 0=13",
         ),
     ]);
 }
