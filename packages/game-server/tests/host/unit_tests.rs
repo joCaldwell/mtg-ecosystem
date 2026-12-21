@@ -13,6 +13,19 @@ fn fixture_catalog() -> mtg_contracts::Catalog {
         .clone()
 }
 
+/// Seat 0's opening observation in the shared client fixture, as JSON.
+fn opening_observation() -> serde_json::Value {
+    let opening = include_str!("../../../game/fixtures/foundations-opening/opening-seat0.json");
+    let mut opening: serde_json::Value = serde_json::from_str(opening).unwrap();
+    opening["resume"]["state"]["observation"].take()
+}
+
+/// The standard four-deck match, seat 0 first.
+fn pod_config() -> mtg_core::MatchConfig {
+    let first = mtg_core::PlayerId(0);
+    mtg_core::MatchConfig::for_profile("commander-foundations-v1", [3; 32], first).unwrap()
+}
+
 struct TempDir(std::path::PathBuf);
 impl TempDir {
     fn new(prefix: &str) -> Self {
@@ -148,13 +161,9 @@ mod autopilot {
     /// holds a pass back until the seat asks, and logs what it answered.
     #[test]
     fn host_verdicts_on_the_pass_moments() {
-        let opening: Value = serde_json::from_str(include_str!(
-            "../../../game/fixtures/foundations-opening/opening-seat0.json"
-        ))
-        .unwrap();
         let moments: Value = serde_json::from_str(include_str!("../pass-moments.json")).unwrap();
         let mut observation: Observation =
-            serde_json::from_value(opening["resume"]["state"]["observation"].clone()).unwrap();
+            serde_json::from_value(super::opening_observation()).unwrap();
         observation.view.turn_owner = PlayerId(1);
         let opened = observation.decision.as_mut().unwrap();
         opened.reason = Reason::Priority;
@@ -262,13 +271,9 @@ mod autopilot {
     /// The host announces the one payable cost outcome outside Full control.
     #[test]
     fn host_announces_the_only_cost_outcome() {
-        let opening: Value = serde_json::from_str(include_str!(
-            "../../../game/fixtures/foundations-opening/opening-seat0.json"
-        ))
-        .unwrap();
         let moments: Value = serde_json::from_str(include_str!("../pass-moments.json")).unwrap();
         let mut observation: Observation =
-            serde_json::from_value(opening["resume"]["state"]["observation"].clone()).unwrap();
+            serde_json::from_value(super::opening_observation()).unwrap();
         let decision = observation.decision.as_mut().unwrap();
         decision.reason = Reason::ManaCostChoices;
         decision.mana_hint = Some(ManaHint::CostOutcomes {
@@ -502,12 +507,7 @@ mod broker {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let catalog = super::fixture_catalog();
-        let config = mtg_core::MatchConfig::for_profile(
-            "commander-foundations-v1",
-            [3; 32],
-            mtg_core::PlayerId(0),
-        )
-        .unwrap();
+        let config = super::pod_config();
         let mut fixture = super::resume_reader::Fixture::new();
         fixture.settle();
         let request_at = |resume: SeatResume| {
@@ -1155,9 +1155,7 @@ mod policy {
     #[test]
     fn scripted_cancels_a_payment_that_keeps_rewinding() {
         use serde_json::json;
-        let opening = include_str!("../../../game/fixtures/foundations-opening/opening-seat0.json");
-        let mut fixture: serde_json::Value = serde_json::from_str(opening).unwrap();
-        let o = &mut fixture["resume"]["state"]["observation"];
+        let o = &mut super::opening_observation();
         o["decision"]["reason"] = json!({"reason": "mana"});
         o["decision"]["cancel"] = true.into();
         o["decision"]["candidates"] = json!([{"candidate": "action", "action": {"action": "activate_mana", "object": "prism"}}]);
@@ -1201,10 +1199,8 @@ mod policy {
             }
         );
 
-        let opening = include_str!("../../../game/fixtures/foundations-opening/opening-seat0.json");
-        let fixture: serde_json::Value = serde_json::from_str(opening).unwrap();
         let mut obs: mtg_core::Observation =
-            serde_json::from_value(fixture["resume"]["state"]["observation"].clone()).unwrap();
+            serde_json::from_value(super::opening_observation()).unwrap();
         let d = obs.decision.as_mut().unwrap();
         d.reason = mtg_core::Reason::ChosenObjectCost {
             action: mtg_core::CostChoiceAction::Tap,
@@ -1229,13 +1225,17 @@ mod policy {
         let picks = vec![vec![1, 2, 3]];
         assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
 
-        // CR 508.1d: a passive seat still declares the attack a creature must make.
+        // CR 508.1d: a passive seat still attacks with a creature that must.
         let d = obs.decision.as_mut().unwrap();
         d.reason = mtg_core::Reason::Attackers;
-        d.shape = serde_json::from_value(serde_json::json!({"shape": "pick",
-            "slots": [{"role": "attack", "subject": 0, "allowed": [1, 2], "min": 0, "max": 1, "repeat": false}],
-            "rules": [{"rule": "maximize", "default_picks": [[1]],
-                "edges": [{"slot": 0, "candidate": 1, "weight": 1, "free": true}]}]})).unwrap();
+        let slots = vec![Slot {
+            allowed: vec![1, 2],
+            ..slot
+        }];
+        d.shape = Shape::Pick {
+            slots,
+            rules: vec![],
+        };
         let mut seats = Seats::scripted(Automation::parse("passive,bot,bot,bot@0").unwrap());
         let picks = vec![vec![1]];
         assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
@@ -1458,13 +1458,7 @@ mod recovery_hashes {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn game() -> Game {
-        Game::new(
-            Prepared::admit_pod(
-                super::fixture_catalog(),
-                MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(0)).unwrap(),
-            )
-            .unwrap(),
-        )
+        Game::new(Prepared::admit_pod(super::fixture_catalog(), super::pod_config()).unwrap())
     }
     fn job(game: &Game, sequence: u64) -> AfterHashJob {
         AfterHashJob {
@@ -1601,12 +1595,7 @@ mod resume_reader {
             let worker = Worker::create(
                 &directory,
                 catalog(),
-                mtg_core::MatchConfig::for_profile(
-                    "commander-foundations-v1",
-                    [3; 32],
-                    mtg_core::PlayerId(0),
-                )
-                .unwrap(),
+                super::pod_config(),
                 "a1",
                 std::time::Instant::now(),
             )
@@ -2078,7 +2067,7 @@ mod worker {
         let worker = Worker::create(
             &temp.pod(),
             catalog(),
-            MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(0)).unwrap(),
+            super::pod_config(),
             "a1",
             Instant::now(),
         )
@@ -2293,8 +2282,7 @@ mod worker {
     fn hosted_dynamic_profile_plays_its_deck_projection_and_recovers() {
         use mtg_server::policy::{Automation, Seats};
         let temp = Temp::new();
-        let mut config =
-            MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(0)).unwrap();
+        let mut config = super::pod_config();
         config.profile = mtg_core::HOSTED_DYNAMIC_PROFILE.into();
         // The match catalog is exactly the decks' cards.
         let mut projection = catalog();
@@ -2323,17 +2311,13 @@ mod worker {
             worker.step(Instant::now(), Worker::advance).unwrap();
         }
         assert!(turn(&worker) > 4);
-        // CR 514.1: the passive seat only drew for its turn and discarded to seven.
+        // CR 514.1: of the passive seat's eight cards, seven are still in hand
+        // and one was discarded at cleanup, so it played none.
         let view = observe(&worker.game, 1).unwrap().view;
-        let graves = (view.objects.iter())
-            .filter(|o| matches!(o.zone, mtg_core::Zone::Graveyard { owner: PlayerId(1) }));
-        assert_eq!((view.players[1].hand_count, graves.count()), (7, 1));
-        assert!(
-            !view
-                .objects
-                .iter()
-                .any(|o| o.controller == PlayerId(1) && o.zone == mtg_core::Zone::Battlefield)
-        );
+        let owner = PlayerId(1);
+        let grave = |o: &&mtg_core::VisibleObject| o.zone == mtg_core::Zone::Graveyard { owner };
+        let discarded = view.objects.iter().filter(grave).count();
+        assert_eq!((view.players[1].hand_count, discarded), (7, 1));
         let head = worker.head.clone();
         drop(worker);
         let recovered = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();

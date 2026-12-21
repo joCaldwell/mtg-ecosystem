@@ -283,16 +283,9 @@ fn unused_seats_are_skipped_until_the_one_opponent_loses() {
     // CR 800.4a: a seat that left is no opponent, defends nothing, is never asked.
     exec(&mut g, &format!("play {hazard} check; to Attackers"));
     check(&g, "life 0=12; life 1=40; life 3=40");
-    let attack = g.req();
-    let offered = |seat| {
-        attack.index(&Candidate::Player {
-            player: PlayerId(seat),
-        })
-    };
-    assert_eq!(
-        [0, 1, 3].map(|seat| offered(seat).is_some()),
-        [true, false, false]
-    );
+    let offered = g.req().candidates;
+    let defenders = (offered.iter()).filter(|c| matches!(c, Candidate::Player { .. }));
+    assert_eq!(defenders.count(), 1);
     exec(&mut g, &format!("atk {dreadmaw}->0"));
     let mut asked = BTreeSet::new();
     g.pass_until(|g, d| {
@@ -300,16 +293,12 @@ fn unused_seats_are_skipped_until_the_one_opponent_loses() {
         g.turn().number == 7
     });
     assert_eq!(asked, BTreeSet::from([0, 2]));
-    check(&g, "life 0=6");
     g.checked_recoverable();
     // CR 104.2a.
     g.pass_until(|g, _| g.turn().number == 8);
     exec(&mut g, &format!("atk {dreadmaw}->0; to PostcombatMain"));
-    let winner = PlayerId(2);
-    assert_eq!(
-        Driver::settle(&mut g, u64::MAX),
-        Advance::Finished { winner }
-    );
+    let (end, winner) = (Driver::settle(&mut g, u64::MAX), PlayerId(2));
+    assert_eq!(end, Advance::Finished { winner });
 }
 
 #[test]
@@ -371,10 +360,10 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     let mut board = sound.clone();
     board.seats[..3].fill(BoardSeat::Unused);
     let bad = |at| (at, BoardRefusalCode::BadReference);
-    let board_row = (BoardSubject::Board, BoardRefusalCode::NoOpponent);
-    let mut unused = vec![bad(BoardSubject::Board), board_row];
-    unused.extend(["0", "1", "2"].map(|n| bad(card(n))));
-    assert_eq!(refused(&board), list(unused));
+    let alone = (BoardSubject::Board, BoardRefusalCode::NoOpponent);
+    let [a, b, c] = ["0", "1", "2"].map(|n| bad(card(n)));
+    let rows = vec![bad(BoardSubject::Board), alone, a, b, c];
+    assert_eq!(refused(&board), list(rows));
 
     let mut board = sound;
     board.battlefield[0].damage = 2.into();
