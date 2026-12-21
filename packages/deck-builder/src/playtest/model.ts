@@ -63,6 +63,10 @@ export interface TableObject {
    * a seat, on the battlefield only. Absent is none; never with
    * `attached_to`. */
   attached_player?: number;
+  /** The cards under this one in a merged pile, topmost first (CR 731.2).
+   * They are in no zone of their own: this object is the whole permanent and
+   * holds all its state. Absent unless it is a pile. */
+  covered?: string[];
   cast_count: number;
   /** Seat marked as attacked, or the seat of the targeted permanent. */
   attacking: number | null;
@@ -329,7 +333,7 @@ export const LOG_KINDS = [
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "copy", "roll",
   "block", "damage", "ring-bearer", "target", "prepared", "class-level", "door", "mode",
-  "x", "cost", "fuse", "goad", "monstrous",
+  "x", "cost", "fuse", "goad", "monstrous", "merge", "split",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -503,6 +507,9 @@ const attachAction = z.object({
   /** A player to attach to instead of a host. */
   player: z.number().int().min(0).max(MAX_OPPONENTS).optional(),
 });
+/** Merges a permanent with another, over or under it (CR 731.2); a pile
+ * comes apart again with `split`. */
+const mergeAction = z.object({ type: z.literal("merge"), id: z.string().min(1), into: z.string().min(1), over: z.boolean() });
 const tokenAction = z
   .object({
     type: z.literal("token"),
@@ -617,6 +624,8 @@ export const actionSchema = z.discriminatedUnion("type", [
   controlAction,
   editAction,
   attachAction,
+  mergeAction,
+  z.object({ type: z.literal("split"), id: z.string().min(1) }),
   tokenAction,
   z.object({ type: z.literal("remove-token"), ids }),
   z.object({
@@ -840,6 +849,77 @@ function object(frame: Frame, id: string): TableObject {
     throw new ServiceError("This object is no longer on the table", 404);
   return obj;
 }
+/** Whether a card is under another in a merged pile. */
+const isCovered = (f: Frame, id: string) => f.zones.battlefield.some((top) => f.objects[top]!.covered?.includes(id));
+/** Takes a permanent's state off a card, which is then only a card: it keeps
+ * its counters and whether it is tapped, turned over or changed by hand. */
+function unfield(obj: TableObject) {
+  delete obj.phased_out;
+  delete obj.prepared;
+  delete obj.class_level;
+  delete obj.locked;
+  delete obj.goaded;
+  delete obj.monstrous;
+  obj.attached_to = null;
+  delete obj.attached_player;
+  // A new object in its owner's zone (CR 400.3, 400.7); its attack mark
+  // clears.
+  obj.controller = obj.owner;
+  obj.control = [];
+  obj.attacking = null;
+  delete obj.entered;
+  delete obj.control_changed;
+  delete obj.timestamp;
+}
+/** What a card brings to a pile; everything else is the permanent's. */
+const CARD_FIELDS = ["id", "oracle_id", "token", "copy", "role", "owner", "face", "face_down", "cast_count"] as const;
+/** Makes a permanent these cards, top first, keeping its state (CR 731.2).
+ * What named the permanent names its new top card. */
+function stack(f: Frame, was: TableObject, ids: readonly string[]) {
+  const [first, ...covered] = ids, top = f.objects[first!]!;
+  const cardOf = (obj: TableObject) => Object.fromEntries(CARD_FIELDS.flatMap((key) => obj[key] === undefined ? [] : [[key, obj[key]]]));
+  const { copy: _copy, covered: _covered, ...state } = was;
+  const now = { ...state, ...cardOf(top), ...(covered.length ? { covered } : {}) } as TableObject;
+  if ((now.control.at(-1) ?? now.owner) !== now.controller) now.control = [...now.control, now.controller];
+  if (now.face_down) now.row = "creatures";
+  for (const id of [was.id, ...covered]) {
+    const obj = f.objects[id];
+    if (!obj || id === now.id) continue;
+    unfield(obj);
+    Object.assign(obj, { tapped: false, counters: {}, power: null, toughness: null });
+    delete obj.covered;
+  }
+  f.objects[now.id] = now;
+  if (now.id === was.id) return;
+  const named = (id: string) => (id === was.id ? now.id : id);
+  f.zones.battlefield = f.zones.battlefield.map(named);
+  for (const obj of Object.values(f.objects)) {
+    if (obj.attached_to === was.id) obj.attached_to = now.id;
+    if (obj.blocking) obj.blocking = obj.blocking.map(named);
+    if (obj.attacking_permanent?.id === was.id) obj.attacking_permanent.id = now.id;
+    if (obj.targets) obj.targets = obj.targets.map((t) => ("id" in t ? { id: named(t.id) } : t));
+  }
+  for (const holder of [f.player, ...f.opponents]) if (holder.ring_bearer === was.id) holder.ring_bearer = now.id;
+  for (const e of f.effects ?? []) {
+    e.cards = e.cards.map(named);
+    if (e.source?.id === was.id) e.source.id = now.id;
+  }
+}
+/** Takes a pile apart: the top card stays the permanent, and each card under
+ * it lies beside it under the same controller, with nothing on it. Returns
+ * every card, top first. */
+function takeApart(session: PlaytestSession, id: string): string[] {
+  const f = session.frame, pile = object(f, id), covered = pile.covered ?? [];
+  if (!covered.length) return [id];
+  delete pile.covered;
+  for (const under of covered) {
+    const obj = f.objects[under]!;
+    Object.assign(obj, { controller: pile.controller, control: pile.controller === obj.owner ? [] : [pile.controller], timestamp: NEW_TIMESTAMP,
+      row: obj.face_down ? "creatures" : defaultRow(faceOf(session, obj)), ...(pile.entered ? { entered: { ...pile.entered } } : {}) });
+  }
+  f.zones.battlefield.splice(f.zones.battlefield.indexOf(id) + 1, 0, ...covered);
+  return [id, ...covered];
+}
 function move(
   frame: Frame,
   ids: string[],
@@ -867,22 +947,7 @@ function move(
     if (source === "battlefield" && zone !== "battlefield") {
       // A face-down permanent leaving the battlefield is revealed (CR 708.9).
       obj.face_down = false;
-      delete obj.phased_out;
-      delete obj.prepared;
-      delete obj.class_level;
-      delete obj.locked;
-      delete obj.goaded;
-      delete obj.monstrous;
-      obj.attached_to = null;
-      delete obj.attached_player;
-      // A new object in its owner's zone (CR 400.3, 400.7); its attack mark
-      // clears.
-      obj.controller = obj.owner;
-      obj.control = [];
-      obj.attacking = null;
-      delete obj.entered;
-      delete obj.control_changed;
-      delete obj.timestamp;
+      unfield(obj);
       for (const other of Object.values(frame.objects))
         if (other.attached_to === id) other.attached_to = null;
     }
@@ -893,7 +958,7 @@ function move(
       if (opening?.bottom.includes(id)) opening.bottom = opening.bottom.filter((picked) => picked !== id);
     }
     if (faceDown) {
-      obj.face_down = true;
+      for (const card of [id, ...(obj.covered ?? [])]) frame.objects[card]!.face_down = true;
       delete obj.on_adventure;
     }
     if (foretold !== undefined) obj.foretold = foretold;
@@ -919,13 +984,23 @@ function move(
   if (zone !== "battlefield") vanish(frame, ids.filter((id) => frame.objects[id].token));
   if (zone !== "stack") vanish(frame, ids.filter((id) => frame.objects[id]?.ability));
 }
-/** Objects that leave the table: nothing stays attached to them. */
-function vanish(frame: Frame, ids: readonly string[]) {
-  if (!ids.length) return;
-  for (const z of ZONES) frame.zones[z] = frame.zones[z].filter((id) => !ids.includes(id));
-  for (const id of ids) delete frame.objects[id];
+/** Lets go of permanents that are gone: nothing stays attached to them and
+ * no effect names them. */
+function forget(frame: Frame, ids: readonly string[]) {
   for (const other of Object.values(frame.objects))
     if (other.attached_to && ids.includes(other.attached_to)) other.attached_to = null;
+  pruneEffects(frame, (e) => { e.cards = e.cards.filter((id) => !ids.includes(id)); });
+}
+/** Objects that leave the table. A pile keeps its other cards. */
+function vanish(frame: Frame, ids: readonly string[]) {
+  if (!ids.length) return;
+  for (const id of [...frame.zones.battlefield]) {
+    const pile = frame.objects[id]!, cards = [id, ...(pile.covered ?? [])], left = cards.filter((card) => !ids.includes(card));
+    if (left.length && left.length < cards.length) stack(frame, pile, left);
+  }
+  for (const z of ZONES) frame.zones[z] = frame.zones[z].filter((id) => !ids.includes(id));
+  for (const id of ids) delete frame.objects[id];
+  forget(frame, ids);
   // Nothing else names a gone object: a commander's damage tally and a
   // chosen bottom card go with it.
   for (const p of [frame.player, ...frame.opponents])
@@ -933,7 +1008,6 @@ function vanish(frame: Frame, ids: readonly string[]) {
   for (const o of [frame.opening, ...frame.opponents.map((p) => p.opening)])
     if (o) o.bottom = o.bottom.filter((id) => !ids.includes(id));
   for (const e of frame.effects ?? []) if (e.source?.id && ids.includes(e.source.id)) e.source.id = null;
-  pruneEffects(frame, (e) => { e.cards = e.cards.filter((id) => !ids.includes(id)); });
 }
 /** Takes gone cards or seats out of each effect. One left naming nothing
  * ends with them; one that named nothing applies to the table and stays. */
@@ -990,6 +1064,7 @@ function endGoads(f: Frame, by: number, isPrivate: (id: string) => boolean): Log
 /** Whether every player can tell which object a target is: in a public
  * zone, and face up unless it is a face-down permanent (CR 708.5). */
 function targetable(f: Frame, id: string): boolean {
+  if (isCovered(f, id)) return false;
   const zone = zoneOf(f, id);
   return PUBLIC_ZONES.has(zone) && (!f.objects[id]!.face_down || zone === "battlefield");
 }
@@ -1148,6 +1223,7 @@ const shownName = (session: PlaytestSession, obj: TableObject) =>
 /** Whether every player knows which card this is right now: it is in a
  * public zone and face up, or it is the library's revealed top card. */
 function known(f: Frame, id: string): boolean {
+  if (isCovered(f, id)) return !object(f, id).face_down;
   const zone = zoneOf(f, id);
   if (zone === "library") {
     const owner = object(f, id).owner;
@@ -1355,11 +1431,13 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const changed = action.ids.filter((id) => object(f, id).face_down !== action.face_down);
       // Turned up, a permanent is public; turned down, the entry names it
       // only for its owner, with the label everyone else now uses.
+      // A pile turns over as one (CR 731.2).
+      const cards = changed.flatMap((id) => [id, ...(object(f, id).covered ?? [])]).filter((id) => object(f, id).face_down !== action.face_down);
       if (changed.length && !action.face_down)
-        log.push({ kind: "face-up", cards: named(changed), count: changed.length });
+        log.push({ kind: "face-up", cards: named(cards), count: cards.length });
+      for (const id of cards) object(f, id).face_down = action.face_down;
       for (const id of changed) {
         const obj = object(f, id);
-        obj.face_down = action.face_down;
         obj.timestamp = NEW_TIMESTAMP;
         // Turned down, a Room forgets which doors were unlocked by hand.
         if (action.face_down) delete obj.locked;
@@ -1503,8 +1581,19 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const intent = action.intent ?? "place";
       const foretell = intent === "foretell";
       const faceDown = !!action.face_down || foretell;
-      log.push(...moveEntries(session, action.ids, action.zone, action.index, intent, faceDown));
-      move(f, action.ids, action.zone, action.index, action.row, intent === "cast", faceDown, foretell ? { turn: f.turn, seat: f.active } : undefined);
+      // Each card of a pile that leaves goes to its own owner's zone (CR 731.3).
+      for (const id of action.ids) zoneOf(f, id);
+      const parts = action.zone === "battlefield" ? [action.ids] : action.ids.map((id) => takeApart(session, id));
+      // Of a commander's pile, the command zone takes the commander alone (CR 903.9c).
+      const isCommander = (id: string) => f.objects[id]!.role === "commander";
+      const rest = action.zone === "command" ? parts.flatMap((pile) => (pile.some(isCommander) ? pile.filter((id) => !isCommander(id)) : [])) : [];
+      const ids = parts.flat().filter((id) => !rest.includes(id));
+      if (rest.length) {
+        log.push(...moveEntries(session, rest, "graveyard", undefined, intent, false));
+        move(f, rest, "graveyard");
+      }
+      log.push(...moveEntries(session, ids, action.zone, action.index, intent, faceDown));
+      move(f, ids, action.zone, action.index, action.row, intent === "cast", faceDown, foretell ? { turn: f.turn, seat: f.active } : undefined);
       // A resolved Adventure is its card again (CR 716.4), and on an
       // adventure; a copy has ceased to exist.
       if (intent === "resolve" && action.zone === "exile")
@@ -1803,6 +1892,35 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       delete obj.attached_player;
       break;
     }
+    case "merge": {
+      const obj = object(f, action.id), host = object(f, action.into);
+      if (zoneOf(f, obj.id) !== "battlefield" || zoneOf(f, host.id) !== "battlefield") throw new ServiceError("Only battlefield permanents merge");
+      if (obj === host) throw new ServiceError("Choose another permanent to merge with");
+      // Named as they were before the merge, a face-down one by its label.
+      const nameOf = (o: TableObject) => o.face_down ? faceDownLabels(f, [o.id])![0]! : faceOf(session, o).name.slice(0, 60);
+      log.push({ kind: "merge", ...(obj.face_down ? { labels: [nameOf(obj), nameOf(host)], private: true } : { cards: [obj.oracle_id], labels: [nameOf(host)] }),
+        count: 1, on: action.over, ...(obj.controller ? { seat: obj.controller } : {}) });
+      const cards = [obj.id, ...(obj.covered ?? [])], under = [host.id, ...(host.covered ?? [])];
+      // The merging permanent is gone as one of its own, so nothing names it: only its cards stay.
+      forget(f, [obj.id]);
+      for (const other of Object.values(f.objects)) {
+        if (other.blocking) other.blocking = other.blocking.filter((id) => id !== obj.id);
+        if (other.targets) other.targets = other.targets.filter((t) => !("id" in t && t.id === obj.id));
+        if (other.attacking_permanent?.id === obj.id) delete other.attacking_permanent.id;
+      }
+      for (const holder of [f.player, ...f.opponents]) if (holder.ring_bearer === obj.id) delete holder.ring_bearer;
+      f.zones.battlefield = f.zones.battlefield.filter((id) => id !== obj.id);
+      stack(f, host, action.over ? [...cards, ...under] : [...under, ...cards]);
+      break;
+    }
+    case "split": {
+      const pile = object(f, action.id);
+      if (zoneOf(f, pile.id) !== "battlefield" || !pile.covered) throw new ServiceError("Only a merged pile splits");
+      const count = pile.covered.length + 1;
+      log.push(...byVisibility(f, [pile.id], unknown, { kind: "split", ...(pile.controller ? { seat: pile.controller } : {}) }).map((entry) => ({ ...entry, value: count })));
+      takeApart(session, pile.id);
+      break;
+    }
     case "token": {
       // The creating player owns and controls the token (CR 111.2); none is
       // created for a player who left the game (CR 800.4b).
@@ -2066,6 +2184,7 @@ const objectSchema = z.object({
   toughness: z.string().nullable(),
   attached_to: z.string().nullable(),
   attached_player: z.number().int().min(0).max(MAX_OPPONENTS).optional(),
+  covered: z.array(z.string()).min(1).max(1000).optional(),
   cast_count: z.number().int().min(0),
   attacking: z.number().int().min(0).max(MAX_OPPONENTS).nullable(),
   attacking_permanent: z.object({ id: z.string().optional(), name: z.string() }).optional(),

@@ -59,11 +59,11 @@ export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDoc
     // A card already shown about as large as its preview would be (often
     // the opening hand, a large look) gets none, judged by the measured
     // sizes, unless the preview adds something: counters, marks, facts,
-    // ongoing effects, attachments, a face-down card's face the viewer may see or, with
+    // ongoing effects, attachments, merged cards, a face-down card's face the viewer may see or, with
     // Shift, its other face. A reference, or a stack banner, row or order row
     // (its art or a thumb, never the card), shows no card, so always gets one.
     const adds = Boolean(shown.reference || slot?.dataset.size === 'banner' || slot?.dataset.size === 'row' || shown.element.closest('[data-order-id]') || cut || live.counters?.length || live.marks?.length || live.facts?.length
-      || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length
+      || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length || live.covered?.length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace));
     const within = (box: { left: number; right: number; top: number; bottom: number }) => ({ left: box.left - outer.left, right: box.right - outer.left, top: box.top - outer.top, bottom: box.bottom - outer.top });
     const bounds = within({ left: inner.left + FIT.pad, right: inner.right - FIT.pad, top: Math.max(outer.top, 0), bottom: Math.min(outer.bottom, table.ownerDocument.documentElement.clientHeight) });
