@@ -1,0 +1,241 @@
+use super::*;
+
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionSourceKind {
+    Spell,
+    Activated,
+    Triggered,
+    ManaAbility,
+    Effect,
+}
+
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionSource {
+    pub kind: DecisionSourceKind,
+    pub oracle_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<ObjectHandle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ability: Option<u32>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionInstruction {
+    pub source_block: u32,
+    pub text: String,
+}
+
+/// The exact object publicly bound to a granted trigger.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct TriggerSourceRef {
+    pub object: ObjectHandle,
+    /// Present exactly when the former handle has no row in this view.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(schema_with = "true_only_schema")]
+    pub gone: bool,
+}
+
+/// An event operand read by a trigger, as permitted for the chooser.
+#[mtg_de::via_value]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>"))]
+#[schemars(rename = "TriggerEventRead")]
+pub enum TriggerEventRead<H = StackHandle, O = ObjectHandle> {
+    Object {
+        role: mtg_contracts::kir::EventObjectRole,
+        object: O,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[schemars(schema_with = "true_only_schema")]
+        gone: bool,
+    },
+    Player {
+        role: mtg_contracts::kir::EventPlayerRole,
+        player: PlayerId,
+    },
+    Amount {
+        amount: Quantity,
+    },
+    Stack {
+        stack: H,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[schemars(schema_with = "true_only_schema")]
+        gone: bool,
+    },
+}
+
+impl<H, O> TriggerEventRead<H, O> {
+    pub fn map_handles<T, P: for<'a> From<&'a O>>(
+        self,
+        convert: impl FnOnce(H) -> T,
+    ) -> TriggerEventRead<T, P> {
+        match self {
+            Self::Object { role, object, gone } => TriggerEventRead::Object {
+                role,
+                object: P::from(&object),
+                gone,
+            },
+            Self::Player { role, player } => TriggerEventRead::Player { role, player },
+            Self::Amount { amount } => TriggerEventRead::Amount { amount },
+            Self::Stack { stack, gone } => TriggerEventRead::Stack {
+                stack: convert(stack),
+                gone,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChoiceGroup {
+    /// Candidate index of the first copy, never a substitute for a member's answer.
+    pub first: u32,
+    pub count: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CandidateLabel {
+    /// Printed card as last known, or its revealed front face if it left the battlefield face down (CR 701.50b, 708.9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub departed_oracle_id: Option<String>,
+    /// Creator of a departed token, as shown on the live token. Prefer departed_oracle_id for copies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub departed_creator_oracle_id: Option<String>,
+    /// None for no card list or if the decider cannot identify every card.
+    /// An empty pile is Some([]) (CR 700.3d).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objects: Option<Vec<ObjectHandle>>,
+    /// Nonmana terms of the graveyard route or permission, excluding the
+    /// spell's own additional costs (CR 601.2f, 118.8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terms: Vec<String>,
+    /// Card supplying the static cast permission, including a card's own permission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_oracle_id: Option<String>,
+    /// The exact offered effect and damage occurrence, in the deciding seat's space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit: Option<Box<VisibleDamageEffectCandidate>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verb: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana: Option<ManaCost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordinal: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<ChoiceGroup>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<DecisionSource>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_reads: Vec<TriggerEventRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "TriggerSourceRef")]
+    pub trigger_source: Option<TriggerSourceRef>,
+}
+
+/// Orientation of the submitted order, including complete cost permutations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderDirection {
+    TopFirst,
+    BottomGroupTopFirst,
+    ResolvesLastFirst,
+    PaidFirst,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OriginalTarget {
+    /// Absent for another player. Use that seat's displayed name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// A keep choice only when this index is offered in this slot (CR 115.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<ObjectHandle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<StackHandle>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SlotLabel {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<OriginalTarget>,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty: Option<String>,
+    /// CR 508.1d: the attack requirements on this slot's creature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirement: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclarationProduction {
+    pub activate: String,
+    pub finish: String,
+    /// Finish abandons this declaration instead of advancing to spending.
+    pub exit: bool,
+}
+
+#[mtg_de::via_value]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionContext {
+    /// This seat’s current handle for the object the question concerns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<ObjectHandle>,
+    pub name: String,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slots: Vec<SlotLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<OrderDirection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submit: Option<String>,
+    /// Label of the checked answer with every selection empty, distinct from Decline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<String>,
+    /// Only for producing mana during an attack or block declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub production: Option<DeclarationProduction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<DecisionSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<DecisionInstruction>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<CandidateLabel>,
+    /// Progress through a multi-object cost (CR 601.2h) or an unconditional repeat (CR 608.2c).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<DecisionProgress>,
+}
+
+/// Objects chosen or passes completed before this decision, out of the fixed total.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionProgress {
+    pub chosen: u32,
+    pub total: u32,
+}

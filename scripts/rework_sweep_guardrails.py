@@ -842,21 +842,35 @@ def compiler_raw_library_shape_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def module_owner(file, keys):
+    """Return the key in `keys` whose Rust module contains `file`: the file itself,
+    else the nearest parent module (`x.rs` or `x/mod.rs` owns `x/**`), else None."""
+    if file in keys:
+        return file
+    parts = file.split('/')
+    for depth in range(len(parts) - 1, 0, -1):
+        parent = '/'.join(parts[:depth])
+        for key in (f'{parent}.rs', f'{parent}/mod.rs'):
+            if key in keys:
+                return key
+    return None
+
+
 def compiler_raw_operand_retirement_sites(sources):
     """Count the archived operand reads and raw spend adapter in this slice."""
-    paths = (
-        'compose.rs', 'compose/printed.rs', 'compose/turn_facts.rs',
-        'rules/activations.rs', 'rules/procedures.rs', 'rules/verbs/mod.rs',
-        'rules/verbs/tokens.rs',
-    )
+    json_files = ('rules/activations.rs', 'rules/procedures.rs', 'rules/verbs/tokens.rs')
+    paths = ('compose.rs', 'compose/printed.rs', 'compose/turn_facts.rs', 'rules/verbs/mod.rs', *json_files)
     sites = []
-    for file in paths:
-        path = f'compiler/src/{file}'
-        source = sources.get(path, '')
+    for path, source in sources.items():
+        if not path.startswith('compiler/src/'):
+            continue
+        file = module_owner(path.removeprefix('compiler/src/'), paths)
+        if file is None or 'test' in Path(path).name:
+            continue
         tests = re.search(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', source)
         production = source[:tests.start()] if tests else source
         raw = r'\barchived\s*\(|\blower_spend_restriction\b'
-        if file in ('rules/activations.rs', 'rules/procedures.rs', 'rules/verbs/tokens.rs'):
+        if file in json_files:
             raw += r'|\bjson\s*!\s*[(\[{]'
         sites.extend(f'{path}:{production.count(chr(10), 0, match.start()) + 1}'
                      for match in re.finditer(raw, production))
@@ -886,7 +900,8 @@ def compiler_sentence_carrier_sites(sources):
         code, _, _ = rust_source(source)
         tests = re.search(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', code)
         production = code[:tests.start()] if tests else code
-        pattern = '|'.join((mirror, patterns[file])) if file in patterns else mirror
+        owner = module_owner(file, patterns)
+        pattern = '|'.join((mirror, patterns[owner])) if owner else mirror
         sites.extend(f'{path}:{production.count(chr(10), 0, match.start()) + 1}'
                      for match in re.finditer(pattern, production))
     return {'count': len(sites), 'sites': sorted(sites)}
