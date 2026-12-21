@@ -8,6 +8,7 @@ mod antecedents;
 mod artifact_lands;
 mod attachments;
 mod attack_costs;
+mod board_start;
 mod card_movement;
 mod cast_prohibitions;
 mod changeling;
