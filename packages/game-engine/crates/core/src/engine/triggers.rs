@@ -576,6 +576,16 @@ impl EventObjectBinding {
             .into_iter()
             .chain(self.others.iter().copied())
     }
+
+    /// CR 731.3c: what acts on one card must act on each, so a reader of one
+    /// refuses instead of taking the first.
+    fn single(&self) -> Result<(), String> {
+        if self.others.is_empty() {
+            Ok(())
+        } else {
+            Err("one card read from a merged permanent's several".into())
+        }
+    }
 }
 
 impl EventBinding {
@@ -725,22 +735,31 @@ impl EventBinding {
         &self,
         txn: &RulesTxn,
         role: EventObjectRole,
-    ) -> Option<ObjectBefore> {
-        let row = self.objects.get(&role)?;
-        Some(
+    ) -> Result<Option<ObjectBefore>, String> {
+        let Some(row) = self.objects.get(&role) else {
+            return Ok(None);
+        };
+        row.single()?;
+        Ok(Some(
             txn.current_source_facts(row.facts.object)
                 .ok()
                 .filter(|facts| facts.zone == row.facts.zone)
                 .unwrap_or_else(|| row.last_known.as_deref().unwrap_or(&row.facts).clone()),
-        )
+        ))
     }
 
     /// CR 603.7c: a delayed permanent action keeps the occurrence's
     /// incarnation even when it has already left the battlefield. A
     /// death's successor card is captured only in the graveyard the
     /// trigger saw it go to (CR 400.7e).
-    pub(super) fn captured_object_at_match(&self, role: EventObjectRole) -> Option<ObjectId> {
-        self.captured_objects_at_match(role).first().copied()
+    pub(super) fn captured_object_at_match(
+        &self,
+        role: EventObjectRole,
+    ) -> Result<Option<ObjectId>, String> {
+        if let Some(row) = self.objects.get(&role) {
+            row.single()?;
+        }
+        Ok(self.captured_objects_at_match(role).first().copied())
     }
 
     /// CR 731.3c: every such object, a merged permanent's cards included.
@@ -766,13 +785,11 @@ impl EventBinding {
         txn: &RulesTxn,
         role: EventObjectRole,
     ) -> Result<Option<ObjectId>, String> {
-        // CR 731.3c: what acts on one card must act on each, so a reader of
-        // one refuses instead of taking the first.
-        match self.live_objects(txn, role)[..] {
-            [] => Ok(None),
-            [object] if self.objects[&role].others.is_empty() => Ok(Some(object)),
-            _ => Err("one card read from a merged permanent's several".into()),
+        let live = self.live_objects(txn, role);
+        if !live.is_empty() {
+            self.objects[&role].single()?;
         }
+        Ok(live.first().copied())
     }
 
     /// CR 731.3c: every such object, a merged permanent's cards included.

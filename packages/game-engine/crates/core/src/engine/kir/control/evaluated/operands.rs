@@ -919,7 +919,7 @@ pub(super) fn measured_object(
             .cloned()
             .map(Some)
             .ok_or_else(|| "missing paid cost result".into()),
-        Ref::EventObject { role } => Ok(entry.kind.event_binding()?.measured_object(txn, *role)),
+        Ref::EventObject { role } => entry.kind.event_binding()?.measured_object(txn, *role),
         // CR 608.2h: "If the effect requires information from a specific
         // object, including the source of the ability itself, the effect
         // uses the current information of that object if it's in the

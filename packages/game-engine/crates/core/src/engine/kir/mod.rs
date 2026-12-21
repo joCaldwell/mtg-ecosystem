@@ -487,7 +487,7 @@ fn resolved_kernel_set(
                     measured = entry
                         .kind
                         .event_binding()?
-                        .measured_object(txn, *role)
+                        .measured_object(txn, *role)?
                         .ok_or("missing comparison subject")?;
                     event = Some((*role, measured.object));
                     &measured
@@ -521,7 +521,7 @@ fn resolved_kernel_set(
                         entry
                             .kind
                             .event_binding()?
-                            .measured_object(txn, *role)
+                            .measured_object(txn, *role)?
                             .ok_or("unbound event exclusion")?
                             .object
                     }

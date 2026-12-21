@@ -671,7 +671,7 @@ fn token_spec(
                     .entry(txn.kernel_root()?.stack_id)?
                     .kind
                     .event_binding()?
-                    .captured_object_at_match(*role),
+                    .captured_object_at_match(*role)?,
                 _ => match txn.evaluated_object(task, original)? {
                     Resolved::Present(object) => Some(object),
                     Resolved::Absent(_) => None,
@@ -909,7 +909,7 @@ fn damage_source_facts(
     Ok(Some(match source {
         Ref::Source => (txn.source_facts(entry)?, entry.controller),
         Ref::EventObject { role } => {
-            let Some(facts) = entry.kind.event_binding()?.measured_object(txn, *role) else {
+            let Some(facts) = entry.kind.event_binding()?.measured_object(txn, *role)? else {
                 return Ok(None);
             };
             let controller = facts.controller;
@@ -1387,7 +1387,7 @@ fn validate_evaluated_damage(
             invocation
                 .kind
                 .event_binding()?
-                .measured_object(txn, *role)
+                .measured_object(txn, *role)?
                 .map(|facts| facts.object),
             None,
         ),
