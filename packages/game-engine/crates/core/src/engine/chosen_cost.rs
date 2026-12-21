@@ -5,7 +5,7 @@ use super::*;
 use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
 use activation_payment::PaymentBinding;
 use mtg_contracts::LifeAmount;
-use mtg_contracts::kir::{Amount, Atom, CounterKind, Pred, ValueKind};
+use mtg_contracts::kir::{Amount, Atom, CounterKind, Pred};
 
 mod ceiling;
 pub(super) mod contribution;
@@ -810,7 +810,7 @@ fn counter_cost_request(
             txn.pick(
                 player,
                 Reason::ChooseValue {
-                    kind: ValueKind::CounterKind,
+                    kind: mtg_view::ChooseValueKind::CounterKind,
                 },
                 candidates,
                 1,

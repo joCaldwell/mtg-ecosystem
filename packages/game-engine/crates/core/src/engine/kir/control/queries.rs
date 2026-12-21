@@ -1089,7 +1089,7 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         };
         return Ok(Some(txn.pick(
             player,
-            Reason::ChooseValue { kind },
+            Reason::ChooseValue { kind: kind.into() },
             candidates,
             minimum,
             maximum,
@@ -1121,7 +1121,7 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         return Ok(Some(txn.pick(
             player,
             Reason::ChooseValue {
-                kind: ValueKind::Vote,
+                kind: mtg_view::ChooseValueKind::Vote,
             },
             candidates,
             1,

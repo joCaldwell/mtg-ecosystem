@@ -69,7 +69,7 @@ fn page(number: u64, expiry: u64) -> StreamPage {
                 "live_turn_order":[0,1,2,3],"commanders":[],"priority":0,
                 "players":[{"player":0,"status":"live","life":"-9007199254740992","mana":{"W":"9007199254740992"},"hand_count":0,"graveyard":[],"library_count":0}],
                 "objects":[],"stack":[],
-                "effects":[{"effect":"prevent_damage","kind":"combat","handle":"viewer-effect","origin":{"source":{"announced":"old-source","current":null},"oracle_id":"public-oracle","controller":0},"duration":{"duration":"end_of_turn","turn":expiry}}]
+                "effects":[{"handle":"viewer-effect","kind":"prevent_damage","origin":{"source":{"announced":"old-source","current":null},"oracle_id":"public-oracle","controller":0},"duration":{"duration":"end_of_turn","turn":expiry},"text":"Prevent combat damage","mark":{"icon":"shield","tone":"good"}}]
             },
             "decision":{"token":"viewer-token","player":0,"reason":{"reason":"priority"},"candidates":[{"candidate":"action","action":{"action":"pass"}}],"shape":{"shape":"pick","slots":[{"role":{"role":"choice"},"subject":null,"allowed":[0],"min":1,"max":1,"repeat":false}],"rules":[]}}
         }}}],
@@ -283,7 +283,7 @@ fn five_shape_answers_and_permitted_decisions_decode_strictly() {
         json!({"answer":"distribute","amounts":["2","0"]}),
         json!({"answer":"number","value":"9007199254740993"}),
         json!({"answer":"pay","pay":{"step":"activate","source":2}}),
-        json!({"answer":"pay","pay":{"step":"spend_restricted","unrestricted":{},"restricted":[{"color":"W","amount":"1","restriction":{"permit":[{"purchase":"spell","filter":[{"atom":"counters","cmp":"at_least","value":"1"}]}]}}]}}),
+        json!({"answer":"pay","pay":{"step":"spend_restricted","unrestricted":{},"restricted":[{"bucket":0,"amount":"1"}]}}),
     ] {
         let encoded = envelope(answer.clone()).to_string();
         decoder.decode(&encoded).unwrap();
@@ -318,7 +318,6 @@ fn five_shape_answers_and_permitted_decisions_decode_strictly() {
 /// CR 603.3d, 601.2c: a triggered ability can offer a target slot with no candidates.
 #[test]
 fn fallback_declines_an_empty_optional_target() {
-    use mtg_contracts::{TargetDomain, TargetSpec};
     use mtg_core::{Answer, Reason, Shape, SlotRole};
     use mtg_server::{
         policy::{PolicyInput, fallback},
@@ -329,9 +328,9 @@ fn fallback_declines_an_empty_optional_target() {
         unreachable!()
     };
     let d = observation.decision.as_mut().unwrap();
-    let mut spec = TargetSpec::new(0, "target", TargetDomain::ControlledBattlefieldPermanent);
-    spec.announcement.optional = true;
-    d.reason = Reason::Targets { specs: vec![spec] };
+    d.reason = Reason::Targets {
+        specs: Default::default(),
+    };
     d.candidates.clear();
     let Shape::Pick { slots, .. } = &mut d.shape else {
         unreachable!()

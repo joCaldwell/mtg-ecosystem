@@ -1,6 +1,5 @@
 //! CR 608.2d, 701.8a, 706.1–3: die rolls published to every seat and private seeded random picks.
 use mtg_contracts::Capability;
-use mtg_contracts::kir::LibraryPartitionDestination;
 use mtg_core::testkit::*;
 use mtg_core::{DecisionSourceKind, RandomOutcome, RolledDie};
 use mtg_witness::{exec, record, run, setup};
@@ -70,7 +69,7 @@ fn dice_rolls_publish_results_and_random_picks_stay_private() {
         let mut scries = vec![];
         g.resolve_with(|_, d| match d.reason {
             Reason::LibraryPartition {
-                destination: LibraryPartitionDestination::Bottom,
+                destination: LibraryPartitionEnd::Bottom,
             } => {
                 scries.push(d.candidates.len());
                 Answer::Pick {

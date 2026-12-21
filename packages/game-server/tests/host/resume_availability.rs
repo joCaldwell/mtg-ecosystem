@@ -126,9 +126,9 @@ async fn paused_committed_http_resume_during_held_clock_ipc() {
     let cgroup = process.ready().limits.cgroup.clone();
     let (broker, actor) = Broker::start(process);
     let (credentials, capabilities) = CredentialHashes::issue("a1").unwrap();
-    let manifest = PublicManifest::new("a1".into(), catalog, &config).unwrap();
+    let manifest = PublicManifest::new("a1".into(), &catalog, &config).unwrap();
     let host = Host::new(vec![
-        HostedMatch::new(credentials, manifest, broker.clone()).unwrap(),
+        HostedMatch::new(credentials, manifest, catalog, broker.clone()).unwrap(),
     ])
     .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

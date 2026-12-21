@@ -19,7 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [3; 32],
         mtg_core::PlayerId(0),
     )?;
-    let manifest = PublicManifest::new("a1".into(), catalog.clone(), &config)?;
+    let manifest = PublicManifest::new("a1".into(), &catalog, &config)?;
     let now = Instant::now();
     let mut worker = Worker::create(Path::new(&args[0]), catalog, config, "a1", now)?;
     for _ in 0..1000 {

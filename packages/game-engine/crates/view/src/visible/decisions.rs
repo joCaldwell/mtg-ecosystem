@@ -56,14 +56,18 @@ pub struct TriggerSourceRef {
 #[schemars(rename = "TriggerEventRead")]
 pub enum TriggerEventRead<H = StackHandle, O = ObjectHandle> {
     Object {
-        role: mtg_contracts::kir::EventObjectRole,
+        role: String,
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saw: Option<String>,
         object: O,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[schemars(schema_with = "true_only_schema")]
         gone: bool,
     },
     Player {
-        role: mtg_contracts::kir::EventPlayerRole,
+        role: String,
+        label: String,
         player: PlayerId,
     },
     Amount {
@@ -83,12 +87,28 @@ impl<H, O> TriggerEventRead<H, O> {
         convert: impl FnOnce(H) -> T,
     ) -> TriggerEventRead<T, P> {
         match self {
-            Self::Object { role, object, gone } => TriggerEventRead::Object {
+            Self::Object {
                 role,
+                label,
+                saw,
+                object,
+                gone,
+            } => TriggerEventRead::Object {
+                role,
+                label,
+                saw,
                 object: P::from(&object),
                 gone,
             },
-            Self::Player { role, player } => TriggerEventRead::Player { role, player },
+            Self::Player {
+                role,
+                label,
+                player,
+            } => TriggerEventRead::Player {
+                role,
+                label,
+                player,
+            },
             Self::Amount { amount } => TriggerEventRead::Amount { amount },
             Self::Stack { stack, gone } => TriggerEventRead::Stack {
                 stack: convert(stack),

@@ -1,7 +1,6 @@
 //! Shared fixture builders for suspended kernel control snapshots (`formats_tests`).
 use super::formats_tests::{actions_scenario, cast_edict};
 use super::*;
-use mtg_contracts::kir::ValueKind;
 
 fn edict_prep(f: impl FnOnce(&mut Prepared, &mut SpellProgram)) -> Prepared {
     let (mut p, mut tmp) = (actions_scenario(), actions_scenario());
@@ -84,7 +83,7 @@ fn twice_voted(answered: usize) -> Game {
     let raw = r#"{"op":"kernel","node":{"choose":{"var":0,"chooser":{"by":"vote","starting":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}},"domain":{"domain":"words","words":["death","torture"]},"body":{"choose":{"var":1,"chooser":{"by":"vote","starting":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}},"domain":{"domain":"words","words":["death","torture"]},"body":{"choose":{"var":3,"chooser":{"by":"decision","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}},"domain":{"domain":"objects","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"type","kind":"creature"}]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"sum","terms":[{"amount":"votes","var":0,"word":0},{"amount":"votes","var":1,"word":0}]}}}}}}}}},"source_block":0}"#;
     let mut g = cast_edict(edict_prep(|_, p| p.instructions = vec![j(raw)]));
     let vote = Reason::ChooseValue {
-        kind: ValueKind::Vote,
+        kind: mtg_core::ChooseValueKind::Vote,
     };
     for _ in 0..answered {
         let d = g.req();

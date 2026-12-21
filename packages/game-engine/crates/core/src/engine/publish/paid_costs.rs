@@ -76,7 +76,7 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
                     .filter(|removal| removal.count > Quantity::zero())
                     .map(|removal| VisiblePaidCounters::Source {
                         removed: true,
-                        counter: cost.kind.clone(),
+                        counter: mtg_view::counter_kind_label(&cost.kind),
                         count: removal.count.clone(),
                     })
             }
@@ -84,7 +84,7 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
             (CostTerm::RemoveSourceCounters { cost }, Some(row)) => {
                 Some(VisiblePaidCounters::Source {
                     removed: true,
-                    counter: cost.kind.clone(),
+                    counter: mtg_view::counter_kind_label(&cost.kind),
                     count: row.count.clone(),
                 })
             }
@@ -97,7 +97,7 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
                 Some(row),
             ) => Some(VisiblePaidCounters::Source {
                 removed: false,
-                counter: counter.clone(),
+                counter: mtg_view::counter_kind_label(counter),
                 count: row.count.clone(),
             }),
             (CostTerm::PlaceCounters { counter, .. }, Some(row)) => {
@@ -112,7 +112,7 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
             }
             (CostTerm::RemovePlayerCounters { counter, .. }, Some(row)) => {
                 Some(VisiblePaidCounters::Payer {
-                    counter: *counter,
+                    counter: mtg_view::player_counter_label(*counter),
                     count: row.count.clone(),
                 })
             }
@@ -147,7 +147,7 @@ fn object_row<O>(
     let on = row.on.as_ref().ok_or("missing counter cost subject")?;
     Ok(VisiblePaidCounters::Object {
         removed,
-        counter: counter.clone(),
+        counter: mtg_view::counter_kind_label(counter),
         count: row.count.clone(),
         handle: handle(&on.handles),
         name: on.name.clone(),

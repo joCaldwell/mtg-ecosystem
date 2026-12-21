@@ -634,7 +634,6 @@ pub async fn run(root: &Path) -> Result<(), String> {
         .ok_or("missing native auth")?;
     let manifest = crate::protocol::PublicManifest::with_catalog_sha256(
         binding.id.clone(),
-        item.catalog,
         item.metadata.catalog_sha256.clone(),
         &item.config,
     )?;
@@ -660,6 +659,7 @@ pub async fn run(root: &Path) -> Result<(), String> {
     let host = crate::http::Host::new(vec![crate::http::HostedMatch::new(
         auth,
         manifest,
+        item.catalog,
         broker.clone(),
     )?])?;
     let router = host.clone().router_at(address)?;

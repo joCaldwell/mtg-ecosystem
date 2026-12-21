@@ -163,9 +163,9 @@ test('distribute and payment preserve exact quantities, bounds and finish polici
   assert.deepEqual(completeValues(spend, [['U', '1'], ['C', '9007199254740993']]), { answer: 'pay', pay: { step: 'spend', unrestricted: { U: '1', C: '9007199254740993' } } });
   assert.equal(completeValues(spend, [['U', '0'], ['C', '9007199254740994']]), null);
   // CR 106.6: a restricted bucket pays alongside unrestricted mana.
-  const unit = { restriction: { permit: [{ purchase: 'resolution' as const }] }, color: 'U' as const, amount: '1' };
+  const unit = { key: 'u0', color: 'U' as const, amount: '1', label: 'Spend only to pay costs while an effect resolves', short_label: 'for costs while resolving' };
   const restricted: Decision = { ...pay, shape: { shape: 'pay', cost: { generic: '1', colored: ['U'] }, pool: { unrestricted: { C: '1' }, restricted: [unit] }, step: { step: 'spend' } } };
-  assert.deepEqual(completeValues(restricted, [['C', '1'], ['restricted:0', '1']]), { answer: 'pay', pay: { step: 'spend_restricted', unrestricted: { C: '1' }, restricted: [unit] } });
+  assert.deepEqual(completeValues(restricted, [['C', '1'], ['restricted:0', '1']]), { answer: 'pay', pay: { step: 'spend_restricted', unrestricted: { C: '1' }, restricted: [{ bucket: 0, amount: '1' }] } });
 });
 
 test('colours and seats read by name', () => {

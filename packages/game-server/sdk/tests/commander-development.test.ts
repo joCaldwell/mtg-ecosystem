@@ -9,8 +9,9 @@ const catalog=JSON.parse(fs.readFileSync(new URL('../../../game-engine/tests/fix
 const definition=name=>{const d=catalog.definitions.find(row=>row.name===name);assert(d);return d;};
 const commander=definition('Isamaru, Hound of Konda');
 const deck = JSON.parse(fs.readFileSync(new URL('../../../game-engine/tests/fixtures/profiles/commander-foundations-v1.json', import.meta.url), 'utf8')).decks[0];
-const manifest=()=>({protocol_version:2,match_id:'abc',engine_build_id:'b'.repeat(64),server_build_id:'c'.repeat(64),catalog_sha256:fs.readFileSync(new URL('../../../game-engine/tests/fixtures/catalogs/match.sha256', import.meta.url), 'utf8').trim(),profile:'commander-foundations-v1',decks:Array.from({length:4},()=>structuredClone(deck)),starting_player:0,catalog:structuredClone(catalog)});
-const object=(name,handle,zone,extra={})=>({oracle_id:definition(name).oracle_id,handle,owner:0,controller:0,zone,tapped:false,attack_ready:true,marked_damage:'0',characteristics:structuredClone(definition(name).characteristics),...extra});
+const manifest=()=>({protocol_version:2,match_id:'abc',engine_build_id:'b'.repeat(64),server_build_id:'c'.repeat(64),catalog_sha256:fs.readFileSync(new URL('../../../game-engine/tests/fixtures/catalogs/match.sha256', import.meta.url), 'utf8').trim(),profile:'commander-foundations-v1',decks:Array.from({length:4},()=>structuredClone(deck)),starting_player:0});
+const viewChars=name=>{const {color_identity:_,...rest}=structuredClone(definition(name).characteristics);return rest;};
+const object=(name,handle,zone,extra={})=>({oracle_id:definition(name).oracle_id,handle,owner:0,controller:0,zone,tapped:false,attack_ready:true,marked_damage:'0',characteristics:viewChars(name),...extra});
 const land=(handle,zone={zone:'battlefield'},extra={})=>object('Plains',handle,zone,extra);
 const dog=(zone={zone:'command',owner:0},extra={})=>object('Isamaru, Hound of Konda','commander-handle',zone,extra);
 const slot=(allowed,min=1,max=min,subject=null,role='choice')=>({role:{role},subject,allowed,min,max,repeat:false});
@@ -39,6 +40,8 @@ test('priority chooses an offered own Plains, then an affordable commander, resp
  o.view.commanders[0].next_tax='18014398509481986';
  assert.deepEqual(choose(o),expectedPick(0));
  o.view.players[0].mana.W='18014398509481987';assert.deepEqual(choose(o),expectedPick(2));
+ const wrong=manifest();wrong.decks.forEach(d=>{d.commanders=['00000000-0000-0000-0000-000000000000'];});
+ assert.throws(()=>policy(o,0,wrong),/commander_policy_unsupported/);
 });
 const attacks=()=>pick({reason:'attackers'},[{candidate:'object',object:'commander-handle'},...([3,2].map(player=>({candidate:'player',player})))],[slot([1,2],0,1,0,'attack_with')]);
 test('callback retains private bindings and sends the six indexed decisions once through GameClient',async()=>{
