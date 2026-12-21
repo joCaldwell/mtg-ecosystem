@@ -196,7 +196,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     {snapshot.metadataMissing && <>, printed card details unavailable</>}
   </>;
   return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{model && observation && logPanel
-    ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
+    ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{over ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
         status={notes.length ? notes : null} command={snapshot.command} printed={printed} tokenSource={tokenSource}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
         reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={intent => { void session.submitIntent(intent); }}

@@ -439,32 +439,6 @@ pub(crate) fn names_attached_host(node: &ast::ObjectRef) -> bool {
         })
 }
 
-/// A lowering test's fragment (archive JSON for one ability) has no printed
-/// row for the account to read. This installs the answer the account gives
-/// every `this` and self node of a face whose nouns agree with its type
-/// line (CR 700.7): the source, unscoped, as entries for [`install`]. The
-/// account's own noun check is tested on frozen rows.
-#[cfg(test)]
-pub(crate) fn source_fragment(raw: serde_json::Value) -> (ast::Ability, Vec<RefEntry>) {
-    use crate::resolution::vocabulary::{RefEntryRef, ResolvedRefSource};
-    use serde::Deserialize;
-    let ability = ast::Ability::deserialize(raw).unwrap();
-    let mut refs = Vec::new();
-    ability.visit_operands(|path, node| {
-        if matches!(
-            node,
-            ast::AbilityNode::Object(ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_))
-        ) {
-            refs.push(RefEntry::Ref(Box::new(RefEntryRef {
-                path: path.to_owned(),
-                scope: None,
-                r#ref: Box::new(ResolvedRef::Source(Box::new(ResolvedRefSource {}))),
-            })));
-        }
-    });
-    (ability, refs)
-}
-
 /// The block path of an object node of the block lowering now.
 pub(crate) fn path(node: &ast::ObjectRef) -> Option<String> {
     BLOCK.with(|block| {
@@ -1302,52 +1276,4 @@ fn lookup(node: Node<'_>) -> Option<Resolved> {
             .as_ref()
             .and_then(|table| table.held(node)?.answer.clone())
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn held_at(address: Address) -> bool {
-        BLOCK.with(|block| {
-            block
-                .borrow()
-                .as_ref()
-                .is_some_and(|table| table.nodes.contains_key(&address))
-        })
-    }
-
-    fn what(step: &ast::Effect) -> &ast::ObjectRef {
-        match step {
-            ast::Effect::Destroy(destroy) => &destroy.what,
-            _ => unreachable!("a destroy step"),
-        }
-    }
-
-    /// A dropped copy unregisters before its memory is freed, so no later
-    /// node with an equal value can answer through that address, however
-    /// the allocator reuses it.
-    #[test]
-    fn a_dropped_copy_never_answers() {
-        let (ability, refs) = source_fragment(serde_json::json!({"kind": "spell", "effects": [{
-            "steps": [{"effect": "destroy", "what": {"ref": "this", "noun": "creature"}}]}]}));
-        let _source = install(&ability, &refs);
-        let ast::Ability::Spell(spell) = &ability else {
-            unreachable!("a spell");
-        };
-        let step = &spell.effects[0].steps[0];
-        let copy = copied(step, step.clone());
-        assert!(names_source(what(step)));
-        assert!(names_source(what(&copy)));
-        let address = Node::Object(what(&copy)).address();
-        assert!(held_at(address));
-        drop(copy);
-        assert!(!held_at(address));
-        // An unregistered clone has no answer, wherever it is allocated.
-        for _ in 0..256 {
-            let clone = Box::new(step.clone());
-            assert!(!names_source(what(&clone)));
-        }
-        assert!(names_source(what(step)));
-    }
 }

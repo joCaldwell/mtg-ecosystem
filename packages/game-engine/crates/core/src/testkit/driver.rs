@@ -26,8 +26,7 @@ impl Driver {
         }
     }
 
-    /// Advance `game` at `quantum` to the next decision and submit `answer`.
-    pub fn answer(game: &mut Game, quantum: u64, answer: Answer) {
+    fn answer(game: &mut Game, quantum: u64, answer: Answer) {
         let request = Self::request(game, quantum);
         game.respond(request.player, request.id, answer).unwrap();
     }

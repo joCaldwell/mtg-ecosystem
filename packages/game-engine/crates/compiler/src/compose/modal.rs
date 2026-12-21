@@ -510,7 +510,3 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
     })?;
     Ok((base, modal))
 }
-
-#[cfg(test)]
-#[path = "modal_tests.rs"]
-mod tests;

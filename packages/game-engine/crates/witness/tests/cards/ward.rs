@@ -118,7 +118,9 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
                 exec(&mut g, "pay 2,3");
                 paid.push("mana");
             } else {
-                assert_eq!(g.life(0), plus(&before, -3));
+                let mut want = before.clone();
+                want.add(&Quantity::from(-3));
+                assert_eq!(g.life(0), want);
                 paid.push("life");
             }
         }

@@ -108,7 +108,7 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
     .step(step)
     .seed(seed);
     for (seat, amount) in lives {
-        b = b.life(PlayerId(seat), Quantity::from(amount));
+        b.config.initial.life[usize::from(seat)] = Quantity::from(amount);
     }
     let mut next_id = 0u32;
     for (owner, ctrl, zone, is_cmd, name, count) in placements {
@@ -1100,7 +1100,10 @@ fn check_one(g: &Game, raw: &str) {
         }
         "ctr" => {
             let (c, kind) = arg.split_once(':').expect("ctr C:KIND");
-            let got = g.counters(resolve_obj(g, c), parse_counter(kind));
+            let got = g
+                .current(resolve_obj(g, c))
+                .unwrap()
+                .counter_count(&parse_counter(kind));
             assert_eq!(got, Quantity::from(parse_i64(rhs)), "{raw}");
         }
         "tap" => assert_eq!(obj().tapped, parse_bool(rhs), "{raw}"),

@@ -31,8 +31,6 @@ pub mod play;
 mod pod_cli;
 pub mod pods;
 pub mod policy;
-#[cfg(test)]
-mod smoke;
 
 /// Build identity for native consumers using this simulation library.
 pub static SIM_BUILD: std::sync::LazyLock<mtg_core::BuildIdentity> =

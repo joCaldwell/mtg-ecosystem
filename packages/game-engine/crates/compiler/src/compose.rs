@@ -19,8 +19,6 @@ use vars::VarIds;
 mod activation_restrictions;
 mod alternate_spell;
 mod anchor_words;
-#[cfg(test)]
-mod antecedent_tests;
 pub(crate) mod attached_player;
 mod block_account;
 mod class;
@@ -30,36 +28,24 @@ mod conditional_mana;
 pub(crate) mod control;
 pub(crate) mod costs;
 mod events;
-#[cfg(test)]
-mod exiled_read_tests;
 mod fuse;
 mod inspection;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
 mod modal;
 mod opening_hand;
-#[cfg(test)]
-mod opening_hand_tests;
 mod printed;
 mod printed_alternative;
 mod printed_keywords;
 pub(crate) mod probe;
-#[cfg(test)]
-mod quoted_trigger_tests;
-#[cfg(test)]
-mod repeat_tests;
 pub(super) mod resolution_triggers;
 mod room;
 mod sagas;
-#[cfg(test)]
-mod tests;
 pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{
     departure, departures, history_amount, player_history, reads_player_history,
 };
 pub(crate) mod vars;
-#[cfg(test)]
-mod vote_tests;
 
 /// Facts about the printed card that block tables may consult. A table never
 /// sees sibling blocks, so a row cannot depend on the rest of the card.

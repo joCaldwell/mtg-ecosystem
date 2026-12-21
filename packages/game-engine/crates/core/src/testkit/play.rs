@@ -1,18 +1,8 @@
 //! Composable game queries, action drivers, and turn/combat stepping for white-box tests.
 use super::*;
-use mtg_contracts::kir::CounterKind;
 
-/// `(from, to, previous is set, successor is set, oracle_id)` of a `Moved`.
-pub type Move = (Zone, Zone, bool, bool, Option<String>);
 /// One published `Revealed` table event: `(player, from, cards, source, looked)`.
 pub type Reveal = (PlayerId, Zone, Vec<String>, Option<ObjectHandle>, bool);
-
-/// Return `base` offset by `delta` without mutating `base`.
-pub fn plus(base: &Quantity, delta: i64) -> Quantity {
-    let mut value = base.clone();
-    value.add(&Quantity::from(delta));
-    value
-}
 
 /// Answer routine priority, combat, discard and trigger-order decisions with defaults.
 pub fn default_answer(decision: &Decision<Rules>) -> Answer {
@@ -64,11 +54,6 @@ impl Game {
     pub fn pt(&self, object: ObjectId) -> (Quantity, Quantity) {
         let c = self.characteristics(object).unwrap();
         (c.power.unwrap(), c.toughness.unwrap())
-    }
-    /// Current count of `kind` counters on `object`.
-    #[track_caller]
-    pub fn counters(&self, object: ObjectId, kind: CounterKind) -> Quantity {
-        self.current(object).unwrap().counter_count(&kind)
     }
     /// Sorted battlefield token `ObjectId`s controlled by `seat`, optionally filtered by name.
     pub fn tokens(&self, seat: u8, name: Option<&str>) -> Vec<ObjectId> {
@@ -128,24 +113,6 @@ impl Game {
                         source,
                         looked,
                     } => Some((player, from, cards, source, looked)),
-                    _ => None,
-                })
-                .collect()
-        })
-    }
-    /// Each seat's published `Moved` table events from `script`.
-    pub fn capture_moves(&mut self, script: impl FnOnce(&mut Self)) -> [Vec<Move>; 4] {
-        self.capture_table_events(script).map(|seat| {
-            seat.into_iter()
-                .filter_map(|event| match event {
-                    VisibleTableEvent::Moved {
-                        from,
-                        to,
-                        previous,
-                        successor,
-                        oracle_id,
-                        ..
-                    } => Some((from, to, previous.is_some(), successor.is_some(), oracle_id)),
                     _ => None,
                 })
                 .collect()
@@ -220,17 +187,6 @@ impl Game {
         }
         panic!("stack did not resolve within 64 decisions")
     }
-    #[track_caller]
-    fn settle_stack(&mut self) {
-        self.resolve_quantum(1, |_, d| panic!("expected Priority, got {d:?}"));
-        assert_restorable(self);
-    }
-    /// Settle priority-only stack and prove journal replay recovery.
-    #[track_caller]
-    pub fn settle_and_recover(&mut self) {
-        self.settle_stack();
-        assert_recoverable((&*self).into());
-    }
     /// Resolve the stack, passing priority and answering non-priority decisions via `answer`.
     #[track_caller]
     pub fn resolve_with(&mut self, answer: impl FnMut(&Game, &Decision<Rules>) -> Answer) {
@@ -276,13 +232,6 @@ impl<'a> ActionDriver<'a> {
     #[track_caller]
     pub fn to_priority(mut self) {
         self.drive_to_priority();
-    }
-    /// Drive announcement, payment, and priority-only passes until the stack is empty.
-    #[track_caller]
-    pub fn resolve(mut self) {
-        self.drive_to_priority();
-        self.game
-            .resolve_quantum(self.quantum, |_, d| panic!("expected Priority, got {d:?}"));
     }
     /// Resolve to an empty stack and check snapshot restorability and replay recovery.
     #[track_caller]

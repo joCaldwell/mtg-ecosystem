@@ -5,10 +5,6 @@ use mtg_contracts::kir::CounterKind;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, reject_forged, run, run_cases, setup};
 
-fn settle(g: &mut Game) {
-    g.settle_and_recover();
-}
-
 const BLACK_SUNS_ZENITH: &str = record!("038c0165-32b6-4e81-8180-604b49905207");
 const SCAR: &str = record!("4eafe158-abff-43e9-aeae-596430c5ce21");
 const DEEPGLOW_SKATE: &str = record!("debce64a-18bd-42f5-9e85-158c2242e9e9");
