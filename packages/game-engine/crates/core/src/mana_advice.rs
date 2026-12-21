@@ -105,6 +105,14 @@ struct Source<'a> {
     /// Pays life or performs a rider (damage, life gain): used last.
     harm: bool,
 }
+/// What one planned activation does to the unrestricted pool.
+struct Flow {
+    /// The activation's own mana cost and the mana planned for it.
+    paid: Option<(ManaCost, BTreeMap<Color, Quantity>)>,
+    made: BTreeMap<Color, Quantity>,
+    /// It makes the same mana wherever the plan puts it.
+    movable: bool,
+}
 struct Planner<'a> {
     energy: Quantity,
     catalog: &'a Catalog,
@@ -117,7 +125,16 @@ struct Planner<'a> {
     departed: BTreeSet<usize>,
     pool: BTreeMap<Color, Quantity>,
     scoped_mana: BTreeMap<Color, Quantity>,
+    /// Pooled mana set aside for the coloured symbols of a cost whose
+    /// sources are being paid for; empty while only the outer cost is open.
+    held: BTreeMap<Color, Quantity>,
+    /// Whether a source's own cost may set mana aside.
+    holds: bool,
+    /// Whether the plan paid for a source around mana set aside.
+    held_back: bool,
     plan: Vec<PlannedMana>,
+    /// One row for each of `plan`.
+    flows: Vec<Flow>,
     taps: Vec<TapPick>,
 }
 pub fn repeated_amount(
@@ -139,6 +156,34 @@ pub fn repeated_amount(
             value
         }
         _ => Quantity::zero(),
+    }
+}
+
+/// The part of a [`Planner`] that a failed attempt puts back.
+struct Saved {
+    energy: Quantity,
+    used: Vec<bool>,
+    tapped: Vec<bool>,
+    departed: BTreeSet<usize>,
+    pool: BTreeMap<Color, Quantity>,
+    scoped_mana: BTreeMap<Color, Quantity>,
+    held: BTreeMap<Color, Quantity>,
+    held_back: bool,
+    plan: usize,
+    taps: usize,
+}
+
+fn add_mana(pool: &mut BTreeMap<Color, Quantity>, made: &BTreeMap<Color, Quantity>) {
+    for (color, amount) in made {
+        pool.entry(*color).or_default().add(amount);
+    }
+}
+
+/// The mana one activation makes per unit of its amount.
+fn output_symbols<'s>(source: &'s Source<'_>, color: &'s Option<Color>) -> &'s [Color] {
+    match &source.production {
+        ManaProduction::Fixed { symbols } | ManaProduction::Repeated { symbols, .. } => symbols,
+        _ => color.as_slice(),
     }
 }
 
@@ -261,20 +306,164 @@ impl Planner<'_> {
 
     fn balance(&self, color: &Color, nested: bool) -> Quantity {
         let mut amount = self.pool.get(color).cloned().unwrap_or_default();
+        if let Some(held) = self.held.get(color) {
+            amount.subtract(held);
+        }
         if !nested && let Some(spell) = self.scoped_mana.get(color) {
             amount.add(spell);
         }
         amount
     }
 
-    fn can_fund(&self, cost: &ManaCost, nested: bool) -> bool {
+    /// The unrestricted pool without the mana set aside.
+    fn free_mana(&self) -> BTreeMap<Color, Quantity> {
         let mut pool = self.pool.clone();
+        for (color, held) in &self.held {
+            if let Some(amount) = pool.get_mut(color) {
+                amount.subtract(held);
+            }
+        }
+        pool
+    }
+
+    fn can_fund(&self, cost: &ManaCost, nested: bool) -> bool {
+        let mut pool = self.free_mana();
         if !nested {
             for (color, amount) in &self.scoped_mana {
                 pool.entry(*color).or_default().add(amount);
             }
         }
         spend(cost, &pool).is_some()
+    }
+
+    /// Plans the whole of `cost`. A first try sets coloured mana aside
+    /// while it pays for sources; when that finds no plan the seat's
+    /// automatic payments can follow, a second try sets nothing aside.
+    fn plan_cost(&mut self, cost: &ManaCost, work: &mut Work) -> Option<bool> {
+        work.charge(self.used.len() + self.tapped.len())?;
+        let start = self.save();
+        self.holds = true;
+        let funded = self.fund(cost, false, work)?;
+        if !self.held_back || funded && self.settle_order(&start.pool, cost, work)? {
+            return Some(funded);
+        }
+        self.restore(start);
+        self.holds = false;
+        self.fund(cost, false, work)
+    }
+
+    fn save(&self) -> Saved {
+        Saved {
+            energy: self.energy.clone(),
+            used: self.used.clone(),
+            tapped: self.tapped.clone(),
+            departed: self.departed.clone(),
+            pool: self.pool.clone(),
+            scoped_mana: self.scoped_mana.clone(),
+            held: self.held.clone(),
+            held_back: self.held_back,
+            plan: self.plan.len(),
+            taps: self.taps.len(),
+        }
+    }
+
+    fn restore(&mut self, saved: Saved) {
+        self.energy = saved.energy;
+        self.used = saved.used;
+        self.tapped = saved.tapped;
+        self.departed = saved.departed;
+        self.pool = saved.pool;
+        self.scoped_mana = saved.scoped_mana;
+        self.held = saved.held;
+        self.held_back = saved.held_back;
+        self.plan.truncate(saved.plan);
+        self.flows.truncate(saved.plan);
+        self.taps.truncate(saved.taps);
+    }
+
+    /// CR 605.3a: whoever follows a plan pays each source by the fixed rule
+    /// of [`spend`] from all the mana then floating, so mana is set aside
+    /// only by making it later. Orders the plan that way; false when no
+    /// order tried still pays `cost`.
+    fn settle_order(
+        &mut self,
+        start: &BTreeMap<Color, Quantity>,
+        cost: &ManaCost,
+        work: &mut Work,
+    ) -> Option<bool> {
+        let count = self.flows.len();
+        work.charge(count)?;
+        if self.follows((0..count).collect(), start, cost) {
+            return Some(true);
+        }
+        if !self.flows.iter().all(|flow| flow.movable) {
+            return Some(false);
+        }
+        work.charge(count * count)?;
+        // Each paid source comes as early as it can: after just the free
+        // sources whose mana was planned for it.
+        let mut order = Vec::with_capacity(count);
+        let mut pool = start.clone();
+        for (index, flow) in self.flows.iter().enumerate() {
+            let Some((_, planned)) = &flow.paid else {
+                continue;
+            };
+            for (color, amount) in planned {
+                for prior in (0..index).rev() {
+                    if pool.get(color).is_some_and(|mana| mana >= amount) {
+                        break;
+                    }
+                    let made = &self.flows[prior].made;
+                    if made.contains_key(color) && !order.contains(&prior) {
+                        add_mana(&mut pool, made);
+                        order.push(prior);
+                    }
+                }
+                if let Some(mana) = pool.get_mut(color) {
+                    mana.subtract(amount);
+                }
+            }
+            add_mana(&mut pool, &flow.made);
+            order.push(index);
+        }
+        let rest: Vec<_> = (0..count).filter(|i| !order.contains(i)).collect();
+        order.extend(rest);
+        work.charge(count)?;
+        Some(self.follows(order, start, cost))
+    }
+
+    /// Whether activating the plan in `order` pays every source's cost and
+    /// then `cost`; if so, the plan takes that order.
+    fn follows(
+        &mut self,
+        order: Vec<usize>,
+        start: &BTreeMap<Color, Quantity>,
+        cost: &ManaCost,
+    ) -> bool {
+        let mut pool = start.clone();
+        for &index in &order {
+            let flow = &self.flows[index];
+            if let Some((cost, _)) = &flow.paid {
+                let Some(spent) = spend(cost, &pool) else {
+                    return false;
+                };
+                for (color, amount) in &spent {
+                    if let Some(mana) = pool.get_mut(color) {
+                        mana.subtract(amount);
+                    }
+                }
+            }
+            add_mana(&mut pool, &flow.made);
+        }
+        add_mana(&mut pool, &self.scoped_mana);
+        if spend(cost, &pool).is_none() {
+            return false;
+        }
+        self.plan = order
+            .iter()
+            .map(|&index| self.plan[index].clone())
+            .collect();
+        true
     }
 
     fn fund(&mut self, cost: &ManaCost, nested: bool, work: &mut Work) -> Option<bool> {
@@ -317,6 +506,18 @@ impl Planner<'_> {
                     }
                 }
             }
+            let free = self.free_mana();
+            let ready = |source: &Source<'_>| {
+                (source.cost.as_ref()).is_none_or(|cost| spend(cost, &free).is_some())
+            };
+            // A source's cost gains nothing from sources that each need one
+            // more source paid first.
+            if nested
+                && !(self.sources.iter())
+                    .any(|s| !self.used[s.object_index] && !s.scoped && ready(s))
+            {
+                return Some(false);
+            }
             let chosen = self
                 .sources
                 .iter()
@@ -340,11 +541,7 @@ impl Planner<'_> {
                     let mut needed = needed.clone();
                     let mut useful = Quantity::zero();
                     let color = deficit.or_else(|| self.choose_color(source, &source.colors, None));
-                    let symbols = match &source.production {
-                        ManaProduction::Fixed { symbols }
-                        | ManaProduction::Repeated { symbols, .. } => symbols.as_slice(),
-                        _ => color.as_slice(),
-                    };
+                    let symbols = output_symbols(source, &color);
                     let output = self.amount(source, color);
                     for symbol in symbols {
                         if let Some(missing) = needed.get_mut(symbol) {
@@ -357,10 +554,7 @@ impl Planner<'_> {
                         source.sacrifices,
                         source.payer.is_some(),
                         source.cost.is_some(),
-                        source
-                            .cost
-                            .as_ref()
-                            .is_some_and(|cost| spend(cost, &self.pool).is_none()),
+                        !ready(source),
                         source.harm,
                         std::cmp::Reverse(useful),
                         source.tap_other.is_some(),
@@ -372,32 +566,20 @@ impl Planner<'_> {
                 .map(|(index, _)| index);
             let Some(i) = chosen else { return Some(false) };
             work.charge(self.used.len() + self.tapped.len() + self.departed.len())?;
-            let saved = (
-                self.used.clone(),
-                self.tapped.clone(),
-                self.departed.clone(),
-                self.pool.clone(),
-                self.plan.len(),
-                self.energy.clone(),
-                self.scoped_mana.clone(),
-            );
+            let saved = self.save();
             // CR 118.3, 605.3a. Reserve before recursively paying for this source.
             self.energy.subtract(&self.sources[i].energy);
             self.used[self.sources[i].object_index] = true;
-            let paid = self.fund_source_cost(i, work)?;
+            let paid = self.fund_source_cost(i, &required, deficit, nested, work)?;
             let source = &self.sources[i];
             let tap_other = self.tap_helper(source);
-            if !paid
+            if paid.is_none()
                 || !self.can_use(source)
-                || (self.departed != saved.2
+                || (self.departed != saved.departed
                     && (!self.has_output(source, deficit)
                         || (source.tap_other.is_some() && tap_other.is_none())))
             {
-                (self.used, self.tapped, self.departed, self.pool) =
-                    (saved.0, saved.1, saved.2, saved.3);
-                self.energy = saved.5;
-                self.plan.truncate(saved.4);
-                self.scoped_mana = saved.6;
+                self.restore(saved);
                 skipped[i] = true;
                 continue;
             }
@@ -427,12 +609,7 @@ impl Planner<'_> {
                 ManaProduction::Fixed { .. } | ManaProduction::Repeated { .. } => None,
                 _ => self.choose_color(source, &colors, deficit),
             };
-            let symbols = match &source.production {
-                ManaProduction::Fixed { symbols } | ManaProduction::Repeated { symbols, .. } => {
-                    symbols.as_slice()
-                }
-                _ => color.as_slice(),
-            };
+            let symbols = output_symbols(source, &color);
             let amount = self.amount(source, color);
             work.charge(symbols.len())?;
             self.tapped[source.object_index] = source.taps;
@@ -440,14 +617,16 @@ impl Planner<'_> {
                 self.tapped[helper] = true;
                 self.used[helper] = true;
             }
+            let mut made = BTreeMap::<Color, Quantity>::new();
+            for &c in symbols {
+                made.entry(c).or_default().add(&amount);
+            }
             let pool = if source.scoped {
                 &mut self.scoped_mana
             } else {
                 &mut self.pool
             };
-            for &c in symbols {
-                pool.entry(c).or_default().add(&amount);
-            }
+            add_mana(pool, &made);
             if let Some((candidate, via)) = source.payer {
                 let symbol = match symbols {
                     [Color::C] => TapSymbol::Generic,
@@ -463,6 +642,13 @@ impl Planner<'_> {
                 });
                 continue;
             }
+            self.flows.push(Flow {
+                paid: source.cost.clone().zip(paid),
+                made: if source.scoped { BTreeMap::new() } else { made },
+                movable: matches!(source.production, ManaProduction::Fixed { .. })
+                    && !source.sacrifices
+                    && tap_other.is_none(),
+            });
             self.plan.push(PlannedMana {
                 source: source.handle.clone(),
                 ability: source.ability.clone(),
@@ -475,24 +661,88 @@ impl Planner<'_> {
         }
     }
 
-    fn fund_source_cost(&mut self, index: usize, work: &mut Work) -> Option<bool> {
+    /// Pays the mana cost of source `index`, itself wanted for a cost with
+    /// `required` coloured symbols, `deficit` the first one short. The mana
+    /// planned for it, or `None` inside when nothing pays it.
+    fn fund_source_cost(
+        &mut self,
+        index: usize,
+        required: &BTreeMap<Color, Quantity>,
+        deficit: Option<Color>,
+        nested: bool,
+        work: &mut Work,
+    ) -> Option<Option<BTreeMap<Color, Quantity>>> {
         work.charge(1)?;
         let Some(cost) = self.sources[index].cost.clone() else {
-            return Some(true);
+            return Some(Some(BTreeMap::new()));
         };
-        if spend(&cost, &self.pool).is_none() && !self.fund(&cost, true, work)? {
-            return Some(false);
+        if self.holds {
+            work.charge(required.len() + self.used.len() + self.tapped.len())?;
+            let saved = self.save();
+            if self.hold(index, required, deficit, nested) {
+                let paid = self.pay_nested(&cost, work)?;
+                if paid.is_some() {
+                    self.held = saved.held;
+                    self.held_back = true;
+                    return Some(paid);
+                }
+                self.restore(saved);
+            }
         }
-        let Some(allocation) = spend(&cost, &self.pool) else {
-            return Some(false);
+        self.pay_nested(&cost, work)
+    }
+
+    /// Sets aside the free mana that `required` still needs once source
+    /// `index` has made its own. False when that is none.
+    fn hold(
+        &mut self,
+        index: usize,
+        required: &BTreeMap<Color, Quantity>,
+        deficit: Option<Color>,
+        nested: bool,
+    ) -> bool {
+        let source = &self.sources[index];
+        let color = deficit.or_else(|| self.choose_color(source, &source.colors, None));
+        let output = self.amount(source, color);
+        let mut keep = required.clone();
+        for symbol in output_symbols(source, &color) {
+            if let Some(amount) = keep.get_mut(symbol) {
+                amount.subtract(&output);
+            }
+        }
+        let free = self.free_mana();
+        let mut any = false;
+        for (color, mut amount) in keep {
+            if !nested && let Some(scoped) = self.scoped_mana.get(&color) {
+                amount.subtract(scoped);
+            }
+            let amount = amount.min(free.get(&color).cloned().unwrap_or_default());
+            if amount > Quantity::zero() {
+                self.held.entry(color).or_default().add(&amount);
+                any = true;
+            }
+        }
+        any
+    }
+
+    fn pay_nested(
+        &mut self,
+        cost: &ManaCost,
+        work: &mut Work,
+    ) -> Option<Option<BTreeMap<Color, Quantity>>> {
+        if spend(cost, &self.free_mana()).is_none() && !self.fund(cost, true, work)? {
+            return Some(None);
+        }
+        let Some(allocation) = spend(cost, &self.free_mana()) else {
+            return Some(None);
         };
-        for (color, quantity) in allocation {
-            let Some(bucket) = self.pool.get_mut(&color) else {
-                return Some(false);
+        for (color, quantity) in &allocation {
+            let Some(bucket) = self.pool.get_mut(color) else {
+                return Some(None);
             };
-            bucket.subtract(&quantity);
+            bucket.subtract(quantity);
         }
-        Some(true)
+        Some(Some(allocation))
     }
 }
 
@@ -1559,11 +1809,15 @@ fn plan_quote(
         departed: BTreeSet::new(),
         pool,
         scoped_mana,
+        held: BTreeMap::new(),
+        holds: false,
+        held_back: false,
         plan: vec![],
+        flows: vec![],
         taps: vec![],
     };
     planner
-        .fund(cost, false, &mut Work::default())?
+        .plan_cost(cost, &mut Work::default())?
         .then(|| planner.plan.into())
 }
 
