@@ -1,22 +1,38 @@
-/* One column of sections, each under a hairline rule; no boxes. */
-.cards {
-  --text-sm: var(--text-md);
-  --text-xs: var(--text-md);
+.layout {
+  --bar-offset: 0px;
   display: grid;
-  max-width: var(--settings-column-w);
-  min-width: 0;
+  grid-template-columns: clamp(13rem, 18vw, 15rem) minmax(0, 1fr);
+  gap: clamp(var(--s-6), 3vw, var(--s-9));
+  align-items: start;
+  padding-block-start: var(--s-4);
+  scroll-margin-block-start: calc(var(--bar-offset) + var(--s-4));
 }
-
-.cards > * {
-  min-width: 0;
-  padding-block: var(--s-8);
-  border-top: 1px solid var(--line);
+.index {
+  display: grid;
+  gap: var(--s-1);
+  position: sticky;
+  top: calc(var(--bar-offset) + var(--s-6));
+  max-block-size: calc(100dvh - var(--bar-offset) - var(--s-9));
+  overflow: auto;
 }
-
-.cards > :first-child {
-  padding-top: 0;
-  border-top: 0;
+.index a {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-lg);
+  color: var(--text-soft);
+  text-decoration: none;
 }
-
-/* Section heads at one size, a step above the fields under them. */
-.cards h2 { font-size: var(--text-xl); }
+.index a:hover { background: var(--hover); color: var(--text); }
+.index a[aria-current] { background: var(--raised); color: var(--text); font-weight: 600; }
+.index a:focus-visible { outline-offset: -2px; }
+.panel { --text-sm: var(--text-md); min-width: 0; }
+.panel h2 { font-size: var(--text-xl); }
+@media (max-width: 1099px) {
+  .layout { --bar-offset: var(--tablet-bar-outer-h); }
+}
+@media (max-width: 899px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .index { display: flex; flex-wrap: wrap; position: static; max-block-size: none; }
+}

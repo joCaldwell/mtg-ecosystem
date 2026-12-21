@@ -98,16 +98,28 @@ debug = false
 [profile.dev.package.mtg-core]
 opt-level = 1
 
+# Never rebuilt on `mtg-core` edits; optimizing at level 2 speeds up canonical
+# JSON, strict decoding, validation, view projection, and observation encoding
+# across every engine test binary with 0s added to the core edit loop.
 [profile.dev.package.mtg-contracts]
-opt-level = 1
+opt-level = 2
 
-# `mtg-view` is ~29% of `cards` witness runtime at opt-level 0; optimizing it
-# and `mtg-observe` at opt-level 1 adds <1s to cold builds and 0s to core or
-# compiler edits while cutting `cards` runtime by ~11s.
 [profile.dev.package.mtg-view]
-opt-level = 1
+opt-level = 2
 
 [profile.dev.package.mtg-observe]
+opt-level = 2
+
+# Never rebuilt on `mtg-core` edits; speeds up witness IR lowering and
+# `mtg_compiler` tests.
+[profile.dev.package.mtg-compiler]
+opt-level = 1
+
+# Simulation policy and RL rollout hot loops (`mtg_sim`, `mtg_env`).
+[profile.dev.package.mtg-sim]
+opt-level = 1
+
+[profile.dev.package.mtg-env]
 opt-level = 1
 
 # The generated archive AST (scripts/generate-rust-ast.ts) is regenerated, never
