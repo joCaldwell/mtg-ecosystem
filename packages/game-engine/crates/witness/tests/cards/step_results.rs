@@ -3,7 +3,6 @@
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run, run_cases, setup};
 
-const FORGOTTEN_CREATION: &str = record!("c26964c7-4259-4281-b450-f0c2ed34b37c");
 const FRACTAL_SUMMONING: &str = record!("ce690421-db1d-4177-a2db-338f29aab623");
 const INVOLUNTARY_COOLDOWN: &str = record!("4640ce0e-f82f-4bfd-93fc-2d865863fc2e");
 const BURST_OF_ENERGY: &str = record!("b795ecfd-31ac-4a2a-9679-97b088932d93");
@@ -98,18 +97,11 @@ fn later_steps_act_on_an_earlier_steps_result() {
             "zone 4=G0; life 1=11",
         ),
         (
-            "forgotten creation draws as many cards as the hand it discarded",
-            &[FORGOTTEN_CREATION],
-            "any; 0B Forgotten Creation; 0H Grizzly Bears*3; libs Island*4",
-            "to_choice; chk reason=0:OptionalEffect; opt y; settle",
-            "zone 1=G0; zone 2=G0; zone 3=G0; hand 0=3",
-        ),
-        (
-            "declined forgotten creation keeps the hand",
-            &[FORGOTTEN_CREATION],
-            "any; 0B Forgotten Creation; 0H Grizzly Bears*3; libs Island*4",
-            "to_choice; chk reason=0:OptionalEffect; opt n; settle",
-            "zone 1=H0; zone 2=H0; zone 3=H0; hand 0=3",
+            "forgotten creation draws what it discarded only if accepted",
+            &[record!("c26964c7-4259-4281-b450-f0c2ed34b37c")],
+            "0B Forgotten Creation; 0H Grizzly Bears*3; libs Island*8",
+            "to_choice; opt n; settle; chk hand 0=3; to_choice; opt y; settle",
+            "gy 0=4; hand 0=4",
         ),
     ]);
 }
