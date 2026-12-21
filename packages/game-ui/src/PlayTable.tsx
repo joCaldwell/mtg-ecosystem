@@ -162,7 +162,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   useEffect(() => { if (menuGone) setMenu(null); }, [menuGone]);
   const board = shownSeat?.seat, zones = board?.zones ?? model.player.zones, piles = board?.piles ?? model.piles;
   const railRef = useRef<HTMLElement>(null);
-  useRailNames(railRef, zones.map((zone) => zone.cards.map((card) => `${card.id}:${card.face.name}`).join(',')).join('|'));
+  useRailNames(railRef, zones.map((zone) => [...zone.cards.map((card) => `${card.id}:${card.face.name}`), ...(zone.emblems ?? []).map((emblem) => `${emblem.name}:${emblem.text}`)].join(',')).join('|'));
   const matTone = useRef(1);
   if (board) matTone.current = board.tone ?? 1;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield, stack = model.stack;

@@ -10,8 +10,9 @@
 //! that action and every later step that reads it (`compose::inspection`),
 //! so the chosen cards and the rest are both bound before any card moves.
 //!
-//! Bounds (CR 608.2d): "N" is N..N, "up to N" 0..N, and a printed "may",
-//! which the control peel leaves on the selecting step
+//! Bounds (CR 608.2d): "N" is N..N, "up to N" 0..N, "any number" from none
+//! to every card of an inspection of a fixed size (CR 107.1c), and a printed
+//! "may", which the control peel leaves on the selecting step
 //! (`compose::inspection::prefix_choice`), lowers the minimum to 0. A
 //! revealed selection shows the chosen cards to every player while the
 //! steps that read them resolve (CR 701.20a).
@@ -24,7 +25,8 @@
 //! "The rest", and each later pick, is the inspection's cards less the one
 //! earlier pick that can still be in the library: one put on its top or
 //! bottom, or one that could not enter the battlefield. With no such pick
-//! it leaves out the last. Two such picks reject.
+//! it leaves out the last. Two such picks reject. "Shuffle the rest into
+//! your library" is a shuffle of the library the rest never left.
 //!
 //! The pool is the controller's own library: CR 401.4 makes its owner the
 //! one who orders the cards put back, and that owner is then the looker.
@@ -90,10 +92,20 @@ fn prefix_pool(pool: &ast::ObjectRef) -> Result<Option<u32>, Failure> {
     Ok(Some(var))
 }
 
+/// CR 107.3a, 607.2d, 608.2c: the filter of a card picked among inspected
+/// ones. X is the announced one unless the sentence defines it.
+fn picked_filter(cx: &StepCx<'_>, filter: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
+    crate::operands::lower_picked_card_filter(filter, cx.x.is_none())
+}
+
 /// The selection `what` makes among a library-prefix inspection's cards,
 /// or `None` when it selects from no such inspection. `optional` is a
 /// printed "may" the control peel left on the step.
-fn selection(what: &ast::ObjectRef, optional: bool) -> Result<Option<Selection>, Failure> {
+fn selection(
+    cx: &StepCx<'_>,
+    what: &ast::ObjectRef,
+    optional: bool,
+) -> Result<Option<Selection>, Failure> {
     let (pool, filter, amount, up_to) = match what {
         ast::ObjectRef::Filter(selected) => {
             // The account records "them" by its printed node, so the pool
@@ -118,7 +130,7 @@ fn selection(what: &ast::ObjectRef, optional: bool) -> Result<Option<Selection>,
             filter.from_among = None;
             (
                 pool,
-                crate::operands::lower_card_filter(&filter)?,
+                picked_filter(cx, &filter)?,
                 count,
                 *up_to == Some(true),
             )
@@ -141,11 +153,17 @@ fn selection(what: &ast::ObjectRef, optional: bool) -> Result<Option<Selection>,
         }
         _ => return Ok(None),
     };
-    let maximum = super::look::count(amount)?;
+    // CR 107.1c, 608.2d: "any number" of them is up to every card shown.
+    let any = super::counters::any_number(amount);
+    let maximum = if any {
+        crate::references::prefix_count(pool).ok_or_else(|| reject("any_number_computed_count"))?
+    } else {
+        super::look::count(amount)?
+    };
     Ok(Some(Selection {
         pool,
         filter,
-        minimum: if up_to || optional { 0 } else { maximum },
+        minimum: if any || up_to || optional { 0 } else { maximum },
         maximum,
         except: except(pool, &crate::references::prefix_picks())?,
     }))
@@ -154,7 +172,10 @@ fn selection(what: &ast::ObjectRef, optional: bool) -> Result<Option<Selection>,
 /// CR 608.2c, 701.20a: "all [X] cards revealed this way", the matching
 /// cards of a library-prefix inspection and its variable. `None` for any
 /// other object: the account names an "all" by a step only as this.
-fn revealed_group(what: &ast::ObjectRef) -> Result<Option<(u32, kir::Pred)>, Failure> {
+fn revealed_group(
+    cx: &StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Option<(u32, kir::Pred)>, Failure> {
     let ast::ObjectRef::All(all) = what else {
         return Ok(None);
     };
@@ -163,17 +184,30 @@ fn revealed_group(what: &ast::ObjectRef) -> Result<Option<(u32, kir::Pred)>, Fai
     };
     let mut filter = (*all.filter).clone();
     filter.relation = None;
-    Ok(Some((pool, crate::operands::lower_card_filter(&filter)?)))
+    Ok(Some((pool, picked_filter(cx, &filter)?)))
 }
 
-/// The choice of `selection` with an empty body, bound to `var`. `stays`:
-/// the chosen cards can still be in the library once the pick has acted.
-fn choose(cx: &StepCx<'_>, var: u32, selection: Selection, stays: bool) -> Instruction {
-    crate::references::picked_from_prefix(PrefixPick {
-        pool: selection.pool,
-        chosen: Some(var),
-        stays,
-    });
+/// The pick among `pool` whose cards go `to` a destination, or, with none,
+/// where a later step puts them.
+fn pick(pool: u32, chosen: Option<u32>, to: Option<&Destination>) -> PrefixPick {
+    PrefixPick {
+        pool,
+        chosen,
+        stays: !to.is_some_and(leaves_library),
+        placed: to
+            .is_none_or(|to| !leaves_library(to) && !matches!(to, Destination::Battlefield { .. })),
+    }
+}
+
+/// The choice of `selection` with an empty body, bound to `var`, whose
+/// cards the pick puts `to` a destination, or leaves to a later step.
+fn choose(
+    cx: &StepCx<'_>,
+    var: u32,
+    selection: Selection,
+    to: Option<&Destination>,
+) -> Instruction {
+    crate::references::picked_from_prefix(pick(selection.pool, Some(var), to));
     Instruction::Kernel {
         node: kir::Node::Choose {
             var,
@@ -210,15 +244,11 @@ pub(super) fn lower(
 ) -> Result<Option<Vec<Instruction>>, Failure> {
     match s {
         ast::Effect::MoveZone(movement) => {
-            if let Some((pool, filter)) = revealed_group(&movement.what)? {
+            if let Some((pool, filter)) = revealed_group(cx, &movement.what)? {
                 reads_only(s, &["what", "to", "order", "tapped", "controller"])?;
                 let to = destination(cx, movement)?;
                 let left = except(pool, &crate::references::prefix_picks())?;
-                crate::references::picked_from_prefix(PrefixPick {
-                    pool,
-                    chosen: None,
-                    stays: !leaves_library(&to),
-                });
+                crate::references::picked_from_prefix(pick(pool, None, Some(&to)));
                 return Ok(Some(vec![cx.act(Verb::Move {
                     what: SetExpr::Revealed {
                         var: pool,
@@ -228,7 +258,8 @@ pub(super) fn lower(
                     to,
                 })]));
             }
-            let Some(selection) = selection(&movement.what, movement.optional.is_some())? else {
+            let Some(selection) = selection(cx, &movement.what, movement.optional.is_some())?
+            else {
                 return Ok(None);
             };
             reads_only(
@@ -239,7 +270,7 @@ pub(super) fn lower(
             let chosen = cx.vars.bind().hold();
             crate::references::selected(&movement.what, chosen, PlayerExpr::you(cx.context));
             Ok(Some(vec![
-                choose(cx, chosen, selection, !leaves_library(&to)),
+                choose(cx, chosen, selection, Some(&to)),
                 cx.act(Verb::Move {
                     what: revealed(chosen),
                     to,
@@ -248,7 +279,7 @@ pub(super) fn lower(
         }
         // CR 406.3: "exile one of them" exiles the chosen cards face up.
         ast::Effect::Exile(exile) => {
-            let Some(selection) = selection(&exile.what, exile.optional.is_some())? else {
+            let Some(selection) = selection(cx, &exile.what, exile.optional.is_some())? else {
                 return Ok(None);
             };
             reads_only(s, &["what", "optional"])?;
@@ -256,7 +287,7 @@ pub(super) fn lower(
             let chosen = cx.vars.bind().hold();
             crate::references::selected(&exile.what, chosen, PlayerExpr::you(cx.context));
             Ok(Some(vec![
-                choose(cx, chosen, selection, !leaves_library(&to)),
+                choose(cx, chosen, selection, Some(&to)),
                 cx.act(Verb::Move {
                     what: revealed(chosen),
                     to,
@@ -266,7 +297,7 @@ pub(super) fn lower(
         // CR 701.20a: the chosen cards are shown to every player while the
         // steps that read them resolve.
         ast::Effect::Reveal(shown) => {
-            let Some(selection) = selection(&shown.what, shown.optional.is_some())? else {
+            let Some(selection) = selection(cx, &shown.what, shown.optional.is_some())? else {
                 return Ok(None);
             };
             reads_only(s, &["who", "what", "optional"])?;
@@ -279,7 +310,7 @@ pub(super) fn lower(
             let public = cx.vars.bind().hold();
             Ok(Some(vec![
                 // CR 701.20b: revealing a card leaves it where it is.
-                choose(cx, chosen, selection, true),
+                choose(cx, chosen, selection, None),
                 Instruction::Kernel {
                     node: kir::Node::Inspect {
                         var: public,
@@ -315,8 +346,8 @@ pub(super) fn lower(
             let mut picks = vec![];
             for member in steps {
                 picks.push(match member {
-                    ast::Effect::MoveZone(movement) => picked(&movement.what)?,
-                    ast::Effect::Exile(exile) => picked(&exile.what)?,
+                    ast::Effect::MoveZone(movement) => picked(cx, &movement.what)?,
+                    ast::Effect::Exile(exile) => picked(cx, &exile.what)?,
                     _ => None,
                 });
             }
@@ -341,18 +372,18 @@ pub(super) fn lower(
 /// How an object picks among a library-prefix inspection's cards.
 #[derive(PartialEq)]
 enum Picked {
-    /// "Up to N" of them, so possibly none.
+    /// "Up to N" or "any number" of them, so possibly none.
     UpTo,
     /// A number of them, or every one of a description.
     Exactly,
 }
 
-fn picked(what: &ast::ObjectRef) -> Result<Option<Picked>, Failure> {
-    if revealed_group(what)?.is_some() {
+fn picked(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<Picked>, Failure> {
+    if revealed_group(cx, what)?.is_some() {
         return Ok(Some(Picked::Exactly));
     }
     Ok(
-        selection(what, false)?.map(|selection| match selection.minimum {
+        selection(cx, what, false)?.map(|selection| match selection.minimum {
             0 => Picked::UpTo,
             _ => Picked::Exactly,
         }),
@@ -466,6 +497,26 @@ pub(super) fn rest(
         },
         PlayerExpr::you(cx.context),
     )))
+}
+
+/// CR 701.24a, 701.24d: "shuffle the rest into your library". The rest never
+/// left the top of your library, so shuffling it is the whole step, even with
+/// no cards inspected. `None` when `what` is not the rest of such picks. A
+/// pick that can have a place at an end of the library would lose it.
+pub(super) fn shuffle_rest(
+    cx: &StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Option<Instruction>, Failure> {
+    let Some((_, owner)) = rest(cx, what)? else {
+        return Ok(None);
+    };
+    if crate::references::prefix_picks()
+        .iter()
+        .any(|pick| pick.placed)
+    {
+        return Err(reject("remainder_shuffle"));
+    }
+    Ok(Some(cx.act(Verb::Shuffle { player: owner })))
 }
 
 /// CR 701.17c, 400.7, 608.2c-d: "put a [filter] card from among the milled

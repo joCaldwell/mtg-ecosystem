@@ -5,6 +5,8 @@ const GRISLY_SALVAGE: &str = record!("a89ebf63-63c9-42cd-98b4-ec852cd9b0a8");
 const COILING_ORACLE: &str = record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f");
 const MULCH: &str = record!("12c03a03-36bf-487e-b8be-e55399525da5");
 const BOUNTY_OF_SKEMFAR: &str = record!("e4bfe005-7c4e-4178-ae41-a28eb2352ad1");
+const GENESIS_HYDRA: &str = record!("4345c359-b9d6-43c8-997f-e00746e6e318");
+const HORN_OF_GREED: &str = record!("b8181d53-1954-4f46-8670-8696440208e8");
 
 fn known_prefix(g: &Game, seat: u8) -> Vec<(u32, String)> {
     let mut known: Vec<_> = g
@@ -112,6 +114,20 @@ fn revealed_prefix_table_scenarios() {
             "empty; 0H Bounty of Skemfar; 0B Forest*3; 0L Plains; 0L Llanowar Elves; 0L Grizzly Bears; 0L Lightning Bolt; 0L Storm Crow; 0L Sol Ring; 0L Island",
             "cast 0; pay 1..=3; choice; chk offer_objs=4; chk offer_slot 0=0..1; pickc -; choice; chk offer_objs=5; pickc 5; settle",
             "zone 5=H0; lib_order 0=10,6,7,9,4,8",
+        ),
+        (
+            "genesis hydra reveals X cards, picks by X and shuffles the rest",
+            &[GENESIS_HYDRA, HORN_OF_GREED],
+            "empty; 0H Genesis Hydra; 0B Forest*4; 0L Horn of Greed; 0L Grizzly Bears; 0L Storm Crow; 0L Island",
+            "cast 0; x 2; pay 1..=4; choice; chk known 0=0/0:1,0:2; chk known 1=0/0:1,0:2; chk known 3=0/0:1,0:2; chk offer_objs=6; chk offer_slot 0=0..1; recover; pickc 6; settle",
+            "zone 6=B; ctr 0:+1=2; lib 0=3; shuffles 0=1; known 0=0/; known 1=0/; known 3=0/",
+        ),
+        (
+            "genesis hydra with X = 0 shows nothing and still shuffles",
+            &[GENESIS_HYDRA],
+            "empty; 0H Genesis Hydra; 0B Forest*2; 0L Forest; 0L Storm Crow",
+            "cast 0; x 0; pay 1,2; settle",
+            "zone 0=G0; lib 0=2; shuffles 0=1; known 1=0/",
         ),
     ]);
 }

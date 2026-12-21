@@ -168,7 +168,7 @@ impl Walk<'_, '_> {
             source:
                 InspectSource::LibraryTop {
                     player: library,
-                    count: 2,
+                    count,
                     until: None,
                 },
             visibility: InspectVisibility::Private,
@@ -177,6 +177,9 @@ impl Walk<'_, '_> {
         else {
             return unaudited("manifest dread inspection");
         };
+        if *count != Amount::fixed(2) {
+            return unaudited("manifest dread inspection");
+        }
         let revealed = |var: u32| SetExpr::Revealed {
             var,
             filter: Pred(vec![]),
