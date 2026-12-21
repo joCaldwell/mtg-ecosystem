@@ -17,6 +17,8 @@ const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
 const EVIL_REAWAKENED: &str = record!("264f944b-386b-4378-9764-4a8bde246809");
 const UNBREAKABLE_BOND: &str = record!("36cfdbd6-f971-4ee5-aa1b-fa3ddad5b4b1");
 const DIREGRAF_COLOSSUS: &str = record!("fd62ad01-601f-4250-bc2a-8ef3982e45c4");
+const DARK_DEPTHS: &str = record!("c9b82110-7dfd-4617-9399-9510be449043");
+const CAPSIZE: &str = record!("77637eff-2963-4402-88f3-ca346f762fc8");
 const AETHER_SNAP: &str = record!("1a1a16e5-ce4f-42b8-a1c6-05dd635d83cc");
 const VASTWOOD_HYDRA: &str = record!("7f10540f-eaba-4e06-a79e-101f7409ac6c");
 const FORGOTTEN_ANCIENT: &str = record!("2ef75cf3-30dc-4852-a6d1-1d6391fad022");
@@ -77,6 +79,15 @@ fn counter_annihilation_keywords_and_entry_returns() {
             "any; 0G Diregraf Colossus; 0H Evil Reawakened; 0B Swamp*5",
             "play 1 t=0 pay=2,3,4,5,6 check",
             "zone 0=B; ctr 0:+1=3",
+        ),
+        (
+            "Dark Depths bounced in response cannot pay, then a fresh incarnation sacrifices itself (CR 118.12, 400.7)",
+            &[DARK_DEPTHS, AETHER_SNAP, CAPSIZE],
+            "any; 0H Dark Depths; 0H Aether Snap*2; 0H Capsize; 0B Swamp*5; 0B Island*3; libs Island*6",
+            "land 0; settle; chk ctr 0:ice=10; cast 1; pay 4..=8; pass 4; req; chk stack=1; \
+             cast 3; add_cost -; t 0; pay 9..=11; settle; chk zone 0=H0; chk tok 0=0; \
+             next_turn; to_main 0; land 0; settle; play 2 pay=4..=8 check",
+            "zone 0=G0; tok 0:Marit Lage=1; pt T0=20/20",
         ),
         (
             "aether snap removes every counter from both feeders at once",
