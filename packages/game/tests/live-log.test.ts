@@ -507,7 +507,7 @@ test("core's designations: goaded, monstrous, and a Room's door by its printed h
     ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door]']);
 });
 test('a mutating spell says what it merged with or that it entered alone, and a merged creature says where each card went (CR 702.140, 731.3)', () => {
-  const merged = [{ oracle_id: 'alpha', name: 'Alpha' }, { oracle_id: 'bear', name: 'Bear' }] as VisibleObject['merged'], aim = { announced: 'b', current: 'b', legal: true, role: null };
+  const merged = [{ oracle_id: 'alpha', name: 'Alpha' }, { oracle_id: 'bear', name: 'Bear' }], aim = { announced: 'b', current: 'b', legal: true, role: null };
   const host = card('b', 'bear', field), cast = [card('s', 'alpha', stack)], pile = card('b', 'alpha', field, 0, { merged });
   const after = (from: View, to: View, ...events: unknown[]) => { const [p, q] = steps(from, to); return lines(observeLog(null, 'match', [p!, { ...q!, events: events as Event[] }])); };
   const lands = (successor: string) => [by('resolution', 's'), ended('s', { destination: field, successor })], went = (to: Zone) => ['alpha', 'bear'].map((oracle_id) => ({ kind: 'moved', from: field, to, previous: 'b', oracle_id }));
