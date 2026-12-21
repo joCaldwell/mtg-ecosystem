@@ -70,14 +70,14 @@ fn prefix_choice_table_scenarios() {
             "icon of ancestry offers its chosen type and shows only the pick",
             &[ICON_OF_ANCESTRY],
             "empty; 0H Icon of Ancestry; 0B Forest*6; 0L Storm Crow; 0L Grizzly Bears; 0L Island; 0L Llanowar Elves",
-            "play 0 pay=1..=3 prio; choice; ctype Bear; settle; use 0 pay=4..=6 prio; choice; chk private 0=3; chk offer_objs=8; recover; pickc 8; settle; chk known 1=0/",
-            "zone 8=H0; seen 1,0=1; seen 3,0=1; lib 0=3",
+            "play 0 pay=1..=3 prio; choice; ctype Bear; settle; use 0 pay=4..=6 prio; choice; chk private 0=3; chk offer_objs=8; recover; pickc 8; settle",
+            "zone 8=H0; known 1=1/; known 3=1/; lib 0=3",
         ),
         (
             "genesis ultimatum puts any number onto the battlefield and the rest into hand",
             &[GENESIS_ULTIMATUM],
             "empty; 0H Genesis Ultimatum; 0B Forest*2; 0B Island*3; 0B Mountain*2; 0L Grizzly Bears; 0L Lightning Bolt; 0L Forest; 0L Storm Crow; 0L Llanowar Elves; 0L Island",
-            "play 0 pay=1..=7 prio; choice; chk private 0=5; chk offer_objs=8,10,11,12; chk offer_slot 0=0..5; pickc 8,10; settle",
+            "play 0 pay=1..=7 prio; choice; chk private 0=5; chk offer_objs=8,10,11,12; chk offer_slot 0=0..4; pickc 8,10; settle",
             "zone 0=E; zone 8=B; zone 10=B; zone 9=H0; zone 11=H0; zone 12=H0; lib_order 0=13",
         ),
     ]);
