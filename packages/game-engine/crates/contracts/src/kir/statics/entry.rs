@@ -250,8 +250,7 @@ pub(super) fn validate_entry(
                         GrantedAbility::Mana(_) => return invalid("enter-as-copy:mana"),
                         GrantedAbility::Activated(a)
                             if granted_activated_supported(&Scope::Source, a) => {}
-                        GrantedAbility::Triggered(a)
-                            if granted_triggered_supported(None, a) => {}
+                        GrantedAbility::Triggered(a) if granted_triggered_supported(None, a) => {}
                         _ => return invalid("enter-as-copy:ability"),
                     },
                     change if change.valid_change() => {}
