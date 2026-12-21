@@ -16,6 +16,10 @@ pub(in crate::engine) struct ManaCeiling {
     rules: Vec<ManaUnitRule>,
 }
 
+fn excludes_all(rules: &[ManaUnitRule], purchase: Result<ManaUse, String>) -> bool {
+    purchase.is_ok_and(|use_on| !rules.iter().any(|rule| use_on.permits(rule)))
+}
+
 impl ManaCeiling {
     /// CR 106.6: excluding all restricted mana is safe only when none of
     /// it can be spent. Don't derive characteristics on unrestricted boards.
@@ -24,8 +28,7 @@ impl ManaCeiling {
         purchase: impl FnOnce() -> Result<ManaUse, String>,
     ) -> &Supply {
         if let Some(strict) = &self.strict
-            && let Ok(use_on) = purchase()
-            && !self.rules.iter().any(|rule| use_on.permits(rule))
+            && excludes_all(&self.rules, purchase())
         {
             return strict;
         }
@@ -86,30 +89,48 @@ pub(in crate::engine) fn bound_short(
     )
 }
 
+/// Separate maxima for one tap or sacrifice so each price is checked once.
+#[derive(Clone, Copy, Default)]
+struct Outputs {
+    unrestricted: Bound,
+    restricted: Option<Bound>,
+}
+
+impl Outputs {
+    fn include(&mut self, output: Bound, restricted: bool) {
+        if restricted {
+            join(self.restricted.get_or_insert_default(), output);
+        } else {
+            join(&mut self.unrestricted, output);
+        }
+    }
+
+    fn wide(self) -> Bound {
+        let mut best = self.unrestricted;
+        if let Some(restricted) = self.restricted {
+            join(&mut best, restricted);
+        }
+        best
+    }
+}
+
 /// Alternatives that consume the same tap or the same sacrifice.
 #[derive(Default)]
 struct Alternatives {
-    free: Bound,
-    restricted_free: Bound,
+    free: Outputs,
     priced: Vec<(ManaCost, Bound, bool)>,
 }
 
 impl Alternatives {
-    fn best(&self, available: Option<Bound>, strict: bool) -> Option<Bound> {
+    fn best(&self, available: Option<Bound>) -> Option<Outputs> {
         let mut best = self.free;
-        if !strict {
-            join(&mut best, self.restricted_free);
-        }
         for (price, output, restricted) in &self.priced {
-            if strict && *restricted {
-                continue;
-            }
             if let Some(mana) = available
                 && bound_short(price, mana, 0)?
             {
                 continue;
             }
-            join(&mut best, *output);
+            best.include(*output, *restricted);
         }
         Some(best)
     }
@@ -168,7 +189,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             .into_iter()
             .filter(|_| tappable)
         {
-            join(&mut tap.free, (1, unit(color, 1)));
+            tap.free.include((1, unit(color, 1)), false);
         }
         for (slot, ability) in abilities {
             let taps_source = ability.taps_source();
@@ -195,11 +216,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
                 &mut sacrifice
             };
             if ability.costs.mana().is_none() && ability.hybrid_mana.is_empty() {
-                if restricted {
-                    join(&mut group.restricted_free, output);
-                } else {
-                    join(&mut group.free, output);
-                }
+                group.free.include(output, restricted);
                 continue;
             }
             // CR 107.4e-f, 601.2f: price each announcement before choosing
@@ -220,7 +237,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             }
         }
         for (taps, group) in [(true, tap), (false, sacrifice)] {
-            let best = group.best(None, false)?;
+            let best = group.best(None)?.wide();
             if best != Bound::default() {
                 add(&mut optimistic, best)?;
                 groups.push((id, taps, group, best));
@@ -235,23 +252,19 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
         ..Supply::default()
     });
     for (id, taps, group, best) in groups {
-        let available = Some(without(optimistic, best));
-        let output = group.best(available, false)?;
-        wide.include(id, taps, output)?;
+        let output = group.best(Some(without(optimistic, best)))?;
+        wide.include(id, taps, output.wide())?;
         // CR 605.3a: restricted mana might fund a filter even when it
         // cannot pay the outer cost. Its net output then understates the
         // unrestricted gain, so keep the wide bound for this board.
         if strict.is_some()
             && !group.priced.is_empty()
-            && txn
-                .activation_mana_use(id, None)
-                .ok()
-                .is_none_or(|use_on| rules.iter().any(|r| use_on.permits(r)))
+            && !excludes_all(&rules, txn.activation_mana_use(id, None))
         {
             strict = None;
         }
         if let Some(supply) = &mut strict {
-            supply.include(id, taps, group.best(available, true)?)?;
+            supply.include(id, taps, output.unrestricted)?;
         }
     }
     Some(ManaCeiling {

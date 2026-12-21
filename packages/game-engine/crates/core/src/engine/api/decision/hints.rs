@@ -39,26 +39,25 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
     if let Shape::Pay { cost, .. } = &d.shape {
         // CR 605.3a, 608.2g: the payment belongs to the player asked,
         // even during resolution. Only a spell can use its tap keywords or delve.
-        let mana = || {
-            Some(
-                chosen_cost::mana_ceiling(txn, player)?
-                    .for_use(|| payments::payment_use(txn))
-                    .all,
-            )
-        };
-        let insufficient = if let (Reason::Mana { source: None }, Frame::Mana { cast }) =
-            (&d.reason, &txn.state.rules.frame)
-            && cast.origin.is_spell()
-        {
-            if txn.delve_decision(cast).ok()?.is_some() {
-                return Some(ManaHint::Delve);
+        let spell = match (&d.reason, &txn.state.rules.frame) {
+            (Reason::Mana { source: None }, Frame::Mana { cast }) if cast.origin.is_spell() => {
+                if txn.delve_decision(cast).ok()?.is_some() {
+                    return Some(ManaHint::Delve);
+                }
+                true
             }
+            _ => false,
+        };
+        let mana = chosen_cost::mana_ceiling(txn, player)?
+            .for_use(|| payments::payment_use(txn))
+            .all;
+        let insufficient = if spell {
             let entry = txn.top().ok()?;
             let def = txn.stack_definition(entry).ok()?;
             let keywords = payments::spell_tap_keywords(txn, entry).ok()?;
-            short(txn, player, def, keywords, cost, mana()?)?
+            short(txn, player, def, keywords, cost, mana)?
         } else {
-            bound_short(cost, mana()?, 0)?
+            bound_short(cost, mana, 0)?
         };
         return insufficient.then_some(ManaHint::Insufficient);
     }
