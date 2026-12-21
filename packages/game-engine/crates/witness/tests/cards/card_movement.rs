@@ -13,6 +13,7 @@ const GORGING_VULTURE: &str = record!("67330f45-d08c-4fe2-8ae3-8d18939c512a");
 const HYMN: &str = record!("992d9a72-d34d-47d7-96fb-37f0efb515ef");
 const SMALLPOX: &str = record!("7bd22c98-0782-447f-a5fa-4281585a3eab");
 const TALON_GATES: &str = record!("8c45bf9d-a017-43bf-9e32-67810a8a217b");
+const THRILLING_DISCOVERY: &str = record!("c5f5a234-c751-4976-a3e1-fbd52b3255c9");
 const TREASURED_FIND: &str = record!("e99d6c5c-b029-4cd1-bd7a-6f8ea91eb4a7");
 const PONDER: &str = record!("02090581-61aa-4348-ad57-451be8ee91c2");
 
@@ -39,6 +40,27 @@ fn card_movement_eternal_witness_self_exile_and_ponder_scenarios() {
             "any; profile=r4-card-movement; seed=29; 0H Eternal Witness; 0B Forest*3; 0G Grizzly Bears; 1G Island; empty",
             "cast 0; pay 1..=3; choice; chk offer_objs=4; t 4; choice; chk reason=0:OptionalEffect; opt n; settle",
             "zone 4=G0; inc 4=0",
+        ),
+        (
+            "thrilling discovery discards two chosen cards, then draws three",
+            &[THRILLING_DISCOVERY],
+            "0H Thrilling Discovery; 0B Mountain; 0B Plains; 0H Grizzly Bears*3",
+            "cast 0; pay 1,2; choice; opt y; choice; chk reason=0:ResolveDiscard; pickc 3,4; settle",
+            "zone 3=G0; zone 4=G0; zone 5=H0; hand 0=4; life 0=42",
+        ),
+        (
+            "declined at two cards; CR 608.2d: not offered at one",
+            &[THRILLING_DISCOVERY],
+            "0H Thrilling Discovery*2; 0B Mountain*2; 0B Plains*2; 0H Grizzly Bears",
+            "cast 0; pay 2,4; choice; opt n; settle; chk hand 0=2; cast 1; pay 3,5; settle",
+            "hand 0=1; gy 0=2; life 0=44",
+        ),
+        (
+            "nath makes the target opponent discard at random only if accepted",
+            &[record!("87a44a87-a2a5-4193-a163-e4846e5b8387")],
+            "0B Nath of the Gilt-Leaf; 1H Grizzly Bears*2; libs Island*4",
+            "to_choice; t p1; choice; opt n; settle; chk gy 1=0; to_choice; t p1; choice; opt y; choice; opt n; settle",
+            "gy 1=1",
         ),
         (
             "treasured find self-exiles",
