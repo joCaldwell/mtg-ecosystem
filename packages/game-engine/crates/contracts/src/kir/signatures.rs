@@ -1670,8 +1670,9 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
 ///   that can change state (CR 701.26a-b, 122.1), a damage source and a
 ///   recipient (CR 120.1).
 /// * A sacrifice (CR 701.21a): one player's, of one permanent the text
-///   names, offered while that player controls it. A choice of what to
-///   sacrifice is a resolution payment ([`Node::IfPays`]).
+///   names; as the whole action, offered only while that player controls
+///   it. A choice of what to sacrifice is a resolution payment
+///   ([`Node::IfPays`]).
 /// * The source transforms only if it can (CR 701.27d-g).
 /// * A continuous effect on one object (the source, a target or the event's
 ///   object), a copy included, needs that object and a copy's original

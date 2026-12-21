@@ -532,9 +532,9 @@ fn paid_sentence<'e>(
 }
 
 /// CR 701.21a, 118.12: "[you] may sacrifice [it, that, this or its own
-/// name]" offers one permanent the text names. Nothing is chosen to pay
-/// with, so it is an optional action, not a payment: "if you do" reads the
-/// recorded decision and "when you do" the action (CR 603.12).
+/// name]" offers one permanent the text names. With nothing chosen to pay
+/// with, this cost lowers as an optional action, not a payment step: "if you
+/// do" reads the recorded decision and "when you do" the action (CR 603.12).
 fn optional_named_sacrifice(sacrifice: &ast::EffectSacrifice) -> bool {
     sacrifice.optional.is_some()
         && matches!(
