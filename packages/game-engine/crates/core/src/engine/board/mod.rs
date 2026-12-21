@@ -176,6 +176,11 @@ impl BoardPermanentKind {
     }
 }
 
+/// CR 702.146a, 712.9: `card` can become a permanent with its back face up.
+fn enters_back_up(card: &Definition) -> bool {
+    card.layout == FaceLayout::ModalDoubleFaced || card.transformed_cast_cost().is_some()
+}
+
 /// CR 122.1: the counter `name` stands for, unless it is the generic one or
 /// its rules don't execute.
 fn counter_kind(name: &str) -> Option<CounterKind> {
