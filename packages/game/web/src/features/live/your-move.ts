@@ -55,7 +55,9 @@ export function useMoveTone(move: boolean, on: boolean): void {
   }, [move, on]);
 }
 
-const POINTER = ['pointerdown', 'pointermove', 'pointerup', 'pointerover'] as const;
+// Not pointerover: Chromium on Linux sends one with no modifiers when the page
+// changes under a still pointer, as it does after every pass.
+const POINTER = ['pointerdown', 'pointermove', 'pointerup'] as const;
 /** Whether Ctrl is held: full control while it is. Every key and pointer
  * event resyncs it from its own ctrlKey, so a keyup the page never saw
  * cannot leave it on, and a press elsewhere (a Ctrl shortcut, Ctrl-click)

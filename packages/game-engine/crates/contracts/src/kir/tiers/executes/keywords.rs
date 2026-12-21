@@ -5,8 +5,10 @@ use crate::*;
 /// The keyword row (CR 702): evergreen keywords with no parameters.
 fn keyword(d: &Definition, k: KeywordAbility) -> bool {
     use KeywordAbility as K;
-    // CR 702.131b. Spell ascend (702.131a) needs a resolving instruction.
-    if k == K::Ascend {
+    // CR 702.131b: spell ascend (702.131a) needs a resolving instruction.
+    // CR 702.11b, 702.12b, 702.18a: hexproof, indestructible and shroud
+    // are written for any permanent.
+    if matches!(k, K::Ascend | K::Hexproof | K::Indestructible | K::Shroud) {
         return matches!(
             d.characteristics.kind,
             CardKind::Artifact
@@ -48,15 +50,12 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
                 | K::FirstStrike
                 | K::DoubleStrike
                 | K::Menace
-                | K::Hexproof
-                | K::Shroud
                 | K::Flying
                 | K::Reach
                 | K::Vigilance
                 | K::Haste
                 | K::Lifelink
                 | K::Deathtouch
-                | K::Indestructible
                 // CR 702.16a-f: printed protection from one fixed color.
                 | K::ProtectionFromWhite
                 | K::ProtectionFromBlue
@@ -78,9 +77,12 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
                 | K::Flanking
                 | K::Decayed
         ),
-        CardKind::Artifact | CardKind::Enchantment => matches!(k, K::Flash | K::Indestructible),
-        CardKind::Land => k == K::Indestructible,
-        CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker | CardKind::Kindred => false,
+        CardKind::Artifact | CardKind::Enchantment => k == K::Flash,
+        CardKind::Land
+        | CardKind::Instant
+        | CardKind::Sorcery
+        | CardKind::Planeswalker
+        | CardKind::Kindred => false,
     }
 }
 
