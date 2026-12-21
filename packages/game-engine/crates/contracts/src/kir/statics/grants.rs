@@ -179,7 +179,7 @@ pub(in crate::kir) fn held_trigger_supported(
         && (zone == crate::FunctioningZone::Exile || a.condition.intervening_if().is_none())
         && !a.condition.once_each_turn()
         && !a.condition.action_once_each_turn()
-        && !a.condition.your_turn()
+        && a.condition.turn().is_none()
         // CR 113.7a, 303.4: the source is the holder, never an Aura, so the
         // event must check as a non-attachment source's would.
         && super::super::events::check_event(event, false, false).is_ok()

@@ -496,16 +496,25 @@ pub enum TriggerCondition {
         /// this turn; taking it spends the allowance.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         action_once_each_turn: bool,
-        /// "[Event] during your turn": the event occurs while the ability's
-        /// controller is the active player (CR 102.1, 500.1).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        your_turn: bool,
+        /// "[Event] during your turn" or "during each opponent's turn": whose
+        /// turn the event occurs in, read as it occurs (CR 102.1, 500.1).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<TurnWindow>,
     },
     /// CR 603.8: a state trigger. It triggers whenever the game state
     /// matches `condition`, read at [`kir::CondSite::Rule`] for the source,
     /// and not again while an instance of it from the same source
     /// incarnation is pending or on the stack.
     State { condition: kir::Cond },
+}
+
+/// CR 102.1, 102.3, 500.1: the turn an event trigger's event must occur in,
+/// by its active player: the ability's controller, or an opponent of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnWindow {
+    Controller,
+    Opponent,
 }
 
 impl TriggerCondition {
@@ -522,18 +531,16 @@ impl TriggerCondition {
             match_if: None,
             once_each_turn: false,
             action_once_each_turn: false,
-            your_turn: false,
+            turn: None,
         }
     }
 
-    pub fn your_turn(&self) -> bool {
-        matches!(
-            self,
-            Self::Event {
-                your_turn: true,
-                ..
-            }
-        )
+    /// The turn window of an event trigger, if it prints one.
+    pub fn turn(&self) -> Option<TurnWindow> {
+        match self {
+            Self::Event { turn, .. } => *turn,
+            Self::State { .. } => None,
+        }
     }
 
     pub fn once_each_turn(&self) -> bool {

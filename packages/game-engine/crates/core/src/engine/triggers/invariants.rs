@@ -662,10 +662,14 @@ fn validate_trigger_branch(
     ),
 ) -> Result<(), String> {
     let controller = players.you;
-    // CR 500.1: no turn ends while the ability waits or is on the stack,
-    // so "during your turn" still names the current active player.
-    if definition.condition.your_turn() && txn.state.rules.active != Some(controller) {
-        return Err("snapshot your-turn trigger outside its controller's turn".into());
+    // CR 500.1: no turn ends while the ability waits or is on the stack, so
+    // its window still names the current turn. It reads the turn's owner,
+    // not the active player, who may have left since (CR 800.4j).
+    let owner = txn.state.rules.turn_owner;
+    if let Some(window) = definition.condition.turn()
+        && (window == mtg_contracts::TurnWindow::Controller) != (owner == controller)
+    {
+        return Err("snapshot turn-window trigger outside its window".into());
     }
     // The accepted-input journal authenticates the historical attachment;
     // an observer can move to another creature before its ability resolves,

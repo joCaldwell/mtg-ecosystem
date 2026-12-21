@@ -708,7 +708,7 @@ pub(crate) fn lower_spend_trigger(
         match_if: None,
         once_each_turn: false,
         action_once_each_turn: false,
-        your_turn: false,
+        turn: None,
     };
     name_spent_spell(&rider.effects);
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
