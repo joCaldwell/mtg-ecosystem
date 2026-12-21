@@ -13,6 +13,8 @@ pub struct TableEvents {
     /// CR 110.2: control changes core made since the last settled batch:
     /// object, previous and new controller. Never saved.
     pub(in crate::engine) controls: Vec<(ObjectId, PlayerId, PlayerId)>,
+    /// CR 723.3c: creator, exile copy and prepared permanent, pending settlement.
+    pub(in crate::engine) prepare_copies: Vec<(PlayerId, ObjectId, ObjectId)>,
     /// Batches being applied; never saved.
     open: u32,
 }
@@ -64,6 +66,7 @@ pub(in crate::engine) enum Beat {
     /// CR 701.26: one occurrence's permanents and their new status.
     Tap(Vec<ObjectId>, bool),
     Token(PlayerId, ObjectId),
+    PrepareCopy(PlayerId, ObjectId, ObjectId),
     Counters(CounterChange),
     Damage(Box<ActualDamage>, DamageKind),
     /// CR 615.1a: one hit's summed prevented amount, to that recipient.
@@ -717,6 +720,11 @@ impl Beat {
             Self::Token(creator, id) => Event::TokenCreated {
                 creator,
                 object: new(id)?,
+            },
+            Self::PrepareCopy(creator, id, source) => Event::PrepareCopyCreated {
+                creator,
+                object: new(id)?,
+                source: new(source)?,
             },
             Self::Counters(ref c) => Event::CountersChanged {
                 holder: match c.holder {

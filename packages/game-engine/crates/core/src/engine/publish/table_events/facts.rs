@@ -147,36 +147,42 @@ impl TableEvents {
         if matches!(cause, BatchCause::ControlReconciliation) {
             return;
         }
+        self.settle_changes(batch);
+    }
+
+    /// CR 110.2, 723.3c: publish control changes and prepare copies after
+    /// the results that made the permanents live.
+    fn settle_changes(&mut self, batch: &Arc<Settled>) {
         for (object, previous, controller) in self.controls.drain(..) {
             self.pending.push(Queued {
                 cause: Some(Arc::clone(batch)),
                 beat: Beat::Control(object, previous, controller),
             });
         }
-    }
-
-    /// CR 110.2, 800.4a, 800.4c: control changes core made outside any
-    /// batch (a departure's refresh, a reversal's restore, a designation
-    /// granted between batches) settle as their own reconciliation batch,
-    /// before the next batch and at projection.
-    pub(super) fn settle_controls(&mut self) {
-        if self.controls.is_empty() {
-            return;
-        }
-        let cause = Some(Arc::new(Settled {
-            cause: BatchCause::ControlReconciliation,
-            paid_for: None,
-        }));
-        for (object, previous, controller) in self.controls.drain(..) {
+        for (creator, object, source) in self.prepare_copies.drain(..) {
             self.pending.push(Queued {
-                cause: cause.clone(),
-                beat: Beat::Control(object, previous, controller),
+                cause: Some(Arc::clone(batch)),
+                beat: Beat::PrepareCopy(creator, object, source),
             });
         }
     }
 
+    /// CR 110.2, 800.4a, 800.4c: changes core made outside any
+    /// batch (a departure's refresh, a reversal's restore, a designation
+    /// granted between batches) settle as their own reconciliation batch,
+    /// before the next batch and at projection.
+    pub(super) fn settle_controls(&mut self) {
+        if self.controls.is_empty() && self.prepare_copies.is_empty() {
+            return;
+        }
+        self.settle_changes(&Arc::new(Settled {
+            cause: BatchCause::ControlReconciliation,
+            paid_for: None,
+        }));
+    }
+
     /// A batch starts applying. The outermost one first settles any
-    /// control change made since the last batch.
+    /// change made since the last batch.
     pub(in crate::engine) fn open_batch(&mut self) {
         if self.open == 0 {
             self.settle_controls();
