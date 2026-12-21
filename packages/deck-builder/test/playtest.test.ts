@@ -518,7 +518,7 @@ test("a permanent attaches to a player by hand, never with a host, and lets go a
   t.act({ type: "move", ids: [ball], zone: "graveyard" });
   assert.deepEqual(on(), [undefined, null]);
 });
-test("merged creatures are one permanent: it keeps the host's state, each card leaves to its owner's zone, and split and undo take it apart (CR 729)", () => {
+test("merged creatures are one permanent: it keeps the host's state, each card leaves to its owner's zone, and split and undo take it apart (CR 731)", () => {
   const t = table(["id-squadron-hawk", "id-ball"], 1);
   const [hawk, ball] = field(t, "id-squadron-hawk", "id-ball");
   t.act({ type: "token", oracle_id: "id-llanowar", for: 1 });
@@ -544,6 +544,18 @@ test("merged creatures are one permanent: it keeps the host's state, each card l
   assert.deepEqual([ids(t).graveyard.includes(hawk), frame().objects[token], frame().objects[ball]!.attached_to], [true, undefined, null]);
   for (let i = 0; i < 5; i++) t.act({ type: "undo" });
   assert.deepEqual(frame().objects, before);
+});
+test("a commander leaves its pile alone for the command zone, a covered card moves only with its pile, and one target stays one (CR 731.3, 903.9c)", () => {
+  const t = table(["id-squadron-hawk", "id-ball"]), commander = ids(t).command[0]!;
+  const [hawk, ball] = field(t, "id-squadron-hawk", "id-ball");
+  t.act({ type: "move", ids: [commander], zone: "battlefield" });
+  t.act({ type: "move", ids: [ball], zone: "stack" });
+  t.act({ type: "targets", id: ball, targets: [{ id: hawk }, { id: commander }] });
+  t.act({ type: "merge", id: hawk, into: commander, over: true });
+  assert.deepEqual(t.view.session.frame.objects[ball]!.targets, [{ id: hawk }]);
+  assert.throws(() => t.act({ type: "move", ids: [hawk, commander], zone: "graveyard" }));
+  t.act({ type: "move", ids: [hawk], zone: "command" });
+  assert.deepEqual([ids(t).command, ids(t).graveyard], [[commander], [hawk]]);
 });
 test("control and tokens for opponents: owners never change, and tokens leaving the battlefield cease to exist", () => {
   const t = table(["id-squadron-hawk"], 3);

@@ -111,7 +111,7 @@ export interface PlayCard {
   readonly stackKey?: string | null;
   /** Cards tucked under this one on the battlefield. */
   readonly attachments?: readonly PlayCard[];
-  /** The other cards of a merged permanent (CR 729), the one right under
+  /** The other cards of a merged permanent (CR 731), the one right under
    * this face first. They are no permanents of their own. */
   readonly covered?: readonly PlayCovered[];
   /** On its way out of the hand, such as a chosen bottom card: shown set

@@ -63,7 +63,7 @@ export interface TableObject {
    * a seat, on the battlefield only. Absent is none; never with
    * `attached_to`. */
   attached_player?: number;
-  /** The cards under this one in a merged pile, topmost first (CR 729.2).
+  /** The cards under this one in a merged pile, topmost first (CR 731.2).
    * They are in no zone of their own: this object is the whole permanent and
    * holds all its state. Absent unless it is a pile. */
   covered?: string[];
@@ -507,7 +507,7 @@ const attachAction = z.object({
   /** A player to attach to instead of a host. */
   player: z.number().int().min(0).max(MAX_OPPONENTS).optional(),
 });
-/** Merges a permanent with another, over or under it (CR 729.2); a pile
+/** Merges a permanent with another, over or under it (CR 731.2); a pile
  * comes apart again with `split`. */
 const mergeAction = z.object({ type: z.literal("merge"), id: z.string().min(1), into: z.string().min(1), over: z.boolean() });
 const tokenAction = z
@@ -873,7 +873,7 @@ function unfield(obj: TableObject) {
 }
 /** What a card brings to a pile; everything else is the permanent's. */
 const CARD_FIELDS = ["id", "oracle_id", "token", "copy", "role", "owner", "face", "face_down", "cast_count"] as const;
-/** Makes a permanent these cards, top first, keeping its state (CR 729.2).
+/** Makes a permanent these cards, top first, keeping its state (CR 731.2).
  * What named the permanent names its new top card. */
 function stack(f: Frame, was: TableObject, ids: readonly string[]) {
   const [first, ...covered] = ids, top = f.objects[first!]!;
@@ -1431,7 +1431,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const changed = action.ids.filter((id) => object(f, id).face_down !== action.face_down);
       // Turned up, a permanent is public; turned down, the entry names it
       // only for its owner, with the label everyone else now uses.
-      // A pile turns over as one (CR 729.2).
+      // A pile turns over as one (CR 731.2).
       const cards = changed.flatMap((id) => [id, ...(object(f, id).covered ?? [])]).filter((id) => object(f, id).face_down !== action.face_down);
       if (changed.length && !action.face_down)
         log.push({ kind: "face-up", cards: named(cards), count: cards.length });
@@ -1581,8 +1581,17 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const intent = action.intent ?? "place";
       const foretell = intent === "foretell";
       const faceDown = !!action.face_down || foretell;
-      // Each card of a pile that leaves goes to its own owner's zone (CR 729.3).
-      const ids = action.zone === "battlefield" ? action.ids : action.ids.flatMap((id) => (zoneOf(f, id), takeApart(session, id)));
+      // Each card of a pile that leaves goes to its own owner's zone (CR 731.3).
+      for (const id of action.ids) zoneOf(f, id);
+      const parts = action.zone === "battlefield" ? [action.ids] : action.ids.map((id) => takeApart(session, id));
+      // Of a commander's pile, the command zone takes the commander alone (CR 903.9c).
+      const isCommander = (id: string) => f.objects[id]!.role === "commander";
+      const rest = action.zone === "command" ? parts.flatMap((pile) => (pile.some(isCommander) ? pile.filter((id) => !isCommander(id)) : [])) : [];
+      const ids = parts.flat().filter((id) => !rest.includes(id));
+      if (rest.length) {
+        log.push(...moveEntries(session, rest, "graveyard", undefined, intent, false));
+        move(f, rest, "graveyard");
+      }
       log.push(...moveEntries(session, ids, action.zone, action.index, intent, faceDown));
       move(f, ids, action.zone, action.index, action.row, intent === "cast", faceDown, foretell ? { turn: f.turn, seat: f.active } : undefined);
       // A resolved Adventure is its card again (CR 716.4), and on an
@@ -1892,8 +1901,13 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       log.push({ kind: "merge", ...(obj.face_down ? { labels: [nameOf(obj), nameOf(host)], private: true } : { cards: [obj.oracle_id], labels: [nameOf(host)] }),
         count: 1, on: action.over, ...(obj.controller ? { seat: obj.controller } : {}) });
       const cards = [obj.id, ...(obj.covered ?? [])], under = [host.id, ...(host.covered ?? [])];
-      // The merging permanent is gone as one of its own: only its cards stay.
+      // The merging permanent is gone as one of its own, so nothing names it: only its cards stay.
       forget(f, [obj.id]);
+      for (const other of Object.values(f.objects)) {
+        if (other.blocking) other.blocking = other.blocking.filter((id) => id !== obj.id);
+        if (other.targets) other.targets = other.targets.filter((t) => !("id" in t && t.id === obj.id));
+        if (other.attacking_permanent?.id === obj.id) delete other.attacking_permanent.id;
+      }
       for (const holder of [f.player, ...f.opponents]) if (holder.ring_bearer === obj.id) delete holder.ring_bearer;
       f.zones.battlefield = f.zones.battlefield.filter((id) => id !== obj.id);
       stack(f, host, action.over ? [...cards, ...under] : [...under, ...cards]);
