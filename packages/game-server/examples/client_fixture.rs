@@ -2,6 +2,7 @@
 //! enter the export. Output and scratch directory must both be new.
 use mtg_server::{
     protocol::PublicManifest,
+    start::MatchStart,
     worker::{Worker, WorkerPhase},
 };
 use std::{fs::OpenOptions, io::Write, path::Path, time::Instant};
@@ -14,11 +15,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let catalog = mtg_contracts::Catalog::read(include_str!(
         "../../game-engine/tests/fixtures/expected-match-ir.json"
     ))?;
-    let config = mtg_core::MatchConfig::for_profile(
+    let config: MatchStart = mtg_core::MatchConfig::for_profile(
         "commander-foundations-v1",
         [3; 32],
         mtg_core::PlayerId(0),
-    )?;
+    )?
+    .into();
     let manifest = PublicManifest::new("a1".into(), &catalog, &config)?;
     let now = Instant::now();
     let mut worker = Worker::create(Path::new(&args[0]), catalog, config, "a1", now)?;

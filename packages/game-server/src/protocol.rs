@@ -157,7 +157,7 @@ impl PublicManifest {
     pub fn new(
         match_id: String,
         catalog: &mtg_contracts::Catalog,
-        config: &mtg_core::MatchConfig,
+        config: &crate::start::MatchStart,
     ) -> Result<Self, String> {
         let catalog_sha256 = mtg_contracts::digest(catalog)?;
         Self::with_catalog_sha256(match_id, catalog_sha256, config)
@@ -167,7 +167,7 @@ impl PublicManifest {
     pub(crate) fn with_catalog_sha256(
         match_id: String,
         catalog_sha256: String,
-        config: &mtg_core::MatchConfig,
+        config: &crate::start::MatchStart,
     ) -> Result<Self, String> {
         if !crate::delivery::is_hash(&catalog_sha256) {
             return Err("manifest catalog digest invalid".into());
@@ -178,9 +178,9 @@ impl PublicManifest {
             engine_build_id: crate::ENGINE_BUILD.id.into(),
             server_build_id: crate::SERVER_BUILD_ID.to_string(),
             catalog_sha256,
-            profile: config.profile.clone(),
-            decks: config.decks.clone(),
-            starting_player: config.starting_player,
+            profile: config.profile().into(),
+            decks: config.decks(),
+            starting_player: config.starting_player(),
         })
     }
 }
@@ -979,11 +979,16 @@ pub fn resume_schema() -> Schema {
     safe_numeric_schema(schema::<SeatResume>(true))
 }
 
+/// Exported as types, not as roots with a validator: they travel between the
+/// site and `check_board`, where Rust decodes them, never on a route here.
+const TYPES_ONLY: [&str; 2] = ["board_start", "board_refusal"];
+
 /// Inbound (deserialized) wire roots, compiled with `for_deserialize()`.
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct InboundRoots {
     autopilot_request: AutopilotRequest,
+    board_start: mtg_core::BoardStart,
     command: CommandEnvelope,
     draft_check_request: DraftCheckRequest,
     payment_advice_request: PaymentAdviceRequest,
@@ -994,6 +999,7 @@ struct InboundRoots {
 #[allow(dead_code)]
 struct OutboundRoots {
     autopilot: AutopilotResult,
+    board_refusal: mtg_core::BoardRefusal,
     client_config: ClientConfig,
     draft_check: DraftCheckResponse,
     execution: CommandExecution,
@@ -1172,6 +1178,9 @@ pub fn protocol_schema() -> Value {
     for (side, doc) in [(0_u8, &inbound), (1_u8, &outbound)] {
         let props = doc["properties"].as_object().expect("generated roots");
         for (root_name, root_schema) in props {
+            if TYPES_ONLY.contains(&root_name.as_str()) {
+                continue;
+            }
             let rewritten = rewrite_def_refs(root_schema, &|target| {
                 let target_cls = classes[&(side, target.to_owned())];
                 format!("#/$defs/{}", class_to_name[&target_cls])

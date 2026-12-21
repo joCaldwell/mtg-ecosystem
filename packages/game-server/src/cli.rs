@@ -214,7 +214,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("create") if args.len() == 6 => {
             let id = args[2].to_str().ok_or("invalid match ID")?;
             let catalog = read_private(Path::new(&args[3]))?;
-            let config = read_private(Path::new(&args[4]))?;
+            let config: crate::start::MatchStart = read_private(Path::new(&args[4]))?;
             let mut registry = crate::registry::MatchRegistry::open(Path::new(&args[1]))?;
             registry.create(
                 id,

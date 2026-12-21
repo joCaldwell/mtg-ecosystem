@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
 import { openGame } from "../shared/open-game.ts";
-import type { GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
+import type { BoardStart } from "@multiverse/game-server-sdk";
+import type { GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
 import { exportAccount, accountScopes } from "../../deck-builder/src/accounts.ts";
@@ -25,6 +26,7 @@ function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinator
   const adapter: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
     async admit(decks) { await admitHook?.(); return { state: "supported", identity, decks: decks.map(d => d.cards) }; },
+    async checkBoard() { return { state: "checked", identity, refusals: [] }; },
     async ensure(game) { ensured.push(game); matches.add(game.id); await ensureHook?.(); },
     async status() { return status; },
     async stop(_game, reason) { stops.push(reason); },
@@ -90,10 +92,46 @@ test("a bot seat plays a filled precon, and a seat's unplayable cards come back 
     f.adapter.admit = async decks => { fills = decks.map(d => d.fill); return { state: "supported", identity, decks: decks.map((d, i) => i === 1 ? filled : d.cards) }; };
     const game = (await f.coordinator.launch(OWNER, seats, key)).game!;
     assert.deepEqual(fills, [false, true, false, false]);
-    assert.deepEqual(game.bots[0], { precon: id, cards: filled, sha256: game.bots[0].sha256 });
+    assert.deepEqual(game.bots![0], { precon: id, cards: filled, sha256: game.bots![0].sha256 });
     f.adapter.admit = async () => ({ state: "unsupported", code: "deck", seat: 1, unplayable: [{ oracle_id: "id-solring", reasons: ["unsupported:effect"] }] });
     assert.deepEqual(await f.coordinator.admission(OWNER, seats), { state: "unsupported", code: "deck", seat: 1, unplayable: [{ oracle_id: "id-solring", name: "Sol Ring", reasons: ["unsupported:effect"] }] });
   } finally { await f.coordinator.close(); f.db.close(); }
+});
+test("a board starts a game once nothing in it is refused, and its host keeps it from then on", async () => {
+  const f = fixture();
+  let successor: ReturnType<typeof createGameCoordinator> | undefined;
+  try {
+    const board = { seats: ["private-board"] } as unknown as BoardStart, sent: unknown[] = [];
+    const opponents: Opponents = ["bot", "passive", "bot"], played: unknown[] = [];
+    const refusals = [{ at: { seat: 0 }, code: "status_not_allowed" }, { at: { card: "banner" }, code: { remembers_choice: { ask: { choose: "word", options: ["Khans", "Dragons"] } } } }] as never;
+    f.adapter.checkBoard = async () => ({ state: "checked", identity, refusals });
+    f.adapter.ensure = async (game, _signal, given) => { sent.push(given); played.push(game.opponents); if (sent.length === 1) throw new Error("away"); };
+    const launch = () => f.coordinator.launchBoard(OWNER, board, opponents, f.id, key);
+    await assert.rejects(f.coordinator.checkBoard(agent("owner-agent"), board), { status: 403 });
+    assert.deepEqual(await f.coordinator.checkBoard(OWNER, board), { state: "refused", refusals });
+    assert.deepEqual(await launch(), { admission: { state: "refused", refusals } });
+    assert.deepEqual(await f.coordinator.list(OWNER), []);
+    f.adapter.checkBoard = async () => ({ state: "checked", identity, refusals: [] });
+    // A game that ends before its host reports leaves no board behind.
+    sent.push(null); f.setStatus({ consumers: [] as never });
+    const stillborn = (await f.coordinator.launchBoard(OWNER, board, opponents, f.id, key + "_ended")).game!;
+    await f.coordinator.endGame(OWNER, stillborn.id);
+    assert.equal(JSON.stringify(exportAccount(f.db, OWNER)).includes("private-board"), false);
+    sent.length = 0; f.setStatus({ consumers: ["running", "running", "running"] });
+    const game = (await launch()).game!;
+    assert.deepEqual([game.state, game.bots, game.deck.deck_id], ["paused", null, f.id]);
+    await assert.rejects(f.coordinator.launchBoard(OWNER, { ...board, turn: 2 } as BoardStart, opponents, f.id, key), { status: 409 });
+    await assert.rejects(f.coordinator.launchBoard(OWNER, board, ["bot", "bot", "bot"], f.id, key), { status: 409 });
+    // The host never answered, so a restarted site still has the board to send.
+    await f.coordinator.close();
+    successor = createGameCoordinator(applicationPorts(f.db), { native: f.adapter, browser_session_qualified: true, now: () => 500 });
+    assert.equal((await successor.launchBoard(OWNER, board, opponents, f.id, key)).game!.state, "active");
+    assert.equal((await successor.resume(OWNER, game.id)).game!.id, game.id);
+    assert.deepEqual(sent.slice(0, 2), [board, board]);
+    assert.ok(sent.slice(2).every(given => given === undefined));
+    for (const modes of played) assert.deepEqual(modes, opponents);
+    assert.equal(JSON.stringify([await successor.list(OWNER), exportAccount(f.db, OWNER)]).includes("private-board"), false);
+  } finally { await successor?.close(); await f.coordinator.close(); f.db.close(); }
 });
 test("uncertain create is durable and recovers the same key across coordinator restart", async () => {
   const f = fixture();
