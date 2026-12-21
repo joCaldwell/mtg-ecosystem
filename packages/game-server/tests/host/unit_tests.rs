@@ -1410,7 +1410,7 @@ mod protocol {
             assert!(serde_json::from_value::<Counter>(json!(invalid)).is_err());
         }
         assert!(Counter::new(u64::MAX).checked_next().is_err());
-        let schema = serde_json::to_value(schema::<Counter>()).unwrap();
+        let schema = serde_json::to_value(schema::<Counter>(false)).unwrap();
         let validator = jsonschema::draft7::options().build(&schema).unwrap();
         for text in [
             "0",

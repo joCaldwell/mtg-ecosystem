@@ -283,10 +283,17 @@ fn five_shape_answers_and_permitted_decisions_decode_strictly() {
         json!({"answer":"distribute","amounts":["2","0"]}),
         json!({"answer":"number","value":"9007199254740993"}),
         json!({"answer":"pay","pay":{"step":"activate","source":2}}),
+        json!({"answer":"pay","pay":{"step":"spend_restricted","unrestricted":{},"restricted":[{"color":"W","amount":"1","restriction":{"permit":[{"purchase":"spell","filter":[{"atom":"counters","cmp":"at_least","value":"1"}]}]}}]}}),
     ] {
-        decoder
-            .decode(&envelope(answer.clone()).to_string())
-            .unwrap();
+        let encoded = envelope(answer.clone()).to_string();
+        decoder.decode(&encoded).unwrap();
+        let unified = protocol_schema();
+        let command_validator = validator(json!({
+            "$schema": unified["$schema"],
+            "$defs": unified["$defs"],
+            "$ref": unified["roots"]["command"]["$ref"],
+        }));
+        assert!(command_validator.is_valid(&envelope(answer.clone())));
         let mut extra = answer;
         extra["unknown"] = json!(true);
         assert!(decoder.decode(&envelope(extra).to_string()).is_err());
