@@ -22,7 +22,9 @@ pub use movement::{
     AttackEntry, Destination, FaceChange, FaceDownEntry, FaceDownListing,
     LibraryPartitionDestination, SearchGroup, SearchSpec, SelectionZone,
 };
-pub use play::{PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, TurnUseLimit};
+pub use play::{
+    PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, SpendAs, TurnUseLimit,
+};
 pub use rules::{
     DelayedEvent, DestroyedInstead, InstallableRule, MoveCause, MoveSubject, ReplacementRule,
 };
@@ -245,6 +247,8 @@ pub enum Verb {
         action: PlayAction,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cost: Option<PermissionCost>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spend: Option<SpendAs>,
         until: Until,
     },
     /// CR 707.12: the controller creates `count` copies of each card in

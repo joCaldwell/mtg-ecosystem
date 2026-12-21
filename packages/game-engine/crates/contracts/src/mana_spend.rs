@@ -8,7 +8,7 @@
 //! (CR 106.6, 614.1c).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::kir::{Amount, Atom, CounterKind, CreatureType, HistoryQuery, Pred};
+use crate::kir::{Amount, Atom, CounterKind, CreatureType, HistoryQuery, Pred, SpendAs};
 use std::collections::BTreeMap;
 
 /// CR 106.6: permissions form a disjunction over purchases. A spend effect
@@ -374,6 +374,20 @@ impl RestrictedMana {
     pub fn key(&self) -> (&ManaUnitRule, Color) {
         (&self.restriction, self.color)
     }
+}
+
+/// CR 609.4b, 118.14: the cost as a pool pays it when mana is spent "as
+/// though" of another kind: the symbols any mana now pays become generic.
+/// The cost itself keeps its symbols, and spent mana its color.
+pub fn payable(cost: &ManaCost, spend: Option<SpendAs>) -> ManaCost {
+    let mut due = cost.clone();
+    if let Some(spend) = spend {
+        due.colored
+            .retain(|color| *color == Color::C && spend == SpendAs::AnyColor);
+        due.generic
+            .add(&((cost.colored.len() - due.colored.len()) as i64).into());
+    }
+    due
 }
 
 pub fn spend(
