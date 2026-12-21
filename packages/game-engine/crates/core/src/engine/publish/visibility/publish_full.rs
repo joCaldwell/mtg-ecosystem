@@ -45,6 +45,7 @@ fn sync_viewer_full(
     v: u8,
     viewer: PlayerId,
     projection: &ProjectionIndex,
+    cores: &ObjectCores,
     tops: &[LibraryTop],
     abilities: &[StackId],
     departed: &[PaidPermanent],
@@ -228,12 +229,12 @@ fn sync_viewer_full(
     );
     #[cfg(debug_assertions)]
     if reference {
-        let view = txn.permitted_view(viewer, projection, effects, &current)?;
+        let view = txn.permitted_view(viewer, projection, cores, effects, &current)?;
         txn.state.knowledge.visibility[v as usize].record_public_view(view)?;
         return Ok(None);
     }
     #[cfg(not(debug_assertions))]
-    let _ = (effects, reference);
+    let _ = (cores, effects, reference);
     Ok(Some((current.len(), same_handles)))
 }
 
@@ -449,6 +450,7 @@ fn publish_full(
                 v,
                 viewer,
                 &projection,
+                &cores,
                 &tops,
                 &abilities,
                 &departed,

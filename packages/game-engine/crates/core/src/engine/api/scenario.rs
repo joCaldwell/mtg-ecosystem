@@ -202,15 +202,41 @@ testkit_fields! {
 }
 impl Prepared {
     pub fn admit_pod(catalog: Catalog, config: MatchConfig) -> Result<Self, MatchAdmissionError> {
-        let pod = validate_pod(&catalog, &config)?;
-        let catalog_digest =
-            digest(&catalog).map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
+        let (pod, verified_digest) = validate_pod_with_digest(&catalog, &config)?;
+        let catalog_digest = match verified_digest {
+            Some(digest) => digest,
+            None => {
+                digest(&catalog).map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?
+            }
+        };
         let profile_digest = pod
             .identity_digest(&catalog_digest)
             .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
         Ok(Self {
             listings: Default::default(),
             catalog: Arc::new(catalog),
+            catalog_digest,
+            config: pod.config,
+            profile_digest,
+            match_source: Some(PreparedMatch::Profile(pod.match_config)),
+            #[cfg(feature = "testkit")]
+            stack_limit: None,
+        })
+    }
+    /// Admit a match pod backed directly by a reviewed embedded `MatchProfile`,
+    /// sharing its already-validated, already-digested `Arc<Catalog>`.
+    pub fn admit_embedded_pod(
+        profile: &MatchProfile,
+        config: MatchConfig,
+    ) -> Result<Self, MatchAdmissionError> {
+        let pod = validate_embedded_pod(profile, &config)?;
+        let catalog_digest = profile.catalog_sha256.clone();
+        let profile_digest = pod
+            .identity_digest(&catalog_digest)
+            .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
+        Ok(Self {
+            listings: Default::default(),
+            catalog: profile.shared_catalog(),
             catalog_digest,
             config: pod.config,
             profile_digest,

@@ -62,12 +62,24 @@ impl Game {
     /// state-digest comparison, skipping the debug complete-projection check.
     #[cfg(any(test, feature = "testkit"))]
     pub(crate) fn for_verified_replay(prepared: Prepared, mode: TraceMode) -> Self {
-        let mut game = Self::with_trace(prepared, mode);
+        Self::for_verified_replay_shared(Arc::new(prepared), mode)
+    }
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn for_verified_replay_shared(prepared: Arc<Prepared>, mode: TraceMode) -> Self {
+        let mut txn = RulesTxn::new_shared(prepared, true);
+        txn.trace = TraceEvidence::new(mode);
+        Self::from_initial(txn)
+    }
+    #[cfg(feature = "testkit")]
+    pub(crate) fn is_committed_valid(&self) -> bool {
         #[cfg(debug_assertions)]
         {
-            game.committed.skip_projection_check = true;
+            self.committed_valid == Some(true)
         }
-        game
+        #[cfg(not(debug_assertions))]
+        {
+            false
+        }
     }
     /// Committed cast reversals since admission or snapshot restore. This
     /// executor diagnostic is independent of the trace mode and rule state.
@@ -248,11 +260,15 @@ impl Game {
     ) -> Result<T, RuleError> {
         // A transaction preserves the state invariant. A state that did not
         // satisfy it beforehand (a white-box test's synthetic board) proves
-        // nothing either way.
+        // nothing either way. Verified replays compare full final state against
+        // an already-validated original run, so skip redundant per-step checks.
         #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
-        let valid_before = *self
-            .committed_valid
-            .get_or_insert_with(|| self.committed.validate_state().is_ok());
+        let check_invariants = !self.committed.skip_projection_check;
+        #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
+        let valid_before = check_invariants
+            && *self
+                .committed_valid
+                .get_or_insert_with(|| self.committed.validate_state().is_ok());
         #[cfg(all(debug_assertions, not(any(test, feature = "testkit"))))]
         let valid_before = true;
         let mut staged = self.committed.fork();
@@ -281,7 +297,11 @@ impl Game {
                 self.committed.commit_staged_state(staged);
                 #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
                 {
-                    self.committed_valid = valid_before.then_some(true);
+                    self.committed_valid = if check_invariants {
+                        valid_before.then_some(true)
+                    } else {
+                        None
+                    };
                 }
                 self.committed.state_token = crate::engine::next_identity_token();
                 self.committed.priority_cache = Arc::default();

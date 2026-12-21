@@ -172,7 +172,7 @@ impl<'a> PodSource<'a> {
                 let config = case.config(&profile.name)?;
                 let starting = config.starting_player.0;
                 let prepared = timed(admission_ns, || {
-                    Prepared::admit_pod(profile.catalog().clone(), config)
+                    Prepared::admit_embedded_pod(profile, config)
                 })
                 .map_err(|error| error.to_string())?;
                 Ok((prepared, starting, None))
