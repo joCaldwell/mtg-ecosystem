@@ -467,7 +467,10 @@ export function useDecisionRow({
 
   // While a "you may" goes round, what the players before answered reads
   // beside the question, and to those who wait under its source's name.
-  const row: Row | null = ownRow ? answers && !ownRow.progress && !stage.browsed ? { ...ownRow, progress: answers } : ownRow
+  // CR 700.2, 707.10: the mode the old target being replaced belongs to, as core words it.
+  const mode = asked && explanation?.slots?.[state.armed ?? tableSlotOrder(asked, state.picks)[0] ?? 0]?.mode;
+  const shownRow = ownRow && mode && !stage.browsed ? { ...ownRow, note: mode } : ownRow;
+  const row: Row | null = shownRow ? answers && !shownRow.progress && !stage.browsed ? { ...shownRow, progress: answers } : shownRow
     : answers && !request && over === null ? { name: sourceName(autopilot.topCard?.face.name) ?? 'Choosing', progress: answers, prompt: waitingTitle(view, chipNames), options: [], commits: [], busy: false } : null;
 
   return { row, refusal, stepNote };
