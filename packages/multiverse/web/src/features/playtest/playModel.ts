@@ -231,10 +231,13 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const tucked = onField ? attachments.get(id) ?? [] : [];
     const enchants = onField ? obj.attached_player : undefined;
     const entered = onField && obj.entered?.turn === f.turn && obj.entered.seat === f.active;
+    // Another seat's card this seat controls, as recorded (CR 108.3).
+    const owned = onField && obj.owner !== obj.controller;
     const facts = [
       // Shown, never enforced (CR 302.6).
       entered ? "Entered this turn" : null,
       bearer ? RING_BEARER.label : null,
+      owned ? `Owned by ${obj.owner ? seatName(view, obj.owner) : "you"}` : null,
       host ? `Attached to ${nameOf(host)}` : null,
       enchants !== undefined ? `Attached to ${seatName(view, enchants)}` : null,
       tucked.length ? `Equipped or enchanted by ${tucked.map(nameOf).join(", ")}` : null,
@@ -259,6 +262,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // Who may see and act on it is its own controller's, wherever it sits
       // or whatever it is attached to.
       ...(onField ? { seat: seatId(obj.controller) } : {}),
+      ...(owned ? { owner: { seat: seatId(obj.owner), tone: obj.owner } } : {}),
       // Each seat has its colour; an attacker wears its seat's number in it.
       attack: onField && obj.attacking !== null ? { seat: seatId(obj.attacking), short: `→ ${walker ?? (obj.attacking || "You")}`,
         label: attackLabel(obj.attacking, obj.attacking_permanent), tone: obj.attacking, ...(walker ? { planeswalker: true } : {}) } : null,

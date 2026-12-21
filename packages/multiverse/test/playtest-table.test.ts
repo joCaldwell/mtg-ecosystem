@@ -388,6 +388,10 @@ test("the bearer stands apart from identical creatures and the seat shows times 
   assert.notEqual(a.stackKey, b.stackKey);
   assert.deepEqual([b.marks?.[0]?.key, model.player.counters.find((c) => c.key === "temptations")?.value], ["ring-bearer", 3]);
 });
+test("a permanent another seat owns carries its owner and says so; your own carries none", () => {
+  const make = cardMaker(table([object("stolen", "creature", { owner: 2 }), object("bear", "creature")], { battlefield: ["stolen", "bear"] }, [opponent(1), opponent(2)]), options);
+  assert.deepEqual([make("stolen").owner, make("stolen").facts, make("bear").owner], [{ seat: "opponent:2", tone: 2 }, ["Owned by Opponent 2"], undefined]);
+});
 test("with no opponents the table is the solo table: no seats, attack actions, attack targets or seat colours", () => {
   const view = table([object("bear", "creature")], { battlefield: ["bear"] });
   const model = buildModel(view, options);

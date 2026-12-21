@@ -524,3 +524,153 @@ pub(super) fn spans(
         }),
     })
 }
+
+/// "It's still a land.": the restated types of an animated object.
+fn restates_types(sentence: &str) -> bool {
+    let Some(body) = sentence.strip_suffix('.') else {
+        return false;
+    };
+    let card_type = body
+        .strip_prefix("It's still a ")
+        .or_else(|| body.strip_prefix("It's still an "))
+        .or_else(|| body.strip_prefix("They're still ")?.strip_suffix('s'));
+    card_type.is_some_and(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase()))
+}
+
+/// "Round up/down each time.": sentence `i` has a half amount and every
+/// half amount in it rounds that way.
+fn rounds_each_time(ability: &ast::Ability, i: usize, sentence: &str) -> bool {
+    let round = match sentence {
+        "Round up each time." => "up",
+        "Round down each time." => "down",
+        _ => return false,
+    };
+    let within = format!("/effects/{i}/");
+    let mut halves = BTreeSet::new();
+    let mut rounds = BTreeMap::new();
+    ability.visit_scalars(|path, value, place| {
+        let Some((parent, key)) = path.rsplit_once('/') else {
+            return;
+        };
+        if !matches!(place, ast::ScalarPlace::Member) || !path.starts_with(&within) {
+            return;
+        }
+        match key {
+            "amount" if value == "half" => {
+                halves.insert(parent.to_owned());
+            }
+            "round" => {
+                rounds.insert(parent.to_owned(), value);
+            }
+            _ => {}
+        }
+    });
+    !halves.is_empty() && halves.iter().all(|half| rounds.get(half) == Some(&round))
+}
+
+/// "It has flying.", "They have "…"", "Its power is …": the restated
+/// characteristics of a created token.
+fn restates_token(sentence: &str) -> bool {
+    sentence.starts_with("It has ")
+        || sentence.starts_with("They have ")
+        || sentence.starts_with("Its power ")
+        || sentence.starts_with("Their power ")
+}
+
+/// "They have "…"": only quoted abilities.
+fn quotes_only(sentence: &str) -> bool {
+    fn tail(text: &str) -> Option<&str> {
+        let (_, tail) = text.strip_prefix('"')?.split_once('"')?;
+        Some(tail)
+    }
+    let Some(body) = sentence
+        .strip_prefix("It has ")
+        .or_else(|| sentence.strip_prefix("They have "))
+    else {
+        return false;
+    };
+    let Some(rest) = tail(body) else {
+        return false;
+    };
+    let rest = if let Some(second) = rest.strip_prefix(" and ") {
+        tail(second)
+    } else {
+        Some(rest)
+    };
+    matches!(rest, Some("" | "." | "\"" | ".\""))
+}
+
+/// Whether exactly one step adds card types to an object's own.
+fn adds_types(sentence: &ast::Sentence) -> bool {
+    sentence
+        .steps
+        .iter()
+        .filter(|step| {
+            let ast::Effect::ModifyCharacteristics(step) = step else {
+                return false;
+            };
+            step.modifiers.iter().any(|modifier| {
+                matches!(modifier, ast::ResolvingCharacteristicModifier::Types(types)
+                if types.change.card_types.as_ref()
+                    .is_some_and(|types| types.operation == ast::TypeChangeCardTypesOperation::Add))
+            })
+        })
+        .count()
+        == 1
+}
+
+/// The one step of a sentence that creates a token.
+fn created_token(sentence: &ast::Sentence) -> Option<usize> {
+    one_step(sentence, |step| matches!(step, ast::Effect::CreateToken(_)))
+}
+
+/// CR 707.10c: a trailing retarget sentence continues the copy, even
+/// when that instruction ends the body of a delayed trigger.
+fn optional_retarget(mut sentence: &ast::Sentence) -> bool {
+    while let [ast::Effect::CreateDelayedTrigger(delayed)] = sentence.steps.as_slice() {
+        let Some(last) = delayed.effects.last() else {
+            return false;
+        };
+        sentence = last;
+    }
+    one_step(sentence, |step| {
+        matches!(step, ast::Effect::CopyStackObject(copy)
+        if copy.retarget.as_ref().is_some_and(|choice| {
+            choice.optional.is_some() && matches!(choice.who.as_ref(), ast::PlayerRef::You(_))
+        }))
+    })
+    .is_some()
+}
+
+fn one_step(sentence: &ast::Sentence, predicate: impl Fn(&ast::Effect) -> bool) -> Option<usize> {
+    let mut matching = sentence
+        .steps
+        .iter()
+        .enumerate()
+        .filter_map(|(index, step)| predicate(step).then_some(index));
+    let first = matching.next()?;
+    matching.next().is_none().then_some(first)
+}
+
+/// The one self-replacement step of a sentence's effect.
+fn self_replacement(sentence: &ast::Sentence) -> Option<(String, &ast::EffectSelfReplacement)> {
+    let mut paths = sentence
+        .steps
+        .iter()
+        .enumerate()
+        .filter_map(|(j, step)| match step {
+            ast::Effect::SelfReplacement(rider) => Some((format!("steps/{j}"), &**rider)),
+            ast::Effect::CreateReflexiveTrigger(trigger)
+                if let [body] = trigger.effects.as_slice() =>
+            {
+                let k = one_step(body, |step| matches!(step, ast::Effect::SelfReplacement(_)))?;
+                let ast::Effect::SelfReplacement(rider) = &body.steps[k] else {
+                    return None;
+                };
+                Some((format!("steps/{j}/effects/0/steps/{k}"), &**rider))
+            }
+            _ => None,
+        });
+    let path = paths.next()?;
+    paths.next().is_none().then_some(path)
+}

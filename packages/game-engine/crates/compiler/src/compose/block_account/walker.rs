@@ -1,0 +1,833 @@
+//! Block-level reference walker (`refs` and `Walker`).
+use super::*;
+
+/// CR 109.5: the player "you" names in the part of the block being walked.
+pub(super) type You = ControllerRole;
+
+/// CR 118.12a: who pays the costs being walked, when not the controller.
+#[derive(Clone)]
+pub(super) enum Payer {
+    Ref(ResolvedRef),
+    /// The player accounted at a condition's printed `who`, read once the
+    /// block's player anaphors are resolved.
+    As(String),
+}
+
+/// A row the walk copies from another path's accounted player once the
+/// block's player anaphors are resolved: a cost's payer, or a member
+/// instruction's player printed as its group's subject.
+#[derive(Clone)]
+pub(super) struct RowCopy {
+    pub(super) to: String,
+    pub(super) from: String,
+    /// A payer must be one named player (CR 118.12a).
+    pub(super) payer: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct Walker<'a> {
+    pub(super) paths: &'a AbilityPaths<'a>,
+    pub(super) tree: &'a Tree<'a>,
+    pub(super) kind: &'a str,
+    /// The trigger, whose discriminant is the role of its event object.
+    pub(super) trigger: Option<&'a ast::Trigger>,
+    /// False in a quoted grant or a reflexive trigger's own scope.
+    pub(super) printed_block: bool,
+    /// The trigger matches one or more objects at once.
+    pub(super) grouped: bool,
+    /// CR 608.2c: each accounted node's printed start (`None` when the
+    /// printed evidence does not locate it).
+    pub(super) starts: &'a BTreeMap<String, Option<usize>>,
+    /// The block's player mentions, in walk order.
+    pub(super) player_rows: Vec<PlayerRow>,
+    /// The block's player anaphors, resolved after the walk, in walk order.
+    pub(super) player_anaphors: Vec<PlayerAnaphor>,
+    /// Rows copied from another path once the anaphors are resolved.
+    pub(super) copies: Vec<RowCopy>,
+    /// The instructions of delayed triggers: a derived player there is
+    /// unproved (CR 603.7c).
+    pub(super) delayed: Vec<String>,
+    /// The face's entry choices other blocks make.
+    pub(super) linked: &'a [Choice],
+    /// Targets and groups earlier paragraphs of this spell named.
+    pub(super) earlier: &'a [SpellMention<'a>],
+    /// The one object the face's spell additional cost records.
+    pub(super) cost_object: Option<&'a CostObject>,
+    /// The choices this block's instructions made so far.
+    pub(super) choices: Vec<Choice>,
+    /// The block's typed choices, chosen-value carriers and `{X}` symbols.
+    pub(super) evidence: &'a ScalarEvidence<'a>,
+    pub(super) permanent: bool,
+    /// The block's X is announced with it.
+    pub(super) x_announced: bool,
+    /// CR 107.3a, 602.2b: the activation cost "Remove X counters" whose
+    /// removed count is the ability's X.
+    pub(super) result_x: Option<String>,
+    /// The sentence binding that defines X ("where X is ..."), in scope.
+    pub(super) bound_x: Option<String>,
+    /// CR 107.3f: the optional payment (a step path) whose printed {X} is
+    /// the block's only X, which its "If you do" sentence reads.
+    pub(super) payment_x: Option<String>,
+    /// A keyword cost's or a condition's payer other than a controller.
+    pub(super) payer: Option<Payer>,
+    /// The source moves to another zone outside its trigger.
+    pub(super) moved: bool,
+    /// An instruction, not a cost, moves the source: a later read of it is
+    /// unproved until results are mentions (CR 400.7, 608.2h).
+    pub(super) instruction_moved: bool,
+    /// The trigger is the source leaving the battlefield.
+    pub(super) left: bool,
+    /// The trigger is an Aura's host leaving the battlefield (CR 603.6e).
+    pub(super) host_left: bool,
+    pub(super) named: Vec<(Named, String)>,
+    pub(super) event_objects: Vec<(String, EventObjectRole)>,
+    /// The selections the block's sacrifices, chosen discards and
+    /// single-object costs choose, with their event (CR 701.21a, 701.9a,
+    /// 118.8).
+    pub(super) selections: Vec<(String, ast::ObjectRelationEventResultEvent)>,
+    /// The instructions that moved an object they named, in order.
+    pub(super) moves: Vec<String>,
+    /// The objects instructions moved into a library, and those
+    /// instructions (CR 400.2, 608.2h).
+    pub(super) hidden: Vec<(ResolvedRef, String)>,
+    /// The instructions inside a step that introduced objects, which are
+    /// candidates only after their own instruction (CR 608.2c).
+    pub(super) introduced: Vec<String>,
+    /// A cost moved the source.
+    pub(super) source_moved: bool,
+    /// Whether the block functions before the game begins.
+    pub(super) pregame: Pregame,
+    pub(super) mentioned: bool,
+    /// CR 603.2: the trigger alternatives (`…/events/N`) that mention an
+    /// object (see `context_mentioned`).
+    pub(super) alternative_mentions: Vec<String>,
+    /// The trigger's subject is the source itself (CR 603.2).
+    pub(super) source_event: bool,
+    /// Instructions whose objects a later selection was drawn from.
+    pub(super) refined: Vec<String>,
+    /// CR 608.2c, 608.2d: (pool, choice) where "you choose ... from it"
+    /// chose among an instruction's objects in place; after the choice,
+    /// "that card" names the chosen cards, not the pool.
+    pub(super) chosen: Vec<(String, String)>,
+    /// Members walked ahead of a later-ranked sibling that holds an object
+    /// ([`Walker::ordered`]): the printed order between them is unproved.
+    pub(super) unordered: usize,
+    /// The printed subjects of the steps that group the instructions being
+    /// walked, innermost last.
+    pub(super) subjects: Vec<(String, &'a ast::PlayerRef)>,
+    /// Target slots whose description names permanents (CR 109.2).
+    pub(super) permanent_targets: Vec<i64>,
+    /// Pronouns whose proved antecedent is a target: (pronoun, target path).
+    pub(super) target_pronouns: Vec<(String, String)>,
+    /// The object of a "kicked" condition.
+    pub(super) kicked: Option<String>,
+    /// The accounted references of quoted abilities the block grants.
+    pub(super) granted: Vec<RefEntry>,
+    pub(super) slots: Vec<String>,
+    pub(super) out: Vec<RefEntry>,
+}
+
+/// The block's reference account, sorted by path.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn refs(
+    paths: &AbilityPaths<'_>,
+    tree: &Tree<'_>,
+    starts: &BTreeMap<String, Option<usize>>,
+    permanent: bool,
+    aura: bool,
+    x_cost: bool,
+    printed: bool,
+    linked: &[Choice],
+    earlier: &[SpellMention<'_>],
+    cost_object: Option<&CostObject>,
+) -> Proof<Vec<RefEntry>> {
+    let typed = paths.ability("").ok_or_else(|| no("block:kind"))?;
+    let kind = typed.tag();
+    let static_effect = match typed {
+        ast::Ability::Static(block) => Some(&*block.effect),
+        _ => None,
+    };
+    let role = match kind {
+        "spell" => ControllerRole::SpellController,
+        // CR 108.4a, 109.5: a permission to play the card itself works
+        // from a zone where it has no controller; "you" is its owner.
+        "static"
+            if matches!(static_effect, Some(ast::StaticEffect::PlayPermission(_)))
+                && matches!(
+                    object_evidence::reference(paths, "/effect/permission/what"),
+                    Some(object_evidence::Reference::Source)
+                ) =>
+        {
+            ControllerRole::CardOwner
+        }
+        "static" => ControllerRole::StaticController,
+        // CR 614.12a: the permanent's controller-to-be chooses the word.
+        "class-level-bar" | "anchor-words" => ControllerRole::StaticController,
+        // CR 601.2b, 601.2f-h: the player casting the spell announces and
+        // pays its additional costs.
+        "additional-cost" => ControllerRole::ProspectiveCaster,
+        "activated" | "triggered" | "chapter" | "loyalty" | "keywords" => {
+            ControllerRole::AbilityController
+        }
+        _ => return Err(no("block:kind")),
+    };
+    let trigger = paths.trigger("/trigger");
+    let evidence = ScalarEvidence::new(typed);
+    // CR 107.3a, 601.2b, 602.2b: X in a spell's mana cost or an activated
+    // ability's cost is announced as the spell or ability is put on the stack.
+    // CR 107.3m: an entering permanent's replacement effect or
+    // enters-the-battlefield trigger that refers to X uses the X of the spell
+    // that became it.
+    // CR 107.3a, 107.3e: a cast trigger reads the X announced for the cast
+    // spell, its own or one whose printed mana cost contains {X}; CR 608.2h
+    // freezes it if the spell has left the stack. CR 107.3j: an ability
+    // granted to another object announces no X of its own.
+    let self_event = matches!(
+        object_evidence::reference(paths, "/trigger/what"),
+        Some(object_evidence::Reference::Source)
+    );
+    let result_x = match typed {
+        ast::Ability::Activated(block) => block
+            .costs
+            .iter()
+            .position(crate::rules::removes_x_counters)
+            .map(|at| format!("/costs/{at}")),
+        _ => crate::rules::tap_x(typed),
+    };
+    let x_announced = match kind {
+        "spell" | "additional-cost" => x_cost,
+        "activated" => {
+            evidence.x_symbols.iter().any(|carrier| {
+                carrier
+                    .strip_prefix("/costs/")
+                    .is_some_and(|cost| cost.parse::<usize>().is_ok())
+            }) || matches!(typed, ast::Ability::Activated(block)
+                if block.costs.iter().any(super::super::costs::counts_x))
+        }
+        "static" => permanent && x_cost && static_effect.is_some_and(enters_replacement),
+        "triggered" => match trigger {
+            Some(ast::Trigger::Enters(_)) => self_event && x_cost && permanent,
+            Some(ast::Trigger::Cast(cast)) => {
+                (self_event && x_cost)
+                    || (printed
+                        && matches!(&*cast.what, ast::TriggerCastWhat::ObjectFilter(filter)
+                            if filter.mana_cost_contains.as_deref() == Some(&["X".to_owned()][..])))
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    let payment_x = match (
+        typed,
+        evidence.x_symbols.iter().collect::<Vec<_>>().as_slice(),
+    ) {
+        (ast::Ability::Triggered(block), [carrier]) if !x_announced && result_x.is_none() => {
+            carrier
+                .strip_prefix("/effects/")
+                .and_then(|rest| rest.strip_suffix("/steps/0/costs/0"))
+                .and_then(|index| index.parse::<usize>().ok())
+                .filter(|index| {
+                    block.effects.get(*index).is_some_and(|sentence| {
+                        super::super::control::pays_x(sentence, block.effects.get(index + 1))
+                    })
+                })
+                .map(|index| format!("/effects/{index}/steps/0"))
+        }
+        _ => None,
+    };
+    let event_objects = trigger.map_or_else(Vec::new, |trigger| {
+        trigger_object_mentions(trigger, "/trigger")
+    });
+    // A cast's printed spell filter can be an ObjectFilter rather than
+    // an ObjectRef. It still names the cast spell (CR 601.2i).
+    let named = event_objects
+        .iter()
+        .filter(|(path, role)| {
+            matches!(role, EventObjectRole::CastSpell | EventObjectRole::Attacked)
+                && paths.object(path).is_none()
+        })
+        .map(|(path, role)| {
+            (
+                Named::TriggerRole {
+                    role: *role,
+                    alias: false,
+                },
+                path.clone(),
+            )
+        })
+        .collect();
+    let mut walker = Walker {
+        paths,
+        tree,
+        kind,
+        trigger,
+        printed_block: printed,
+        grouped: trigger.is_some_and(ast::Trigger::grouped),
+        starts,
+        player_rows: match typed {
+            ast::Ability::Triggered(block) => {
+                trigger_player_mentions(paths, &block.trigger, "/trigger")
+            }
+            _ => vec![],
+        },
+        player_anaphors: vec![],
+        copies: vec![],
+        delayed: vec![],
+        linked,
+        earlier,
+        cost_object,
+        choices: vec![],
+        evidence: &evidence,
+        permanent,
+        x_announced,
+        result_x,
+        bound_x: None,
+        payment_x,
+        payer: None,
+        moved: object_evidence::moves_source(paths, true),
+        instruction_moved: object_evidence::moves_source(paths, false),
+        left: trigger.is_some_and(object_evidence::departure),
+        host_left: aura && trigger.is_some_and(object_evidence::host_departure),
+        named,
+        event_objects,
+        selections: vec![],
+        moves: vec![],
+        hidden: vec![],
+        introduced: vec![],
+        source_moved: false,
+        pregame: match typed {
+            ast::Ability::Static(block) => match *block.effect {
+                ast::StaticEffect::Reveal(_) => Pregame::OpeningHand,
+                ast::StaticEffect::CommanderEligibility(_) => Pregame::CommanderPermission,
+                _ => Pregame::No,
+            },
+            _ => Pregame::No,
+        },
+        mentioned: false,
+        alternative_mentions: Vec::new(),
+        source_event: false,
+        refined: vec![],
+        chosen: vec![],
+        unordered: 0,
+        subjects: vec![],
+        permanent_targets: vec![],
+        target_pronouns: vec![],
+        kicked: None,
+        granted: vec![],
+        slots: vec![],
+        out: vec![],
+    };
+    if !decisions_linked(paths) {
+        return Err(no("decision:unlinked"));
+    }
+    walker.walk(0, role)?;
+    walker.resolve_players()?;
+    // CR 113.10: a quoted granted ability's references belong to its own
+    // scope (`walker.granted`). A keyword grant's operands ("protection
+    // from its own colors") and a cost change's `abilities` scope are not
+    // quoted bodies and stay in the block's.
+    if walker.out.iter().any(|row| in_quoted(entry_path(row))) {
+        return Err(no("scope:granted-ability"));
+    }
+    walker.out.append(&mut walker.granted);
+    let mut out = walker.out;
+    out.sort_by(|a, b| entry_path(a).cmp(entry_path(b)));
+    Ok(out)
+}
+
+impl<'a> Walker<'a> {
+    /// CR 107.3f: `path` lies in the "If you do" sentence after the payment
+    /// whose X is the block's only X.
+    pub(super) fn payment_reader(&self, path: &str) -> bool {
+        self.payment_x
+            .as_deref()
+            .and_then(|payment| payment.strip_prefix("/effects/")?.strip_suffix("/steps/0"))
+            .and_then(|index| index.parse::<usize>().ok())
+            .is_some_and(|index| path.starts_with(&format!("/effects/{}/", index + 1)))
+    }
+
+    pub(super) fn refer(&mut self, path: String, reference: ResolvedRef) {
+        self.out.push(reference_entry(path, reference));
+    }
+
+    pub(super) fn derive(&mut self, path: String, relation: PlayerRelation, of: ResolvedRef) {
+        self.out.push(RefEntry::Derived(Box::new(RefEntryDerived {
+            path,
+            scope: None,
+            derived: Box::new(RefEntryDerivedDerived {
+                relation,
+                of: Box::new(of),
+            }),
+        })));
+    }
+
+    /// A player mention at `at`: what it names, or why this account
+    /// cannot name it. The first mention recorded at a path stands.
+    pub(super) fn player_row(&mut self, at: &str, named: Result<Candidate, &'static str>) {
+        if !self.negated(at) && !self.player_rows.iter().any(|row| row.at == at) {
+            self.player_rows.push(PlayerRow {
+                at: at.to_owned(),
+                named,
+                member: false,
+            });
+        }
+    }
+
+    /// The member of a group the instruction at `at` evaluates.
+    pub(super) fn member_row(&mut self, at: &str) {
+        if !self.negated(at) && !self.player_rows.iter().any(|row| row.at == at) {
+            self.player_rows.push(PlayerRow {
+                at: at.to_owned(),
+                named: Ok(Candidate::Named(bound_var(at))),
+                member: true,
+            });
+        }
+    }
+
+    /// A player inside a negated condition ("if there is no monarch") is
+    /// no mention: a negation introduces nothing a later phrase can name.
+    fn negated(&self, at: &str) -> bool {
+        let mut path = at;
+        while let Some((parent, _)) = path.rsplit_once('/') {
+            if matches!(self.paths.condition(parent), Some(ast::Condition::Not(_))) {
+                return true;
+            }
+            path = parent;
+        }
+        false
+    }
+
+    pub(super) fn player_anaphor(&mut self, path: &str, pronoun: Pronoun) {
+        self.player_anaphors.push(PlayerAnaphor {
+            path: path.to_owned(),
+            pronoun,
+        });
+    }
+
+    pub(super) fn pay(&mut self, at: String, payer: &Payer) {
+        match payer {
+            Payer::Ref(payer) => self.refer(at, payer.clone()),
+            Payer::As(from) => self.copies.push(RowCopy {
+                to: at,
+                from: from.clone(),
+                payer: true,
+            }),
+        }
+    }
+
+    /// CR 608.2c: resolves the block's player anaphors in walk order, each
+    /// seeing those before it, then copies the rows that repeat them.
+    pub(super) fn resolve_players(&mut self) -> Proof<()> {
+        for index in 0..self.player_anaphors.len() {
+            let candidate = self.player_antecedent(&self.player_anaphors[index])?;
+            let path = self.player_anaphors[index].path.clone();
+            match candidate {
+                Candidate::Named(ResolvedRef::EventPlayer(player))
+                    if resolution::player_role(&player.role)
+                        == Some(mtg_contracts::kir::EventPlayerRole::ControllerOfEventObject)
+                        && self.delayed.iter().any(|d| path.starts_with(d.as_str())) =>
+                {
+                    return Err(no("scope:nested-ability"));
+                }
+                Candidate::Named(player) => self.refer(path, player),
+                // CR 603.7c: a delayed trigger's derived player is unproved.
+                Candidate::Related(..)
+                    if self.delayed.iter().any(|d| path.starts_with(d.as_str())) =>
+                {
+                    return Err(no("scope:nested-ability"));
+                }
+                Candidate::Related(relation, of) => self.derive(path, relation, of),
+            }
+        }
+        self.player_anaphors.clear();
+        for copy in std::mem::take(&mut self.copies) {
+            let rows: Vec<RefEntry> = self
+                .out
+                .iter()
+                .filter_map(|entry| {
+                    let rest = entry_path(entry).strip_prefix(copy.from.as_str())?;
+                    if !(rest.is_empty() || rest.starts_with('/')) {
+                        return None;
+                    }
+                    let mut row = entry.clone();
+                    *path_and_scope(&mut row).0 = format!("{}{rest}", copy.to);
+                    Some(row)
+                })
+                .collect();
+            // CR 118.12a: a payer is one named player.
+            if copy.payer
+                && !matches!(rows.as_slice(),
+                    [RefEntry::Ref(row)] if row.path == copy.to && row.scope.is_none())
+            {
+                return Err(no("payer:condition"));
+            }
+            self.out.extend(rows);
+        }
+        Ok(())
+    }
+
+    pub(super) fn evaluated(&mut self, path: String) {
+        self.out
+            .push(RefEntry::Evaluated(Box::new(RefEntryEvaluated {
+                path,
+                scope: None,
+                evaluated: LitSelection::Selection,
+            })));
+    }
+
+    /// "Its controller may search their library, put that card onto the
+    /// battlefield, then shuffle": a member instruction's player printed as
+    /// its group's subject is that subject's player, accounted as the
+    /// group's `who` was.
+    fn repeats_subject(&mut self, path: &str, field: Option<&str>) -> bool {
+        let Some((subject, who)) = self.subjects.last() else {
+            return false;
+        };
+        let Some(group) = subject.strip_suffix("/who") else {
+            return false;
+        };
+        if !matches!(field, Some("who" | "owner"))
+            || self.paths.player(path) != Some(*who)
+            || !path.starts_with(&format!("{group}/steps/"))
+        {
+            return false;
+        }
+        if self.player_anaphors.iter().any(|a| a.path == *subject) {
+            let from = subject.clone();
+            self.copies.push(RowCopy {
+                to: path.to_owned(),
+                from,
+                payer: false,
+            });
+            return true;
+        }
+        let copies: Vec<_> = self
+            .out
+            .iter()
+            .filter_map(|entry| {
+                let rest = entry_path(entry).strip_prefix(subject.as_str())?;
+                if !(rest.is_empty() || rest.starts_with('/')) {
+                    return None;
+                }
+                let mut copy = entry.clone();
+                *path_and_scope(&mut copy).0 = format!("{path}{rest}");
+                Some(copy)
+            })
+            .collect();
+        if copies.is_empty() {
+            return false;
+        }
+        self.out.extend(copies);
+        true
+    }
+
+    pub(super) fn target(&mut self, path: &str) -> Proof<i64> {
+        let Some(id) = self.paths.selection_id(path).filter(|id| !id.is_empty()) else {
+            return Err(no("target:no-selection"));
+        };
+        let slot = match self.slots.iter().position(|s| s == id) {
+            Some(slot) => slot,
+            None => {
+                self.slots.push(id.to_owned());
+                self.slots.len() - 1
+            }
+        };
+        i64::try_from(slot).map_err(|_| no("target:slot"))
+    }
+
+    pub(super) fn walk(&mut self, index: usize, you: You) -> Proof<()> {
+        let tree = self.tree;
+        let object = &tree.objects[index];
+        let (path, field) = (object.path.as_str(), object.field.as_deref());
+        let effect = self.paths.effect(path);
+        if let Some(ast::Effect::OptionalGroup(group)) = effect {
+            self.subjects.push((format!("{path}/who"), &group.who));
+            let walked = self.object(index, you);
+            self.subjects.pop();
+            return walked;
+        }
+        if self.repeats_subject(path, field) {
+            return Ok(());
+        }
+        if matches!(effect, Some(ast::Effect::CreateReflexiveTrigger(_))) {
+            return self.walk_reflexive(index, path, you);
+        }
+        if let Some(ast::Effect::CreateDelayedTrigger(delayed)) = effect {
+            return self.walk_delayed(index, path, delayed, you);
+        }
+        self.object(index, you)
+    }
+
+    /// CR 608.2c: the order the walk reads an object's members in, so that
+    /// a reference follows the objects it may name: a sentence's
+    /// instructions before its condition ("unless its controller pays"),
+    /// an instruction's objects before its duration ("for as long as it
+    /// remains tapped"), the counters and objects it counts ("for each
+    /// artifact they control") and a prevented damage's source ("dealt to
+    /// it by creatures blocking it"). The count is the deferred members
+    /// that trail; their printed order against the rest is unproved, so an
+    /// "other" set walked ahead of one holding an object declines.
+    fn ordered(&self, index: usize) -> (Vec<&'a Member<'a>>, usize) {
+        let tree = self.tree;
+        let object = &tree.objects[index];
+        let sentence = self.paths.sentence(&object.path).is_some();
+        let counters = matches!(
+            self.paths.effect(&object.path),
+            Some(ast::Effect::PutCounters(_))
+        );
+        // CR 601.2c, 608.2c: "[this spell] costs {N} less ... if it targets":
+        // the trailing condition's "it" is the spell its effect printed
+        // first. Only a targets condition is reordered; any other
+        // effect-first condition keeps its walk, so its "it" never rebinds.
+        let trailing = tree.nodes(&object.path).any(|node| {
+            matches!(
+                node,
+                ast::AbilityNode::StaticEffect(ast::StaticEffect::Conditional(c))
+                    if matches!(&*c.condition, ast::Condition::Targets(_))
+            )
+        }) && matches!(
+            (
+                self.starts.get(&format!("{}/condition", object.path)),
+                self.starts.get(&format!("{}/effect", object.path)),
+            ),
+            (Some(Some(condition)), Some(Some(effect))) if effect < condition
+        );
+        let rank = |member: &Member<'_>| match member {
+            Member::Object(child) => {
+                let child = &tree.objects[*child];
+                match child.field.as_deref() {
+                    Some("steps") if sentence => 0,
+                    Some("effect") if trailing => 0,
+                    // CR 608.2c: the group a selection is made "from among"
+                    // exists before the selection drawn from it.
+                    Some("fromAmong") => 0,
+                    Some("count") if counters => 2,
+                    Some("forEach" | "by") => 2,
+                    _ if tree
+                        .nodes(&child.path)
+                        .any(|node| matches!(node, ast::AbilityNode::Duration(_))) =>
+                    {
+                        2
+                    }
+                    _ => 1,
+                }
+            }
+            Member::Word { .. } => 1,
+        };
+        let mut members: Vec<_> = object.members.iter().collect();
+        members.sort_by_key(|member| rank(member));
+        let deferred = members.iter().filter(|member| rank(member) == 2).count();
+        (members, deferred)
+    }
+
+    /// Whether the subtree at `path` prints a reference to an object other
+    /// than the source, which would make it context for "other".
+    fn mentions(&self, path: &str) -> bool {
+        let below = format!("{path}/");
+        self.tree.objects.iter().any(|object| {
+            (object.path == path || object.path.starts_with(&below))
+                && object_evidence::reference(self.paths, &object.path).is_some_and(|reference| {
+                    !matches!(reference, object_evidence::Reference::Source)
+                })
+        })
+    }
+
+    pub(super) fn object(&mut self, index: usize, mut you: You) -> Proof<()> {
+        use ast::AbilityNode;
+        use object_evidence as evidence;
+
+        let tree = self.tree;
+        let object = &tree.objects[index];
+        let (path, field) = (object.path.as_str(), object.field.as_deref());
+        if matches!(self.paths.condition(path), Some(ast::Condition::Kicked(_))) {
+            self.kicked = Some(format!("{path}/what"));
+        }
+        let cost = self.paths.cost(path);
+        let effect = self.paths.effect(path);
+        if let Some(event) = evidence::selected_event(cost, effect) {
+            self.selections.push((format!("{path}/what"), event));
+        }
+        if !path.is_empty() {
+            // CR 113.10: an ability a static grants in quotes is accounted
+            // as its own block, scoped to it.
+            if field == Some("ability")
+                && quoted_at(path)
+                && tree.nodes(path).any(|node| ability_node(node).is_some())
+            {
+                return self.quoted(path);
+            }
+            // CR 113.10: a nested ability has its own scope.
+            if tree
+                .nodes(path)
+                .any(|node| ability_node(node) == Some(true))
+            {
+                return Err(no("scope:nested-ability"));
+            }
+        }
+        if let Some(category) = self.evidence.made.get(path) {
+            self.choices.push(Choice {
+                block: 0,
+                step: path.to_owned(),
+                category: (*category).to_owned(),
+            });
+        }
+        if self.resolve_chosen_value(index, path)? {
+            return Ok(());
+        }
+        let static_effect = tree.nodes(path).find_map(|node| match node {
+            AbilityNode::StaticEffect(effect) => Some(effect),
+            _ => None,
+        });
+        let rider_entry = tree
+            .nodes(path)
+            .any(|node| matches!(node, AbilityNode::RiderEntry(_)));
+        // CR 109.5, 118.9, 601.2b: "you" of an alternative cost is the
+        // player casting the spell; CR 614.12, 707.9: of an entry copy, the
+        // player the permanent enters under.
+        match static_effect {
+            Some(ast::StaticEffect::AlternativeCost(_)) => you = ControllerRole::ProspectiveCaster,
+            Some(ast::StaticEffect::EntryCopy(_)) => you = ControllerRole::EnteringController,
+            _ => {}
+        }
+        // CR 109.5, 614.12: the permanents a static's entry replacement
+        // applies to are filtered from its controller's view; only what
+        // happens as one enters is its entering controller's.
+        let applies_to = you;
+        if static_effect.is_some_and(enters_replacement) || rider_entry {
+            you = ControllerRole::EnteringController;
+        }
+        let holds_static = static_effect.is_some() || rider_entry;
+        if tree.nodes(path).any(|node| {
+            matches!(node, AbilityNode::Ability(ast::Ability::Activated(block))
+                if block.variable_definitions.is_some())
+        }) {
+            return Err(no("binding:variables"));
+        }
+        let scope = (self.bound_x.clone(), self.payer.clone());
+        self.apply_bindings_and_amounts(index, path, field, &mut you)?;
+        // CR 400.7: a moved object is a new object; a source a cost moved
+        // is known only by its last known information (CR 608.2h).
+        if cost.is_some_and(evidence::cost_moves_source) {
+            self.source_moved = true;
+        }
+        let in_trigger = event_mention(path);
+        let role = self
+            .event_objects
+            .iter()
+            .find(|(at, _)| at == path)
+            .map(|(_, role)| *role);
+        let printed_ref = tree.word(index, "ref");
+        let reference = evidence::reference(self.paths, path);
+        // CR 109.2, 603.2: a pronoun for the source names no other object.
+        let mut names_source = false;
+        if let Some(reference) = reference {
+            let outcome = self.object_reference(path, reference, in_trigger, role, printed_ref)?;
+            if outcome.done {
+                return Ok(());
+            }
+            names_source = outcome.names_source;
+        } else if printed_ref == Some("affected-object")
+            && self.member_of("/effect/scope/spells", path)
+        {
+            // CR 601.2f: "for each target" of a cost rule counts the
+            // targets of each spell the rule adjusts.
+            self.refer(path.to_owned(), bound_var("/effect/scope/spells"));
+        } else if let Some(printed) = printed_ref {
+            return Err(Decline(format!("ref:{printed}")));
+        } else if let Some(printed) = tree.word(index, "player") {
+            if self.player_reference(path, printed, you)? {
+                return Ok(());
+            }
+        } else if field == Some("to")
+            && let Some(to) = tree.nodes(path).find_map(|node| match node {
+                AbilityNode::DamageTarget(to) => Some(to),
+                _ => None,
+            })
+        {
+            self.damage_target(index, path, to)?;
+        }
+        self.cost_and_implicit_refs(index, path, field, cost, effect, you)?;
+        let mut owners = vec![];
+        let (members, deferred) = self.ordered(index);
+        // A member's printed order against each later deferred member is
+        // unproved: it is walked while any of them names an object.
+        let first_late = members.len() - deferred;
+        let last_mention = members[first_late..]
+            .iter()
+            .rposition(|member| {
+                matches!(member, Member::Object(child)
+                    if self.mentions(&tree.objects[*child].path))
+            })
+            .map(|at| first_late + at);
+        for (at, member) in members.iter().enumerate() {
+            // A decline ends the walk, so the count is restored only on success.
+            let unordered = usize::from(last_mention.is_some_and(|last| at < last));
+            self.unordered += unordered;
+            match member {
+                Member::Word {
+                    path: at,
+                    field: key,
+                    value,
+                } => {
+                    let you = if key == "what" && holds_static {
+                        applies_to
+                    } else {
+                        you
+                    };
+                    self.word(at.as_str(), key.as_str(), value, you)?;
+                    if matches!(relation(key, value, self.pregame), Relation::MovedOwner)
+                        && field != Some(key.as_str())
+                        && tree.word(index, key) == Some(value)
+                    {
+                        owners.push(key.as_str());
+                    }
+                }
+                Member::Object(child) => {
+                    let you =
+                        if tree.objects[*child].field.as_deref() == Some("what") && holds_static {
+                            applies_to
+                        } else {
+                            you
+                        };
+                    self.walk(*child, you)?;
+                }
+            }
+            self.unordered -= unordered;
+        }
+        // CR 201.5: "other"/"another", after the object's own members so
+        // that every reference it prints counts as context.
+        if resolution::other_polarity(self.paths, path) == Some(true) {
+            self.other(path, &format!("{path}/other"))?;
+        }
+        // CR 400.3: "its owner's hand" names the owner of the moved object;
+        // CR 110.2a: so does "under its owner's control".
+        for key in owners {
+            let what = format!("{path}/what");
+            let of = match self
+                .out
+                .iter()
+                .rev()
+                .find(|entry| entry_path(entry) == what)
+            {
+                Some(RefEntry::Ref(row)) => row.r#ref.as_ref().clone(),
+                Some(RefEntry::Evaluated(_)) => step_result(what, StepResultRole::Selection),
+                _ => return Err(no(&format!("{key}:owner-of"))),
+            };
+            self.derive(format!("{path}/{key}"), PlayerRelation::Owner, of);
+        }
+        // CR 604.2, 608.2c: what a static ability's condition checks ("as
+        // long as you control your commander") is not an object its effect
+        // acts on, so it is no antecedent for a later "other".
+        if reference.is_some() && !names_source && !path.starts_with("/effect/condition/") {
+            match alternative(path) {
+                Some(branch) => self.alternative_mentions.push(branch.to_owned()),
+                None => self.mentioned = true,
+            }
+        }
+        // Later pronouns may name what this instruction introduced, or the
+        // new object a moved one became (CR 400.7).
+        self.record_produced_objects(path, effect);
+        (self.bound_x, self.payer) = scope;
+        Ok(())
+    }
+}

@@ -1,0 +1,198 @@
+//! Hidden-zone inspection and unshown manifest-prefix checking (CR 701.20, 701.40).
+use super::*;
+
+impl Walk<'_, '_> {
+    pub(super) fn inspect(
+        &mut self,
+        var: u32,
+        viewer: &PlayerExpr,
+        source: &InspectSource,
+        visibility: InspectVisibility,
+        body: &Node,
+    ) -> Result<(), KirError> {
+        self.single_player(viewer)?;
+        if visibility == InspectVisibility::Unshown {
+            return self.manifest_prefix(var, viewer, source, body);
+        }
+        // CR 701.20e: a look shows cards only to the controller,
+        // who stays the one viewer while the body is performed.
+        if visibility == InspectVisibility::Private && !viewer.is_you() && !self.dread_actor(viewer)
+        {
+            return unaudited("private inspection viewer");
+        }
+        // The inspected player is the controller or an announced
+        // target, or the owner of one (CR 115.1, 608.2c).
+        let actor = self.action.as_ref().map(|(id, _)| *id);
+        let inspected = |player: &PlayerExpr| {
+            player.is_you()
+                || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if Some(*id) == actor)
+                || player.target_slot().is_some()
+                || matches!(
+                    player,
+                    PlayerExpr::OwnerOf {
+                        object: Ref::Target { .. }
+                    }
+                )
+        };
+        let until = match source {
+            InspectSource::LibraryTop {
+                player,
+                count,
+                until,
+            } => {
+                // CR 608.2e: opponents reveal "until" as one action,
+                // whose cards all move at once.
+                let group = player.is_opponents_of_you();
+                if group {
+                    if visibility != InspectVisibility::Public
+                        || until.is_none()
+                        || !library::moves_every_revealed_card(var, body)
+                    {
+                        return unaudited("inspected library group");
+                    }
+                    self.player(player)?;
+                } else {
+                    self.single_player(player)?;
+                }
+                if *count == 0 || !(group || inspected(player)) {
+                    return unaudited("inspected library subject or count");
+                }
+                // CR 701.20a: only a reveal runs "until" a match.
+                if until.is_some() && visibility != InspectVisibility::Public {
+                    return unaudited("private inspection until");
+                }
+                until.as_ref()
+            }
+            InspectSource::Hand { player } => {
+                self.single_player(player)?;
+                if !inspected(player) {
+                    return unaudited("inspected hand subject");
+                }
+                None
+            }
+            // CR 701.20a: revealing cards an enclosing inspection
+            // already bound.
+            InspectSource::Objects { set } => {
+                if visibility != InspectVisibility::Public
+                    || !matches!(set, SetExpr::Revealed { .. })
+                {
+                    return unaudited("inspected objects");
+                }
+                self.control_set(set)?;
+                None
+            }
+        };
+        self.bind(var, RefKind::Inspected)?;
+        // CR 701.20a: the found cards are revealed library cards;
+        // their filter reads no hidden or private state.
+        if let Some(until) = until {
+            let found = self
+                .until_filter(&until.filter)
+                .and_then(|()| self.bind(until.found, RefKind::Inspected));
+            if let Err(error) = found {
+                self.bound.pop();
+                return Err(error);
+            }
+        }
+        let own = matches!(source, InspectSource::LibraryTop { player, .. } if player.is_you());
+        if own {
+            self.own_library.push(var);
+            self.own_library.extend(until.map(|until| until.found));
+        }
+        let previous = self.public_prefix;
+        if own
+            && visibility == InspectVisibility::Public
+            && let InspectSource::LibraryTop {
+                count, until: None, ..
+            } = source
+        {
+            self.public_prefix = Some((var, *count));
+        }
+        let result = self.nested(body, true);
+        self.public_prefix = previous;
+        if own {
+            self.own_library
+                .truncate(self.own_library.len() - 1 - usize::from(until.is_some()));
+        }
+        if until.is_some() {
+            self.bound.pop();
+        }
+        self.bound.pop();
+        result
+    }
+
+    /// CR 701.40a, 701.40e: a player manifests the top cards of their own
+    /// library one at a time. The prefix is bound without being shown, and
+    /// its only reader is the face-down move of each member under that
+    /// player's control. The player is the controller, or the current or
+    /// last known controller of the sole announced target (CR 608.2h).
+    fn manifest_prefix(
+        &mut self,
+        var: u32,
+        viewer: &PlayerExpr,
+        source: &InspectSource,
+        body: &Node,
+    ) -> Result<(), KirError> {
+        let InspectSource::LibraryTop {
+            player,
+            count,
+            until: None,
+        } = source
+        else {
+            return unaudited("unshown inspection source");
+        };
+        let actor = player.is_you()
+            || matches!(player, PlayerExpr::ControllerOf { object: Ref::Target { slot } }
+                if self.env.targets.len() == 1 && *slot == 0);
+        if !actor || viewer != player || *count == 0 {
+            return unaudited("unshown inspection subject");
+        }
+        let Node::ForEach {
+            var: member,
+            over:
+                Domain::Objects {
+                    set:
+                        SetExpr::Revealed {
+                            var: pool,
+                            filter,
+                            except: None,
+                        },
+                },
+            body: step,
+        } = body
+        else {
+            return unaudited("unshown inspection body");
+        };
+        let Node::Do(Verb::Move {
+            what: SetExpr::One {
+                object: Ref::BoundVar { id },
+            },
+            to:
+                Destination::Battlefield {
+                    controller,
+                    tapped: false,
+                    counters,
+                    face_down: true,
+                    attacking: None,
+                },
+        }) = step.as_ref()
+        else {
+            return unaudited("unshown inspection body");
+        };
+        if *pool != var
+            || !filter.is_empty()
+            || id != member
+            || controller != player
+            || !counters.is_empty()
+        {
+            return unaudited("unshown inspection body");
+        }
+        self.single_player(player)?;
+        self.bind(var, RefKind::Inspected)?;
+        self.manifested.push((*member, player.clone()));
+        let result = self.nested(body, true);
+        self.manifested.pop();
+        self.bound.pop();
+        result
+    }
+}
