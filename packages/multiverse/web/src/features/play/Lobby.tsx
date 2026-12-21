@@ -103,8 +103,8 @@ function DeckPicker({ index, decks, current, precons, onClose, onPick }: {
   </Dialog>;
 }
 
-export function Lobby({ deckId, decks, gallery, host, onDeck, onLaunching, onConflict }: {
-  deckId?: number; decks: DeckSummary[]; gallery: boolean; host: { server?: string } | null;
+export function Lobby({ deckId, decks, gallery, host, gameOpen, onDeck, onLaunching, onConflict }: {
+  deckId?: number; decks: DeckSummary[]; gallery: boolean; host: { server?: string } | null; gameOpen: boolean;
   onDeck(id: number): void; onLaunching(on: boolean): void; onConflict(): void;
 }) {
   const precons = useQuery(api.listPrecons, [], { resources: [] });
@@ -126,6 +126,7 @@ export function Lobby({ deckId, decks, gallery, host, onDeck, onLaunching, onCon
         <ButtonLink variant="ghost" href={href({ page: "deck", deckId: player.id })}>Edit deck</ButtonLink>
       </div>}
       {!player || !ready ? <span role="status">{!player ? deckId ? "Deck unavailable" : "Choose your deck to get started." : "Choose a replacement for the unavailable deck."}</span> :
+        gameOpen ? <span role="status">You can start another game when the current one ends.</span> :
         host && <GameLaunch seats={lineup.map(choice)} server={host.server} onConflict={onConflict}
           onLaunching={on => { setFrozen(on ? { player, lineup } : null); onLaunching(on); }} />}
     </div>

@@ -1,6 +1,6 @@
 .sessionStatus {
   padding: var(--game-space-2) var(--game-space-5);
-  border-block-end: 1px solid var(--game-line);
+  border-block-end: 1px solid transparent;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

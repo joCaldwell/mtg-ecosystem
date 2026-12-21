@@ -3,7 +3,7 @@
   display: grid;
   align-content: start;
   padding: var(--game-space-1) var(--game-space-4);
-  border-inline-end: 1px solid var(--game-line);
+  border-inline-end: 1px solid transparent;
   border-block-start: 2px solid transparent;
 }
 .seat:last-child { border-inline-end: 0; }
@@ -33,7 +33,7 @@
 .commanderLink:is(:hover, [aria-pressed='true']) { color: var(--game-accent); text-decoration: underline; text-underline-offset: 3px; }
 @container game-table (max-width: 68.6875rem) { .seat { padding-inline: var(--game-space-3); } }
 @container game-table (max-width: 44.9375rem) {
-  .seat { border-block-end: 1px solid var(--game-line); }
+  .seat { border-block-end: 1px solid transparent; }
   .seat:nth-child(2n) { border-inline-end: 0; }
   .commanderLink { min-block-size: 2.75rem; }
 }
