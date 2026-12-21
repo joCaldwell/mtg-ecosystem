@@ -666,7 +666,7 @@ pub(super) fn validate_target_bindings(
     if p.targets
         .iter()
         .any(|target| target.domain == TargetDomain::StackOrBattlefield)
-        && (modal
+        && (modal && context == Some(Context::Spell)
             || p.targets.len() != 1
             || p.target_group().is_some()
             || p.variable_target_count().is_some()
@@ -674,6 +674,9 @@ pub(super) fn validate_target_bindings(
             || !p.targets[0].announcement.distinct_from.is_empty())
     {
         return cell("target", "cross_zone_requires_one_required_slot");
+    }
+    if !modal && p.targets.iter().any(|target| target.mode.is_some()) {
+        return cell("target", "mode_outside_modal_selection");
     }
     // CR 115.1d, 601.2c, 608.2b: zero targets is a legal announcement.
     if p.targets.iter().any(|t| t.selection_id.contains('/')) && p.target_group().is_none() {
@@ -747,6 +750,7 @@ pub(super) fn enchant_target(targets: &[TargetSpec]) -> bool {
         || t.selection_id.is_empty()
         || t.stage != EvaluationStage::Announcement
         || t.chooser != Chooser::Controller
+        || t.mode.is_some()
     {
         return false;
     }

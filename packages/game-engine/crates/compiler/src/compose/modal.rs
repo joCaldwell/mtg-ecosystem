@@ -382,6 +382,21 @@ fn declaration(
                 target.announcement.distinct_from = (0..target.slot).collect();
             }
         }
+        // CR 601.2c, 700.2c-d: a selection's slots follow its modes, each
+        // mode owning as many as it has alone, a repeated mode each time.
+        let positions: Vec<_> = indexes
+            .iter()
+            .zip(0u8..)
+            .flat_map(|(&index, position)| {
+                std::iter::repeat_n(position, modes[index].targets.len())
+            })
+            .collect();
+        if positions.len() != selection.targets.len() {
+            return Err(unsupported_modal("mode_target_count"));
+        }
+        for (target, position) in selection.targets.iter_mut().zip(positions) {
+            target.mode = Some(position);
+        }
         modal.selections.insert(mask, selection);
     }
     Ok(modal)

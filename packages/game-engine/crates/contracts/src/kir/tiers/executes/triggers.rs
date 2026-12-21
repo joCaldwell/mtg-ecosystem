@@ -276,7 +276,7 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
                 a.functioning_zone,
                 a.condition.event(),
                 d.trigger_reads_x(a),
-                false,
+                a.modal.is_some(),
                 false,
                 false,
                 false,

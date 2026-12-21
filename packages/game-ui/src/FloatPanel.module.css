@@ -1,6 +1,6 @@
 /* Design A "Float" (Josh 2026-12-14): every contextual panel on the table.
-   One frosted dark card with an even hairline all round: no accent edge,
-   top strip or gradient border on any side. Radii are concentric: the
+   One frosted dark card with no outline (Josh 2026-12-21): its fill and
+   shadow lift it off the table, and space, not a line, parts its groups. Radii are concentric: the
    panel's 15px less its 8px inset gives the rows' 7px. */
 .surface, .panel {
   --game-float-radius: .9375rem;
@@ -8,8 +8,8 @@
   --game-float-row-radius: calc(var(--game-float-radius) - var(--game-float-inset));
   border: 0;
   border-radius: var(--game-float-radius);
-  background: linear-gradient(130deg, rgb(36 37 34 / .93), rgb(12 13 11 / .97) 80%);
-  box-shadow: 0 .75rem 1.875rem rgb(0 0 0 / .6), inset 0 0 0 1px rgb(255 255 255 / .07), 0 0 0 1px rgb(0 0 0 / .25);
+  background: rgb(30 31 29 / .95);
+  box-shadow: 0 .75rem 1.875rem rgb(0 0 0 / .6);
   -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
   color: var(--game-text, #f5f5f5);
@@ -79,7 +79,7 @@
 .row > :is(.detail, .kbd) { align-self: baseline; }
 .detail { flex: none; color: var(--game-muted, #b8bab6); font-size: .75rem; }
 .kbd { flex: none; color: var(--game-muted, #c5c7c1); font: 500 .75rem var(--game-sans, system-ui, sans-serif); }
-.rule { block-size: 1px; margin: .25rem .375rem; border: 0; background: rgb(255 255 255 / .08); }
+.rule { block-size: 0; margin: .375rem 0; border: 0; }
 
 /* Quick picks in one row; the current one is light. */
 .chips { display: flex; gap: .1875rem; }

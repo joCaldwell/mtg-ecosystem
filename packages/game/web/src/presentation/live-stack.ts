@@ -62,17 +62,32 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
     ...(entry.stack_targets ?? []).map((t) => t.current ? { ...targetInfo(t, stackName(t.current)), stack: t.current } : targetInfo(t, 'a stack target that is gone')),
     ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? playerTarget(t.player) : objectTarget(t.object)),
   ].map((target, i) => entry.divided?.[i] ? { ...target, share: entry.divided[i] } : target);
-  const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => ({
-    ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
-    targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.copy),
-    source: entry.ability?.source.current ?? entry.triggered?.source?.current ?? null,
-  });
+  // CR 700.2c: core's pairing of each chosen mode with its targets, as positions in `targetsOf`.
+  const modesOf = (entry: View['stack'][number]): PlayStackInfo['modes'] => {
+    const players = entry.targets.length, stack = players + (entry.player_targets?.length ?? 0), entities = stack + (entry.stack_targets?.length ?? 0);
+    const start = { targets: 0, player_targets: players, stack_targets: stack, entity_targets: entities };
+    const modes = (entry.mode_targets ?? []).flatMap((refs, mode) => refs.length
+      ? [{ text: modeLine(entry.chosen_mode_labels?.[mode] ?? ''), targets: refs.map((ref) => start[ref.list] + ref.index) }] : []);
+    return modes.length ? modes : undefined;
+  };
+  const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => {
+    const modes = modesOf(entry);
+    return {
+      ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
+      targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.copy),
+      source: entry.ability?.source.current ?? entry.triggered?.source?.current ?? null,
+      ...(modes ? { modes } : {}),
+    };
+  };
   return {
     id: 'stack', label: 'Stack',
     cards: view.stack.map((entry, index) => stackCard(entry, index, cursor, byHandle, printed, images, card, stackInfo(entry), name,
       (handle) => byHandle.get(view.stack.find((e) => e.handle === handle)?.spell ?? ''))),
   };
 }
+
+/** A chosen mode, as the log words it. */
+const modeLine = (label: string) => `Mode: ${label.replace(/\.$/, '')}`;
 
 function triggerLabel(entry: View['stack'][number]) {
   const ability = entry.triggered?.ability;
@@ -211,8 +226,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const lines = [
     // A copy cast from exile (prepare, CR 723.3a) is no `copy` entry, but its object names the copied card.
     entry.copy || object?.copied_oracle_id ? 'Copy' : null,
-    // One line per chosen mode, as the log words it.
-    ...(entry.chosen_mode_labels ?? []).map((label) => `Mode: ${label.replace(/\.$/, '')}`),
+    // One line per chosen mode, but those with targets, which `info.modes` names.
+    ...(entry.chosen_mode_labels ?? []).filter((_, mode) => !entry.mode_targets?.[mode]?.length).map(modeLine),
     entry.x != null ? `X = ${entry.x}` : null,
     ...paidLines(entry.paid_costs, entry.ability ? sourceFace(entry, byHandle, printed, images)?.name ?? null : null),
     // Only a paid object binds here, a copy's being the original's (CR 707.10);
@@ -226,15 +241,17 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     grantor ? (entry.flashback ? `Flashback (${grantor})` : `Cast with permission from ${grantor}`) : entry.flashback ? 'Cast for its flashback cost' : null,
     entry.cant_be_countered ? "Can't be countered" : null,
   ].filter((line): line is string => line !== null);
+  const paired = info.modes?.map((mode) => `${mode.text} → ${mode.targets.map((i) => targetNames[i]).join(', ')}`);
   const facts = [
+    ...paired ?? [],
     ...lines,
     entry.mana_value != null ? `Mana value: ${entry.mana_value}` : null,
-    targetNames.length ? `Target${targetNames.length > 1 ? 's' : ''}: ${targetNames.join(', ')}` : null,
+    targetNames.length && !paired ? `Target${targetNames.length > 1 ? 's' : ''}: ${targetNames.join(', ')}` : null,
     announcing(entry) ?? null,
   ].filter((fact): fact is string => fact !== null);
   // Copies and triggers that read alike, with the same targets, fold into one row.
   const run = (face: PlayFace) => entry.copy || entry.triggered
-    ? JSON.stringify([entry.controller, face.name, face.text ?? null, targetNames, lines]) : null;
+    ? JSON.stringify([entry.controller, face.name, face.text ?? null, targetNames, paired, lines]) : null;
   if (object) {
     const shown = card(object);
     // The commander tax core locked into this cast (CR 903.8); never counted here.

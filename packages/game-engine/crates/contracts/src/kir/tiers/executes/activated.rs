@@ -314,7 +314,7 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
                 a.functioning_zone,
                 None,
                 a.announces_x(),
-                false,
+                a.modal.is_some(),
                 super::super::activation_cost_object(a),
                 false,
                 a.cost.chosen_counter_removal().is_some(),
