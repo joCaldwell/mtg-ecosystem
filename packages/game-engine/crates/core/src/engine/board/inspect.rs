@@ -354,11 +354,24 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
         at,
         Code::StatusUnknown,
     );
+    // CR 614.12a: asked of the face it entered with. A face-down one has no text.
+    let entered = match permanent.face_down {
+        Some(_) => shown,
+        None => back.filter(|_| enters_back_up(card)).unwrap_or(card),
+    };
+    match entered.entry_choice() {
+        Some(spec) => {
+            let ask = ChoiceAsk::of(spec);
+            let given = ask.as_ref().zip(permanent.remembered.as_ref());
+            let answered = given.is_some_and(|(ask, answer)| ask.admits(answer));
+            out.unless(answered, at, Code::RemembersChoice { ask });
+        }
+        None => out.unless(permanent.remembered.is_none(), at, Code::BadValue),
+    }
     for fact in faces.iter().flat_map(|face| face.remembered_facts()) {
         out.add(
             at,
             match fact {
-                RememberedFact::Choice => Code::RemembersChoice,
                 RememberedFact::ExiledCard => Code::RemembersExiledCard,
                 RememberedFact::PaidCost => Code::RemembersPaidCost,
                 RememberedFact::X => Code::RemembersX,
