@@ -357,7 +357,7 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
         at,
         Code::StatusUnknown,
     );
-    // CR 607.1b: asked of the face it entered with. A face-down one has no text.
+    // CR 614.12a: asked of the face it entered with. A face-down one has no text.
     let entered = match permanent.face_down {
         Some(_) => shown,
         None => back.filter(|_| enters_back_up(card)).unwrap_or(card),
