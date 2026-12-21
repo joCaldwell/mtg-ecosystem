@@ -127,13 +127,11 @@ fn mana_child_output(
     txn: &RulesTxn,
     trigger: &PendingTrigger,
 ) -> Result<Option<(PlayerId, ManaProduction)>, String> {
-    let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
     let produced = match &trigger.witness {
         TriggerEventWitness::ManaProduced { production, .. } => Some(production),
         _ => None,
     };
-    ability
-        .immediate_mana_output()
+    txn.trigger_mana_output(trigger.source_key, trigger.ability)?
         // CR 106.1b: only a production event names the produced types.
         .filter(|(_, production)| {
             produced.is_some() || !matches!(production, ManaProduction::EventProducedType {})
@@ -145,14 +143,14 @@ fn mana_child_output(
                     who: Ref::EventPlayer { role },
                 } => trigger
                     .binding
-                    .role_player(*role)
+                    .role_player(role)
                     .ok_or("unbound triggered mana recipient")?,
                 _ => return Err("unaudited triggered mana recipient".into()),
             };
             // CR 106.1b, 605.4a: only the settled parent defines the
             // options. Sibling credits and mana pools are separate.
             let production = if let (ManaProduction::EventProducedType {}, Some(parent)) =
-                (production, produced)
+                (&production, produced)
             {
                 let colors: Vec<_> = parent
                     .buckets
@@ -172,7 +170,7 @@ fn mana_child_output(
                     },
                 }
             } else {
-                production.clone()
+                production
             };
             Ok((recipient, production))
         })

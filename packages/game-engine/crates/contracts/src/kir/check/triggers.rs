@@ -514,6 +514,17 @@ impl Walk<'_, '_> {
         event: Option<&EventPattern>,
     ) -> Result<(), KirError> {
         crate::kir::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
+        // CR 605.1b, 605.4a: the immediate route reads only printed or granted
+        // definitions, so a delayed or reflexive trigger that adds mana may
+        // wait only for an event no mana ability causes.
+        if program.targets.is_empty()
+            && !event.is_some_and(stack_mana_trigger)
+            && children
+                .iter()
+                .any(|child| child.any_verb(&mut |verb| matches!(verb, Verb::AddMana { .. })))
+        {
+            return unaudited("trigger mana: mana-ability body");
+        }
         let env = Env {
             in_combat: event.is_some_and(EventPattern::only_in_combat),
             linked_costs: self.env.linked_costs,

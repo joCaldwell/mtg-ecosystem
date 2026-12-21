@@ -192,6 +192,27 @@ impl RulesTxn {
         effective_trigger(self, key, ability)
     }
 
+    /// CR 605.1b: the immediate mana output of a trigger with a printed,
+    /// granted or emblem definition. A resolution-created or rules trigger
+    /// has none; the checker keeps mana out of those on events a mana
+    /// ability could cause.
+    pub(in crate::engine) fn trigger_mana_output(
+        &self,
+        key: Option<copiable_identity::ValuesKey>,
+        ability: EffectiveTriggerAbility,
+    ) -> Result<Option<(mtg_contracts::kir::PlayerExpr, ManaProduction)>, String> {
+        if matches!(
+            ability,
+            EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. }
+        ) {
+            return Ok(None);
+        }
+        Ok(self
+            .effective_trigger(key, ability)?
+            .immediate_mana_output()
+            .map(|(who, production)| (who.clone(), production.clone())))
+    }
+
     #[inline]
     pub(crate) fn trigger_payload_charge(&self) -> usize {
         trigger_payload_charge(self)
@@ -2147,10 +2168,7 @@ fn trigger_routes(
     ability: EffectiveTriggerAbility,
     witness: &TriggerEventWitness,
 ) -> Result<(bool, bool), String> {
-    let immediate = txn
-        .effective_trigger(key, ability)?
-        .immediate_mana_output()
-        .is_some();
+    let immediate = txn.trigger_mana_output(key, ability)?.is_some();
     let produced = matches!(witness, TriggerEventWitness::ManaProduced { .. });
     Ok((!(immediate && produced), immediate))
 }
