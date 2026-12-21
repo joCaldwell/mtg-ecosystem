@@ -51,9 +51,19 @@ impl SampledWorldProjection {
 pub(super) struct PublicEmblem {
     pub(super) owner: PlayerId,
     pub(super) timestamp: u64,
-    pub(super) oracle_id: String,
-    pub(super) face: CardFace,
-    pub(super) step: u32,
+    pub(super) source: PublicEmblemSource,
+}
+
+/// `emblems::EmblemSource` without the physical card.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum PublicEmblemSource {
+    Granted {
+        oracle_id: String,
+        face: CardFace,
+        step: u32,
+    },
+    Ring,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -521,17 +531,20 @@ fn project_sampled_world(
     // or a handle linking that card to a subsequently hidden appearance.
     let mut emblems = Vec::new();
     for grant in &rules.emblems {
-        let oracle_id = txn
-            .key_oracle_id(grant.face)
-            .map_err(invariant)?
-            .ok_or_else(|| history_rejection("emblem.definition"))?;
+        let source = match grant.source {
+            emblems::EmblemSource::Granted { face, step } => PublicEmblemSource::Granted {
+                oracle_id: (txn.key_oracle_id(face).map_err(invariant)?)
+                    .ok_or_else(|| history_rejection("emblem.definition"))?,
+                face: face.face(),
+                step,
+            },
+            emblems::EmblemSource::Ring => PublicEmblemSource::Ring,
+        };
         times.insert(grant.timestamp);
         emblems.push(PublicEmblem {
             owner: grant.owner,
             timestamp: grant.timestamp,
-            oracle_id,
-            face: grant.face.face(),
-            step: grant.step,
+            source,
         });
     }
     // Use only objects granted by this observation (CR 400.2, 708.5).

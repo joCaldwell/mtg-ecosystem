@@ -1,6 +1,7 @@
 //! The bulk catalog shipped beside the server: the pool of the hosted dynamic
 //! profile (`mtg_core::HOSTED_DYNAMIC_PROFILE`). The SHA-256 of its
 //! `manifest.json` is that profile's `catalog_sha256`.
+use crate::start::MatchStart;
 use mtg_contracts::{
     Catalog, Color, Sha256Sink, SourceProvenance,
     bulk_catalog::{
@@ -59,20 +60,20 @@ fn admissible(artifact: &BulkArtifact, decks: &[Decklist; 4]) -> Result<(), Stri
     Ok(())
 }
 
-/// A dynamic match's catalog is exactly the shipped bulk catalog's projection
-/// of its admissible decks.
-pub fn verify(catalog: &Catalog, decks: &[Decklist; 4]) -> Result<(), String> {
-    if project(None, decks)? != *catalog {
-        return Err("catalog is not the bulk projection of its decks".into());
+/// A projected match's catalog is exactly the shipped bulk catalog's
+/// projection of its start.
+pub fn verify(catalog: &Catalog, start: &MatchStart) -> Result<(), String> {
+    if project(None, start)? != *catalog {
+        return Err("catalog is not the bulk projection of its start".into());
     }
     Ok(())
 }
 
-/// The projection of `decks` from the shipped bulk catalog whose manifest
+/// The projection of `start` from the shipped bulk catalog whose manifest
 /// digest is `pin`, when given; one load.
-pub fn project(pin: Option<&str>, decks: &[Decklist; 4]) -> Result<Catalog, String> {
+pub fn project(pin: Option<&str>, start: &MatchStart) -> Result<Catalog, String> {
     let directory = directory()?;
-    projection(&load(&directory, pin)?, &directory, decks)
+    projection(&load(&directory, pin)?, &directory, start)
 }
 
 /// A bot's precon: each main-deck card the engine cannot play becomes a basic
@@ -154,15 +155,16 @@ pub fn rows(deck: &Decklist) -> Vec<DynamicDeckEntry> {
         .collect()
 }
 
-/// A new match's catalog: the definitions its four admissible decks hold,
-/// with their pinned source text attached for the presentation.
+/// A new match's catalog: the definitions its four admissible decks hold, or
+/// `board_catalog`'s (`MatchStart::prepare` judges the board), with their
+/// pinned source text attached for the presentation.
 pub fn projection(
     artifact: &BulkArtifact,
     directory: &Path,
-    decks: &[Decklist; 4],
+    start: &MatchStart,
 ) -> Result<Catalog, String> {
     let index = ProvenanceIndex::build(directory, artifact)?;
-    projection_indexed(artifact, &index, directory, decks)
+    projection_indexed(artifact, &index, directory, start)
 }
 
 /// Same as [`projection`], reusing a verified [`ProvenanceIndex`] so projecting
@@ -171,25 +173,30 @@ pub fn projection_indexed(
     artifact: &BulkArtifact,
     provenance: &ProvenanceIndex,
     directory: &Path,
-    decks: &[Decklist; 4],
+    start: &MatchStart,
 ) -> Result<Catalog, String> {
     if manifest_sha256(directory)? != artifact.manifest_sha256() {
         return Err("bulk manifest changed since load".into());
     }
-    admissible(artifact, decks)?;
     let bulk = artifact.catalog().catalog();
-    let mut selected = BTreeMap::new();
-    for row in decks.iter().flat_map(|deck| &deck.cards) {
-        let definition = bulk
-            .definition_by_oracle_id(&row.oracle_id)
-            .ok_or_else(|| format!("{} is not in the bulk catalog", row.oracle_id))?;
-        selected.insert(row.oracle_id.as_str(), definition);
-    }
-    let mut catalog = Catalog {
-        schema_version: bulk.schema_version,
-        rules_edition: bulk.rules_edition.clone(),
-        rules_sha256: bulk.rules_sha256.clone(),
-        definitions: selected.into_values().cloned().collect(),
+    let mut catalog = match start {
+        MatchStart::Decks(config) => {
+            admissible(artifact, &config.decks)?;
+            let rows = config.decks.iter().flat_map(|deck| &deck.cards);
+            let ids: BTreeSet<_> = rows.map(|row| row.oracle_id.as_str()).collect();
+            let definitions = ids
+                .into_iter()
+                .map(|id| bulk.definition_by_oracle_id(id).cloned())
+                .collect::<Option<_>>()
+                .ok_or("a card is not in the bulk catalog")?;
+            Catalog {
+                schema_version: bulk.schema_version,
+                rules_edition: bulk.rules_edition.clone(),
+                rules_sha256: bulk.rules_sha256.clone(),
+                definitions,
+            }
+        }
+        MatchStart::Board { board, .. } => mtg_core::board_catalog(bulk, board)?,
     };
     provenance.attach_projection(directory, &mut catalog, bulk)?;
     Ok(catalog)

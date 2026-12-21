@@ -22,6 +22,7 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     rules.turn.number = board.turn;
     rules.turn.lands_played = board.lands_played;
     rules.monarch = board.monarch;
+    load_tokens(txn, loaded)?;
     // An attachment names its host by the face that host entered with.
     for permanent in &board.battlefield {
         load_face(txn, loaded.card(&permanent.handle)?, permanent)?;
@@ -36,7 +37,7 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
         // CR 723.3c: phasing in makes a new copy.
         if object.phased_out.is_none() {
             let id = object.id;
-            tokens::create_prepare_copy(txn, id)?;
+            crate::engine::tokens::create_prepare_copy(txn, id)?;
         }
     }
     let resume = txn.save_frame(Frame::Priority);
@@ -68,6 +69,7 @@ fn load_player(
     player.life = facts.life.clone();
     player.poison_counters = facts.poison.clone();
     player.energy_counters = facts.energy.clone();
+    player.temptations = facts.ring_temptations.clone();
     player.upkeeps = PAST_UPKEEPS;
     player.mana = facts.mana.clone();
     player.mana.retain(|_, amount| some(amount));
@@ -85,6 +87,9 @@ fn load_player(
         }
         history.combat_damage = commander.damage.clone();
         history.combat_damage.retain(|_, amount| some(amount));
+    }
+    if some(&facts.ring_temptations) {
+        txn.grant_ring(seat)?;
     }
     // CR 613.7e: a card whose static works in its graveyard has a timestamp.
     for card in &facts.graveyard {
@@ -127,6 +132,24 @@ fn load_player(
             }
             Some(BoardExile::FaceUp | BoardExile::FaceDown) | None => {}
         }
+    }
+    Ok(())
+}
+
+/// CR 111.1: the board's tokens exist already; none is being created.
+fn load_tokens(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
+    for token in &loaded.tokens {
+        let id = token.identity.source;
+        txn.insert_token_definition(id.card, token.owner, token.identity.clone());
+        let object = txn.new_zone_object(
+            id,
+            token.controller,
+            Zone::Battlefield,
+            None,
+            None,
+            &Default::default(),
+        );
+        txn.rules_mut().objects.insert(id.card, object);
     }
     Ok(())
 }
@@ -206,7 +229,7 @@ fn load_permanent(
         class_level: facts.class_level.filter(|level| *level > 1),
         monstrous: facts.monstrous == Some(true),
         prepared: facts.prepared,
-        ring_bearer: false,
+        ring_bearer: facts.ring_bearer,
         goaders,
         unlocked,
     };

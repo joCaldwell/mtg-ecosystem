@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; modes?: string[] } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -46,7 +46,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'search' ? {...base,reason:{reason:'search_library'},candidates:hand.slice(1).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5],min:0,max:2}]}}
     // Scry N: core's bottom pick over the looked-at cards, top first.
     // A counterspell's target: every candidate is a spell on the stack.
-    : mode === 'aim' ? {...base,cancel:true,reason:{reason:'targets',specs:[]},candidates:hand.slice(1,3).map(object=>({candidate:'stack' as const,stack:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
+    : mode === 'aim' ? {...base,cancel:true,reason:{reason:'targets',specs:[]},candidates:hand.slice(1,3).map(object=>({candidate:'stack' as const,stack:object.handle})),shape:{...pick,slots:options.modes ? [0,1].map(i=>({...pick.slots[0]!,role:{role:'target' as const,spec:i},allowed:[i]})) : [{...pick.slots[0]!,allowed:[0,1]}]}}
     // Which of two permanents' replacement effects applies first (CR 616.1).
     : mode === 'replace' ? {...base,reason:{reason:'replacement',affected:{entity:'player',player:0}},candidates:hand.slice(1,3).map(object=>({candidate:'replacement' as const,choice:options.hit ? {kind:'damage' as const,damage:'d',effect:`e-${object.handle}`} : options.umbras ? {kind:'destroy' as const,effect:`e-${object.handle}`} : {kind:'source' as const,object:object.handle}})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
     : mode === 'keep' ? {...base,reason:{reason:'choose_for_each',member:1,slot:'creature'},candidates:hand.slice(1,3).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
@@ -95,7 +95,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   read.state.observation.decision_context = mode === 'opening' ? { ...read.state.observation.decision_context!, candidates: [{ text: 'Keep 7' }, { text: 'Mulligan −1' }] } : { name, prompt, submit,
     ...(request.cancel ? { cancel: 'Cancel cast' } : {}), ...(options.declared ? { production: { activate: 'Activate', finish: 'Redeclare', exit: true } } : {}), ...(mode === 'triggers' ? { direction: 'resolves_last_first' as const } : {}),
     ...(mode === 'discard' ? { empty: 'Discard none' } : mode === 'search' ? { empty: 'Find nothing' } : mode === 'attack' ? { empty: 'No attacks' } : mode === 'block' ? { empty: 'No blocks' } : {}),
-    ...(mode === 'attack' ? { slots: [{ name: 'Card 1', requirement: 'Card 1 must attack' }, { name: 'Card 2' }] } : {}),
+    ...(mode === 'attack' ? { slots: [{ name: 'Card 1', requirement: 'Card 1 must attack' }, { name: 'Card 2' }] } : options.modes ? { slots: options.modes.map((mode, i) => ({ name: `Card ${i + 1}`, mode })) } : {}),
     candidates: request.candidates.map((c, i) => ({
       text: c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
       verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'players' ? 'Proliferate' : 'Choose',
@@ -648,10 +648,25 @@ test('a seat that watches another choice sees its announced pick and fate, and t
 test('a target only on the stack is chosen on the stage, never opening the stack list', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   const proof = await host(page, 'aim');
-  const peek = page.getByRole('button', { name: /^Stack, 2 objects/ });
+  const stack = page.getByRole('button', { name: /^Stack, 2 objects/ });
   await page.locator('[data-stage-card]').first().getByRole('button', { name: /^Choose / }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
-  await expect(peek).toHaveAttribute('aria-expanded', 'false');
+  await expect(stack).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('a new target is asked under its mode line, and the last one chosen keeps it', async ({ page }) => {
+  // The modes old targets belong to, as core sends them when a spell gets new targets.
+  const modes = ["Return target noncreature permanent to its owner's library.", 'Target player gains 7 life.'];
+  await host(page, 'aim', { modes });
+  const line = (i: number) => page.locator('[data-play-prompt]').getByText(modes[i]!, { exact: true });
+  const choose = (i: number) => page.locator('[data-stage-card]').nth(i).getByRole('button', { name: /^Choose / }).click();
+  await expect(line(0)).toBeVisible();
+  // The stage lists the stack top first: its second card answers the first slot.
+  await choose(1);
+  await expect(line(1)).toBeVisible();
+  await choose(0);
+  await expect(page.getByRole('button', { name: 'Pay' })).toBeEnabled();
+  await expect(line(1)).toBeVisible();
 });
 
 test('which replacement applies first is chosen on the stage, its words whole, which Esc sets aside at once', async ({ page }) => {

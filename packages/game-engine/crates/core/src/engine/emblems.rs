@@ -7,16 +7,34 @@ use mtg_contracts::kir::{PlayerExpr, StaticEffect, Verb};
 use mtg_contracts::{StaticAbility, TriggeredAbility};
 
 /// CR 114.1-114.5: an emblem in the command zone, owned and controlled by
-/// `owner` (CR 109.4c). Its abilities are those of the grant step `step`
-/// of the face `face` (`Definition::grant_steps`), a
-/// `kir::Verb::CreateEmblem`. Its timestamp (CR 613.7a) names it.
+/// `owner` (CR 109.4c). Its timestamp (CR 613.7a) names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Emblem {
     pub(super) owner: PlayerId,
     pub(super) timestamp: u64,
-    pub(super) face: ValuesKey,
-    pub(super) step: u32,
+    pub(super) source: EmblemSource,
+}
+
+/// Where an emblem's abilities and text are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum EmblemSource {
+    /// The grant step `step` of the face `face` (`Definition::grant_steps`),
+    /// a `kir::Verb::CreateEmblem`.
+    Granted { face: ValuesKey, step: u32 },
+    /// CR 701.54c: The Ring, which the rules make ([`ring`]).
+    Ring,
+}
+
+impl EmblemSource {
+    /// The face that granted the emblem; none for The Ring.
+    pub(super) fn face(self) -> Option<ValuesKey> {
+        match self {
+            Self::Granted { face, .. } => Some(face),
+            Self::Ring => None,
+        }
+    }
 }
 
 impl triggers::EffectiveTriggerAbility {
@@ -92,8 +110,14 @@ impl RulesTxn {
         emblem(self, timestamp)
     }
 
+    /// CR 701.54a: `player` gets The Ring, unless they left or have it.
+    #[inline]
+    pub(super) fn grant_ring(&mut self, player: PlayerId) -> Result<(), String> {
+        grant_ring(self, player)
+    }
+
     /// Restore: each emblem's owner is live, its timestamp allocated and
-    /// unique, and its grant step a `CreateEmblem`.
+    /// unique, its abilities known, and The Ring agrees with each count.
     #[inline]
     pub(super) fn validate_emblems_state(&self) -> Result<(), String> {
         validate_emblems_state(self)
@@ -133,47 +157,38 @@ fn emblem_trigger(txn: &RulesTxn, grant: Emblem, index: u32) -> Result<&Triggere
         .ok_or_else(|| "missing emblem trigger".into())
 }
 
-pub(super) fn text<'a>(
-    txn: &'a RulesTxn,
-    emblem: &Emblem,
-) -> Result<Option<&'a mtg_contracts::kir::EmblemText>, String> {
-    match txn
-        .face_definition(emblem.face)?
-        .grant_steps()
-        .get(emblem.step as usize)
-    {
-        Some((_, Verb::CreateEmblem { printed, .. })) => Ok(printed.as_deref()),
-        _ => Err("invalid emblem text origin".into()),
-    }
-}
-
 /// CR 114.4: read the same event gates for public text and execution.
 pub(super) fn visible(txn: &RulesTxn, emblem: &Emblem) -> Result<mtg_view::VisibleEmblem, String> {
-    let printed = text(txn, emblem)?;
-    let mut abilities = vec![];
-    if let Some(lines) = printed {
-        abilities.push(lines.continuous.clone());
-        for (index, ability) in (0u32..).zip(txn.emblem_abilities(emblem)?.0) {
-            if let Some(gate) = ability.condition.match_if()
-                && !txn.evaluate_condition(
-                    &condition::CondCtx::Rule {
-                        controller: emblem.owner,
-                        source: None,
-                    },
-                    gate,
-                )?
-            {
-                continue;
-            }
-            abilities.push(txn.emblem_line(emblem, index)?.into());
+    let Some(face) = emblem.source.face() else {
+        return visible_ring(txn, emblem);
+    };
+    Ok(mtg_view::VisibleEmblem {
+        owner: emblem.owner,
+        name: None,
+        creator: Some(txn.face_definition(face)?.oracle_id.clone()),
+        abilities: vec![txn.emblem_line(emblem, 0)?.into()],
+    })
+}
+
+/// CR 701.54c: The Ring shows only the abilities its owner has earned.
+fn visible_ring(txn: &RulesTxn, emblem: &Emblem) -> Result<mtg_view::VisibleEmblem, String> {
+    let mut abilities = vec![ring::CONTINUOUS.into()];
+    for (index, ability) in (0u32..).zip(txn.emblem_abilities(emblem)?.0) {
+        let earned = condition::CondCtx::Rule {
+            controller: emblem.owner,
+            source: None,
+        };
+        if let Some(gate) = ability.condition.match_if()
+            && !txn.evaluate_condition(&earned, gate)?
+        {
+            continue;
         }
-    } else {
-        abilities.push(txn.emblem_line(emblem, 0)?.into());
+        abilities.push(txn.emblem_line(emblem, index)?.into());
     }
     Ok(mtg_view::VisibleEmblem {
         owner: emblem.owner,
-        name: printed.map(|lines| lines.name.clone()),
-        creator: txn.face_definition(emblem.face)?.oracle_id.clone(),
+        name: Some(ring::NAME.into()),
+        creator: None,
         abilities,
     })
 }
@@ -183,17 +198,14 @@ fn emblem_line<'txn>(
     emblem: &Emblem,
     index: u32,
 ) -> Result<&'txn str, String> {
-    if let Some(lines) = text(txn, emblem)? {
-        return lines
-            .triggered
-            .get(index as usize)
-            .map(String::as_str)
-            .ok_or_else(|| "missing emblem text".into());
-    }
-    let definition = txn.face_definition(emblem.face)?;
+    let EmblemSource::Granted { face, step } = emblem.source else {
+        let line = ring::TRIGGERED.get(index as usize).copied();
+        return line.ok_or_else(|| "missing emblem text".into());
+    };
+    let definition = txn.face_definition(face)?;
     let (block, _) = *definition
         .grant_steps()
-        .get(emblem.step as usize)
+        .get(step as usize)
         .ok_or("emblem names no emblem step")?;
     let Some(labels) = &definition.source_labels else {
         return Ok(&definition.name);
@@ -243,45 +255,41 @@ fn create_emblems(
         if !txn.is_live(owner) {
             continue;
         }
-        if let Verb::CreateEmblem {
-            printed: Some(printed),
-            ..
-        } = verb
-        {
-            let mut exists = false;
-            for grant in txn
-                .state
-                .rules
-                .emblems
-                .iter()
-                .filter(|grant| grant.owner == owner)
-            {
-                exists |= text(txn, grant)?.is_some_and(|other| other.name == printed.name);
-            }
-            if exists {
-                continue;
-            }
-        }
-        let timestamp = txn.allocate_timestamp(None)?;
-        txn.rules_mut().emblems.push(Emblem {
-            owner,
-            timestamp,
-            face,
-            step,
-        });
+        push(txn, owner, EmblemSource::Granted { face, step })?;
     }
     Ok(())
+}
+
+fn push(txn: &mut RulesTxn, owner: PlayerId, source: EmblemSource) -> Result<(), String> {
+    let timestamp = txn.allocate_timestamp(None)?;
+    txn.rules_mut().emblems.push(Emblem {
+        owner,
+        timestamp,
+        source,
+    });
+    Ok(())
+}
+
+fn grant_ring(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
+    if !txn.is_live(player) || has_ring(txn, player) {
+        return Ok(());
+    }
+    push(txn, player, EmblemSource::Ring)
+}
+
+fn has_ring(txn: &RulesTxn, player: PlayerId) -> bool {
+    let mut emblems = txn.state.rules.emblems.iter();
+    emblems.any(|emblem| emblem.owner == player && emblem.source == EmblemSource::Ring)
 }
 
 fn emblem_abilities<'a>(
     txn: &'a RulesTxn,
     emblem: &Emblem,
 ) -> Result<(&'a [TriggeredAbility], &'a [StaticAbility]), String> {
-    match txn
-        .face_definition(emblem.face)?
-        .grant_steps()
-        .get(emblem.step as usize)
-    {
+    let EmblemSource::Granted { face, step } = emblem.source else {
+        return Ok(ring::abilities());
+    };
+    match txn.face_definition(face)?.grant_steps().get(step as usize) {
         Some((
             _,
             Verb::CreateEmblem {
@@ -293,64 +301,39 @@ fn emblem_abilities<'a>(
 }
 
 fn validate_emblems_state(txn: &RulesTxn) -> Result<(), String> {
+    let rules = &txn.state.rules;
     let mut previous = 0;
-    let mut named = BTreeSet::new();
-    let mut holders = BTreeSet::new();
-    for emblem in &txn.state.rules.emblems {
+    let mut rings = BTreeSet::new();
+    for emblem in &rules.emblems {
         if !txn.is_live(emblem.owner)
-            || !txn.state.rules.timestamps.contains(emblem.timestamp)
+            || !rules.timestamps.contains(emblem.timestamp)
             || emblem.timestamp <= previous
         {
             return Err("invalid emblem".into());
         }
         txn.emblem_abilities(emblem)?;
-        if let Some(printed) = text(txn, emblem)? {
-            if !named.insert((emblem.owner, &printed.name)) {
-                return Err("duplicate named emblem".into());
-            }
-            if txn.state.rules.players[usize::from(emblem.owner.0)].temptations == Quantity::zero()
-            {
-                // CR 701.54a: the first grant exists while its mandatory
-                // choice is pending, before any completion has been counted.
-                let frame = txn.kernel_root()?;
-                let entry = txn.entry(frame.stack_id)?;
-                let Some(mtg_contracts::Instruction::Kernel { node, .. }) = txn
-                    .program_for(entry)?
-                    .instructions
-                    .get(frame.cursor as usize)
-                else {
-                    return Err("missing first grant instruction".into());
-                };
-                let grants = node.any_verb(&mut |verb| {
-                    matches!(verb, Verb::CreateEmblem { printed: Some(p), .. } if **p == *printed)
-                });
-                if entry.controller != emblem.owner
-                    || txn.entry(frame.stack_id)?.program_key()? != emblem.face
-                    || !grants
-                {
-                    return Err("unbound initial grant".into());
-                }
-            }
+        if emblem.source == EmblemSource::Ring && !rings.insert(emblem.owner) {
+            return Err("a player has The Ring twice".into());
         }
         previous = emblem.timestamp;
     }
-    let has_grant = |owner| named.iter().any(|(player, _)| *player == owner);
-    for &owner in &txn.state.rules.original_seating {
-        let count = &txn.state.rules.players[usize::from(owner.0)].temptations;
-        if count.is_negative()
-            || (txn.is_live(owner) && *count != Quantity::zero() && !has_grant(owner))
-        {
-            return Err("inconsistent action count and command-zone grant".into());
+    // CR 701.54a, 701.54d: a player gets The Ring as the action starts and is
+    // counted as tempted once it is done.
+    let tempting = kir::unfinished_temptations(txn)?;
+    for &player in &rules.original_seating {
+        let count = &rules.players[usize::from(player.0)].temptations;
+        let earned = *count != Quantity::zero() || tempting.contains(&player);
+        if count.is_negative() || (txn.is_live(player) && earned != rings.contains(&player)) {
+            return Err("inconsistent temptation count and Ring".into());
         }
     }
-    for object in txn
-        .state
-        .rules
+    let mut holders = BTreeSet::new();
+    let bearers = rules
         .objects
         .values()
-        .filter(|object| object.designations.ring_bearer)
-    {
-        if !holders.insert(object.controller) || !has_grant(object.controller) {
+        .filter(|o| o.designations.ring_bearer);
+    for bearer in bearers {
+        if !holders.insert(bearer.controller) || !rings.contains(&bearer.controller) {
             return Err("invalid bearer designation".into());
         }
     }

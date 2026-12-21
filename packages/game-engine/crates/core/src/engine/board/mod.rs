@@ -4,6 +4,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 mod inspect;
 mod load;
+mod tokens;
 mod types;
 
 use super::*;
@@ -14,10 +15,12 @@ pub use types::*;
 
 pub const BOARD_PROFILE: &str = "commander-board";
 
-/// A board and the physical card each of its handles became.
+/// A board, the card or token each of its handles became, and its tokens
+/// in the order of their ids.
 pub struct LoadedBoard {
     board: BoardStart,
     cards: BTreeMap<BoardHandle, CardId>,
+    tokens: Vec<tokens::LoadedToken>,
 }
 
 impl LoadedBoard {
@@ -33,7 +36,7 @@ pub enum BoardAdmissionError {
     Refused {
         refusals: Vec<BoardRefusal>,
     },
-    /// Not valid, or not exactly the board's cards.
+    /// Not valid, or not exactly [`board_catalog`]'s cards.
     InvalidCatalog {
         detail: String,
     },
@@ -58,10 +61,8 @@ pub fn inspect_board(
     if !refusals.is_empty() {
         return Ok(refusals);
     }
-    let projection = ValidatedCatalog::detached(project_catalog(
-        artifact.catalog().catalog(),
-        board.oracle_ids(),
-    )?)?;
+    let projection =
+        ValidatedCatalog::detached(board_catalog(artifact.catalog().catalog(), board)?)?;
     inspect::opening(&prepare(
         projection.shared_catalog(),
         projection.digest().into(),
@@ -70,9 +71,30 @@ pub fn inspect_board(
     )?)
 }
 
+/// The part of `catalog` that `board` plays with: its cards, and the makers
+/// its tokens' text comes from.
+pub fn board_catalog(catalog: &Catalog, board: &BoardStart) -> Result<Catalog, String> {
+    project_catalog(catalog, tokens::catalog_ids(board, &held_by(catalog)))
+}
+
+fn held_by<'c>(catalog: &'c Catalog) -> impl Fn(&str) -> Result<&'c Definition, CardGapIssue> {
+    move |id| {
+        catalog
+            .definition_by_oracle_id(id)
+            .ok_or_else(|| CardGapIssue::new(CardGapCode::ArchiveMissing))
+    }
+}
+
 impl Prepared {
-    /// A Commander game that starts from `board`. `catalog` holds exactly
-    /// the board's cards; `seed` runs its shuffles and random effects.
+    pub(in crate::engine) fn loaded_board(&self) -> Option<&LoadedBoard> {
+        match &self.match_source {
+            Some(PreparedMatch::Board(loaded)) => Some(loaded),
+            _ => None,
+        }
+    }
+
+    /// A Commander game that starts from `board`. `catalog` is exactly
+    /// [`board_catalog`]; `seed` runs its shuffles and random effects.
     pub fn admit_board(
         catalog: Catalog,
         board: BoardStart,
@@ -85,12 +107,8 @@ impl Prepared {
             false => Err(BoardAdmissionError::Refused { refusals }),
         };
         catalog.validate().map_err(invalid)?;
-        admit(inspect::single_facts(&board, &|id| {
-            catalog
-                .definition_by_oracle_id(id)
-                .ok_or_else(|| CardGapIssue::new(CardGapCode::ArchiveMissing))
-        }))?;
-        let wanted = board.oracle_ids();
+        admit(inspect::single_facts(&board, &held_by(&catalog)))?;
+        let wanted = tokens::catalog_ids(&board, &held_by(&catalog));
         if (catalog.definitions.iter()).any(|d| !wanted.contains(d.oracle_id.as_str())) {
             return Err(invalid("a definition is not one of the board's".into()));
         }
@@ -116,7 +134,7 @@ impl BoardStart {
     }
 
     /// Every card, with its owner: the battlefield, then each seat's lists.
-    fn owned_cards(&self) -> impl Iterator<Item = (PlayerId, &BoardHandle, &str)> {
+    pub fn owned_cards(&self) -> impl Iterator<Item = (PlayerId, &BoardHandle, &str)> {
         let permanents = self.battlefield.iter().filter_map(|permanent| {
             Some((permanent.owner, &permanent.handle, permanent.kind.card()?))
         });
@@ -180,10 +198,21 @@ fn prepare(
     seed: [u8; 32],
 ) -> Result<Prepared, String> {
     let profile_digest = digest(&(BOARD_PROFILE, &catalog_digest, &board, seed))?;
-    let cards = card_ids(&board);
+    let mut cards = card_ids(&board);
+    let config = physical_config(&board, &cards, seed);
+    let mut tokens = vec![];
+    for (handle, card, token) in tokens::loaded(&board, &held_by(&catalog))? {
+        cards.insert(handle, card);
+        tokens.push(token);
+    }
+    let loaded = LoadedBoard {
+        board,
+        cards,
+        tokens,
+    };
     Ok(Prepared {
-        config: physical_config(&board, &cards, seed),
-        match_source: Some(PreparedMatch::Board(Arc::new(LoadedBoard { board, cards }))),
+        config,
+        match_source: Some(PreparedMatch::Board(Arc::new(loaded))),
         listings: Default::default(),
         catalog,
         catalog_digest,

@@ -1,14 +1,15 @@
 //! Resident per-build bulk catalog service (`mtg-server catalog-service`).
 //!
 //! Loads the shipped bulk catalog and streaming provenance byte-offset index
-//! once at server boot, then answers `admit` and `prepare_match` NDJSON
-//! requests over stdin/stdout until stdin EOF (parent exit or self-update).
+//! once at server boot, then answers `admit`, `check_board` and
+//! `prepare_match` NDJSON requests over stdin/stdout until stdin EOF (parent exit or self-update).
 //! Bound strictly to this executable's `ENGINE_BUILD`, `SERVER_BUILD_ID` and
 //! `manifest.json` SHA-256; never serves a catalog from another build.
 use crate::{
-    admission::{AdmissionRequest, admit_with_artifact},
+    admission::{self, OpPeek},
     bulk::{self, ProvenanceIndex},
     lifecycle::{self, Binding},
+    start::MAX_BOARD_REQUEST_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -16,13 +17,6 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     path::Path,
 };
-
-const MAX_REQUEST_BYTES: usize = 65_536;
-
-#[derive(Deserialize)]
-struct OpPeek {
-    operation: String,
-}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,13 +100,13 @@ pub fn run() -> Result<(), String> {
         line.clear();
         let read = stdin
             .by_ref()
-            .take((MAX_REQUEST_BYTES + 1) as u64)
+            .take((MAX_BOARD_REQUEST_BYTES + 1) as u64)
             .read_line(&mut line)
             .map_err(|e| e.to_string())?;
         if read == 0 {
             return Ok(());
         }
-        if read > MAX_REQUEST_BYTES || !line.ends_with('\n') {
+        if read > MAX_BOARD_REQUEST_BYTES || !line.ends_with('\n') {
             return Err("catalog service request exceeds bound".into());
         }
         if bulk::manifest_sha256(&catalog_dir).ok().as_deref() != Some(artifact.manifest_sha256()) {
@@ -132,11 +126,8 @@ pub fn run() -> Result<(), String> {
             }
         };
         match op.as_str() {
-            "admit" => match crate::codec::exact::<AdmissionRequest>(&line) {
-                Ok(request) => {
-                    let response = admit_with_artifact(request, Some(&artifact));
-                    write_line(&mut stdout, &response)?;
-                }
+            "admit" | "check_board" => match admission::answer(&op, &line, Some(&artifact)) {
+                Ok(response) => write_line(&mut stdout, &response)?,
                 Err(_) => {
                     write_line(
                         &mut stdout,
@@ -147,9 +138,11 @@ pub fn run() -> Result<(), String> {
                     )?;
                 }
             },
-            "prepare_match" => match crate::codec::exact::<PrepareMatchRequest>(&line) {
+            // Not `exact`: a board may leave out its optional fields.
+            "prepare_match" => match mtg_contracts::strict_read::<PrepareMatchRequest>(&line) {
                 Ok(request)
                     if request.version == 1
+                        && read <= request.binding.start.max_request_bytes()
                         && request.operation == "prepare_match"
                         && Path::new(&request.directory).is_absolute() =>
                 {

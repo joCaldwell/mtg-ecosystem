@@ -45,12 +45,12 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   changes; unpicked, a player who is out sees the turn player's board and a finished
   game shows the winner's (Josh, 2026-12-14). When full chips need more rows than
   compact cells, the chips become cells (total, name and menu; stacked when narrow),
-  which wrap only when a row can't hold them. At every width the stack peeks
-  from a fixed slot closing the band's first row (count and top object), so a stack object
-  coming or going moves no board card (Josh, 2026-12-14). It opens in the
-  drawer when pressed, or by itself while triggers are ordered or every candidate
-  of a choice is a stack object (closing once picked unless pressed open); that list closes by
-  the peek, its close button or Esc, never an outside press.
+  which wrap only when a row can't hold them. The stack is a button in the
+  top bar beside Log and Effects, in fixed room, so an object coming or going moves
+  nothing in the bar or on the board. It shows the top object's art and the count; pointing
+  at it or focusing it previews every object with its target arrows. Its drawer opens and
+  closes only by the button, its close button or Esc, never by itself and never by an
+  outside press, and stays open as the stack empties (Josh, 2026-12-21).
   Every open drawer pushes the board at every width: cards re-fit beside it, the hand keeps
   its drawer-closed size (fanning tighter), and nothing is ever under the drawer. Rail holds command zone (commander with nonzero tax badge) and library/graveyard/exile
   piles of the shown board (live totals are engine-owned, read-only; a click opens
@@ -106,12 +106,10 @@ format-1 sessions migrate or restart explicitly, never misread).
    owns stops (Standard; held Ctrl = full control) and trigger rules; host sees
    plain passes. `PlayLog` diffs seen views. Remaining: graveyard order (SDK-3),
    event list; Dice and Concede await client support.
-4. **Engine on/off (future goal).** Build a board by hand, then hand off to an
-   engine entry point that loads manual state. Two Forge-style verbs: *place*
-   (no triggers) and *cast* (through stack); edits only at priority boundaries;
-   manual-only facts (free P/T, custom counters) reject on import, never guessed.
-   Keep playtest objects engine-shaped: zone, owner, controller, tapped, face,
-   face-down, entered turn, attack target, counter kinds, attachments, commander.
+4. **Rules on from a board.** A board built by hand starts a new game with the
+   rules on; the playtest stays as it was. While rules are on nothing is placed or
+   cast by hand. Free-text counters load. Hand-set power/toughness and any other
+   fact the engine can't take are refused, all at once, never guessed.
 
 ## Working method
 

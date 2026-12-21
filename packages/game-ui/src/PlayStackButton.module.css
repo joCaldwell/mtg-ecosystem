@@ -1,0 +1,38 @@
+/* The stack's button in the top bar (TableBarStack holds its fixed room, so
+   nothing in the bar moves as objects come and go) and its hover preview. */
+.slot { position: relative; inline-size: 2rem; block-size: 2rem; }
+.face, .tile { display: grid; place-items: center; inline-size: 100%; block-size: 100%; border-radius: 7px; }
+.slot .button { font: inherit; }
+.face { grid-area: 1 / 1; }
+.tile { aspect-ratio: auto; overflow: visible; box-shadow: 0 0 0 2px var(--game-seat); }
+.tile img { object-fit: cover; border-radius: inherit; }
+.tile.round { border-radius: 999px; }
+/* The count sits on the tile's corner, clear of its ring. */
+.slot .button > :nth-child(2) { inset-block-start: -5px; inset-inline-end: -6px; min-inline-size: 16px; block-size: 16px; padding-inline: 4px; border-radius: 8px; font-size: 11px; line-height: 16px; }
+/* A departing object's art, lifting off the button (departStack). */
+.ghost { position: absolute; inset: 0; pointer-events: none; }
+/* The button's own marks, a step outside the tile's ring: the stack is open,
+   a choice is answered on the stack, a dragged card may land here, and does. */
+.slot::after { content: ''; position: absolute; inset: -5px; border-radius: 12px; pointer-events: none; transition: box-shadow var(--game-fast); }
+.slot[data-open]::after { box-shadow: inset 0 0 0 3px rgb(255 255 255 / .16); }
+.slot[data-wants]::after { box-shadow: 0 0 0 2px color-mix(in srgb, var(--game-horizon-amber) 80%, transparent); }
+.slot[data-eligible]::after { box-shadow: 0 0 0 2px rgb(255 255 255 / .5); }
+.slot[data-target]::after { background: #fcb4521f; box-shadow: 0 0 0 2px #ffcc7c; }
+/* While a card that may land here is dragged, it lands from the whole height
+   of the bar and well to each side; nothing else in the bar moves. */
+.slot[data-eligible]::before { content: ''; position: absolute; z-index: 1; inset: -10px -3rem; }
+
+.preview { display: flex; flex-direction: column; inline-size: 19.75rem; max-inline-size: calc(100vw - 1rem); max-block-size: min(28rem, calc(100dvh - 5rem)); overflow: hidden; background: #1c1c1c; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.rows { display: grid; gap: 2px; min-block-size: 0; margin: 0; padding: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #444 transparent; list-style: none; }
+.row { position: relative; display: flex; align-items: center; gap: .625rem; padding: .4375rem .5rem; border-radius: var(--game-float-row-radius); cursor: default; }
+.row::before { content: ''; position: absolute; inset-block: .5rem; inset-inline-start: 0; inline-size: 3px; border-radius: 3px; background: var(--game-seat); }
+.row[data-shown] { background: rgb(255 255 255 / .06); }
+.thumb { flex: none; inline-size: 2.875rem; block-size: 2.125rem; aspect-ratio: auto; border-radius: .375rem; }
+.thumb img { object-fit: cover; }
+.thumb.round { inline-size: 2.125rem; margin-inline: .375rem; border-radius: 999px; }
+.text { display: grid; min-inline-size: 0; }
+.name { font-size: var(--game-text-md); font-weight: 600; overflow-wrap: anywhere; }
+.sub { --game-mana-size: 1em; color: var(--game-muted); font-size: var(--game-text-body); overflow-wrap: anywhere; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+.rows[data-long] .sub { -webkit-line-clamp: 1; line-clamp: 1; }
+.action { display: flex; flex: none; justify-content: flex-end; padding: .5rem .25rem .125rem; }
+@media (forced-colors: active) { .tile, .slot[data-open]::after, .slot[data-wants]::after, .slot[data-target]::after { outline: 2px solid Highlight; } }

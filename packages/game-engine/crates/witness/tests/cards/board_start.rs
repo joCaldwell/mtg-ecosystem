@@ -1,9 +1,8 @@
 //! Starting a Commander game from a board set up by hand.
-//! CR 302.6, 508.1a, 613.7, 702.30a, 704.3, 903.8.
+//! CR 111.3-111.4, 302.6, 508.1a, 613.7, 702.30a, 704.3, 903.8.
 use BoardRefusalCode::*;
 use mtg_core::testkit::*;
 use mtg_witness::{catalog, check, exec, record};
-use std::collections::BTreeSet;
 
 const SWIFTFOOT_BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
 const MOGG_WAR_MARSHAL: &str = record!("7b8f4879-578e-40e4-863a-41d0c32c6bdd");
@@ -13,6 +12,10 @@ const MIND_CONTROL: &str = record!("5912546a-acc2-448c-b042-64bdac5ec129");
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
 const TECTONIC_HAZARD: &str = record!("9097243a-39fa-4e18-8316-c0e57699c783");
 const DARK_IMPOSTOR: &str = record!(witness_only "96e25887-e556-423a-8a69-0cd148216f6a");
+const SPIKED_CORRIDOR: &str = record!("e49b902f-a556-4dab-8928-93caf0a3f609");
+const FLESH_CARVER: &str = record!("8fcaaf1c-c99b-4f28-bf95-7115a11e803d");
+const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
+const ESSENCE_WARDEN: &str = record!("6ca2a89e-7032-4864-b4e9-66f3178f90ab");
 const THRIVING_GROVE: &str = record!("a8052556-8962-4130-86a8-6fb7b6a324f7");
 const VANQUISHERS_BANNER: &str = record!("8cf38025-5821-45a0-9483-266353b7e82d");
 const OUTPOST_SIEGE: &str = record!("ebb24fc7-dc71-4712-8c2a-b5920f78e55d");
@@ -21,6 +24,8 @@ const PATHWAY: &str = record!("1c633e02-95ef-445e-b4e0-fbfbc5ed9cc9");
 const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const GARDENER: &str = record!("15dca6a7-8367-4b86-a86c-e44f10fb3c53");
 const BORROWER: &str = record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
+const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+const OX: &str = record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
 const DEMON_BOLT: &str = record!("6e786f0b-e2cb-40ee-96bc-81945a0b35a3");
 
 /// A builder's cards as a host sends them, each handle the card's own index:
@@ -116,22 +121,38 @@ fn host(card: &str) -> Option<BoardHost> {
     Some(BoardHost::Permanent(BoardHandle(card.into())))
 }
 
-/// Admit `board` with the cards of `from` it names.
-fn admit(from: &Catalog, board: &BoardStart) -> Result<Prepared, BoardAdmissionError> {
-    let playing = board.seats.iter().filter_map(|seat| match seat {
-        BoardSeat::Playing(player) => Some(player),
-        BoardSeat::Unused => None,
-    });
-    let mut named: BTreeSet<String> = playing
-        .flat_map(|p| [&p.hand, &p.library, &p.graveyard, &p.exile, &p.command])
-        .flat_map(|cards| cards.iter().map(|card| card.oracle_id.clone()))
-        .collect();
-    named.extend(board.battlefield.iter().filter_map(|p| match &p.kind {
-        BoardPermanentKind::Card { oracle_id } => Some(oracle_id.clone()),
-        _ => None,
+/// Give `board` a creature token like its first permanent, and say its id.
+fn add_token(
+    board: &mut BoardStart,
+    (name, color): (&str, Color),
+    size: Option<i64>,
+    text: &str,
+    makers: &[&str],
+) -> u32 {
+    let is_token = |p: &&BoardPermanent| matches!(p.kind, BoardPermanentKind::Token(_));
+    let nth = board.battlefield.iter().filter(is_token).count();
+    let mut token = board.battlefield[0].clone();
+    token.handle = BoardHandle(format!("token {nth}"));
+    token.kind = BoardPermanentKind::Token(Box::new(BoardToken {
+        name: name.into(),
+        legendary: false,
+        snow: false,
+        types: vec![CardKind::Creature],
+        subtypes: vec![name.into()],
+        colors: vec![color],
+        power: size.map(Quantity::from),
+        toughness: size.map(Quantity::from),
+        keywords: None,
+        text: Some(text.into()),
+        makers: makers.iter().map(|id| (*id).into()).collect(),
     }));
-    let mut cards = from.clone();
-    cards.definitions.retain(|d| named.contains(&d.oracle_id));
+    board.battlefield.push(token);
+    (1 << 31) + u32::try_from(nth).unwrap()
+}
+
+/// Admit `board` with the cards of `from` it needs.
+fn admit(from: &Catalog, board: &BoardStart) -> Result<Prepared, BoardAdmissionError> {
+    let cards = board_catalog(from, board).unwrap();
     Prepared::admit_board(cards, board.clone(), [7; 32])
 }
 
@@ -332,6 +353,141 @@ fn a_back_a_face_down_card_and_an_exiled_card_play_on() {
     }
 }
 
+/// CR 701.54: the Ring a board gives works as one a card gave.
+#[test]
+fn the_ring_and_its_bearer_play_on() {
+    let cards = catalog(&[HERON, OX, super::ring::ESCAPE]);
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(3, "Grizzly Bears")
+            .battlefield(0, "Sol Ring")
+            .battlefield(2, "Yoked Ox")
+            .battlefield(2, "Colossal Dreadmaw")
+            .hand(2, "Dreamtail Heron")
+            .hand(2, "Birthday Escape")
+            .libraries("Forest", 4),
+    );
+    for (seat, count) in [(3, 3), (2, 1), (0, 4)] {
+        player(&mut board, seat).ring_temptations = count.into();
+    }
+    board.battlefield[0].ring_bearer = true;
+    // CR 701.54b, 702.26d: a bearer needs no creature type and can be
+    // phased out.
+    board.battlefield[1].ring_bearer = true;
+    board.battlefield[1].phased_out = true;
+    player(&mut board, 2).mana = [(Color::U, 5.into())].into();
+    let mut g = start(&cards, &board);
+    g.checked_recoverable();
+    let bears = id(&g, &cards, 3, "Grizzly Bears");
+    let [ox, dreadmaw, heron, escape] = [
+        "Yoked Ox",
+        "Colossal Dreadmaw",
+        "Dreamtail Heron",
+        "Birthday Escape",
+    ]
+    .map(|name| id(&g, &cards, 2, name));
+    exec(
+        &mut g,
+        &format!("cast {escape}; finish; choice; recover; pickc {dreadmaw}; settle"),
+    );
+    let v = g.observe_seat(1).view;
+    assert_eq!(v.players[2].temptations, 2.into());
+    let rings: Vec<_> = (v.emblems.iter())
+        .map(|e| (e.owner.0, e.creator.as_deref(), e.abilities.len()))
+        .collect();
+    assert_eq!(rings, [(0, None, 4), (2, None, 2), (3, None, 3)]);
+    // The Heron goes under the Ox: one 0/4 blocker of two cards.
+    exec(
+        &mut g,
+        &format!(
+            "cast {heron}; add_cost mutate; t {ox}; finish; choice; inst 1; settle_order; chk pt {ox}=0/4; \
+             to_turn 3; atk {bears}->2; choice; pick 0; settle; chk hand 3=1; chk gy 3=1"
+        ),
+    );
+    assert!(!g.can_block(g.obj(dreadmaw), g.obj(bears)));
+    exec(
+        &mut g,
+        &format!(
+            "blk {ox}->{bears}; settle; recover; chk zone {ox}=B; choice; order 0,1; to Main2; chk zone {ox}=G2; chk zone {heron}=G2; chk zone {bears}=B; recover"
+        ),
+    );
+}
+
+#[test]
+fn tokens_load_with_what_their_facts_say_and_nothing_enters() {
+    const DIES: &str = "When this token dies, it deals 1 damage to any target.";
+    let cards = catalog(&[
+        SPIKED_CORRIDOR,
+        FLESH_CARVER,
+        RAPACIOUS_DRAGON,
+        ESSENCE_WARDEN,
+    ]);
+    let [corridor, carver, dragon] =
+        ["Spiked Corridor", "Flesh Carver", "Rapacious Dragon"].map(|name| oracle_id(&cards, name));
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(2, "Essence Warden")
+            .battlefield_n(2, "Mountain", 3)
+            .hand(2, "Spiked Corridor")
+            .hand(2, "Lightning Bolt")
+            .libraries("Island", 1),
+    );
+    player(&mut board, 2).mana.insert(Color::R, 1.into());
+    let red_devil = ("Devil", Color::R);
+    let [devil, _] = [(); 2].map(|()| add_token(&mut board, red_devil, Some(1), DIES, &[corridor]));
+    let spirit = add_token(&mut board, ("Spirit", Color::W), Some(1), "Flying", &[]);
+    let horror = add_token(&mut board, ("Horror", Color::B), Some(3), "", &[carver]);
+    let loaded = board.battlefield.last_mut().unwrap();
+    loaded.tapped = true;
+    loaded.damage = 1.into();
+    loaded.counters = vec![("+1/+1".into(), 1.into())];
+    let text = "{T}, Sacrifice this token: Add one mana of any color.";
+    let treasure = add_token(&mut board, ("Treasure", Color::R), None, text, &[dragon]);
+    let BoardPermanentKind::Token(facts) = &mut board.battlefield.last_mut().unwrap().kind else {
+        panic!()
+    };
+    (facts.types, facts.colors) = (vec![CardKind::Artifact], vec![]);
+
+    let mut g = start(&cards, &board);
+    check(
+        &g,
+        &format!(
+            "stack=0; triggers=0; life 2=40; tok 2=5; kw {spirit}=Flying; pt {spirit}=1/1; pt {horror}=4/4; tap {horror}=y; dmg {horror}=1; ctr {horror}:+1/+1=1"
+        ),
+    );
+    g.checked_recoverable();
+    let mut saved: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    let token = &mut saved["state"]["tokens"][horror.to_string()];
+    token["definition"]["characteristics"]["power"] = "9".into();
+    token["spec"]["power"]["value"] = "9".into();
+    saved["state_sha256"] = digest(&saved["state"]).unwrap().into();
+    let forged = Game::restore(g.prepared.as_ref().clone(), &saved.to_string());
+    assert!(forged.is_err());
+    let [room, bolt] = ["Spiked Corridor", "Lightning Bolt"].map(|n| id(&g, &cards, 2, n));
+    exec(
+        &mut g,
+        &format!(
+            "play {bolt} t={devil} prio; to_choice; t p0; settle_stack; chk life 0=39; chk zone {devil}=gone"
+        ),
+    );
+    // The Treasure and three Mountains pay; only these Devils enter.
+    exec(&mut g, &format!("mana {treasure}; col R"));
+    g.play_spell(room).to_priority();
+    exec(&mut g, "settle_stack");
+    check(
+        &g,
+        &format!("zone {treasure}=gone; tok 2:Devil Token=4; life 2=43"),
+    );
+    let seen = g.observe_seat(0).view.objects;
+    let made_by = |maker: &str| {
+        let creators = seen.iter().filter_map(|row| row.token.as_ref());
+        let named = creators.filter(|t| t.creator_oracle_id.as_deref() == Some(maker));
+        named.count()
+    };
+    assert_eq!((made_by(corridor), made_by(carver)), (4, 1));
+    g.checked_recoverable();
+}
+
 #[test]
 fn unused_seats_are_skipped_until_the_one_opponent_loses() {
     let cards = catalog(&[TECTONIC_HAZARD]);
@@ -364,7 +520,7 @@ fn unused_seats_are_skipped_until_the_one_opponent_loses() {
 
 #[test]
 fn every_fault_is_listed_then_what_the_first_check_would_do() {
-    let cards = catalog(&[DARK_IMPOSTOR]);
+    let cards = catalog(&[DARK_IMPOSTOR, SPIKED_CORRIDOR]);
     let sound = sent(
         Board::from_catalog(cards.clone(), "board")
             .battlefield(0, "Grizzly Bears")
@@ -374,13 +530,21 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
             .libraries("Island", 1),
     );
     let mut board = sound.clone();
+    let devil = ("Devil", Color::R);
+    let text = "Flying\nWhen this token dies, it deals 1 damage to any target.";
+    let maker = [oracle_id(&cards, "Spiked Corridor")];
+    add_token(&mut board, devil, Some(1), text, &maker);
+    add_token(&mut board, devil, None, "", &[]);
+    add_token(&mut board, ("Spirit", Color::W), Some(1), "Flying", &[]);
+    let color = Color::W;
+    board.battlefield.last_mut().unwrap().remembered = Some(EntrySelection::Color { color });
     board.step = TurnStep::Upkeep;
     let fact = UnexplainedFact::Initiative;
     player(&mut board, 0).exile[0].counters = vec![("loyalty".into(), 1.into())];
     player(&mut board, 1).unexplained.push(fact);
     let name: String = "generic".into();
     board.battlefield[0].counters = vec![(name.clone(), 1.into())];
-    board.battlefield[0].ring_bearer = true;
+    board.battlefield[0].prepared = true;
     board.battlefield[2].kind = BoardPermanentKind::Card {
         oracle_id: oracle_id(&cards, "Dark Impostor").into(),
     };
@@ -399,8 +563,20 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
             (card("2"), RemembersExiledCard),
             (card("3"), Unexplained { fact: merged }),
             (card("3"), StatusNotAllowed),
+            (card("token 0"), TokenNotLoaded),
+            (card("token 1"), TokenSizeUnknown),
+            (card("token 2"), BadValue),
         ]
     );
+
+    // CR 701.54a: seat 1 has two bearers, seat 0 one it was never tempted for.
+    let mut board = sound.clone();
+    player(&mut board, 1).ring_temptations = 1.into();
+    for at in 0..3 {
+        board.battlefield[at].ring_bearer = true;
+    }
+    let rows = ["0", "2"].map(|at| (card(at), BadValue));
+    assert_eq!(refused(&cards, &board), rows);
 
     let mut board = sound.clone();
     board.seats[..3].fill(BoardSeat::Unused);

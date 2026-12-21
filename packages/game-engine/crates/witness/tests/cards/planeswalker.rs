@@ -202,7 +202,7 @@ fn command_zone_emblems() {
     assert_eq!(emblems.len(), 2);
     assert!(emblems.iter().all(|row| {
         row.owner == PlayerId(2)
-            && row.creator == "65481ae1-54b2-44d2-91e1-20cd486386da"
+            && row.creator.as_deref() == Some("65481ae1-54b2-44d2-91e1-20cd486386da")
             && row
                 .abilities
                 .iter()

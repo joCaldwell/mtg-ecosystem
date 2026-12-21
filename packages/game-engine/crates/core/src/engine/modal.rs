@@ -16,7 +16,7 @@ use costs::SpellCostChoices;
 use mtg_contracts::{ChosenObjectCost, ModalSpell};
 
 /// The announced mode indexes in printed order and each mode's printed line.
-type AnnouncedModes = (Vec<u8>, Vec<String>);
+pub(super) type AnnouncedModes = (Vec<u8>, Vec<String>);
 
 impl RulesTxn {
     #[inline]
@@ -537,18 +537,23 @@ fn announced_modes(
     let modal = txn
         .modal_declaration(entry)?
         .ok_or("missing modal declaration")?;
-    let mut choices = modal.announced_choices();
-    let indices = choices
+    labelled_modes(modal, key).map(Some)
+}
+/// The modes the selection `key` of `modal` names, as [`RulesTxn::announced_modes`]
+/// gives them.
+pub(super) fn labelled_modes(modal: &ModalSpell, key: u8) -> Result<AnnouncedModes, String> {
+    let indices = modal
+        .announced_choices()
         .remove(&key)
         .ok_or("missing announced mode selection")?;
     let labels = indices
         .iter()
         .map(|&index| modal.labels[index].clone())
         .collect();
-    Ok(Some((
+    Ok((
         indices.into_iter().map(|index| index as u8).collect(),
         labels,
-    )))
+    ))
 }
 fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<(), String> {
     let input = txn.rules_mut().pending.take();

@@ -181,7 +181,9 @@ enum Origin {
 pub struct ResolutionTrigger {
     origin: Origin,
     /// CR 113.7a, 712.15: the values whose program created this trigger.
-    source_key: copiable_identity::ValuesKey,
+    /// None for The Ring's only (`ResolutionTrigger::source_key`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_key: Option<copiable_identity::ValuesKey>,
     /// CR 701.27g: the source's transform count when this trigger was
     /// created.
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
@@ -351,14 +353,8 @@ impl CreatorProgram {
             Self::Triggered { index } => {
                 definition.triggered.get(index as usize).map(|a| &a.program)
             }
-            Self::Emblem { grant, index } => {
-                let (_, kir::Verb::CreateEmblem { triggered, .. }) =
-                    *definition.grant_steps().get(grant.step as usize)?
-                else {
-                    return None;
-                };
-                Some(&triggered.get(index as usize)?.program)
-            }
+            // An emblem's program is on the emblem (`creator_program`).
+            Self::Emblem { .. } => None,
             Self::PermanentCompletion | Self::SpellStatic => None,
             Self::OpeningHand => match &definition.opening_hand_action {
                 Some(OpeningHandAction::Reveal { program }) => Some(program),
@@ -371,11 +367,17 @@ impl CreatorProgram {
 impl ResolutionTrigger {
     /// The kept values key of the creating program: the grantor's values
     /// for a granted ability (CR 113.7a), otherwise the source's.
-    fn creator_key(&self) -> copiable_identity::ValuesKey {
+    fn creator_key(&self) -> Result<copiable_identity::ValuesKey, String> {
         match self.creator_program {
-            CreatorProgram::Granted { key, .. } => key,
-            _ => self.source_key,
+            CreatorProgram::Granted { key, .. } => Ok(key),
+            _ => self.source_key(),
         }
+    }
+
+    /// The kept values key of the source, which only The Ring lacks.
+    fn source_key(&self) -> Result<copiable_identity::ValuesKey, String> {
+        self.source_key
+            .ok_or_else(|| "resolution trigger has no source key".into())
     }
 
     /// CR 603.7b–c: a "this turn" watch ends with its registering turn.
@@ -813,11 +815,7 @@ fn resolution_trigger_root<'a>(
             .as_ref()
             .ok_or_else(|| "missing rebound delayed trigger".into());
     }
-    let definition = creator_definition(txn, row)?;
-    let program = row
-        .creator_program
-        .program(definition)
-        .ok_or("missing resolution trigger creator program")?;
+    let program = creator_program(txn, row)?;
     // CR 603.7a: the admitted creators end the program; the tier fence
     // proves which trailing instructions they are.
     let Instruction::Kernel { node, .. } = program
@@ -833,22 +831,33 @@ fn creator_definition<'a>(
     txn: &'a RulesTxn,
     row: &ResolutionTrigger,
 ) -> Result<&'a Definition, String> {
-    txn.face_definition(row.creator_key())
+    txn.face_definition(row.creator_key()?)
+}
+/// The program whose resolution created `row`.
+fn creator_program<'a>(
+    txn: &'a RulesTxn,
+    row: &ResolutionTrigger,
+) -> Result<&'a SpellProgram, String> {
+    if let CreatorProgram::Emblem { grant, index } = row.creator_program {
+        let ability = txn.emblem_abilities(&grant)?.0.get(index as usize);
+        return ability
+            .map(|ability| &ability.program)
+            .ok_or_else(|| "missing emblem creator program".into());
+    }
+    row.creator_program
+        .program(creator_definition(txn, row)?)
+        .ok_or_else(|| "missing resolution trigger creator program".into())
 }
 fn resolution_trigger_producer<'a>(
     txn: &'a RulesTxn,
     row: &'a ResolutionTrigger,
     index: u32,
 ) -> Result<(&'a Instruction, &'a [TargetSpec]), String> {
-    let definition = creator_definition(txn, row)?;
-    row.creator_program
-        .program(definition)
-        .and_then(|program| {
-            Some((
-                program.instructions.get(index as usize)?,
-                program.targets.as_slice(),
-            ))
-        })
+    let program = creator_program(txn, row)?;
+    program
+        .instructions
+        .get(index as usize)
+        .map(|instruction| (instruction, program.targets.as_slice()))
         .filter(|_| index < row.cursor)
         .ok_or_else(|| "missing resolution trigger capture producer".into())
 }
@@ -865,10 +874,9 @@ fn resolution_trigger_key(
     txn: &RulesTxn,
     key: ResolutionTriggerKey,
 ) -> Result<copiable_identity::ValuesKey, String> {
-    Ok(txn
-        .resolution_trigger_row(key)
+    txn.resolution_trigger_row(key)
         .ok_or("missing resolution trigger creator")?
-        .creator_key())
+        .creator_key()
 }
 fn resolution_trigger_transforms(txn: &RulesTxn, key: ResolutionTriggerKey) -> Result<u32, String> {
     Ok(txn
@@ -905,12 +913,14 @@ fn register_resolution_trigger(
     // appearance when its source has left or phased out.
     let creator_program = CreatorProgram::of(txn, entry)?;
     let (origin, source_key, source_transforms) = match creator_program {
-        CreatorProgram::Emblem { grant, .. } => {
-            (Origin::Emblem(Box::new(entry.kind.clone())), grant.face, 0)
-        }
+        CreatorProgram::Emblem { grant, .. } => (
+            Origin::Emblem(Box::new(entry.kind.clone())),
+            grant.source.face(),
+            0,
+        ),
         _ => (
             Origin::Card(Box::new(txn.source_facts(entry)?)),
-            entry.program_key()?,
+            Some(entry.program_key()?),
             txn.current(entry.source_id()?).map_or(0, |o| o.transforms),
         ),
     };
@@ -966,7 +976,7 @@ fn register_spell_departure(
         CreatorProgram::PermanentCompletion
     };
     let row = ResolutionTrigger {
-        source_key: copiable_identity::ValuesKey::of_spell(source_facts.object),
+        source_key: Some(copiable_identity::ValuesKey::of_spell(source_facts.object)),
         source_transforms: 0,
         controller,
         creator_program,
@@ -1013,7 +1023,7 @@ fn reveal_opening_hand_card(
     txn.rules_mut().next_stack_id = creator.0.checked_add(1).ok_or("stack ID resource limit")?;
     let source_facts = txn.object_before(object)?;
     let row = ResolutionTrigger {
-        source_key: txn.values_key(object)?,
+        source_key: Some(txn.values_key(object)?),
         source_transforms: source_facts.transforms,
         controller: player,
         creator_program: CreatorProgram::OpeningHand,
@@ -1516,8 +1526,9 @@ fn fire_resolution_trigger(
     }
     let (controller, source_facts) = (row.controller, row.facts().cloned());
     let source_key = match &source_facts {
-        Some(facts) if txn.fact_has_values(facts, Some(row.source_key))? => Some(row.source_key),
+        Some(facts) if txn.fact_has_values(facts, Some(row.source_key()?))? => row.source_key,
         Some(facts) => txn.fact_key(facts)?,
+        // An emblem's trigger has no source to key.
         None => None,
     };
     let id = txn.enqueue_trigger(
@@ -2070,7 +2081,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
         } else if let Origin::Emblem(invocation) = &row.origin {
             let (grant, index) = row.emblem().ok_or("missing command-zone origin")?;
             if row.source_transforms != 0
-                || row.source_key != grant.face
+                || row.source_key != grant.source.face()
                 || txn
                     .entry(creator)
                     .is_ok_and(|entry| entry.kind != **invocation)
@@ -2143,6 +2154,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     return Err("resolution trigger has no capture producer".into());
                 } else if let Some(Capture::Created { created }) = &row.capture {
                     let source = row.card_source()?;
+                    // CR 603.7e: tokens carry the key of their creator's
+                    // source.
+                    let key = row.source_key()?;
                     let holds = capture_from
                         .zip(
                             producer.and_then(|(instruction, _)| instruction.controller_creation()),
@@ -2152,9 +2166,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                 txn,
                                 &TokenOrigin {
                                     stack_id: creator,
-                                    // CR 603.7e: tokens carry the key of
-                                    // their creator's source.
-                                    key: row.source_key,
+                                    key,
                                     instruction,
                                     path: path.to_vec(),
                                 },
@@ -2329,7 +2341,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     Ref::EventObject {
                         role: EventObjectRole::ZoneChangeSuccessor,
                     } if let CreatorProgram::Triggered { index } = row.creator_program => {
-                        let definition = txn.face_definition(row.source_key)?;
+                        let definition = txn.face_definition(row.source_key()?)?;
                         let origin = definition
                             .triggered
                             .get(index as usize)

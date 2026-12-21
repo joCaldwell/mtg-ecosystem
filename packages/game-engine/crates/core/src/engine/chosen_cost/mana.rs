@@ -232,6 +232,8 @@ pub(super) fn board_interference(
     };
     // CR 611.2c: resolved characteristic and control changes already
     // have fixed recipients, but a condition can end the effect mid-payment.
+    // That is judged once the battlefield says what production reads.
+    let mut may_end: Vec<&ResolvedChange> = vec![];
     for effect in txn
         .state
         .rules
@@ -248,7 +250,7 @@ pub(super) fn board_interference(
                         .iter()
                         .any(|&target| txn.is_battlefield_object(target))
                 {
-                    return Ok(None);
+                    may_end.extend(changes);
                 }
                 // A resolved grant is opaque here: it may read P/T.
                 board.reads_pt |= changes
@@ -295,6 +297,12 @@ pub(super) fn board_interference(
         }
         battlefield.push((object, definition, abilities));
     }
+    if may_end
+        .into_iter()
+        .any(|change| ending_interferes(change, board))
+    {
+        return Ok(None);
+    }
     let mut reads_battlefield = false;
     let mut changes_counted_facts = false;
     for (object, definition, abilities) in battlefield {
@@ -332,6 +340,33 @@ pub(super) fn board_interference(
                 .any(|ability| matches!(ability.effect, StaticEffect::DefinePowerToughness { .. }));
     }
     Ok((!(proof && reads_battlefield && changes_counted_facts)).then_some(board))
+}
+
+/// CR 611.2b: whether production can change when this change to a
+/// permanent starts or ends during a payment, as `static_interference`
+/// judges a printed one.
+fn ending_interferes(change: &crate::engine::ResolvedChange, board: BoardReads) -> bool {
+    use crate::engine::ResolvedChange;
+    match change {
+        ResolvedChange::PowerToughness { .. }
+        | ResolvedChange::SetPowerToughness { .. }
+        | ResolvedChange::SwitchPowerToughness => board.reads_pt,
+        ResolvedChange::AddKeywords { keywords }
+        | ResolvedChange::RemoveKeywords { keywords }
+        | ResolvedChange::ForbidKeywords { keywords } => {
+            board.haste_matters && keywords.contains(&KeywordAbility::Haste)
+        }
+        // CR 702.16: protection never changes what a tap can do.
+        ResolvedChange::QualityProtection { .. } => false,
+        ResolvedChange::RemoveAllAbilities { .. }
+        | ResolvedChange::GrantAbility { .. }
+        | ResolvedChange::Colors { .. }
+        | ResolvedChange::AddTypes { .. }
+        | ResolvedChange::Subtypes { .. }
+        | ResolvedChange::AllCreatureTypes
+        | ResolvedChange::Controller { .. }
+        | ResolvedChange::Owners => true,
+    }
 }
 
 fn chosen_funding_options(
