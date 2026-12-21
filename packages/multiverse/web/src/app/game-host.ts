@@ -5,7 +5,7 @@ import { useQuery } from "../api/useQuery.ts";
 import { PHONE_QUERY } from "./breakpoints.ts";
 import { href, navigate } from "./routes.ts";
 import { cancelDeckImagePrefetch, pauseDeckImagePrefetch } from "./deck-image-cache.ts";
-import { Button, ButtonLink, ConfirmDialog, ErrorLine, ErrorPanel, Loading, useToast } from "../ui/index.ts";
+import { Button, ButtonLink, ConfirmDialog, ErrorLine, ErrorPanel, Loading, Toolbar, useToast } from "../ui/index.ts";
 
 /** Ephemeral in-memory handoff for one launch/resume bundle (never URL,
  * history.state, Web Storage, or logs; docs/game-client.md). */
@@ -181,5 +181,5 @@ export const gameBrowserHost: GameBrowserHost = {
     const version = useSyncExternalStore(subscribeSavedGames, () => savedGamesVersion, () => 0);
     return useQuery(() => api.listGames(), [version]);
   },
-  ui: { Button, ButtonLink, ErrorLine, ErrorPanel, useErrorToast, Loading, ConfirmDialog },
+  ui: { Button, ButtonLink, ErrorLine, ErrorPanel, useErrorToast, Loading, Toolbar, ConfirmDialog },
 };

@@ -1,6 +1,6 @@
 import type { GameRecord } from "../../../shared/contracts.ts";
 import type { GameBrowserHost } from "./host.ts";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { refusalMessage, resumeMessage } from "./admission.ts";
 import { gameStatus } from "./status.ts";
 import styles from "./OpenGame.module.css";
@@ -8,15 +8,15 @@ import styles from "./OpenGame.module.css";
 /** The owner's game in progress, in place of Start: another game cannot start
  * while it is open, so the Play page offers Resume and End instead of an error.
  * `onChanged` reloads the saved games after the game ends. */
-export function OpenGame({ host, game, deck, onChanged }: {
+export function OpenGame({ host, game, deckName, onChanged }: {
   host: GameBrowserHost;
   game: GameRecord;
   /** Undefined while the decks load; null once the deck is gone. */
-  deck?: { name: string; thumbnail: ReactNode } | null;
+  deckName?: string | null;
   onChanged(): void;
 }) {
   const { api } = host;
-  const { Button, ErrorLine, ConfirmDialog } = host.ui;
+  const { Button, Toolbar, ErrorLine, ConfirmDialog } = host.ui;
   const failed = host.ui.useErrorToast(4_000);
   const [resuming, setResuming] = useState(false);
   const [ending, setEnding] = useState<{ busy: boolean; error?: string } | null>(null);
@@ -43,16 +43,19 @@ export function OpenGame({ host, game, deck, onChanged }: {
     try { await api.endGame(game.id); if (mounted.current) { setEnding(null); onChanged(); } }
     catch (failure) { if (mounted.current) setEnding({ busy: false, error: refusalMessage(failure) ?? "Couldn't end this game. Check your connection and try again." }); }
   }
+  const status = game.state === "active" ? "Game in progress" : gameStatus(game);
   return <section className={styles.game} aria-labelledby="open-game-title">
-    {deck?.thumbnail}
     <div className={styles.text}>
-      <h3 id="open-game-title">{stopping ? "Your last game is still stopping" : "Game in progress"}</h3>
-      <p>{stopping ? "You can start a new game in a moment." : [deck === undefined ? null : deck?.name ?? "Deck unavailable", gameStatus(game)].filter(Boolean).join(" · ")}</p>
+      <h2 id="open-game-title">{stopping ? "Your last game is still stopping" : deckName ?? status}</h2>
+      {stopping ? <p>You can start a new game in a moment.</p> :
+        deckName !== undefined && <p>{deckName === null ? "Deck unavailable" : status}</p>}
     </div>
-    {stopping ? <Button size="sm" onClick={onChanged}>Check again</Button> : <>
-      <Button size="sm" variant="ghost" disabled={ending !== null || resuming} onClick={() => setEnding({ busy: false })}>End</Button>
-      <Button size="sm" variant="primary" disabled={resuming} onClick={() => void resume()}>{resuming ? "Resuming…" : "Resume"}</Button>
-    </>}
+    <Toolbar label="Current game">
+      {stopping ? <Button onClick={onChanged}>Check again</Button> : <>
+        <Button variant="primary" disabled={resuming} onClick={() => void resume()}>{resuming ? "Resuming…" : "Resume"}</Button>
+        <Button variant="ghost" disabled={ending !== null || resuming} onClick={() => setEnding({ busy: false })}>End</Button>
+      </>}
+    </Toolbar>
     {ending && <ConfirmDialog title="End this game?" tone="danger" confirmLabel="End game" busy={ending.busy}
       onClose={() => setEnding(null)} onConfirm={() => void end()}>
       It stops with no result, and you can start another.
