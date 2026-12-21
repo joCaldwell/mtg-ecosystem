@@ -106,9 +106,8 @@ impl RulesTxn {
         life: Option<Quantity>,
         source: Option<ObjectId>,
         produce: bool,
-        use_on: payments::ManaUse,
     ) -> Result<Decision<Rules>, String> {
-        payment_decision(self, player, anchor, cost, life, source, produce, use_on)
+        payment_decision(self, player, anchor, cost, life, source, produce)
     }
 
     #[inline]
@@ -738,8 +737,8 @@ fn payment_decision(
     life: Option<Quantity>,
     source: Option<ObjectId>,
     produce: bool,
-    use_on: payments::ManaUse,
 ) -> Result<Decision<Rules>, String> {
+    let use_on = payments::payment_use(txn)?;
     let pool = txn.mana_payment_pool(player, use_on.clone())?;
     let (reason, step, candidates) = if produce {
         let mut candidates = txn.beginning_candidates(player, false)?;

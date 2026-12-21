@@ -233,7 +233,6 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 Some(txn.announcement_life_cost(entry)?),
                 None,
                 matches!(txn.state.rules.frame, Frame::Mana { .. }),
-                txn.announced_mana_use(entry)?,
             )?
         }
         Frame::ManaSourceChoice {
