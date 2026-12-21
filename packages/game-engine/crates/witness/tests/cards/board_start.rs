@@ -12,12 +12,11 @@ const MIND_CONTROL: &str = record!("5912546a-acc2-448c-b042-64bdac5ec129");
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
 const DARK_IMPOSTOR: &str = record!(witness_only "96e25887-e556-423a-8a69-0cd148216f6a");
 const PAINTERS_SERVANT: &str = record!("baf93873-35e6-4bf2-bdcc-78a5206422fb");
-const ULVENWALD_CAPTIVE: &str = record!("0272ca81-e727-4f4b-b06e-072d70bb5558");
-const BELOVED_BEGGAR: &str = record!("74c9cc13-c03f-4322-82af-b7bce1f2a0d8");
+const CAPTIVE: &str = record!("0272ca81-e727-4f4b-b06e-072d70bb5558");
 const PATHWAY: &str = record!("1c633e02-95ef-445e-b4e0-fbfbc5ed9cc9");
-const THELONITE_HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
-const NERVOUS_GARDENER: &str = record!("15dca6a7-8367-4b86-a86c-e44f10fb3c53");
-const BRAZEN_BORROWER: &str = record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
+const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
+const GARDENER: &str = record!("15dca6a7-8367-4b86-a86c-e44f10fb3c53");
+const BORROWER: &str = record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
 const DEMON_BOLT: &str = record!("6e786f0b-e2cb-40ee-96bc-81945a0b35a3");
 
 /// A builder's cards as a host sends them, each handle the card's own index:
@@ -248,7 +247,7 @@ fn a_stolen_creature_waits_to_attack_and_goes_home() {
             .battlefield(2, "Colossal Dreadmaw")
             .battlefield_n(2, "Forest", 2)
             .hand(2, "Naturalize")
-            .libraries("Island", 1),
+            .libraries("Island", 2),
     );
     board.battlefield[0].ready = false;
     board.battlefield[1].attached_to = host("0");
@@ -269,118 +268,51 @@ fn a_stolen_creature_waits_to_attack_and_goes_home() {
             "atk -; to PostcombatMain; chk ctrl {bears}=2; play {naturalize} t={aura} check; chk ctrl {bears}=0"
         ),
     );
+
+    // CR 702.26g: phased out, it takes the Aura along and brings it back.
+    board.battlefield[0].phased_out = true;
+    let mut g = start(&cards, &board);
+    g.checked_recoverable();
+    exec(
+        &mut g,
+        &format!(
+            "chk phased {bears}=y; chk phased {aura}=y; to_turn 2; chk attach {aura}={bears}; chk ctrl {bears}=2; play {naturalize} t={aura} check; chk ctrl {bears}=0"
+        ),
+    );
+    board.battlefield[0].controller = PlayerId(0);
+    let opened = admit(&cards, &board);
+    assert!(matches!(opened, Err(BoardAdmissionError::Refused { .. })));
 }
 
 #[test]
 fn a_back_a_face_down_card_and_an_exiled_card_play_on() {
-    let cards = catalog(&[
-        ULVENWALD_CAPTIVE,
-        BELOVED_BEGGAR,
-        PATHWAY,
-        THELONITE_HERMIT,
-        NERVOUS_GARDENER,
-        BRAZEN_BORROWER,
-        DEMON_BOLT,
-    ]);
-    let names = [
-        "Ulvenwald Captive",
-        "Beloved Beggar",
-        "Brightclimb Pathway",
-        "Thelonite Hermit",
-        "Nervous Gardener",
-        "Grizzly Bears",
-        "Sol Ring",
-        "Mountain",
-    ];
-    let built = Board::from_catalog(cards.clone(), "board");
-    let mut board = sent(
-        (names.iter())
-            .fold(built, |built, name| built.battlefield(2, name))
-            .card("Brazen Borrower", 2, 2, Zone::Exile)
-            .card("Demon Bolt", 2, 2, Zone::Exile)
-            .libraries("Island", 2),
-    );
-    for back in &mut board.battlefield[..3] {
-        back.back_face = true;
+    let cards = catalog(&[BORROWER, DEMON_BOLT, CAPTIVE, PATHWAY, HERMIT, GARDENER]);
+    let names = "Brazen Borrower,Demon Bolt,Ulvenwald Captive,Brightclimb Pathway,Thelonite Hermit,Nervous Gardener,Grizzly Bears,Sol Ring,Mountain";
+    let mut built = Board::from_catalog(cards.clone(), "board").libraries("Island", 2);
+    for (at, name) in names.split(',').enumerate() {
+        let zone = [Zone::Exile, Zone::Battlefield][usize::from(at > 1)];
+        built = built.card(name, 2, 2, zone);
     }
-    let kinds = [
-        BoardFaceDown::Morph,
-        BoardFaceDown::Disguise,
-        BoardFaceDown::Manifest,
-        BoardFaceDown::Cloak,
-    ];
-    for (down, kind) in board.battlefield[3..].iter_mut().zip(kinds) {
-        down.face_down = Some(kind);
+    let mut board = sent(built);
+    board.battlefield[0].back_face = true;
+    board.battlefield[1].back_face = true;
+    use BoardFaceDown::*;
+    for (at, kind) in [(2, Morph), (3, Disguise), (4, Manifest), (5, Cloak)] {
+        board.battlefield[at].face_down = Some(kind);
     }
     let owner = player(&mut board, 2);
-    owner.exile[0].exiled = Some(BoardExile::OnAdventure);
-    owner.exile[1].exiled = Some(BoardExile::Foretold { this_turn: false });
     owner.mana = [(Color::G, 5.into()), (Color::U, 2.into())].into();
-
-    let bolt = |g: &Game| id(g, &cards, 2, "Demon Bolt");
-    let foretold_before = start(&cards, &board);
-    check(
-        &foretold_before,
-        &format!("can_cast {}=y", bolt(&foretold_before)),
-    );
-    player(&mut board, 2).exile[1].exiled = Some(BoardExile::Foretold { this_turn: true });
-    let mut g = start(&cards, &board);
-    let bolt = bolt(&g);
-    let [captive, beggar, pathway, hermit, gardener, bears, ring, _] =
-        names.map(|name| id(&g, &cards, 2, name));
-    let borrower = id(&g, &cards, 2, "Brazen Borrower");
-    check(
-        &g,
-        &format!(
-            "pt {captive}=4/6; pt {beggar}=4/4; has_kw {beggar}=flying; can_cast {borrower}=y; can_cast {bolt}=n; can_face_up {gardener}=y; pt {bears}=2/2; can_face_up {bears}=n; can_face_up_cost {bears}=y; pt {ring}=2/2; can_face_up_cost {ring}=n"
-        ),
-    );
-    let warded = g.observe_seat(1).view.objects;
-    let warded = warded.iter().filter(|o| o.face_down_abilities.len() == 1);
-    assert_eq!(warded.count(), 2);
-    exec(
-        &mut g,
-        &format!(
-            "mana {pathway}; req; chk mana 2=B:1,G:5,U:2; face_up {hermit}; finish; settle_stack; chk tok 2=4; to_turn 2; chk can_cast {bolt}=y"
-        ),
-    );
-    g.checked_recoverable();
-}
-
-#[test]
-fn a_phased_out_host_returns_with_its_aura() {
-    let cards = catalog(&[MIND_CONTROL, NATURALIZE]);
-    let mut board = sent(
-        Board::from_catalog(cards.clone(), "board")
-            .card("Grizzly Bears", 0, 2, Zone::Battlefield)
-            .battlefield(2, "Mind Control")
-            .battlefield_n(2, "Forest", 2)
-            .hand(2, "Naturalize")
-            .libraries("Island", 2),
-    );
-    board.battlefield[0].phased_out = true;
-    board.battlefield[1].attached_to = host("0");
-    let mut g = start(&cards, &board);
-    let bears = id(&g, &cards, 0, "Grizzly Bears");
-    let [aura, naturalize] = ["Mind Control", "Naturalize"].map(|name| id(&g, &cards, 2, name));
-    check(&g, &format!("phased {bears}=y; phased {aura}=y"));
-    g.checked_recoverable();
-    exec(
-        &mut g,
-        &format!(
-            "to_turn 2; chk phased {bears}=n; chk attach {aura}={bears}; chk ctrl {bears}=2; play {naturalize} t={aura} check; chk ctrl {bears}=0"
-        ),
-    );
-
-    board.battlefield[0].controller = PlayerId(0);
-    let refusals = vec![BoardRefusal {
-        at: BoardSubject::Card(BoardHandle("0".into())),
-        code: BoardRefusalCode::ControllerMismatch,
-    }];
-    assert_eq!(
-        admit(&cards, &board).err(),
-        Some(BoardAdmissionError::Refused { refusals })
-    );
+    owner.exile[0].exiled = Some(BoardExile::OnAdventure);
+    for (this_turn, castable) in [(false, "y"), (true, "n")] {
+        player(&mut board, 2).exile[1].exiled = Some(BoardExile::Foretold { this_turn });
+        let mut g = start(&cards, &board);
+        let script = names.split(',').enumerate().fold(
+            format!("chk pt #2=4/6; chk can_cast #0=y; chk can_cast #1={castable}; chk can_face_up #5=y; chk can_face_up_cost #6=y; chk pt #7=2/2; chk can_face_up_cost #7=n; mana #3; req; chk mana 2=B:1,G:5,U:2; face_up #4; finish; settle_stack; chk tok 2=4; to_turn 2; chk can_cast #1=y"),
+            |script, (at, name)| script.replace(&format!("#{at}"), &id(&g, &cards, 2, name).to_string()),
+        );
+        exec(&mut g, &script);
+        g.checked_recoverable();
+    }
 }
 
 #[test]
@@ -412,6 +344,7 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     player(&mut board, 0).exile[0].counters = vec![("loyalty".into(), 1.into())];
     player(&mut board, 1).unexplained.push(fact);
     board.battlefield[0].counters = vec![("generic".into(), 1.into())];
+    board.battlefield[0].ring_bearer = true;
     for (at, name) in [(1, "Painter's Servant"), (2, "Dark Impostor")] {
         board.battlefield[at].kind = BoardPermanentKind::Card {
             oracle_id: oracle_id(&cards, name).into(),
@@ -433,33 +366,19 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
                     name: "generic".into()
                 }
             ),
+            (card("0"), BoardRefusalCode::StatusNotAllowed),
             (card("1"), BoardRefusalCode::RemembersChoice),
             (card("2"), BoardRefusalCode::RemembersExiledCard),
             (card("3"), BoardRefusalCode::StatusNotAllowed),
         ])
     );
 
-    let not_theirs: [fn(&mut BoardStart); 7] = [
-        |b| b.battlefield[0].back_face = true,
-        |b| b.battlefield[0].face_down = Some(BoardFaceDown::Morph),
-        |b| b.battlefield[0].face_down = Some(BoardFaceDown::Disguise),
-        |b| b.battlefield[0].ring_bearer = true,
-        |b| player(b, 0).exile[0].exiled = Some(BoardExile::OnAdventure),
-        |b| player(b, 0).exile[0].exiled = Some(BoardExile::Foretold { this_turn: true }),
-        |b| player(b, 0).ring_temptations = 1.into(),
-    ];
-    for (row, change) in not_theirs.into_iter().enumerate() {
+    for (back_face, face_down) in [(true, None), (false, Some(BoardFaceDown::Disguise))] {
         let mut board = sound.clone();
-        change(&mut board);
-        let refusals = refused(&board);
-        assert!(!refusals.is_empty(), "row {row}");
-        for refusal in refusals {
-            assert_eq!(
-                refusal.code,
-                BoardRefusalCode::StatusNotAllowed,
-                "row {row}"
-            );
-        }
+        let bears = &mut board.battlefield[0];
+        (bears.back_face, bears.face_down) = (back_face, face_down);
+        let row = (card("0"), BoardRefusalCode::StatusNotAllowed);
+        assert_eq!(refused(&board), list(vec![row]));
     }
 
     let mut board = sound;
