@@ -1881,6 +1881,8 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             txn.performable(&child, body)?
         }
         Node::Do(verb) if verb.is_evaluated() => txn.evaluated_performable(task, verb)?,
+        // CR 701.34a: zero permanents and players is a legal choice.
+        node if node.proliferate_choice() => true,
         // CR 700.3, 701.20a: before the reveal only existence matters,
         // never a hidden characteristic. Afterwards read the public set.
         node if let Some(pool) = node.pile_source() => !txn
