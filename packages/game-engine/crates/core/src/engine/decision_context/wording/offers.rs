@@ -424,6 +424,11 @@ fn request(frame: &Frame) -> Option<&ReplacementChoice> {
 
 /// CR 614.12c: an anchor-word option is labelled with its printed word.
 pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8) -> Option<String> {
+    if merging(frame) {
+        return merge::PLACES
+            .get(usize::from(index))
+            .map(|place| (*place).into());
+    }
     let Some(ReplacementChoice::Entry {
         spec: EntryChoiceSpec::Anchor { options },
     }) = request(frame)
@@ -433,6 +438,39 @@ pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8)
     options
         .get(usize::from(index))
         .map(|option| option.word.clone())
+}
+
+/// CR 731.3b: the card a merged permanent's order lists at `index`. A
+/// face-down one is unnamed but to the player who may look at it (CR 708.5).
+pub(in crate::engine::decision_context) fn arranged_card(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    index: u8,
+) -> Option<String> {
+    let Frame::ReplacementOrder { order } = &txn.state.rules.frame else {
+        return None;
+    };
+    let request = order.request.as_ref()?;
+    let ReplacementChoice::Arrange { cards, .. } = &request.choice else {
+        return None;
+    };
+    let id = *cards.get(usize::from(index))?;
+    let permanent = txn.current(request.object()?).ok()?;
+    if permanent.face_down_component() == Some(id) && !txn.component_visible(viewer, permanent) {
+        return Some("The face-down card".into());
+    }
+    Some(txn.physical_definition(id.card).ok()?.name.clone())
+}
+
+/// CR 702.140c: `frame` asks where the resolving spell merges.
+pub(super) fn merging(frame: &Frame) -> bool {
+    matches!(
+        frame,
+        Frame::ResolutionChoice {
+            choice: ResolutionChoice::MergePlace,
+            ..
+        }
+    )
 }
 
 pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
@@ -449,6 +487,7 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
             },
             "Choose",
         ),
+        Some(Arrange { .. }) => ("Order the cards. The first goes on top.", "Set order"),
         Some(EntryCopy { .. }) => ("Choose what to copy", "Copy"),
         // CR 616.1: regeneration or a shield counter replaces the destroy.
         Some(Destroy { .. }) => ("Which effect replaces the destroy?", "Apply"),
@@ -462,14 +501,15 @@ pub(in crate::engine::decision_context) fn cast_route(
 ) -> Option<&'static str> {
     use costs::CastRoute::*;
     Some(match route {
-        Resolution | FaceDown | Permission | Ordinary => return None,
+        // CR 702.143a: foretelling is the hand action; the later cast is an
+        // ordinary cast for the foretell cost.
+        Resolution | FaceDown | Permission | Ordinary | Foretell => return None,
         Aftermath => "Aftermath",
         Retrace => "Retrace",
         JumpStart => "Jump-start",
         Escape => "Escape",
         Disturb => "Disturb",
         Flashback => "Flashback",
-        Foretell => "Foretell",
     })
 }
 
@@ -485,6 +525,7 @@ pub(in crate::engine::decision_context) fn cost_name(
         EVOKE_COST => "Evoke",
         DASH_COST => "Dash",
         OVERLOAD_COST => "Overload",
+        MUTATE_COST => "Mutate",
         SPECTACLE_COST => "Spectacle",
         DISTURB_COST => "Disturb",
         _ if cost.terms.is_empty() => "Cast for free",
@@ -1423,7 +1464,7 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
         }
         let mut extras = Some(extras);
         for effect in option.effects {
-            if effect == ManaEffect::Other {
+            if matches!(effect, ManaEffect::RemoveCounters | ManaEffect::Other) {
                 // Every other cost and rider, said once.
                 parts.extend(extras.take().into_iter().flatten());
                 continue;
@@ -1436,7 +1477,7 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
                 ManaEffect::Sacrifice { source: true } => "Sacrifice this".into(),
                 ManaEffect::Sacrifice { .. } => "Sacrifice another".into(),
                 ManaEffect::TapOther => "Tap another".into(),
-                ManaEffect::Other => unreachable!("said above"),
+                ManaEffect::RemoveCounters | ManaEffect::Other => unreachable!("said above"),
             });
         }
         if option.restricted {

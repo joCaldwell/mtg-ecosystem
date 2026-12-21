@@ -1,5 +1,5 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { rollLine } from '@multiverse/game-ui/badges';
+import { DESIGNATED, rollLine } from '@multiverse/game-ui/badges';
 import { COLOR_WORDS } from './live-faces.ts';
 import { apnap, causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
 import { seatHandle, type View } from './live-printings.ts';
@@ -204,8 +204,8 @@ export function designated(lines: Lines, was: ReadonlyMap<string, VisibleObject>
     if (e.kind !== 'object_designated' || !object) continue;
     lines.at = i;
     const { designation: d } = e;
-    if (d === 'goaded') lines.group(e.player, 'Goaded', object);
-    else if (d === 'monstrous') lines.group(e.player, ' became monstrous', object, { subject: true });
+    if (d === 'goaded') lines.group(e.player, DESIGNATED.goaded, object);
+    else if (d === 'monstrous') lines.group(e.player, DESIGNATED.monstrous, object, { subject: true });
     else if (typeof d === 'object') lines.add(e.player, ['Unlocked ', { object, half: d.unlocked.half }]);
   }
   lines.at = undefined;

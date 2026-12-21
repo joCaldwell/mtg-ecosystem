@@ -74,6 +74,36 @@ pub fn turn_history(
         .map(|row| &row.fact)
 }
 
+/// A definition validated once alongside its exact canonical JSON bytes.
+#[derive(Clone)]
+pub struct ValidatedDefinition {
+    definition: Definition,
+    canonical: std::sync::Arc<[u8]>,
+}
+
+impl ValidatedDefinition {
+    /// Validate `definition` and precompute its canonical JSON bytes once.
+    #[track_caller]
+    pub fn new(definition: Definition) -> Self {
+        definition.validate().expect("valid witness definition");
+        let bytes = canonical(&definition)
+            .expect("canonical witness definition")
+            .into_bytes();
+        Self {
+            definition,
+            canonical: std::sync::Arc::from(bytes),
+        }
+    }
+
+    pub fn definition(&self) -> &Definition {
+        &self.definition
+    }
+
+    pub fn into_definition(self) -> Definition {
+        self.definition
+    }
+}
+
 /// A validated, digested catalog shared immutably across test scenarios.
 /// Construction validates and hashes once; callers can only read or clone the
 /// inner `Catalog`, so one test can never mutate a shared catalog.
@@ -91,6 +121,93 @@ impl PreparedCatalog {
             catalog: std::sync::Arc::new(catalog),
             digest,
         }
+    }
+
+    fn from_validated_with_digest(catalog: Catalog, digest: String) -> Self {
+        assert!(
+            catalog.schema_version == CURRENT_IR_VERSION
+                && catalog.rules_edition == RULES_EDITION
+                && catalog.rules_sha256 == RULES_SHA256,
+            "unsupported IR version or rules snapshot"
+        );
+        assert!(
+            catalog
+                .definitions
+                .windows(2)
+                .all(|w| w[0].oracle_id < w[1].oracle_id),
+            "catalog is not canonically ordered"
+        );
+        Self {
+            catalog: std::sync::Arc::new(catalog),
+            digest,
+        }
+    }
+
+    /// Merge already-validated definitions (with their precomputed canonical JSON
+    /// bytes) into `FixtureCatalog::Witness` without re-validating or
+    /// re-serializing the 58 base definitions.
+    pub fn merge_witness_validated(defs: impl IntoIterator<Item = ValidatedDefinition>) -> Self {
+        use std::sync::{Arc, OnceLock};
+        struct WitnessBase {
+            entries: Vec<(Definition, Arc<[u8]>)>,
+            suffix: Box<[u8]>,
+        }
+        static BASE: OnceLock<WitnessBase> = OnceLock::new();
+        let base = BASE.get_or_init(|| {
+            let cat = FixtureCatalog::Witness.get();
+            let entries: Vec<_> = cat
+                .definitions
+                .iter()
+                .map(|d| {
+                    (
+                        d.clone(),
+                        Arc::<[u8]>::from(canonical(d).unwrap().into_bytes()),
+                    )
+                })
+                .collect();
+            let suffix = format!(
+                "],\"rules_edition\":{},\"rules_sha256\":{},\"schema_version\":{}}}",
+                canonical(&cat.rules_edition).unwrap(),
+                canonical(&cat.rules_sha256).unwrap(),
+                cat.schema_version,
+            )
+            .into_bytes()
+            .into_boxed_slice();
+            let mut sink = Sha256Sink::new();
+            sink.update(b"{\"definitions\":[");
+            for (i, (_, bytes)) in entries.iter().enumerate() {
+                if i != 0 {
+                    sink.update(b",");
+                }
+                sink.update(bytes);
+            }
+            sink.update(&suffix);
+            assert_eq!(sink.finalize_hex(), digest(cat).unwrap());
+            WitnessBase { entries, suffix }
+        });
+        let mut entries = base.entries.clone();
+        for validated in defs {
+            entries.retain(|(existing, _)| existing.oracle_id != validated.definition.oracle_id);
+            entries.push((validated.definition, validated.canonical));
+        }
+        entries.sort_by(|(a, _), (b, _)| a.oracle_id.cmp(&b.oracle_id));
+        let mut sink = Sha256Sink::new();
+        sink.update(b"{\"definitions\":[");
+        for (i, (_, bytes)) in entries.iter().enumerate() {
+            if i != 0 {
+                sink.update(b",");
+            }
+            sink.update(bytes);
+        }
+        sink.update(&base.suffix);
+        let template = FixtureCatalog::Witness.get();
+        let catalog = Catalog {
+            schema_version: template.schema_version,
+            rules_edition: template.rules_edition.clone(),
+            rules_sha256: template.rules_sha256.clone(),
+            definitions: entries.into_iter().map(|(d, _)| d).collect(),
+        };
+        Self::from_validated_with_digest(catalog, sink.finalize_hex())
     }
 
     pub fn catalog(&self) -> &Catalog {

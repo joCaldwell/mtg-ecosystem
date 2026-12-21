@@ -2341,6 +2341,10 @@ impl Strategy<'_> {
         d: &Definition,
         ability: usize,
     ) -> Option<Action<Viewer>> {
+        // CR 702.140e: a merged permanent's abilities have no one card's index.
+        if !o.merged.is_empty() {
+            return None;
+        }
         let a = &d.activated[ability];
         let in_zone = match a.functioning_zone {
             FunctioningZone::Battlefield => super::in_play(o),
@@ -2560,7 +2564,8 @@ impl Strategy<'_> {
                 else {
                     return false;
                 };
-                let Some(vehicle) = v.objects.iter().find(|o| o.handle == *object) else {
+                let mut own = v.objects.iter().filter(|o| o.merged.is_empty());
+                let Some(vehicle) = own.find(|o| o.handle == *object) else {
                     return false;
                 };
                 if (!vehicle.attack_ready && !vehicle.has_keyword_ability(KeywordAbility::Haste))

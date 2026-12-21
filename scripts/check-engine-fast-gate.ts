@@ -313,6 +313,7 @@ const HARNESS_PRIORITY: Record<string, number> = {
   recovery: 80,
   rules: 70,
   host: 60,
+  mtg_env: 55,
   mtg_compiler: 40,
 };
 

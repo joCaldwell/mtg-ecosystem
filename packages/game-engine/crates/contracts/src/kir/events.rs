@@ -137,6 +137,8 @@ pub enum ObjectStatus {
     Designated(ObjectDesignation),
     /// CR 717.2a: the source became this level.
     ClassLevel(u8),
+    /// CR 702.140d: a mutating creature spell merged with the source.
+    Mutated,
 }
 
 /// One event an ordinary triggered ability triggers on (CR 603.2).

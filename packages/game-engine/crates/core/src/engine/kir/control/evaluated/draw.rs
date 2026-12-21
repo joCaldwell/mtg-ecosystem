@@ -291,6 +291,7 @@ fn record_draw(
             let movement = movement.as_ref().ok_or("missing completed draw movement")?;
             result.amount.as_mut().expect("draw projection").add(&one);
             result.objects.push(ResultObject {
+                components: Vec::new(),
                 prior: movement.previous,
                 successor: Some(movement.successor),
                 controller_before: controller_before.ok_or("missing draw prior controller")?,

@@ -83,21 +83,33 @@ fn saved_targets_match_program(txn: &RulesTxn) -> Result<(), String> {
 
 impl Game {
     pub(crate) fn read_snapshot(prepared: Prepared, json: &str) -> Result<(Self, String), String> {
-        Self::admit_decoded_snapshot(prepared, strict_read_for_build(json, build_id())?)
+        Self::read_snapshot_shared(Arc::new(prepared), json)
+    }
+    pub(crate) fn read_snapshot_shared(
+        prepared: Arc<Prepared>,
+        json: &str,
+    ) -> Result<(Self, String), String> {
+        Self::admit_decoded_snapshot_shared(prepared, strict_read_for_build(json, build_id())?)
     }
     pub(crate) fn read_snapshot_from_reader<R: std::io::Read + std::io::Seek>(
         prepared: Prepared,
         source: &mut R,
     ) -> Result<(Self, String), String> {
-        Self::admit_decoded_snapshot(
+        Self::read_snapshot_from_reader_shared(Arc::new(prepared), source)
+    }
+    pub(crate) fn read_snapshot_from_reader_shared<R: std::io::Read + std::io::Seek>(
+        prepared: Arc<Prepared>,
+        source: &mut R,
+    ) -> Result<(Self, String), String> {
+        Self::admit_decoded_snapshot_shared(
             prepared,
             strict_read_seekable_for_build(source, build_id())?,
         )
     }
     // Exactly one typed verification body for string and seekable input. No
     // RulesTxn is returned before unchanged identity/hash/invariant checks pass.
-    pub(in crate::engine) fn admit_decoded_snapshot(
-        prepared: Prepared,
+    pub(in crate::engine) fn admit_decoded_snapshot_shared(
+        prepared: Arc<Prepared>,
         s: Snapshot,
     ) -> Result<(Self, String), String> {
         if s.snapshot_version != crate::formats::SNAPSHOT_VERSION
@@ -112,7 +124,7 @@ impl Game {
             sampled_history_origin: None,
             opening_library_sizes: prepared.config.initial_library_sizes(),
             card_index: RulesTxn::card_index(&prepared.catalog, &s.state.rules.cards),
-            prepared: Arc::new(prepared),
+            prepared,
             state: s.state,
             trace: s.trace,
             cast_reversals: 0,

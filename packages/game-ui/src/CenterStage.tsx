@@ -358,10 +358,10 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   const noted = stacked && !(choose ? choose.ids : listed.flatMap(([, ids]) => ids)).every((id) => told(card(id)));
 
   const asMenu = rows.length > PICK_BUTTONS || (trio && menus);
-  const item = (id: string, row: LibraryRow | null, index: number, lower: boolean, split: boolean) => {
+  const item = (id: string, row: LibraryRow | null, index: number, lower: boolean) => {
     const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && !whole && rows.length > 1;
     const chosen = !!choose?.chosen.includes(whole ? row!.id : id), off = !!choose?.off?.has(id), line = noted ? stackLine(shown) : null, describedBy = choose && noted ? `${notes}${id}` : undefined;
-    return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined} data-split={split || undefined}
+    return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined} data-off={off || undefined}>
       {row && !fixed && !grouped && <span className={styles.place} data-stage-words="">{place(row, index)}</span>}
       <button type="button" className={styles.card} data-face="" data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
@@ -409,18 +409,18 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
     {detail && <p className={styles.detail} data-stage-words=""><PlayManaText text={detail} /></p>}
     {grouped ? <div className={styles.row} role="group" aria-label={title} data-grouped="" {...(whole ? { tabIndex: -1, onKeyDown: groupKey } : {})}>
       {listed.map(([row, ids], r) => <div key={row.id} className={styles.group} data-stage-group="" role="group" aria-label={`${row.label}, ${ids.length} card${ids.length === 1 ? '' : 's'}`}
-        data-lower={r > 0 || undefined} data-split={r > 0 || undefined} data-whole={whole || undefined} data-chosen={choose?.chosen.includes(row.id) || undefined}
+        data-lower={r > 0 || undefined} data-whole={whole || undefined} data-chosen={choose?.chosen.includes(row.id) || undefined}
         onClick={whole ? (e) => { toggle(row.id); e.currentTarget.parentElement!.focus({ preventScroll: true }); } : undefined}>
         <span className={styles.groupTitle} data-stage-words="" aria-hidden="true">{row.label}<span>{ids.length}</span></span>
         <div className={styles.groupCards}>
-          {ids.length ? ids.map((id, i) => item(id, row, i, r > 0, false)) : <span className={styles.empty}>Empty</span>}
+          {ids.length ? ids.map((id, i) => item(id, row, i, r > 0)) : <span className={styles.empty}>Empty</span>}
         </div>
         {whole && <span className={styles.pick} data-stage-words="">
           <button type="button" aria-pressed={choose!.chosen.includes(row.id)} aria-label={`Choose ${row.label}`} aria-keyshortcuts={row.key.toUpperCase()} disabled={busy}><Word word="Choose" /></button>
         </span>}
       </div>)}
     </div> : <div className={styles.row} role="group" aria-label={title}>
-      {choose ? choose.ids.map((id) => item(id, null, 0, false, false)) : listed.flatMap(([row, ids], r) => ids.map((id, i) => item(id, row, i, r > 0, r > 0 && i === 0 && listed.slice(0, r).some(([, before]) => before.length > 0))))}
+      {choose ? choose.ids.map((id) => item(id, null, 0, false)) : listed.flatMap(([row, ids], r) => ids.map((id, i) => item(id, row, i, r > 0)))}
     </div>}
     <span className={styles.said} role="status" aria-live="polite">{said}</span>
     {ghost && drag && <span className={`${styles.card} ${styles.ghost}`} aria-hidden="true" data-ghost={drag.id}

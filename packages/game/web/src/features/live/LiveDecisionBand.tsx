@@ -33,7 +33,7 @@ export interface LiveDecisionBandInput extends DecisionRowInput {
   readonly setSpaceHeld: Dispatch<SetStateAction<string | null>>;
   readonly unseen: RefObject<boolean>;
   readonly hold: () => void;
-  /** The action a payment pays for (usePayingFor), named in its strip over core's "Payment". */
+  /** The action a payment pays for (usePayingFor), named in its strip over core's name for the payment. */
   readonly payingFor: string | null;
 }
 

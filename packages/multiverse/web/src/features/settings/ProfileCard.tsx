@@ -1,15 +1,16 @@
 // What anyone sees at /u/<handle> (contract §18.5): the chosen name and
 // artwork. Kept apart from About you, which agents read (§6).
 
-import { lazy, Suspense, useId, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useId, useState } from "react";
 import { api } from "../../api/client.ts";
 import { href } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { artCredit, type CreditedArt } from "../../domain/art.ts";
-import { Avatar, DeckArt } from "../../mtg/index.ts";
-import { Button, ErrorLine, Field, Row, Stack, Text, TextField } from "../../ui/index.ts";
+import { Avatar, DeckArt, DeckThumbnail } from "../../mtg/index.ts";
+import { Button, ButtonLink, ErrorLine, Field, Row, Stack, Text, TextField } from "../../ui/index.ts";
 import { useSettingsAutosave } from "./useSettingsAutosave.ts";
+import styles from "./ProfileCard.module.css";
 
 const ProfileArtPicker = lazy(() => import("./ProfileArtPicker.tsx").then(m => ({ default: m.ProfileArtPicker })));
 
@@ -39,12 +40,20 @@ export function ProfileCard() {
     },
   });
   const nameInvalid = nameChecked && name.value.text.trim() === "";
-  return <section id="profile"><Stack gap={4}>
+  const display = name.value.text.trim() || user.display_name;
+  const identity = <div className={styles.identity}>
+    <Avatar art={user.avatar ?? user.default_avatar} name={display} />
+    <div><strong>{display}</strong>@{user.handle}</div>
+  </div>;
+  return <section id="profile" className={styles.profile}><Stack gap={5}>
     <Row gap={3} wrap align="center" justify="between">
       <Text as={phone ? "h1" : "h2"} size="lg" weight="bold">Public profile</Text>
-      <a href={href({ page: "user", handle: user.handle })}>View profile</a>
+      <ButtonLink size={phone ? "touch" : "md"} href={href({ page: "user", handle: user.handle })}>View profile <span aria-hidden="true">→</span></ButtonLink>
     </Row>
-    <Field label="Display name" hint={user.name_chosen ? undefined : "Editing your display name makes it public."}>
+    {user.banner ? <DeckArt cards={[user.banner]} variant="banner" priority="high" named>
+      <div className={styles.glass}>{identity}</div>
+    </DeckArt> : identity}
+    <Field className={styles.name} label="Display name" hint={user.name_chosen ? undefined : "Editing your display name makes it public."}>
       <TextField value={name.value.text} maxLength={NAME_LENGTH} autoComplete="nickname" required
         invalid={nameInvalid} aria-describedby={nameInvalid || name.error ? nameErrorId : undefined}
         onFocus={name.focus} onBlur={() => { setNameChecked(true); name.blur(); }}
@@ -79,18 +88,15 @@ function ProfileArtSetting({ slot }: { slot: "avatar" | "banner" }) {
   });
   const chosen = selection.value?.art;
   const face = chosen ?? user.default_avatar;
-  return <Stack gap={3}>
-    <Text as="h3" weight="bold">{label}</Text>
-    {slot === "avatar" ? <Row gap={5} align="center">
-      <span style={{ "--avatar-size": "4rem" } as CSSProperties}><Avatar art={face} name={user.display_name} /></span>
-      <Stack gap={1}>
-        {!chosen && <Text tone="muted">Uses your newest public deck’s commander or your initial.</Text>}
-        {face && <Text size="sm">{artCredit(face, false)}</Text>}
-      </Stack>
-    </Row> : chosen
-      ? <div style={{ "--art-feature-height": "9rem" } as CSSProperties}><DeckArt cards={[chosen]} variant="banner" named /></div>
-      : <Text tone="muted">No banner yet.</Text>}
-    <Row gap={2} wrap>
+  return <div className={styles.art}>
+    <div>
+      <Text as="h3" weight="bold">{label}</Text>
+      {slot === "avatar" && !chosen && <Text as="p" size="sm" tone="muted">Uses your newest public deck’s commander or your initial.</Text>}
+      {slot === "avatar" && face && <Text as="p" size="sm" tone="muted">{artCredit(face, false)}</Text>}
+    </div>
+    <Row gap={3} wrap align="center">
+      {slot === "avatar" ? <Avatar art={face} name={user.display_name} />
+        : chosen && <DeckThumbnail cards={[chosen]} className={styles.thumbnail} />}
       <Button size={size} onClick={() => setPicking(true)}>{chosen ? "Change" : "Choose"} {slot}</Button>
       {chosen && <Button size={size} variant="ghost" onClick={() => selection.edit(null, true)}>
         {slot === "avatar" ? "Use default avatar" : "Remove banner"}
@@ -99,5 +105,5 @@ function ProfileArtSetting({ slot }: { slot: "avatar" | "banner" }) {
     {selection.error && <ErrorLine action={{ label: "Try again", onAction: selection.flush }}>{selection.error}</ErrorLine>}
     {picking && <Suspense fallback={null}><ProfileArtPicker slot={slot} onClose={() => setPicking(false)}
       onPick={choice => { selection.edit(choice, true); setPicking(false); }} /></Suspense>}
-  </Stack>;
+  </div>;
 }

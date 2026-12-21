@@ -47,6 +47,9 @@ pub struct HistoryAppearance {
     /// CR 707.2: `ObjectBefore::copy`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy: Option<CopiedValues>,
+    /// CR 731.2: `ObjectBefore::merged`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<ObjectId>,
     pub characteristics: Characteristics,
 }
 
@@ -59,6 +62,7 @@ impl From<&ObjectBefore> for HistoryAppearance {
             transforms: facts.transforms,
             face_down: facts.face_down,
             copy: facts.copy.clone(),
+            merged: facts.merged.clone(),
             characteristics: facts.characteristics.clone(),
         }
     }
@@ -191,7 +195,17 @@ pub(super) fn payments(
         if values.card.is_none() {
             return Ok(Quantity::zero());
         }
-        values.key()?
+        if object.merged.is_empty() {
+            values.key()?
+        } else {
+            // CR 400.7d, 702.140e: a merged permanent's receipt is that of
+            // the spell that became it, read by that component's abilities.
+            let own = copiable_identity::ValuesKey::printed(object.id.card, object.face());
+            if !values.has_values(own) {
+                return Ok(Quantity::zero());
+            }
+            own
+        }
     };
     if txn
         .state
@@ -291,7 +305,8 @@ pub struct ExilingInstruction {
     pub cursor: u32,
     pub source_block: u32,
     pub source: ObjectId,
-    pub successor: ObjectId,
+    /// CR 731.3c: every object the permanent became in exile.
+    pub successors: Vec<ObjectId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -692,7 +707,7 @@ fn left_battlefield_this_turn(txn: &RulesTxn, object: ObjectId) -> Result<bool, 
                 to: Some(Zone::Graveyard { .. }),
                 appearance,
                 ..
-            } if appearance.object.is_some_and(|prior| {
+            } if appearance.components().iter().any(|prior| {
                 prior.card == current.id.card
                     && prior.incarnation.checked_add(1) == Some(current.id.incarnation)
             }))
@@ -735,13 +750,16 @@ fn source_successor(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Obje
                     prior.card == source.card && prior.incarnation == source.incarnation
                 }) =>
                 {
-                    Some((event.occurrence.batch, *state_based))
+                    let several = !appearance.merged.is_empty();
+                    Some((event.occurrence.batch, *state_based, several))
                 }
                 _ => None,
             });
     Ok(match departure {
-        Some((batch, _)) if batch == trigger.batch => Some(successor),
-        Some((batch, true)) if batch > trigger.batch => Some(successor),
+        // CR 731.3c: a merged permanent has several.
+        Some((_, _, true)) => return Err("one successor of a merged permanent".into()),
+        Some((batch, ..)) if batch == trigger.batch => Some(successor),
+        Some((batch, true, _)) if batch > trigger.batch => Some(successor),
         _ => None,
     })
 }
@@ -1076,11 +1094,14 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                                 || *to != Some(Zone::Exile)
                                 || origin.stack_id.0 >= rules.next_stack_id
                                 || !rules.cards.contains_key(&origin.source.card)
-                                || !appearance.object.is_some_and(|prior| {
-                                    prior.card == origin.successor.card
-                                        && prior.incarnation.checked_add(1)
-                                            == Some(origin.successor.incarnation)
-                                        && origin.successor.face.is_front()
+                                || origin.successors.len() != appearance.components().len()
+                                || !origin.successors.iter().all(|successor| {
+                                    successor.face.is_front()
+                                        && appearance.components().iter().any(|prior| {
+                                            prior.card == successor.card
+                                                && prior.incarnation.checked_add(1)
+                                                    == Some(successor.incarnation)
+                                        })
                                 }))
                         {
                             return Err("snapshot history exiling instruction invariant".into());
@@ -1407,12 +1428,13 @@ fn record_cast_history(
                 face: origin.face,
             };
             let facts = txn.mana_producer_facts(source)?;
+            let (key, ability) = txn
+                .copiable_values(facts.view())?
+                .origin(copiable_identity::AbilityList::Triggered, ability)?;
             spend_triggers.push(SpendTriggerUnits {
                 end,
                 source,
-                key: txn
-                    .fact_key(&facts)?
-                    .ok_or("mana-spent trigger from face-down values")?,
+                key,
                 ability,
             });
         }

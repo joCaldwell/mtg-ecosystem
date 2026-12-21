@@ -1,4 +1,4 @@
-import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, PREPARED, printedStats, RING_BEARER, classLevelMark, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
+import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, fusedHalves, goadedBadge, MONSTROUS, PREPARED, printedStats, RING_BEARER, classLevelMark, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayDoor, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayStackTarget, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
@@ -75,7 +75,7 @@ export function publicNames(view: PlaytestView): (id: string) => string {
     if (!o) return "a card";
     const n = down.get(id);
     if (n) return `Face-down ${n}`;
-    return faceOf(s.cards[o.oracle_id], o.face).name || NAMELESS;
+    return o.fused ? shownFaces(s.cards[o.oracle_id], o).face.name : faceOf(s.cards[o.oracle_id], o.face).name || NAMELESS;
   };
 }
 
@@ -92,6 +92,17 @@ function playFace(card: TableCard, face: number): PlayFace {
 }
 /** Every printed face of a card; a one-faced card has just the card. */
 const playFaces = (card: TableCard): PlayFace[] => (card.faces.length ? card.faces : [card]).map((_, i) => playFace(card, i));
+/** The face an object shows and the one its preview turns to: a fused spell
+ * shows both halves (CR 702.102b) and has none left to turn to. */
+export function shownFaces(card: TableCard, obj: Pick<TableObject, "face" | "fused">): ReturnType<typeof facePair> {
+  const faces = playFaces(card), pair = facePair(faces, obj.face);
+  return obj.fused ? { face: { ...pair.face, ...fusedHalves(faces) }, otherFace: null } : pair;
+}
+/** Repeated lines once each, counted: "Multikicker {1} ×2". */
+export const counted = (lines: readonly string[]): string[] => [...new Set(lines)].map((line) => {
+  const n = lines.filter((other) => other === line).length;
+  return n > 1 ? `${line} ×${n}` : line;
+});
 
 /** The shared counter badge, named as the playtest model names its kinds. */
 export function counterBadge(key: string, value: number, adjustable: boolean): PlayBadge {
@@ -222,16 +233,19 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     if (obj.foretold) marks.push(foretoldMark(obj.foretold.turn, f.turn !== obj.foretold.turn || f.active !== obj.foretold.seat));
     if (onField && obj.damage) marks.push(damageBadge(obj.damage));
     if (onField && obj.blocking) marks.push(blockingBadge(obj.blocking.map(nameOf)));
+    // Recorded by hand, never enforced (CR 701.15, 701.37b, 717.2b, 723.3a).
+    if (onField && obj.monstrous) marks.push(MONSTROUS);
     const bearer = onField && bearers.has(id);
     if (bearer) marks.push(RING_BEARER);
-    // Recorded by hand, never enforced (CR 717.2b, 723.3a).
     if (onField && obj.class_level) marks.push(classLevelMark(obj.class_level));
     if (onField && obj.prepared) marks.push(PREPARED);
+    const goaded = onField && obj.goaded ? goadedBadge(obj.goaded.map((seat) => seatName(view, seat))) : null;
+    if (goaded) marks.push(goaded);
     // Last, so it folds first.
     const tax = obj.role === "commander" ? commanderTaxMark(commanderTax(obj)) : null;
     if (tax) marks.push(tax);
     const down = onField && obj.face_down;
-    const faces = down ? null : facePair(playFaces(tc), obj.face);
+    const faces = down ? null : shownFaces(tc, obj);
     // A Room's doors locked by hand (CR 709.5), the same mark as live.
     const doors = onField && !down && obj.locked && tc?.faces.length === 2
       ? tc.faces.map((face, i): PlayDoor => ({ name: face.name, locked: obj.locked!.includes(i ? "right" : "left"), ...(face.mana_cost ? { cost: face.mana_cost } : {}) })) as [PlayDoor, PlayDoor]
@@ -242,10 +256,17 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const entered = onField && obj.entered?.turn === f.turn && obj.entered.seat === f.active;
     // Another seat's card this seat controls, as recorded (CR 108.3).
     const owned = onField && obj.owner !== obj.controller;
+    // Modes, X and costs, in the live client's order and words.
+    const lines = zone !== "stack" ? [] : [...(obj.ability?.copy || obj.copy ? ["Copy"] : []), ...(obj.modes ?? []).map((mode) => `Mode: ${mode}`),
+      ...(obj.x === undefined ? [] : [`X = ${obj.x}`]), ...counted(obj.costs ?? [])];
     const facts = [
+      obj.fused ? "Both halves cast" : null,
+      ...lines,
       // Shown, never enforced (CR 302.6).
       entered ? "Entered this turn" : null,
+      onField && obj.monstrous ? MONSTROUS.label : null,
       bearer ? RING_BEARER.label : null,
+      goaded ? goaded.label : null,
       owned ? `Owned by ${obj.owner ? seatName(view, obj.owner) : "you"}` : null,
       host ? `Attached to ${nameOf(host)}` : null,
       enchants !== undefined ? `Attached to ${seatName(view, enchants)}` : null,
@@ -294,14 +315,14 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // so no free-text name can collide with another field.
       stackKey: onField && !bearer && !host && enchants === undefined && !tucked.length && obj.role === "card" && !manual && !down
         ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
-          obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, !!obj.prepared, obj.class_level ?? 1, obj.locked ?? [], Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
+          obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, !!obj.prepared, obj.class_level ?? 1, obj.locked ?? [], obj.goaded ?? [], !!obj.monstrous, Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
       // On the stack it wears its controller's colour; you are seat 0.
       ...(zone === "stack" ? { onStack: { tone: obj.controller, controller: seatName(view, obj.controller), ...(obj.ability ? { ability: true } : {}),
         // A copied ability says so, as a live spell copy does (CR 707.10).
         ...(obj.ability?.copy || obj.copy ? { copy: true } : {}),
-        lines: [...(obj.ability?.copy || obj.copy ? ["Copy"] : []), ...(obj.modes ?? []).map((mode) => `Mode: ${mode}`)],
+        lines,
         ...(obj.ability ? { kind: obj.ability.kind === "activated" ? "ability" as const : "trigger" as const } : {}),
         ...(obj.targets ? { targets: obj.targets.map(stackTarget) } : {}) } } : {}),
     };
@@ -312,7 +333,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     if (obj.ability) {
       const source = playFace(tc, obj.face), activated = obj.ability.kind === "activated";
       return { ...shown, face: { name: `${source.name}: ${activated ? "ability" : "trigger"}`, image: source.image, art, manaCost: null,
-        typeLine: activated ? "Activated ability" : "Triggered ability", text: obj.ability.text, stats: null }, otherFace: null, facts: [],
+        typeLine: activated ? "Activated ability" : "Triggered ability", text: obj.ability.text, stats: null }, otherFace: null, facts: lines,
         ...(shown.onStack ? { onStack: { ...shown.onStack, name: source.name } } : {}) };
     }
     if (art) return { ...shown, face: { ...shown.face, art } };

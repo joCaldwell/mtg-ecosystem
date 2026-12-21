@@ -277,7 +277,7 @@ fn settle_creator(
                 }
             }
             TokenChange::Substitute { recipe } => {
-                let replaced_by = Some(txn.values_key(chosen.key.source)?);
+                let replaced_by = Some(txn.static_origin(chosen.key.source, chosen.key.ability)?.0);
                 for &index in &matching {
                     rows[index].spec = TokenCreationSpec::Recipe {
                         token: recipe.clone(),
@@ -311,7 +311,7 @@ fn settle_creator(
                     count,
                     tapped: false,
                     attacking: None,
-                    replaced_by: Some(txn.values_key(chosen.key.source)?),
+                    replaced_by: Some(txn.static_origin(chosen.key.source, chosen.key.ability)?.0),
                 });
             }
         }

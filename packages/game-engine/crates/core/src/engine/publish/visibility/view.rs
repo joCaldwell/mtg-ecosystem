@@ -57,10 +57,11 @@ impl RulesTxn {
         &self,
         viewer: PlayerId,
         index: &ProjectionIndex,
+        cores: &ObjectCores,
         effects: &[EffectKey],
         visible: &[&Object],
     ) -> Result<PermittedView, String> {
-        permitted_view(self, viewer, index, effects, visible)
+        permitted_view(self, viewer, index, cores, effects, visible)
     }
 
     /// One viewer's view, built as it is stored. Rows are projected in handle
@@ -344,6 +345,7 @@ fn permitted_view(
     txn: &RulesTxn,
     viewer: PlayerId,
     index: &ProjectionIndex,
+    cores: &ObjectCores,
     effects: &[EffectKey],
     visible: &[&Object],
 ) -> Result<PermittedView, String> {
@@ -355,7 +357,7 @@ fn permitted_view(
     }
     for object in visible {
         let object: VisibleObject =
-            txn.project_visible_object(viewer, object, Some(index), None)?;
+            txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
         if object.zone == Zone::Exile {
             view.players[object.owner.0 as usize]
                 .exile
@@ -408,6 +410,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         attack_ready: _,
         oracle_id: _,
         copied_oracle_id: _,
+        merged: _,
         owner: _,
         controller: _,
         zone: _,

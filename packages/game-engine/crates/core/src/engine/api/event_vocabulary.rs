@@ -41,6 +41,13 @@ pub enum ProposedEvent {
         object: ObjectId,
         change: mtg_contracts::kir::FaceChange,
     },
+    /// CR 702.140c, 731.2: the resolving `spell` merges over or under
+    /// `object`.
+    Mutate {
+        object: ObjectId,
+        spell: ObjectId,
+        over: bool,
+    },
 
     Mill {
         player: PlayerId,
@@ -305,6 +312,19 @@ pub struct MoveOutcome {
     pub destination: Zone,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redirect: Option<ZoneRedirect>,
+    /// CR 731.3: every object a merged permanent became as it left, itself
+    /// included, first on top; empty for any other object.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<ComponentMove>,
+}
+
+/// CR 731.3: one of the objects a merged permanent was, and what it became.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentMove {
+    pub previous: ObjectId,
+    pub successor: ObjectId,
+    pub destination: Zone,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -460,6 +480,12 @@ pub enum Event {
     },
     AbilityCompleted {
         stack_id: StackId,
+    },
+    /// CR 702.140d, 731.2: `component` merged over or under `object`.
+    Mutated {
+        object: ObjectId,
+        component: ObjectId,
+        over: bool,
     },
     GameDrawn,
     PlayerDeparted {

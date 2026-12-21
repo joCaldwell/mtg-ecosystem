@@ -6,17 +6,16 @@
 pub mod scenario;
 use mtg_compiler::CompileResult;
 use mtg_contracts::{
-    Catalog, Definition,
+    Catalog, Definition, HybridOutcome, HybridPayment,
     kir::{Tiers, definition_tiers},
 };
-use mtg_contracts::{HybridOutcome, HybridPayment};
 use mtg_core::testkit::{
-    Board, Candidate, Decision, FixtureCatalog, PreparedCatalog, Rules, Space,
+    Board, Candidate, Decision, FixtureCatalog, PreparedCatalog, Rules, Space, ValidatedDefinition,
 };
 pub use scenario::{check, exec, reject_forged, run, run_cases, setup};
 use std::{
     collections::HashMap,
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 /// The header for the exact rows in the current fixture directory.
@@ -44,29 +43,31 @@ macro_rules! record {
     };
 }
 
-/// Compile a frozen witness row under the current header, memoized per process.
-fn compile_pinned(raw: &str) -> CompileResult {
-    type Cache = Mutex<HashMap<String, CompileResult>>;
+/// Lower, validate, and canonicalize a frozen witness row once per process.
+#[track_caller]
+fn lower_validated(raw: &str) -> ValidatedDefinition {
+    type Cache = Mutex<HashMap<String, Arc<OnceLock<ValidatedDefinition>>>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some(hit) = cache.lock().unwrap().get(raw) {
-        return hit.clone();
-    }
-    // Compile outside the lock; a concurrent duplicate is identical.
-    let result = mtg_compiler::compile_frozen_witness(CURRENT_MANIFEST, raw);
-    cache.lock().unwrap().insert(raw.to_owned(), result.clone());
-    result
+    let slot = {
+        let mut map = CACHE.get_or_init(Default::default).lock().unwrap();
+        map.entry(raw.to_owned())
+            .or_insert_with(|| Arc::new(OnceLock::new()))
+            .clone()
+    };
+    slot.get_or_init(|| {
+        let result = mtg_compiler::compile_frozen_witness(CURRENT_MANIFEST, raw);
+        let CompileResult::Lowered { definition } = result else {
+            panic!("frozen witness failed to lower: {result:?}");
+        };
+        ValidatedDefinition::new(*definition)
+    })
+    .clone()
 }
 
 /// Lower and validate a frozen fixture row under its pinned manifest.
 #[track_caller]
 pub fn lower(raw: &str) -> Definition {
-    let result = compile_pinned(raw);
-    let CompileResult::Lowered { definition } = result else {
-        panic!("frozen witness failed to lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
+    lower_validated(raw).into_definition()
 }
 
 /// Lower a frozen fixture row and assert its exact execution `Tiers`.
@@ -118,13 +119,19 @@ pub(crate) fn prepared_catalog(raws: &[&str], executes_only: bool) -> PreparedCa
         return hit.clone();
     }
     let defs = raws.iter().map(|raw| {
+        let validated = lower_validated(raw);
         if executes_only {
-            lower_tiers(raw, Tiers::EXECUTES)
-        } else {
-            lower(raw)
+            let def = validated.definition();
+            assert_eq!(
+                definition_tiers(def).unwrap(),
+                Tiers::EXECUTES,
+                "{}",
+                def.name
+            );
         }
+        validated
     });
-    let built = PreparedCatalog::new(merge_witness_defs(defs));
+    let built = PreparedCatalog::merge_witness_validated(defs);
     cache.lock().unwrap().insert(key, built.clone());
     built
 }

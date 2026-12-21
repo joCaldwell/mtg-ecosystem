@@ -176,6 +176,8 @@ pub(super) fn entry_origin(
 }
 
 pub(super) const WARD_LABEL: &str = "Ward {2}";
+/// CR 708.2a, 708.4: a face-down spell has no name, for any seat.
+pub(super) const SPELL_LABEL: &str = "Face-down spell";
 
 impl FaceDown {
     /// CR 113.7a: the frozen ability survives both turn-up and departure.
@@ -190,22 +192,41 @@ impl FaceDown {
             .ok_or_else(|| "invalid face-down trigger".into())
     }
 
-    /// CR 707.2-3: follow token copies through their saved original values.
-    pub(super) fn ability_origin(txn: &RulesTxn, live: &Object) -> Result<Option<Self>, String> {
+    /// The face-down values that give `live` its triggered ability `index`,
+    /// and its index among them; none for one a card or token prints.
+    /// CR 707.2-3: follow token copies through their saved original values,
+    /// and a merged permanent to the ability's component (CR 702.140e).
+    pub(super) fn ability_origin(
+        txn: &RulesTxn,
+        live: &Object,
+        mut index: u32,
+    ) -> Result<Option<(Self, u32)>, String> {
+        use copiable_identity::{AbilityList, ComponentValues, CopiableView};
         let mut card = live.id.card;
         let mut down = live.face_down;
         let mut copy = txn.effective_copy(live);
+        let mut view = CopiableView::Live(live.id);
         for _ in 0..=txn.state.rules.tokens.len() {
             if let Some(origin) = Self::values(down, copy) {
-                return Ok(Some(origin));
+                return Ok(Some((origin, index)));
             }
-            if let Some(CopiedValues::Card { key, .. }) = copy {
-                card = key.card();
+            match copy {
+                Some(CopiedValues::Card { key, .. }) => card = key.card(),
+                Some(CopiedValues::Merged { .. }) => {
+                    let values = txn.copiable_values(view)?;
+                    match values.component(AbilityList::Triggered, index)? {
+                        (ComponentValues::FaceDown(origin), index) => {
+                            return Ok(Some((origin, index)));
+                        }
+                        (ComponentValues::Printed(key), at) => (card, index) = (key.card(), at),
+                    }
+                }
+                _ => {}
             }
             let Some(token) = txn.state.rules.tokens.get(&card) else {
                 return Ok(None);
             };
-            let previous = match &token.spec {
+            let original = match &token.spec {
                 tokens::TokenTemplate::TokenCopy {
                     original,
                     original_face_down,
@@ -214,7 +235,7 @@ impl FaceDown {
                 } => {
                     down = *original_face_down;
                     copy = original_copy.as_ref();
-                    original.card
+                    *original
                 }
                 // CR 707.10: the copy is face up but has the spell's copiable values.
                 tokens::TokenTemplate::SpellCopy {
@@ -224,16 +245,34 @@ impl FaceDown {
                 } => {
                     down = Self::cast(txn, original.card, *original_face_down)?;
                     copy = None;
-                    original.card
+                    *original
                 }
                 _ => return Ok(None),
             };
-            if previous >= card {
+            if original.card >= card {
                 return Err("unordered token copy provenance".into());
             }
-            card = previous;
+            card = original.card;
+            view = CopiableView::Fact {
+                source: original,
+                transforms: 0,
+                face_down: down,
+                copy,
+                lock: None,
+            };
         }
         Err("cyclic token copy provenance".into())
+    }
+
+    /// Whether face-down values give `live` any triggered ability.
+    pub(super) fn gives_abilities(txn: &RulesTxn, live: &Object) -> Result<bool, String> {
+        for index in 0..txn.copiable_definition(live.id)?.triggered.len() {
+            let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
+            if Self::ability_origin(txn, live, index)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// CR 708.4: proposals, quotes and the stack all use the printed permission.

@@ -121,6 +121,22 @@ export interface TableObject {
   /** The modes the player says were chosen (CR 700.2), as printed, one entry
    * per choice. Recorded, never checked; only on the stack. */
   modes?: string[];
+  /** The value the player says X has (CR 601.2b). Recorded, never checked;
+   * only on the stack. */
+  x?: number;
+  /** The additional costs the player says were paid (CR 601.2b, 118.8), as
+   * printed or in the player's words, one entry per payment. Recorded, never
+   * checked; only on the stack. */
+  costs?: string[];
+  /** Both halves of a split card with fuse were cast (CR 702.102). Recorded,
+   * never checked; only on the stack. */
+  fused?: true;
+  /** The seats that goaded it, in seat order, each until its next turn starts
+   * (CR 701.15). Recorded, never enforced; only on the battlefield. */
+  goaded?: number[];
+  /** Marked monstrous by hand (CR 701.37b). Absent unless monstrous, and only
+   * on the battlefield. */
+  monstrous?: true;
 }
 export type StackTarget = { id: string } | { seat: number };
 /** The most opponents a table seats. */
@@ -313,6 +329,7 @@ export const LOG_KINDS = [
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "copy", "roll",
   "block", "damage", "ring-bearer", "target", "prepared", "class-level", "door", "mode",
+  "x", "cost", "fuse", "goad", "monstrous",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -342,8 +359,8 @@ export interface PlaytestLogEntry {
   private?: boolean;
   /** What every player calls private face-down permanents at that moment,
    * such as "Face-down 1" (CR 708.5–6), in `cards` order; on a `target`
-   * entry, what its one card targets, as named then; on a `mode` entry, its
-   * chosen modes. */
+   * entry, what its one card targets, as named then; on a `mode` or `cost`
+   * entry, its chosen modes or paid costs. */
   labels?: string[];
   /** The other seat the entry acted on: a defender, a new controller, the
    * player whose life or counters changed. Absent means seat 0, you. */
@@ -433,6 +450,9 @@ const phasingAction = z.object({ type: z.literal("phasing"), ids, phased_out: z.
 /** Record-only battlefield marks: prepared (CR 723.3a) and a Class's level (CR 717.2b). */
 const preparedAction = z.object({ type: z.literal("prepared"), ids, prepared: z.boolean() });
 const modeList = z.array(z.string().trim().min(1).max(500)).max(20);
+/** One entry per payment, so a cost paid many times is as many entries. */
+const costList = z.array(z.string().trim().min(1).max(500)).max(100);
+const xValue = z.number().int().min(0).max(COUNTER_LIMIT);
 const classLevelAction = z.object({ type: z.literal("class-level"), id: z.string().min(1), level: z.number().int().min(1).max(3) });
 /** A Room's door locked or unlocked by hand (CR 709.5), recorded only. */
 const DOORS = ["left", "right"] as const;
@@ -616,6 +636,12 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("effect-clear") }),
   z.object({ type: z.literal("targets"), id: z.string().min(1), targets: z.array(stackTarget).max(100) }),
   z.object({ type: z.literal("modes"), id: z.string().min(1), modes: modeList }),
+  z.object({ type: z.literal("x"), id: z.string().min(1), x: xValue.nullable() }),
+  z.object({ type: z.literal("costs"), id: z.string().min(1), costs: costList }),
+  z.object({ type: z.literal("fused"), id: z.string().min(1), fused: z.boolean() }),
+  /** `by`: the player who goaded them. */
+  z.object({ type: z.literal("goad"), ids, by: seat, goaded: z.boolean() }),
+  z.object({ type: z.literal("monstrous"), ids, monstrous: z.boolean() }),
   batchAction,
 ]);
 export type PlaytestAction = z.infer<typeof actionSchema>;
@@ -845,6 +871,8 @@ function move(
       delete obj.prepared;
       delete obj.class_level;
       delete obj.locked;
+      delete obj.goaded;
+      delete obj.monstrous;
       obj.attached_to = null;
       delete obj.attached_player;
       // A new object in its owner's zone (CR 400.3, 400.7); its attack mark
@@ -930,8 +958,8 @@ function livePlayer(frame: Frame, seat: number): PlayerState | Opponent {
   return seat === 0 ? frame.player : liveOpponent(frame, seat);
 }
 /** A seat marked out of the game: the objects it owns go,
- * control it took ends, so your permanents come back to you, and attack
- * marks by or on it clear. */
+ * control it took ends, so your permanents come back to you, attack marks
+ * by or on it clear, and its goads end. */
 function leave(frame: Frame, seat: number) {
   delete frame.opponents[seat - 1]!.ring_bearer;
   vanish(frame, Object.values(frame.objects).filter((obj) => obj.owner === seat).map((obj) => obj.id));
@@ -944,7 +972,20 @@ function leave(frame: Frame, seat: number) {
     }
     if (obj.attacking === seat) obj.attacking = null;
     if (obj.attached_player === seat) delete obj.attached_player;
+    setGoaded(obj, seat, false);
   }
+}
+/** Adds or ends one player's goad (CR 701.15c-d); whether that changed it. */
+function setGoaded(obj: TableObject, by: number, goaded: boolean): boolean {
+  if (!!obj.goaded?.includes(by) === goaded) return false;
+  const seats = [...(obj.goaded ?? []).filter((s) => s !== by), ...(goaded ? [by] : [])].sort((a, b) => a - b);
+  if (seats.length) obj.goaded = seats;
+  else delete obj.goaded;
+  return true;
+}
+/** A player's goads end as their next turn starts (CR 701.15a). */
+function endGoads(f: Frame, by: number, isPrivate: (id: string) => boolean): LogDraft[] {
+  return byVisibility(f, f.zones.battlefield.filter((id) => setGoaded(f.objects[id]!, by, false)), isPrivate, { kind: "goad", on: false, ...(by ? { seat: by } : {}) });
 }
 /** Whether every player can tell which object a target is: in a public
  * zone, and face up unless it is a face-down permanent (CR 708.5). */
@@ -952,15 +993,31 @@ function targetable(f: Frame, id: string): boolean {
   const zone = zoneOf(f, id);
   return PUBLIC_ZONES.has(zone) && (!f.objects[id]!.face_down || zone === "battlefield");
 }
-/** What a copy of a stack object keeps: its targets and modes (CR 707.10). */
-const announced = ({ targets, modes }: TableObject) => structuredClone({ ...(targets ? { targets } : {}), ...(modes ? { modes } : {}) });
-/** Recorded targets live on the stack: an object that leaves it keeps none,
- * and a target that left the table, went out of sight or left the game
+/** The choices recorded for a stack object besides its targets. */
+const CHOICES = ["modes", "x", "costs", "fused"] as const;
+/** What a copy of a stack object keeps: its targets, modes, X, additional
+ * costs and both halves of a fused spell (CR 707.10). */
+const announced = (obj: TableObject): Partial<TableObject> =>
+  structuredClone(Object.fromEntries((["targets", ...CHOICES] as const).flatMap((key) => obj[key] === undefined ? [] : [[key, obj[key]]])));
+/** Records one choice for a stack object, or none with undefined, and logs a
+ * change. How many, and which are legal, is the engine's to judge (CR 601.2b). */
+function choose<K extends (typeof CHOICES)[number]>(f: Frame, id: string, key: K, value: TableObject[K] | undefined, log: LogDraft[], entry: LogDraft) {
+  const obj = object(f, id);
+  if (zoneOf(f, id) !== "stack") throw new ServiceError("Only an object on the stack has modes, X, costs or a second half");
+  if (JSON.stringify(obj[key]) === JSON.stringify(value)) return;
+  if (value === undefined) delete obj[key];
+  else obj[key] = value;
+  log.push({ ...entry, cards: [obj.oracle_id], count: 1, ...(obj.ability ? { name: obj.ability.kind } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
+}
+/** Whether a card is a split card with fuse printed (CR 702.102a). */
+const hasFuse = (card: TableCard | undefined) => card?.faces.length === 2 && card.faces.some((face) => /^Fuse\b/m.test(face.oracle_text ?? ""));
+/** Recorded targets and choices live on the stack: an object that leaves it
+ * keeps none, and a target that left the table, went out of sight or left the game
  * drops out. */
 function tidyTargets(f: Frame) {
   const stack = new Set(f.zones.stack);
   for (const obj of Object.values(f.objects)) {
-    if (!stack.has(obj.id)) delete obj.modes;
+    if (!stack.has(obj.id)) for (const key of CHOICES) delete obj[key];
     if (!obj.targets) continue;
     if (stack.has(obj.id)) obj.targets = obj.targets.filter((t) => "id" in t
       ? f.objects[t.id] && targetable(f, t.id)
@@ -1085,6 +1142,9 @@ function faceOf(session: PlaytestSession, obj: TableObject): CardFace {
   const card = session.cards[obj.oracle_id];
   return card.faces[obj.face] ?? card;
 }
+/** The name it shows: both halves' for a fused spell (CR 702.102b). */
+const shownName = (session: PlaytestSession, obj: TableObject) =>
+  obj.fused ? session.cards[obj.oracle_id]!.faces.map((face) => face.name).join(" // ") : faceOf(session, obj).name;
 /** Whether every player knows which card this is right now: it is in a
  * public zone and face up, or it is the library's revealed top card. */
 function known(f: Frame, id: string): boolean {
@@ -1339,6 +1399,25 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (changed.length) log.push(...byVisibility(f, changed, unknown, { kind: "prepared", on: action.prepared }));
       break;
     }
+    case "goad": {
+      if (action.goaded) livePlayer(f, action.by);
+      for (const id of action.ids)
+        if (zoneOf(f, id) !== "battlefield") throw new ServiceError("Only battlefield permanents are goaded");
+      const changed = action.ids.filter((id) => setGoaded(object(f, id), action.by, action.goaded));
+      log.push(...byVisibility(f, changed, unknown, { kind: "goad", on: action.goaded, ...(action.by ? { seat: action.by } : {}) }));
+      break;
+    }
+    case "monstrous": {
+      for (const id of action.ids)
+        if (zoneOf(f, id) !== "battlefield") throw new ServiceError("Only battlefield permanents are monstrous");
+      const changed = action.ids.filter((id) => !!object(f, id).monstrous !== action.monstrous);
+      for (const id of changed) {
+        if (action.monstrous) object(f, id).monstrous = true;
+        else delete object(f, id).monstrous;
+      }
+      log.push(...byVisibility(f, changed, unknown, { kind: "monstrous", on: action.monstrous }));
+      break;
+    }
     case "class-level": {
       if (zoneOf(f, action.id) !== "battlefield") throw new ServiceError("Only battlefield permanents have a level");
       const obj = object(f, action.id);
@@ -1383,6 +1462,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       f.phase = "untap";
       f.fired = { untap: action.untap !== false, draw: false };
       delete f.lands_played;
+      log.push(...endGoads(f, next, unknown));
       // Combat ends with the turn (CR 511.3); the new active player's
       // permanents untap (CR 502.3).
       for (const id of f.zones.battlefield) {
@@ -1566,6 +1646,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         f.active = 0;
         if (f.turn) f.turn++;
         delete f.lands_played;
+        log.push(...endGoads(f, 0, unknown));
       }
       for (let seat = had + 1; seat <= action.count; seat++) f.opponents.push(makeOpponent(seat));
       log.push({ kind: "opponents", value: action.count });
@@ -1830,21 +1911,24 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (action.targets.length) obj.targets = action.targets.map((t) => ({ ...t }));
       else delete obj.targets;
       const labels = action.targets.map((t) => "seat" in t ? (t.seat ? f.opponents[t.seat - 1]!.name : "you")
-        : object(f, t.id).face_down && zoneOf(f, t.id) === "battlefield" ? faceDownLabels(f, [t.id])![0]! : faceOf(session, object(f, t.id)).name.slice(0, 60));
+        : object(f, t.id).face_down && zoneOf(f, t.id) === "battlefield" ? faceDownLabels(f, [t.id])![0]! : shownName(session, object(f, t.id)).slice(0, 60));
       log.push({ kind: "target", cards: [obj.oracle_id], count: 1, ...(labels.length ? { labels } : { on: false }),
         ...(obj.ability ? { name: obj.ability.kind } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
       break;
     }
-    case "modes": {
-      // The player records which modes were chosen; how many, and which are
-      // legal, is the engine's to judge (CR 601.2b, 700.2).
+    case "modes":
+      choose(f, action.id, "modes", action.modes.length ? [...action.modes] : undefined, log, { kind: "mode", ...(action.modes.length ? { labels: [...action.modes] } : { on: false }) });
+      break;
+    case "x":
+      choose(f, action.id, "x", action.x ?? undefined, log, { kind: "x", ...(action.x === null ? { on: false } : { value: action.x }) });
+      break;
+    case "costs":
+      choose(f, action.id, "costs", action.costs.length ? [...action.costs] : undefined, log, { kind: "cost", ...(action.costs.length ? { labels: [...action.costs] } : { on: false }) });
+      break;
+    case "fused": {
       const obj = object(f, action.id);
-      if (zoneOf(f, obj.id) !== "stack") throw new ServiceError("Only an object on the stack has modes");
-      if (JSON.stringify(obj.modes ?? []) === JSON.stringify(action.modes)) break;
-      if (action.modes.length) obj.modes = [...action.modes];
-      else delete obj.modes;
-      log.push({ kind: "mode", cards: [obj.oracle_id], count: 1, ...(action.modes.length ? { labels: [...action.modes] } : { on: false }),
-        ...(obj.ability ? { name: obj.ability.kind } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
+      if (action.fused && (obj.ability || !hasFuse(session.cards[obj.oracle_id]))) throw new ServiceError("Only a split card with fuse is cast as both halves");
+      choose(f, action.id, "fused", action.fused || undefined, log, { kind: "fuse", on: action.fused });
       break;
     }
     case "remove-token": {
@@ -1955,6 +2039,11 @@ const objectSchema = z.object({
   damage: z.number().int().min(1).max(COUNTER_LIMIT).optional(),
   targets: z.array(stackTarget).min(1).max(100).optional(),
   modes: modeList.min(1).optional(),
+  x: xValue.optional(),
+  costs: costList.min(1).optional(),
+  fused: z.literal(true).optional(),
+  goaded: z.array(seat).min(1).max(MAX_OPPONENTS + 1).refine((a) => new Set(a).size === a.length).optional(),
+  monstrous: z.literal(true).optional(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
   // value the table cannot store fails the parse, which takes the explicit

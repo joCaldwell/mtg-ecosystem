@@ -495,10 +495,11 @@ fn paid_sentence<'e>(
             PaymentStep::Pay(pay)
         }
         ast::Effect::Sacrifice(sacrifice)
-            if sacrifice
-                .chosen_by
-                .as_deref()
-                .is_none_or(|chooser| chooser == sacrifice.who.as_ref())
+            if !optional_named_sacrifice(sacrifice)
+                && sacrifice
+                    .chosen_by
+                    .as_deref()
+                    .is_none_or(|chooser| chooser == sacrifice.who.as_ref())
                 && step
                     .first_unread_field(&["who", "optional", "decidedBy", "what", "chosenBy"])
                     .is_none() =>
@@ -528,6 +529,21 @@ fn paid_sentence<'e>(
         _ if reflexive && step.required() => None,
         _ => Some((step, outcome, who)),
     }
+}
+
+/// CR 701.21a, 118.12: "[you] may sacrifice [it, that, this or its own
+/// name]" offers one permanent the text names. With nothing chosen to pay
+/// with, this cost lowers as an optional action, not a payment step: "if you
+/// do" reads the recorded decision and "when you do" the action (CR 603.12).
+fn optional_named_sacrifice(sacrifice: &ast::EffectSacrifice) -> bool {
+    sacrifice.optional.is_some()
+        && matches!(
+            sacrifice.what.as_ref(),
+            ast::ObjectRef::It(_)
+                | ast::ObjectRef::That(_)
+                | ast::ObjectRef::This(_)
+                | ast::ObjectRef::SelfObject(_)
+        )
 }
 
 /// A bare exile payment whose implicit controller has no printed player path.
@@ -760,8 +776,8 @@ pub(crate) fn may_decider(step: &ast::Effect) -> Option<Option<&ast::PlayerRef>>
 }
 
 /// CR 608.2d: peel the generic may from the typed actions that reach the
-/// shared resolution-control check. Destroy, draw, life changes, discard
-/// and mill keep their own typed optional rows.
+/// shared resolution-control check. Destroy, draw, life changes and mill
+/// keep their own typed optional rows.
 ///
 /// CR 115.1, 601.2c: a chooser that is a target player is announced with
 /// the spell's other targets, so the peeled step keeps it for

@@ -62,12 +62,29 @@ impl Game {
     /// state-digest comparison, skipping the debug complete-projection check.
     #[cfg(any(test, feature = "testkit"))]
     pub(crate) fn for_verified_replay(prepared: Prepared, mode: TraceMode) -> Self {
-        let mut game = Self::with_trace(prepared, mode);
+        Self::for_verified_replay_shared(Arc::new(prepared), mode)
+    }
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn for_verified_replay_shared(prepared: Arc<Prepared>, mode: TraceMode) -> Self {
+        let mut txn = RulesTxn::new_shared(prepared);
+        txn.trace = TraceEvidence::new(mode);
+        let mut game = Self::from_initial(txn);
         #[cfg(debug_assertions)]
         {
             game.committed.skip_projection_check = true;
         }
         game
+    }
+    #[cfg(feature = "testkit")]
+    pub(crate) fn is_committed_valid(&self) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            self.committed_valid == Some(true)
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            false
+        }
     }
     /// Committed cast reversals since admission or snapshot restore. This
     /// executor diagnostic is independent of the trace mode and rule state.

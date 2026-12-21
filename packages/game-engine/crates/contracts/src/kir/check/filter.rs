@@ -3,13 +3,17 @@ use super::*;
 
 /// CR 107.3, 608.2h: a number `measured_filter` reads as a set is
 /// measured: fixed, X, a count ("where X is the number of ..."; `pred`
-/// audits its set), or a stat of the source, a target or the event's
-/// object, combined by sums and differences.
+/// audits its set), the source's counters, or a stat of the source, a
+/// target or the event's object, combined by sums and differences.
 pub(super) fn measured_value(value: &Amount) -> bool {
     match value {
         Amount::Fixed { .. } => true,
         value if value.is_announced_x() => true,
         Amount::Count { .. } => true,
+        Amount::CountersOn {
+            object: Ref::Source,
+            counter,
+        } => counter.as_ref().is_none_or(CounterKind::admitted),
         Amount::StatOf { object, .. } => matches!(
             object,
             Ref::Source | Ref::Target { .. } | Ref::EventObject { .. }
@@ -83,15 +87,32 @@ pub(in crate::kir) fn hidden_card_filter(filter: &Pred) -> bool {
     Walk::library_card_filter(filter).is_ok()
 }
 
-/// Whether a filter reads its source object: names it, or reads the
-/// choice it made on entry. Emblems and resolved rules without a card
-/// source cannot evaluate these atoms, even inside alternatives.
+/// Whether a filter reads its source object: names it, compares with its
+/// power or toughness, or reads the choice it made on entry. Emblems and
+/// resolved rules without a card source cannot evaluate these atoms, even
+/// inside alternatives.
 pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
         Atom::Is { .. }
         | Atom::IsNot { .. }
         | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {} => true,
+        | Atom::SourceChosenCreatureType {}
+        | Atom::Power {
+            value:
+                Amount::SignedStatOf {
+                    object: Ref::Source,
+                    ..
+                },
+            ..
+        }
+        | Atom::Toughness {
+            value:
+                Amount::SignedStatOf {
+                    object: Ref::Source,
+                    ..
+                },
+            ..
+        } => true,
         Atom::AnyOf { alternatives } => alternatives.iter().any(names_object),
         _ => false,
     })
