@@ -3,7 +3,7 @@ import type { PlayCandidate } from './play-adapter.ts';
 import type { PlayEffect } from './play-effect-model.ts';
 import { attachmentTree } from './play-groups.ts';
 import type { PlayCard } from './play-model.ts';
-import { PlayBadgeView, PlayFaceView } from './PlayCard.tsx';
+import { PlayBadgeView, PlayFaceView, useTextFace } from './PlayCard.tsx';
 import { PlayEffectLines } from './PlayEffects.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { FIT } from './play-fit.ts';
@@ -112,12 +112,11 @@ function placeBeside(lines: HTMLElement, { left, top, width, floor, bounds, card
  * that card here until the pointer leaves these lines, and `onHold` keeps the preview open meanwhile. All that is
  * under the image moves beside it when the window ends first. It is not a
  * popover, so host shortcuts keep working on the hovered card. */
-export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, onHold, onMeasure }: {
+export function PlayPreview({ card, dock, alternate, effects, offers, onHold, onMeasure }: {
   card: PlayCard;
   dock: PreviewDock;
   /** Show the other face (Shift held). */
   alternate: boolean;
-  textOnly: boolean;
   /** The table's ongoing effects: those on the shown card are listed. */
   effects?: readonly PlayEffect[] | undefined;
   /** What choosing the card does now, as the host words it (PlayCandidate.offers). */
@@ -141,7 +140,9 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
   // (CR 708.5), otherwise its back; either way marked, with whatever stats the host states.
   const down = current.faceDown;
   const real = down ? current.hiddenFace : face;
-  const facts = (current.facts ?? []).filter((fact) => !(textOnly && real === shown && fact === current.imageFact));
+  // Drawn as text (text cards, no art, or art that failed or is still being asked for), the face prints the line the image fact stands in for.
+  const { textFace, onFail } = useTextFace(real?.image), [artText, setArtText] = useState(false), text = !!real && (textFace(real) || artText);
+  const facts = (current.facts ?? []).filter((fact) => !(text && real === shown && fact === current.imageFact));
   const frame = useRef<HTMLDivElement>(null), faceBox = useRef<HTMLDivElement>(null), lines = useRef<HTMLDivElement>(null), rows = useRef<HTMLDivElement>(null);
   // While a chip is pointed at, the shorter lines of its card keep the chips where they are.
   const [held, setHeld] = useState<string>();
@@ -178,7 +179,7 @@ export function PlayPreview({ card, dock, alternate, textOnly, effects, offers, 
     style={{ left: dock.left, top: dock.top, '--game-preview-w': `${dock.width}px` } as CSSProperties}>
     <div ref={frame} className={styles.frame}>
       <div ref={faceBox} className={styles.card} data-tapped={current.tapped || undefined}>
-        {real ? <PlayFaceView face={real} textOnly={textOnly || !real.image} className={styles.face} priority="high" />
+        {real ? <PlayFaceView face={real} textOnly={!!real && textFace(real)} className={styles.face} priority="high" onFail={onFail} onText={setArtText} />
           : <span className={styles.back} />}
         {down && <span className={styles.downMark}>Face-down</span>}
         {stats && (down || face === shown) && <span className={styles.stats}>{stats}</span>}

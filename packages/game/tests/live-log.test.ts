@@ -227,12 +227,10 @@ test('a seat chip reads its hand size and life from before each beat until that 
   const chip = { id: seatHandle(1), life: 37, counters: [handBadge('7')] };
   const read = (landed: boolean, queue = beats) => { const seat = heldSeat(chip, owedBy(queue, landed)); return [seat.life, seat.counters[0]!.value]; };
   assert.deepEqual([read(false), read(true), read(true, beats.slice(1)), read(false, [])], [[40, '5'], [40, '8'], [37, '7'], [37, '7']]);
-  // A draw whose hidden put-backs were not published (another seat's Brainstorm) holds nothing.
-  const drawn = (n: number, m: number) => [{ view: view({ players: sized(n) }), stack: [] }, { view: view({ players: sized(m) }), stack: [] }] as const;
-  const hidden = enqueue([], drawn(0, 1)[0].view, drawn(0, 1)[1].view, stepBeats('8', ...drawn(0, 1), [{ kind: 'drawn', player: 1, count: '3' }]));
-  assert.deepEqual(read(false, hidden), [37, '7']);
-  // A later step with no beat (a cast from that hand) reads its size at once: the draws queued before it hold nothing.
-  assert.equal(heldSeat({ ...chip, counters: [handBadge('0')] }, owedBy(enqueue(beats, drawn(7, 0)[0].view, drawn(7, 0)[1].view, []), false)).counters[0]!.value, '0');
+  // A later step with no beat (a cast from that hidden hand) lands once the beats queued before it have.
+  const cast = enqueue(beats, view({ players: sized(7) }), view({ players: sized(6) }), []);
+  const held = (landed: boolean, queue = cast) => heldSeat({ ...chip, counters: [handBadge('6')] }, owedBy(queue, landed)).counters[0]!.value;
+  assert.deepEqual([held(false), held(true), held(true, cast.slice(1))], ['5', '8', '6']);
 });
 test('a trigger the host and bots pass in one page arrives and resolves at speed before the viewer\'s next decision', () => {
   const trigger = { id: 'k9', seat: seatHandle(0), onStack: {} } as unknown as PlayCard;

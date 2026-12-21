@@ -242,7 +242,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       <PlayTablePopups tip={tip} tipEffects={tipEffects} tipRef={tipRef} tipBox={tipBox} live={live} dock={dock}
         overlayPlacement={overlayPlacement} onOverlayDismiss={onOverlayDismiss} dragging={dragging} menu={menu} menuLabel={menuLabel}
         menuItems={menuItems} pendingCounters={pendingCounters} openCounters={openCounters} refocus={refocus} setMenu={setMenu}
-        counters={counters} counterCard={counterCard} setCounters={setCounters} adapter={adapter} settings={settings} model={model}
+        counters={counters} counterCard={counterCard} setCounters={setCounters} adapter={adapter} model={model}
         alternate={alternate} hold={hold} setFrameHeight={setFrameHeight} />
     </div>
   </PlayContext.Provider>;
