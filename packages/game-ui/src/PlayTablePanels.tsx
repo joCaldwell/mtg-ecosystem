@@ -69,7 +69,7 @@ export function PlayTableDrawer({ root, asideRef, aside, opened, listed, listId,
       data-bare={!opened || opened.bare || undefined}
       // In play it ends with the felt, over the hand's shelf (as .handRow sizes it).
       style={fitHand !== null && !opening ? { '--game-felt-end': `calc(${fitHand}px * 1.396 + 1.75rem)` } as CSSProperties : undefined}>
-      {listed && <PlayStack id={listId} zone={listed} order={stackOrder} dots={stackDots} onPoint={setPointed} action={<>
+      {listed && <PlayStack id={listId} zone={listed} order={stackOrder} dots={stackDots} shares={!!opened} onPoint={setPointed} action={<>
         {stackAction}
         <button type="button" className={`${styles.close} ${styles.stackClose}`} aria-label="Close stack" onClick={closeList}><PlayIcon name="close" /></button>
       </>} />}

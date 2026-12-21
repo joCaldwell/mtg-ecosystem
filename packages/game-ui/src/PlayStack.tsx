@@ -7,13 +7,15 @@ import { ART_RETRY_MS, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
 import { PlayImg } from './PlayPanel.tsx';
 import { PlayManaText } from './PlayMana.tsx';
-import { grow, LANE, riseAt, RING, toBox, toSeat, toStackObject, type Box } from './play-arrows.ts';
+import { fromUnder, grow, LANE, riseAt, RING, toBox, toSeat, toStackObject, type Box, type Route } from './play-arrows.ts';
 import styles from './PlayStack.module.css';
 
 /** From this many objects, neighbouring rows with equal `run` keys fold into one. */
 export const FOLD_AT = 12;
 /** The section's share of the drawer before its rows shrink to names only. */
 const SECTION_SHARE = .7;
+/** The preview's rounded corner: an arrow starting lower leaves by its bottom edge. */
+const CORNER = 14;
 /** A row's height, that of one whose line wraps to two, and the gap between rows. */
 const ROW_PX = 38, WRAPPED_PX = 57, ROW_GAP = 4;
 
@@ -94,11 +96,11 @@ function subline(card: PlayCard): ReactNode {
  * object as a banner of its art with its facts under it (with no art, its
  * face as a card with its facts beside it), then rows, their line wrapping to
  * two while every row could. At 12+ objects runs fold into one row; past
- * about 70% of the drawer the rows show names only. The top never scrolls away.
+ * the drawer, or 70% of it over an open panel, the rows show names only. The top never scrolls away.
  * Objects the viewer orders (`order`) sit above it, dashed, from "Resolves
  * first" to "Resolves last". ↑↓ walk the objects; Enter opens one's menu.
  * It stays when the stack empties, and says so. */
-export function PlayStack({ zone, order, action, dots, onPoint, id }: {
+export function PlayStack({ zone, order, action, dots, onPoint, id, shares }: {
   zone: PlayZone;
   /** The section's element id, for the button that opens it. */
   id: string;
@@ -109,6 +111,8 @@ export function PlayStack({ zone, order, action, dots, onPoint, id }: {
   dots?: readonly PlayStackDot[] | null | undefined;
   /** The object pointed at or focused, for its target arrows. */
   onPoint: (id: string | null) => void;
+  /** Log or Effects is open under it. */
+  shares: boolean;
 }) {
   // A card dropped on the section goes on the stack, where the host allows it.
   const drop = useDrop({ zone: zone.id }, false);
@@ -129,13 +133,13 @@ export function PlayStack({ zone, order, action, dots, onPoint, id }: {
     const measure = () => {
       const fixed = [...element.children].filter((child) => !(child as HTMLElement).hasAttribute('data-stack-rows'))
         .reduce((sum, child) => sum + child.getBoundingClientRect().height, 0);
-      setRoom(drawer.clientHeight * SECTION_SHARE - fixed);
+      setRoom(drawer.clientHeight * (shares ? SECTION_SHARE : 1) - fixed);
     };
     measure();
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
     observer?.observe(drawer);
     return () => observer?.disconnect();
-  }, [top?.id, Boolean(order), art]);
+  }, [top?.id, Boolean(order), art, shares]);
   const fits = (height: number) => rows.length * (height + ROW_GAP) <= room;
   const all = [...(order?.cards ?? []), ...cards];
   useFlip(section, all.map((card) => card.id).join(' '), (id) => all.find((card) => card.id === id)?.onStack?.source ?? null, top?.id);
@@ -150,7 +154,7 @@ export function PlayStack({ zone, order, action, dots, onPoint, id }: {
   const point = (e: { target: EventTarget }) => onPoint((e.target as HTMLElement).closest<HTMLElement>('[data-play-card]')?.dataset.playId ?? null);
   // Triggers being ordered count with the stack, as its button counts them.
   const count = cards.length + (order?.cards.length ?? 0);
-  return <div ref={section} id={id} role="region" className={styles.stack} {...drop.state} aria-label={stackLabel(count)} data-play-stack=""
+  return <div ref={section} id={id} role="region" className={styles.stack} data-shares={shares || undefined} {...drop.state} aria-label={stackLabel(count)} data-play-stack=""
     onKeyDown={keyDown} onPointerOver={point} onFocus={point} onPointerLeave={() => onPoint(null)} onBlur={() => onPoint(null)}>
     <header className={styles.head}>
       <h2 className={styles.title}>Stack{count > 0 && <> <span className={styles.count}>{count}</span></>}</h2>
@@ -509,6 +513,8 @@ function arrowMarks(root: HTMLElement, stack: HTMLElement, cards: readonly PlayC
     // The button's preview hangs over the chip band: its arrows leave it under the chips.
     const edge = (hangs ?? from).left - frame.left, row = { x: edge, y: from.top + Math.min(from.height / 2, 40) - frame.top };
     const start = hangs && Number.isFinite(lane) ? { x: edge, y: Math.max(row.y, lane) } : row;
+    const foot = hangs ? hangs.bottom - frame.top : Infinity;
+    const under = (route: Route) => start.y > foot - CORNER ? fromUnder(route, start, foot) : route;
     const tone = card.onStack?.tone ?? 0;
     for (const [i, target] of (card.onStack?.targets ?? []).entries()) {
       const base = { key: `${card.id}>${i}`, tone, gone: target.gone, illegal: target.legal === false };
@@ -527,8 +533,8 @@ function arrowMarks(root: HTMLElement, stack: HTMLElement, cards: readonly PlayC
         // Never across the pile rail: a rail pile is met from the stack's side,
         // any other card by the lane over the rail's top, down from its left
         // (from above a card that reaches under the lane's turn).
-        const route = inRail ? toBox(start, ring, { beside: true })
-          : past !== null && past < start.x - 20 ? toBox(start, ring, { past: { x: ring.x + ring.width < past ? past : Math.min(past, ring.x + ring.width / 2), y: lane }, floor }) : toBox(start, ring);
+        const route = under(inRail ? toBox(start, ring, { beside: true })
+          : past !== null && past < start.x - 20 ? toBox(start, ring, { past: { x: ring.x + ring.width < past ? past : Math.min(past, ring.x + ring.width / 2), y: lane }, floor }) : toBox(start, ring));
         marks.push({ ...base, ...route, ring: target.gone ? undefined : ring, ...share(ring) });
         continue;
       }
@@ -542,7 +548,7 @@ function arrowMarks(root: HTMLElement, stack: HTMLElement, cards: readonly PlayC
       if (!route) continue;
       const ring = grow(chip, RING), n = target.share ? onChip.get(target.seat!) ?? 0 : 0;
       if (target.share) onChip.set(target.seat!, n + 1);
-      marks.push({ ...base, ...route, ...share(ring, n * 28) });
+      marks.push({ ...base, ...under(route), ...share(ring, n * 28) });
     }
   }
   return marks;
