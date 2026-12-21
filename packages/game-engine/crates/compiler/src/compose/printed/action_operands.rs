@@ -233,7 +233,9 @@ fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
             return explicit_recipient(first, &head[..and])
                 && explicit_recipient(second, &head[and + 1..]);
         }
-        ThatPlayer(_) => &["that", "player"],
+        // CR 102.2-102.3: an opponent named again is "that opponent".
+        ThatPlayer(_) => return matches!(head, ["that", "player" | "opponent"]),
+        AttackingPlayer(_) => return matches!(head, ["that" | "the", "attacking", "player"]),
         They(_) => &["they"],
         DefendingPlayer(_) => &["defending", "player"],
         Controller(player) => return related_recipient(head, "controller", &player.of),
