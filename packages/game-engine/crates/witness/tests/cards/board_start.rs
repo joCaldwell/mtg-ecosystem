@@ -341,10 +341,7 @@ fn unused_seats_are_skipped_until_the_one_opponent_loses() {
     });
     g.checked_recoverable();
     // CR 104.2a.
-    exec(
-        &mut g,
-        &format!("to_turn 2; atk {dreadmaw}->0; to PostcombatMain"),
-    );
+    exec(&mut g, &format!("to_turn 2; atk {dreadmaw}->0; to End"));
     let (end, winner) = (Driver::settle(&mut g, u64::MAX), PlayerId(2));
     assert_eq!(end, Advance::Finished { winner });
 }
