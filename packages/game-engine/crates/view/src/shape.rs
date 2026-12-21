@@ -493,6 +493,9 @@ pub enum ManaEffect {
     },
     /// Taps or otherwise uses another chosen object.
     TapOther,
+    /// CR 118.3, 122.1: removes a fixed number of counters from the source
+    /// itself.
+    RemoveCounters,
     Other,
 }
 

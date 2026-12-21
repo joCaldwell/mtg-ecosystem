@@ -158,18 +158,30 @@ fn mana_option(
         Some(_) => effects.push(ManaEffect::Other),
         None => {}
     }
-    // A cost beyond tapping, mana, hybrid mana, life and sacrifice is a
-    // further choice or resource. `moves_no_counter` keeps `tap_stable`'s
-    // counter arm sound for Auto.
-    if !crate::query::production::moves_no_counter(costs)
-        || costs.0.iter().any(|term| match term {
-            CostTerm::RemovePlayerCounters { .. } => true,
-            CostTerm::Object {
-                cost: ObjectCost::Source { action },
-            } => *action != ChosenCostAction::Sacrifice,
-            _ => false,
-        })
-    {
+    // A cost beyond tapping, mana, hybrid mana, life, sacrifice and a fixed
+    // number of the source's counters is a further choice or resource. Each
+    // term `moves_no_counter` refuses is named or `Other`, which keeps
+    // `tap_stable`'s counter arm sound for Auto.
+    let removes_fixed = |term: &CostTerm| matches!(term, CostTerm::RemoveSourceCounters { cost } if cost.amount.fixed().is_some());
+    if costs.0.iter().any(removes_fixed) {
+        effects.push(ManaEffect::RemoveCounters);
+    }
+    if costs.0.iter().any(|term| match term {
+        CostTerm::RemoveSourceCounters { .. } => !removes_fixed(term),
+        CostTerm::RemovePlayerCounters { .. }
+        | CostTerm::PlaceCounters { .. }
+        | CostTerm::RemoveChosenCounters { .. }
+        | CostTerm::Loyalty { .. } => true,
+        CostTerm::Object {
+            cost: ObjectCost::Source { action },
+        } => *action != ChosenCostAction::Sacrifice,
+        CostTerm::Mana { .. }
+        | CostTerm::TapSource
+        | CostTerm::PayLife { .. }
+        | CostTerm::Object {
+            cost: ObjectCost::Chosen(_),
+        } => false,
+    }) {
         effects.push(ManaEffect::Other);
     }
     for rider in &ability.riders {
