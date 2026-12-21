@@ -11,11 +11,18 @@ pub(super) fn order(at: &str) -> (bool, Vec<usize>) {
     )
 }
 
+/// CR 700.2, 608.2c: find the step inside the mode, retaining its
+/// prefix so equal step indices in different modes stay distinct.
+pub(super) fn mode_step(path: &str) -> Option<&str> {
+    let (mode, local) = mode_split(path);
+    Some(&path[..mode.len() + step_of(local)?.len()])
+}
+
 /// The innermost instruction at `p`: a step, a member step, a step of a
 /// trigger an instruction creates, a step of the several a replacement
 /// replaces, or the instruction it performs "instead".
 pub(super) fn instruction(p: &str) -> Option<&str> {
-    let mut end = step_of(p)?.len();
+    let mut end = mode_step(p)?.len();
     loop {
         let rest = &p[end..];
         if let Some(inner) = step_of(rest) {
@@ -57,4 +64,3 @@ pub(super) fn next_sentence(p: &str) -> Option<String> {
     let (head, n) = sentence.rsplit_once('/')?;
     Some(format!("{head}/{}", n.parse::<usize>().ok()? + 1))
 }
-

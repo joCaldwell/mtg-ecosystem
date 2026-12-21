@@ -62,7 +62,7 @@
 mod position;
 
 use super::*;
-use position::{acts_on, instruction, next_sentence, order, sentence_of};
+use position::{acts_on, instruction, mode_step, next_sentence, order, sentence_of};
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Named {
@@ -372,7 +372,7 @@ impl Walker<'_> {
                 format!("{step}/decidedBy")
             }
         };
-        let subjects: Vec<String> = match step_of(path) {
+        let subjects: Vec<String> = match mode_step(path) {
             Some(step) => vec![subject(step)],
             None => {
                 let Some(sentence) = path
@@ -575,7 +575,7 @@ impl Walker<'_> {
         let (pick, _) = ranked.iter().zip(&placed).find(|(_, (_, n))| n == latest)?;
 
         let path = anaphor.path;
-        if let (Some(player), Some(step)) = (path.strip_suffix("/of"), step_of(path)) {
+        if let (Some(player), Some(step)) = (path.strip_suffix("/of"), mode_step(path)) {
             let first = format!("{}/steps/0", sentence_of(path));
             if step != first
                 && self.paths.player(player).is_some()
@@ -706,7 +706,7 @@ impl Walker<'_> {
             // CR 608.2c: an instruction printed after the anaphor ("if that
             // creature was green, its controller discards a card") has not
             // selected anything yet.
-            if step_of(at) != step_of(path) && order(path) < order(at) {
+            if mode_step(at) != mode_step(path) && order(path) < order(at) {
                 return Ok(false);
             }
             // CR 603.4, 608.2c: a condition's objects are what it checks,
@@ -716,8 +716,8 @@ impl Walker<'_> {
             }
             // CR 701.21a: the player an instruction names chooses what it
             // selects, so does not refer to it.
-            if let Some(step) = step_of(path)
-                && step_of(at) == Some(step)
+            if let Some(step) = mode_step(path)
+                && mode_step(at) == Some(step)
                 && ["who", "chosenBy"]
                     .iter()
                     .any(|f| path.starts_with(&format!("{step}/{f}/")))
@@ -759,13 +759,9 @@ impl Walker<'_> {
         // CR 608.2c: objects an instruction inside a step introduces exist
         // only for the instructions after it, not for its own instruction.
         if self.introduced.iter().any(|introduced| introduced == at) {
-            let ((_, at_local), (_, path_local)) = (mode_split(at), mode_split(path));
-            let later = instruction(at_local)
-                .zip(instruction(path_local))
+            let later = instruction(at)
+                .zip(instruction(path))
                 .is_some_and(|(made, reads)| {
-                    let within = |outer: &str, inner: &str| {
-                        inner == outer || inner.starts_with(&format!("{outer}/"))
-                    };
                     !within(made, reads) && !within(reads, made) && after(made, reads)
                 });
             if !later {
@@ -1092,8 +1088,8 @@ impl Walker<'_> {
         grouped: bool,
     ) -> Proof<Option<Referent>> {
         let path = anaphor.path;
-        let (_, at_local) = instruction_scope(at);
-        let (_, path_local) = instruction_scope(path);
+        let (at_scope, at_local) = instruction_scope(at);
+        let (path_scope, path_local) = instruction_scope(path);
         // "Where X is ..." defines an amount of its own sentence's
         // instructions, which have not acted yet.
         let binding = path_local.split('/').nth(3) == Some("bindings");
@@ -1104,14 +1100,16 @@ impl Walker<'_> {
             path.strip_prefix(at)
                 .is_some_and(|rest| rest.starts_with('/') && !rest.starts_with("/instead/"))
         });
-        let same_step =
-            at_step == path_step || contains || (binding && sentence_of(at) == sentence_of(path));
+        let same_step = at_scope == path_scope
+            && (at_step == path_step
+                || contains
+                || (binding && sentence_of(at) == sentence_of(path)));
         let cost = at.starts_with("/costs/");
         // CR 608.2c: "The owner of target permanent shuffles it": the
         // target the instruction's player is read from is the one object
         // its own operand can name.
         let possessor = matches!(named, Named::Target(_))
-            && step_of(path).is_some_and(|step| {
+            && mode_step(path).is_some_and(|step| {
                 at.strip_prefix(step) == Some("/who/of") && path[step.len()..].starts_with("/what/")
             });
         let acted = possessor || (acts_on(at_local) && !same_step);
@@ -1176,8 +1174,8 @@ impl Walker<'_> {
                 let sentence = |p: &str| sentence_of(p);
                 // An earlier step of the anaphor's own sentence ("Untap
                 // Grimgrin and put a +1/+1 counter on it") is as near.
-                let earlier_step = step_of(at).is_some_and(|step| {
-                    step_of(path) != Some(step)
+                let earlier_step = mode_step(at).is_some_and(|step| {
+                    mode_step(path) != Some(step)
                         && sentence(at) == sentence(path)
                         && order(at) < order(path)
                         && !path.starts_with(&format!("{step}/"))
@@ -1500,7 +1498,7 @@ impl Walker<'_> {
         // to its power" reads the damage source both pronouns name.
         // "Each creature deals damage to itself equal to its power" reads
         // the member dealing it (CR 608.2h).
-        let step = step_of(path);
+        let step = mode_step(path);
         let source = step.map(|step| format!("{step}/source"));
         let member = source.as_deref().map(super::bound_var);
         let subject = source.as_deref().and_then(|source| {
@@ -1524,8 +1522,8 @@ impl Walker<'_> {
                     // "that creature" never competes with it ("this
                     // creature deals damage equal to that creature's power").
                     && (anaphor.it || !matches!(named, Named::Source))
-                    && step_of(at).is_some()
-                    && step_of(at) == step
+                    && step.is_some()
+                    && mode_step(at) == step
             })
         {
             return Err(no("ref:ambiguous"));
@@ -1556,7 +1554,7 @@ impl Walker<'_> {
             let selected_after_move = matches!(entry, ResolvedRef::StepResult(result)
                 if matches!(result.role, StepResultRole::Selection | StepResultRole::Objects)
                     && after(moved, &result.step)
-                    && step_of(&result.step) != Some(moved.as_str()));
+                    && mode_step(&result.step) != Some(moved.as_str()));
             !selected_after_move && self.may_have_moved(moved, entry)
         });
         // CR 608.2h: a read of an object the move took ("draw cards equal
@@ -1585,7 +1583,7 @@ impl Walker<'_> {
     /// as CR 400.7 requires. A move of a group (several or all objects, or
     /// one each of several players) may have moved any referent.
     fn may_have_moved(&self, moved: &str, entry: &ResolvedRef) -> bool {
-        if matches!(entry, ResolvedRef::StepResult(result) if step_of(&result.step) == Some(moved))
+        if matches!(entry, ResolvedRef::StepResult(result) if mode_step(&result.step) == Some(moved))
         {
             return true;
         }
@@ -1699,9 +1697,9 @@ impl Walker<'_> {
                                 )
                                 && self.paths.selection_id(at).is_some_and(|id| id != own)
                                 && in_scope(at, path)
-                                && step_of(at).is_some_and(|step| {
+                                && mode_step(at).is_some_and(|step| {
                                     after(step, path)
-                                        && (step_of(path) != Some(step) || self.unordered == 0)
+                                        && (mode_step(path) != Some(step) || self.unordered == 0)
                                 }) =>
                         {
                             Some(target.slot)
@@ -1830,7 +1828,7 @@ impl Walker<'_> {
     /// the opposing side cannot supply a member of this set either.
     fn source_is_only_set_antecedent(&self, object: &str, filter: &ast::ObjectFilter) -> bool {
         use ast::ObjectFilterControl::{NotYou, Opponent, You};
-        let Some(step) = step_of(object) else {
+        let Some(step) = mode_step(object) else {
             return false;
         };
         if !self.permanent
@@ -1861,7 +1859,7 @@ impl Walker<'_> {
             }) {
                 return true;
             }
-            let Some(prior) = step_of(at) else {
+            let Some(prior) = mode_step(at) else {
                 return false;
             };
             if prior == step || at.strip_prefix(prior) != Some("/what") {
@@ -1885,7 +1883,7 @@ impl Walker<'_> {
     /// source. After excluding any competing antecedent, that is the object
     /// "another target" excludes at announcement (CR 601.2c, 602.2b).
     fn source_is_only_target_antecedent(&self, object: &str, own: &str) -> bool {
-        let Some(step) = step_of(object) else {
+        let Some(step) = mode_step(object) else {
             return false;
         };
         if !self.permanent
@@ -1907,7 +1905,7 @@ impl Walker<'_> {
                 matches!(entry, RefEntry::Ref(row)
                 if matches!(row.r#ref.as_ref(), ResolvedRef::Target(_))
                     && self.paths.selection_id(&row.path) == Some(own)
-                    && step_of(&row.path).is_some_and(|prior| {
+                    && mode_step(&row.path).is_some_and(|prior| {
                         prior != step && after(prior, object) && in_scope(&row.path, object)
                     }))
             })
@@ -1934,7 +1932,7 @@ impl Walker<'_> {
         // another creature. Excluding the Aura would admit that attacker.
         // Check the whole current instruction, including deferred operands.
         self.paths.nodes().all(|(at, _)| {
-            if step_of(at).is_some_and(|other| !after(other, object)) {
+            if mode_step(at).is_some_and(|other| !after(other, object)) {
                 return true;
             }
             match object_evidence::reference(self.paths, at) {
@@ -2041,7 +2039,7 @@ impl Agreement {
             && matches!(named, Named::Selection)
             && (at.ends_with("/for")
                 && sentence_of(at) == sentence_of(path)
-                && after(step_of(at).unwrap_or_default(), path)
+                && after(mode_step(at).unwrap_or_default(), path)
                 || at.ends_with("/until") && next_sentence(at) == Some(sentence_of(path)))
         {
             self.found.push(referent.clone());
