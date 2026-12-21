@@ -1,0 +1,187 @@
+//! What a card already on the battlefield reads that only its own past can
+//! tell: a game set up from a board has no such record.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use crate::{
+    Definition, FaceLayout, FunctioningZone, TriggeredAbility,
+    kir::{Amount, Destination, EventPattern, HistoryWindow, SetExpr, StaticRule, TapCost, Verb},
+};
+use crate::{StaticEffect, kir::Pred};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+/// One kind of fact a permanent carries from its earlier play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RememberedFact {
+    /// CR 614.12a: what was chosen as it entered.
+    Choice,
+    /// CR 607.2a, 610.3: the cards its linked ability exiled.
+    ExiledCard,
+    /// CR 601.2h, 607.2: how the spell it was had been paid for, read later
+    /// than its own entry.
+    PaidCost,
+    /// CR 107.3m: the announced X, read later than its own entry.
+    X,
+    /// CR 611.2b, 702.84a: an effect its own instructions keep for as long
+    /// as something holds, or unearth's.
+    Effect,
+}
+
+impl Definition {
+    /// The facts this card's abilities need remembered while it is on the
+    /// battlefield. Its own entry is past, so an enters trigger and the
+    /// counters it enters with need none.
+    pub fn remembered_facts(&self) -> BTreeSet<RememberedFact> {
+        let mut facts = BTreeSet::new();
+        self.collect_remembered(&mut facts);
+        if let Some(back) = &self.back_face
+            && (self.layout == FaceLayout::Transforming || self.room.is_some())
+        {
+            back.collect_remembered(&mut facts);
+        }
+        facts
+    }
+
+    fn collect_remembered(&self, facts: &mut BTreeSet<RememberedFact>) {
+        for ability in &self.static_abilities {
+            if matches!(ability.effect, StaticEffect::ChooseOnEntry { .. }) {
+                facts.insert(RememberedFact::Choice);
+            }
+            if ability.functioning_zone == FunctioningZone::Battlefield {
+                let value = json(ability);
+                collect_linked(&value, facts);
+                if !ability.effect.replaces_only_own_entry() {
+                    collect_cast(&value, facts);
+                }
+            }
+        }
+        for ability in &self.mana_abilities {
+            let value = json(ability);
+            collect_linked(&value, facts);
+            collect_paid(&value, facts);
+        }
+        for ability in &self.activated {
+            let value = json(ability);
+            if ability.functioning_zone == FunctioningZone::Battlefield {
+                collect_linked(&value, facts);
+                // The ability announces its own X (CR 107.3a).
+                collect_paid(&value, facts);
+            }
+            if keeps_effect(&value)
+                || ability.functioning_zone == FunctioningZone::Graveyard && unearths(&value)
+            {
+                facts.insert(RememberedFact::Effect);
+            }
+        }
+        for ability in &self.triggered {
+            let value = json(ability);
+            if ability.functioning_zone == FunctioningZone::Battlefield {
+                collect_linked(&value, facts);
+                if !reads_its_own_event(ability) {
+                    collect_cast(&value, facts);
+                }
+            }
+            if keeps_effect(&value) {
+                facts.insert(RememberedFact::Effect);
+            }
+        }
+    }
+}
+
+/// A trigger on this permanent entering, or on a spell being cast, reads
+/// that event's own spell.
+fn reads_its_own_event(ability: &TriggeredAbility) -> bool {
+    match ability.condition.event() {
+        Some(EventPattern::Enters { object, .. }) => *object == Pred::source(),
+        Some(EventPattern::Cast { .. }) => true,
+        _ => false,
+    }
+}
+
+fn json(value: &impl Serialize) -> Value {
+    serde_json::to_value(value).expect("an ability serializes")
+}
+
+/// Whether `wanted` holds of any object inside `value`. The operand types
+/// nest too many ways for one typed walk, and every form is tagged.
+fn any_object(value: &Value, wanted: &impl Fn(&serde_json::Map<String, Value>) -> bool) -> bool {
+    match value {
+        Value::Object(object) => {
+            wanted(object) || object.values().any(|value| any_object(value, wanted))
+        }
+        Value::Array(values) => values.iter().any(|value| any_object(value, wanted)),
+        _ => false,
+    }
+}
+
+/// Whether `value` holds the same variant as `form`, whose tag is `tag`.
+fn has_form(value: &Value, tag: &str, form: &impl Serialize) -> bool {
+    let form = json(form);
+    let name = form.get(tag).expect("a form carries its tag");
+    any_object(value, &|object| object.get(tag) == Some(name))
+}
+
+fn collect_linked(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
+    if has_form(value, "to", &Destination::ExileUntilSourceLeaves)
+        || has_form(
+            value,
+            "to",
+            &Destination::ExileLinkedToSource { face_down: false },
+        )
+        || has_form(
+            value,
+            "set",
+            &SetExpr::LinkedExile {
+                filter: Pred::default(),
+            },
+        )
+        || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
+        || has_form(value, "rule", &StaticRule::LinkedExileLook)
+    {
+        facts.insert(RememberedFact::ExiledCard);
+    }
+}
+
+fn collect_paid(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
+    let window = json(&HistoryWindow::CommittedCast);
+    if any_object(value, &|object| object.get("window") == Some(&window))
+        || has_form(
+            value,
+            "amount",
+            &Amount::CostPayments {
+                identity: String::new(),
+            },
+        )
+        || has_form(
+            value,
+            "set",
+            &SetExpr::TappedFor {
+                cost: TapCost::Convoke,
+            },
+        )
+    {
+        facts.insert(RememberedFact::PaidCost);
+    }
+}
+
+fn collect_cast(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
+    collect_paid(value, facts);
+    let announced = json(&crate::kir::Ref::AnnouncedX);
+    if any_object(value, &|object| {
+        object.values().any(|value| *value == announced)
+    }) {
+        facts.insert(RememberedFact::X);
+    }
+}
+
+/// CR 611.2b: "for as long as".
+fn keeps_effect(value: &Value) -> bool {
+    any_object(value, &|object| object.contains_key("as_long_as"))
+}
+
+/// CR 702.84a: unearth returns the card with an exile replacement.
+fn unearths(value: &Value) -> bool {
+    any_object(value, &|object| {
+        object.get("exile_on_leave") == Some(&Value::Bool(true))
+    })
+}
