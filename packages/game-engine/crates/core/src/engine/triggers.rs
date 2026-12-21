@@ -401,7 +401,7 @@ impl<'a> SharedValues<'a> {
         characteristic: kir::SharedCharacteristic,
     ) -> Result<Self, String> {
         Ok(match characteristic {
-            kir::SharedCharacteristic::Name => Self::Names(fact_names(txn, facts)?),
+            kir::SharedCharacteristic::Name => Self::Names(txn.fact_names(facts)?),
             kir::SharedCharacteristic::CreatureType => {
                 let mut types = CreatureTypeSet::default();
                 types.add(&facts.characteristics);
@@ -424,21 +424,6 @@ impl<'a> SharedValues<'a> {
                 .is_some_and(|c| c.colors.iter().any(|color| colors.contains(color))),
         }
     }
-}
-
-/// CR 707.2, 708.2a: use the recorded battlefield face and copy, even
-/// after the permanent has left. A face-down permanent has no name; a
-/// Room has its unlocked doors' names (CR 709.5, 201.2).
-fn fact_names<'a>(txn: &'a RulesTxn, facts: &ObjectBefore) -> Result<Vec<&'a str>, String> {
-    if facts.face_down.is_some() {
-        return Ok(vec![]);
-    }
-    let values = txn.copiable_values(facts.view())?;
-    if let Some(lock) = values.lock() {
-        return Ok(lock.names(values.definition));
-    }
-    let name = txn.fact_definition(facts)?.name.as_str();
-    Ok((!name.is_empty()).then_some(name).into_iter().collect())
 }
 
 /// CR 106.6, 903.3: whether a mana-spent trigger's spell predicate holds of
@@ -1823,10 +1808,8 @@ impl ObjectFacts for Frozen<'_> {
     fn owner(&self) -> Option<PlayerId> {
         Some(self.facts.owner)
     }
-    fn commander_for(&self, player: Option<PlayerId>) -> Tri {
-        self.commander
-            .is_some_and(|owner| player.is_none_or(|player| owner == player))
-            .into()
+    fn commander_owner(&self) -> Option<Option<PlayerId>> {
+        Some(self.commander)
     }
     fn controller(&self) -> PlayerId {
         self.facts.controller
@@ -1834,17 +1817,20 @@ impl ObjectFacts for Frozen<'_> {
     fn phased_out(&self) -> bool {
         false
     }
-    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
-        self.facts.effective_designations.level_matches(cmp, level)
+    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> Tri {
+        self.facts
+            .effective_designations
+            .level_matches(cmp, level)
+            .into()
     }
     fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
         self.facts.effective_designations.has(designation).into()
     }
-    fn tapped(&self) -> bool {
-        self.facts.tapped
+    fn tapped(&self) -> Tri {
+        self.facts.tapped.into()
     }
-    fn is_token(&self) -> bool {
-        self.token
+    fn is_token(&self) -> Tri {
+        self.token.into()
     }
     fn names(&self) -> Option<Vec<&str>> {
         self.names.clone()
@@ -1917,7 +1903,7 @@ fn mana_producer_holds(
         return holds(pred, Some(&producer), players, subject, identity);
     }
     let Some(source) = source else { return false };
-    let Ok(names) = fact_names(txn, producer.facts) else {
+    let Ok(names) = txn.fact_names(producer.facts) else {
         return false;
     };
     if names.is_empty() {
@@ -2053,6 +2039,23 @@ fn cast_facts(facts: &ObjectBefore, copy: bool, live: bool) -> Frozen<'_> {
     }
 }
 
+struct SpellFrozen<'a> {
+    frozen: &'a Frozen<'a>,
+    mana_value: Option<&'a Quantity>,
+}
+
+impl<'a> query::TryObjectFacts for SpellFrozen<'a> {
+    type Error = std::convert::Infallible;
+    type Facts = Frozen<'a>;
+
+    fn base(&self) -> &Self::Facts {
+        self.frozen
+    }
+    fn try_mana_value(&self) -> Result<Option<Quantity>, Self::Error> {
+        Ok(self.mana_value.cloned())
+    }
+}
+
 fn spell_facts_hold(
     spell: &Pred,
     frozen: Frozen<'_>,
@@ -2060,10 +2063,14 @@ fn spell_facts_hold(
     players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
-    let object = Some(frozen.facts.object);
-    predicate_holds(spell, object, identity, &|atom| match atom {
-        Atom::ManaValue { cmp, value } => query::compare(mana_value, *cmp, value),
-        atom => query::matches_atom(&frozen, players, atom) == Tri::Yes,
+    let object = frozen.facts.object;
+    let spell_facts = SpellFrozen {
+        frozen: &frozen,
+        mana_value,
+    };
+    predicate_holds(spell, Some(object), identity, &|atom| {
+        query::try_matches_atom(&spell_facts, players, atom).unwrap_or_else(|never| match never {})
+            == Tri::Yes
     })
 }
 
