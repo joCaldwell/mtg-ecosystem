@@ -123,7 +123,9 @@ pub(super) fn lower(
         // CR 607.2a: "if a card is exiled with this land".
         ManaReplacementCondition::Controlled {
             condition: kir::Cond::Exists {
-                set: kir::SetExpr::LinkedExile {},
+                set: kir::SetExpr::LinkedExile {
+                    filter: kir::Pred::default(),
+                },
             },
         }
     } else {

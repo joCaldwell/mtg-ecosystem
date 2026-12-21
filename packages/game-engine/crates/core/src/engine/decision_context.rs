@@ -314,6 +314,11 @@ fn granted_line(
     key: Option<copiable_identity::ValuesKey>,
     own: bool,
 ) -> Option<String> {
+    if let ability_layers::GrantKey::Borrowed { position, .. } = grant {
+        let definition = live_grant_definition(txn, grant)?;
+        let line = borrowed_line(definition, position)?;
+        return Some(format!("From {}: {line}", definition.name));
+    }
     let definition = match key {
         Some(key) => txn.face_definition(key).ok()?,
         None => live_grant_definition(txn, grant)?,
@@ -327,13 +332,34 @@ fn granted_line(
         ability_layers::GrantKey::Effect { step, .. } => {
             definition.grant_steps().get(step as usize)?.0
         }
+        ability_layers::GrantKey::Borrowed { .. } => return None,
     };
-    let line = block_line(labels, Some(grant_clause_at(grant)), block)?;
+    let line = block_line(labels, grant_clause_at(grant), block)?;
     // CR 113.7: an object's grant to itself is its own ability.
     Some(match own {
         true => line.to_owned(),
         false => format!("Granted by {}: {line}", definition.name),
     })
+}
+/// CR 607.2a: the printed line of a borrowed ability, or the intrinsic
+/// ability of a basic land type (CR 305.6).
+fn borrowed_line(
+    definition: &Definition,
+    position: mtg_view::BorrowedPosition,
+) -> Option<std::borrow::Cow<'_, str>> {
+    use mtg_view::BorrowedPosition;
+    let labels = definition.source_labels.as_ref();
+    let block = match position {
+        BorrowedPosition::Intrinsic { color } => {
+            return Some(format!("{{T}}: Add {{{color:?}}}.").into());
+        }
+        BorrowedPosition::Activated { index } => labels?.activated.get(index as usize)?,
+        BorrowedPosition::Mana { index } => labels?.mana.get(index as usize)?,
+    };
+    labels?
+        .blocks
+        .get(*block as usize)
+        .map(|line| line.as_str().into())
 }
 /// CR 603.7, 113.10: the text a label shows for `block`: the clause at
 /// `at` the face recorded, else the block's line.
@@ -345,18 +371,22 @@ pub(super) fn block_line(
     at.and_then(|at| labels.clause(at))
         .or_else(|| labels.blocks.get(block as usize).map(String::as_str))
 }
-/// The clause key of a grant's change on its face.
-fn grant_clause_at(grant: ability_layers::GrantKey) -> ClauseAt {
+/// The clause key of a grant's change on its face; a borrowed ability is a
+/// printed line, not a clause.
+fn grant_clause_at(grant: ability_layers::GrantKey) -> Option<ClauseAt> {
     match grant {
         ability_layers::GrantKey::Static {
             static_ability,
             change,
             ..
-        } => ClauseAt::Static {
+        } => Some(ClauseAt::Static {
             static_ability,
             change,
-        },
-        ability_layers::GrantKey::Effect { step, change, .. } => ClauseAt::Step { step, change },
+        }),
+        ability_layers::GrantKey::Effect { step, change, .. } => {
+            Some(ClauseAt::Step { step, change })
+        }
+        ability_layers::GrantKey::Borrowed { .. } => None,
     }
 }
 /// The clause key of the follow-up or granted ability `entry` is.
@@ -392,15 +422,16 @@ fn entry_clause_at(entry: &StackInstance, block: u32) -> Option<ClauseAt> {
             ability: EffectiveTriggerAbility::Followup { .. },
             ..
         } => Some(ClauseAt::Followup { block }),
-        _ => Some(grant_clause_at(entry.kind.granted_origin()?.grant)),
+        _ => grant_clause_at(entry.kind.granted_origin()?.grant),
     }
 }
-/// CR 113.10a: the face a live grant reads: its static grantor's, or the
-/// face whose instruction created the granting effect (CR 611.2c).
+/// CR 113.10a: the face a live grant reads: its static grantor's, the face
+/// whose instruction created the granting effect (CR 611.2c), or the card
+/// it is borrowed from.
 fn live_grant_definition(txn: &RulesTxn, grant: ability_layers::GrantKey) -> Option<&Definition> {
     match grant {
         ability_layers::GrantKey::Static { grantor, .. } => txn.copiable_definition(grantor).ok(),
-        ability_layers::GrantKey::Effect { .. } => txn
+        ability_layers::GrantKey::Effect { .. } | ability_layers::GrantKey::Borrowed { .. } => txn
             .face_definition(ability_layers::grant_origin(txn, grant).ok()?.0)
             .ok(),
     }
@@ -1661,6 +1692,14 @@ fn provenance(
                 }
                 _ => None,
             };
+            // CR 607.2a: a borrowed ability is described from its own card.
+            let kept = match activation.borrowed_from().zip(activation.printed_index()) {
+                Some((card, _)) => {
+                    let key = copiable_identity::ValuesKey::of_card(card);
+                    Some(txn.face_definition(key).ok()?)
+                }
+                None => kept,
+            };
             return txn
                 .described_face_source(
                     viewer,
@@ -1760,7 +1799,7 @@ fn effect_decision_context(
                 effect
                     .origin
                     .granted
-                    .map(|granted| grant_clause_at(granted.grant)),
+                    .and_then(|granted| grant_clause_at(granted.grant)),
             )
         }
     };

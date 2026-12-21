@@ -41,7 +41,7 @@ impl Work {
 pub fn granted_ability<'a>(
     catalog: &'a Catalog,
     granted: &'a mtg_view::VisibleGrantedAbility,
-) -> Option<&'a mtg_contracts::kir::GrantedAbility> {
+) -> Option<query::GrantedRef<'a>> {
     let oracle_id = granted.grantor_oracle_id.as_deref()?;
     let root = catalog.definition_by_oracle_id(oracle_id)?;
     let face = root.face(granted.grantor_face.into())?;
@@ -58,7 +58,7 @@ pub fn granted_mana<'a>(
             return None;
         }
         match granted_ability(catalog, granted)? {
-            mtg_contracts::kir::GrantedAbility::Mana(ability) => Some((&granted.id, ability)),
+            query::GrantedRef::Mana(ability) => Some((&granted.id, ability)),
             _ => None,
         }
     })
@@ -604,7 +604,7 @@ fn view_condition(
                 .find(|p| p.player == you)
                 .map(|p| i64::from(p.hand_count)),
             // CR 607.2a: the face-up exiled rows the view links to the source.
-            SetExpr::LinkedExile {} => {
+            SetExpr::LinkedExile { .. } => {
                 let source = &source?.handle;
                 i64::try_from(
                     view.objects
@@ -1433,6 +1433,10 @@ fn plan_quote(
                 .as_ref()
                 .is_some_and(|rule| !rule.permits_resolution_payment())
                 || !usable_printed(ability, o, &life)
+                // CR 602.5b: the view says only whether the source's own
+                // ability was used, not a borrowed one.
+                || (ability.restriction.is_some()
+                    && matches!(identity, ManaAbilityIdentity::Granted { .. }))
                 || !condition_holds(view, o, ability.condition.as_ref())
             {
                 continue;

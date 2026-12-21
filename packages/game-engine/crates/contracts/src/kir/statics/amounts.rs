@@ -108,7 +108,7 @@ pub(in crate::kir) fn condition_set(set: &SetExpr) -> bool {
         | SetExpr::Result { .. }
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
-        | SetExpr::LinkedExile {}
+        | SetExpr::LinkedExile { .. }
         | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. }

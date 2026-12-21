@@ -686,6 +686,12 @@ impl ValuesKey {
         Ok(Self { card, face, lock })
     }
 
+    /// CR 712.8a: a card outside the battlefield and the stack has only its
+    /// front face's characteristics.
+    pub(in crate::engine) fn of_card(card: ObjectId) -> Self {
+        Self::printed(card.card, CardFace::Front)
+    }
+
     /// A definition key independent of any live incarnation (CR 114.3).
     pub(in crate::engine) fn printed(card: CardId, face: CardFace) -> Self {
         Self {
@@ -1614,6 +1620,19 @@ fn activated_origin(
                 .origin(AbilityList::Activated, index)?;
             (key, ActivatedAbilityIdentity::Printed { index })
         }
+        // CR 113.7a, 607.2a: a borrowed ability is the exiled card's printed
+        // one, as a copy-gained ability is its giver's.
+        ActivatedAbilityIdentity::Granted {
+            grant:
+                ability_layers::GrantKey::Borrowed {
+                    member,
+                    position: mtg_view::BorrowedPosition::Activated { index },
+                    ..
+                },
+        } => (
+            ValuesKey::of_card(member),
+            ActivatedAbilityIdentity::Printed { index },
+        ),
         ActivatedAbilityIdentity::Granted { grant } => {
             let (key, grant) = ability_layers::grant_origin(txn, grant)?;
             (key, ActivatedAbilityIdentity::Granted { grant })

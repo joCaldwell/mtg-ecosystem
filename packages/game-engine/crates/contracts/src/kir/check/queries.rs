@@ -21,6 +21,29 @@ pub fn reads_capture(node: &Node) -> bool {
     walk.reads_capture
 }
 
+/// CR 607.1, 607.3: whether a body is one of its card's linked abilities:
+/// it exiles cards for another to read, or reads such cards, the source's
+/// entry choice (CR 607.2d) or a cost paid for it (CR 702.33f).
+pub fn uses_links(node: &Node) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    // An operand the scan cannot inspect has no proof it reads no link.
+    walk.node(node, false).is_err()
+        || walk.reads_links
+        || node.any_verb(&mut |verb| *verb == Verb::ReturnFromLinkedExile || verb.exiles_linked())
+        || node.any_node(&mut |node| {
+            let condition = match node {
+                Node::If { condition, .. } => condition,
+                Node::Repeat { again, .. } => again,
+                _ => return false,
+            };
+            condition.any_cond(&mut |cond| {
+                HistoryQuery::compared(cond)
+                    .is_some_and(|(query, _, _)| query.paid_identity().is_some())
+            })
+        })
+}
+
 /// CR 608.2b: a missing object may suppress a whole instruction only if
 /// every action in it needs that object. Several operands can be jointly
 /// necessary (both fighters), even when only one of them is optional.

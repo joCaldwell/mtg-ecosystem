@@ -428,7 +428,7 @@ impl Strategy<'_> {
                     // even if a resolving spell has since left the stack.
                     let live =
                         recipient.and_then(|o| o.granted_abilities.iter().find(|a| a.id == *grant));
-                    if let Some(kir::GrantedAbility::Triggered(a)) =
+                    if let Some(mtg_core::query::GrantedRef::Triggered(a)) =
                         live.and_then(|g| super::mana_policy::granted_ability(self.catalog, g))
                         && let Some(d) = source
                     {

@@ -170,6 +170,7 @@ fn fixed_resolved_change(
         Change::SwitchPowerToughness => ResolvedChange::SwitchPowerToughness,
         Change::Controller { .. } | Change::Copy { .. } => return Ok(None),
         Change::GrantAbility { .. }
+        | Change::AbilitiesOf { .. }
         | Change::AddSupertype { .. }
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. } => {
