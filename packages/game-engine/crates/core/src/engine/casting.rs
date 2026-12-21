@@ -2293,13 +2293,21 @@ pub(super) fn permission_oracle_id(
     permission: Option<&PlayPermissionId>,
     spell: Option<CardId>,
 ) -> Option<String> {
-    let PlayPermissionId::Static { source, key, .. } = permission? else {
-        return None;
+    let (source, key) = match permission? {
+        PlayPermissionId::Static { source, key, .. } if !txn.is_face_down(*source) => {
+            (*source, *key)
+        }
+        // CR 113.7a: a resolved grant names the face whose program made it.
+        PlayPermissionId::Resolved(id) => {
+            let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;
+            (effect.origin.source, effect.origin.face_key())
+        }
+        _ => return None,
     };
-    if Some(source.card) == spell || txn.is_face_down(*source) {
+    if Some(source.card) == spell {
         return None;
     }
-    txn.key_oracle_id(*key).ok().flatten()
+    txn.key_oracle_id(key).ok().flatten()
 }
 fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
     Ok(entry.kind.is_spell()

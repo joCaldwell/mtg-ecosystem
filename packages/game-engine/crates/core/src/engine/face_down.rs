@@ -176,6 +176,8 @@ pub(super) fn entry_origin(
 }
 
 pub(super) const WARD_LABEL: &str = "Ward {2}";
+/// CR 708.2a, 708.4: a face-down spell has no name, for any seat.
+pub(super) const SPELL_LABEL: &str = "Face-down spell";
 
 impl FaceDown {
     /// CR 113.7a: the frozen ability survives both turn-up and departure.
