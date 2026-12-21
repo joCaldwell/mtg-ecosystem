@@ -607,7 +607,7 @@ fn announce_ability(
     // CR 113.7a: a granted ability keeps its grantor's face and facts.
     let grantor = match ability.granted() {
         Some(grant) => Some(Box::new(actions::GrantorRecord {
-            key: ability_layers::grant_face_key(txn, *grant)?,
+            key: ability_layers::grant_origin(txn, *grant)?.0,
             grantor: ability_layers::capture_grant(txn, *grant)?,
         })),
         None => None,
@@ -636,8 +636,8 @@ fn announce_ability(
     // granted ability runs its grantor's (CR 113.10a); a gained ability's
     // are the face it is printed on (CR 707.9a).
     let source_key = match ability {
-        ActivatedAbilityIdentity::Gained { .. } => Some(defining),
-        _ => txn.fact_key(&source_facts)?,
+        ActivatedAbilityIdentity::Granted { .. } => txn.fact_key(&source_facts)?,
+        _ => Some(defining),
     };
     let entry = StackInstance {
         target_update: None,
@@ -1043,7 +1043,7 @@ fn validate_source_exile(
         || fact.zone != Zone::Battlefield
         || fact.controller != activator
         || fact.phased_out.is_some()
-        || txn.fact_key(fact)? != entry.source_key
+        || !txn.fact_has_values(fact, entry.source_key)?
         || rules
             .cards
             .get(&source.card)

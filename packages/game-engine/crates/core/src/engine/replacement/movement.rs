@@ -542,11 +542,13 @@ fn printed_moves(
                     None => txn.printed_abilities_lost(source.id)?,
                 }
             {
+                let index = u32::try_from(index).map_err(|_| "static ability index")?;
+                let (key, ability) = txn.static_origin(source.id, index)?;
                 add(
                     MoveReplacementKey::Static {
                         source: source.id,
-                        key: txn.values_key(source.id)?,
-                        ability: u32::try_from(index).map_err(|_| "static ability index")?,
+                        key,
+                        ability,
                     },
                     instead,
                 );

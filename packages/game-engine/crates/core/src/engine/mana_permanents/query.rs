@@ -359,9 +359,12 @@ fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String
 }
 
 fn mana_use_key(txn: &RulesTxn, source: ObjectId, index: u32) -> Result<ManaAbilityUse, String> {
+    let (key, index) = txn
+        .copiable_values(copiable_identity::CopiableView::Live(source))?
+        .origin(copiable_identity::AbilityList::Mana, index)?;
     Ok(ManaAbilityUse {
         source,
-        key: txn.values_key(source)?,
+        key,
         kind: ManaAbilityKind::Mana,
         index,
         turn: txn.state.rules.turn.number,

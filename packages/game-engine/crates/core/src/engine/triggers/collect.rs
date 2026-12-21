@@ -153,8 +153,8 @@ fn tap_observed(txn: &RulesTxn) -> Result<bool, String> {
         if !object.present_on_battlefield() && !matches!(object.zone, Zone::Graveyard { .. }) {
             continue;
         }
-        for (_, ability) in txn.object_triggered_abilities(object.id)? {
-            if ability.condition.event_alternatives().any(|pattern| {
+        for held in txn.object_triggered_abilities(object.id)? {
+            if held.definition.condition.event_alternatives().any(|pattern| {
                 matches!(
                     pattern,
                     EventPattern::BecomesTapped {
@@ -181,8 +181,8 @@ fn source_status_witness(
         && txn
             .object_triggered_abilities(object)?
             .into_iter()
-            .any(|(_, ability)| {
-                ability
+            .any(|held| {
+                held.definition
                     .condition
                     .event_alternatives()
                     .any(|pattern| matches!(pattern, EventPattern::BecomesStatus {status:expected,..} if *expected==status))
@@ -967,7 +967,7 @@ fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Resu
             };
             let binding = txn.followup_event_binding(&witness)?;
             txn.enqueue_trigger(
-                EffectiveTriggerAbility::Intrinsic { index: ability },
+                (EffectiveTriggerAbility::Intrinsic { index: ability }, Some(key)),
                 cast.caster.into(),
                 Some(facts),
                 None,

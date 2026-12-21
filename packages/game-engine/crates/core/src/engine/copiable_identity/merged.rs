@@ -48,6 +48,14 @@ impl MergedDefinition {
         self.origins(list).get(index as usize).copied()
     }
 
+    /// Whether a component whose values `key` names printed an ability here.
+    fn has_values(&self, key: ValuesKey) -> bool {
+        [&self.triggered, &self.activated, &self.mana, &self.statics]
+            .into_iter()
+            .flatten()
+            .any(|(values, _)| *values == ComponentValues::Printed(key))
+    }
+
     fn origins(&self, list: AbilityList) -> &[(ComponentValues, u32)] {
         match list {
             AbilityList::Triggered => &self.triggered,
@@ -505,6 +513,15 @@ impl CopiedValues {
 }
 
 impl CopiableValues<'_, '_> {
+    /// CR 113.7a, 702.140e: whether these values have abilities of `key`'s:
+    /// their own, or a merged permanent's component's.
+    pub(crate) fn has_values(&self, key: ValuesKey) -> bool {
+        match self.merged {
+            Some(merged) => merged.has_values(key),
+            None => self.key == Some(key),
+        }
+    }
+
     /// CR 113.7a, 702.140e: the values that printed ability `index` of
     /// `list`, and its index there; a merged permanent's are its component's.
     pub(crate) fn origin(&self, list: AbilityList, index: u32) -> Result<(ValuesKey, u32), String> {

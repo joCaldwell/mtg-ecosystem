@@ -1815,22 +1815,28 @@ fn play_permissions(
             .transpose()?
             .into_iter()
             .flatten()
-            .map(|effect| (object, effect));
+            .map(|effect| (object, None, effect));
         let summary = txn.static_summary();
         let battlefield = if summary.unresolved || summary.play_permissions {
-            txn.battlefield_statics(None)?
+            txn.battlefield_statics_keyed(None)?
         } else {
             Vec::new()
-        };
-        for (source, effect) in local.chain(battlefield) {
+        }
+        .into_iter()
+        .map(|(source, key, effect)| (source, Some(key.index), effect));
+        for (source, index, effect) in local.chain(battlefield) {
             // CR 611.3a: the permission is read live at each offer; the
             // id fixes the key only once a cast is proposed with it.
             if source.controller == player
                 && let StaticEffect::Rule { rule, condition } = effect
+                && matches!(rule, StaticRule::PlayPermission { .. })
                 && let Some(permission) = RulesTxn::static_play_permission(
                     &PlayPermissionId::Static {
                         source: source.id,
-                        key: txn.values_key(source.id)?,
+                        key: match index {
+                            Some(index) => txn.static_origin(source.id, index)?.0,
+                            None => txn.values_key(source.id)?,
+                        },
                         selection: source.entry_selection.clone(),
                     },
                     rule,

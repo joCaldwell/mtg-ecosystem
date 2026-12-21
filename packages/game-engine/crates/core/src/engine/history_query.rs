@@ -1418,12 +1418,13 @@ fn record_cast_history(
                 face: origin.face,
             };
             let facts = txn.mana_producer_facts(source)?;
+            let (key, ability) = txn
+                .copiable_values(facts.view())?
+                .origin(copiable_identity::AbilityList::Triggered, ability)?;
             spend_triggers.push(SpendTriggerUnits {
                 end,
                 source,
-                key: txn
-                    .fact_key(&facts)?
-                    .ok_or("mana-spent trigger from face-down values")?,
+                key,
                 ability,
             });
         }

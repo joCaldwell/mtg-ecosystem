@@ -41,7 +41,7 @@ fn state_trigger_sources(txn: &RulesTxn) -> Arc<[ObjectId]> {
 
 /// CR 603.8: a state trigger doesn't trigger again while its earlier
 /// instance from this incarnation waits to be put on the stack or is on it.
-fn instance_exists(txn: &RulesTxn, source: ObjectId, ability: EffectiveTriggerAbility) -> bool {
+fn instance_exists(txn: &RulesTxn, source: ObjectId, held: &ability_layers::HeldTrigger<'_>) -> bool {
     let event = TriggerOccurrenceId::State(StateOccurrenceId {
         state_source: source,
     });
@@ -49,7 +49,9 @@ fn instance_exists(txn: &RulesTxn, source: ObjectId, ability: EffectiveTriggerAb
         .rules
         .pending_triggers
         .iter()
-        .any(|pending| pending.ability == ability && pending.event == event)
+        .any(|pending| {
+            pending.ability == held.ability && pending.source_key == held.key && pending.event == event
+        })
         // CR 608.2m: an entry still resolving after it left the stack
         // hasn't finished resolving yet.
         || txn
@@ -62,7 +64,9 @@ fn instance_exists(txn: &RulesTxn, source: ObjectId, ability: EffectiveTriggerAb
             matches!(
                 &entry.kind,
                 StackKind::Triggered { ability: stacked, event: stacked_event, .. }
-                    if *stacked == ability && *stacked_event == event
+                    if *stacked == held.ability
+                        && entry.source_key == held.key
+                        && *stacked_event == event
             )
         })
 }
@@ -76,14 +80,14 @@ fn collect_state_triggers_impl(txn: &mut RulesTxn) -> Result<(), String> {
         let mut triggered = vec![];
         {
             let object = txn.current(source)?;
-            for (ability, definition) in txn.object_triggered_abilities(source)? {
-                let Some(condition) = definition.condition.state() else {
+            for held in txn.object_triggered_abilities(source)? {
+                let Some(condition) = held.definition.condition.state() else {
                     continue;
                 };
-                if !instance_exists(txn, source, ability)
+                if !instance_exists(txn, source, &held)
                     && txn.rule_holds(object, Some(condition))?
                 {
-                    triggered.push(ability);
+                    triggered.push((held.ability, held.key));
                 }
             }
         }

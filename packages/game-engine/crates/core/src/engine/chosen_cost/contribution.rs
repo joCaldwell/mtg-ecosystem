@@ -59,7 +59,6 @@ fn evaluate(
         || suppression.text_removed
         || !suppression.resolved.is_empty()
         || !suppression.statics.is_empty()
-        || txn.fact_key(before)?.is_none()
     {
         return Ok((value, indices));
     }
@@ -202,7 +201,7 @@ impl TotalPowerPayment {
         txn.validate_fact_identity(&self.source)?;
         if self.source.zone != Zone::Battlefield
             || self.source.controller != payer
-            || (self.grantor.is_none() && txn.fact_key(&self.source)? != Some(self.key))
+            || (self.grantor.is_none() && !txn.fact_has_values(&self.source, Some(self.key))?)
             || program.keyword != self.label
             || program.cost.0.len() != 1
             || program.cost.chosen().and_then(|c| c.minimum_power) != Some(self.minimum)

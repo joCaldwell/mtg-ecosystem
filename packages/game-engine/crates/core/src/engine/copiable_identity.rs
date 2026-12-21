@@ -6,7 +6,7 @@
 mod merged;
 use super::*;
 pub(in crate::engine) use merged::MergedPool;
-pub(crate) use merged::{AbilityList, ComponentValues, MergedDefinition};
+pub(crate) use merged::{AbilityList, MergedDefinition};
 use mtg_contracts::ClauseAt;
 use mtg_contracts::kir::{Change, CopyException, GrantedAbility, Supertype};
 
@@ -729,6 +729,28 @@ impl RulesTxn {
         fact_key(self, fact)
     }
 
+    /// CR 113.7a, 702.140e: whether the values `fact` last had have
+    /// abilities `key` names; with no key, whether no one key names them.
+    #[inline]
+    pub(crate) fn fact_has_values(
+        &self,
+        fact: &ObjectBefore,
+        key: Option<ValuesKey>,
+    ) -> Result<bool, String> {
+        fact_has_values(self, fact, key)
+    }
+
+    /// CR 113.7a, 702.140e: the values that print static ability `index` of
+    /// the live `object`, and its index among them.
+    #[inline]
+    pub(crate) fn static_origin(
+        &self,
+        object: ObjectId,
+        index: u32,
+    ) -> Result<(ValuesKey, u32), String> {
+        static_origin(self, object, index)
+    }
+
     /// CR 613.2a, 613.7b: the copy effect `object` has now: its latest
     /// resolved copy effect, otherwise the values it entered as a copy of
     /// (CR 707.5). Every live copiable read takes it first; face-down
@@ -1064,6 +1086,27 @@ fn fact_key(txn: &RulesTxn, fact: &ObjectBefore) -> Result<Option<ValuesKey>, St
     Ok(txn.copiable_values(fact.view())?.key)
 }
 
+fn fact_has_values(
+    txn: &RulesTxn,
+    fact: &ObjectBefore,
+    key: Option<ValuesKey>,
+) -> Result<bool, String> {
+    let values = txn.copiable_values(fact.view())?;
+    Ok(match key {
+        Some(key) => values.has_values(key),
+        None => values.key.is_none(),
+    })
+}
+
+fn static_origin(
+    txn: &RulesTxn,
+    object: ObjectId,
+    index: u32,
+) -> Result<(ValuesKey, u32), String> {
+    txn.copiable_values(CopiableView::Live(object))?
+        .origin(AbilityList::Statics, index)
+}
+
 fn copied_oracle_id(
     txn: &RulesTxn,
     values: &CopiableValues<'_, '_>,
@@ -1141,12 +1184,13 @@ fn source_creator_oracle_id(
     object: ObjectId,
     kept: Option<&ObjectBefore>,
 ) -> Result<Option<String>, String> {
-    let key = match kept {
-        _ if txn.current(object).is_ok() => Some(txn.values_key(object)?),
-        Some(facts) => txn.fact_key(facts)?,
-        None => None,
+    let view = match kept {
+        _ if txn.current(object).is_ok() => CopiableView::Live(object),
+        Some(facts) => facts.view(),
+        None => return Ok(None),
     };
-    match key.and_then(|key| txn.state.rules.tokens.get(&key.card)) {
+    let card = txn.copiable_values(view)?.card;
+    match card.and_then(|card| txn.state.rules.tokens.get(&card)) {
         Some(token) => txn.token_creator_oracle_id(token),
         None => Ok(None),
     }
@@ -1559,7 +1603,8 @@ fn activated_origin(
             (key, ActivatedAbilityIdentity::Printed { index })
         }
         ActivatedAbilityIdentity::Granted { grant } => {
-            (ability_layers::grant_face_key(txn, grant)?, ability)
+            let (key, grant) = ability_layers::grant_origin(txn, grant)?;
+            (key, ActivatedAbilityIdentity::Granted { grant })
         }
         ActivatedAbilityIdentity::Gained { index } => {
             let gained = *txn

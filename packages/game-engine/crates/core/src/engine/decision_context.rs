@@ -398,7 +398,7 @@ fn live_grant_definition(txn: &RulesTxn, grant: ability_layers::GrantKey) -> Opt
     match grant {
         ability_layers::GrantKey::Static { grantor, .. } => txn.copiable_definition(grantor).ok(),
         ability_layers::GrantKey::Effect { .. } => txn
-            .face_definition(ability_layers::grant_face_key(txn, grant).ok()?)
+            .face_definition(ability_layers::grant_origin(txn, grant).ok()?.0)
             .ok(),
     }
 }

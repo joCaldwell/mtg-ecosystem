@@ -1515,11 +1515,19 @@ fn fire_resolution_trigger(
         return Err("resolution trigger already fired".into());
     }
     let (controller, source_facts) = (row.controller, row.facts().cloned());
+    let source_key = match &source_facts {
+        Some(facts) if txn.fact_has_values(facts, Some(row.source_key))? => Some(row.source_key),
+        Some(facts) => txn.fact_key(facts)?,
+        None => None,
+    };
     let id = txn.enqueue_trigger(
-        EffectiveTriggerAbility::Followup {
-            creator: key.creator,
-            cursor: key.cursor,
-        },
+        (
+            EffectiveTriggerAbility::Followup {
+                creator: key.creator,
+                cursor: key.cursor,
+            },
+            source_key,
+        ),
         controller.into(),
         source_facts,
         None,
