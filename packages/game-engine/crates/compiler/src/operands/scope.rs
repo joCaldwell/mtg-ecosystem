@@ -1,0 +1,296 @@
+use super::*;
+
+/// What an ability's resolving instructions may refer back to besides their
+/// own steps: the trigger's event roles (CR 603.2, 608.2h) and whether the
+/// event object is the source itself (CR 201.5, 700.7).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Scope {
+    pub(crate) event: EventRoles,
+    pub(crate) event_is_source: bool,
+    /// CR 603.7d: a delayed trigger created by a spell has that spell as its source.
+    pub(crate) spell_source: bool,
+    pub(crate) floor: Floor,
+    /// CR 603.7c: the enclosing instruction whose result this ability captured.
+    pub(crate) captured_result: Option<u32>,
+    /// CR 603.7c: the enclosing event role captured by this delayed ability.
+    pub(crate) captured_event_object: Option<kir::EventObjectRole>,
+    /// CR 603.7c: the account's slot of the creator's target this delayed
+    /// ability captured (`Node::Delayed::capture_target`).
+    pub(crate) captured_target: Option<i64>,
+    /// CR 113.6m: the ability functions from its card's graveyard or hand.
+    pub(crate) own_zone_source: bool,
+    /// CR 107.3a, 602.2b: the activation's X is the number of counters its
+    /// "Remove X counters" cost removed.
+    pub(crate) counter_x: bool,
+}
+
+/// CR 603.2: the roles a trigger's lowered event pattern supplies to its
+/// resolving instructions, in the kernel's vocabulary. They name what the
+/// event carries, never what a pronoun names: the block account decides
+/// that "that player" is the event's player, or the controller of its
+/// object, and a lowerer reads the role here only to spell the account's
+/// answer in KIR.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct EventRoles {
+    players: u16,
+    objects: u16,
+    battlefield_objects: u16,
+    source_objects: u16,
+    amount: Option<kir::EventAmountRole>,
+}
+
+impl EventRoles {
+    pub(crate) fn of(pattern: &kir::EventPattern) -> Self {
+        let players = kir::EventPlayerRole::ALL
+            .into_iter()
+            .filter(|&role| pattern.supplies_player(role))
+            .fold(0, |bits, role| bits | (1 << role as u16));
+        let mut objects = 0;
+        let mut battlefield_objects = 0;
+        let mut source_objects = 0;
+        for role in kir::EventObjectRole::ALL {
+            let bit = 1 << role as u16;
+            if pattern.supplies_battlefield_object(role) {
+                battlefield_objects |= bit;
+            }
+            if pattern.supplies_object(role) {
+                objects |= bit;
+                if pattern
+                    .alternatives()
+                    .all(|leaf| leaf.object_role_predicate(role) == Some(&Pred::source()))
+                {
+                    source_objects |= bit;
+                }
+            }
+        }
+        Self {
+            players,
+            objects,
+            battlefield_objects,
+            source_objects,
+            amount: pattern
+                .supplies_amount(kir::EventAmountRole::Occurrence)
+                .then_some(kir::EventAmountRole::Occurrence),
+        }
+    }
+
+    pub(crate) fn supplies_amount(self, role: kir::EventAmountRole) -> bool {
+        self.amount == Some(role)
+    }
+
+    pub(crate) fn supplies_object(self, role: kir::EventObjectRole) -> bool {
+        self.objects & (1 << role as u16) != 0
+    }
+
+    pub(crate) fn supplies_battlefield_object(self, role: kir::EventObjectRole) -> bool {
+        self.battlefield_objects & (1 << role as u16) != 0
+    }
+
+    pub(crate) fn source_object(self, role: kir::EventObjectRole) -> bool {
+        self.source_objects & (1 << role as u16) != 0
+    }
+
+    pub(crate) fn has_source_object(self) -> bool {
+        self.source_objects != 0
+    }
+
+    pub(crate) fn supplies(self, role: kir::EventPlayerRole) -> bool {
+        self.players & (1 << role as u16) != 0
+    }
+}
+
+/// CR 700.2, 700.2c: where one chosen mode's own targets and instructions
+/// begin in a program that several chosen modes share. A pronoun in the
+/// mode refers only to that mode's text, never an earlier mode's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Floor {
+    pub(crate) targets: usize,
+    pub(crate) instructions: usize,
+}
+
+/// What a resolution choice binds for the steps lowered after it.
+#[derive(Clone)]
+pub(crate) enum Chosen {
+    /// CR 608.2c-d: a chosen type, read by "the chosen type".
+    Type,
+    /// CR 105.4, 608.2d: one chosen colour, read by "the chosen color".
+    Color,
+    /// CR 706.2: a rolled die's result, read by "the result".
+    Die,
+    /// CR 701.38a-b: a finished vote between these words, read by "for each
+    /// <word> vote" and "if <word> gets more votes".
+    Vote(Vec<String>),
+    /// CR 608.2c-d: objects picked at random from the battlefield objects
+    /// `pool` matches, read by "the rest" (the pool without them).
+    Pool(Pred),
+}
+
+thread_local! {
+    /// CR 608.2c-d: the variable a resolution choice binds while the steps
+    /// after it lower, what it binds, and whether one of them read it.
+    static CHOSEN: std::cell::RefCell<Option<(u32, Chosen, bool)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Restores the enclosing chosen value when the choice's steps end.
+pub(crate) struct ChosenValueScope {
+    previous: Option<(u32, Chosen, bool)>,
+}
+
+impl ChosenValueScope {
+    /// One of the choice's steps read the chosen value.
+    pub(crate) fn read(&self) -> bool {
+        CHOSEN.with_borrow(|chosen| chosen.as_ref().is_some_and(|(_, _, read)| *read))
+    }
+}
+
+impl Drop for ChosenValueScope {
+    fn drop(&mut self) {
+        CHOSEN.set(self.previous.take());
+    }
+}
+
+/// Offer `var`, what a resolution choice binds, to the steps lowered while
+/// the returned scope lives.
+pub(crate) fn bind_chosen(var: u32, chosen: Chosen) -> ChosenValueScope {
+    ChosenValueScope {
+        previous: CHOSEN.replace(Some((var, chosen, false))),
+    }
+}
+
+/// The variable of the enclosing choice when it binds what `wanted`
+/// accepts, marked read.
+fn read_chosen(wanted: impl Fn(&Chosen) -> bool) -> Option<(u32, Chosen)> {
+    CHOSEN.with_borrow_mut(|chosen| {
+        let (var, kind, read) = chosen.as_mut().filter(|(_, kind, _)| wanted(kind))?;
+        *read = true;
+        Some((*var, kind.clone()))
+    })
+}
+
+/// CR 608.2c-d: "the chosen type" names the value an enclosing resolution
+/// choice binds; reading it marks it read.
+pub(crate) fn read_chosen_value(chosen: &ast::ObjectFilterChosenType) -> Result<Atom, Failure> {
+    chosen_type_atom(chosen.kind.is_some(), false, false)
+}
+
+/// CR 205.3, 607.2d, 608.2c-d: "of the chosen type" (or, `negated`, "that
+/// isn't of the chosen type"). A resolution choice in scope binds it;
+/// otherwise, at a site that reads its source's linked choice, it is that
+/// choice, which a continuous effect reads while it applies.
+pub(super) fn chosen_type_atom(
+    kind: bool,
+    negated: bool,
+    source_choice: bool,
+) -> Result<Atom, Failure> {
+    let field = if negated {
+        "not_chosen_type"
+    } else {
+        "chosen_type"
+    };
+    if kind {
+        return Err(operand("filter", format!("{field}:kind")));
+    }
+    if source_choice {
+        // A resolution's choice is gone once that resolution ends.
+        if chosen_value_bound() {
+            return Err(operand("filter", "chosen_type:resolution"));
+        }
+        if negated {
+            return Err(operand("filter", field));
+        }
+        return Ok(Atom::SourceChosenCreatureType {});
+    }
+    let (var, _) =
+        read_chosen(|kind| matches!(kind, Chosen::Type)).ok_or_else(|| operand("filter", field))?;
+    Ok(Atom::ChosenValue { var, negated })
+}
+
+/// A resolution choice's type or colour is in scope, so "the chosen" one
+/// is never its source's entry choice.
+pub(crate) fn chosen_value_bound() -> bool {
+    CHOSEN.with_borrow(|chosen| matches!(chosen, Some((_, Chosen::Type | Chosen::Color, _))))
+}
+
+/// CR 608.2d: the variable of the enclosing colour choice, marked read.
+pub(crate) fn read_chosen_color() -> Option<u32> {
+    read_chosen(|kind| matches!(kind, Chosen::Color)).map(|(var, _)| var)
+}
+
+/// CR 706.2: "the result" of the die an enclosing roll binds.
+pub(crate) fn read_die_result(result: &ast::AmountDiceResult) -> Result<Amount, Failure> {
+    if result.measure != ast::AmountDiceResultMeasure::Result {
+        return Err(operand(
+            "amount",
+            format!("dice-result:{}", result.measure.as_str()),
+        ));
+    }
+    let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Die))
+        .ok_or_else(|| operand("amount", "dice-result:unbound"))?;
+    Ok(Amount::Var {
+        of: Ref::BoundVar { id: var },
+    })
+}
+
+/// CR 701.38a-b: the votes for `word` in the enclosing vote, marked read.
+pub(crate) fn read_vote_count(word: &str) -> Result<Amount, Failure> {
+    let Some((var, Chosen::Vote(words))) = read_chosen(|kind| matches!(kind, Chosen::Vote(_)))
+    else {
+        return Err(operand("amount", "vote-count:unbound"));
+    };
+    let word = words
+        .iter()
+        .position(|named| named == word)
+        .ok_or_else(|| unsupported("effects.steps", "verb:vote:unknown_word"))?;
+    Ok(Amount::Votes {
+        var,
+        word: u32::try_from(word).map_err(|_| operand("amount", "vote-count:word"))?,
+    })
+}
+
+/// CR 608.2c: "all other [pool]" after a kept set ("sacrifices all other
+/// nonland permanents they control", "sacrifices the rest" of a per-type
+/// choice): `pool` without the kept objects. None when no pick is in scope.
+pub(crate) fn kept_rest(mut pool: Pred) -> Option<SetExpr> {
+    let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Pool(_)))?;
+    pool.0.push(Atom::IsNot {
+        object: Ref::BoundVar { id: var },
+    });
+    Some(SetExpr::battlefield(pool))
+}
+
+/// CR 608.2c: "the rest" after a random pick or a kept set: the battlefield
+/// objects its pool matches, without the picked ones. None when no pick is
+/// in scope or `what` names another rest.
+pub(crate) fn picked_rest(what: &ast::ObjectRef) -> Option<SetExpr> {
+    let ast::ObjectRef::Rest(rest) = what else {
+        return None;
+    };
+    if !matches!(
+        rest.as_ref(),
+        ast::ObjectRefRest {
+            of: None,
+            exclude: None
+        }
+    ) {
+        return None;
+    }
+    let (var, Chosen::Pool(mut pool)) = read_chosen(|kind| matches!(kind, Chosen::Pool(_)))? else {
+        return None;
+    };
+    pool.0.push(Atom::IsNot {
+        object: Ref::BoundVar { id: var },
+    });
+    Some(SetExpr::battlefield(pool))
+}
+
+/// An "all"/"each" set operand.
+pub(crate) fn is_set(what: &ast::ObjectRef) -> bool {
+    matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Each(_)) || rest_of_pick(what)
+}
+
+/// "The rest" while an enclosing random pick binds its pool.
+fn rest_of_pick(what: &ast::ObjectRef) -> bool {
+    matches!(what, ast::ObjectRef::Rest(rest)
+        if matches!(rest.as_ref(), ast::ObjectRefRest { of: None, exclude: None }))
+        && CHOSEN.with_borrow(|chosen| matches!(chosen, Some((_, Chosen::Pool(_), _))))
+}
