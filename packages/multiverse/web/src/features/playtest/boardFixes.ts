@@ -151,7 +151,7 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
   day_night: () => ({ reason: "The game can't use day and night yet.", fixes: [{ label: "Clear it", act: { type: "day-night", value: "neither" } }] }),
   experience: (s) => ({ reason: "The game can't use experience counters yet.", fixes: [{ label: "Clear them", act: { type: "player-counter", name: "experience", delta: -(state(s).counters.experience ?? 0), ...seatArg(s) } }] }),
   rad: (s) => ({ reason: "The game can't use rad counters yet.", fixes: [{ label: "Clear them", act: { type: "player-counter", name: "rad", delta: -(state(s).counters.rad ?? 0), ...seatArg(s) } }] }),
-  merged_cards: (s) => remove(s, "The game can't start with merged cards."),
+  merged_cards: (s) => ({ reason: "The game can't start with merged cards.", fixes: s.obj ? [{ label: "Split pile", act: { type: "split", id: s.obj.id } }] : [] }),
 };
 
 /** Every refusal the engine has. A new one fails the typecheck here. */
@@ -249,12 +249,13 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   },
 };
 
-/** A refusal as a row: which card or player, why, and what settles it. */
-export function fixRow(view: PlaytestView, choices: BoardChoices, { at, code }: BoardRefusal): FixRow {
+/** A refusal as a row: which card or player, why, and what settles it. Every
+ * refusal of a merged pile is one row: its cards are asked about once apart. */
+export function fixRow(view: PlaytestView, choices: BoardChoices, { at, code: refused }: BoardRefusal): FixRow {
   const f = view.session.frame;
   const id = typeof at === "object" && "card" in at ? at.card : null;
   const seat = typeof at === "object" && "player" in at ? engineSeats(f)[at.player] ?? null : null;
-  const obj = id ? f.objects[id] ?? null : null;
+  const obj = id ? f.objects[id] ?? null : null, code: Code = obj?.covered ? { unexplained: { fact: "merged_cards" } } : refused;
   const s: Subject = { view, choices, id, obj, seat };
   const [name, detail] = typeof code === "string" ? [code, null] : Object.entries(code)[0]!;
   const dealt = id && !obj ? Object.values(choices.deals).flatMap((d) => [...d.commanders, ...d.hand, ...d.library]).find((c) => c.handle === id)?.name : undefined;

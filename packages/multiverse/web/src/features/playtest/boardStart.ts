@@ -120,7 +120,8 @@ export const tokenIds = (f: Frame): string[] =>
 export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record<string, KnownToken>>, choices: BoardChoices = NO_CHOICES): BoardStart {
   const seats = engineSeats(f);
   const at = (seat: number) => seats.indexOf(seat);
-  const held = (zone: Zone) => f.zones[zone].filter((id) => !choices.removed.has(id));
+  // A pile holds cards nobody left out, so it splits before one of them can be.
+  const held = (zone: Zone) => f.zones[zone].filter((id) => !choices.removed.has(id) || f.objects[id]!.covered);
   const stateOf = (seat: number) => seat ? f.opponents[seat - 1]! : f.player;
   const bearers = new Set(liveSeats(f).map((seat) => stateOf(seat).ring_bearer));
   const thisTurn = (mark: { turn: number; seat: number } | undefined) => mark?.turn === f.turn && mark.seat === f.active;
@@ -162,7 +163,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
       unlocked: !obj.face_down && hasType(printed, "Room") ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
       back_face: obj.face > 0, face_down: obj.face_down ? choices.faceDown[id] ?? "unknown" : null,
       phased_out: !!obj.phased_out, ring_bearer: bearers.has(id),
-      unexplained: [...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
+      unexplained: [...(obj.covered?.length ? ["merged_cards" as const] : []), ...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
         ...(obj.attacking !== null ? ["attacking" as const] : []), ...(obj.blocking ? ["blocking" as const] : [])],
     };
   }
@@ -179,9 +180,9 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
       const damage = other === null ? 0 : stateOf(other).commander_damage[id];
       return damage ? [[i, amount(damage)]] : [];
     }));
-    // One on the stack is in no list a commander could be found in.
+    // One on the stack or under a merged pile is in no list a commander could be found in.
     const commanders: Playing["commanders"] = Object.values(f.objects)
-      .filter((obj) => obj.role === "commander" && obj.owner === seat && !choices.removed.has(obj.id) && !f.zones.stack.includes(obj.id) && !f.zones.companion.includes(obj.id))
+      .filter((obj) => obj.role === "commander" && obj.owner === seat && (["battlefield", "hand", "library", "graveyard", "exile", "command"] as const).some((zone) => held(zone).includes(obj.id)))
       .map((obj) => ({ card: obj.id, casts: amount(obj.cast_count), damage: took(obj.id) }));
     const inCommand = (deal?.commanders ?? []).filter((c) => !choices.removed.has(c.handle) && !commanderOut(seat, c.oracle_id));
     for (const c of deal?.commanders ?? []) {

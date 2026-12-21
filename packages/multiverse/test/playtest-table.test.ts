@@ -774,6 +774,11 @@ test("a mid-game table reaches the rules engine whole: what it recorded, what th
   assert.deepEqual(view, before);
   Object.assign(f.objects.big!, { prepared: true, monstrous: true });
   assert.deepEqual(fixRow(view, choices, { at: { card: "big" }, code: "status_not_allowed" }).fixes.map((x) => x.label), ["Clear prepared", "Clear monstrous"], "the player says which mark is wrong");
+  Object.assign(f.objects.big!, { covered: ["boss"] });
+  f.zones.battlefield = f.zones.battlefield.filter((id) => id !== "boss");
+  const merged = boardStart(view.session, {}, choices);
+  assert.deepEqual([merged.battlefield.find((x) => x.handle === "big")!.unexplained.includes("merged_cards"), (merged.seats[0] as any).playing.commanders, fixRow(view, choices, { at: { card: "big" }, code: { unexplained: { fact: "merged_cards" } } }).fixes],
+    [true, [], [{ label: "Split pile", act: { type: "split", id: "big" } }]], "a merged pile splits first");
   f.opponents[1]!.monarch = true;
   assert.deepEqual(tableRow(view)!.fixes.map((x) => x.label), ["You", "Opponent 1", "Opponent 3"], "a monarch who left passes it on");
 });

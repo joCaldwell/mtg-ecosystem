@@ -60,7 +60,7 @@ export function useBoardCheck(board: BoardStart | null, server: string | undefin
   // doesn't show, such as one keyword of two cleared, still changes the fix.
   const held = useRef<readonly FixRow[]>([]), current = key !== null && last.key === key;
   const rows = useMemo(() => {
-    if (current) held.current = last.admission?.state === "refused" ? last.admission.refusals.map((refusal) => fixRow(view, choices, refusal)) : [];
+    if (current) held.current = last.admission?.state === "refused" ? [...new Map(last.admission.refusals.map((refusal) => fixRow(view, choices, refusal)).map((row) => [row.key, row])).values()] : [];
     return held.current;
   }, [current, last.admission, view, choices]);
   useEffect(() => {
