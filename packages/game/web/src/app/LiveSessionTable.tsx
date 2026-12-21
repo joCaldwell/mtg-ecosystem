@@ -6,7 +6,7 @@ import { departedCandidate, faceOf } from '../presentation/live-faces.ts';
 import { livePlayModel, liveStackCards } from '../presentation/live-play.ts';
 import { departedToken, printedCards, printedSources, textOnlyImages, type CardImages, type TokenNamed } from '../presentation/live-printings.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
-import { galleryDisplay, GameSurface, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
+import { galleryDisplay, GameSurface, TableAction, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import { ConcedeDialog } from '../features/live/ConcedeDialog.tsx';
 import { useTokenPrintings } from './use-token-printings.ts';
@@ -258,6 +258,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
           {waiting.detail && <p>{waiting.detail}</p>}
           {waiting.httpStatus && <small>HTTP {waiting.httpStatus}</small>}
           {waiting.canRetry && emptyActions}
-          {back?.playtest && <button type="button" onClick={back.playtest}>Back to playtest</button>}
+          {back?.playtest && <TableAction onClick={back.playtest}>Back to playtest</TableAction>}
         </section></>}</GameSurface></TableMinWidth>;
 }
