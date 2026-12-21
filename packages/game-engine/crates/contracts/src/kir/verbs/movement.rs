@@ -16,6 +16,24 @@ pub enum LibraryPartitionDestination {
     Graveyard,
 }
 
+/// CR 708.2a: absent a listing, a face-down entrant is a textless 2/2.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FaceDownEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listing: Option<Box<FaceDownListing>>,
+}
+
+/// CR 708.2: the entire type line and stats supplied by the effect.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FaceDownListing {
+    pub types: Vec<CardKind>,
+    pub subtypes: Vec<String>,
+    pub power: Option<Quantity>,
+    pub toughness: Option<Quantity>,
+}
+
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
@@ -70,11 +88,8 @@ pub enum Destination {
         /// CR 508.4: the entrant enters attacking.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attacking: Option<AttackEntry>,
-        /// CR 701.40a, 708.2a: the entrant is manifested, entering face down
-        /// as a 2/2 creature its controller may turn face up for its mana
-        /// cost if it is a creature card (CR 701.40b).
-        #[serde(default, skip_serializing_if = "is_false")]
-        face_down: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        face_down: Option<FaceDownEntry>,
     },
     /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
     BattlefieldWithEffects {

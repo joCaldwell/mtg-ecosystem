@@ -87,7 +87,7 @@ fn pick_route<'a, S: Space>(node: Option<&'a Node>, reason: &Reason<S>) -> Optio
         } => {
             counters.is_empty()
                 && attacking.is_none()
-                && !face_down
+                && face_down.is_none()
                 && chooser.is_none_or(|p| p == controller)
         }
         BattlefieldWithEffects { .. } => false,

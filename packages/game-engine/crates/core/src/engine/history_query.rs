@@ -42,8 +42,8 @@ pub struct HistoryAppearance {
     pub controller: PlayerId,
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     pub transforms: u32,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub face_down: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face_down: Option<FaceDown>,
     /// CR 707.2: `ObjectBefore::copy`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy: Option<CopiedValues>,
@@ -57,7 +57,7 @@ impl From<&ObjectBefore> for HistoryAppearance {
             zone: facts.zone,
             controller: facts.controller,
             transforms: facts.transforms,
-            face_down: facts.face_down.is_some(),
+            face_down: facts.face_down,
             copy: facts.copy.clone(),
             characteristics: facts.characteristics.clone(),
         }
@@ -183,7 +183,7 @@ pub(super) fn payments(
         let values = txn.copiable_values(CopiableView::Fact {
             source: object.id,
             transforms: object.transforms,
-            face_down: object.face_down.is_some(),
+            face_down: object.face_down,
             copy: txn.effective_copy(object),
             lock: (object.zone == Zone::Battlefield)
                 .then(|| rooms::LockState::of(&object.designations)),
@@ -755,7 +755,7 @@ fn validate_history_appearance(
         return if txn
             .sampled_history_origin
             .is_some_and(|origin| turn <= origin)
-            && !fact.face_down
+            && fact.face_down.is_none()
             && fact.transforms == 0
         {
             Ok(())
@@ -882,7 +882,7 @@ fn validate_completion(
             .object
             .zip(appearance.object)
             .ok_or_else(invalid)?;
-        let (owner, face) = completion_owner(txn, previous, cast.spell.face_down)?;
+        let (owner, face) = completion_owner(txn, previous, cast.spell.face_down.is_some())?;
         let mana_value = cast.spell.characteristics.stack_mana_value(Some(&spell.x));
         if cast_turn != turn
             || previous.card != entrant.card

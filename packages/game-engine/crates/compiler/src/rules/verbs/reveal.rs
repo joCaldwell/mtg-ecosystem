@@ -468,7 +468,7 @@ pub(crate) fn until_put(
                 Put::FoundHand => put(found.id(), None, Destination::OwnerHand),
                 Put::FoundEnters { may, tapped } => {
                     let to = Destination::Battlefield {
-                        face_down: false,
+                        face_down: None,
                         controller: you.clone(),
                         tapped,
                         counters: vec![],

@@ -157,7 +157,7 @@ impl ProjectedAppearance {
             zone: self.zone,
             controller: self.controller,
             transforms: 0,
-            face_down: false,
+            face_down: None,
             copy: install_copy(self.copy.as_ref(), objects)?,
             characteristics: self.characteristics.clone(),
         }))
@@ -732,7 +732,10 @@ fn project_sampled_world(
                 fact.zone,
                 Zone::Battlefield | Zone::Stack | Zone::Graveyard { .. } | Zone::Command { .. }
             );
-            if fact.face_down || fact.transforms != 0 || !(public_zone || handle.is_some()) {
+            if fact.face_down.is_some()
+                || fact.transforms != 0
+                || !(public_zone || handle.is_some())
+            {
                 return Err(history_rejection(format!(
                     "history.records[{i}].{kind}.appearance (turn {})",
                     row.turn

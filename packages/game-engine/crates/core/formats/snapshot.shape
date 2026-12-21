@@ -4178,6 +4178,8 @@ $.state.tokens{}.spec.kind: string
 $.state.tokens{}.spec.original {card,incarnation}
 $.state.tokens{}.spec.original.card: number
 $.state.tokens{}.spec.original.incarnation: number
+$.state.tokens{}.spec.original_face_down {listed}
+$.state.tokens{}.spec.original_face_down.listed: number
 $.state.tokens{}.spec.original_face_down: bool
 $.state.tokens{}.spec.stack_id: number
 $.state.tokens{}.spec.subtypes[]: string

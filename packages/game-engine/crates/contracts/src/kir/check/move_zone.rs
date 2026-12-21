@@ -49,7 +49,7 @@ impl VerbDesc for MoveZone {
                 {
                     return scope("move has no zone-change event successor");
                 }
-                walk.destination(to)
+                walk.move_destination(to, true)
             }
             Verb::Move {
                 what:
@@ -158,19 +158,29 @@ impl VerbDesc for MoveZone {
 
 impl Walk<'_, '_> {
     pub(super) fn destination(&mut self, to: &Destination) -> Result<(), KirError> {
+        self.move_destination(to, false)
+    }
+
+    fn move_destination(&mut self, to: &Destination, successor: bool) -> Result<(), KirError> {
         match to {
             Destination::Battlefield {
                 controller,
+                tapped,
                 counters,
                 attacking,
                 face_down,
-                ..
             } => {
-                // CR 701.40a: a face-down entry is only a manifested
-                // member's move (`audit_move`), never a search or other
-                // library result.
-                if *face_down && self.manifested.is_empty() {
-                    return unaudited("face-down entry");
+                // CR 708.2a: only a successor move supplies a listing.
+                // Manifest's audited member uses the default (CR 701.40a).
+                if let Some(entry) = face_down {
+                    if *tapped || !counters.is_empty() || attacking.is_some() {
+                        return unaudited("face-down entry modifiers");
+                    }
+                    match entry.listing.as_deref() {
+                        Some(listing) if successor => listing.check()?,
+                        None if !self.manifested.is_empty() => {}
+                        _ => return unaudited("face-down entry"),
+                    }
                 }
                 self.player(controller)?;
                 self.attack_entry(attacking.as_ref())?;
@@ -232,10 +242,10 @@ impl Walk<'_, '_> {
         if let Destination::Battlefield { attacking, .. } = to {
             self.audit_attack_entry(attacking.as_ref())?;
         }
-        // CR 701.40a: only a member of an unshown manifested prefix enters
-        // face down, under the manifesting player's control.
+        // CR 701.40a: a member with no listing must belong to the
+        // manifesting player's audited prefix.
         if let Destination::Battlefield {
-            face_down: true,
+            face_down: Some(FaceDownEntry { listing: None }),
             controller,
             ..
         } = to
@@ -513,7 +523,7 @@ impl Walk<'_, '_> {
             (
                 SetExpr::Captured {},
                 Destination::Battlefield {
-                    face_down: false,
+                    face_down: None,
                     controller,
                     tapped: false,
                     counters,
@@ -1001,5 +1011,36 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         | SetExpr::EventMembers { .. }
         | SetExpr::TappedFor { .. }
         | SetExpr::Revealed { .. } => {}
+    }
+}
+
+impl FaceDownListing {
+    // CR 205.2, 205.3, 208.3: permanent types, their subtypes, and
+    // both stats exactly when the effect makes a creature.
+    fn check(&self) -> Result<(), KirError> {
+        let creature = self.types.contains(&CardKind::Creature);
+        if self.types.is_empty()
+            || self.types.iter().any(|kind| {
+                !matches!(
+                    kind,
+                    CardKind::Land
+                        | CardKind::Artifact
+                        | CardKind::Creature
+                        | CardKind::Enchantment
+                )
+            })
+            || self.types.iter().collect::<BTreeSet<_>>().len() != self.types.len()
+            || self.subtypes.iter().collect::<BTreeSet<_>>().len() != self.subtypes.len()
+            || self.subtypes.iter().any(|s| {
+                subtype_card_type(s).is_none_or(|kind| !self.types.contains(&kind))
+                    || s == "Aura"
+                    || crate::unsupported_rules_subtype(s)
+            })
+            || self.power.is_some() != creature
+            || self.toughness.is_some() != creature
+        {
+            return unaudited("face-down characteristics");
+        }
+        Ok(())
     }
 }

@@ -87,7 +87,7 @@ pub(super) fn lower_death_trigger(
                 Node::Do(Verb::Move {
                     what: SetExpr::One { object: card },
                     to: kir::Destination::Battlefield {
-                        face_down: false,
+                        face_down: None,
                         controller: PlayerExpr::OwnerOf { object: card },
                         tapped: false,
                         counters: vec![kir::EntryCounter {

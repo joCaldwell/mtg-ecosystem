@@ -20,8 +20,8 @@ pub use counters::{
     SplitHalf, plain_counter_name,
 };
 pub use movement::{
-    AttackEntry, Destination, FaceChange, LibraryPartitionDestination, SearchGroup, SearchSpec,
-    SelectionZone,
+    AttackEntry, Destination, FaceChange, FaceDownEntry, FaceDownListing,
+    LibraryPartitionDestination, SearchGroup, SearchSpec, SelectionZone,
 };
 pub use play::{PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, TurnUseLimit};
 pub use rules::{

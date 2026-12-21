@@ -194,8 +194,8 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         }
     }
     // CR 702.37c, 708.4, 708.9: a face-down cast is a physical card with
-    // morph, as a spell on the stack or a permanent; a manifested card
-    // (CR 701.40a) is any card, only as a permanent. Either shows its
+    // morph, as a spell on the stack or a permanent; other origins
+    // (CR 701.40a, 708.2) are battlefield only. Each keeps its
     // front face and has neither transformed nor been exiled face down.
     for (object, origin) in s
         .rules
@@ -216,7 +216,9 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             || s.rules.tokens.contains_key(&object.id.card)
             || match origin {
                 FaceDown::Cast => txn.physical_definition(object.id.card)?.face_down.is_none(),
-                FaceDown::Manifested => object.zone != Zone::Battlefield,
+                FaceDown::Manifested | FaceDown::Listed(_) => {
+                    object.zone != Zone::Battlefield || origin.definition(txn).is_err()
+                }
             }
         {
             return Err("snapshot has an impossible face-down object".into());
