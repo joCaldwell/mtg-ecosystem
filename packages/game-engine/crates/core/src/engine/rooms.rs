@@ -169,3 +169,15 @@ pub(super) fn unlock_batch(cause: &BatchCause, events: &[&ProposedEvent]) -> boo
             }
     }) && designations.next().is_none()
 }
+
+/// A display label for a name: a locked Room has no name (CR 709.5, 201.2a),
+/// so labels show its printed doors instead.
+pub(crate) fn label(txn: &RulesTxn, card: CardId, name: &str) -> String {
+    match txn.physical_definition(card) {
+        Ok(root) if name.is_empty() && root.room.is_some() => {
+            let back = root.back_face.as_deref().map_or("", |b| b.name.as_str());
+            format!("{} // {back}", root.name)
+        }
+        _ => name.to_owned(),
+    }
+}

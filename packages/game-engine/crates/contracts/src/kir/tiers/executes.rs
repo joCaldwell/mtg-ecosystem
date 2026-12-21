@@ -2518,7 +2518,13 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     && d.back_face.is_none())
                 && !(s == "Adventure"
                     && matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
-                    && c.subtypes == ["Adventure"]))
+                    && c.subtypes == ["Adventure"])
+                // CR 709.5: a Room half or lock state; the split shell checks
+                // the Room itself.
+                && !(s == "Room"
+                    && c.kind == CardKind::Enchantment
+                    && c.subtypes == ["Room"]
+                    && c.additional_types.is_empty()))
                 || (s == "Vehicle" && (c.kind != CardKind::Artifact || c.subtypes != ["Vehicle"]))
                 || (matches!(s.as_str(), "Aura" | "Curse") && !c.has_supported_aura_subtypes())
                 || (s == "Equipment"

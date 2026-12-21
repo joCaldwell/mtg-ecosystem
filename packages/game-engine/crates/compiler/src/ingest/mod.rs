@@ -226,6 +226,9 @@ pub(crate) struct CardSource {
     pub(crate) faces: Vec<(SourceFace, ParseResult)>,
     pub(crate) ast_sha256: String,
     pub(crate) verified_faces: bool,
+    /// CR 709.5: a split card whose halves share an Enchantment — Room type
+    /// line. Kept apart from `faces`, which composition takes.
+    room: bool,
 }
 
 impl CardSource {
@@ -236,12 +239,7 @@ impl CardSource {
 
     /// CR 709.5: a split card whose halves share an Enchantment — Room type line.
     pub(crate) fn is_room(&self) -> bool {
-        self.layout == FaceLayout::Split
-            && self.faces.len() == 2
-            && self
-                .faces
-                .iter()
-                .all(|(face, _)| face.type_line == ROOM_TYPE_LINE)
+        self.room
     }
 }
 
@@ -387,7 +385,13 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
             .complete()?;
         faces.push((source, result));
     }
+    let room = layout == FaceLayout::Split
+        && faces.len() == 2
+        && faces
+            .iter()
+            .all(|(face, _)| face.type_line == ROOM_TYPE_LINE);
     Ok(CardSource {
+        room,
         layout,
         record: record.clone(),
         source,
