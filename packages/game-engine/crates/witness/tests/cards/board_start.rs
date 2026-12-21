@@ -272,6 +272,7 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
             .battlefield(0, "Grizzly Bears")
             .battlefield_n(1, "Isamaru, Hound of Konda", 2)
             .battlefield(3, "Sol Ring")
+            .card("Grizzly Bears", 0, 0, Zone::Exile)
             .libraries("Island", 1),
     );
     let refused = |board: &BoardStart| match admit(&cards, board) {
@@ -289,6 +290,7 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     let mut board = sound.clone();
     board.step = TurnStep::Upkeep;
     let fact = UnexplainedFact::Initiative;
+    player(&mut board, 0).exile[0].counters = vec![("loyalty".into(), 1.into())];
     player(&mut board, 1).unexplained.push(fact);
     board.battlefield[0].counters = vec![("generic".into(), 1.into())];
     for (at, name) in [(1, "Painter's Servant"), (2, "Dark Impostor")] {
@@ -301,6 +303,7 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
         refused(&board),
         list(vec![
             (BoardSubject::Board, BoardRefusalCode::NotMainPhase),
+            (card("4"), BoardRefusalCode::StatusNotAllowed),
             (
                 BoardSubject::Player(PlayerId(1)),
                 BoardRefusalCode::Unexplained { fact }

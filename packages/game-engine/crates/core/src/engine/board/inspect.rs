@@ -164,6 +164,12 @@ fn player_facts(
             let definition = out.definition(at, &card.oracle_id, lookup);
             out.unexplained(at, &card.unexplained);
             out.counters(at, &card.counters);
+            // CR 122.1: only a permanent has loyalty.
+            out.unless(
+                !card.counters.iter().any(|(name, _)| name == "loyalty"),
+                at,
+                Code::StatusNotAllowed,
+            );
             match zone {
                 Zone::Exile => match card.exiled {
                     Some(BoardExile::FaceUp) => {}
