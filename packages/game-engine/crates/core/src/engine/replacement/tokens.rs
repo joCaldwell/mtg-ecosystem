@@ -92,11 +92,10 @@ fn spec_matches(txn: &RulesTxn, spec: &TokenCreationSpec, tokens: &[Atom]) -> Re
                 .clone()
         }
     };
-    Ok(tokens.iter().all(|atom| match atom {
-        Atom::Type { kind } => characteristics.has_type(*kind),
-        Atom::Subtype { subtype } => characteristics.has_subtype(subtype),
-        _ => false,
-    }))
+    let facts = crate::query::CharacteristicsFacts(&characteristics);
+    Ok(tokens
+        .iter()
+        .all(|atom| crate::query::matches_atom(&facts, PlayerId(0).into(), atom).is_yes()))
 }
 
 /// CR 616.1: whether applying `a` then `b` gives what `b` then `a` gives.

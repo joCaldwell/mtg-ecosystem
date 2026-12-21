@@ -117,6 +117,35 @@ fn crew_checks_total_power_uses_stack_and_obeys_summoning_sickness() {
             );
         }
     }
+
+    // CR 208.3: power-4 filter matches Skybox Ferry in graveyard, excludes instant & uncrewed Ferry.
+    let g = setup(
+        &[FERRY],
+        "0G Skybox Ferry; 0G Lightning Bolt; 0B Skybox Ferry; libs Island*6",
+    );
+    let power4 = mtg_contracts::kir::Pred(vec![mtg_contracts::kir::Atom::Power {
+        cmp: mtg_contracts::kir::Cmp::Exactly,
+        value: mtg_contracts::kir::Amount::fixed(4),
+    }]);
+    let view = g.observe_seat(0).view;
+    let matched: Vec<_> = (0..3)
+        .map(|i| {
+            let id = g.obj(i);
+            let got = query::matches_pred(
+                &g.object_facts(g.current(id).unwrap()),
+                PlayerId(0),
+                &power4,
+            );
+            let h = g.handle_for(PlayerId(0), id).unwrap();
+            let vis = view.objects.iter().find(|o| o.handle == h).unwrap();
+            assert_eq!(
+                query::matches_pred(&query::in_view(&view, vis), PlayerId(0), &power4),
+                got
+            );
+            got
+        })
+        .collect();
+    assert_eq!(matched, [query::Tri::Yes, query::Tri::No, query::Tri::No]);
 }
 
 const CARAVAN: &str = record!("c1eb530c-dd36-40ae-8617-6bb6969565e1");
