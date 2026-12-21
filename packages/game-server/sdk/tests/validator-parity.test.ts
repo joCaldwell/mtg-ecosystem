@@ -3,19 +3,26 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { Ajv } from 'ajv';
 import * as emitted from '../generated/validators.js';
+import { protocolRootNames, protocolRootSchema } from '../scripts/protocol-schema.mjs';
 
-const schemas = JSON.parse(fs.readFileSync(new URL('../generated/protocol.schema.json', import.meta.url), 'utf8'));
-schemas.bootstrap = JSON.parse(fs.readFileSync(new URL('../generated/bootstrap.schema.json', import.meta.url), 'utf8'));
-schemas.presentation = JSON.parse(fs.readFileSync(new URL('../generated/presentation.schema.json', import.meta.url), 'utf8'));
+const protocol = JSON.parse(fs.readFileSync(new URL('../generated/protocol.schema.json', import.meta.url), 'utf8'));
+const bootstrap = JSON.parse(fs.readFileSync(new URL('../generated/bootstrap.schema.json', import.meta.url), 'utf8'));
+const presentation = JSON.parse(fs.readFileSync(new URL('../generated/presentation.schema.json', import.meta.url), 'utf8'));
+const schemas = {
+  ...Object.fromEntries(protocolRootNames.map(name => [name, protocolRootSchema(protocol, name)])),
+  bootstrap,
+  presentation,
+};
 // Independent copy of the pre-standalone SDK validator configuration is the
 // oracle here; importing the generator's format implementation would mask drift.
 const ajv = new Ajv({ strict: true, allErrors: false, coerceTypes: false, useDefaults: false, removeAdditional: false });
 for (const [name, maximum] of [['uint8', 255], ['uint16', 65_535], ['uint32', 4_294_967_295], ['uint64', Number.MAX_SAFE_INTEGER], ['uint', Number.MAX_SAFE_INTEGER]]) {
   ajv.addFormat(name, { type: 'number', validate: n => Number.isSafeInteger(n) && n >= 0 && n <= maximum });
 }
-const reference = Object.fromEntries(['command', 'stream', 'submission', 'execution', 'manifest', 'resume', 'bootstrap', 'client_config', 'presentation_descriptor', 'presentation'].map(name => [name, ajv.compile(schemas[name])]));
-reference.commandId = ajv.compile(schemas.command.properties.command_id);
-reference.counter = ajv.compile({ $ref: '#/definitions/DecimalU64Counter', definitions: schemas.stream.definitions });
+const reference = Object.fromEntries(Object.keys(schemas).map(name => [name, ajv.compile(schemas[name])]));
+const commandDef = protocol.roots.command.$ref.slice('#/$defs/'.length);
+reference.commandId = ajv.compile(protocol.$defs[commandDef].properties.command_id);
+reference.counter = ajv.compile({ $schema: protocol.$schema, $defs: protocol.$defs, $ref: '#/$defs/DecimalU64Counter' });
 
 // Schema-derived structural witnesses only. These do not assert game legality,
 // provide card facts, or substitute for source-qualified live observations.
@@ -69,25 +76,26 @@ function parity(name, samples) {
 
 test('standalone parity with previous runtime Ajv on every response/request variant and adversarial mutations', t => {
   let comparisons = 0;
-  const command = witness(schemas.command, schemas.command);
-  for (const variant of schemas.command.definitions.Answer.oneOf) {
-    const sample = {...command,command:{kind:'decision',token:'token',answer:witness(variant,schemas.command)}};
+  const command = witness(schemas.command, protocol);
+  for (const variant of protocol.$defs.Answer.oneOf) {
+    const sample = { ...command, command: { kind: 'decision', token: 'token', answer: witness(variant, protocol) } };
     assert(reference.command(sample), JSON.stringify(reference.command.errors));
-    comparisons += parity('command',[sample,...mutations(sample)]);
+    comparisons += parity('command', [sample, ...mutations(sample)]);
   }
-  for (const [key,name] of [['shape','Shape'],['reason','Reason'],['candidates','Candidate']]) {
-    for (const variant of schemas.stream.definitions[name].oneOf){
-      const observation=witness(schemas.stream.definitions.Observation,schemas.stream);
-      observation.decision=witness(schemas.stream.definitions.Decision,schemas.stream);
-      const row=witness(variant,schemas.stream);
-      observation.decision[key]=key==='candidates'?[row]:row;
-      const sample={protocol_version:2,next:'1',has_more:false,entries:[{cursor:'1',publication:{kind:'view_replaced',observation}}]};
-      assert(reference.stream(sample),JSON.stringify(reference.stream.errors));
-      comparisons+=parity('stream',[sample,...mutations(sample)]);
+  for (const [key, name] of [['shape', 'Shape'], ['reason', 'Reason'], ['candidates', 'Candidate']]) {
+    for (const variant of protocol.$defs[name].oneOf) {
+      const observation = witness(protocol.$defs.Observation, protocol);
+      observation.decision = witness(protocol.$defs.Decision, protocol);
+      const row = witness(variant, protocol);
+      observation.decision[key] = key === 'candidates' ? [row] : row;
+      const sample = { protocol_version: 2, next: '1', has_more: false, entries: [{ cursor: '1', publication: { kind: 'view_replaced', observation } }] };
+      assert(reference.stream(sample), JSON.stringify(reference.stream.errors));
+      comparisons += parity('stream', [sample, ...mutations(sample)]);
     }
   }
-  for (const name of ['submission', 'execution', 'manifest', 'resume', 'bootstrap', 'client_config', 'presentation_descriptor', 'presentation']) {
-    const sample = witness(schemas[name], schemas[name]);
+  for (const name of ['submission', 'execution', 'manifest', 'resume', 'draft_check_request', 'draft_check', 'payment_advice_request', 'payment_advice', 'autopilot_request', 'autopilot', 'bootstrap', 'client_config', 'presentation_descriptor', 'presentation']) {
+    const root = name === 'bootstrap' || name === 'presentation' ? schemas[name] : protocol;
+    const sample = witness(schemas[name], root);
     assert(reference[name](sample), JSON.stringify(reference[name].errors));
     comparisons += parity(name, [sample, ...mutations(sample)]);
   }
@@ -98,9 +106,8 @@ test('standalone parity with previous runtime Ajv on every response/request vari
   t.diagnostic(`${comparisons} schema parity cases`);
 });
 test('stream accepts shared replacement choices and rejects the retired tags', () => {
-  const schema = schemas.stream;
-  const observation = witness(schema.definitions.Observation, schema);
-  const decision = witness(schema.definitions.Decision, schema);
+  const observation = witness(protocol.$defs.Observation, protocol);
+  const decision = witness(protocol.$defs.Decision, protocol);
   const stream = (reason, candidates) => ({
     protocol_version: 2,
     next: '1',

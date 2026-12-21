@@ -243,12 +243,15 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const now = types && (unlegendary || types.toLowerCase() !== line?.replace(/\b(Legendary|Basic|Snow|World) /g, '').toLowerCase())
       ? `Now: ${unlegendary ? 'nonlegendary ' : ''}${types}` : null;
     const level = object.designations?.class_level ?? null;
+    // Another seat's card this seat controls, as core says (CR 108.3).
+    const owned = object.zone.zone === 'battlefield' && object.owner !== object.controller;
     const lostQualities = object.keyword_changes?.lost_qualities ?? [];
     const facts = [
       object.designations?.monstrous ? 'Monstrous' : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaders.length ? `Goaded by ${goaders.join(', ')}` : null,
       commander ? 'Commander' : null,
+      owned ? `Owned by ${object.owner === view.viewer ? 'you' : name(object.owner)}` : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
       exiler ? `Exiled by ${faceOf(exiler, printed, images).name}` : null,
@@ -310,6 +313,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(facts.length ? { facts } : {}), ...(object.granted_abilities?.length ? { rules: grantLines(object) ?? [] } : {}),
       ...(now && shown.face.image && object.copy_exceptions?.length ? { imageFact: now } : {}),
       seat: seatHandle(object.controller),
+      ...(owned ? { owner: { seat: seatHandle(object.owner), tone: object.owner === view.viewer ? 0 : tones.get(object.owner) ?? 0 } } : {}),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
       ...(attack ? { attack: { seat: seatHandle(attack.defender), short: `→ ${attackShort(attack)}`,
         label: attackLabel(attack), tone, ...walkerShort(attack) ? { planeswalker: true } : {} } } : {}),
@@ -658,7 +662,9 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   const rows = card.faces.map((f) => (f.oracle_text ?? '').split('\n').filter(Boolean));
   const shared = rows[0]!.filter((line) => rows.every((r) => r.includes(line)));
   const text = [...rows.flatMap((r) => r.filter((line) => !shared.includes(line))), ...shared].join('\n');
-  return { ...pair, face: { ...pair.face, name, text: exceptedText(text, object.copy_exceptions) } };
+  // Both halves' printed costs side by side, each half's symbols kept apart (CR 709.4b), never summed.
+  const manaCost = pair.face.manaCost === null ? null : card.faces.flatMap((f) => f.mana_cost ? [f.mana_cost] : []).join(' // ') || null;
+  return { ...pair, face: { ...pair.face, name, manaCost, text: exceptedText(text, object.copy_exceptions) } };
 }
 
 type CopyExceptions = VisibleObject['copy_exceptions'];

@@ -18,7 +18,7 @@ const insideGenerated = !path.relative(path.join(sdk, 'generated'), output).star
 if (override && (!process.env.MTG_SERVER_OUTPUT || insideGenerated)) throw new Error('A schema override needs MTG_SERVER_OUTPUT outside sdk/generated (generator tests only)');
 const bytes = fs.readFileSync(process.env.MTG_SERVER_SCHEMA || trackedSchema.protocol);
 const bootstrapBytes = fs.readFileSync(process.env.MTG_SERVER_BOOTSTRAP_SCHEMA || trackedSchema.bootstrap);
-const { schemas, bootstrap, routes } = parseProtocolSchema(bytes, bootstrapBytes);
+const { protocol, bootstrap, routes } = parseProtocolSchema(bytes, bootstrapBytes);
 fs.mkdirSync(output, { recursive: true });
 const pending = fs.mkdtempSync(path.join(output, '.pending-'));
 try {
@@ -28,7 +28,6 @@ fs.writeFileSync(schemaPath, bytes);
 const presentationPath = path.resolve(sdk, '../tools/presentation.schema.json');
 const presentationBytes = fs.readFileSync(presentationPath);
 const presentation = JSON.parse(presentationBytes);
-const allSchemas = { ...schemas, bootstrap, presentation };
 function localOnly(value) {
   if (!value || typeof value !== 'object') return;
   if (typeof value.$ref === 'string' && !value.$ref.startsWith('#/')) throw new Error('External schema references are forbidden');
@@ -57,32 +56,46 @@ const generatorOptions = {
   bannerComment: '/* Generated from Rust mtg-server schema; do not edit. */',
   unknownAny: true, unreachableDefinitions: true,
 };
+const protocolDocument = {
+  $schema: protocol.$schema,
+  title: 'ProtocolRoots',
+  type: 'object',
+  properties: protocol.roots,
+  required: Object.keys(protocol.roots),
+  additionalProperties: false,
+  $defs: protocol.$defs,
+};
 const files = [];
-for (const [key, title] of [['command', 'CommandEnvelope'], ['stream', 'StreamPage'], ['submission', 'SubmissionResult'], ['execution', 'CommandExecution'], ['manifest', 'PublicManifest'], ['resume', 'SeatResume'], ['draft_check_request', 'DraftCheckRequest'], ['draft_check', 'DraftCheckResponse'], ['payment_advice_request', 'PaymentAdviceRequest'], ['payment_advice', 'PaymentAdviceResponse'], ['autopilot_request', 'AutopilotRequest'], ['autopilot', 'AutopilotResult'], ['bootstrap', 'SeatBootstrap'], ['presentation_descriptor', 'PresentationDescriptor'], ['client_config', 'ClientConfig'], ['presentation', 'PresentationArtifact']]) {
-  const schema = allSchemas[key];
-  if (schema.$schema !== 'http://json-schema.org/draft-07/schema#') throw new Error(`Unexpected ${key} schema dialect`);
+for (const [filename, title, schema, options] of [
+  ['protocol-types.d.ts', 'ProtocolRoots', protocolDocument, generatorOptions],
+  ['bootstrap.d.ts', 'SeatBootstrap', bootstrap, generatorOptions],
+  ['presentation.d.ts', 'PresentationArtifact', presentation, {
+    ...generatorOptions,
+    bannerComment: '/* Generated from offline producer presentation.schema.json; do not edit. */',
+  }],
+]) {
+  if (schema.$schema !== 'http://json-schema.org/draft-07/schema#') throw new Error(`Unexpected ${filename} schema dialect`);
   localOnly(schema);
-  const declaration = await compile(declarationSchema(schema), title, { ...generatorOptions, ...(key === 'presentation' ? { bannerComment: '/* Generated from offline producer presentation.schema.json; do not edit. */' } : {}) });
+  const declaration = await compile(declarationSchema(schema), title, options);
   // An unsupported shape must fail generation, never silently become any/unknown.
-  const ast = ts.createSourceFile(`${key}.d.ts`, declaration, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const ast = ts.createSourceFile(filename, declaration, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   function inspect(node) {
     if (node.kind === ts.SyntaxKind.AnyKeyword || node.kind === ts.SyntaxKind.UnknownKeyword) {
-      throw new Error(`${key} schema produced an unconstrained TypeScript type`);
+      throw new Error(`${filename} schema produced an unconstrained TypeScript type`);
     }
     ts.forEachChild(node, inspect);
   }
   inspect(ast);
-  const filename = `${key}.d.ts`;
   fs.writeFileSync(path.join(pending, filename), declaration);
   files.push({ path: filename, sha256: createHash('sha256').update(declaration).digest('hex') });
 }
 const routeSource = `/* Generated from Rust protocol::ROUTES; do not edit. */\nexport const ROUTES = ${JSON.stringify(routes, null, 2)} as const;\n`;
 fs.writeFileSync(path.join(pending, 'routes.ts'), routeSource);
 files.push({ path: 'routes.ts', sha256: createHash('sha256').update(routeSource).digest('hex') });
-const validators = await standalone(allSchemas);
+const validators = await standalone({ protocol, bootstrap, presentation });
 for (const [filename, content] of [
   ['validators.js', validators.source], ['validators.d.ts', validators.declaration],
-  ['protocol.ts', `/* Generated from Rust; do not edit. */\nexport const PROTOCOL_VERSION = ${schemas.protocol_version} as const;\nexport const PROTOCOL_SCHEMA_SHA256 = '${schemaSha256(bytes)}' as const;\n`],
+  ['protocol.ts', `/* Generated from Rust; do not edit. */\nexport const PROTOCOL_VERSION = ${protocol.protocol_version} as const;\nexport const PROTOCOL_SCHEMA_SHA256 = '${schemaSha256(bytes)}' as const;\n`],
   ['bootstrap.schema.json', bootstrapBytes],
   ['presentation.schema.json', presentationBytes],
   ['presentation-identity.ts', `/* Producer identity; generated, do not edit. */\nexport const PRESENTATION_SCHEMA_SHA256 = '${createHash('sha256').update(presentationBytes).digest('hex')}';\nexport const PRESENTATION_PRODUCER_SHA256 = '${createHash('sha256').update(fs.readFileSync(path.resolve(sdk, '../tools/client-artifacts.ts'))).digest('hex')}';\n`],
@@ -91,7 +104,7 @@ for (const [filename, content] of [
   files.push({ path: filename, sha256: createHash('sha256').update(content).digest('hex') });
 }
 fs.writeFileSync(path.join(pending, 'generation.json'), JSON.stringify({
-  protocol_version: schemas.protocol_version, routes: schemas.routes, routes_sha256: createHash('sha256').update(JSON.stringify(schemas.routes)).digest('hex'), generator: 'json-schema-to-typescript@16.0.0',
+  protocol_version: protocol.protocol_version, routes: protocol.routes, routes_sha256: createHash('sha256').update(JSON.stringify(protocol.routes)).digest('hex'), generator: 'json-schema-to-typescript@16.0.0',
   generator_options: generatorOptions, schema_dialect: 'Draft7',
   schema_sha256: schemaSha256(bytes), files,
   bootstrap_schema_sha256: schemaSha256(bootstrapBytes),

@@ -789,7 +789,12 @@ impl Walk<'_, '_> {
             self.audit_as_long_as(cond, what, "characteristic setter values or duration")?;
         }
         // CR 707.2, 613.2a: a copy effect's shape is checked with its verb.
-        if let [Change::Copy { .. }] = changes {
+        if let [Change::Copy { of, .. }] = changes {
+            if *of == Ref::Source && *what != SetExpr::source() {
+                return unaudited(
+                    "copy of the source onto another object needs its last known copiable values (CR 608.2h, 707.2)",
+                );
+            }
             return self.audit_continuous_objects(what);
         }
         let activated_source = self.env.context == Context::Activated && *what == SetExpr::source();
@@ -1120,6 +1125,18 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::Source,
             } => Ok(()),
+            // CR 400.7, 611.2c: every trigger alternative must name a
+            // battlefield incarnation. Resolution captures it only if still live.
+            SetExpr::One {
+                object: Ref::EventObject { role },
+            } if self.scan
+                || self
+                    .env
+                    .event
+                    .is_some_and(|event| event.pattern().supplies_battlefield_object(*role)) =>
+            {
+                Ok(())
+            }
             SetExpr::One {
                 object: Ref::Target { slot },
             } if matches!(

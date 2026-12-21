@@ -557,7 +557,27 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   background: linear-gradient(135deg, #e9e4d8 50%, transparent 50%);
   filter: drop-shadow(1px 1px 1px rgb(0 0 0 / .6));
 }
-.slot[data-size='tucked'] > .attack, .slot[data-size='tucked'] > .token { display: none; }
+/* A card another seat owns: a dot in the owner's colour over the top edge
+   near the left corner: above the printed name, and inside the share of the
+   card an overlapping lane leaves in view, so it never reads as a
+   neighbour's. Tapped, it takes the wide card's upper left, beside the
+   token's mark; the badge column ends below both. */
+.slot:has(> .owner) { --game-owner-size: clamp(.3125rem, calc(var(--game-w) * .065), .4375rem); }
+.owner {
+  position: absolute;
+  inset-block-start: calc(var(--game-owner-size) * -.6);
+  inset-inline-start: .25rem;
+  z-index: 4;
+  inline-size: var(--game-owner-size);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--game-owner);
+  opacity: .7;
+  pointer-events: none;
+}
+.slot[data-tapped] > .owner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - var(--game-owner-size) * .6); }
+.slot[data-tapped]:has(> .token) > .owner { inset-inline-start: calc(max(.625rem, var(--game-w) * .14) + .125rem); }
+.slot[data-size='tucked'] > .attack, .slot[data-size='tucked'] > .token, .slot[data-size='tucked'] > .owner { display: none; }
 .mark { font-size: .6875rem; min-block-size: 1.125rem; }
 .mark:not(.badge) {
   display: inline-flex;

@@ -90,7 +90,7 @@ test('core\'s reveals log under the revealer and this seat\'s looks under it, wi
   const trail = [first!, { ...second!, events: [
     { kind: 'revealed' as const, player: 1, from: { zone: 'hand' as const, owner: 1 }, cards: ['bear', 'alpha'], source: 'p1', looked: false },
     { kind: 'revealed' as const, player: 1, from: { zone: 'library' as const, owner: 1 }, cards: ['bravo'], source: null, looked: true }] }];
-  assert.deepEqual(lines(observeLog(null, 'match', trail)), ['Seat 2: Revealed from hand: [Bear], [Alpha] · [Relic]', 'You: Looked at Seat 2\'s library: [Bravo]']);
+  assert.deepEqual(lines(observeLog(null, 'match', trail)), ['Seat 2: Revealed from hand: [Bear], [Alpha]\u00a0· [Relic]', 'You: Looked at Seat 2\'s library: [Bravo]']);
   const feed = observeReveals(null, 'match', trail);
   assert.deepEqual(feed.queue.map(({ player, from, cards, source }) => [player, from, cards, source?.handle ?? null]),
     [[1, 'hand', ['bear', 'alpha'], 'p1'], [1, 'library', ['bravo'], null]]);
@@ -137,7 +137,7 @@ test('a land drop, a cast and its resolution; another player casts from a hidden
   const grave = view({ objects: [card('g', 'bolt', yard())] });
   const pending = view({ objects: [card('s', 'bolt', stack)], stack: [spell('s', 0, { cast_complete: false })] });
   const done = view({ objects: pending.objects, stack: [spell('s', 0, { flashback: true, permission_oracle_id: 'alpha', x: '3' })] });
-  assert.deepEqual(lines(read(grave, pending, done)), ['You: Cast [Zap] from the graveyard ([Alpha]) · X = 3']);
+  assert.deepEqual(lines(read(grave, pending, done)), ['You: Cast [Zap] from the graveyard ([Alpha])\u00a0· X = 3']);
   // Another player's cast from their library (their hand held steady) reads as the owner's, with no card put into hand.
   const top = view({ objects: [card('s3', 'bear', stack, 1)], stack: [spell('s3', 1, { permission_oracle_id: 'alpha' })], players: [seat(0), seat(1, { library_count: 79 })] });
   assert.deepEqual(lines(read(view(), top)), ['Seat 2: Cast [Bear] from the library ([Alpha])']);
@@ -561,7 +561,7 @@ test('a player leaving reads after the life it cost, with the permanents removed
   const objects = [card('l1', 'land', field, 1), card('l2', 'land', field, 1)];
   const [a, b] = steps(view({ objects, players: [seat(0), seat(1, { life: '3' })] }), view({ players: [seat(0), seat(1, { life: '-2', status: 'left' })] }));
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'life_changed', player: 1, previous: '3', current: '-2' },
-    { kind: 'player_left', player: 1, objects: ['l1', 'l2'], permanents: 2 }] }])), ['Seat 2: Lost 5 life (-2)', 'Seat 2: Left the game · 2 permanents removed']);
+    { kind: 'player_left', player: 1, objects: ['l1', 'l2'], permanents: 2 }] }])), ['Seat 2: Lost 5 life (-2)', 'Seat 2: Left the game\u00a0· 2 permanents removed']);
 });
 test('the monarch and the city\'s blessing read once gained', () => {
   assert.deepEqual(lines(read(view(), view({ players: [seat(0, { monarch: true, citys_blessing: true }), seat(1)] }))), ['You: Became the monarch', "You: Got the city's blessing"]);

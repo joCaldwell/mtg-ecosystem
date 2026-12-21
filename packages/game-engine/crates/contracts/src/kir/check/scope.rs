@@ -1,0 +1,507 @@
+//! Reference, binding, target-domain and player scoping for KIR nodes.
+use super::*;
+
+/// A read whose value can be absent when a step resolves (CR 608.2b, 608.2h).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum AbsentRead {
+    Ref(Ref),
+    EventMembers(EventObjectRole),
+    Players(PlayerExpr),
+}
+
+pub(super) fn event_supplies(event: &TriggerCondition, role: EventPlayerRole) -> bool {
+    event.pattern().supplies_player(role)
+}
+
+/// Whether `id` is a player variable in `bound`, innermost binding first.
+pub(super) fn bound_player(bound: &[(u32, RefKind)], id: u32) -> bool {
+    bound
+        .iter()
+        .rev()
+        .find(|(var, _)| *var == id)
+        .is_some_and(|(_, kind)| *kind == RefKind::Player)
+}
+
+impl<'a, 'e> Walk<'a, 'e> {
+    pub(super) fn domain(&self, slot: u32) -> Result<&'e TargetDomain, KirError> {
+        match self.env.targets.get(slot as usize) {
+            Some(target) if target.slot == slot => Ok(&target.domain),
+            _ => scope(format!("target slot {slot} is not announced")),
+        }
+    }
+
+    // The permanent filter is checked at both target boundaries (CR 601.2c,
+    // 608.2b). A disjunction that includes another type cannot prove creature.
+    pub(super) fn creature_target(&self, slot: u32) -> Result<bool, KirError> {
+        Ok(matches!(
+            self.domain(slot)?,
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+        ) && self.env.targets[slot as usize]
+            .filter
+            .as_ref()
+            .is_some_and(PermanentFilter::requires_creature))
+    }
+
+    // CR 109.2, 608.2b: one announced battlefield permanent, its filter
+    // checked at both target boundaries.
+    pub(super) fn permanent_target(&self, slot: u32) -> Result<bool, KirError> {
+        Ok(matches!(
+            self.domain(slot)?,
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+        ))
+    }
+
+    pub(super) fn unqualified_creature_target(&self, slot: u32) -> Result<bool, KirError> {
+        Ok(self.domain(slot)? == &TargetDomain::BattlefieldPermanent
+            && self.env.targets[slot as usize]
+                .filter
+                .as_ref()
+                .is_some_and(PermanentFilter::is_unqualified_creature))
+    }
+
+    /// The target domain of a player expression that names one target.
+    pub(super) fn player_target(
+        &self,
+        player: &PlayerExpr,
+    ) -> Result<Option<&'e TargetDomain>, KirError> {
+        player
+            .target_slot()
+            .map(|slot| self.domain(slot))
+            .transpose()
+    }
+
+    /// CR 608.2h: the resolving frame records this target's current or
+    /// last-known controller.
+    pub(super) fn target_records_controller(&self, slot: u32) -> bool {
+        self.env
+            .targets
+            .get(slot as usize)
+            .is_some_and(|target| target.domain.records_controller())
+    }
+
+    /// Filtered battlefield targets save current or last-known facts.
+    pub(super) fn target_has_facts(&self, slot: u32) -> bool {
+        self.env.targets.get(slot as usize).is_some_and(|target| {
+            target.domain == TargetDomain::BattlefieldPermanent && target.filter.is_some()
+        })
+    }
+
+    pub(super) fn step_projection(
+        &self,
+        step: u32,
+        role: StepRole,
+    ) -> Result<&StepProducer, KirError> {
+        let Some(Some(producer)) = self.steps.get(step as usize) else {
+            return scope(format!("step {step} has no dominating projection"));
+        };
+        if self.member_steps {
+            return scope("a player member reads an earlier step only as its result set");
+        }
+        if !self.direct_sequence_member
+            || !producer
+                .signature
+                .map_or(role == producer.control_role, |s| {
+                    s.projections.contains(&role)
+                })
+        {
+            return scope(format!("step {step} does not supply {role:?} here"));
+        }
+        if self.player_group.is_some()
+            && !(role == StepRole::Objects
+                && producer
+                    .signature
+                    .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens))
+            && !(role == StepRole::Amount
+                && producer
+                    .signature
+                    .is_some_and(|s| s.verb == EvaluatedVerb::Discard))
+        {
+            return scope("unproved player member result");
+        }
+        Ok(producer)
+    }
+
+    pub(super) fn reference(&mut self, reference: &Ref) -> Result<RefKind, KirError> {
+        if self.scan {
+            self.reads.insert(*reference);
+            match reference {
+                Ref::Target { slot } => {
+                    self.out.target_slots.insert(*slot);
+                }
+                Ref::StepResult { step, .. } => {
+                    self.step_reads.insert(*step);
+                }
+                Ref::EventObject { .. } | Ref::EventPlayer { .. } => {
+                    if let Some(found) = &mut self.event_subject {
+                        *found = true;
+                    }
+                }
+                Ref::BoundVar { id } => {
+                    self.bound_reads.insert(*id);
+                }
+                Ref::Captured => self.reads_capture = true,
+                _ => {}
+            }
+            if let Some(reads) = &mut self.absent_reads {
+                // Present for as long as the program resolves.
+                if !matches!(
+                    reference,
+                    Ref::Source
+                        | Ref::Grantor
+                        | Ref::Controller { .. }
+                        | Ref::ActivePlayer
+                        | Ref::AnnouncedX
+                        | Ref::DividedShare { .. }
+                ) {
+                    reads.insert(AbsentRead::Ref(*reference));
+                }
+            }
+            if let Some(reads) = &mut self.event_reads {
+                match reference {
+                    Ref::EventObject { role } => {
+                        reads.objects.insert(*role);
+                    }
+                    Ref::EventPlayer { role } => {
+                        reads.players.insert(*role);
+                    }
+                    Ref::EventAmount => reads.amount = true,
+                    Ref::EventStackObject => reads.stack = true,
+                    _ => {}
+                }
+            }
+            return Ok(RefKind::Object);
+        }
+        let found = match reference {
+            Ref::Source if self.env.context == Context::Spell => {
+                return unaudited("spell source as an object operand");
+            }
+            Ref::Source => RefKind::Object,
+            Ref::Grantor if self.env.granted => RefKind::Object,
+            Ref::Grantor => return scope("grantor outside a granted ability"),
+            // Read only by its enclosing per-recipient change.
+            Ref::Recipient => return scope("recipient outside a per-recipient amount"),
+            // Read only through a per-player slot's filter (`audit_target_predicate`).
+            Ref::PickPlayer => return scope("pick player outside a per-player target filter"),
+            Ref::ActivePlayer => RefKind::Player,
+            // CR 601.2d, 608.2d: a slot's announced share, read only as the
+            // amount of the damage hit dealt to, or the counters put on,
+            // that slot's target.
+            Ref::DividedShare { slot } => {
+                self.domain(*slot)?;
+                if !self.env.divided || self.divided_hit != Some(*slot) {
+                    return scope("divided share outside its slot's damage hit or counter part");
+                }
+                RefKind::Number
+            }
+            Ref::Controller { role } => {
+                if *role != self.env.context.controller_role() {
+                    return scope(format!(
+                        "controller role {role:?} in a {:?} context",
+                        self.env.context
+                    ));
+                }
+                RefKind::Player
+            }
+            Ref::Target { slot } => {
+                let domain = self.domain(*slot)?;
+                self.out.target_slots.insert(*slot);
+                match domain {
+                    TargetDomain::BattlefieldPermanent
+                    | TargetDomain::ControlledBattlefieldPermanent
+                    | TargetDomain::OwnGraveyardCreatureCard
+                    | TargetDomain::GraveyardCard { .. }
+                    | TargetDomain::OwnGraveyardCard => RefKind::Object,
+                    TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
+                        RefKind::Entity
+                    }
+                    TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => RefKind::Player,
+                    TargetDomain::Stack { .. } => RefKind::StackObject,
+                    TargetDomain::StackOrBattlefield => RefKind::StackOrBattlefield,
+                    TargetDomain::PlayerGraveyardCards { .. } => RefKind::Pool,
+                }
+            }
+            Ref::EventPlayer { role } => {
+                let Some(event) = self
+                    .env
+                    .event
+                    .filter(|_| self.env.context == Context::Triggered)
+                else {
+                    return scope("event player outside a triggered ability");
+                };
+                if !event_supplies(event, *role) {
+                    return scope(format!("event has no {role:?}"));
+                }
+                self.out.event_player = true;
+                RefKind::Player
+            }
+            Ref::EventStackObject => {
+                if !self.targeting_event() && !self.cast_stack_event() {
+                    return scope("event does not bind a stack object");
+                }
+                RefKind::StackObject
+            }
+            Ref::EventAmount => {
+                let Some(event) = self
+                    .env
+                    .event
+                    .filter(|_| self.env.context == Context::Triggered)
+                else {
+                    return scope("event amount outside a triggered ability");
+                };
+                if !event.pattern().supplies_amount(EventAmountRole::Occurrence) {
+                    return scope("event carries no amount");
+                }
+                RefKind::Number
+            }
+            Ref::AnnouncedX => {
+                if !self.env.announced_x {
+                    return scope("X is not announced for this object");
+                }
+                self.out.announced_x = true;
+                RefKind::Number
+            }
+            Ref::BoundVar { id } => {
+                self.bound_reads.insert(*id);
+                match self.bound.iter().rev().find(|(bound, _)| bound == id) {
+                    Some((_, kind)) => *kind,
+                    None => return scope(format!("variable {id} is not bound")),
+                }
+            }
+            // CR 601.2h, 602.2b: a spell's or an activated ability's total
+            // cost is paid before it resolves. When the cost records exactly
+            // one object, the resolving invocation reads it, from last known
+            // information once it has left (CR 608.2h). A trigger pays no
+            // cost.
+            Ref::CostResult { role } => {
+                let removal_amount = *role == StepRole::Amount
+                    && self.env.context == Context::Activated
+                    && !self.env.granted
+                    && self.env.chosen_counter_removal
+                    && !self.env.single_cost_object;
+                if !removal_amount
+                    && (self.env.context == Context::Triggered
+                        || !self.env.single_cost_object
+                        || self.env.chosen_counter_removal)
+                {
+                    return scope("invocation cost records no single object");
+                }
+                match role {
+                    StepRole::Objects => RefKind::Object,
+                    StepRole::Player => RefKind::Player,
+                    StepRole::Amount => RefKind::Number,
+                }
+            }
+            Ref::StepResult { step, role } => {
+                let producer = self.step_projection(*step, *role)?;
+                // CR 401.2: a generic pool reads the prior objects, never
+                // the public successors a library search supplies.
+                if producer
+                    .signature
+                    .is_some_and(|s| s.verb == EvaluatedVerb::Search)
+                {
+                    return unaudited("search result outside a live battlefield recipient");
+                }
+                match role {
+                    StepRole::Objects => RefKind::Pool,
+                    StepRole::Player => RefKind::Player,
+                    StepRole::Amount => RefKind::Number,
+                }
+            }
+            // CR 301.5f, 303.4m: a permanent's ability names the object its
+            // source is attached to; a spell has no host.
+            Ref::AttachedTo if self.env.context == Context::Spell => {
+                return unaudited("spell host as an object operand");
+            }
+            Ref::AttachedTo => RefKind::Object,
+            Ref::AttachedPlayer => return scope("enchanted player outside event or static scope"),
+            // CR 603.7c: a departed target is read only as its controller.
+            Ref::Captured => return scope("captured target outside its controller"),
+            // CR 400.7f, 603.6e, 704.5m: an Aura's host-departure trigger
+            // finds the card the Aura became in its owner's graveyard.
+            Ref::SourceSuccessor
+                if self.env.aura
+                    && self.env.context == Context::Triggered
+                    && self
+                        .env
+                        .event
+                        .is_some_and(|event| event.pattern().host_departs()) =>
+            {
+                RefKind::Object
+            }
+            Ref::SourceSuccessor => {
+                return scope("source successor outside an Aura's host-departure trigger");
+            }
+            Ref::EventObject { role } => {
+                if self.env.event.is_none() || self.env.context != Context::Triggered {
+                    return scope("event object outside a triggered ability");
+                }
+                let event = self.env.event.unwrap().pattern();
+                if !event.supplies_object(*role) {
+                    return scope(format!("event does not bind object {role:?}"));
+                }
+                if matches!(event, EventPattern::Grouped { .. })
+                    && !event.supplies_battlefield_object(*role)
+                {
+                    RefKind::StackOrBattlefield
+                } else {
+                    RefKind::Object
+                }
+            }
+        };
+        Ok(found)
+    }
+
+    pub(super) fn expect(
+        &mut self,
+        reference: &Ref,
+        wanted: &[RefKind],
+        operand: &str,
+    ) -> Result<RefKind, KirError> {
+        let found = self.reference(reference)?;
+        if self.scan || wanted.contains(&found) {
+            Ok(found)
+        } else {
+            kind(format!("{operand} is a {found:?}"))
+        }
+    }
+
+    /// CR 115.1, 603.2: a triggered ability whose event is a stack object
+    /// targeting a permanent supplies that stack object.
+    pub(super) fn targeting_event(&self) -> bool {
+        self.env.context == Context::Triggered
+            && self.env.event.is_some_and(|event| {
+                event
+                    .pattern()
+                    .alternatives()
+                    .all(|branch| matches!(branch, EventPattern::BecomesTarget { .. }))
+            })
+    }
+
+    pub(super) fn cast_stack_event(&self) -> bool {
+        self.env.context == Context::Triggered
+            && self.env.event.is_some_and(|event| {
+                event.pattern().alternatives().all(|branch| {
+                    matches!(
+                        branch,
+                        EventPattern::Cast { .. } | EventPattern::ManaSpent { .. }
+                    )
+                })
+            })
+    }
+
+    /// CR 608.2b: a compound operand can retain a value or recipients
+    /// without one of its inputs. Scan it in isolation with the same walk
+    /// as target_slots so a read elsewhere cannot mask a partial read.
+    pub(super) fn partial_operand(
+        &self,
+        read: impl FnOnce(&mut Self) -> Result<(), KirError>,
+    ) -> Result<(), KirError> {
+        if let Some(slot) = self.required_target {
+            let mut part = Self::scan(self.env, None);
+            read(&mut part)?;
+            if part.out.target_slots.contains(&slot) {
+                return unaudited("optional target inside a compound operand");
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn player(&mut self, player: &PlayerExpr) -> Result<(), KirError> {
+        if matches!(player, PlayerExpr::Union { .. } | PlayerExpr::Where { .. }) {
+            self.partial_operand(|part| part.player(player))?;
+        }
+        match player {
+            PlayerExpr::Is { who } => self
+                .expect(who, &[RefKind::Player, RefKind::Players], "player")
+                .map(drop),
+            PlayerExpr::ControllerOf {
+                object: Ref::Captured,
+            } if self.captured_facts == Some(true) => Ok(()),
+            PlayerExpr::ControllerOf { object } => self
+                .expect(
+                    object,
+                    &[
+                        RefKind::Object,
+                        RefKind::StackObject,
+                        RefKind::StackOrBattlefield,
+                    ],
+                    "controlled object",
+                )
+                .map(drop),
+            PlayerExpr::OwnerOf { object } => self
+                .expect(object, &[RefKind::Object], "owned object")
+                .map(drop),
+            PlayerExpr::EachPlayer => Ok(()),
+            PlayerExpr::OpponentsOf { player } => self.single_player(player),
+            PlayerExpr::Union { members } => {
+                if members.is_empty() {
+                    return kind("empty union of players");
+                }
+                members.iter().try_for_each(|player| self.player(player))
+            }
+            PlayerExpr::Where {
+                players,
+                var,
+                condition,
+            } => {
+                // A filtered measure can match no player.
+                if let Some(reads) = &mut self.absent_reads {
+                    reads.insert(AbsentRead::Players(player.clone()));
+                }
+                self.player(players)?;
+                self.bind(*var, RefKind::Player)?;
+                self.filter_members.push(*var);
+                let outer_filter = std::mem::replace(&mut self.player_filter, true);
+                let result = self.condition(condition);
+                self.player_filter = outer_filter;
+                self.filter_members.pop();
+                self.bound.pop();
+                result
+            }
+        }
+    }
+
+    pub(super) fn single_player(&mut self, player: &PlayerExpr) -> Result<(), KirError> {
+        if player.is_group() {
+            return kind("one player required");
+        }
+        self.player(player)
+    }
+
+    pub(super) fn supplies_event_player(&self, player: &PlayerExpr) -> bool {
+        matches!(player, PlayerExpr::Is { who: Ref::EventPlayer { role } }
+            if self.env.event.is_some_and(|event| event_supplies(event, *role)))
+    }
+
+    /// Bind `var` over a body. The one scope rule for every binder: an id
+    /// already bound by an enclosing node is rejected, so no variable
+    /// shadows another, while siblings may reuse an id once its scope has
+    /// been popped.
+    pub(super) fn bind(&mut self, var: u32, kind: RefKind) -> Result<(), KirError> {
+        if self.bound.iter().any(|(bound, _)| *bound == var) {
+            return scope(format!("variable {var} is already bound"));
+        }
+        self.bound.push((var, kind));
+        Ok(())
+    }
+
+    /// CR 608.2d: only a battlefield selection proves that every
+    /// member of a bound pool is a permanent.
+    pub(super) fn chosen_permanents(&self, what: &SetExpr) -> bool {
+        matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
+            if self.permanent_choices.iter().any(|(var, ..)| var == id))
+    }
+
+    /// The variable kind supplied by the enclosing binder.
+    pub(super) fn bound_kind(&self, id: u32) -> Option<RefKind> {
+        self.bound
+            .iter()
+            .rev()
+            .find(|(var, _)| *var == id)
+            .map(|(_, kind)| *kind)
+    }
+
+    pub(super) fn bound_player(&self, id: u32) -> bool {
+        bound_player(&self.bound, id)
+    }
+}
