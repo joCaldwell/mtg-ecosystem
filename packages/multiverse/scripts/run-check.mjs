@@ -6,6 +6,7 @@ import { ensureSdkBuilt } from "../../game-server/sdk/scripts/build.mjs";
 const pkgDir = fileURLToPath(new URL("../", import.meta.url));
 const tsc = join(pkgDir, "node_modules", "typescript", "bin", "tsc");
 const noCache = process.env.MTG_ENGINE_GATE_NO_CACHE === "1";
+const typecheckOnly = process.argv.includes("--typecheck");
 
 function run(label, cmd, args) {
   return new Promise((resolve) => {
@@ -22,11 +23,14 @@ function run(label, cmd, args) {
 ensureSdkBuilt({ force: noCache, quiet: true });
 
 const noCacheFlags = noCache ? ["--incremental", "false"] : [];
-const results = await Promise.all([
+const steps = [
   run("tsc:server", process.execPath, [tsc, "--noEmit", ...noCacheFlags]),
   run("tsc:web", process.execPath, [tsc, "-p", "web", "--noEmit", ...noCacheFlags]),
-  run("test", process.execPath, ["--test", "test/**/*.test.ts"]),
-]);
+];
+if (!typecheckOnly) {
+  steps.push(run("test", process.execPath, ["--test", "test/**/*.test.ts"]));
+}
+const results = await Promise.all(steps);
 
 let failed = false;
 for (const r of results) {

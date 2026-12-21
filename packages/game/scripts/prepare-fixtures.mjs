@@ -14,18 +14,35 @@ import { ensureSdkBuilt } from '../../game-server/sdk/scripts/build.mjs';
 import { checkSdkQualification } from './check-sdk-qualification.mjs';
 import { protocolRootSchema } from '../../game-server/sdk/scripts/protocol-schema.mjs';
 
-const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const defaultPkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const fixtureRoot = new URL('../fixtures/foundations-opening/', import.meta.url);
 const generated = new URL('../generated/', import.meta.url);
-const cacheFile = path.join(pkgDir, 'generated', 'fixture-cache.json');
+const cacheFile = path.join(defaultPkgDir, 'generated', 'fixture-cache.json');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-function inputDigests() {
+export const REQUIRED_FIXTURE_FILES = [
+  'opening-seat0.json',
+  'presentation.json',
+  'presentation.schema.json',
+];
+
+export function collectFixtureInputs(pkgDir = defaultPkgDir) {
   const provenancePath = 'fixtures/foundations-opening/provenance.json';
-  const pins = JSON.parse(readFileSync(path.join(pkgDir, provenancePath), 'utf8'));
+  const pins = JSON.parse(readFileSync(path.resolve(pkgDir, provenancePath), 'utf8'));
+  if (!Array.isArray(pins.files)) throw new Error('Fixture provenance missing files array');
+  const pinnedByPath = new Map(pins.files.map(file => [file.path, file.sha256]));
+  for (const required of REQUIRED_FIXTURE_FILES) {
+    if (!pinnedByPath.has(required)) {
+      throw new Error(`Fixture provenance missing required file: ${required}`);
+    }
+  }
+  const fixtureRelPaths = [...new Set([...REQUIRED_FIXTURE_FILES, ...pins.files.map(file => file.path)])]
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(file => `fixtures/foundations-opening/${file}`);
+
   const relPaths = [
     provenancePath,
-    ...pins.files.map(file => `fixtures/foundations-opening/${file.path}`),
+    ...fixtureRelPaths,
     'sdk-qualification.json',
     '../game-server/sdk/schema/protocol.schema.json',
     '../game-server/sdk/schema/bootstrap.schema.json',
@@ -38,20 +55,22 @@ function inputDigests() {
   ];
   const entries = relPaths.map(rel => ({
     path: rel,
-    sha256: hash(readFileSync(path.join(pkgDir, rel))),
+    sha256: hash(readFileSync(path.resolve(pkgDir, rel))),
   }));
-  // Always validate fixture provenance digests even on cache hit.
+  const digestByPath = new Map(entries.map(row => [row.path, row.sha256]));
+  // Always validate every pinned fixture digest, including every required input.
   for (const file of pins.files) {
-    const entry = entries.find(row => row.path === `fixtures/foundations-opening/${file.path}`);
-    if (!entry || entry.sha256 !== file.sha256) throw new Error(`Fixture digest mismatch: ${file.path}`);
+    if (digestByPath.get(`fixtures/foundations-opening/${file.path}`) !== file.sha256) {
+      throw new Error(`Fixture digest mismatch: ${file.path}`);
+    }
   }
   return entries;
 }
 
-function outputDigests() {
+function outputDigests(pkgDir = defaultPkgDir) {
   return ['generated/presentation.d.ts', 'generated/fixture-verification.json'].map(rel => ({
     path: rel,
-    sha256: hash(readFileSync(path.join(pkgDir, rel))),
+    sha256: hash(readFileSync(path.resolve(pkgDir, rel))),
   }));
 }
 
@@ -59,10 +78,9 @@ function cacheCurrent(inputs) {
   try {
     if (!existsSync(cacheFile)) return false;
     const cached = JSON.parse(readFileSync(cacheFile, 'utf8'));
-    if (cached.version !== 1 || cached.generator !== 'json-schema-to-typescript@16.0.0') return false;
+    if (cached.version !== 2 || cached.generator !== 'json-schema-to-typescript@16.0.0') return false;
     if (JSON.stringify(cached.inputs) !== JSON.stringify(inputs)) return false;
-    const outputs = outputDigests();
-    return JSON.stringify(cached.outputs) === JSON.stringify(outputs);
+    return JSON.stringify(cached.outputs) === JSON.stringify(outputDigests());
   } catch {
     return false;
   }
@@ -70,7 +88,7 @@ function cacheCurrent(inputs) {
 
 export async function ensureFixturesPrepared({ force = process.env.MTG_ENGINE_GATE_NO_CACHE === '1', quiet = false } = {}) {
   ensureSdkBuilt({ force, quiet: true });
-  const preInputs = inputDigests();
+  const preInputs = collectFixtureInputs();
   if (!force && cacheCurrent(preInputs)) {
     if (!quiet) console.log('Pinned fixtures current (digest match); skipping regeneration.');
     return false;
@@ -125,11 +143,11 @@ export async function ensureFixturesPrepared({ force = process.env.MTG_ENGINE_GA
     sdk_browser_manifest_sha256: hash(await readFile(new URL('dist/build.json', sdkRoot))),
   }, null, 2) + '\n');
 
-  const postInputs = inputDigests();
+  const postInputs = collectFixtureInputs();
   if (!force && JSON.stringify(preInputs) === JSON.stringify(postInputs)) {
     mkdirSync(path.dirname(cacheFile), { recursive: true });
     const tmp = `${cacheFile}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ version: 1, generator: 'json-schema-to-typescript@16.0.0', inputs: postInputs, outputs: outputDigests() }, null, 2) + '\n');
+    writeFileSync(tmp, JSON.stringify({ version: 2, generator: 'json-schema-to-typescript@16.0.0', inputs: postInputs, outputs: outputDigests() }, null, 2) + '\n');
     renameSync(tmp, cacheFile);
   }
   if (!quiet) console.log('Pinned fixtures validated; producer-schema presentation declaration generated. No native build invoked.');
