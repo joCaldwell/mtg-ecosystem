@@ -157,7 +157,7 @@ pub(super) fn kir_check(
     context: Context,
     source_zone: FunctioningZone,
     targets: &[TargetSpec],
-    event: Option<&TriggerCondition>,
+    event: Option<&mtg_contracts::kir::EventPattern>,
 ) -> Result<Tiers, KirError> {
     let (in_combat, granted, announced_x) = (false, false, false);
     let (single_cost_object, chosen_counter_removal) = (false, false);

@@ -228,8 +228,8 @@ fn targets_optional_ward_filters_blocks_and_produced_mana() {
             .iter()
             .position(|t| {
                 matches!(
-                    t.condition.pattern(),
-                    kir::EventPattern::BecomesTarget { .. }
+                    t.condition.event(),
+                    Some(kir::EventPattern::BecomesTarget { .. })
                 )
             })
             .unwrap();

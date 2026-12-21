@@ -6,6 +6,7 @@ mod invariants;
 mod order_reads;
 pub(in crate::engine) use order_reads::TriggerReads;
 mod placement;
+mod state_triggers;
 mod witness;
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
 use history_query::{HistoryFact, HistoryId};

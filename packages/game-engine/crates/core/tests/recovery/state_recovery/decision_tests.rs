@@ -131,7 +131,7 @@ fn another_players_decision_and_their_departure_records_cannot() {
         );
         let (node, cond): (Node, TriggerCondition) = (j(&node_s), j(cond_s));
         let fz = FunctioningZone::Battlefield;
-        kir_check(&node, Context::Triggered, fz, &[], Some(&cond)).unwrap();
+        kir_check(&node, Context::Triggered, fz, &[], cond.event()).unwrap();
         let trig_s = format!(
             r#"{{"functioning_zone":"battlefield","condition":{cond_s},"program":{{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{{"op":"kernel","source_block":0,"node":{node_s}}}]}}}}"#
         );
