@@ -2725,11 +2725,33 @@ mod worker {
         let (temp, mut worker) = create();
         settle(&mut worker);
         // Each pause and resume publishes a lifecycle entry to every seat.
-        for _ in 0..mtg_server::recent::RECENT / 2 + 8 {
-            worker.clock(ClockControl::Pause, now(&worker)).unwrap();
-            worker.clock(ClockControl::Resume, now(&worker)).unwrap();
-        }
-        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
+        let burst = |worker: &mut Worker, n| {
+            for _ in 0..n {
+                worker.clock(ClockControl::Pause, now(worker)).unwrap();
+                worker.clock(ClockControl::Resume, now(worker)).unwrap();
+            }
+            worker.clock(ClockControl::Pause, now(worker)).unwrap();
+        };
+        // A reader far behind a burst (bots finishing a game) still pages
+        // every entry from memory, across recovery too.
+        burst(&mut worker, 600);
+        let head = worker.host.viewer_cursors[0];
+        let pages = |worker: &Worker| {
+            [head - 1_100, head - 3]
+                .map(|after| worker.stream_page(0, after, 32).unwrap().decode().unwrap())
+        };
+        let before = pages(&worker);
+        assert_eq!(before[0].entries[0].cursor.get(), head - 1_099);
+        assert_eq!(before[0].entries.len(), 32);
+        assert!(before[0].has_more);
+        assert_eq!(before[1].entries.len(), 3);
+        drop(worker);
+        let mut worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(pages(&worker), before);
+        // Cursors older than the ring skip to the latest publication of each kind.
+        worker.recent.budget = 0;
+        worker.clock(ClockControl::Resume, now(&worker)).unwrap();
+        burst(&mut worker, 2);
         let head = worker.host.viewer_cursors[0];
         let (_, stored) = worker.store.latest_entries(0).unwrap();
         assert!(matches!(
@@ -2745,25 +2767,12 @@ mod worker {
                 },
             ] if cursor.get() == head
         ));
-        let pages = |worker: &Worker| {
-            let ring = mtg_server::recent::RECENT as u64;
-            [0, head - ring - 1, head - ring, head - 3]
-                .map(|after| worker.stream_page(0, after, 32).unwrap().decode().unwrap())
-        };
-        let before = pages(&worker);
-        // Cursors older than the ring skip to the latest publication of each kind.
-        assert_eq!(before[0].entries, stored);
-        assert_eq!(before[1].entries, stored[1..]);
-        assert_eq!(before[2].entries.len(), 32);
-        assert!(before[2].has_more);
-        assert_eq!(before[3].entries.len(), 3);
-        for page in [&before[0], &before[1], &before[3]] {
+        for (after, latest) in [(0, &stored[..]), (head - 3, &stored[1..])] {
+            let page = worker.stream_page(0, after, 32).unwrap().decode().unwrap();
+            assert_eq!(page.entries, latest);
             assert_eq!(page.next.get(), head);
             assert!(!page.has_more);
         }
-        drop(worker);
-        let worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(pages(&worker), before);
     }
     fn replay_history_fixture() -> (Temp, Worker, Game, HostState, Head) {
         let (temp, mut worker) = create();
