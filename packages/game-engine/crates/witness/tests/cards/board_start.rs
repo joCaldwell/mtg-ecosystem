@@ -268,7 +268,6 @@ fn a_stolen_creature_waits_to_attack_and_goes_home() {
             "atk -; to PostcombatMain; chk ctrl {bears}=2; play {naturalize} t={aura} check; chk ctrl {bears}=0"
         ),
     );
-
     // CR 702.26g: phased out, it takes the Aura along and brings it back.
     board.battlefield[0].phased_out = true;
     let mut g = start(&cards, &board);
@@ -375,12 +374,13 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
 
     for (back_face, face_down) in [(true, None), (false, Some(BoardFaceDown::Disguise))] {
         let mut board = sound.clone();
-        let bears = &mut board.battlefield[0];
-        (bears.back_face, bears.face_down) = (back_face, face_down);
+        (
+            board.battlefield[0].back_face,
+            board.battlefield[0].face_down,
+        ) = (back_face, face_down);
         let row = (card("0"), BoardRefusalCode::StatusNotAllowed);
         assert_eq!(refused(&board), list(vec![row]));
     }
-
     let mut board = sound;
     board.battlefield[0].damage = 2.into();
     let with = vec![BoardHandle("2".into())];
