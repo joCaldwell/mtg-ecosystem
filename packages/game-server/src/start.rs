@@ -2,8 +2,8 @@
 //! start (registry, lifecycle, worker bootstrap) is this one type.
 use mtg_contracts::Catalog;
 use mtg_core::{
-    BOARD_PROFILE, BoardHandle, BoardHost, BoardSeat, BoardStart, DeckEntry, Decklist,
-    HOSTED_DYNAMIC_PROFILE, MatchConfig, PlayerId, Prepared,
+    BOARD_PROFILE, BoardHandle, BoardHost, BoardPermanentKind, BoardSeat, BoardStart, DeckEntry,
+    Decklist, HOSTED_DYNAMIC_PROFILE, MatchConfig, PlayerId, Prepared,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 pub const MAX_REQUEST_BYTES: usize = 65_536;
 /// A request that carries a board. The largest legal board is 400 cards and
 /// 256 tokens: a permanent with every field and full handles is about 700
-/// bytes, a token's own facts about 600 more, so about 620 KiB in all. The
-/// site also takes no larger body than 1 MiB.
+/// bytes, a token's own facts about 600 more and its makers 620, so about
+/// 750 KiB in all. The site also takes no larger body than 1 MiB.
 pub const MAX_BOARD_REQUEST_BYTES: usize = 768 * 1024;
 /// A saved start: a board's omitted optional fields are written out as null.
 pub const MAX_START_BYTES: usize = 1024 * 1024;
@@ -21,6 +21,9 @@ pub const MAX_START_BYTES: usize = 1024 * 1024;
 /// refusals, up to this many.
 const MAX_HANDLE_BYTES: usize = 64;
 const MAX_BOARD_ROWS: usize = 1_024;
+/// Makers, and keywords, of one token. Each maker's whole text is searched for
+/// the token, and each keyword is looked for in the token's text.
+const MAX_TOKEN_NAMES: usize = 16;
 
 /// Neither Debug nor logged: it holds the seed and every hidden card.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,7 +131,8 @@ impl MatchStart {
     }
 }
 
-/// Whether a board's handles and rows are few and short enough to look at.
+/// Whether a board's handles, rows and token lists are few and short enough to
+/// look at.
 pub fn bounded(board: &BoardStart) -> bool {
     let mut rows = board.battlefield.len();
     let mut handles: Vec<_> = board.battlefield.iter().map(|p| &p.handle).collect();
@@ -157,5 +161,12 @@ pub fn bounded(board: &BoardStart) -> bool {
             handles.extend(list.iter().map(|card| &card.handle));
         }
     }
-    rows <= MAX_BOARD_ROWS && handles.iter().all(|h| h.0.len() <= MAX_HANDLE_BYTES)
+    let tokens_fit = board.battlefield.iter().all(|p| match &p.kind {
+        BoardPermanentKind::Token(token) => {
+            let keywords = token.keywords.as_ref().map_or(0, Vec::len);
+            token.makers.len().max(keywords) <= MAX_TOKEN_NAMES
+        }
+        _ => true,
+    });
+    tokens_fit && rows <= MAX_BOARD_ROWS && handles.iter().all(|h| h.0.len() <= MAX_HANDLE_BYTES)
 }
