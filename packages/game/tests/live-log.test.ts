@@ -595,7 +595,7 @@ test('a player leaving reads after the life it cost, with the permanents removed
 });
 test('the monarch, the city\'s blessing and an emblem read once gained', () => {
   const emblems = [{ owner: 0, creator: 'alpha', abilities: ['Fly.'] }], players = [seat(0, { monarch: true, citys_blessing: true }), seat(1)];
-  assert.deepEqual(lines(read(view(), view({ players, emblems }), view({ players, emblems }))), ['You: Became the monarch', "You: Got the city's blessing", 'You: Got an emblem from [Alpha]']);
+  assert.deepEqual(lines(read(view({ emblems: [{ ...emblems[0]!, owner: 1 }] }), view({ players, emblems }), view({ players, emblems }))), ['You: Became the monarch', "You: Got the city's blessing", 'You: Got an emblem from [Alpha]']);
 });
 
 test('rounds keep counting passes around the table after the first player leaves', () => {

@@ -321,8 +321,9 @@ export function players(lines: Lines, before: View, view: View, events: readonly
     if (player.monarch && !prior.monarch) lines.add(id, ['Became the monarch']);
     // Core sends no event for it; a player keeps it for the rest of the game (CR 702.131a-b).
     if (player.citys_blessing && !prior.citys_blessing) lines.add(id, ["Got the city's blessing"]);
-    // Emblems come in creation order and never leave (CR 114.2).
-    for (const { owner, creator } of (view.emblems ?? []).slice(before.emblems?.length ?? 0)) if (owner === id) lines.add(id, ['Got an emblem from ', { oracle_id: creator }]);
+    // A player's emblems come in creation order and go only when they leave the game (CR 800.4a).
+    const emblems = ({ emblems = [] }: View) => emblems.filter((e) => e.owner === id);
+    for (const { creator } of emblems(view).slice(emblems(before).length)) lines.add(id, ['Got an emblem from ', { oracle_id: creator }]);
     const left = events.findIndex((e) => e.kind === 'player_left' && e.player === id), gone = events[left];
     const removed = gone?.kind === 'player_left' && gone.permanents ? `\u00a0· ${gone.permanents} permanent${gone.permanents === 1 ? '' : 's'} removed` : '';
     lines.at = left < 0 ? undefined : left;
