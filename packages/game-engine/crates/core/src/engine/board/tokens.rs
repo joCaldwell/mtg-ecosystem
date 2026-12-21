@@ -124,15 +124,14 @@ pub(super) fn find<'a>(token: &'a BoardToken, lookup: &Lookup<'_>) -> Result<Fou
 /// The token's simple keywords, and whether it has any other ability.
 /// `None`: its keywords aren't told, or its list and its text disagree.
 fn abilities(token: &BoardToken) -> Option<(BTreeSet<KeywordAbility>, bool)> {
-    let listed = token.keywords.as_ref().map(|names| {
-        let known = names.iter().map(|name| simple_keyword(name));
-        known.collect::<Vec<_>>()
-    });
     let Some(text) = &token.text else {
-        return Some((listed?.into_iter().flatten().collect(), true));
+        let listed = token.keywords.as_ref()?.iter();
+        let known = listed.filter_map(|name| simple_keyword(name));
+        return Some((known.collect(), true));
     };
+    let text = without_reminders(text).to_lowercase();
     let (mut keywords, mut more) = (BTreeSet::new(), false);
-    for line in without_reminders(text).lines().map(str::trim) {
+    for line in text.lines().map(str::trim) {
         // CR 702.1: keywords stand in a list, other abilities in sentences.
         if line.contains('.') {
             more = true;
@@ -145,11 +144,12 @@ fn abilities(token: &BoardToken) -> Option<(BTreeSet<KeywordAbility>, bool)> {
             }
         }
     }
-    let in_text = |listed: &Option<_>| match listed {
-        Some(keyword) => keywords.contains(keyword),
-        None => more,
+    // A list may name only the family: "Protection" for "protection from red".
+    let in_text = |name: &String| match simple_keyword(name) {
+        Some(keyword) => keywords.contains(&keyword),
+        None => more || text.contains(&name.to_lowercase()),
     };
-    let agree = listed.is_none_or(|listed| listed.iter().all(in_text));
+    let agree = token.keywords.iter().flatten().all(in_text);
     agree.then_some((keywords, more))
 }
 
