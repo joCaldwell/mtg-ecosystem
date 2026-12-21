@@ -618,7 +618,10 @@ pub async fn run(root: &Path) -> Result<(), String> {
         catalog: registry.match_path(&binding.id)?.join("catalog.json"),
         config: Some(registry.match_path(&binding.id)?.join("config.json")),
         automation: crate::policy::Automation {
-            seats: [false, true, true, true],
+            seats: {
+                use crate::policy::SeatMode::{Bot, Person};
+                [Person, Bot, Bot, Bot]
+            },
             pace: std::time::Duration::from_millis(
                 std::env::var("MULTIVERSE_BOT_PACE_MS")
                     .ok()

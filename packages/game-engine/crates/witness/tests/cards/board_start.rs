@@ -9,6 +9,7 @@ const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
 const ENSOUL_ARTIFACT: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
 const MIND_CONTROL: &str = record!("5912546a-acc2-448c-b042-64bdac5ec129");
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
+const TECTONIC_HAZARD: &str = record!("9097243a-39fa-4e18-8316-c0e57699c783");
 const DARK_IMPOSTOR: &str = record!(witness_only "96e25887-e556-423a-8a69-0cd148216f6a");
 const PAINTERS_SERVANT: &str = record!("baf93873-35e6-4bf2-bdcc-78a5206422fb");
 const SPIKED_CORRIDOR: &str = record!("e49b902f-a556-4dab-8928-93caf0a3f609");
@@ -410,6 +411,36 @@ fn tokens_load_with_what_their_facts_say_and_nothing_enters() {
 }
 
 #[test]
+fn unused_seats_are_skipped_until_the_one_opponent_loses() {
+    let cards = catalog(&[TECTONIC_HAZARD]);
+    let mut built = Board::from_catalog(cards.clone(), "board").libraries("Island", 3);
+    built = built.battlefield(2, "Colossal Dreadmaw");
+    built = built.battlefield(2, "Mountain").hand(2, "Tectonic Hazard");
+    let mut board = sent(built);
+    [board.seats[1], board.seats[3]] = [BoardSeat::Unused, BoardSeat::Unused];
+    player(&mut board, 0).life = 13.into();
+    let mut g = start(&cards, &board);
+    let [dreadmaw, hazard] =
+        ["Colossal Dreadmaw", "Tectonic Hazard"].map(|name| id(&g, &cards, 2, name));
+    // CR 800.4a: a seat that left is no opponent, defends nothing, is never asked.
+    exec(&mut g, &format!("play {hazard} check; to Attackers"));
+    check(&g, "life 0=12; life 1=40; life 3=40");
+    let offered = g.req().candidates;
+    let defenders = (offered.iter()).filter(|c| matches!(c, Candidate::Player { .. }));
+    assert_eq!(defenders.count(), 1);
+    exec(&mut g, &format!("atk {dreadmaw}->0"));
+    g.pass_until(|g, d| {
+        assert!([0, 2].contains(&d.player.0));
+        g.turn().number == 7
+    });
+    g.checked_recoverable();
+    // CR 104.2a.
+    exec(&mut g, &format!("to_turn 2; atk {dreadmaw}->0; to End"));
+    let (end, winner) = (Driver::settle(&mut g, u64::MAX), PlayerId(2));
+    assert_eq!(end, Advance::Finished { winner });
+}
+
+#[test]
 fn every_fault_is_listed_then_what_the_first_check_would_do() {
     let cards = catalog(&[DARK_IMPOSTOR, PAINTERS_SERVANT, SPIKED_CORRIDOR]);
     let sound = sent(
@@ -478,6 +509,14 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
         ])
     );
 
+    let mut board = sound.clone();
+    board.seats[..3].fill(BoardSeat::Unused);
+    let bad = |at| (at, BoardRefusalCode::BadReference);
+    let alone = (BoardSubject::Board, BoardRefusalCode::NoOpponent);
+    let [a, b, c] = ["0", "1", "2"].map(|n| bad(card(n)));
+    let rows = vec![bad(BoardSubject::Board), alone, a, b, c];
+    assert_eq!(refused(&board), list(rows));
+
     for (back_face, face_down) in [(true, None), (false, Some(BoardFaceDown::Disguise))] {
         let mut board = sound.clone();
         let at = &mut board.battlefield[0];
@@ -485,6 +524,7 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
         let row = (card("0"), BoardRefusalCode::StatusNotAllowed);
         assert_eq!(refused(&board), list(vec![row]));
     }
+
     let mut board = sound;
     board.battlefield[0].damage = 2.into();
     let with = vec![BoardHandle("2".into())];
