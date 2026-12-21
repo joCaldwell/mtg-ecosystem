@@ -120,10 +120,10 @@ struct Table {
     /// The inspections of a library's top cards (CR 401.2, 701.20a,
     /// 701.20e), by bound variable.
     prefixes: Vec<u32>,
-    /// Each choice made among the cards of a library-prefix inspection
-    /// (CR 608.2d): the inspection's variable and the choice's. "The rest"
-    /// reads the one such choice of the block (CR 608.2c).
-    prefix_choices: Vec<(u32, u32)>,
+    /// Each pick made among the cards of a library-prefix inspection
+    /// (CR 608.2d), in printed order. A later pick and "the rest" leave
+    /// out what an earlier one took (CR 608.2c).
+    prefix_choices: Vec<PrefixPick>,
     /// CR 603.12: each "When you do" step (an archive path) that reads the
     /// action of the one-step sentence before it, and that action's step
     /// path ([`performed_reflexive`]).
@@ -1078,7 +1078,7 @@ pub(crate) fn is_prefix(var: u32) -> bool {
 }
 
 /// Whether `var` binds cards of a library prefix: its inspection
-/// ([`inspected_prefix`]) or a choice among them ([`chose_from_prefix`]).
+/// ([`inspected_prefix`]) or a choice among them ([`picked_from_prefix`]).
 pub(crate) fn library_cards(var: u32) -> bool {
     BLOCK.with(|block| {
         block.borrow().as_ref().is_some_and(|table| {
@@ -1086,25 +1086,47 @@ pub(crate) fn library_cards(var: u32) -> bool {
                 || table
                     .prefix_choices
                     .iter()
-                    .any(|(_, chosen)| *chosen == var)
+                    .any(|pick| pick.chosen == Some(var))
         })
     })
 }
 
-/// CR 608.2d: `chosen` binds a choice among the cards of the library-prefix
-/// inspection bound to `pool`.
-pub(crate) fn chose_from_prefix(pool: u32, chosen: u32) {
+/// CR 608.2c-d: one pick among the cards of the library-prefix inspection
+/// bound to `pool`.
+#[derive(Clone, Copy)]
+pub(crate) struct PrefixPick {
+    pub(crate) pool: u32,
+    /// The choice's variable; `None` for "all [X] cards revealed this way",
+    /// which nobody chooses.
+    pub(crate) chosen: Option<u32>,
+    /// Its cards can still be in the library once it has acted.
+    pub(crate) stays: bool,
+}
+
+/// Record a pick the block just lowered.
+pub(crate) fn picked_from_prefix(pick: PrefixPick) {
     BLOCK.with(|block| {
         if let Some(table) = block.borrow_mut().as_mut() {
-            table.prefix_choices.push((pool, chosen));
+            table.prefix_choices.push(pick);
         }
     });
 }
 
+/// The block's picks among library-prefix cards so far.
+pub(crate) fn prefix_picks() -> Vec<PrefixPick> {
+    BLOCK.with(|block| {
+        block
+            .borrow()
+            .as_ref()
+            .map(|table| table.prefix_choices.clone())
+            .unwrap_or_default()
+    })
+}
+
 /// CR 608.2c: when the account resolved `what` to "the rest" of a
-/// selection, the block's choices among library-prefix cards so far, as
-/// (inspection, choice) variables. `None` for any other operand.
-pub(crate) fn remainder(what: &ast::ObjectRef) -> Option<Vec<(u32, u32)>> {
+/// selection, the block's picks among library-prefix cards so far. `None`
+/// for any other operand.
+pub(crate) fn remainder(what: &ast::ObjectRef) -> Option<Vec<PrefixPick>> {
     use crate::resolution::vocabulary::StepResultRole;
     let RefEntry::Ref(entry) = object(what)?.entry else {
         return None;
@@ -1112,15 +1134,7 @@ pub(crate) fn remainder(what: &ast::ObjectRef) -> Option<Vec<(u32, u32)>> {
     let ResolvedRef::StepResult(result) = *entry.r#ref else {
         return None;
     };
-    if result.role != StepResultRole::Remainder {
-        return None;
-    }
-    BLOCK.with(|block| {
-        block
-            .borrow()
-            .as_ref()
-            .map(|table| table.prefix_choices.clone())
-    })
+    (result.role == StepResultRole::Remainder).then(prefix_picks)
 }
 
 /// CR 608.2c: the step path the account resolved `what` to, when `what`
