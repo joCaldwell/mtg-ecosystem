@@ -221,11 +221,6 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
     }
     pending.decision.check(&pending.answer)?;
     let original = &pending.decision;
-    // CR 601.2c, 700.2c: the announced program fixes each occurrence and the
-    // mode it belongs to, so a saved offer's copy must agree with it.
-    if matches!(original.reason, Reason::Targets { .. }) && original.reason != current.reason {
-        return Err("target occurrences differ from their program".into());
-    }
     let unchanged = current.shape == original.shape && current.candidates == original.candidates;
     // CR 508.1d: the shape includes exact defender weights and costs.
     // A restored answer must have used that same complete offer.

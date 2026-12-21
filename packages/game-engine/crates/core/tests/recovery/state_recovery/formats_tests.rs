@@ -738,6 +738,7 @@ fn chosen_mana_counter_removal_offer() -> Game {
 }
 
 fn suspended_copy_targets(mut mode_samples: Option<&mut Vec<Game>>) -> Game {
+    let modal = mode_samples.is_some();
     let trig = r#"{"condition":{"event":{"pattern":{"caster":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"event":"cast","spell":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"stack","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"copier":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"count":{"amount":"difference","minuend":{"amount":"history","query":{"aggregate":{"aggregate":"count"},"event":{"event":"cast","filter":{}},"player":"any","window":"event_prefix"}},"subtrahend":{"amount":"fixed","value":"1"}},"may_retarget":true,"verb":"copy_stack_object","what":{"ref":"event_stack_object"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
     let sac2 = r#"{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[],"count":{"fixed":"2"},"another":false}}"#;
     let oid = "c6f805c0-7d5a-4b31-a6e8-0a0000000000";
@@ -769,6 +770,21 @@ fn suspended_copy_targets(mut mode_samples: Option<&mut Vec<Game>>) -> Game {
             player: PlayerId(1),
         };
         g.reply(&d, d.entity_targets(vec![p1]));
+        if c == 2 && modal {
+            let forged = rehash_snap(&g.snapshot().unwrap(), |f| {
+                let pending = f.state.rules.pending.as_mut().unwrap();
+                let Reason::Targets { specs } = &mut pending.decision.reason else {
+                    panic!("expected the target answer");
+                };
+                assert_eq!(specs[0].mode.replace(1), Some(0));
+            });
+            let sha = strict_read::<Snapshot>(&forged).unwrap().state_sha256;
+            let prepared = g.prepared.as_ref().clone();
+            chk_err(
+                Game::restore_committed(prepared, &forged, &sha),
+                "target occurrences differ from their program",
+            );
+        }
         Driver::pay(&mut g, &[c + 3]);
         if c < 2 {
             pass_round(&mut g);
