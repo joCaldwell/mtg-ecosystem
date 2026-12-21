@@ -302,8 +302,10 @@ pub(super) fn board_interference(
         }
         battlefield.push((object, definition, abilities));
     }
-    // CR 114.4: an emblem's abilities function in the command zone.
+    // CR 114.4: an emblem's abilities function in the command zone. The
+    // Ring's (CR 701.54c) never touch mana.
     let emblems = (txn.state.rules.emblems.iter())
+        .filter(|emblem| emblem.source.face().is_some())
         .map(|emblem| txn.emblem_abilities(emblem))
         .collect::<Result<Vec<_>, _>>()?;
     for ability in emblems.iter().flat_map(|(_, statics)| *statics) {

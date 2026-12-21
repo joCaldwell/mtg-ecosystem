@@ -414,6 +414,7 @@ fn mana_hints_match_the_payment_that_follows() {
         record!(witness_only "7eadffcb-1e15-44c1-b1db-78c71b8ec1ce"),
         record!(witness_only "3adb7681-977f-4a32-9ec8-51481b958268"),
         record!(witness_only "c23e5b80-08d2-4e24-9908-fe2aa4f30f6f"),
+        crate::ring::ESCAPE,
     ];
     let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
     let suns = format!("0H Sweltering Suns; {haven}; 0B Forest*2");
@@ -453,6 +454,12 @@ fn mana_hints_match_the_payment_that_follows() {
         (
             "0H Sweltering Suns; 0B Sam, Loyal Attendant; 0B Mountain*2",
             "",
+            "cast 0",
+            true,
+        ),
+        (
+            "0H Birthday Escape*2; 0B Island; libs Forest*8",
+            "cast 1; pay 2; settle_stack",
             "cast 0",
             true,
         ),

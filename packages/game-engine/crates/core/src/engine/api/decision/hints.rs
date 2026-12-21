@@ -4,8 +4,9 @@ use super::*;
 use chosen_cost::{Bound, bound_short};
 use face_down::SpecialActionKind;
 
-// An upper bound: a flexible source counts toward every colour it offers.
-// Overlap (including a creature also making mana) can only hide a hint.
+// An upper bound: each source counts once toward every set of colours
+// that holds one it offers. Overlap (a creature that both convokes and
+// makes mana) can only hide a hint.
 fn short(
     txn: &RulesTxn,
     player: PlayerId,
