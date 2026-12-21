@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PlayCard } from '@multiverse/game-ui';
 import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
@@ -15,6 +15,7 @@ import { connectionLabel, waitingMessage } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
+import { keepLog, keepPasses, takeLog, takePasses, type HeldPasses } from '../session/effects/kept-table.ts';
 import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import { ZONE_NAMES } from '../presentation/live-log-drafts.ts';
@@ -81,9 +82,24 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       : feed?.queue.length ? { ...feed, queue: [] } : feed);
   }, [observation, coinScope, coinPrompt]);
   const coin = coinFeed?.scope === coinScope ? coinFeed.queue[0] : undefined;
-  // The log reads every committed view since this page opened the table.
+  // The log reads every committed view since this tab opened the table.
   const [log, setLog] = useState<LiveLog | null>(null);
-  useEffect(() => { if (coinScope) setLog((was) => observeLog(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
+  // A product tab keeps it, and the passes held, across a reload or Resume.
+  const kept = useRef<{ readonly scope: string; readonly log: LiveLog | null; readonly passes: HeldPasses | null } | null>(null);
+  if (account && coinScope && kept.current?.scope !== coinScope) kept.current = { scope: coinScope, log: takeLog(coinScope), passes: takePasses(coinScope) };
+  useEffect(() => { if (coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
+  const latestLog = useRef(log);
+  latestLog.current = account && log?.scope === coinScope ? log : null;
+  useEffect(() => {
+    const save = () => { if (latestLog.current) keepLog(latestLog.current); };
+    addEventListener('pagehide', save);
+    return () => { removeEventListener('pagehide', save); save(); };
+  }, []);
+  const holdPasses = useCallback((passes: HeldPasses) => {
+    if (!account || !coinScope || !kept.current) return;
+    kept.current = { ...kept.current, passes };
+    keepPasses(coinScope, passes);
+  }, [account, coinScope]);
   // Reveals read the same steps' events; the table shows the oldest for a beat.
   const [revealFeed, setRevealFeed] = useState<RevealFeed | null>(null);
   useEffect(() => { if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
@@ -195,7 +211,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const notes = [
     // Only a connection problem shows on a table: the brief re-verify after
     // each choice ('authenticating', 'pending') would blink on every move.
-    over === null && TROUBLE.has(snapshot.connection) && <TableActionNote key="connection" className={styles.note}><b>{connectionLabel(snapshot)}</b></TableActionNote>,
+    over === null && TROUBLE.has(snapshot.connection) && <TableActionNote key="connection" className={styles.note}><b>{connectionLabel(snapshot)}</b>{waiting.canRetry && emptyActions}</TableActionNote>,
     // A refused choice shows on the table itself, in its bar's prompt.
     snapshot.command.phase !== 'ready' && commandMessage(snapshot.command, connected, true) !== null && <CommandStatus key="command" table command={snapshot.command} connected={connected} onRetry={onRetry} />,
   ].filter(Boolean);
@@ -210,6 +226,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
         reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={intent => { void session.submitIntent(intent); }}
         stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}
+        held={kept.current?.passes ?? null} onHeldChange={holdPasses}
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
         manaWarning={manaWarning} onManaWarningChange={(on) => { setManaWarning(on); saveManaWarning(account, on); }}
         moveSound={moveSound} onMoveSoundChange={(on) => { setMoveSound(on); saveMoveSound(account, on); }}

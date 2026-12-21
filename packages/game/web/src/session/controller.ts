@@ -236,12 +236,14 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
           consecutiveFailures += 1;
           if (kind === 'rate-limited') rateLimitFailures += 1;
           const attempt = Math.max(consecutiveFailures, kind === 'rate-limited' ? rateLimitFailures : 0);
-          if (attempt > 4) throw error;
+          // A table already open waits an outage out, however long: the seat is
+          // still its own. Opening one, and rate limits, stop for the player.
+          if (attempt > 4 && (kind === 'rate-limited' || !this.#snapshot.read)) throw error;
           this.#update({ connection: 'retrying', retry: attempt, failure: kind });
           const hint = kind === 'rate-limited' ? transport.retryAfter?.() ?? 0 : 0;
           const cooldown = Number.isFinite(hint) ? Math.min(MAX_READ_RETRY_MS, Math.max(0, hint)) : 0;
           if (cooldown === 0) verification = null;
-          await this.#effects.wait(Math.max(500 * 2 ** (attempt - 1), cooldown), signal);
+          await this.#effects.wait(Math.max(500 * 2 ** (Math.min(attempt, 4) - 1), cooldown), signal);
           if (!this.#current(run)) return;
           if (cooldown > 0) cooledDown = true;
           // Reconnect from one committed boundary after a read failure. Never

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { PlayCard } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionRequest } from '../../decisions/controls.ts';
 import type { AutopilotAsk, AutopilotResult, PassStops, Pilot, PilotStatus } from '../../decisions/payment.ts';
-import { addYield, autoPassStep, dropRule, hostPassStops, hostYield, putRule, type PassRule, type PriorityStops, type PriorityYield, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { addYield, autoPassStep, dropRule, hostPassStops, hostYield, putRule, type HeldPasses, type PassRule, type PriorityStops, type PriorityYield, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { emptyTableDraft, offeredPass, tableAnswer, type TableDraft } from '../../decisions/table-choice.ts';
 import type { CommandSnapshot } from '../../session/command.ts';
 import { passLabel } from '../../presentation/your-move.ts';
@@ -21,6 +21,9 @@ export interface LiveAutopilotInput {
   readonly stops: PriorityStops;
   readonly rules: TableRules;
   readonly onRulesChange?: ((rules: TableRules) => void) | undefined;
+  /** The passes held when the page last showed this game, and each change to them. */
+  readonly held?: HeldPasses | null | undefined;
+  readonly onHeldChange?: ((held: HeldPasses) => void) | undefined;
   readonly manaWarning: boolean;
   readonly pilot?: Pilot | undefined;
   readonly printed: ReadonlyMap<string, PrintedSource>;
@@ -41,16 +44,17 @@ export interface LiveAutopilotInput {
  * host's per-seat status, warns on floating mana, and asks the host to
  * answer only the decision token that status judged. */
 export function useLiveAutopilot({
-  view, request, asked, current, command, stops, rules, onRulesChange, manaWarning, pilot, printed, cardAt,
+  view, request, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
   requestKey, passKey, inFlight, move, send, respond, sendingPass, onPassed,
 }: LiveAutopilotInput) {
-  const [yields, setYields] = useState<readonly PriorityYield[]>([]);
+  const [yields, setYields] = useState<readonly PriorityYield[]>(held?.yields ?? []);
   const ruleList = useMemo(() => [...rules.game, ...rules.every], [rules]);
   // Full control: Ctrl held, or chosen for this turn. A decision met under
   // it stays the player's once Ctrl is let go: the host holds back the
   // decision open when stops arrive, and the client never asks for it.
   const ctrl = useCtrlHeld();
-  const [fullTurn, setFullTurn] = useState<number | null>(null);
+  const [fullTurn, setFullTurn] = useState<number | null>(held?.fullTurn ?? null);
+  useEffect(() => { onHeldChange?.({ yields, fullTurn }); }, [yields, fullTurn, onHeldChange]);
   const full = ctrl || fullTurn === view.turn.number;
   const hostStops = hostPassStops(stops, yields, ruleList, full, rules.mutes);
   const hostKey = pilot ? JSON.stringify(hostStops) : '';

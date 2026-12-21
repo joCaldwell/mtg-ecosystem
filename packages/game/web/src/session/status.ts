@@ -10,7 +10,7 @@ export function connectionLabel(snapshot: ReadSnapshot): string {
     case 'authenticating': return 'Verifying table identity';
     case 'pending': return 'Waiting for a committed view';
     case 'ready': return `Connected, Seat ${(snapshot.binding?.viewer ?? 0) + 1}`;
-    case 'retrying': return `Reconnecting, attempt ${snapshot.retry} of 4`;
+    case 'retrying': return snapshot.retry > 4 ? 'Reconnecting' : `Reconnecting, attempt ${snapshot.retry} of 4`;
     case 'rate-limited': return 'Rate limit or possible contention';
     case 'unavailable': return 'Host temporarily unavailable';
     case 'disconnected': return 'Connection lost';

@@ -118,6 +118,20 @@ test('identity fields, profile, viewer, observation version and atomic stream pa
   }), SessionFailure);
   assert.equal(current.next, '1'); assert.equal(current.lifecycle, null);
 });
+test('an open table waits an outage out; one still opening stops for the player', async () => {
+  let down = true, waits = 0, polls = 0;
+  const host = <T>(value: T | Promise<T>) => { if (down) throw new SessionFailure('unavailable'); return value; };
+  const r = rig({ resume: async () => host(structuredClone(original)),
+    poll: async () => { if (polls++ === 0) down = true; return host(new Promise<never>(() => {})); } });
+  r.effects.wait = async () => { if (++waits === 12) down = false; };
+  await r.controller.join('seat0');
+  assert.equal(r.controller.getSnapshot().connection, 'unavailable');
+  down = false; waits = 0;
+  void r.controller.join('seat0'); await flush(); await flush(); await flush();
+  assert.equal(waits, 12);
+  assert.equal(r.controller.getSnapshot().connection, 'ready');
+  r.controller.stop();
+});
 test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldown', async () => {
   const origin = 'http://127.0.0.1:18741';
   const file = (match_id = identity.match_id, viewer = 0) =>
