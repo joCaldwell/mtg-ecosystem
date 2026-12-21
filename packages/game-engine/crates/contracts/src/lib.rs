@@ -2168,6 +2168,12 @@ impl TriggerCondition {
             Self::State { condition } => Some(condition),
         }
     }
+    /// The event's alternatives; none for a state trigger (CR 603.8).
+    pub fn event_alternatives(&self) -> impl Iterator<Item = &kir::EventPattern> {
+        self.event()
+            .into_iter()
+            .flat_map(kir::EventPattern::alternatives)
+    }
     /// CR 506.1: the ability triggers only during a combat phase.
     pub fn only_in_combat(&self) -> bool {
         self.event().is_some_and(kir::EventPattern::only_in_combat)

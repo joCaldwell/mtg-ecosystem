@@ -122,7 +122,7 @@ impl TriggerInstance<'_> {
         self.binding.validate(
             txn,
             self.witness,
-            definition.as_ref().map(|row| row.condition.pattern()),
+            definition.as_ref().and_then(|row| row.condition.event()),
             PlayerView {
                 you: self.controller,
                 enchanted_player,
@@ -160,6 +160,14 @@ pub enum TriggerOccurrenceId {
     Activation(ActivationOccurrenceId),
     /// CR 705.2: the identity allocated to the settled random instruction.
     Random(RandomOccurrenceId),
+    /// CR 603.8: a state trigger names its source incarnation, so one
+    /// instance per ability and incarnation is pending or on the stack.
+    State(StateOccurrenceId),
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StateOccurrenceId {
+    pub state_source: ObjectId,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1059,6 +1067,9 @@ pub enum TriggerEventWitness {
         controller_at_match: PlayerId,
         member: EventId,
     },
+    /// CR 603.8: a state trigger has no event; its condition held for its
+    /// source when the game checked.
+    State,
     /// CR 705.2: only a called flip supplies this witness.
     CoinFlip {
         player: PlayerId,
@@ -1406,7 +1417,8 @@ impl TriggerEventWitness {
             | Self::AbilityActivated { .. }
             | Self::CardDrawn { .. }
             | Self::ResolutionPaid { .. }
-            | Self::ResolutionPerformed { .. } => None,
+            | Self::ResolutionPerformed { .. }
+            | Self::State => None,
         }
     }
     fn binding_evidence<'a>(
@@ -2264,7 +2276,7 @@ pub fn damage_matches(
     match_source: Option<&ObjectBefore>,
 ) -> bool {
     let identity = |r: &Ref| (*r == Ref::Source).then_some(source);
-    condition.pattern().alternatives().any(|pattern| {
+    condition.event_alternatives().any(|pattern| {
         let appearance = match_source.map(|facts| Frozen {
             names: None,
             facts,
@@ -2287,7 +2299,7 @@ pub fn damage_matches(
 /// CR 603.10a: a trigger on an opponent's creature dying freezes that
 /// creature's last controller with the invocation.
 pub(crate) fn binds_death_controller(ability: &TriggeredAbility) -> bool {
-    *ability.condition.pattern() == EventPattern::opponent_creature_dies()
+    ability.condition.event() == Some(&EventPattern::opponent_creature_dies())
 }
 
 /// A resolving modifier can name a public object from the event (CR 603.10).
