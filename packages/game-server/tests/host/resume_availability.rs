@@ -126,7 +126,7 @@ async fn paused_committed_http_resume_during_held_clock_ipc() {
     let cgroup = process.ready().limits.cgroup.clone();
     let (broker, actor) = Broker::start(process);
     let (credentials, capabilities) = CredentialHashes::issue("a1").unwrap();
-    let manifest = PublicManifest::new("a1".into(), &catalog, &config).unwrap();
+    let manifest = PublicManifest::new("a1".into(), &catalog, &config.into()).unwrap();
     let host = Host::new(vec![
         HostedMatch::new(credentials, manifest, catalog, broker.clone()).unwrap(),
     ])

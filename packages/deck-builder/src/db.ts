@@ -10,7 +10,14 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 28;
+export const SCHEMA_VERSION = 29;
+
+// Step 29, from 28: the board a game was launched from, kept only until its
+// server holds the match.
+const GAME_BOARDS = `CREATE TABLE game_boards (
+  game_id TEXT PRIMARY KEY REFERENCES game_launches(id) ON DELETE CASCADE,
+  board_json TEXT NOT NULL CHECK(json_valid(board_json))
+);`;
 
 // Discovery (contract §18.6, §19.7). A view row names no one: the viewer is
 // an HMAC under a salt held only in memory for one UTC day. Rows past the
@@ -831,6 +838,7 @@ CREATE TRIGGER game_launches_stop_handoff BEFORE DELETE ON game_launches
             THEN json_object('server',json_extract(OLD.record_json,'$.server')) ELSE '{}' END))
         ON CONFLICT(id) DO NOTHING;
       END;
+${GAME_BOARDS}
 ${DISCOVERY}
 ${SAFETY}
 ${PLAYGROUPS}
@@ -962,6 +970,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
         if (from < 28) {
           for (const column of ART_COLUMNS) db.exec(`ALTER TABLE users ADD COLUMN avatar_${column} TEXT`);
         }
+        if (from < 29) db.exec(GAME_BOARDS);
       }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
@@ -973,7 +982,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
   return db;
 }
 
-// A file that already holds tables must say it is this version or 21 to 27;
+// A file that already holds tables must say it is this version or 21 to 28;
 // otherwise this refuses before writing anything, rather than adding
 // tables beside ones nothing here can read. Returns null for a new file.
 function assertOurs(db: Database, path: string) {
@@ -990,7 +999,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "27" || found === "26" || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
+  if (found === String(SCHEMA_VERSION) || found === "28" || found === "27" || found === "26" || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +

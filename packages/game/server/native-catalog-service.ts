@@ -2,7 +2,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { isAbsolute } from "node:path";
 import type { GameIdentity } from "../shared/contracts.ts";
 
-const MAX_REQUEST_BYTES = 65_536;
+/** Rust `start::MAX_BOARD_REQUEST_BYTES`; the service holds deck requests to less. */
+export const MAX_BOARD_REQUEST_BYTES = 768 * 1024;
 const DEFAULT_MAX_REPLY_BYTES = 1 << 20;
 const READY_TIMEOUT_MS = 60_000;
 const HARD_REQUEST_TIMEOUT_MS = 30_000;
@@ -259,7 +260,7 @@ export function createNativeCatalogService(options: NativeCatalogServiceOptions)
     rssKb: () => lastRssKb,
     async request(payload: string, signal: AbortSignal, maxReplyBytes = DEFAULT_MAX_REPLY_BYTES): Promise<string> {
       if (closed || signal.aborted) throw new Error("Catalog service unavailable");
-      if (Buffer.byteLength(payload) > MAX_REQUEST_BYTES || payload.includes("\n")) {
+      if (Buffer.byteLength(payload) > MAX_BOARD_REQUEST_BYTES || payload.includes("\n")) {
         throw new Error("Catalog service request exceeds bound");
       }
       // Serialize writes/reads on the shared NDJSON stream. If a caller aborts

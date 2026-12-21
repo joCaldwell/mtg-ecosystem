@@ -136,7 +136,7 @@ impl BoardStart {
     }
 
     /// Every card, with its owner: the battlefield, then each seat's lists.
-    fn owned_cards(&self) -> impl Iterator<Item = (PlayerId, &BoardHandle, &str)> {
+    pub fn owned_cards(&self) -> impl Iterator<Item = (PlayerId, &BoardHandle, &str)> {
         let permanents = self.battlefield.iter().filter_map(|permanent| {
             Some((permanent.owner, &permanent.handle, permanent.kind.card()?))
         });

@@ -7,6 +7,7 @@ import { bandSeats, candidateCount, candidateSplit, fitLane, pileCandidates } fr
 import type { PlayCard, PlaySeat, PlayTableModel, PlayZone } from './play-model.ts';
 import type { PlayRollOutcome } from './PlayRollNotice.tsx';
 import { usePlainSeats } from './PlaySeat.tsx';
+import { focusStack } from './PlayStack.tsx';
 import { useEase } from './play-table-motion.ts';
 
 /** Measured layout box, overlay dismiss, prompt row height and reveal notice room. */
@@ -113,17 +114,14 @@ export function useTableSeats({ model, view, adapter, settings, access, cards, s
   const announceRoll = useCallback((id: number | string, message: string) => {
     setRollAnnouncement((previous) => previous?.id === id ? previous : { id, message });
   }, []);
-  // The stack peeks from the band's first row at every width, so nothing on
-  // the board moves as objects come and go; its list opens only when asked.
-  const peeking = Boolean(model.stack) && seats.length > 0;
   const [listOpen, setListOpen] = useState(false);
   const fit = useMemo(() => {
     if (!box) return null;
     const split = candidateSplit(adapter);
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards, split)));
     return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
-      prompt: promptRow, notice: noticeRow, rowSetting: settings.rows ?? 'auto', peek: peeking, ...tableWidth ? { handWidth: tableWidth } : {} });
-  }, [box, model, adapter, opening, seats, shownSeat, promptRow, noticeRow, settings.rows, peeking, tableWidth]);
+      prompt: promptRow, notice: noticeRow, rowSetting: settings.rows ?? 'auto', ...tableWidth ? { handWidth: tableWidth } : {} });
+  }, [box, model, adapter, opening, seats, shownSeat, promptRow, noticeRow, settings.rows, tableWidth]);
   const roomWanted = revealShown ? revealRoom : 0;
   const roomCap = fit ? fit.spare + noticeRow : 0;
   useLayoutEffect(() => setNoticeRoom(Math.max(0, Math.min(roomWanted, Math.floor(roomCap)))), [roomWanted, roomCap]);
@@ -136,46 +134,34 @@ export function useTableSeats({ model, view, adapter, settings, access, cards, s
     ...promptRow ? { '--game-prompt-row': `${promptRow}px` } : {},
     ...noticeRow ? { '--game-notice-room': `${noticeRow}px` } : {},
   } as CSSProperties;
-  return { shownSeat, seats, litSeats, attached, selectedSeats, rollSeat, rollAnchor, landedDiceId, setLandedDiceId, rollAnnouncement, announceRoll, peeking, listOpen, setListOpen, fit, plain, sizing };
+  return { shownSeat, seats, litSeats, attached, selectedSeats, rollSeat, rollAnchor, landedDiceId, setLandedDiceId, rollAnnouncement, announceRoll, listOpen, setListOpen, fit, plain, sizing };
 }
 
 /** Stack drawer open/close, keyboard focus handoff and Escape dismissal. */
-export function useStackDrawer({ root, listed, listedRef, setListOpen }: {
-  root: RefObject<HTMLDivElement | null>;
+export function useStackDrawer({ listed, listedRef, setListOpen }: {
   listed: PlayZone | null;
   listedRef: RefObject<PlayZone | null>;
   setListOpen: (open: boolean) => void;
 }) {
   listedRef.current = listed;
-  const peekButton = useRef<HTMLButtonElement>(null);
+  const stackButton = useRef<HTMLButtonElement>(null);
   const asideRef = useRef<HTMLElement>(null);
   const listId = useId();
   const closeList = useCallback(() => {
-    if (asideRef.current?.ownerDocument.activeElement?.closest('[data-play-stack]')) peekButton.current?.focus({ preventScroll: true });
+    if (asideRef.current?.ownerDocument.activeElement?.closest('[data-play-stack]')) stackButton.current?.focus({ preventScroll: true });
     setListOpen(false);
   }, []);
-  // A list that went with the stack (its last object resolved) leaves focus
-  // on the peek, or on the table once the peek rests disabled.
-  const wasListed = useRef(false);
-  useLayoutEffect(() => {
-    const doc = root.current?.ownerDocument;
-    if (!listed && wasListed.current && doc && (!doc.activeElement || doc.activeElement === doc.body)) {
-      const peek = peekButton.current;
-      (peek && !peek.disabled ? peek : root.current)?.focus({ preventScroll: true });
-    }
-    wasListed.current = Boolean(listed);
-  }, [listed]);
-  // Only the peek or Esc closes the list: like any drawer it narrows the
+  // Only its button, its × or Esc closes the list: like any drawer it narrows the
   // board, so closing it on an outside press would move the board under it.
   useOverlayDismiss(asideRef, Boolean(listed), closeList, true);
   // Opened from the keyboard, focus moves to the list's first object.
   const focusList = useRef(false);
   useLayoutEffect(() => {
     if (!listed) return;
-    if (focusList.current) asideRef.current?.querySelector<HTMLElement>('[data-play-card]')?.focus({ preventScroll: true });
+    if (focusList.current) focusStack(asideRef.current);
     focusList.current = false;
   }, [listed]);
-  return { peekButton, asideRef, listId, closeList, focusList };
+  return { stackButton, asideRef, listId, closeList, focusList };
 }
 
 /** The chips an effect lights: its players', and each board or pile not

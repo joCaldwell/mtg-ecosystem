@@ -3,6 +3,7 @@
 // lifecycle on this machine. Losing the site stops every local game without
 // ending it, so the site can resume it exactly after reconnecting.
 import { gzipSync } from "node:zlib";
+import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { GameRecord, GameStopTarget, NativeGameAdapter, NativeGameProxyRequest } from "../shared/contracts.ts";
 import { CLOSE, collectOpening, OPERATIONS, parseRelease, RELAY_LIMITS, RELAY_VERSION, type RelayOperation, type ServerRelease } from "./relay-protocol.ts";
 
@@ -127,7 +128,7 @@ function session(
       const id = message.id, controller = new AbortController();
       const args = message.args as Record<string, unknown>;
       const isSpeculative = message.op === "ensure" && args.speculative === true;
-      const changesGames = (!isSpeculative && message.op === "ensure") || message.op === "claim" || message.op === "stop" || message.op === "admit";
+      const changesGames = (!isSpeculative && message.op === "ensure") || message.op === "claim" || message.op === "stop" || message.op === "admit" || message.op === "check_board";
       if (changesGames) { changing++; options.withdraw?.(); }
       inflight.set(id, controller);
       void perform(options.adapter, games, speculative, evictSpeculative, speculativeTtl, message.op as RelayOperation, args, controller.signal).then(
@@ -166,6 +167,11 @@ async function perform(
   signal: AbortSignal,
 ): Promise<unknown> {
   if (op === "admit") return adapter.admit(args.decks as Parameters<NativeGameAdapter["admit"]>[0], signal);
+  const board = args.board as BoardStart | undefined;
+  if (op === "check_board") {
+    if (!board) throw new Error("Invalid board");
+    return adapter.checkBoard(board, signal);
+  }
   if (op === "claim") {
     if (!hexGameId(args.id)) throw new Error("Invalid game");
     // Runs synchronously before any await so FIFO follow-ups (proxy/update) see
@@ -229,7 +235,7 @@ async function perform(
       }
       if (speculative.size > 0) await evictSpeculative();
       games.set(game.id, { id: game.id, identity: game.identity });
-      await adapter.ensure(game, signal);
+      await adapter.ensure(game, signal, board);
       if (args.with_status !== true) return null;
       const status = await adapter.status(game, signal);
       if (args.opening === true && status.outcome === null && !status.human_clock_expired && !status.rule_fault && status.consumers.every(c => c === "running")) {

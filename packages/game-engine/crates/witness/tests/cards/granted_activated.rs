@@ -204,6 +204,13 @@ fn abilities_of_the_cards_exiled_with_a_permanent() {
             "zone 1=gone; can_act_grant 0=n; pt 0=5/5",
         ),
         (
+            "a borrowed ability keeps naming dark impostor once it left; its own ability names no other source (CR 113.7a, 608.2h)",
+            &[DARK_IMPOSTOR, VAMPIRE_HOUNDS],
+            "any; 0B Dark Impostor; 1B Vampire Hounds; 0H Grizzly Bears; 0H Murder; 0B Swamp*9; libs Island*6",
+            "use 0 t=1 pay=4..=9 prio; chk ability 1=Dark Impostor/-; settle; act_grant 0; pickc 2; chk ability 1=Vampire Hounds/Dark Impostor; play 3 t=0 pay=10..=12 prio; pass 4; req; chk zone 0=G0; chk stack=1; recover",
+            "ability 1=Vampire Hounds/Dark Impostor",
+        ),
+        (
             "steward of the harvest gives your creatures an exiled land's mana ability (CR 305.6, 302.6)",
             &[STEWARD_OF_THE_HARVEST],
             "any; 0H Steward of the Harvest; 0B Grizzly Bears; 1B Grizzly Bears; 0G Forest; 0B Forest*4; libs Island*6",

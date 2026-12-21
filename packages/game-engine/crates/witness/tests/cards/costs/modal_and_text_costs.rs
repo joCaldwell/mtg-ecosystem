@@ -136,7 +136,7 @@ fn escalate_taps_distinct_creatures_copied_entwine_and_devoid_reduction() {
     let orig = g.state.rules.stack.last().unwrap().id;
     exec(
         &mut g,
-        "cast 1; t s0; pay 15,16; pass 4; req; chk reason=ResolveEntityChoice; pickc 4; req; chk reason=ResolveEntityChoice; pickc 5; req; chk reason=Priority",
+        "cast 1; t s0; pay 15,16; pass 4; req; chk reason=ResolveEntityChoice; chk slot_modes 0=Destroy target artifact.; pickc 4; req; chk reason=ResolveEntityChoice; chk slot_modes 0=Destroy target land.; pickc 5; req; chk reason=Priority",
     );
     let copy = g.state.rules.stack.last().unwrap();
     assert!(copy.id != orig && copy.mode_mask == Some(3) && copy.paid.is_none());

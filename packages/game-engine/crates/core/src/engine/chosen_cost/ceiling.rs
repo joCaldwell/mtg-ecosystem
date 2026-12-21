@@ -7,32 +7,78 @@ use crate::query::production::{BoardReads, moves_no_counter, pred_reads_pt, tap_
 use mana::board_interference;
 use mtg_contracts::kir::{Amount, Ref, SetExpr, ZoneExpr};
 use payments::ManaUse;
+use std::{cell::RefCell, rc::Rc};
 
 type Bound = (usize, [usize; 6]);
 
+/// CR 106.6: what each source could add, kept apart by the rule on where
+/// its mana may be spent, so each purchase counts only what it may use.
 pub(in crate::engine) struct ManaCeiling {
-    wide: Supply,
-    strict: Option<Supply>,
+    pool: Bound,
+    restricted_pool: Vec<(usize, Bound)>,
+    /// One row per tap or sacrifice; true when it is the tap.
+    groups: Vec<(ObjectId, bool, Outputs)>,
     rules: Vec<ManaUnitRule>,
-}
-
-fn excludes_all(rules: &[ManaUnitRule], purchase: Result<ManaUse, String>) -> bool {
-    purchase.is_ok_and(|use_on| !rules.iter().any(|rule| use_on.permits(rule)))
+    /// Whether mana under each rule could pay for another mana ability.
+    funds_mana: Vec<bool>,
+    /// Every rule permitted.
+    wide: Rc<Supply>,
+    /// One sum per set of permitted rules already asked about.
+    sums: RefCell<BTreeMap<Vec<bool>, Rc<Supply>>>,
 }
 
 impl ManaCeiling {
-    /// CR 106.6: excluding all restricted mana is safe only when none of
-    /// it can be spent. Don't derive characteristics on unrestricted boards.
+    /// The most mana `purchase` could be paid with. Its characteristics are
+    /// derived only when some mana is restricted; an unknown one gets all.
     pub(in crate::engine) fn for_use(
         &self,
         purchase: impl FnOnce() -> Result<ManaUse, String>,
-    ) -> &Supply {
-        if let Some(strict) = &self.strict
-            && excludes_all(&self.rules, purchase())
-        {
-            return strict;
+    ) -> Rc<Supply> {
+        self.permitted_sum(purchase)
+            .unwrap_or_else(|| self.wide.clone())
+    }
+
+    fn permitted_sum(
+        &self,
+        purchase: impl FnOnce() -> Result<ManaUse, String>,
+    ) -> Option<Rc<Supply>> {
+        if self.rules.is_empty() {
+            return None;
         }
-        &self.wide
+        let use_on = purchase().ok()?;
+        let permitted: Vec<bool> = self.rules.iter().map(|rule| use_on.permits(rule)).collect();
+        // CR 605.3a: mana this purchase can't spend might still fund a
+        // filter whose output it can. That net output then understates the
+        // gain, so keep the wide bound.
+        if permitted
+            .iter()
+            .zip(&self.funds_mana)
+            .any(|(permitted, funds)| *funds && !permitted)
+        {
+            return None;
+        }
+        if let Some(sum) = self.sums.borrow().get(&permitted) {
+            return Some(sum.clone());
+        }
+        let sum = Rc::new(self.sum(&permitted)?);
+        self.sums.borrow_mut().insert(permitted, sum.clone());
+        Some(sum)
+    }
+
+    fn sum(&self, permitted: &[bool]) -> Option<Supply> {
+        let mut supply = Supply {
+            all: self.pool,
+            ..Supply::default()
+        };
+        for &(rule, output) in &self.restricted_pool {
+            if permitted[rule] {
+                add(&mut supply.all, output)?;
+            }
+        }
+        for (id, taps, outputs) in &self.groups {
+            supply.include(*id, *taps, outputs.best(|rule| permitted[rule]))?;
+        }
+        Some(supply)
     }
 }
 
@@ -89,26 +135,29 @@ pub(in crate::engine) fn bound_short(
     )
 }
 
-/// Separate maxima for one tap or sacrifice so each price is checked once.
-#[derive(Clone, Copy, Default)]
+/// Separate maxima for one tap or sacrifice so each price is checked once:
+/// one for unrestricted mana and one for each rule, by its index.
+#[derive(Clone, Default)]
 struct Outputs {
     unrestricted: Bound,
-    restricted: Option<Bound>,
+    restricted: BTreeMap<usize, Bound>,
 }
 
 impl Outputs {
-    fn include(&mut self, output: Bound, restricted: bool) {
-        if restricted {
-            join(self.restricted.get_or_insert_default(), output);
-        } else {
-            join(&mut self.unrestricted, output);
-        }
+    fn include(&mut self, output: Bound, rule: Option<usize>) {
+        let bound = match rule {
+            Some(rule) => self.restricted.entry(rule).or_default(),
+            None => &mut self.unrestricted,
+        };
+        join(bound, output);
     }
 
-    fn wide(self) -> Bound {
+    fn best(&self, permitted: impl Fn(usize) -> bool) -> Bound {
         let mut best = self.unrestricted;
-        if let Some(restricted) = self.restricted {
-            join(&mut best, restricted);
+        for (&rule, &output) in &self.restricted {
+            if permitted(rule) {
+                join(&mut best, output);
+            }
         }
         best
     }
@@ -118,30 +167,41 @@ impl Outputs {
 #[derive(Default)]
 struct Alternatives {
     free: Outputs,
-    priced: Vec<(ManaCost, Bound, bool)>,
+    priced: Vec<(ManaCost, Bound, Option<usize>)>,
 }
 
 impl Alternatives {
     fn best(&self, available: Option<Bound>) -> Option<Outputs> {
-        let mut best = self.free;
-        for (price, output, restricted) in &self.priced {
+        let mut best = self.free.clone();
+        for (price, output, rule) in &self.priced {
             if let Some(mana) = available
                 && bound_short(price, mana, 0)?
             {
                 continue;
             }
-            best.include(*output, *restricted);
+            best.include(*output, *rule);
         }
         Some(best)
     }
 }
 
+/// The index of `rule`, added once.
+fn rule_index(rules: &mut Vec<ManaUnitRule>, rule: ManaUnitRule) -> usize {
+    rules
+        .iter()
+        .position(|known| *known == rule)
+        .unwrap_or_else(|| {
+            rules.push(rule);
+            rules.len() - 1
+        })
+}
+
 /// The most each colour and all sources together could add. A source
 /// counts its best tapping ability plus its best that only sacrifices it,
 /// whatever condition, rider or extra cost those have. A flexible ability
-/// counts toward every colour it could make. The strict bound excludes
-/// restricted pool units and abilities (CR 106.6), keeping unrestricted
-/// alternatives on the same source. Both share one production scan. A cost that
+/// counts toward every colour it could make. Restricted pool units and
+/// abilities (CR 106.6) stay apart by rule for [`ManaCeiling::for_use`];
+/// every purchase shares this one production scan. A cost that
 /// moves counters (CR 122.1) is counted too, at its best output; then no
 /// count or static that reads counters is trusted. `None` (no hint) when
 /// production could rise during the payment or isn't bounded.
@@ -161,19 +221,21 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
         .any(|(_, ability)| !moves_no_counter(&ability.costs));
     let board = board_interference(txn, false, counters_move).ok()??;
     let account = &txn.state.rules.players[player.0 as usize];
-    let mut wide = Supply::default();
+    let mut pool = Bound::default();
     for (&color, amount) in &account.mana {
         let n = amount.to_usize()?;
-        add(&mut wide.all, (n, unit(color, n)))?;
+        add(&mut pool, (n, unit(color, n)))?;
     }
-    let unrestricted = wide.all;
+    let mut optimistic = pool;
     let mut rules = vec![];
+    let mut restricted_pool = vec![];
     for unit_in_pool in &account.restricted_mana {
         let n = unit_in_pool.amount.to_usize()?;
-        add(&mut wide.all, (n, unit(unit_in_pool.color, n)))?;
-        rules.push(unit_in_pool.restriction.clone());
+        let output = (n, unit(unit_in_pool.color, n));
+        add(&mut optimistic, output)?;
+        let rule = rule_index(&mut rules, unit_in_pool.restriction.clone());
+        restricted_pool.push((rule, output));
     }
-    let mut optimistic = wide.all;
     let mut groups = vec![];
     for (id, abilities) in sources {
         // CR 602.5: a published ban outlasts this payment.
@@ -189,7 +251,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             .into_iter()
             .filter(|_| tappable)
         {
-            tap.free.include((1, unit(color, 1)), false);
+            tap.free.include((1, unit(color, 1)), None);
         }
         for (slot, ability) in abilities {
             let taps_source = ability.taps_source();
@@ -204,17 +266,20 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
                 continue;
             }
             let output = production_bound(txn, player, id, &ability.production, board)?;
-            let restricted = ability.spend_restriction.is_some();
-            if let Some(rule) = &ability.spend_restriction {
-                rules.push(mana_permanents::bound_spend_rule(txn, id, rule).ok()?);
-            }
+            let rule = match &ability.spend_restriction {
+                Some(rule) => Some(rule_index(
+                    &mut rules,
+                    mana_permanents::bound_spend_rule(txn, id, rule).ok()?,
+                )),
+                None => None,
+            };
             let group = if taps_source {
                 &mut tap
             } else {
                 &mut sacrifice
             };
             if ability.costs.mana().is_none() && ability.hybrid_mana.is_empty() {
-                group.free.include(output, restricted);
+                group.free.include(output, rule);
                 continue;
             }
             // CR 107.4e-f, 601.2f: price each announcement before choosing
@@ -227,49 +292,44 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
                 }
                 let price = costs::locked_activation_total(price, lock.as_ref()).ok()?;
                 let amount = price.generic.to_usize()?.checked_add(price.colored.len())?;
-                group.priced.push((
-                    price,
-                    (output.0.saturating_sub(amount), output.1),
-                    restricted,
-                ));
+                group
+                    .priced
+                    .push((price, (output.0.saturating_sub(amount), output.1), rule));
             }
         }
         for (taps, group) in [(true, tap), (false, sacrifice)] {
-            let best = group.best(None)?.wide();
+            let best = group.best(None)?.best(|_| true);
             if best != Bound::default() {
                 add(&mut optimistic, best)?;
                 groups.push((id, taps, group, best));
             }
         }
     }
-    // CR 605.3a,c: exclude every alternative using this same tap or
-    // sacrifice. Other priced sources may fund it, even cyclically here:
-    // the ceiling deliberately makes no assumptions about activation order.
-    let mut strict = (!rules.is_empty()).then(|| Supply {
-        all: unrestricted,
-        ..Supply::default()
-    });
+    let mut funds_mana = vec![false; rules.len()];
+    let mut outputs = vec![];
     for (id, taps, group, best) in groups {
-        let output = group.best(Some(without(optimistic, best)))?;
-        wide.include(id, taps, output.wide())?;
-        // CR 605.3a: restricted mana might fund a filter even when it
-        // cannot pay the outer cost. Its net output then understates the
-        // unrestricted gain, so keep the wide bound for this board.
-        if strict.is_some()
-            && !group.priced.is_empty()
-            && !excludes_all(&rules, txn.activation_mana_use(id, None))
-        {
-            strict = None;
+        if !rules.is_empty() && !group.priced.is_empty() {
+            let use_on = txn.activation_mana_use(id, None);
+            for (funds, rule) in funds_mana.iter_mut().zip(&rules) {
+                *funds |= use_on.as_ref().map_or(true, |use_on| use_on.permits(rule));
+            }
         }
-        if let Some(supply) = &mut strict {
-            supply.include(id, taps, output.unrestricted)?;
-        }
+        // CR 605.3a,c: exclude every alternative using this same tap or
+        // sacrifice. Other priced sources may fund it, even cyclically here:
+        // the ceiling deliberately makes no assumptions about activation order.
+        outputs.push((id, taps, group.best(Some(without(optimistic, best)))?));
     }
-    Some(ManaCeiling {
-        wide,
-        strict,
+    let mut ceiling = ManaCeiling {
+        pool,
+        restricted_pool,
+        groups: outputs,
+        funds_mana,
+        wide: Rc::default(),
+        sums: RefCell::default(),
         rules,
-    })
+    };
+    ceiling.wide = Rc::new(ceiling.sum(&vec![true; ceiling.rules.len()])?);
+    Some(ceiling)
 }
 
 /// The most one activation of `production` could add now, if tapping
