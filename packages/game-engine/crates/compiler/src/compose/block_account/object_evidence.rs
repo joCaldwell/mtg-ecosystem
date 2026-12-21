@@ -186,6 +186,7 @@ pub(super) fn produced(effect: &Effect) -> Option<Produced> {
         | Effect::CreateToken(_)
         | Effect::Draw(_)
         | Effect::Exile(_)
+        | Effect::ExileUntil(_)
         | Effect::LookAt(_)
         | Effect::Mill(_)
         | Effect::MoveZone(_)
