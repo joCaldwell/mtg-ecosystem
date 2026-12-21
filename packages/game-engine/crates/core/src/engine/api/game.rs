@@ -120,11 +120,15 @@ pub enum Advance {
 }
 impl RulesTxn {
     pub fn new(prepared: Prepared) -> Self {
+        Self::new_shared(Arc::new(prepared))
+    }
+
+    pub(in crate::engine) fn new_shared(prepared: Arc<Prepared>) -> Self {
         Self::build(prepared).expect("an admitted configuration builds")
     }
     /// The one constructor. A board is admitted by building it, so its
     /// facts can still be wrong here.
-    pub(in crate::engine) fn build(prepared: Prepared) -> Result<Self, String> {
+    pub(in crate::engine) fn build(prepared: Arc<Prepared>) -> Result<Self, String> {
         let cards: BTreeMap<_, _> = prepared
             .config
             .cards
@@ -330,7 +334,7 @@ impl RulesTxn {
         let mut game = Self {
             opening_library_sizes,
             card_index: Self::card_index(&prepared.catalog, &state.rules.cards),
-            prepared: Arc::new(prepared),
+            prepared,
             sampled_history_origin: None,
             state,
             trace: Self::initial_trace(),

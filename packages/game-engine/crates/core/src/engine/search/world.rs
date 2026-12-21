@@ -213,14 +213,8 @@ impl SampleBuildWork {
             p.status = row.status;
             // A fresh search root has no in-flight invocation or triggers
             // that could retain a reference to an already departed player.
-            p.last_known = (row.status == PlayerStatus::Left).then(|| PlayerLastKnown {
-                life: row.life.clone(),
-                mana: history.mana.clone(),
-                restricted_mana: history.restricted_mana.clone(),
-                hand_count: 0,
-                graveyard: vec![],
-                devotion: vec![],
-            });
+            p.last_known =
+                (row.status == PlayerStatus::Left).then(|| PlayerLastKnown::without_cards(p));
         }
         for row in &view.commanders {
             let owner = row.history.owner;

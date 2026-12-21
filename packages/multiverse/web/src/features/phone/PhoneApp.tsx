@@ -14,7 +14,6 @@ const PlayPage = lazy(() => import("../play/index.ts").then(module => ({ default
 const BrowsePage = lazy(() => import("../browse/index.ts").then(module => ({ default: module.BrowsePage })));
 const ModerationPage = lazy(() => import("../safety/index.ts").then(module => ({ default: module.ModerationPage })));
 const PlaygroupsPage = lazy(() => import("../playgroups/index.ts").then(module => ({ default: module.PlaygroupsPage })));
-const PlaygroupPage = lazy(() => import("../playgroups/index.ts").then(module => ({ default: module.PlaygroupPage })));
 const PublicDeckPage = lazy(() => import("../public/PublicDeckPage.tsx").then(module => ({ default: module.PublicDeckPage })));
 const PublicProfilePage = lazy(() => import("../public/PublicProfilePage.tsx").then(module => ({ default: module.PublicProfilePage })));
 const ProfileCard = lazy(() => import("../settings/ProfileCard.tsx").then(module => ({ default: module.ProfileCard })));
@@ -38,7 +37,7 @@ export function PhoneApp({ route }: { route: Route }) {
         : route.page === "browse" ? <BrowsePage />
         : route.page === "moderation" ? <ModerationPage />
         : route.page === "playgroups" ? <PlaygroupsPage />
-        : route.page === "playgroup" ? <PlaygroupPage id={route.id} key={route.id} />
+        : route.page === "playgroup" ? <PlaygroupsPage id={route.id} key={route.id} />
         : route.page === "shared" ? <PublicDeckPage slug={route.slug} comments={route.comments} inApp key={route.slug} />
         : route.page === "user" ? <PublicProfilePage handle={route.handle} inApp key={route.handle} />
         : route.page === "settings" && location.hash === "#profile" && session.mode === "hosted" && session.user

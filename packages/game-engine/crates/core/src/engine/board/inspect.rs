@@ -97,11 +97,8 @@ pub(super) fn single_facts(board: &BoardStart, lookup: &Lookup<'_>) -> Vec<Board
         let at = At::Card(handle.clone());
         out.unless(handles.insert(handle), &at, Code::BadValue);
     }
-    for seat in (0..4).map(PlayerId) {
-        match board.player(seat) {
-            Some(player) => player_facts(&mut out, board, seat, player, lookup),
-            None => out.add(&At::Player(seat), Code::SeatUnused),
-        }
+    for (seat, player) in board.players() {
+        player_facts(&mut out, board, seat, player, lookup);
     }
     for permanent in &board.battlefield {
         permanent_facts(&mut out, board, permanent, lookup);
@@ -378,7 +375,7 @@ pub(super) fn opening(prepared: &Prepared) -> Result<Vec<BoardRefusal>, String> 
     let Some(PreparedMatch::Board(loaded)) = &prepared.match_source else {
         return Err("not a game from a board".into());
     };
-    let txn = RulesTxn::build(prepared.clone())?;
+    let txn = RulesTxn::build(std::sync::Arc::new(prepared.clone()))?;
     let handles: BTreeMap<_, _> = loaded.cards.iter().map(|(h, card)| (*card, h)).collect();
     let handle = |object: ObjectId| match handles.get(&object.card) {
         Some(handle) => Ok((*handle).clone()),

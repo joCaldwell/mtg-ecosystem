@@ -131,10 +131,6 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
   // A land played this turn: the active player's land count went up.
   const landDrop = (o: VisibleObject) => o.zone.zone === 'battlefield' && isType(o, 'land') && o.controller === view.active
     && view.turn.number === before.turn.number && view.turn.lands_played > before.turn.lands_played;
-  /** Land plays the turn's count leaves for other zones (CR 305.2a): any land
-   * that left hand, or arrived from nowhere this viewer saw, may be the play. */
-  const elsewhere = (view.turn.number === before.turn.number ? view.turn.lands_played - before.turn.lands_played : 0)
-    - moves.filter(({ from, to, source }) => to?.zone.zone !== 'stack' && (source === 'hand' ? isType(from!, 'land') : !from && !!to && landDrop(to))).length;
   // A move core names says which hidden zone the card left, face down
   // included (CR 400.1, 406.3); only the card stays hidden.
   for (const m of moves) {
@@ -143,6 +139,11 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
     const e = m.to && !m.from ? events.find((e): e is Moved => e.kind === 'moved' && e.successor === m.to!.handle) : undefined;
     if (e?.from.zone === 'hand' || e?.from.zone === 'library') m.source = e.from.zone;
   }
+  /** Land plays the turn's count leaves for other zones (CR 305.2a): any land
+   * that left hand, or arrived from nowhere this viewer saw and core doesn't
+   * name as leaving the library, may be the play. */
+  const elsewhere = (view.turn.number === before.turn.number ? view.turn.lands_played - before.turn.lands_played : 0)
+    - moves.filter(({ from, to, source }) => to?.zone.zone !== 'stack' && (from ? source === 'hand' && isType(from, 'land') : !!to && source !== 'library' && landDrop(to))).length;
   const destination = new Map<VisibleObject, ZoneName>();
   /** A card that stopped showing in a hidden zone (another player's hand)
    * with nothing seen arriving: it may not have moved at all. */
