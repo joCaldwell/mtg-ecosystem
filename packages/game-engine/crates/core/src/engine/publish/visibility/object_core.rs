@@ -6,6 +6,7 @@ pub(super) type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<Obje
 #[derive(Clone)]
 pub(super) struct ObjectCore {
     pub(super) faces: Option<VisibleFaces>,
+    pub(super) face_down_abilities: Vec<String>,
     pub(super) keywords: Vec<KeywordAbility>,
     pub(super) protection_qualities: Vec<mtg_contracts::kir::Pred>,
     pub(super) keyword_changes: Option<mtg_view::VisibleKeywordChanges>,
@@ -289,7 +290,21 @@ fn object_core(
     } else {
         (vec![], vec![], None)
     };
+    // CR 613.1f, 708.2: use the same ordered, ability-loss filtered
+    // identities as target collection, even on a face-up copy.
+    let face_down_abilities = if (object.zone == Zone::Battlefield || object.zone == Zone::Stack)
+        && FaceDown::ability_origin(txn, object).is_some()
+    {
+        txn.object_triggered_abilities(object.id)?
+            .into_iter()
+            .filter(|(identity, _)| matches!(identity, EffectiveTriggerAbility::FaceDown { .. }))
+            .map(|_| face_down::WARD_LABEL.to_owned())
+            .collect()
+    } else {
+        vec![]
+    };
     Ok(ObjectCore {
+        face_down_abilities,
         copy_exceptions,
         names: txn
             .object_names(object)?

@@ -2409,6 +2409,12 @@ fn entry_witness(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EffectiveTriggerAbility {
+    /// CR 708.2, 113.7a: copiable values independent of a printed face.
+    FaceDown {
+        #[serde(rename = "values")]
+        origin: FaceDown,
+        index: u32,
+    },
     /// CR 707.9a: a quoted trigger belongs to the copy.
     Gained {
         gained: AbilityKey,
@@ -2445,6 +2451,7 @@ impl EffectiveTriggerAbility {
         match self {
             Self::Granted { grant, .. } => Some(grant),
             Self::Gained { .. }
+            | Self::FaceDown { .. }
             | Self::Intrinsic { .. }
             | Self::Followup { .. }
             | Self::Rule { .. }

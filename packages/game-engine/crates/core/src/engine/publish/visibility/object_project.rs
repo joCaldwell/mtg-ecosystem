@@ -225,6 +225,7 @@ pub(super) fn project_or_reuse_stored_object(
             .all(|(a, b)| a.kind == b.kind && a.count == b.count)
         && row.mana_ability_used == core.mana_ability_used
         && row.keywords == core.keywords
+        && row.face_down_abilities == core.face_down_abilities
         && row.protection_qualities == core.protection_qualities
         && row.keyword_changes == core.keyword_changes
         && row.statics == core.statics
@@ -354,6 +355,7 @@ fn project_exiled_face_down<H, E>(
         mana_ability_used: None,
         token: None,
         keywords: vec![],
+        face_down_abilities: vec![],
         protection_qualities: vec![],
         keyword_changes: None,
         granted_abilities: vec![],
@@ -430,6 +432,7 @@ fn project_visible_object<H: Clone + Ord, E>(
     let ObjectCore {
         faces,
         keywords,
+        face_down_abilities,
         protection_qualities,
         keyword_changes,
         granted,
@@ -489,6 +492,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         attached_player: object.attached_to.and_then(AttachmentHost::player),
         attachments,
         keywords,
+        face_down_abilities,
         protection_qualities,
         keyword_changes,
         granted_abilities: offered

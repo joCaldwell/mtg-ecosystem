@@ -1058,6 +1058,21 @@ fn copiable_values<'txn: 'c, 'c>(
         ),
         CopiableView::Stack(entry) => {
             let source = entry.source_id()?;
+            if let StackKind::Triggered {
+                ability: EffectiveTriggerAbility::FaceDown { origin, .. },
+                ..
+            } = entry.kind
+            {
+                return Ok(CopiableValues {
+                    copied_face: false,
+                    definition: origin.definition(txn)?,
+                    face: CardFace::Front,
+                    card: None,
+                    key: None,
+                    changes: &[],
+                    lock: None,
+                });
+            }
             if !entry.kind.is_spell() {
                 // CR 113.7a: an ability is read from the face it came from.
                 let key = entry.program_key()?;

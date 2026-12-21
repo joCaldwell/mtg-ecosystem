@@ -286,6 +286,7 @@ fn trigger_condition(
 ) -> Result<Option<Cond>, String> {
     match ability {
         EffectiveTriggerAbility::Gained { .. }
+        | EffectiveTriggerAbility::FaceDown { .. }
         | EffectiveTriggerAbility::Intrinsic { .. }
         | EffectiveTriggerAbility::Granted { .. }
         | EffectiveTriggerAbility::Emblem { .. } => {
@@ -301,6 +302,7 @@ fn trigger_match_condition(
 ) -> Result<Option<Cond>, String> {
     match ability {
         EffectiveTriggerAbility::Gained { .. }
+        | EffectiveTriggerAbility::FaceDown { .. }
         | EffectiveTriggerAbility::Intrinsic { .. }
         | EffectiveTriggerAbility::Granted { .. }
         | EffectiveTriggerAbility::Emblem { .. } => {

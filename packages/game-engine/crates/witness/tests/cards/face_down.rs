@@ -3,6 +3,9 @@
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, reject_forged, setup};
 
+const GARDENER: &str = record!("15dca6a7-8367-4b86-a86c-e44f10fb3c53");
+const NOTE: &str = record!("49c0aac5-d650-4ada-a194-3bf77f104bc1");
+const WHISPERWOOD: &str = record!("8ec7c7ce-23a5-4ba7-8cfd-4caf8601a9c8");
 const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const AINOK: &str = record!("7a5dae5f-29ab-4996-b236-c754de8769bc");
 const DEMON_BOLT: &str = record!("6e786f0b-e2cb-40ee-96bc-81945a0b35a3");
@@ -186,6 +189,52 @@ fn foretell_hides_the_card_until_a_later_turn_cast() {
 
 #[test]
 fn manifest_manifest_dread_and_hideaway() {
+    // CR 701.58, 702.21: cloak, decline ward, then pay the creature's mana cost.
+    let mut g = setup(
+        &[NOTE],
+        "any; empty; 0B Ransom Note; 0L Grizzly Bears; 0B Forest*4; 1H Unsummon; 1B Island*3",
+    );
+    exec(
+        &mut g,
+        "act 0; mode 0; pay 2,3; settle; pass; cast 6; t 1; pay 7; req; chk stack=2; recover",
+    );
+    for seat in 0..4 {
+        let view = g.observe_seat(seat);
+        let row = seen(&view, Zone::Battlefield);
+        assert_eq!(row.face_down_abilities.len(), 1);
+        assert_eq!(row.oracle_id.is_empty(), seat != 0);
+        assert!(row.names.as_ref().is_none_or(Vec::is_empty));
+        let ward = view.view.stack.last().unwrap().triggered.as_ref().unwrap();
+        assert!(ward.oracle_id.is_none() && ward.source_name.is_none());
+        assert_eq!(ward.source.as_ref().unwrap().announced, row.handle);
+    }
+    let mut paid = g.fork();
+    exec(&mut paid, "choice; opt y; pay 8,9; settle; chk zone 1=H0");
+    exec(
+        &mut g,
+        "choice; chk reason=1:OptionalEffect; opt n; settle; chk zone 6=G1; chk zone 1=B; face_up_cost 1; pay 4,5; chk face_down 1=n",
+    );
+
+    // CR 702.168: {3} to cast, {G} to turn up, then search.
+    let mut g = setup(
+        &[GARDENER],
+        "any; empty; 0H Nervous Gardener; 0B Forest*4; 0L Island",
+    );
+    exec(
+        &mut g,
+        "cast_down 0; req; chk cost=3; pay 1..=3; settle; face_up 0; pay 4; choice; pickc 5; settle; chk zone 5=H0; chk face_down 0=n",
+    );
+
+    // CR 611.2c: only the face-up nontoken creature gains the dies trigger.
+    let mut g = setup(
+        &[WHISPERWOOD, HERMIT],
+        "any; empty; 0B Whisperwood Elemental; 0B Grizzly Bears; 0H Thelonite Hermit; 0B Forest*3; 0H Lightning Bolt*2; 0B Mountain*2; 0L Island; 0L Plains",
+    );
+    exec(
+        &mut g,
+        "cast_down 2; pay 3..=5; settle; act 0; settle; play 6 t=2 pay=8; chk zone 2=G0; chk zone 10=L0; play 7 t=1 pay=9; settle; chk zone 1=G0; chk face_down 10=y; chk zone 11=L0",
+    );
+
     // CR 701.40: manifest puts library cards onto battlefield face down; creature turns up for mana cost, instant cannot; token copy is face-up nameless 2/2.
     let mut g = setup(
         &[ETHEREAL_AMBUSH, AINOK, RELMS_SKETCHING],

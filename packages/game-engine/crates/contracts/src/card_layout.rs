@@ -128,7 +128,7 @@ impl FaceLayout {
     }
 }
 
-/// The printed keyword that lets a card be cast face down (CR 702.37a-b).
+/// The printed keyword that lets a card be cast face down (CR 702.37a-b, 702.168a).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]

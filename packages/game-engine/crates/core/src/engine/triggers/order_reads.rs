@@ -191,6 +191,7 @@ impl OrderReads {
         };
         match ability {
             EffectiveTriggerAbility::Gained { .. }
+            | EffectiveTriggerAbility::FaceDown { .. }
             | EffectiveTriggerAbility::Intrinsic { .. }
             | EffectiveTriggerAbility::Granted { .. }
             | EffectiveTriggerAbility::Emblem { .. } => {

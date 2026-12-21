@@ -14,6 +14,9 @@ const OUTCOME_WORDS: Record<Exclude<Departed['outcome']['result'], 'withdrawn'>,
 /** CR 113.7a: the source can be gone by the time its ability resolves. */
 export function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>): LogPart | undefined {
   const row = entry?.ability ?? entry?.triggered;
+  // CR 113.7a, 708.2: the anonymous trigger keeps its line even if
+  // the source has since turned up or left.
+  if (entry?.triggered?.ability.origin === 'intrinsic' && entry.triggered.oracle_id == null && entry.triggered.text) return entry.triggered.text;
   const handle = entry?.spell ?? row?.source?.current ?? row?.source?.announced;
   const object = handle ? now.get(handle) ?? was.get(handle) : undefined;
   // A printed ability keeps the card it was activated from (CR 113.7a); a
