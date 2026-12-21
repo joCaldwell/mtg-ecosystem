@@ -164,7 +164,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const legend = metadata.cards.find(c => c.faces.length === 1 && c.faces[0]!.type_line?.startsWith('Legendary Creature — '))!;
   Object.assign(obj, { face_down: false, copied_oracle_id: legend.oracle_id, copy_exceptions: [
     { exception: 'types', add: ['artifact'], remove_supertypes: ['legendary'] }, { exception: 'keywords', keywords: ['haste'] }, { exception: 'no_mana_cost' }, { exception: 'colors', colors: ['B'] }] });
-  obj.gained_abilities = [{ oracle_id: obj.oracle_id, index: 0 }];
+  obj.gained_abilities = [{ oracle_id: obj.oracle_id, location: { kind: 'printed', index: 0 } }];
   fd.state.observation.view.objects.push({ ...obj, handle: 'linked', zone: { zone: 'exile' }, exiled_by: obj.handle, face_down: true, gained_abilities: [] });
   obj.keywords = ['haste', 'first strike'];
   obj.keyword_changes = { gained: ['first strike'], lost: ['flying'], gained_qualities: [[{ atom: 'type', kind: 'artifact' }]],

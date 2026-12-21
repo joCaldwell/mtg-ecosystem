@@ -144,6 +144,9 @@ fn trigger_source_label(
     let (key, index, is_static) = match ability {
         EffectiveTriggerAbility::Rule { ability } => return Some(Cow::Borrowed(ability.label())),
         EffectiveTriggerAbility::Emblem { .. } => return None,
+        EffectiveTriggerAbility::Gained { gained: origin } => {
+            return origin.text(txn).map(Cow::Borrowed);
+        }
         EffectiveTriggerAbility::Intrinsic { index } => (key?, index, false),
         // CR 113.7a: a granted trigger is labelled by its granting line,
         // read from the grantor values its identity names.
@@ -381,6 +384,22 @@ fn stack_ability_line<'txn>(
             entry.kind.own_grant(entry.source),
         )
         .map(Cow::Owned),
+        StackKind::Activated {
+            ability:
+                ActivatedAbilityIdentity::Exception {
+                    static_index,
+                    exception_index,
+                },
+            ..
+        } => AbilityKey {
+            key: entry.program_key().ok()?,
+            location: GainedAbilityLocation::Exception {
+                static_index,
+                exception_index,
+            },
+        }
+        .text(txn)
+        .map(Cow::Borrowed),
         StackKind::Activated { ability, .. } => {
             let labels = txn
                 .face_definition(entry.program_key().ok()?)
@@ -421,7 +440,8 @@ fn stack_description(
     let (kind, ability) = match entry.kind {
         StackKind::Spell => (DecisionSourceKind::Spell, None),
         StackKind::Activated {
-            ability: ActivatedAbilityIdentity::Granted { .. },
+            ability:
+                ActivatedAbilityIdentity::Granted { .. } | ActivatedAbilityIdentity::Exception { .. },
             ..
         } => return recipient_description(txn, viewer, entry, DecisionSourceKind::Activated),
         StackKind::Activated { ability, .. } => {
@@ -1043,6 +1063,26 @@ fn candidate_label(
                     // CR 707.9a: describe gained abilities from their printed face.
                     _ => {
                         let (face, printed) = txn.activated_origin(id, key).ok()?;
+                        if let ActivatedAbilityIdentity::Exception {
+                            static_index,
+                            exception_index,
+                        } = printed
+                        {
+                            let origin = AbilityKey {
+                                key: face,
+                                location: GainedAbilityLocation::Exception {
+                                    static_index,
+                                    exception_index,
+                                },
+                            };
+                            return Some(DecisionSource {
+                                kind: DecisionSourceKind::Activated,
+                                oracle_id: txn.visible_ability_oracle_id(id).ok()?.into(),
+                                object: txn.handle_for(viewer, id).ok(),
+                                ability: None,
+                                text: origin.text(txn)?.into(),
+                            });
+                        }
                         txn.described_face_source(
                             viewer,
                             id,

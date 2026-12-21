@@ -253,6 +253,13 @@ fn token_copies_entry_payments_morph_privacy_commander_and_saga() {
 /// Geralf granted cast) and copy exceptions (Spark Double, Phyrexian Metamorph, Vesuva).
 #[test]
 fn clone_sculpting_steel_and_entry_copy_exceptions() {
+    // CR 707.9a: the copy sacrifices itself before Giant Growth can resolve.
+    mtg_witness::run(
+        &[record!(witness_only "bde94af8-faea-41ff-8eed-ba642eac9968")],
+        "any; 0B Grizzly Bears; 0H Phantasmal Image; 0H Giant Growth; 0B Island*2; 0B Forest",
+        "play 1 pay=3,4 prio; choice; pickc 0; settle; play 2 t=1 pay=5 prio; restore; settle",
+        "zone 1=G0; zone 0=B",
+    );
     let mut g = setup(
         &[CLONE, SCULPTING_STEEL, SPIKE_FEEDER, FILIGREE_FAMILIAR],
         "any; 0H Spike Feeder; 0B Filigree Familiar; 0H Clone*2; 0H Sculpting Steel; 0H Murder; 0B Island*12; 0B Swamp*3; 0B Forest*3; libs Forest*20",

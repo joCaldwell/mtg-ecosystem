@@ -198,6 +198,9 @@ pub struct TriggerHandle(pub String);
 #[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
 #[schemars(rename = "VisibleTriggerAbility")]
 pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
+    Gained {
+        ability: VisibleGainedAbility,
+    },
     Intrinsic {
         index: u32,
     },
@@ -229,6 +232,7 @@ impl<O, E> VisibleTriggerAbility<O, E> {
         effect: impl FnOnce(E) -> F,
     ) -> VisibleTriggerAbility<T, F> {
         match self {
+            Self::Gained { ability } => VisibleTriggerAbility::Gained { ability },
             Self::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
             Self::Granted {
                 grant:
@@ -1912,23 +1916,34 @@ impl<O, E> ManaAbilityIdentity<O, E> {
 #[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
 #[schemars(rename = "ActivatedAbilityIdentity")]
 pub enum ActivatedAbilityIdentity<O = ObjectHandle, E = EffectHandle> {
-    Printed { index: u32 },
-    Granted { grant: GrantedAbilityId<O, E> },
-    Gained { index: u32 },
+    Printed {
+        index: u32,
+    },
+    Granted {
+        grant: GrantedAbilityId<O, E>,
+    },
+    Gained {
+        index: u32,
+    },
+    /// CR 113.7a: the stack retains the quote's position on its defining face.
+    Exception {
+        static_index: u32,
+        exception_index: u32,
+    },
 }
 impl<O, E> ActivatedAbilityIdentity<O, E> {
     /// The printed index this identity names.
     pub fn printed_index(&self) -> Option<u32> {
         match self {
             Self::Printed { index } => Some(*index),
-            Self::Granted { .. } | Self::Gained { .. } => None,
+            Self::Granted { .. } | Self::Gained { .. } | Self::Exception { .. } => None,
         }
     }
     /// The grant this identity names.
     pub fn granted(&self) -> Option<&GrantedAbilityId<O, E>> {
         match self {
             Self::Granted { grant } => Some(grant),
-            Self::Printed { .. } | Self::Gained { .. } => None,
+            Self::Printed { .. } | Self::Gained { .. } | Self::Exception { .. } => None,
         }
     }
     pub fn map_handles<T, F>(
@@ -1939,6 +1954,13 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
         match self {
             Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
             Self::Gained { index } => ActivatedAbilityIdentity::Gained { index },
+            Self::Exception {
+                static_index,
+                exception_index,
+            } => ActivatedAbilityIdentity::Exception {
+                static_index,
+                exception_index,
+            },
             Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
                 grant: grant.map_handles(convert, effect),
             },
@@ -1952,6 +1974,13 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
         Ok(match self {
             Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
             Self::Gained { index } => ActivatedAbilityIdentity::Gained { index },
+            Self::Exception {
+                static_index,
+                exception_index,
+            } => ActivatedAbilityIdentity::Exception {
+                static_index,
+                exception_index,
+            },
             Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
                 grant: grant.try_map_handles(convert, effect)?,
             },
@@ -2126,8 +2155,23 @@ impl<O, E> VisibleGrantedAbility<O, E> {
     }
 }
 
-/// CR 707.9a: an activated ability a copy exception added to copiable
-/// values: the printed ability `index` of the card `oracle_id`'s `face`.
+/// CR 707.9a: where a copy-gained ability is defined on its face.
+#[mtg_de::via_value]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GainedAbilityLocation {
+    Printed {
+        index: u32,
+    },
+    Exception {
+        static_index: u32,
+        exception_index: u32,
+    },
+}
+
+/// CR 707.9a: a copy-gained ability and the quoted text, when present.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleGainedAbility")]
@@ -2135,7 +2179,9 @@ pub struct VisibleGainedAbility {
     pub oracle_id: String,
     #[serde(default, skip_serializing_if = "CardFace::is_front")]
     pub face: CardFace,
-    pub index: u32,
+    pub location: GainedAbilityLocation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 #[derive(

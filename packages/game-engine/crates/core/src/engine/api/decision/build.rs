@@ -676,7 +676,11 @@ fn beginning_candidates(
                 }
             }
             // CR 707.9a: abilities copy exceptions added to its values.
-            for index in 0..txn.gained_abilities(obj).len() {
+            for (index, key) in txn.gained_abilities(obj).iter().enumerate() {
+                match key.resolve(txn)? {
+                    copiable_identity::Gained::Triggered(_) => continue,
+                    copiable_identity::Gained::Activated(_) => {}
+                }
                 let ability = ActivatedAbilityIdentity::Gained {
                     index: u32::try_from(index).map_err(|_| "gained ability index limit")?,
                 };

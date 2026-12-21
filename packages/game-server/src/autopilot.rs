@@ -742,15 +742,27 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
         find(handle).map(|o| (o.copied_oracle_id.clone()).unwrap_or_else(|| o.oracle_id.clone()))
     };
     let key = match ability {
+        ActivatedAbilityIdentity::Exception { .. } => return None,
         ActivatedAbilityIdentity::Printed { index } => AbilityKey::Printed {
             oracle: card(object)?,
             index: *index,
         },
         ActivatedAbilityIdentity::Gained { index } => {
             let gained = find(object)?.gained_abilities.get(*index as usize)?;
-            AbilityKey::Printed {
-                oracle: gained.oracle_id.clone(),
-                index: gained.index,
+            let oracle = gained.oracle_id.clone();
+            match gained.location {
+                mtg_core::GainedAbilityLocation::Printed { index } => {
+                    AbilityKey::Printed { oracle, index }
+                }
+                // A static position uniquely identifies either a grant or a copy exception.
+                mtg_core::GainedAbilityLocation::Exception {
+                    static_index,
+                    exception_index,
+                } => AbilityKey::Granted {
+                    oracle,
+                    static_ability: static_index,
+                    change: exception_index,
+                },
             }
         }
         ActivatedAbilityIdentity::Granted {
@@ -861,6 +873,17 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
             .map(|o| o.oracle_id.clone())
     };
     match &t.ability {
+        VisibleTriggerAbility::Gained { ability } => match ability.location {
+            mtg_core::GainedAbilityLocation::Printed { .. } => None,
+            mtg_core::GainedAbilityLocation::Exception {
+                static_index,
+                exception_index,
+            } => Some(TriggerKey::Granted {
+                oracle: ability.oracle_id.clone(),
+                static_ability: static_index,
+                change: exception_index,
+            }),
+        },
         VisibleTriggerAbility::Intrinsic { index } => Some(TriggerKey::Intrinsic {
             oracle: t.oracle_id.clone()?,
             index: *index,

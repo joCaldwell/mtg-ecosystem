@@ -554,6 +554,10 @@ pub fn encode(
                     object: h,
                     ability: ActivatedAbilityIdentity::Printed { index },
                 } => (13, object(h), -1, *index as i32, 0),
+                Action::ActivateAbility {
+                    ability: ActivatedAbilityIdentity::Exception { .. },
+                    ..
+                } => return Err("stack identity in activation offer".into()),
                 // CR 707.9a: a gained ability, by its index into the holder's
                 // gained abilities, apart from the printed ones.
                 Action::ActivateAbility {

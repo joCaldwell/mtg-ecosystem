@@ -88,6 +88,10 @@ impl EffectiveTriggerAbility {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum CreatorProgram {
+    Exception {
+        static_index: u32,
+        exception_index: u32,
+    },
     Spell {
         mode: Option<u8>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -255,6 +259,13 @@ impl CreatorProgram {
                         .grantor_key()
                         .ok_or("granted ability without its grantor")?,
                 },
+                ActivatedAbilityIdentity::Exception {
+                    static_index,
+                    exception_index,
+                } => Self::Exception {
+                    static_index,
+                    exception_index,
+                },
                 ActivatedAbilityIdentity::Gained { .. } => {
                     return Err("a stack item holds a gained ability".into());
                 }
@@ -276,6 +287,21 @@ impl CreatorProgram {
                 ability: EffectiveTriggerAbility::Granted { grant, key },
                 ..
             } => Ok(Self::Granted { grant, key }),
+            StackKind::Triggered {
+                ability: EffectiveTriggerAbility::Gained { gained },
+                ..
+            } => match gained.location {
+                GainedAbilityLocation::Exception {
+                    static_index,
+                    exception_index,
+                } => Ok(Self::Exception {
+                    static_index,
+                    exception_index,
+                }),
+                GainedAbilityLocation::Printed { .. } => {
+                    Err("printed activation as trigger".into())
+                }
+            },
             StackKind::Triggered { .. } => Err("a resolution trigger cannot create another".into()),
         }
     }
@@ -298,6 +324,20 @@ impl CreatorProgram {
                 mode: Some(_),
                 alternate: true,
             } => None,
+            Self::Exception {
+                static_index,
+                exception_index,
+            } => match copiable_identity::exception_ability(
+                definition,
+                static_index,
+                exception_index,
+            )
+            .ok()?
+            {
+                kir::GrantedAbility::Activated(a) => Some(&a.program),
+                kir::GrantedAbility::Triggered(a) => Some(&a.program),
+                kir::GrantedAbility::Mana(_) => None,
+            },
             Self::Activated { index } => {
                 definition.activated.get(index as usize).map(|a| &a.program)
             }

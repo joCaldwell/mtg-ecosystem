@@ -1213,7 +1213,9 @@ fn additional_triggers<'a>(
         || !object.present_on_battlefield()
         || !matches!(
             ability,
-            EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
+            EffectiveTriggerAbility::Gained { .. }
+                | EffectiveTriggerAbility::Intrinsic { .. }
+                | EffectiveTriggerAbility::Granted { .. }
         )
         || matches!(
             event,

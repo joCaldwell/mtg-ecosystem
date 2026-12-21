@@ -460,7 +460,8 @@ impl Strategy<'_> {
                     (source.unwrap_or(grantor), program)
                 }
                 // An emblem's public label does not identify a card program.
-                VisibleTriggerAbility::Emblem { .. }
+                VisibleTriggerAbility::Gained { .. }
+                | VisibleTriggerAbility::Emblem { .. }
                 | VisibleTriggerAbility::Followup {}
                 | VisibleTriggerAbility::Rule { .. } => return None,
             }
