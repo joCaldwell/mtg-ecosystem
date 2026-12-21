@@ -178,8 +178,9 @@ impl RulesTxn {
         program: &SpellProgram,
         player: PlayerId,
         source: &Characteristics,
+        spell: ObjectId,
     ) -> Result<Option<&'static str>, String> {
-        spell_proposal_obstacle(self, program, player, source)
+        spell_proposal_obstacle(self, program, player, source, spell)
     }
 
     /// Quote an ordinary front-face cast for its priority holder using the
@@ -212,10 +213,11 @@ impl RulesTxn {
     #[inline]
     fn validate_ordinary_cast_quote(
         &self,
+        source: ObjectId,
         definition: &Definition,
         viewer: PlayerId,
     ) -> Result<(), String> {
-        validate_ordinary_cast_quote(self, definition, viewer)
+        validate_ordinary_cast_quote(self, source, definition, viewer)
     }
 
     /// CR 601.2b/f, 702.33c: quote a cast with its declared optional
@@ -722,7 +724,7 @@ fn priority_spell_with_grant(
     }
     let program = definition.spell.as_ref().ok_or("missing cast program")?;
     let values = begin_cast_values(txn, player, object, face, definition)?;
-    if let Some(reason) = txn.spell_proposal_obstacle(program, player, &values)? {
+    if let Some(reason) = txn.spell_proposal_obstacle(program, player, &values, object.id)? {
         match &definition.alternative_spell {
             Some(alternate)
                 if txn
@@ -734,7 +736,7 @@ fn priority_spell_with_grant(
                     )?
                     .is_some()
                     && txn
-                        .spell_proposal_obstacle(alternate, player, &values)?
+                        .spell_proposal_obstacle(alternate, player, &values, object.id)?
                         .is_none() => {}
             _ => return Err(RuleError::illegal(reason)),
         }
@@ -910,7 +912,7 @@ fn face_down_announcement(
             "main-phase spell casting requires active-player main-phase priority and empty stack",
         ));
     }
-    if let Some(reason) = txn.spell_proposal_obstacle(program, player, &values)? {
+    if let Some(reason) = txn.spell_proposal_obstacle(program, player, &values, object.id)? {
         return Err(RuleError::illegal(reason));
     }
     Ok(SpellAnnouncement {
@@ -927,6 +929,7 @@ fn spell_proposal_obstacle(
     program: &SpellProgram,
     player: PlayerId,
     source: &Characteristics,
+    spell: ObjectId,
 ) -> Result<Option<&'static str>, String> {
     if program
         .printed_cost_object()
@@ -934,8 +937,10 @@ fn spell_proposal_obstacle(
     {
         return Ok(Some("no payable additional cost"));
     }
-    // A spell names no battlefield source, so no target excludes one.
-    if !txn.has_target_domain(program, player, source, None, None)? {
+    // A spell names no battlefield source, so no target excludes one; only
+    // a merge reads its own spell (CR 702.140a).
+    let spell = (program.resolution == SpellResolution::Merge).then_some(spell);
+    if !txn.has_target_domain(program, player, source, spell, None)? {
         return Ok(Some("no legal target for this proposal"));
     }
     Ok(None)
@@ -992,7 +997,7 @@ pub(super) fn cast_offer_route<'a>(
         None,
     )?;
     let price = || -> Result<ManaCost, String> {
-        txn.validate_ordinary_cast_quote(definition, viewer)?;
+        txn.validate_ordinary_cast_quote(source, definition, viewer)?;
         graveyard_life_payable(txn, viewer, &proposal, definition)?;
         txn.casting_cost(
             source,
@@ -1016,13 +1021,14 @@ pub(super) fn cast_offer_route<'a>(
 }
 fn validate_ordinary_cast_quote(
     txn: &RulesTxn,
+    source: ObjectId,
     definition: &Definition,
     viewer: PlayerId,
 ) -> Result<(), String> {
     if definition.alternative_spell.is_some()
         && let Some(base) = &definition.spell
         && let Some(reason) =
-            txn.spell_proposal_obstacle(base, viewer, &definition.characteristics)?
+            txn.spell_proposal_obstacle(base, viewer, &definition.characteristics, source)?
     {
         return Err(reason.into());
     }
@@ -1043,7 +1049,7 @@ fn quote_optional_cast_cost(
         ..proposal.original_object
     };
     let definition = txn.proposal_definition(source, proposal.face_down)?;
-    txn.validate_ordinary_cast_quote(definition, viewer)?;
+    txn.validate_ordinary_cast_quote(source, definition, viewer)?;
     let program = definition
         .spell
         .as_ref()
@@ -1280,7 +1286,7 @@ fn resolution_spell_announcement(
     )?;
     if txn.cast_prohibited(player, &values)?
         || txn
-            .spell_proposal_obstacle(program, player, &values)?
+            .spell_proposal_obstacle(program, player, &values, current.id)?
             .is_some()
     {
         return Ok(None);

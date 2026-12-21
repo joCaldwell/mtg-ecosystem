@@ -1303,6 +1303,11 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
+        ProposedEvent::Mutate {
+            object,
+            spell,
+            over,
+        } => merge::apply(_txn, *object, *spell, *over, movement)?,
         // CR 701.27a, 708.8, 712.15: the same permanent changes face.
         // CR 613.7f-g,m: both operations refresh its keyword timestamp.
         ProposedEvent::ChangeFace { object, change } => {

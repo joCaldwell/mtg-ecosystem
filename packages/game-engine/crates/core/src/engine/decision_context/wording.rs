@@ -982,6 +982,10 @@ pub(super) fn describe(
                     ctx.detail = Some("The other pile goes to the graveyard.".into());
                     "Choose the pile that goes to hand"
                 }
+                ValueKind::Instruction if offers::merging(frame) => {
+                    commit = Some("Merge");
+                    "Merge on top of the creature or under it?"
+                }
                 ValueKind::Instruction => "Choose an outcome",
                 ValueKind::Vote => "Vote for an outcome",
             };

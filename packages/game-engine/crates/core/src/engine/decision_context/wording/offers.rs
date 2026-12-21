@@ -422,6 +422,11 @@ fn request(frame: &Frame) -> Option<&ReplacementChoice> {
 
 /// CR 614.12c: an anchor-word option is labelled with its printed word.
 pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8) -> Option<String> {
+    if merging(frame) {
+        return merge::PLACES
+            .get(usize::from(index))
+            .map(|place| (*place).into());
+    }
     let Some(ReplacementChoice::Entry {
         spec: EntryChoiceSpec::Anchor { options },
     }) = request(frame)
@@ -431,6 +436,17 @@ pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8)
     options
         .get(usize::from(index))
         .map(|option| option.word.clone())
+}
+
+/// CR 702.140c: `frame` asks where the resolving spell merges.
+pub(super) fn merging(frame: &Frame) -> bool {
+    matches!(
+        frame,
+        Frame::ResolutionChoice {
+            choice: ResolutionChoice::MergePlace,
+            ..
+        }
+    )
 }
 
 pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {

@@ -277,6 +277,7 @@ impl SpellProgram {
             .with_resolution(SpellResolution::Merge)
             .with_targets([TargetSpec {
                 slot: 0,
+                mode: None,
                 selection_id: MUTATE_COST.into(),
                 chooser: Chooser::Controller,
                 stage: EvaluationStage::Announcement,

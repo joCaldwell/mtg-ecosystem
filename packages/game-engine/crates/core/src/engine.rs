@@ -218,6 +218,7 @@ pub(crate) mod battlefield_entry;
 mod designations;
 mod emblems;
 mod linked_returns;
+mod merge;
 pub(crate) mod rooms;
 pub use designations::RuleTriggeredAbility;
 pub mod replacement;

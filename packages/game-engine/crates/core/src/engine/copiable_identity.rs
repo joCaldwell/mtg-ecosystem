@@ -736,12 +736,13 @@ impl RulesTxn {
     /// CR 707.2: `copy`, the copy effect of the permanent `view` reads, as
     /// a copy of it keeps it once that permanent is gone.
     #[inline]
+    #[inline]
     pub(in crate::engine) fn frozen_copy(
         &self,
         view: CopiableView<'_>,
         copy: &CopiedValues,
     ) -> Result<CopiedValues, String> {
-        merged::frozen_copy(self, view, copy)
+        frozen_copy(self, view, copy)
     }
 
     /// Printed face for this incarnation, including after departure. A split
@@ -956,6 +957,15 @@ impl RulesTxn {
     }
 }
 
+#[inline]
+fn frozen_copy(
+    txn: &RulesTxn,
+    view: CopiableView<'_>,
+    copy: &CopiedValues,
+) -> Result<CopiedValues, String> {
+    merged::frozen_copy(txn, view, copy)
+}
+
 fn effective_copy<'a>(txn: &'a RulesTxn, object: &'a Object) -> Option<&'a CopiedValues> {
     txn.state
         .rules
@@ -970,9 +980,39 @@ fn gained_abilities<'a>(txn: &'a RulesTxn, object: &'a Object) -> &'a [AbilityKe
     if let Some(copy) = txn.effective_copy(object) {
         return copy.gained();
     }
+    own_gained(txn, object.id.card)
+}
+
+/// CR 613.2a, 731.2a: the values of the permanent `host` once `spell` has
+/// merged over or under it.
+pub(in crate::engine) fn merge_values(
+    txn: &RulesTxn,
+    host: &Object,
+    spell: ObjectId,
+    over: bool,
+    covered: Option<FaceDown>,
+    timestamp: u64,
+) -> Result<CopiedValues, String> {
+    let gained = match (&covered, &host.copy) {
+        (Some(_), _) => vec![],
+        (None, Some(copy)) => copy.gained().to_vec(),
+        (None, None) => own_gained(txn, host.id.card).to_vec(),
+    };
+    let component = ValuesKey::own(txn, spell.card, spell.face, None)?;
+    Ok(CopiedValues::merged(
+        host.copy.clone(),
+        gained,
+        covered,
+        component,
+        over,
+        timestamp,
+    ))
+}
+
+/// The abilities the copy a token's definition was made from had gained.
+fn own_gained(txn: &RulesTxn, mut card: CardId) -> &[AbilityKey] {
     // CR 707.3: a token's generated definition holds only the base face.
     // Follow earlier tokens until the first saved copy, never past a face-down original.
-    let mut card = object.id.card;
     while let Some(token) = txn.state.rules.tokens.get(&card) {
         let tokens::TokenTemplate::TokenCopy {
             original,

@@ -636,6 +636,9 @@ fn facts(
             | ProposedEvent::Move { object, .. } => {
                 objects.insert(*object);
             }
+            ProposedEvent::Mutate { object, spell, .. } => {
+                objects.extend([*object, *spell]);
+            }
             // CR 702.26g: the attachments the closure adds change too.
             ProposedEvent::PhaseOut { objects: selected } => {
                 objects.extend(

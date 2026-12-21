@@ -41,6 +41,13 @@ pub enum ProposedEvent {
         object: ObjectId,
         change: mtg_contracts::kir::FaceChange,
     },
+    /// CR 702.140c, 731.2: the resolving `spell` merges over or under
+    /// `object`.
+    Mutate {
+        object: ObjectId,
+        spell: ObjectId,
+        over: bool,
+    },
 
     Mill {
         player: PlayerId,
@@ -460,6 +467,12 @@ pub enum Event {
     },
     AbilityCompleted {
         stack_id: StackId,
+    },
+    /// CR 702.140d, 731.2: `component` merged over or under `object`.
+    Mutated {
+        object: ObjectId,
+        component: ObjectId,
+        over: bool,
     },
     GameDrawn,
     PlayerDeparted {

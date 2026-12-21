@@ -813,6 +813,7 @@ fn changes_control_inputs(event: &ProposedEvent) -> bool {
             | ProposedEvent::PutOnTopOwnerLibrary { .. }
             | ProposedEvent::Attach { .. }
             | ProposedEvent::ChangeFace { .. }
+            | ProposedEvent::Mutate { .. }
             | ProposedEvent::ReverseManaActivation { .. }
             | ProposedEvent::CleanupEffects
             | ProposedEvent::PhaseOut { .. }
@@ -1027,6 +1028,14 @@ fn access(
         | ProposedEvent::DesignateObject { object, .. }
         | ProposedEvent::ChangeFace { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
+            (keys.clone(), keys)
+        }
+        ProposedEvent::Mutate { object, spell, .. } => {
+            let keys = BTreeSet::from([
+                FactKey::Object(object.card),
+                FactKey::Object(spell.card),
+                FactKey::Effects,
+            ]);
             (keys.clone(), keys)
         }
         // CR 702.26d, f, g: every member of the closure changes status, and
