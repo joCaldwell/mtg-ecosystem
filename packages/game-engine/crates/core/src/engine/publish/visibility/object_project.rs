@@ -1,0 +1,545 @@
+//! Per-viewer object projection, reuse checks and battlefield arrival ordering.
+use super::*;
+
+impl RulesTxn {
+    // Unindexed reference projection, kept for the frozen query oracle.
+    #[cfg(feature = "testkit")]
+    #[inline]
+    pub(crate) fn visible_object(
+        &self,
+        viewer: PlayerId,
+        object: &Object,
+    ) -> Result<Option<VisibleObject>, String> {
+        visible_object(self, viewer, object)
+    }
+
+    /// `visible_object`, with an index of this unchanged state.
+    #[inline]
+    pub(in crate::engine) fn visible_object_indexed(
+        &self,
+        viewer: PlayerId,
+        object: &Object,
+        index: &ProjectionIndex,
+    ) -> Result<Option<VisibleObject>, String> {
+        visible_object_indexed(self, viewer, object, index)
+    }
+
+    #[inline]
+    pub(super) fn project_visible_object<H, E>(
+        &self,
+        viewer: PlayerId,
+        object: &Object,
+        index: Option<&ProjectionIndex>,
+        cores: Option<&ObjectCores>,
+    ) -> Result<VisibleObject<H, E>, String>
+    where
+        H: Clone + Ord + for<'a> From<&'a HandleId<b'o'>>,
+        E: for<'a> From<&'a HandleId<b'e'>>,
+    {
+        project_visible_object_with_handles(self, viewer, object, index, cores)
+    }
+}
+
+#[cfg(feature = "testkit")]
+fn visible_object(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    object: &Object,
+) -> Result<Option<VisibleObject>, String> {
+    if !txn.visible_to(viewer, object) {
+        return Ok(None);
+    }
+    txn.project_visible_object(viewer, object, None, None)
+        .map(Some)
+}
+
+fn visible_object_indexed(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    object: &Object,
+    index: &ProjectionIndex,
+) -> Result<Option<VisibleObject>, String> {
+    if !txn.visible_to(viewer, object) {
+        return Ok(None);
+    }
+    txn.project_visible_object(viewer, object, Some(index), None)
+        .map(Some)
+}
+
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+enum ArrivalHandle {
+    Own,
+    Known(HandleId<b'o'>),
+    Peer(usize),
+}
+
+/// CR 400.2, 400.7: new public incarnations from one hidden wave.
+/// Compute each seat's order using the same object projection the seat
+/// receives. Refine peer references by their row classes before issuing
+/// any of the handles the order is meant to choose.
+pub(in crate::engine) fn reserve_battlefield_arrivals(
+    txn: &mut RulesTxn,
+    arrivals: &[ObjectId],
+) -> Result<(), String> {
+    let index = txn.projection_index();
+    let cores = ObjectCores::default();
+    for seat in 0..4 {
+        let viewer = PlayerId(seat);
+        let mut peers = arrivals
+            .iter()
+            .copied()
+            .filter(|id| txn.object_handle_id(viewer, *id).is_err())
+            .map(|id| (id, 0))
+            .collect::<BTreeMap<_, _>>();
+        while !peers.is_empty() {
+            let mut ranked = peers
+                .iter()
+                .map(|(&id, &rank)| {
+                    let handle = |linked| {
+                        if linked == id {
+                            Ok(ArrivalHandle::Own)
+                        } else if let Some(&rank) = peers.get(&linked) {
+                            Ok(ArrivalHandle::Peer(rank))
+                        } else {
+                            txn.object_handle_id(viewer, linked)
+                                .cloned()
+                                .map(ArrivalHandle::Known)
+                        }
+                    };
+                    let row = project_visible_object(
+                        txn,
+                        viewer,
+                        txn.current(id)?,
+                        Some(&index),
+                        Some(&cores),
+                        (handle, |key: EffectKey| {
+                            txn.effect_handle_id(viewer, &key).cloned()
+                        }),
+                    )?;
+                    let key = serde_json::to_vec(&row).map_err(|e| e.to_string())?;
+                    Ok(((rank, key), id))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            ranked.sort_by(|(a, _), (b, _)| a.cmp(b));
+            let mut rank = 0;
+            for index in 0..ranked.len() {
+                if index > 0 && ranked[index - 1].0 != ranked[index].0 {
+                    rank += 1;
+                }
+                peers.insert(ranked[index].1, rank);
+            }
+            // Refinement can only split classes. Stable classes leave only
+            // equal rows and equal public peer descriptions in this wave.
+            if rank == ranked.last().expect("nonempty wave").0.0 {
+                for (_, id) in ranked {
+                    txn.reserve_object_handle(viewer, id)?;
+                }
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn project_visible_object_with_handles<H, E>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    object: &Object,
+    index: Option<&ProjectionIndex>,
+    cores: Option<&ObjectCores>,
+) -> Result<VisibleObject<H, E>, String>
+where
+    H: Clone + Ord + for<'a> From<&'a HandleId<b'o'>>,
+    E: for<'a> From<&'a HandleId<b'e'>>,
+{
+    project_visible_object(
+        txn,
+        viewer,
+        object,
+        index,
+        cores,
+        (
+            |id| txn.object_handle_id(viewer, id).map(H::from),
+            |key: EffectKey| txn.effect_handle_id(viewer, &key).map(E::from),
+        ),
+    )
+}
+
+/// Checks whether an existing `StoredObject` (already matching `handle`) equals
+/// the current projection of `object` without allocating a new `VisibleObject`.
+/// Falls back to constructing a fresh `StoredObject` only when any field differs.
+pub(super) fn project_or_reuse_stored_object(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    object: &Object,
+    index: &ProjectionIndex,
+    cores: &ObjectCores,
+    old: &stored_history::StoredObject,
+) -> Result<stored_history::StoredObject, String> {
+    if object.exiled_face_down.is_some() {
+        let projected: VisibleObject<HandleId<b'o'>, HandleId<b'e'>> =
+            txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
+        return Ok(if **old == projected {
+            old.clone()
+        } else {
+            stored_history::StoredObject::new(projected)
+        });
+    }
+    let physical = txn
+        .state
+        .rules
+        .cards
+        .get(&object.id.card)
+        .ok_or("missing object definition")?;
+    let core = cached_object_core(txn, object, Some(index), Some(cores))?;
+    let row = &old.0.value;
+    let turn_number = txn.state.rules.turn.number;
+    let identified = txn.object_identity_visible(viewer, object);
+    let expected_oracle_id: &str = match txn.state.rules.tokens.get(&object.id.card) {
+        _ if !identified => "",
+        None => physical.oracle_id.as_str(),
+        Some(copy) if !copy.is_token(object) => copy.spec.copied_oracle_id().unwrap_or_default(),
+        Some(_) => "",
+    };
+    let fast_fields_match = row.owner == physical.owner
+        && row.controller == object.controller
+        && row.zone == object.zone
+        && row.tapped == object.tapped
+        && row.attack_ready == object.attack_ready
+        && row.face_down == object.face_down.is_some()
+        && row.phased_out == object.phased_out.is_some()
+        && row.entered_this_turn == (object.battlefield_entry_turn == Some(turn_number))
+        && row.loyalty_used_this_turn == (object.loyalty_used_turn == Some(turn_number))
+        && row.marked_damage == object.marked_damage
+        && row.plus_one_counters == object.plus_one_counters
+        && row.loyalty_counters == object.loyalty_counters
+        && row.entry_selection == object.entry_selection
+        && row.attached_player == object.attached_to.and_then(AttachmentHost::player)
+        && row.exile_permission == visible_exile_permission(object)
+        && row.oracle_id == expected_oracle_id
+        && row.counters.len() == object.counters.len()
+        && row
+            .counters
+            .iter()
+            .zip(&object.counters)
+            .all(|(a, b)| a.kind == b.kind && a.count == b.count)
+        && row.mana_ability_used == core.mana_ability_used
+        && row.keywords == core.keywords
+        && row.protection_qualities == core.protection_qualities
+        && row.keyword_changes == core.keyword_changes
+        && row.statics == core.statics
+        && row.restrictions == core.restrictions
+        && row.activation_ban == core.activation_ban
+        && row.token == core.token
+        && row.designations == core.designations
+        && row.characteristics.as_ref() == Some(&core.characteristics)
+        && (if identified {
+            row.faces == core.faces
+                && row.names.as_deref() == Some(core.names.as_slice())
+                && row.copied_oracle_id == core.copied_oracle_id
+                && row.gained_abilities == core.gained
+                && row.copy_exceptions == core.copy_exceptions
+        } else {
+            row.faces.is_none()
+                && row.names.as_deref() == Some(&[][..])
+                && row.copied_oracle_id.is_none()
+                && row.gained_abilities.is_empty()
+                && row.copy_exceptions.is_empty()
+        });
+    if fast_fields_match {
+        let attached_to_matches = match object
+            .attached_to
+            .and_then(AttachmentHost::object)
+            .filter(|t| txn.current(*t).is_ok())
+        {
+            None => row.attached_to.is_none(),
+            Some(host_id) => {
+                row.attached_to.as_ref() == Some(txn.object_handle_id(viewer, host_id)?)
+            }
+        };
+        let attachments_match = match index.attachments.get(&object.id) {
+            None => row.attachments.is_empty(),
+            Some(ids) if ids.len() != row.attachments.len() => false,
+            Some(ids) => {
+                let mut handles = Vec::with_capacity(ids.len());
+                for &id in ids {
+                    handles.push(txn.object_handle_id(viewer, id)?.clone());
+                }
+                handles.sort_unstable();
+                row.attachments == handles
+            }
+        };
+        let exiled_by_matches =
+            if object.zone == Zone::Exile && object.face_down.is_none() && identified {
+                match txn.readable_link_source(object.id) {
+                    None => row.exiled_by.is_none(),
+                    Some(src) => row.exiled_by.as_ref() == Some(txn.object_handle_id(viewer, src)?),
+                }
+            } else {
+                row.exiled_by.is_none()
+            };
+        let granted_match = if core.granted.is_empty() {
+            row.granted_abilities.is_empty()
+        } else {
+            row.granted_abilities.len() == core.granted.len() && {
+                let handle = |id| txn.object_handle_id(viewer, id).cloned();
+                let effect_handle = |key: EffectKey| txn.effect_handle_id(viewer, &key).cloned();
+                let mut offered = core
+                    .granted
+                    .iter()
+                    .map(|(grant, ability, text)| {
+                        let id = grant.try_map_handles(handle, effect_handle)?;
+                        Ok((*grant, id, ability, text))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                ability_layers::order_grant_offers(txn, &mut offered, |(grant, id, _, _)| {
+                    Some((*grant, id.grantor().cloned()))
+                });
+                row.granted_abilities.iter().zip(offered).all(
+                    |(existing, (_, id, ability, text))| {
+                        existing.id == id && existing.ability == *ability && existing.text == *text
+                    },
+                )
+            }
+        };
+        if attached_to_matches && attachments_match && exiled_by_matches && granted_match {
+            return Ok(old.clone());
+        }
+    }
+    let projected: VisibleObject<HandleId<b'o'>, HandleId<b'e'>> =
+        txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
+    Ok(if **old == projected {
+        old.clone()
+    } else {
+        stored_history::StoredObject::new(projected)
+    })
+}
+
+fn project_exiled_face_down<H, E>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    object: &Object,
+    physical: &Card,
+    handle: &impl Fn(ObjectId) -> Result<H, String>,
+) -> Result<VisibleObject<H, E>, String> {
+    let identified = txn.object_identity_visible(viewer, object);
+    Ok(VisibleObject {
+        entry_selection: None,
+        entered_this_turn: false,
+        faces: if identified {
+            txn.visible_faces(object)?
+        } else {
+            None
+        },
+        face_down: true,
+        exile_permission: visible_exile_permission(object),
+        // CR 607.2a, 406.3: the permanent it is linked to is public.
+        exiled_by: txn
+            .readable_link_source(object.id)
+            .map(handle)
+            .transpose()?,
+        oracle_id: if identified {
+            physical.oracle_id.clone()
+        } else {
+            String::new()
+        },
+        copied_oracle_id: None,
+        handle: handle(object.id)?,
+        owner: physical.owner,
+        controller: object.controller,
+        zone: object.zone,
+        characteristics: None,
+        // CR 406.3a, 702.75a, 702.143a: a card exiled face down has no name.
+        names: Some(vec![]),
+        mana_ability_used: None,
+        token: None,
+        keywords: vec![],
+        protection_qualities: vec![],
+        keyword_changes: None,
+        granted_abilities: vec![],
+        statics: vec![],
+        gained_abilities: vec![],
+        copy_exceptions: vec![],
+        restrictions: vec![],
+        activation_ban: None,
+        attachments: vec![],
+        attached_to: None,
+        attached_player: None,
+        marked_damage: Quantity::zero(),
+        plus_one_counters: Quantity::zero(),
+        loyalty_counters: Quantity::zero(),
+        loyalty_used_this_turn: false,
+        counters: vec![],
+        attack_ready: false,
+        designations: Default::default(),
+        tapped: false,
+        phased_out: false,
+    })
+}
+
+fn project_visible_object<H: Clone + Ord, E>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    object: &Object,
+    index: Option<&ProjectionIndex>,
+    cores: Option<&ObjectCores>,
+    (handle, effect_handle): (
+        impl Fn(ObjectId) -> Result<H, String>,
+        impl Fn(EffectKey) -> Result<E, String>,
+    ),
+) -> Result<VisibleObject<H, E>, String> {
+    let physical = txn
+        .state
+        .rules
+        .cards
+        .get(&object.id.card)
+        .ok_or("missing object definition")?;
+    if object.exiled_face_down.is_some() {
+        return project_exiled_face_down(txn, viewer, object, physical, &handle);
+    }
+    let attached_to = object
+        .attached_to
+        .and_then(AttachmentHost::object)
+        .filter(|t| txn.current(*t).is_ok())
+        .map(&handle)
+        .transpose()?;
+    let mut attachments: Vec<_> = match index {
+        Some(index) if index.attachments.is_empty() => Vec::new(),
+        Some(index) => index
+            .attachments
+            .get(&object.id)
+            .into_iter()
+            .flatten()
+            .map(|id| handle(*id))
+            .collect::<Result<_, _>>()?,
+        None => txn
+            .state
+            .rules
+            .objects
+            .values()
+            .filter(|o| {
+                o.zone == Zone::Battlefield
+                    && o.attached_to == Some(AttachmentHost::Object(object.id))
+            })
+            .map(|o| handle(o.id))
+            .collect::<Result<_, _>>()?,
+    };
+    attachments.sort_unstable();
+    // Same position as the unshared projection: after this viewer's
+    // attachment handles and before its own handle.
+    let ObjectCore {
+        faces,
+        keywords,
+        protection_qualities,
+        keyword_changes,
+        granted,
+        statics,
+        restrictions,
+        activation_ban,
+        token,
+        copied_oracle_id,
+        copy_exceptions,
+        gained,
+        mana_ability_used,
+        characteristics,
+        names,
+        designations,
+    } = match cores {
+        Some(cores) => {
+            let mut cores = cores.borrow_mut();
+            if let Some(core) = cores.get(&object.id) {
+                core.as_ref().clone()
+            } else {
+                let core = txn.object_core(object, index)?;
+                Arc::make_mut(&mut cores).insert(object.id, Arc::new(core.clone()));
+                core
+            }
+        }
+        None => txn.object_core(object, index)?,
+    };
+    let mut offered = granted
+        .into_iter()
+        .map(|(grant, ability, text)| {
+            let id = grant.try_map_handles(&handle, &effect_handle)?;
+            Ok((grant, id, ability, text))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    ability_layers::order_grant_offers(txn, &mut offered, |(grant, id, _, _)| {
+        Some((*grant, id.grantor().cloned()))
+    });
+    let identified = txn.object_identity_visible(viewer, object);
+    // CR 607.2a, 406.3: a face-up exiled card names the permanent it is
+    // linked to; a face-down or unidentified row leaks nothing.
+    let exiled_by = if object.zone == Zone::Exile && object.face_down.is_none() && identified {
+        txn.readable_link_source(object.id)
+            .map(&handle)
+            .transpose()?
+    } else {
+        None
+    };
+    Ok(VisibleObject {
+        entry_selection: object.entry_selection.clone(),
+        faces: faces.filter(|_| identified),
+        face_down: object.face_down.is_some(),
+        exiled_by,
+        exile_permission: visible_exile_permission(object),
+        phased_out: object.phased_out.is_some(),
+        entered_this_turn: object.battlefield_entry_turn == Some(txn.state.rules.turn.number),
+        attached_to,
+        attached_player: object.attached_to.and_then(AttachmentHost::player),
+        attachments,
+        keywords,
+        protection_qualities,
+        keyword_changes,
+        granted_abilities: offered
+            .into_iter()
+            .map(|(_, id, ability, text)| mtg_view::VisibleGrantedAbility { id, ability, text })
+            .collect(),
+        statics,
+        restrictions,
+        activation_ban,
+        token,
+        // CR 708.2a: the printed card a copy shows goes with identity, like
+        // `oracle_id` and `faces`.
+        copied_oracle_id: copied_oracle_id.filter(|_| identified),
+        gained_abilities: gained.into_iter().filter(|_| identified).collect(),
+        copy_exceptions: copy_exceptions.into_iter().filter(|_| identified).collect(),
+        mana_ability_used,
+        plus_one_counters: object.plus_one_counters.clone(),
+        loyalty_counters: object.loyalty_counters.clone(),
+        loyalty_used_this_turn: object.loyalty_used_turn == Some(txn.state.rules.turn.number),
+        counters: object
+            .counters
+            .iter()
+            .map(|stack| mtg_view::VisibleCounter {
+                kind: stack.kind.clone(),
+                count: stack.count.clone(),
+            })
+            .collect(),
+        characteristics: Some(characteristics),
+        // CR 201.2, 708.5: names are published with identity. An
+        // unidentified object is face down and has none (CR 708.2a).
+        names: Some(if identified { names } else { vec![] }),
+        marked_damage: object.marked_damage.clone(),
+        attack_ready: object.attack_ready,
+        handle: handle(object.id)?,
+        // CR 707.2, 111.13: a copy of a spell is not a token until it becomes
+        // a permanent, so while `token` is unpublished its row names the
+        // printed card whose values it has; none for a copy of a face-down
+        // spell (CR 708.2). Where `token` is published it alone names the
+        // copied card, and a token's own made-up id is never published.
+        oracle_id: match txn.state.rules.tokens.get(&object.id.card) {
+            _ if !identified => String::new(),
+            None => physical.oracle_id.clone(),
+            Some(copy) if !copy.is_token(object) => {
+                copy.spec.copied_oracle_id().unwrap_or_default().to_owned()
+            }
+            Some(_) => String::new(),
+        },
+        owner: physical.owner,
+        controller: object.controller,
+        zone: object.zone,
+        designations,
+        tapped: object.tapped,
+    })
+}
