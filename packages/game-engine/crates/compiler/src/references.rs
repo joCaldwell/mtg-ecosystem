@@ -118,8 +118,8 @@ struct Table {
     /// later "it" or "that card" reads them.
     inspected: HashMap<String, (u32, mtg_contracts::kir::PlayerExpr, bool)>,
     /// The inspections of a library's top cards (CR 401.2, 701.20a,
-    /// 701.20e), by bound variable.
-    prefixes: Vec<u32>,
+    /// 701.20e), by bound variable, with a fixed number of cards inspected.
+    prefixes: Vec<(u32, Option<u32>)>,
     /// Each pick made among the cards of a library-prefix inspection
     /// (CR 608.2d), in printed order. A later pick and "the rest" leave
     /// out what an earlier one took (CR 608.2c).
@@ -1057,13 +1057,24 @@ pub(crate) fn selected(what: &ast::ObjectRef, var: u32, owner: mtg_contracts::ki
 }
 
 /// CR 401.2, 701.20e: the inspection bound to `var` looked at or revealed
-/// the top cards of a library.
-pub(crate) fn inspected_prefix(var: u32) {
+/// the top `count` cards of a library.
+pub(crate) fn inspected_prefix(var: u32, count: &mtg_contracts::kir::Amount) {
+    let fixed = count.as_fixed().and_then(mtg_contracts::Quantity::to_u32);
     BLOCK.with(|block| {
         if let Some(table) = block.borrow_mut().as_mut() {
-            table.prefixes.push(var);
+            table.prefixes.push((var, fixed));
         }
     });
+}
+
+/// How many cards the library-prefix inspection bound to `var` looks at or
+/// reveals, when that number is fixed ([`inspected_prefix`]).
+pub(crate) fn prefix_count(var: u32) -> Option<u32> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let mut prefixes = block.as_ref()?.prefixes.iter();
+        prefixes.find(|(prefix, _)| *prefix == var)?.1
+    })
 }
 
 /// Whether `var` is the variable of a library-prefix inspection
@@ -1073,7 +1084,7 @@ pub(crate) fn is_prefix(var: u32) -> bool {
         block
             .borrow()
             .as_ref()
-            .is_some_and(|table| table.prefixes.contains(&var))
+            .is_some_and(|table| table.prefixes.iter().any(|(prefix, _)| *prefix == var))
     })
 }
 
@@ -1082,7 +1093,7 @@ pub(crate) fn is_prefix(var: u32) -> bool {
 pub(crate) fn library_cards(var: u32) -> bool {
     BLOCK.with(|block| {
         block.borrow().as_ref().is_some_and(|table| {
-            table.prefixes.contains(&var)
+            table.prefixes.iter().any(|(prefix, _)| *prefix == var)
                 || table
                     .prefix_choices
                     .iter()
@@ -1101,6 +1112,9 @@ pub(crate) struct PrefixPick {
     pub(crate) chosen: Option<u32>,
     /// Its cards can still be in the library once it has acted.
     pub(crate) stays: bool,
+    /// It put its cards at an end of the library, or left it to a later
+    /// step to say where they go: a shuffle could lose their place.
+    pub(crate) placed: bool,
 }
 
 /// Record a pick the block just lowered.

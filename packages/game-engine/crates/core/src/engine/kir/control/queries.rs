@@ -586,6 +586,10 @@ fn revealed_objects(
             .and_then(|s| s.chosen_type());
         bound.with_source_choice(chosen.as_ref())
     };
+    // CR 107.3a: "mana value X or less" reads the announced X.
+    let Resolved::Present(filter) = txn.measured_filter(task, &filter)? else {
+        return Ok(vec![]);
+    };
     let mut selected = vec![];
     for &id in objects(var)? {
         // CR 400.7: a current incarnation is still where it was inspected,

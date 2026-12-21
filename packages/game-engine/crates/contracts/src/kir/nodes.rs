@@ -521,12 +521,13 @@ pub struct RevealUntil {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InspectSource {
-    /// A library prefix. With `until`, the prefix runs through the
-    /// `count`th card matching its filter, or is the whole library when
-    /// fewer match.
+    /// A library prefix of `count` cards, counted once as the inspection
+    /// begins (CR 608.2h); zero or less shows nothing. With `until`, the
+    /// prefix runs through the `count`th card matching its filter, or is
+    /// the whole library when fewer match.
     LibraryTop {
         player: PlayerExpr,
-        count: u32,
+        count: Amount,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<RevealUntil>,
     },
