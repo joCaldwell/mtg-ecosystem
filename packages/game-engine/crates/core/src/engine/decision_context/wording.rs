@@ -331,6 +331,7 @@ fn slot_labels(
             name,
             empty,
             original: None,
+            mode: None,
             requirement,
         });
     }

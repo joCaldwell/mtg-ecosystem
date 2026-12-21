@@ -20,7 +20,7 @@ fn spell_and_ability_retargeting_scenarios() {
             "redirect changes modal primal command targets while keeping modes",
             &[REDIRECT, PRIMAL_COMMAND],
             "any; 0H Primal Command; 1H Redirect; 0B Sol Ring; 1B Sol Ring; 1B Grizzly Bears; 0B Forest*5; 1B Island*2; libs Forest*8",
-            "cast 0; mode 0,1; t p0,2; pay 5..=9; pass; cast 1; t s0; pay 10,11; choice; chk no_offer=4; t p1,3; restore; settle",
+            "cast 0; mode 0,1; t p0,2; pay 5..=9; pass; cast 1; t s0; pay 10,11; choice; chk slot_modes 1=Target player gains 7 life.|Put target noncreature permanent on top of its owner's library.; chk no_offer=4; t p1,3; restore; settle",
             "life 1=47; zone 2=B; zone 3=L1",
         ),
         (
