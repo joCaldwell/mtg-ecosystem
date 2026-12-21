@@ -161,7 +161,8 @@ pub(super) fn visible_components(
                 Some(token) => Some(token.generated_definition()?.name.clone()),
                 None => Some(txn.physical_definition(id.card)?.name.clone()),
             },
-            text: text(id).filter(|_| !face_down),
+            // CR 708.2: a face-down permanent has no component's text.
+            text: text(id).filter(|_| !face_down && object.face_down.is_none()),
             face_down,
         })
     };

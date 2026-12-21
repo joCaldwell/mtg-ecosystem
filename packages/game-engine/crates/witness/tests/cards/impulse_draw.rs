@@ -42,8 +42,12 @@ fn impulse_draw_permissions_land_plays_filters_and_expiry() {
     );
     exec(
         &mut g,
-        "play 0 pay=1..=2 prio; settle; chk zone 0=B; chk zone 4=E; req; chk can_land 4=y; chk can_land 3=y; land 4; req; chk can_land 3=n; restore; recover; to_main 0",
+        "play 0 pay=1..=2 prio; settle; chk zone 0=B; chk zone 4=E; req; chk can_land 4=y; chk can_land 3=y; land 4; req; chk can_land 3=n",
     );
+    // CR 400.7: with its one card played, the permission is shown to no seat.
+    let shown = |seat| !g.observe_seat(seat).view.effects.is_empty();
+    assert!(perms(&g) == 1 && !(0..4).any(shown));
+    exec(&mut g, "restore; recover; to_main 0");
     assert_eq!(perms(&g), 0);
 
     // Rundvelt Hordemaster: always exiles, grants permission only to a Goblin creature card.

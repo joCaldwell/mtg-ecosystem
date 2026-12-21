@@ -277,7 +277,7 @@ fn described_face_source(
             oracle_id: txn.visible_ability_oracle_id(object).ok()?.into(),
             object: Some(txn.handle_for(viewer, object).ok()?),
             ability: None,
-            text: format!("Tap: Add {symbols}. (Intrinsic basic land mana ability.)"),
+            text: format!("Tap: Add {symbols}."),
         });
     }
     let labels = definition.source_labels.as_ref()?;
@@ -1105,13 +1105,14 @@ fn zone_cast_offer(
 }
 
 /// CR 108.3, 608.2g: name another player's card only for a chooser
-/// who can identify it during resolution. Priority labels use the zone.
+/// who can identify it during resolution. Priority labels use the zone,
+/// and a spell on the stack is its caster's.
 fn offered_owner(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle) -> Option<PlayerId> {
     if matches!(txn.state.rules.frame, Frame::Priority) {
         return None;
     }
     let id = txn.resolve_handle(viewer, handle).ok()?;
-    identified_candidate_object(txn, viewer, id)?;
+    identified_candidate_object(txn, viewer, id).filter(|object| object.zone != Zone::Stack)?;
     let owner = txn.card_owner(id.card)?;
     (owner != viewer).then_some(owner)
 }
@@ -1256,17 +1257,17 @@ fn candidate_label(
                     // CR 207.2c, 602.2b: an ability that works from hand or
                     // graveyard shows its ability word and the mana it would
                     // cost now.
-                    Some((id, ability)) => match &ability.name {
-                        Some(name) => {
+                    Some((id, ability)) => {
+                        if ability.name.is_some() {
                             mana = txn
                                 .activation_quote(id, viewer, ability)
                                 .ok()
                                 .flatten()
                                 .filter(|quote| !mana_symbols(quote).is_empty());
-                            keyword_text(txn, viewer, name, object, false)
                         }
-                        None => wording::activation(ability, source.as_ref()),
-                    },
+                        let holder = || Some(object_candidate_text(txn, viewer, object, false));
+                        wording::activation(ability, holder, source.as_ref())
+                    }
                 }
             }
             // CR 708.5: the controller may look at the card it casts or

@@ -33,8 +33,6 @@ export interface LiveDecisionBandInput extends DecisionRowInput {
   readonly setSpaceHeld: Dispatch<SetStateAction<string | null>>;
   readonly unseen: RefObject<boolean>;
   readonly hold: () => void;
-  /** The action a payment pays for (usePayingFor), named in its strip over core's name for the payment. */
-  readonly payingFor: string | null;
 }
 
 /** Builds the decision band above the hand (`PaymentStrip`, `TableDecisionBar`,
@@ -43,7 +41,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
   const {
     scope, model, view, request, asked, explanation, current, catching, identity, requestKey,
     status, inFlight, answeredFor, pressed, cardAt, state, respond,
-    autopilot, payment, stage, bar, beatHurried, spaceHeld, setSpaceHeld, unseen, hold, payingFor,
+    autopilot, payment, stage, bar, beatHurried, spaceHeld, setSpaceHeld, unseen, hold,
   } = input;
 
   const { row, refusal, stepNote } = useDecisionRow(input);
@@ -94,7 +92,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
       {'members' in option ? <GroupedChoice group={option} busy={row.busy} /> : rowButton(option, false)}</Fragment>)}
   </> : null;
   const barAlert = row ? stepNote ?? refusal ?? row.alert : null;
-  const strip = !stage.browsed && payment.produce && !payment.production && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payingFor ?? explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
+  const strip = !stage.browsed && payment.produce && !payment.production && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={payment.shape} paid={payment.paid} committed={payment.committed} projected={payment.projected} plan={payment.plan} pool={model.player.pool}
     entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers} tapped={payment.produce.tapped}
     pay={payment.payable ? payment.pay : null} auto={payment.answered && payment.suggested.length ? () => payment.stage(payment.fill) : null}

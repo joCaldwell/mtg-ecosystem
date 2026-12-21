@@ -25,7 +25,7 @@
 .label small { font-weight: 400; font-size: var(--text-sm); }
 .label[aria-expanded="false"] svg:last-child { transform: rotate(-90deg); }
 .heading[data-active], button.label:hover { color: var(--text); background: var(--surface); }
-.rail .label { padding-left: var(--s-4); font-size: var(--text-sm); gap: var(--s-3); }
+.rail .label { padding-inline: var(--s-4); font-size: var(--text-sm); gap: var(--s-3); }
 .rail .label strong { color: var(--sel); font-weight: 600; }
 .rail .label svg:last-child { margin-inline-start: auto; }
 .rail .label svg:first-child { color: var(--faint); }
