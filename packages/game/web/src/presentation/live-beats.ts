@@ -130,17 +130,20 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
 }
 
 /** The queue with a step's beats after it. A seat whose published hand
- * changed by more or less than the step's beats land (a move into or out of
- * a hidden hand the viewer saw neither side of) shows its new size at once:
- * no hand landing queued before or in the step holds it. */
+ * changed by more or less than the step's beats land (a cast from a hidden
+ * hand, or a move the viewer saw neither side of) lands the rest with the
+ * step's last beat, else with the last beat queued before the step: never
+ * before the beats ahead of it have played. */
 export function enqueue(queue: readonly StackBeat[], before: View, after: View, beats: readonly StackBeat[]): StackBeat[] {
-  const resized = after.players.filter((p) => {
-    const was = before.players.find((q) => q.player === p.player);
+  const all = [...queue, ...beats], last = all.at(-1);
+  if (!last) return all;
+  const rest = after.players.flatMap((p): BeatLanding[] => {
     const sum = beats.reduce((n, b) => n + b.lands.reduce((m, l) => m + (l.kind === 'hand' && l.player === p.player ? l.delta : 0), 0), 0);
-    return !was || p.hand_count - was.hand_count !== sum;
-  }).map((p) => p.player);
-  const all = [...queue, ...beats];
-  return resized.length ? all.map((b) => ({ ...b, lands: b.lands.filter((l) => l.kind !== 'hand' || !resized.includes(l.player)) })) : all;
+    const delta = p.hand_count - (before.players.find((q) => q.player === p.player)?.hand_count ?? p.hand_count - sum) - sum;
+    return delta ? [{ kind: 'hand', player: p.player, delta }] : [];
+  });
+  if (rest.length) all[all.length - 1] = { ...last, lands: [...last.lands, ...rest] };
+  return all;
 }
 
 /** Life and hand size a seat's queued landings have still to change. */

@@ -109,7 +109,7 @@ export function useLiveBar({
 }: LiveBarInput) {
   const {
     yields, setYields, ruleList, pilotStatus, verdict, askState, passIndex, forcing, passing, skipping,
-    passes, stackIds, stackKeys, ruleName, passNow, saveRule, removeRule, takeYield, offers, canYield,
+    passes, stackIds, stackKeys, ruleName, passNow, saveRule, removeRule, takeYield, offers, canYield, yieldName,
   } = autopilot;
 
   // A stack object's own menu (its ⋯ or right-click): pass until it leaves,
@@ -200,8 +200,9 @@ export function useLiveBar({
   const passedSource = (pass: PilotPass | undefined) => pass && (pass.oracle ? printed.get(pass.oracle) : tokenSource?.(pass));
   const passedName = (object: string) => sourceName(cardAt(object)?.face.name)
     ?? passedSource(turnPasses.find((p) => p.object === object))?.name;
-  /** An object a pass waited out, as the stack last showed it when it was never itself passed. */
-  const waitedName = (object: string) => passedName(object) ?? sourceName(lastStacked(beats, object)?.face.name);
+  /** An object a pass waited out, never itself passed: as its yield was taken on this page, else as the stack last showed it.
+   * After a reload with the object gone, the host's yield names only its id. */
+  const waitedName = (object: string) => passedName(object) ?? yieldName(object) ?? sourceName(lastStacked(beats, object)?.face.name);
   const passedImage = (pass: PilotPass) => decisionImage(pass.object ? cardAt(pass.object) : undefined, passedSource(pass));
   // A stop the stack emptied back into: the object the host passed last in
   // this step, once its departure is the latest thing that happened and has
