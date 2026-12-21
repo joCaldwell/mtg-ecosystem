@@ -195,7 +195,17 @@ pub(super) fn payments(
         if values.card.is_none() {
             return Ok(Quantity::zero());
         }
-        values.key()?
+        if object.merged.is_empty() {
+            values.key()?
+        } else {
+            // CR 400.7d, 702.140e: a merged permanent's receipt is that of
+            // the spell that became it, read by that component's abilities.
+            let own = copiable_identity::ValuesKey::printed(object.id.card, object.face());
+            if !values.has_values(own) {
+                return Ok(Quantity::zero());
+            }
+            own
+        }
     };
     if txn
         .state
