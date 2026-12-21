@@ -76,8 +76,8 @@ function receiptCurrent(build) {
     && verification.generation_manifest_sha256 === build.generation_sha256
     && JSON.stringify(verification.source_files) === JSON.stringify(sourceFiles().sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
-const node = (script, label) => {
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL(script, sdk))], { cwd: fileURLToPath(sdk), stdio: ['ignore', 'ignore', 'inherit'] });
+const node = (script, label, env = process.env) => {
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL(script, sdk))], { cwd: fileURLToPath(sdk), env, stdio: ['ignore', 'ignore', 'inherit'] });
   if (result.error || result.status !== 0) fail(`${label} failed`);
 };
 
@@ -87,7 +87,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     node('scripts/build.mjs', 'the SDK build');
     checked = checkSdkQualification();
     if (!receiptCurrent(checked.build)) {
-      node('scripts/verify.mjs', 'SDK verify (see packages/game-server/sdk/generated/verification.log)');
+      // build.mjs just built (or verified by digest) every generated/dist artifact;
+      // clear MTG_ENGINE_GATE_NO_CACHE so verify.mjs validates those digests instead of rebuilding twice.
+      const verifyEnv = { ...process.env };
+      delete verifyEnv.MTG_ENGINE_GATE_NO_CACHE;
+      node('scripts/verify.mjs', 'SDK verify (see packages/game-server/sdk/generated/verification.log)', verifyEnv);
       checked = checkSdkQualification();
       if (!receiptCurrent(checked.build)) fail('verification.json does not name this SDK build');
       verified = 'ran';
