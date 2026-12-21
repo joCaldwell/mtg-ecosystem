@@ -917,19 +917,37 @@ test("an ability goes on the stack with its source's card, and is gone once it l
   assert.deepEqual(shown(t).slice(-4).map((e) => [e.kind, e.on, e.from]),
     [["ability", true, undefined], ["ability", true, "stack"], ["resolve", undefined, undefined], ["ability", false, undefined]]);
 });
-test("a copied spell keeps its targets and modes and is gone once it leaves the stack; mana and a tap are one step", () => {
+test("a copied spell keeps its targets, modes, X and costs and is gone once it leaves the stack; mana and a tap are one step", () => {
   const t = table(["id-squadron-hawk"]);
   const [hawk] = field(t, "id-squadron-hawk");
   t.act({ type: "move", ids: [hawk], zone: "stack", intent: "cast" });
   t.act({ type: "targets", id: hawk, targets: [{ seat: 0 }] });
   t.act({ type: "modes", id: hawk, modes: ["Draw a card", "Draw a card"] });
+  t.act({ type: "x", id: hawk, x: 0 });
+  t.act({ type: "costs", id: hawk, costs: ["Kicker {2}"] });
+  assert.throws(() => t.act({ type: "fused", id: hawk, fused: true }), /fuse/);
   t.act({ type: "copy", id: hawk });
   const copy = reload(t).frame.objects[ids(t).stack[1]!]!;
-  assert.deepEqual([copy.copy, copy.token, copy.targets, copy.modes], [true, true, [{ seat: 0 }], ["Draw a card", "Draw a card"]]);
+  assert.deepEqual([copy.copy, copy.token, copy.targets, copy.modes, copy.x, copy.costs], [true, true, [{ seat: 0 }], ["Draw a card", "Draw a card"], 0, ["Kicker {2}"]]);
   t.act({ type: "move", ids: [copy.id], zone: "graveyard" });
   t.act({ type: "move", ids: [hawk], zone: "battlefield", intent: "resolve" });
-  assert.deepEqual([ids(t).stack, ids(t).graveyard, reload(t).frame.objects[hawk]!.modes], [[], [], undefined]);
+  assert.deepEqual([ids(t).stack, ids(t).graveyard, reload(t).frame.objects[hawk]!.modes, reload(t).frame.objects[hawk]!.x, reload(t).frame.objects[hawk]!.costs], [[], [], undefined, undefined, undefined]);
   const steps = t.view.session.past.length;
   t.act({ type: "batch", actions: [{ type: "mana", delta: { G: 2 } }, { type: "tap", ids: [hawk], tapped: true }] });
   assert.deepEqual([t.view.session.frame.player.mana, t.view.session.frame.objects[hawk]!.tapped, t.view.session.past.length], [{ G: 2 }, true, steps + 1]);
+});
+test("a goad ends as its player's next turn starts or they leave; monstrous goes with the permanent, and a token copy has neither (CR 701.15, 701.37b)", () => {
+  const t = table(["id-squadron-hawk"], 2);
+  const [hawk] = field(t, "id-squadron-hawk");
+  for (const by of [0, 2]) t.act({ type: "goad", ids: [hawk], by, goaded: true });
+  t.act({ type: "monstrous", ids: [hawk], monstrous: true });
+  t.act({ type: "token", copy_id: hawk });
+  const now = (id = hawk) => { const { goaded, monstrous } = reload(t).frame.objects[id]!; return [goaded, monstrous]; };
+  assert.deepEqual([now(), now(ids(t).battlefield.at(-1)!)], [[[0, 2], true], [undefined, undefined]]);
+  t.act({ type: "next-turn" });
+  assert.deepEqual([now(), shown(t).at(-1)!.kind, shown(t).at(-1)!.on], [[[2], true], "goad", false]);
+  t.act({ type: "out", seat: 2 });
+  assert.deepEqual(now(), [undefined, true]);
+  t.act({ type: "move", ids: [hawk], zone: "graveyard" });
+  assert.deepEqual(now(), [undefined, undefined]);
 });

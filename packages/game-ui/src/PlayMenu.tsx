@@ -104,9 +104,10 @@ export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
             <form data-menu-input="" className={float.line} style={{ paddingInlineStart: '.125rem' }} onSubmit={(e) => {
               e.preventDefault();
               const value = new FormData(e.currentTarget).get('value');
-              if (typeof value === 'string' && value.trim()) { input.onSubmit(value.trim()); close('inside'); }
+              if (typeof value === 'string' && (value.trim() || input.clears)) { input.onSubmit(value.trim()); close('inside'); }
             }}>
               <input name="value" className={float.field} aria-label={item.label} placeholder={input.placeholder} defaultValue={input.initial ?? ''}
+                {...(input.number ? { type: 'number', min: 0, step: 1, inputMode: 'numeric' as const } : {})}
                 autoComplete="off" spellCheck={false} ref={(el) => el?.focus({ preventScroll: true })} />
               <button type="submit" className={float.go}>{input.submitLabel}</button>
             </form>

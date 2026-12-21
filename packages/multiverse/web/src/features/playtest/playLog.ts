@@ -1,7 +1,7 @@
 import type { PlaytestView, Zone } from "../../api/client.ts";
 import { ZONE_LABELS } from "../../domain/table.ts";
-import { rollLine } from "@multiverse/game-ui/badges";
-import { COUNTER_LABELS, counterLabel, PLAYER_COUNTERS } from "./playModel.ts";
+import { DESIGNATED, rollLine } from "@multiverse/game-ui/badges";
+import { COUNTER_LABELS, counted, counterLabel, PLAYER_COUNTERS } from "./playModel.ts";
 
 type Session = PlaytestView["session"];
 export type LogEntry = Session["log"][number];
@@ -125,7 +125,7 @@ const seatName = (session: Session, seat: number) => session.frame.opponents?.[s
 const LOSSES: Record<string, string> = { life: "at 0 life or less", poison: "to 10 poison counters", commander: "to 21 commander damage" };
 
 /** Entries that name their player themselves, or belong to the table. */
-const NAMED = new Set<LogEntry["kind"]>(["attack", "player-counter", "life", "designation", "defeat", "opponents", "deck", "day-night"]);
+const NAMED = new Set<LogEntry["kind"]>(["attack", "player-counter", "life", "designation", "defeat", "opponents", "deck", "day-night", "goad", "monstrous"]);
 
 /** One entry as a sentence that leads with a verb (or, for another player,
  * with their name), from its public view. */
@@ -198,6 +198,16 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       const of = entry.name ? `${ability(entry.name)} of ` : "";
       return entry.on === false ? line(`Cleared the modes of ${of}`) : [...line(`Chose ${(entry.labels?.length ?? 0) > 1 ? "modes" : "a mode"} for ${of}`), `: ${entry.labels?.join(" · ") ?? ""}`];
     }
+    case "x": case "cost": case "fuse": {
+      const of = entry.name ? `${ability(entry.name)} of ` : "";
+      if (entry.kind === "fuse") return entry.on ? line("Cast both halves of ") : line("Went back to one half of ");
+      if (entry.kind === "x") return entry.on === false ? line(`Cleared X of ${of}`) : line(`Chose X = ${entry.value} for ${of}`);
+      return entry.on === false ? line(`Cleared the extra costs of ${of}`)
+        : [...line(`Paid ${(entry.labels?.length ?? 0) > 1 ? "extra costs" : "an extra cost"} for ${of}`), `: ${counted(entry.labels ?? []).join(" · ")}`];
+    }
+    // The same words as the live log (CR 701.15a, 701.37a).
+    case "goad": return entry.on ? line(by ? `${by} ${DESIGNATED.goaded.toLowerCase()} ` : `${DESIGNATED.goaded} `) : line("", ` ${n > 1 ? "are" : "is"} no longer goaded by ${by ?? "you"}`);
+    case "monstrous": return entry.on ? line("", DESIGNATED.monstrous) : line("Cleared the monstrous mark from ");
     case "prepared": return entry.on ? line("Marked ", " prepared") : line("Cleared the prepared mark from ");
     case "class-level": return line("Set ", ` to level ${entry.value ?? 1}`);
     // The door by its half's printed name; the entry names the Room.

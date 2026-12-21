@@ -8,6 +8,7 @@ const SHARUUM: &str = record!("037e7fc9-3aa6-484c-a2c8-43009e45f1d8");
 const BARTER: &str = record!("9167998d-5cac-47d7-99f2-f38122f7b8e7");
 const KORVOLD: &str = record!("9ae669dd-7e60-4649-b96e-35da28be641a");
 const CRACKLING_DOOM: &str = record!("ee81f37b-2a81-46d7-8d2f-9091123846c4");
+const SOUL_SHATTER: &str = record!("615927c2-3fb0-4e64-a1a7-55fb56de1423");
 
 /// CR 101.4, 603.10a, 701.21a, 903.9a: Tribute to the Wild (APNAP suspend + commander return),
 /// Barter in Blood (fixed count 2 + simultaneous Highborn/Korvold triggers), and Crackling Doom
@@ -116,4 +117,12 @@ fn apnap_filtered_fixed_count_and_greatest_power_sacrifices() {
     check(&g, "zone 4=B");
     exec(&mut g, "recover; pickc 6; req");
     check(&g, "zone 4=G1; zone 6=G2; zone 5=B; zone 7=B");
+
+    // Soul Shatter: each opponent's own greatest mana value; only P2's tie is a choice.
+    mtg_witness::run(
+        &[SOUL_SHATTER],
+        "any; 0H Soul Shatter; 0B Swamp*3; 0B Colossal Dreadmaw; 1B Grizzly Bears; 1B Llanowar Elves; 1B Glorious Anthem; 2B Grizzly Bears*2; 2B Llanowar Elves; 3B Llanowar Elves",
+        "play 0 pay=1,2,3 prio; choice; chk offer_objs=8,9; recover; pickc 8; settle",
+        "zone 4=B; zone 5=G1; zone 6=B; zone 7=B; zone 8=G2; zone 9=B; zone 10=B; zone 11=G3",
+    );
 }
