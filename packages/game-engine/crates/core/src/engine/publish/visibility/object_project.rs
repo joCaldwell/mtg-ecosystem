@@ -185,6 +185,75 @@ pub(super) fn project_or_reuse_stored_object(
             stored_history::StoredObject::new(projected)
         });
     }
+    let VisibleObject {
+        faces,
+        face_down,
+        exiled_by,
+        exile_permission,
+        phased_out,
+        entry_selection,
+        entered_this_turn,
+        mana_ability_used,
+        attached_to,
+        attached_player,
+        attachments,
+        keywords,
+        face_down_abilities,
+        protection_qualities,
+        keyword_changes,
+        granted_abilities,
+        statics,
+        gained_abilities,
+        copy_exceptions,
+        restrictions,
+        activation_ban,
+        token,
+        plus_one_counters,
+        loyalty_counters,
+        loyalty_used_this_turn,
+        counters,
+        characteristics,
+        names,
+        marked_damage,
+        attack_ready,
+        handle: _,
+        oracle_id,
+        copied_oracle_id,
+        owner,
+        controller,
+        zone,
+        designations,
+        tapped,
+    } = &old.0.value;
+    let turn_number = txn.state.rules.turn.number;
+    let object_fields_match = *controller == object.controller
+        && *zone == object.zone
+        && *tapped == object.tapped
+        && *attack_ready == object.attack_ready
+        && *face_down == object.face_down.is_some()
+        && *phased_out == object.phased_out.is_some()
+        && *entered_this_turn == (object.battlefield_entry_turn == Some(turn_number))
+        && *loyalty_used_this_turn == (object.loyalty_used_turn == Some(turn_number))
+        && *marked_damage == object.marked_damage
+        && *plus_one_counters == object.plus_one_counters
+        && *loyalty_counters == object.loyalty_counters
+        && *entry_selection
+            == object
+                .entry_selection
+                .as_ref()
+                .map(EntrySelection::to_visible)
+        && *attached_player == object.attached_to.and_then(AttachmentHost::player)
+        && *exile_permission == visible_exile_permission(object)
+        && counters.len() == object.counters.len()
+        && counters
+            .iter()
+            .zip(&object.counters)
+            .all(|(a, b)| a.kind == mtg_view::counter_kind_label(&b.kind) && a.count == b.count);
+    if !object_fields_match {
+        let projected: VisibleObject<HandleId<b'o'>, HandleId<b'e'>> =
+            txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
+        return Ok(stored_history::StoredObject::new(projected));
+    }
     let physical = txn
         .state
         .rules
@@ -192,8 +261,6 @@ pub(super) fn project_or_reuse_stored_object(
         .get(&object.id.card)
         .ok_or("missing object definition")?;
     let core = cached_object_core(txn, object, Some(index), Some(cores))?;
-    let row = &old.0.value;
-    let turn_number = txn.state.rules.turn.number;
     let identified = txn.object_identity_visible(viewer, object);
     let expected_oracle_id: &str = match txn.state.rules.tokens.get(&object.id.card) {
         _ if !identified => "",
@@ -201,91 +268,66 @@ pub(super) fn project_or_reuse_stored_object(
         Some(copy) if !copy.is_token(object) => copy.spec.copied_oracle_id().unwrap_or_default(),
         Some(_) => "",
     };
-    let fast_fields_match =
-        row.owner == physical.owner
-            && row.controller == object.controller
-            && row.zone == object.zone
-            && row.tapped == object.tapped
-            && row.attack_ready == object.attack_ready
-            && row.face_down == object.face_down.is_some()
-            && row.phased_out == object.phased_out.is_some()
-            && row.entered_this_turn == (object.battlefield_entry_turn == Some(turn_number))
-            && row.loyalty_used_this_turn == (object.loyalty_used_turn == Some(turn_number))
-            && row.marked_damage == object.marked_damage
-            && row.plus_one_counters == object.plus_one_counters
-            && row.loyalty_counters == object.loyalty_counters
-            && row.entry_selection
-                == object
-                    .entry_selection
-                    .as_ref()
-                    .map(EntrySelection::to_visible)
-            && row.attached_player == object.attached_to.and_then(AttachmentHost::player)
-            && row.exile_permission == visible_exile_permission(object)
-            && row.oracle_id == expected_oracle_id
-            && row.counters.len() == object.counters.len()
-            && row.counters.iter().zip(&object.counters).all(|(a, b)| {
-                a.kind == mtg_view::counter_kind_label(&b.kind) && a.count == b.count
-            })
-            && row.mana_ability_used == core.mana_ability_used
-            && row.keywords == core.keywords
-            && row.face_down_abilities == core.face_down_abilities
-            && row.protection_qualities == core.protection_qualities
-            && row.keyword_changes == core.keyword_changes
-            && row.statics == core.statics
-            && row.restrictions == core.restrictions
-            && row.activation_ban == core.activation_ban
-            && row.token == core.token
-            && row.designations == core.designations
-            && row.characteristics.as_ref() == Some(&core.characteristics)
-            && (if identified {
-                row.faces == core.faces
-                    && row.names.as_deref() == Some(core.names.as_slice())
-                    && row.copied_oracle_id == core.copied_oracle_id
-                    && row.gained_abilities == core.gained
-                    && row.copy_exceptions == core.copy_exceptions
-            } else {
-                row.faces.is_none()
-                    && row.names.as_deref() == Some(&[][..])
-                    && row.copied_oracle_id.is_none()
-                    && row.gained_abilities.is_empty()
-                    && row.copy_exceptions.is_none()
-            });
+    let fast_fields_match = *owner == physical.owner
+        && *oracle_id == expected_oracle_id
+        && *mana_ability_used == core.mana_ability_used
+        && *keywords == core.keywords
+        && *face_down_abilities == core.face_down_abilities
+        && *protection_qualities == core.protection_qualities
+        && *keyword_changes == core.keyword_changes
+        && *statics == core.statics
+        && *restrictions == core.restrictions
+        && *activation_ban == core.activation_ban
+        && *token == core.token
+        && *designations == core.designations
+        && characteristics.as_ref() == Some(&core.characteristics)
+        && (if identified {
+            *faces == core.faces
+                && names.as_deref() == Some(core.names.as_slice())
+                && *copied_oracle_id == core.copied_oracle_id
+                && *gained_abilities == core.gained
+                && *copy_exceptions == core.copy_exceptions
+        } else {
+            faces.is_none()
+                && names.as_deref() == Some(&[][..])
+                && copied_oracle_id.is_none()
+                && gained_abilities.is_empty()
+                && copy_exceptions.is_none()
+        });
     if fast_fields_match {
         let attached_to_matches = match object
             .attached_to
             .and_then(AttachmentHost::object)
             .filter(|t| txn.current(*t).is_ok())
         {
-            None => row.attached_to.is_none(),
-            Some(host_id) => {
-                row.attached_to.as_ref() == Some(txn.object_handle_id(viewer, host_id)?)
-            }
+            None => attached_to.is_none(),
+            Some(host_id) => attached_to.as_ref() == Some(txn.object_handle_id(viewer, host_id)?),
         };
         let attachments_match = match index.attachments.get(&object.id) {
-            None => row.attachments.is_empty(),
-            Some(ids) if ids.len() != row.attachments.len() => false,
+            None => attachments.is_empty(),
+            Some(ids) if ids.len() != attachments.len() => false,
             Some(ids) => {
                 let mut handles = Vec::with_capacity(ids.len());
                 for &id in ids {
                     handles.push(txn.object_handle_id(viewer, id)?.clone());
                 }
                 handles.sort_unstable();
-                row.attachments == handles
+                *attachments == handles
             }
         };
         let exiled_by_matches =
             if object.zone == Zone::Exile && object.face_down.is_none() && identified {
                 match txn.readable_link_source(object.id) {
-                    None => row.exiled_by.is_none(),
-                    Some(src) => row.exiled_by.as_ref() == Some(txn.object_handle_id(viewer, src)?),
+                    None => exiled_by.is_none(),
+                    Some(src) => exiled_by.as_ref() == Some(txn.object_handle_id(viewer, src)?),
                 }
             } else {
-                row.exiled_by.is_none()
+                exiled_by.is_none()
             };
         let granted_match = if core.granted.is_empty() {
-            row.granted_abilities.is_empty()
+            granted_abilities.is_empty()
         } else {
-            row.granted_abilities.len() == core.granted.len() && {
+            granted_abilities.len() == core.granted.len() && {
                 let handle = |id| txn.object_handle_id(viewer, id).cloned();
                 let effect_handle = |key: EffectKey| txn.effect_handle_id(viewer, &key).cloned();
                 let mut offered = core
@@ -299,17 +341,26 @@ pub(super) fn project_or_reuse_stored_object(
                 ability_layers::order_grant_offers(txn, &mut offered, |(grant, id, _)| {
                     Some((*grant, id.grantor().cloned()))
                 });
-                row.granted_abilities
+                granted_abilities
                     .iter()
                     .zip(offered)
                     .all(|(existing, (_, id, meta))| {
-                        existing.id == id
-                            && existing.kind == meta.kind
-                            && existing.text == meta.text
-                            && existing.grantor_oracle_id == meta.grantor_oracle_id
-                            && existing.grantor_face == meta.grantor_face
-                            && existing.mana_reads_pt == meta.mana_reads_pt
-                            && existing.mana_tap_trigger == meta.mana_tap_trigger
+                        let mtg_view::VisibleGrantedAbility {
+                            id: existing_id,
+                            kind,
+                            text,
+                            grantor_oracle_id,
+                            grantor_face,
+                            mana_reads_pt,
+                            mana_tap_trigger,
+                        } = existing;
+                        *existing_id == id
+                            && *kind == meta.kind
+                            && *text == meta.text
+                            && *grantor_oracle_id == meta.grantor_oracle_id
+                            && *grantor_face == meta.grantor_face
+                            && *mana_reads_pt == meta.mana_reads_pt
+                            && *mana_tap_trigger == meta.mana_tap_trigger
                     })
             }
         };

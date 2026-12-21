@@ -1490,6 +1490,7 @@ fn fact_definition<'txn>(
 }
 /// The immutable physical card or generated token definition, which no
 /// copy effect changes. Read only through the doors above.
+#[inline]
 fn definition(txn: &RulesTxn, card: CardId) -> Result<&Definition, String> {
     if !txn.state.rules.tokens.is_empty()
         && card.0 >= txn.state.rules.min_token_id()

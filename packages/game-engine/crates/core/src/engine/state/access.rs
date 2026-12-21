@@ -80,6 +80,11 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(crate) fn current_opt(&self, id: ObjectId) -> Option<&Object> {
+        current_opt(self, id)
+    }
+
+    #[inline]
     pub(in crate::engine) fn graveyard(&self, owner: PlayerId) -> &[ObjectId] {
         graveyard(self, owner)
     }
@@ -267,16 +272,18 @@ fn card_owner(txn: &RulesTxn, card: CardId) -> Option<PlayerId> {
     }
     txn.state.rules.cards.get(&card).map(|c| c.owner)
 }
+#[inline]
 fn current(txn: &RulesTxn, id: ObjectId) -> Result<&Object, RuleError> {
-    txn.state
-        .rules
-        .objects
-        .get(&id.card)
-        .filter(|o| o.id == id)
-        .ok_or_else(|| "stale or absent object incarnation".into())
+    current_opt(txn, id).ok_or_else(|| "stale or absent object incarnation".into())
 }
+#[inline]
+fn current_opt(txn: &RulesTxn, id: ObjectId) -> Option<&Object> {
+    txn.state.rules.objects.get(&id.card).filter(|o| o.id == id)
+}
+#[inline]
 fn is_battlefield_object(txn: &RulesTxn, id: ObjectId) -> bool {
-    txn.current(id).is_ok_and(|o| o.present_on_battlefield())
+    txn.current_opt(id)
+        .is_some_and(|o| o.present_on_battlefield())
 }
 fn is_battlefield_creature(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
     if !txn.is_battlefield_object(id) {
