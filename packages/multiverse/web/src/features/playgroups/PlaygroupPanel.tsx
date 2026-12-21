@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { api, errorWords, type FeedItem, type Playgroup } from "../../api/client.ts";
+import { api, ApiError, errorWords, type FeedItem, type Playgroup } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useInbox } from "../../app/Inbox.tsx";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { APP_TITLE, href, navigate } from "../../app/routes.ts";
 import { ago } from "../../domain/time.ts";
 import { Avatar, DeckCard, DeckGrid, DeckArt } from "../../mtg/index.ts";
-import { Button, ButtonLink, ConfirmDialog, EmptyState, ErrorLine, ErrorPanel, Loading, Menu, type MenuItem, Page, Stack, Tabs, Text, Toolbar, ToolbarSeparator, useToast } from "../../ui/index.ts";
+import { Button, ButtonLink, ConfirmDialog, EmptyState, ErrorLine, ErrorPanel, Icon, Loading, Menu, type MenuItem, Stack, Tabs, Text, Toolbar, ToolbarSeparator, useToast } from "../../ui/index.ts";
 import { ReportDialog, type ReportTarget } from "../safety/SafetyMenu.tsx";
 import { Chat } from "./Chat.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
@@ -17,16 +17,21 @@ import styles from "./Playgroups.module.css";
 
 type Open = "invite" | "edit" | "leave" | { remove: string } | { report: ReportTarget } | null;
 
-export function PlaygroupPage({ id }: { id: number }) {
-  const query = useQuery(() => api.playgroup(id), [id], { resources: ["playgroups"] });
+export function PlaygroupPanel({ id }: { id: number }) {
+  const query = useQuery(async () => {
+    try { return await api.playgroup(id); }
+    catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) throw error;
+      error.shown = true;
+      return { playgroup: null };
+    }
+  }, [id], { resources: ["playgroups"] });
   const group = query.data?.playgroup;
-  if (query.error && (!group || /no playgroup/i.test(query.error))) {
-    const missing = /no playgroup/i.test(query.error);
-    return <Page>{missing ? <EmptyState heading="h1" icon="people" title="You're not in this playgroup" action={<ButtonLink href={href({ page: "playgroups" })}>Your playgroups</ButtonLink>} />
-      : <ErrorPanel heading="h1" title="Couldn't load this playgroup" onRetry={query.reload}>{query.error}</ErrorPanel>}</Page>;
-  }
-  if (!group) return <Page><Loading /></Page>;
-  return <Page><Group group={group} reload={query.reload} /></Page>;
+  if (group === null) return <EmptyState heading="h1" icon="people" title="You're not in this playgroup"
+    action={<ButtonLink href={href({ page: "playgroups" })}>Your playgroups</ButtonLink>} />;
+  if (query.error && !group) return <ErrorPanel heading="h1" title="Couldn't load this playgroup" onRetry={query.reload}>{query.error}</ErrorPanel>;
+  if (!group) return <Loading />;
+  return <Group group={group} reload={query.reload} />;
 }
 
 function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
@@ -69,11 +74,16 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
   ];
   const others = group.members.length - 1;
   const identity = <div className={styles.who}>
-    <h1 id="playgroup-title">{group.name}</h1>
-    <p className={styles.meta}>{others ? `${group.members.length} members` : "1 member"} · {group.is_owner ? "You own this group" : `Hosted by ${group.owner}`}</p>
+    <div className={styles.identity}>
+      <h1 id="playgroup-title">{group.name}</h1>
+      <p className={styles.meta}>
+        <span><Icon name="people" />{others ? `${group.members.length} members` : "1 member"}</span>
+        {group.is_owner ? "You own this group" : `Hosted by ${group.owner}`}
+      </p>
+    </div>
     <Toolbar label="Playgroup actions" className={styles.actions}>
-      <Button size={size} variant="primary" onClick={() => setOpen("invite")}>Invite</Button>
-      <ButtonLink size={size} variant="ghost" href={href({ page: "play" })}>Play vs bots</ButtonLink>
+      <Button size={size} variant="primary" icon={<Icon name="plus" />} onClick={() => setOpen("invite")}>Invite</Button>
+      <ButtonLink size={size} variant="ghost" icon={<Icon name="play" />} href={href({ page: "play" })}>Play vs bots</ButtonLink>
       <ToolbarSeparator />
       <Menu icon="more" label="More" variant="ghost" size={size} align="end" items={menu} />
     </Toolbar>
