@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PlayCard, PlayManaChoice } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { adviceAt, announce, autoPayState, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paymentSources, paymentStack, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type Pilot, type PlannedMana, type Production } from '../../decisions/payment.ts';
+import { adviceAt, announce, autoPayState, finishAnswer, hybridPick, hybridToken, loadAdvice, optionCostText, paymentAnchor, anchorKey, paymentSources, productions, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type Pilot, type PlannedMana, type Production } from '../../decisions/payment.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import type { View } from '../../presentation/live-printings.ts';
@@ -37,7 +37,9 @@ export function useLivePayment({
   const { exchange, hostStops, hostKey, hostSent, topEntry } = autopilot;
   const sources = useMemo(() => asked ? paymentSources(asked) : null, [asked]);
   const production = explanation?.production;
-  const payStack = asked && !production ? paymentStack(asked, view) : null;
+  const payAnchor = asked && !production ? paymentAnchor(asked, view) : null;
+  const payKey = anchorKey(payAnchor);
+  const payStack = payAnchor?.anchor === 'stack' ? payAnchor.stack : null;
   const payResolving = !!payStack && !!view.stack.at(-1)?.cast_complete;
   // Paying holds the board still: from the first payment step until the
   // entry is cast (or resolved) or leaves the stack, a permanent tapped for
@@ -54,13 +56,13 @@ export function useLivePayment({
       })) };
   if (payment !== payHeld) setPayHeld(payment);
   const [run, setRun] = useState<AutoPayRun | null>(null);
-  const [note, setNote] = useState<{ readonly stack: string; readonly resolving: boolean; readonly text: string } | null>(null);
+  const [note, setNote] = useState<{ readonly key: string | null; readonly resolving: boolean; readonly text: string } | null>(null);
   const runState = run ? autoPayState(run, request, view) : null;
   const running = runState === 'running' ? run : null;
   // New stops replace the host's auto-pay, so they wait for it to end; this
   // runs before the auto-pay effects below, as it must.
   useSyncHostStops(pilot, autopilot, !!running);
-  const stopRun = (from: AutoPayRun, text: string) => { setRun((now) => now === from ? null : now); setNote({ stack: from.stack, resolving: from.resolving, text }); };
+  const stopRun = (from: AutoPayRun, text: string) => { setRun((now) => now === from ? null : now); setNote({ key: anchorKey(from.anchor), resolving: from.resolving, text }); };
   useEffect(() => {
     if (run && runState === 'stopped') stopRun(run, 'Payment paused');
     else if (run && runState === 'done') setRun(null);
@@ -80,7 +82,7 @@ export function useLivePayment({
   const [edit, setEdit] = useState<{ key: string; picks: Production[] | null; chooser: string | null; from?: string; half?: Production } | null>(null);
   // Lands staged by hand stay staged across a tap reservation's new decision,
   // less any source the reservation took.
-  const carryKey = payStack && produce ? `taps:${payStack}:${payResolving}` : null;
+  const carryKey = payKey && produce ? `taps:${payKey}:${payResolving}` : null;
   if (edit?.from && identity && identity !== edit.from)
     setEdit(edit.key === carryKey ? { key: identity, picks: edit.picks?.filter(p => available.has(p.plan.source)) ?? null, chooser: null } : null);
   const edited = edit?.key === identity || (!!carryKey && edit?.key === carryKey) ? edit : null;
@@ -90,7 +92,7 @@ export function useLivePayment({
   const resetEdit = () => setEdit(null);
   /** Opens a source's outputs on the card, keeping the picks staged now. */
   const openChooser = (id: string) => setEdit((e) => ({ key: identity, picks: e?.key === identity ? e.picks : null, chooser: id }));
-  const equivalent = !!produce?.equivalent && !!payStack && !!pilot && !edited && note?.stack !== payStack;
+  const equivalent = !!produce?.equivalent && !!payKey && !!pilot && !edited && note?.key !== payKey;
   const [adviceRead, setAdviceRead] = useState<AdviceRead | null>(null);
   const [retries, setRetries] = useState(0);
   // The revision of the latest decision's own context.
@@ -99,7 +101,7 @@ export function useLivePayment({
   // changes or the table closes. Core judges the staged plan on the host.
   const stagedPlan = manual.map(p => p.plan);
   const stagedNow = stagedKey(stagedPlan);
-  const adviceFor = current && (payStack || produce) && draft && advise && !run && !equivalent ? draft.context : null;
+  const adviceFor = current && (payKey || produce) && draft && advise && !run && !equivalent ? draft.context : null;
   const adviceKey = adviceFor ? JSON.stringify([adviceFor.revision, adviceFor.token, stagedNow, retries]) : '';
   useEffect(() => adviceFor && advise ? loadAdvice(advise, { revision: adviceFor.revision, token: adviceFor.token, staged: stagedPlan }, setAdviceRead) : undefined, [adviceKey]);
   // Advice for exactly this decision and revision: pending (null), failed,
@@ -179,11 +181,11 @@ export function useLivePayment({
   useEffect(() => {
     if (equivalent && !run && ready && asked && attempted.current !== identity) {
       attempted.current = identity;
-      runPlan({ stack: payStack!, resolving: payResolving, token: asked.token, plan: [], taps: [] }, false);
+      runPlan({ anchor: payAnchor!, resolving: payResolving, token: asked.token, plan: [], taps: [] }, false);
     }
   });
-  // Without a stack entry the server accepts one activation per decision.
-  const commit = (p: Production) => stage(payStack && pilot ? [...manual, p] : [p]);
+  // Without a payment anchor the server accepts one activation per decision.
+  const commit = (p: Production) => stage(payKey && pilot ? [...manual, p] : [p]);
   // CR 107.4e: a production stages once each hybrid symbol has its half;
   // until then the card asks for the next one.
   const commitHalves = (p: Production) => {
@@ -265,13 +267,12 @@ export function useLivePayment({
   });
   const pay = () => {
     if (!ready || !asked) return;
-    if (pilot && payStack) {
+    if (pilot && payAnchor) {
       const proposal = useFill && answered ? staging : null;
-      runPlan({ stack: payStack, resolving: payResolving, token: asked.token,
+      runPlan({ anchor: payAnchor, resolving: payResolving, token: asked.token,
         plan: [...stagedPlan, ...(proposal?.fill ?? [])], taps: proposal?.taps ?? [] }, true);
     } else {
-      // Standalone mana abilities and off-stack costs have no autopilot
-      // anchor. Confirm the atomic activation for the offered source.
+      // Standalone mana abilities have no autopilot anchor. Confirm the atomic activation for the offered source.
       const first = plan[0]?.plan;
       if (first) activate(first);
       else respond(finishAnswer(true));
@@ -282,7 +283,7 @@ export function useLivePayment({
   // the same slot from open, never swallowed by a suggested plan: it finishes
   // mana now. Lands staged by hand turn it into that plan's Continue when one
   // is due, else hold it disabled.
-  const manualRoute = !payStack || !pilot || !advise || readNow === 'failed' || !asked?.cancel;
+  const manualRoute = !payKey || !pilot || !advise || readNow === 'failed' || !asked?.cancel;
   const continuing = (!payer || !!plan.length) && !insufficient && !paid?.covered && !paid?.funding && !chooser &&
     (plan.length ? (answered || !advise) && (manualRoute || offeredAdvice?.advice.kind === 'none' || plan.some(p => !p.mana.length))
       : manualRoute);
@@ -293,7 +294,7 @@ export function useLivePayment({
   const paySpace = ready && produce && !production && payable ? pay : null;
   const staged = running ? plan : manual;
   const tapKey = JSON.stringify(staged.map(p => p.plan.source));
-  const attention = note && note.stack === payStack && note.resolving === payResolving ? note.text : null;
+  const attention = note && note.key === payKey && note.resolving === payResolving ? note.text : null;
   const retryAdvice = !insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null;
 
   return {
