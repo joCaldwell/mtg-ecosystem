@@ -43,7 +43,7 @@ Mockups Josh approved: first run, connect page, Servers page, lobby and join pag
 ## Shape
 
 The game coordinator already drives the native host through `NativeGameAdapter`
-(`packages/game/shared/contracts.ts`): admit, ensure, status, stop, the human-seat
+(`packages/game/shared/contracts.ts`): admit, check a board, ensure, status, stop, the human-seat
 proxy and bootstrap. Phase 1 adds a remote adapter on the site that performs those
 operations over the server's connection, while the downloaded server performs them
 locally with the existing lifecycle, whose worker plays the automated seats. The browser client, table

@@ -6,7 +6,7 @@ Kind: Contract.
 
 - `commander-foundations-v1` hosts its reviewed 25-card pool.
 - `commander-dynamic` admits any Commander deck whose every card executes in the bulk catalog at `catalog/` under the install root (or `MULTIVERSE_CATALOG_DIR`). Its profile identity `catalog_sha256` is that catalog's `manifest.json` digest.
-- A `commander-dynamic` match's catalog is the attached bulk projection of its four admissible decks, checked whole at registry creation; the match, worker and seat catalog digests are that projection's.
+- A `commander-dynamic` match's catalog is the attached bulk projection of its four admissible decks, or of its board's cards, checked whole at registry creation; the match, worker and seat catalog digests are that projection's.
 - Hands and libraries are private to their permitted viewers.
 - Operational limits pause the game and never decide a rules outcome.
 
@@ -14,11 +14,13 @@ Kind: Contract.
 
 `mtg-server admit-client` reads at most 65,536 bytes of strict duplicate-aware JSON on stdin and checks pod/catalog admission of all four seat decks without mutating state. It answers per seat: `admitted` with the deck the game plays, or `rejected`; a `commander-dynamic` rejection carries `inspection` (Rust `DeckInspection`): deck issues and every failing card with its gap codes. A seat sent with `fill` (a bot's precon, `commander-dynamic` only) has each main-deck card that cannot execute replaced by a basic land of its commander's colour identity (Wastes if colourless).
 
+The same command answers `operation: "check_board"` for a hand-built board (Rust `BoardStart`, at most 768 KiB with its request, `commander-dynamic` only): `checked` with every `BoardRefusal`, none meaning it can start. Any other failure is `rejected`, never a refusal.
+
 `mtg-server playable` prints `{profile, catalog_sha256, oracle_ids}`: the Oracle IDs a `commander-dynamic` deck may hold.
 
 ## Product native lifecycle
 
-- `mtg-server lifecycle ROOT` starts/supervises a hosted match from one bounded strict binding line holding the four seat decks (seat 0 the human's). Its ready line names the match catalog digest the seats are bound to.
+- `mtg-server lifecycle ROOT` starts/supervises a hosted match from one bounded strict binding line holding its start: four seat decks or a board (seat 0 the human's). Its ready line names the match catalog digest the seats are bound to.
 - `mtg-server lifecycle-stop ROOT` advances the durable generation and stops the owner cleanly.
 - `mtg-server lifecycle-join ROOT` joins the worker owner.
 - `mtg-server lifecycle-profile PROFILE` reports exact executable pins and, for a reviewed profile, its pod configuration.
