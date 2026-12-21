@@ -618,7 +618,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 payer,
                 payment,
                 node,
-            } if self.counter_payment(payer, payment, node)? => {
+            } if !self.scan && self.counter_payment(payer, payment, node)? => {
                 self.player(payer)?;
                 self.node(node, false)
             }

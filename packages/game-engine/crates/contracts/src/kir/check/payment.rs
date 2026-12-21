@@ -18,10 +18,9 @@ impl Walk<'_, '_> {
             }
             PlayerExpr::Is { .. } => Ok(()),
             // CR 702.21a: the targeting spell or ability has one controller.
-            // The read scan has no event environment and grants no admission.
             PlayerExpr::ControllerOf {
                 object: Ref::EventStackObject,
-            } if payment && (self.scan || self.targeting_event()) => Ok(()),
+            } if payment && self.targeting_event() => Ok(()),
             _ => unaudited("optional choice on behalf of another player"),
         }
     }
@@ -70,6 +69,17 @@ impl Walk<'_, '_> {
         in_control: bool,
     ) -> Result<(), KirError> {
         self.control_player(payer, true)?;
+        // A scan has no target list or event to judge the decider against.
+        // Both ordinary and counter payments read the payer, any variable
+        // price and the child. Reflexive children keep their own event scope.
+        if self.scan {
+            match payment {
+                ResolutionCost::Mana { cost } => self.amount(&cost.generic)?,
+                ResolutionCost::PayLife { amount } => self.amount(amount)?,
+                _ => {}
+            }
+            return self.control_body(body, true);
+        }
         // CR 603.12: "When you do" after this payment is its
         // reflexive trigger, created by the decision to pay.
         let reflexive = match node {
@@ -193,7 +203,7 @@ impl Walk<'_, '_> {
             _ => return unaudited("unsupported resolution payment"),
         }
         match reflexive {
-            Some(Node::Reflexive { program, .. }) if !self.scan => {
+            Some(Node::Reflexive { program, .. }) => {
                 let children = resolution_trigger_instructions(program)?;
                 // CR 603.12, 608.2h: a sacrifice payment is the
                 // body's event; its sacrificed permanent is that

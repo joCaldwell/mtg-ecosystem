@@ -29,7 +29,7 @@ impl VerbDesc for MoveZone {
                     object: Ref::Source,
                 },
                 to: Destination::OwnerLibraryShuffled | Destination::Exile { .. },
-            } if walk.env.context == Context::Spell => Ok(()),
+            } if !walk.scan && walk.env.context == Context::Spell => Ok(()),
             Verb::Move {
                 what:
                     SetExpr::One {

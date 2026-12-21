@@ -120,7 +120,7 @@ impl Walk<'_, '_> {
     }
 
     fn stack_operand(&mut self, what: &Ref) -> Result<(), KirError> {
-        if *what == Ref::Source && self.env.context == Context::Spell {
+        if !self.scan && *what == Ref::Source && self.env.context == Context::Spell {
             return Ok(());
         }
         self.expect(what, &[RefKind::StackObject], "stack object")
@@ -207,10 +207,9 @@ impl Walk<'_, '_> {
         if object != what
             || !cost.colored.is_empty()
             || !cost.hybrid_mana.is_empty()
-            || (!self.scan
-                && !self
-                    .domain(*slot)?
-                    .stack_allows(crate::StackTargetClass::Spell))
+            || !self
+                .domain(*slot)?
+                .stack_allows(crate::StackTargetClass::Spell)
         {
             return Ok(false);
         }

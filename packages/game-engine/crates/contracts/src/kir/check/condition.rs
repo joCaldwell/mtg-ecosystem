@@ -149,7 +149,8 @@ impl Walk<'_, '_> {
             // CR 400.7d: the mana-symbol comparison reads the cast that
             // became this exact source, even in the trigger's resolving body.
             Cond::Compare { .. }
-                if self.env.context == Context::Triggered
+                if !self.scan
+                    && self.env.context == Context::Triggered
                     && self
                         .env
                         .event
@@ -162,7 +163,8 @@ impl Walk<'_, '_> {
             // CR 601.2h, 608.2h: the payment of a cast trigger's event spell,
             // read at resolution even after that spell left the stack.
             Cond::Compare { .. }
-                if self.env.context == Context::Triggered
+                if !self.scan
+                    && self.env.context == Context::Triggered
                     && self.env.event.is_some_and(|event| {
                         matches!(event, EventPattern::Cast { .. }) && !event.casts_source()
                     })

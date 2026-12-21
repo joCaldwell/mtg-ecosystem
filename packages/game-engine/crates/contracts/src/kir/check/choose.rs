@@ -438,6 +438,7 @@ impl Walk<'_, '_> {
                     zone: ZoneExpr::Battlefield,
                     filter,
                 } = from
+                    && !self.scan
                     && (chooser.is_target() || self.supplies_event_player(chooser))
                     && filter.0.iter().any(
                         |atom| matches!(atom, Atom::ControlledBy { player } if player == chooser),
@@ -446,9 +447,7 @@ impl Walk<'_, '_> {
                     // CR 608.2d: the named player chooses among permanents
                     // they control, read in the same frame as the choice.
                     self.set(from)?;
-                    if !self.scan {
-                        self.resolving_board_filter(filter, false, &self.bound)?;
-                    }
+                    self.resolving_board_filter(filter, false, &self.bound)?;
                 } else {
                     self.control_set(from)?;
                 }
