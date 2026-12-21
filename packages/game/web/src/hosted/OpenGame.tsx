@@ -48,7 +48,7 @@ export function OpenGame({ host, game, deckName, onChanged }: {
     <div className={styles.text}>
       <h2 id="open-game-title">{stopping ? "Your last game is still stopping" : deckName ?? status}</h2>
       {stopping ? <p>You can start a new game in a moment.</p> :
-        deckName !== undefined && <p>{deckName === null ? "Deck unavailable" : status}</p>}
+        deckName !== undefined && <p>{deckName === null ? "Deck unavailable" : status}{game.bots === null && " · From a playtest"}</p>}
     </div>
     <Toolbar label="Current game">
       {stopping ? <Button onClick={onChanged}>Check again</Button> : <>

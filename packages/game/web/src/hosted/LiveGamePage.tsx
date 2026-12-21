@@ -100,13 +100,14 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   const { api, ApiError } = host;
   const { Button, ButtonLink, ErrorLine, ErrorPanel, ConfirmDialog } = host.ui;
   const [attempt, setAttempt] = useState(0);
-  const [ending, setEnding] = useState<{ busy: boolean; error?: string } | null>(null);
+  const [ending, setEnding] = useState<{ busy: boolean; error?: string; rulesOff?: boolean } | null>(null);
   const [resuming, setResuming] = useState<{ busy: boolean; error?: string } | null>(null);
   const [grant, setGrant] = useState<Grant | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
   const resumedLaunch = useRef<StashedLaunch | null>(null);
   useEffect(() => host.startRequestBudget?.(), [gameId, host.startRequestBudget]);
-  useEffect(() => () => { resumedLaunch.current = null; }, []);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; resumedLaunch.current = null; }; }, []);
   // The tab keeps a finished game's final table only while it stays on that game.
   const kept = useMemo(() => loadFinalGame(gameId), [gameId]);
   // Put back on mount, so a remount of the same game (StrictMode, lazy swap) keeps it.
@@ -200,16 +201,27 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
       setResuming({ busy: false, error: resumeMessage(result) });
     } catch (error) { setResuming({ busy: false, error: refusalMessage(error) ?? "Couldn't reach your game. Check your connection and try again." }); }
   }
+  // A game begun from a playtest's board leads back to it, which starting left as it was.
+  const playtest = game && game.bots === null ? () => host.navigatePlaytest(game.deck.deck_id) : undefined;
+  const rulesOff = playtest && endable ? () => setEnding({ busy: false, rulesOff: true }) : undefined;
   async function end() {
-    setEnding({ busy: true });
+    const leave = ending?.rulesOff ? playtest : undefined;
+    setEnding({ busy: true, rulesOff: !!leave });
     try {
       const { game: ended } = await api.endGame(gameId);
+      if (!mounted.current) return;
+      if (leave) return leave();
       setSaved({ gameId, attempt, game: ended }); setEnding(null);
-    } catch (error) { setEnding({ busy: false, error: refusalMessage(error) ?? "Couldn't end this game. Check your connection and try again." }); }
+    } catch (error) {
+      if (!mounted.current) return;
+      // Refused because it is already over: nothing is left open behind the player.
+      if (leave && error instanceof ApiError && error.status === 409) return leave();
+      setEnding({ busy: false, rulesOff: !!leave, error: refusalMessage(error) ?? "Couldn't end this game. Check your connection and try again." });
+    }
   }
   // The table's own bar leads back to Play once the session shows.
   const back = { label: "Back to Play", href: host.backHref, go: () => host.navigateBack ? host.navigateBack() : location.assign(host.backHref),
-    ...(endable ? { end: () => setEnding({ busy: false }) } : {}) };
+    ...(endable ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, playtest };
   const showShell = !current?.file && !inactive && !denied && !current?.error;
   // A reload after the end shows the final table this tab kept, read-only.
   const final = kept && !current?.file && game?.state === "completed";
@@ -218,9 +230,11 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
       : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
     {/* Over a table that shows, its bar already says who won: a notice would only push the board down. */}
     {inactive && <section className={!current?.file && !final ? styles.summary : game.state === "completed" ? styles.hidden : styles.notice} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.pause === "rule_fault" ? "Game stopped" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
-      {(game.state === "paused" || !current?.file && endable) && <div className={styles.actions}>
+      {(game.state === "paused" || !current?.file && (endable || playtest)) && <div className={styles.actions}>
         {game.state === "paused" && game.pause !== "rule_fault" && <Button variant="primary" disabled={resuming?.busy === true} onClick={() => void resume()}>{resuming?.busy ? "Resuming…" : "Resume"}</Button>}
         {!current?.file && endable && <Button disabled={resuming?.busy === true} onClick={() => setEnding({ busy: false })}>End game</Button>}
+        {rulesOff ? <Button disabled={resuming?.busy === true} onClick={rulesOff}>Switch rules off, go back</Button>
+          : playtest && <Button onClick={playtest}>Back to playtest</Button>}
       </div>}
       {resuming?.error && <ErrorLine>{resuming.error}</ErrorLine>}</section>}
     {/* An open table says itself that it is reconnecting. */}
@@ -237,8 +251,8 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
         {denied ? <ErrorPanel title="This game is no longer available" onRetry={retry}>It may have been removed from your account.</ErrorPanel>
           : <ErrorPanel title="Couldn't open this game" onRetry={retry}>{current?.error}</ErrorPanel>}
       </div>}
-    {ending && <ConfirmDialog title="End this game?" tone="danger" confirmLabel="End game" busy={ending.busy} onClose={() => setEnding(null)} onConfirm={() => void end()}>
-      It ends without a result.
+    {ending && <ConfirmDialog title={ending.rulesOff ? "Switch the rules off?" : "End this game?"} tone="danger" confirmLabel={ending.rulesOff ? "End game, go back" : "End game"} busy={ending.busy} onClose={() => setEnding(null)} onConfirm={() => void end()}>
+      {ending.rulesOff ? "This game ends and can't be resumed. Your playtest opens as you left it." : "It ends without a result."}
       {ending.error && <ErrorLine>{ending.error}</ErrorLine>}
     </ConfirmDialog>}
   </div>;

@@ -29,7 +29,7 @@ function text(value: any): string {
   if (Array.isArray(value)) return value.map(text).join(" ");
   return value?.props ? text(value.props.children) : typeof value === "string" ? value : "";
 }
-function rig(boot = true, final: unknown = null) {
+function rig(boot = true, final: unknown = null, host: Record<string, unknown> = {}) {
   const forgotten: string[] = [];
   const slots: any[] = [], reads: ReturnType<typeof deferred>[] = [], grants: ReturnType<typeof deferred>[] = [];
   const timers = new Map<number, { at: number; run: () => void }>();
@@ -107,8 +107,8 @@ function rig(boot = true, final: unknown = null) {
   const render = () => {
     cursor = 0;
     const view = exported.LiveGamePage({ gameId, host: {
-      api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; } }, ApiError,
-      backHref: "/play", startRequestBudget, ui: Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])),
+      api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame }, ApiError, ...host,
+      backHref: "/play", startRequestBudget, ui: Object.fromEntries(["Button", "ButtonLink", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])),
     } });
     flushEffects(); return view;
   };
@@ -152,6 +152,23 @@ test("durable outcomes disable only commands; transport failure does not invent 
     assert.equal(session.props.stopped, "You win");
     assert.equal(session.props.bootstrapFile, originalFile, "Result updates preserve the independent session/journal lifetime");
     assert.equal(r.timers.size, 0);
+  } finally { r.stop(); }
+});
+test("switching the rules off opens the playtest only once the game has ended; a game from decks has no such way", async () => {
+  const went: number[] = [], ends: ReturnType<typeof deferred>[] = [];
+  const r = rig(true, null, { endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id) });
+  const find = (type: string) => elements(r.render()).find(node => node.type === type);
+  const read = async (state: string, bots: unknown = null) => { const { game } = r.status(state); r.reads.at(-1)!.resolve({ game: { ...game, bots, deck: { deck_id: 7 } } }); await flush(); };
+  try {
+    r.grants[0]!.resolve({ bootstrap_file: "{}" }); await read("active", []);
+    assert.equal(find("GameSession")!.props.back.rulesOff, undefined);
+    r.nextPoll(); await read("active");
+    find("GameSession")!.props.back.rulesOff();
+    find("ConfirmDialog")!.props.onConfirm(); ends[0]!.reject(new Error("network")); await flush();
+    assert.match(text(find("ConfirmDialog")), /Couldn't end this game/);
+    assert.deepEqual(went, []);
+    find("ConfirmDialog")!.props.onConfirm(); ends[1]!.resolve(r.status("interrupted")); await flush();
+    assert.deepEqual(went, [7]);
   } finally { r.stop(); }
 });
 test("a reload of a finished game shows the final table this tab kept, read-only, until the tab leaves it", async () => {
