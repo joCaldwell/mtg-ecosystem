@@ -91,7 +91,7 @@ fn exiled_cards_of_any_owner_are_played_with_mana_of_any_kind() {
             // CR 111.7: an exiled token ceases to exist, so there is nothing to permit.
             "Hurl Through Hell recasts an opponent's creature but not a token",
             &[HURL, ALARM],
-            "0H Hurl Through Hell*2; 0H Raise the Alarm; 1B Grizzly Bears; 0B Mountain*8; 0B Swamp*2; 0B Plains*2; libs Island*6",
+            "any; 0H Hurl Through Hell*2; 0H Raise the Alarm; 1B Grizzly Bears; 0B Mountain*8; 0B Swamp*2; 0B Plains*2; libs Island*6",
             "play 0 t=3 pay=4,5,6,12; restore; cast 3; pay 7,8; settle; play 2 pay=14,15; play 1 t=T0 pay=9,10,11,13; restore; recover",
             "zone 3=B; ctrl 3=0; exile=0",
         ),
