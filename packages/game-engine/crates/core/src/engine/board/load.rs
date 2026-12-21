@@ -195,6 +195,7 @@ fn load_permanent(
     object.attack_ready = facts.ready;
     object.control_upkeeps = Some(PAST_UPKEEPS - u64::from(facts.ready));
     object.tapped = facts.tapped;
+    object.entry_selection = facts.remembered.clone();
     object.marked_damage = facts.damage.clone();
     let mut goaders = facts.goaded_by.clone();
     goaders.sort_unstable();
