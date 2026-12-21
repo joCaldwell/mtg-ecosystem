@@ -151,6 +151,11 @@ export function playsDeck(view: PlaytestView, seat: number): boolean {
   const o = opponentsOf(view)[seat - 1];
   return !!o?.deck && o.defeated_turn === null;
 }
+/** The seat whose turn it is as table focus: null for you, or for a board-only seat. */
+export function activeSide(view: PlaytestView): string | null {
+  const active = view.session.frame.active ?? 0;
+  return active && playsDeck(view, active) ? seatId(active) : null;
+}
 /** A player's own state, the same shape for you and for an opponent. */
 export function playerState(view: PlaytestView, seat: number) {
   const f = view.session.frame;
@@ -295,7 +300,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // On the stack it wears its controller's colour; you are seat 0.
       ...(zone === "stack" ? { onStack: { tone: obj.controller, controller: seatName(view, obj.controller), ...(obj.ability ? { ability: true } : {}),
         // A copied ability says so, as a live spell copy does (CR 707.10).
-        ...(obj.ability?.copy || obj.copy ? { copy: true, lines: ["Copy"] } : {}),
+        ...(obj.ability?.copy || obj.copy ? { copy: true } : {}),
+        lines: [...(obj.ability?.copy || obj.copy ? ["Copy"] : []), ...(obj.modes ?? []).map((mode) => `Mode: ${mode}`)],
         ...(obj.ability ? { kind: obj.ability.kind === "activated" ? "ability" as const : "trigger" as const } : {}),
         ...(obj.targets ? { targets: obj.targets.map(stackTarget) } : {}) } } : {}),
     };

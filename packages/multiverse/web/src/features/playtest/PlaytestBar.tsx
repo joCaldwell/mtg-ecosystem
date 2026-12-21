@@ -48,6 +48,8 @@ export interface TableBarProps {
   view: PlaytestView;
   /** Set to open the Game menu at a point, as a right-click on the table does. */
   gameMenuAt?: RefObject<((x: number, y: number) => void) | null>;
+  /** How many effects the Effects panel lists. */
+  effects: number;
   commanders: readonly DeckCard[];
   /** The saved deck's revision, against the one the test began with. */
   deckRevision: number;
@@ -112,7 +114,7 @@ export function PlaytestBar(p: TableBarProps) {
         onClick={() => p.onDrawer(p.drawer === "notes" ? null : "notes")} />
       <TableBarButton icon="log" label="Log" aria-pressed={p.drawer === "log"}
         onClick={() => p.onDrawer(p.drawer === "log" ? null : "log")} />
-      <TableBarButton icon="sparkle" label={`Effects: ${f.effects?.length ?? 0}`} title="Effects" badge={f.effects?.length || undefined}
+      <TableBarButton icon="sparkle" label={`Effects: ${p.effects}`} title="Effects" badge={p.effects || undefined}
         aria-pressed={p.drawer === "effects"} onClick={() => p.onDrawer(p.drawer === "effects" ? null : "effects")} />
       <TableBarRule />
       <Settings {...p} />

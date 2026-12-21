@@ -131,8 +131,8 @@ export function useLiveStage({
   const galleryCopies = useMemo(() => new Map([...galleryGroups.values()].flatMap((ids) => ids.map((id) => [id, ids] as const))), [galleryGroups]);
   // A search, or five or more off-table candidates. The candidates' zone when
   // they share one: a searched library shows every card core lets the viewer
-  // see in it, those it does not offer dimmed; a public pile in its own
-  // order. Named by the zone and its owner.
+  // see in it, those it does not offer dimmed, as does another player's
+  // revealed hand; a public pile in its own order. Named by the zone and its owner.
   const searching = asked?.reason.reason === 'search_library';
   const galleryShown = useMemo(() => {
     if (!galleryIds.length || (!searching && galleryIds.length < GALLERY_FROM)) return null;
@@ -140,11 +140,12 @@ export function useLiveStage({
     const homes = new Set(galleryIds.map((id) => { const o = view.objects.find((x) => x.handle === id); return o ? homeOf(o) : ''; }));
     const home = homes.size === 1 ? [...homes][0]! : '';
     const pile = home ? allPiles.find((p) => p.id === home) : undefined;
-    const shown = !pile ? galleryIds.map((id) => cardAt(id)!)
+    const hand = home.endsWith(':hand') ? home.slice(0, -':hand'.length) : null;
+    const shown = !pile && !hand ? galleryIds.map((id) => cardAt(id)!)
       // A library's browse list holds backs; a decision shows core's objects.
       : (home.endsWith('library') ? undefined : pileCards.get(home)) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
     const tucked = new Set([...galleryGroups.values()].flatMap((ids) => ids.slice(0, -1)));
-    return { title: pile ? pileTitle(pile) : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
+    return { title: pile ? pileTitle(pile) : hand ? `${chipNames.get(hand) ?? 'Seat'}, Hand` : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
       cards: tucked.size ? shown.filter((card) => !tucked.has(card.id)) : shown };
   }, [galleryIds, galleryGroups, searching, pileCards, view, chipNames, cards]);
   const galleryOn = !!galleryShown;
@@ -167,7 +168,7 @@ export function useLiveStage({
         ? <CenterStage key={identity} title={stageTitle} source={stageSource} detail={stageDetail} card={(id) => cardAt(id)!} busy={!current || !!carried}
           rows={onStage.rows} grouped={!!onStage.piles} placement={shelved.placement} onChange={(placement) => setShelf({ ...shelved, placement })} />
         : <CenterStage key={identity} title={stageTitle} source={stageSource} detail={stageDetail} card={(id) => cardAt(id)!} busy={!current || !!carried} {...onStage.piles}
-          choose={{ ids: onStage.ids, max: onStage.max, chosen: shelved.chosen, onChoose: (chosen) => setShelf({ ...shelved, chosen }) }} /> }
+          choose={{ ids: onStage.ids, off: onStage.off, max: onStage.max, chosen: shelved.chosen, onChoose: (chosen) => setShelf({ ...shelved, chosen }) }} /> }
     : stackStage ?? (galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null);
 
   return {
