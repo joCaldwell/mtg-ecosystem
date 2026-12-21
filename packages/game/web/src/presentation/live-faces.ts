@@ -1,4 +1,4 @@
-import { counterBadge, EXILED_FACE_DOWN, facePair } from '@multiverse/game-ui/badges';
+import { counterBadge, EXILED_FACE_DOWN, facePair, fusedHalves } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayDoor, PlayFace } from '@multiverse/game-ui';
 import { protectionText } from './live-effects.ts';
 import { departedToken, printedFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleObject } from './live-printings.ts';
@@ -180,15 +180,9 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
     const manaCost = pair.face.manaCost === null ? null : doors.flatMap((f) => f.mana_cost ? [f.mana_cost] : []).join(' // ') || null;
     return { ...pair, face: { ...pair.face, name: doors.map((f) => f.name).join(' // ') || 'Locked Room', manaCost, text } };
   }
-  const name = card.faces.map((f) => f.name).join(' // ');
+  const { name, manaCost, text } = fusedHalves(card.faces.map((f) => ({ name: f.name, manaCost: f.mana_cost ?? null, text: f.oracle_text ?? null })));
   if (faces.active_face !== 'fused') return { ...pair, face: { ...pair.face, name } };
-  // Fused, it does both halves' text: each half's own lines, then the lines they share (the Fuse reminder) once.
-  const rows = card.faces.map((f) => (f.oracle_text ?? '').split('\n').filter(Boolean));
-  const shared = rows[0]!.filter((line) => rows.every((r) => r.includes(line)));
-  const text = [...rows.flatMap((r) => r.filter((line) => !shared.includes(line))), ...shared].join('\n');
-  // Both halves' printed costs side by side, each half's symbols kept apart (CR 709.4b), never summed.
-  const manaCost = pair.face.manaCost === null ? null : card.faces.flatMap((f) => f.mana_cost ? [f.mana_cost] : []).join(' // ') || null;
-  return { ...pair, face: { ...pair.face, name, manaCost, text: exceptedText(text, object.copy_exceptions) } };
+  return { ...pair, face: { ...pair.face, name, manaCost: pair.face.manaCost === null ? null : manaCost, text: exceptedText(text, object.copy_exceptions) } };
 }
 
 type CopyExceptions = VisibleObject['copy_exceptions'];
