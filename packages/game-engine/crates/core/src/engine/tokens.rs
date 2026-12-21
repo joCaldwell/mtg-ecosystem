@@ -136,8 +136,8 @@ pub enum TokenTemplate {
     /// ([`RulesTxn::copied_oracle_id`]); display only (CR 203.1).
     TokenCopy {
         original: ObjectId,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        original_face_down: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        original_face_down: Option<FaceDown>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         original_copy: Option<CopiedValues>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -381,7 +381,7 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
         let live = txn.current(original)?;
         return view(
             txn.copiable_values(CopiableView::Live(original))?,
-            live.face_down.is_some(),
+            live.face_down,
             txn.effective_copy(live).cloned(),
         );
     }
@@ -394,7 +394,7 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
         if facts.object != original {
             return Err("token copy source facts name another object".into());
         }
-        (facts.transforms, facts.face_down.is_some(), facts.copy)
+        (facts.transforms, facts.face_down, facts.copy)
     } else {
         let last = txn
             .state
@@ -425,7 +425,7 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
 pub(super) struct TokenCopyView {
     pub(super) definition: Definition,
     pub(super) face: CardFace,
-    pub(super) face_down: bool,
+    pub(super) face_down: Option<FaceDown>,
     pub(super) copy: Option<CopiedValues>,
     pub(super) copied_oracle_id: Option<String>,
 }
@@ -1202,7 +1202,7 @@ fn apply_token_creation(
                 view.copied_oracle_id,
             )
         }
-        None => (None, CardFace::Front, false, None, None),
+        None => (None, CardFace::Front, None, None, None),
     };
     let mut objects = Vec::new();
     let mut attackers = Vec::new();
@@ -1473,7 +1473,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                             Some(prior) => {
                                 original.card.0 < id.0
                                     && original.incarnation == u32::from(prior.is_copy())
-                                    && !*original_face_down
+                                    && original_face_down.is_none()
                             }
                             None => {
                                 txn.prepared
@@ -1484,7 +1484,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                                     && txn.state.rules.objects.get(&original.card).is_some_and(
                                         |object| original.incarnation <= object.id.incarnation,
                                     )
-                                    && (!*original_face_down
+                                    && (original_face_down.is_none()
                                         || original.face == CardFace::Front
                                             && txn.state.rules.objects.get(id).is_none_or(
                                                 |token| token.id.face == CardFace::Front,
@@ -1563,7 +1563,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                         || txn.state.rules.history.records.iter().any(|row| {
                             matches!(&row.fact, history_query::HistoryFact::Cast { cast }
                                     if cast.spell.object == Some(*original)
-                                        && cast.spell.face_down != *original_face_down)
+                                        && cast.spell.face_down.is_some() != *original_face_down)
                         })
                     {
                         return Err("snapshot spell copy provenance invariant".into());

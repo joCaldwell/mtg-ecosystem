@@ -74,11 +74,18 @@ impl PermissionCost {
             && chosen <= 1
     }
 
+    /// CR 702.34a, 118.9: flashback for the recipient's own mana cost.
+    pub fn granted_flashback() -> Self {
+        Self {
+            alternative: Some(PermissionMana::OwnManaCost),
+            terms: vec![],
+            exile_on_leave: true,
+        }
+    }
+
     /// CR 702.34a: the granted flashback, "equal to that card's mana cost".
     pub fn own_mana_flashback(&self) -> bool {
-        self.alternative == Some(PermissionMana::OwnManaCost)
-            && self.exile_on_leave
-            && self.terms.is_empty()
+        *self == Self::granted_flashback()
     }
 }
 

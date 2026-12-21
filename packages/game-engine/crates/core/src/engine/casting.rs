@@ -469,12 +469,11 @@ impl RulesTxn {
         &self,
         what: &SetExpr,
         player: PlayerId,
-        zone: PlayZone,
-        objects: &[ObjectId],
-        filter: Option<&Pred>,
+        kind: &ResolvedEffectKind,
+        printed_cost: Option<&PermissionCost>,
         live: bool,
     ) -> bool {
-        valid_play_scope(self, what, player, zone, objects, filter, live)
+        valid_play_scope(self, what, player, kind, printed_cost, live)
     }
 
     /// CR 400.7, 601.2a: validate the authority that named the card's
@@ -680,33 +679,18 @@ fn priority_spell_with_grant(
             .find(|(_, limit)| limit.is_none())
             .map(|(id, _)| id),
         GrantChoice::Printed => None,
-        GrantChoice::Unlimited => {
-            let mut unlimited = txn
-                .play_permissions(player, object, face, false)?
-                .into_iter()
-                .filter_map(|(id, limit)| limit.is_none().then_some(id));
-            let first = unlimited
-                .next()
-                .ok_or_else(|| RuleError::illegal("missing or used play permission"))?;
-            // CR 601.2b: the caster names the permission; an unnamed cast
-            // takes one only when every candidate costs the same.
-            let cost = txn.permission_cost(&first);
-            if unlimited.any(|id| txn.permission_cost(&id) != cost) {
-                return Err(RuleError::illegal(
-                    "graveyard permissions with different costs: name one",
-                ));
-            }
-            Some(first)
+        GrantChoice::Unlimited | GrantChoice::Limited(_) => {
+            let wanted = match grant {
+                GrantChoice::Limited(source) => Some(source),
+                _ => None,
+            };
+            Some(
+                grant_routes(txn, player, object, face)?
+                    .into_iter()
+                    .find_map(|(source, id)| (source == wanted).then_some(id))
+                    .ok_or_else(|| RuleError::illegal("missing or used play permission"))?,
+            )
         }
-        GrantChoice::Limited(wanted) => Some(
-            txn.play_permissions(player, object, face, false)?
-                .into_iter()
-                .find_map(|(id, _)| {
-                    matches!(id, PlayPermissionId::Static { source, .. } if source == wanted)
-                        .then_some(id)
-                })
-                .ok_or_else(|| RuleError::illegal("missing or used play permission"))?,
-        ),
     };
     let ordinary_graveyard =
         matches!(object.zone, Zone::Graveyard { .. }) && play_permission.is_some();
@@ -1688,7 +1672,7 @@ fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermission<'_>> {
         objects,
         filter,
         action,
-        ..
+        cost,
     } = &effect.kind
     else {
         return None;
@@ -1697,9 +1681,20 @@ fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermission<'_>> {
         id: PlayPermissionId::Resolved(effect.id),
         origin: PlayOrigin::Zone(*zone),
         action: *action,
-        scope: filter
-            .as_ref()
-            .map_or(PlayScope::Exact(objects), PlayScope::Filter),
+        scope: if cost.is_some() {
+            // CR 702.34a, 712.6: a captured card can have another face.
+            // Only an instant or sorcery can be the resulting spell.
+            static SPELL: std::sync::LazyLock<Pred> = std::sync::LazyLock::new(|| {
+                Pred(vec![mtg_contracts::kir::Atom::AnyType {
+                    kinds: vec![CardKind::Instant, CardKind::Sorcery],
+                }])
+            });
+            PlayScope::ExactSpell(objects, &SPELL)
+        } else {
+            filter
+                .as_ref()
+                .map_or(PlayScope::Exact(objects), PlayScope::Filter)
+        },
         use_limit: None,
         after_turn: None,
     })
@@ -1874,17 +1869,30 @@ fn static_permissions<'a>(
             _ => None,
         })
 }
-/// CR 118.9, 601.2f-h, 702.34a: the cost of the static graveyard permission
-/// a spell is cast under. A face has at most one graveyard permission
-/// (Executes), so the recorded source key names the rule that admitted it.
+/// CR 118.9, 601.2f-h, 702.34a: the permission chosen at announcement
+/// supplies the alternative cost and determines the spell's departure.
 fn permission_cost<'a>(
     txn: &'a RulesTxn,
     permission: &PlayPermissionId,
 ) -> Option<&'a PermissionCost> {
-    let PlayPermissionId::Static { key, .. } = permission else {
-        return None;
-    };
-    txn.face_definition(*key).ok()?.play_permission_cost()
+    match permission {
+        PlayPermissionId::Static { key, .. } => {
+            txn.face_definition(*key).ok()?.play_permission_cost()
+        }
+        PlayPermissionId::Resolved(id) => {
+            let effect = txn
+                .state
+                .rules
+                .effects
+                .iter()
+                .find(|effect| effect.id == *id)?;
+            let ResolvedEffectKind::PlayPermission { cost, .. } = &effect.kind else {
+                return None;
+            };
+            cost.as_ref()
+        }
+        _ => None,
+    }
 }
 /// CR 601.2f-h: the nonmana terms of a graveyard cast: the printed route's,
 /// or those of the permission it is cast under.
@@ -1961,18 +1969,50 @@ fn valid_play_scope(
     txn: &RulesTxn,
     what: &SetExpr,
     player: PlayerId,
-    zone: PlayZone,
-    objects: &[ObjectId],
-    filter: Option<&Pred>,
+    kind: &ResolvedEffectKind,
+    printed_cost: Option<&PermissionCost>,
     live: bool,
 ) -> bool {
+    let ResolvedEffectKind::PlayPermission {
+        zone,
+        objects,
+        filter,
+        cost,
+        ..
+    } = kind
+    else {
+        return false;
+    };
+    if cost.as_ref() != printed_cost {
+        return false;
+    }
+    let zone = *zone;
     let exact = match what {
         SetExpr::LiveResult { .. } => zone == PlayZone::Exile && !objects.is_empty(),
         SetExpr::One { .. } => zone == PlayZone::OwnGraveyard && objects.len() == 1,
         SetExpr::Matching {
             filter: printed, ..
         } => {
-            return zone == PlayZone::OwnGraveyard && filter == Some(printed) && objects.is_empty();
+            if cost.is_none() {
+                return zone == PlayZone::OwnGraveyard
+                    && filter.as_ref() == Some(printed)
+                    && objects.is_empty();
+            }
+            // CR 400.7, 611.2c, 709.4: a captured card can have moved on.
+            // Check its printed graveyard characteristics, not its current face.
+            zone == PlayZone::OwnGraveyard
+                && !objects.is_empty()
+                && objects.iter().all(|id| {
+                    id.face == CardFace::Front
+                        && txn.card_definition(id.card).is_ok_and(|card| {
+                            crate::query::matches_pred(
+                                &crate::query::CharacteristicsFacts(&card.card_characteristics()),
+                                player,
+                                printed,
+                            )
+                            .is_yes()
+                        })
+                })
         }
         _ => false,
     };
@@ -1980,10 +2020,15 @@ fn valid_play_scope(
         && filter.is_none()
         && objects.windows(2).all(|pair| pair[0] < pair[1])
         && objects.iter().all(|id| {
-            (!live
-                || txn
-                    .current(*id)
-                    .is_ok_and(|object| object.zone == RulesTxn::play_origin(zone, player)))
+            let valid_incarnation = if !live && cost.is_none() {
+                true
+            } else {
+                txn.state.rules.objects.get(&id.card).is_some_and(|object| {
+                    (!live && id.incarnation < object.id.incarnation)
+                        || (object.id == *id && object.zone == RulesTxn::play_origin(zone, player))
+                })
+            };
+            valid_incarnation
                 && !txn.state.rules.tokens.contains_key(&id.card)
                 && txn
                     .state
@@ -2126,6 +2171,46 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
     };
     permission.map_or(Ok(false), admits)
 }
+// CR 601.2b: an unlimited route can be unnamed when the costs agree.
+// When they differ, name static grants by their source. A resolved rules
+// change stays unnamed; the recipient itself has the granted ability
+// (CR 113.7), even if the spell that granted it has left the stack.
+fn grant_routes(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: &Object,
+    face: CardFace,
+) -> Result<Vec<(Option<ObjectId>, PlayPermissionId)>, String> {
+    let grants = txn.play_permissions(player, object, face, false)?;
+    let mut costs = grants
+        .iter()
+        .filter(|(_, limit)| limit.is_none())
+        .map(|(id, _)| txn.permission_cost(id));
+    let mixed = costs
+        .next()
+        .is_some_and(|first| costs.any(|cost| cost != first));
+    let has_resolved_rules_change = mixed
+        && grants.iter().any(|(id, _)| {
+            matches!(id, PlayPermissionId::Resolved(_)) && txn.permission_cost(id).is_none()
+        });
+    let mut routes = Vec::new();
+    for (id, limit) in grants {
+        let source = match &id {
+            PlayPermissionId::Static { source, .. } if limit.is_some() || mixed => Some(*source),
+            PlayPermissionId::Resolved(_)
+                if has_resolved_rules_change && txn.permission_cost(&id).is_some() =>
+            {
+                Some(object.id)
+            }
+            _ => None,
+        };
+        if !routes.iter().any(|(key, _)| *key == source) {
+            routes.push((source, id));
+        }
+    }
+    Ok(routes)
+}
+
 fn graveyard_cast_choices(
     txn: &RulesTxn,
     player: PlayerId,
@@ -2133,35 +2218,28 @@ fn graveyard_cast_choices(
     face: CardFace,
 ) -> Result<Vec<Option<ObjectId>>, String> {
     let mut choices = Vec::new();
-    let unlimited = txn
-        .priority_spell_with_grant(player, object.id.card, face, false, GrantChoice::Unlimited)
-        .is_ok();
-    if unlimited
-        && txn
-            .priority_spell_with_grant(player, object.id.card, face, false, GrantChoice::Printed)
-            .is_ok()
-    {
-        choices.push(None);
-    }
-    // CR 601.2b: a limited permission is named by its source, and so is
-    // every permission when unnamed ones differ in cost.
-    for (id, limit) in txn.play_permissions(player, object, face, false)? {
-        let PlayPermissionId::Static { source, .. } = id else {
-            continue;
-        };
-        if (limit.is_some() || !unlimited)
-            && !choices.contains(&Some(source))
+    for (source, _) in grant_routes(txn, player, object, face)? {
+        // Without a printed cast, the ordinary cast action already offers
+        // the unnamed grant.
+        if source.is_none()
             && txn
                 .priority_spell_with_grant(
                     player,
                     object.id.card,
                     face,
                     false,
-                    GrantChoice::Limited(source),
+                    GrantChoice::Printed,
                 )
-                .is_ok()
+                .is_err()
         {
-            choices.push(Some(source));
+            continue;
+        }
+        let grant = source.map_or(GrantChoice::Unlimited, GrantChoice::Limited);
+        if txn
+            .priority_spell_with_grant(player, object.id.card, face, false, grant)
+            .is_ok()
+        {
+            choices.push(source);
         }
     }
     Ok(choices)

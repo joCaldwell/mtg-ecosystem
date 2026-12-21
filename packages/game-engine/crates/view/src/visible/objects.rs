@@ -405,12 +405,12 @@ pub struct VisibleEmblem {
 pub struct VisibleToken {
     pub name: String,
     pub keywords: Vec<KeywordAbility>,
-    /// CR 111.3, 613.1f, 707.2: the face-up battlefield token has
-    /// active recipe text with no static or triggered abilities, including
-    /// when it copied that text. Keywords and grants are separate.
-    /// Absence gives no proof.
+    /// CR 111.3, 605.4a, 613.1f: a face-up battlefield token without a
+    /// copied card identity has active recipe text with no static abilities,
+    /// triggers on tapping for mana, or mana abilities that read power or
+    /// toughness. Keywords and grants are separate. Absence gives no proof.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub quiet: bool,
+    pub mana_quiet: bool,
     /// CR 111.10, 707.2: the token's copiable values match this whole
     /// predefined recipe, including its active printed mana abilities,
     /// costs and output. Omitted means unproved. Read the object row

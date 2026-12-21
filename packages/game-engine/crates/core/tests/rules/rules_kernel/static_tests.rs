@@ -104,6 +104,8 @@ fn static_cost_modification_freezes_total_and_preserves_printed_mana_value() {
             change,
             multiplier: None,
             targets: None,
+            cast_from: None,
+            cast_if: None,
         };
         StaticEffect::rule(rule)
     };
@@ -113,6 +115,7 @@ fn static_cost_modification_freezes_total_and_preserves_printed_mana_value() {
     let dec = SpellCostChange::Reduce {
         mana: mcost(10, &[W]),
         floor: false,
+        colored_only: false,
     };
     let mut b = board(vec![(RELIC, cr(inc)), (RING, cr(dec))]);
     b = b.battlefield(0, RELIC).battlefield(0, RING).hand(0, BEAR);

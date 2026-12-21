@@ -137,7 +137,8 @@ export function PlayPreview({ card, dock, alternate, effects, offers, onHold, on
   // show mana as symbols; other facts can carry a player's own name.
   const rules = new Set([...current.rules ?? [], ...current.onStack?.lines ?? []]);
   // A face-down card is the real face for a viewer allowed to see it
-  // (CR 708.5), otherwise its back; either way marked, with whatever stats the host states.
+  // (CR 708.5), otherwise its back; either way marked with the type line and
+  // stats the host states for it face down (a 2/2, or a listed Forest land).
   const down = current.faceDown;
   const real = down ? current.hiddenFace : face;
   // Drawn as text (text cards, no art, or art that failed or is still being asked for), the face prints the line the image fact stands in for.
@@ -182,7 +183,7 @@ export function PlayPreview({ card, dock, alternate, effects, offers, onHold, on
         {real ? <PlayFaceView face={real} textOnly={!!real && textFace(real)} className={styles.face} priority="high" onFail={onFail} onText={setArtText} />
           : <span className={styles.back} />}
         {real && !text && face === shown && <PlayDoors card={current} />}
-        {down && <span className={styles.downMark}>Face-down</span>}
+        {down && <span className={styles.downMark}>Face-down{shown.typeLine && <small>{shown.typeLine}</small>}</span>}
         {stats && (down || face === shown) && <span className={styles.stats}>{stats}</span>}
       </div>
       <div ref={lines} className={styles.lines} data-play-preview-lines="" data-held={focus ? '' : undefined}

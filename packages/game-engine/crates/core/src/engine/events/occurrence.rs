@@ -146,7 +146,7 @@ fn apply_move(
         return Err("face-down cast outside the stack".into());
     }
     // CR 304.4, 307.4, 712.11b: an instant or sorcery cannot enter, unless
-    // face down as a creature (CR 701.40a).
+    // face down with permanent types (CR 708.2a).
     if *destination == Zone::Battlefield
         && !face_down_entry
         && matches!(
@@ -1614,7 +1614,7 @@ fn apply_occurrence_leaf(
                     resolving_spell: authority.resolving_spell(*object),
                     effects: authority.entry_effects(*object),
                     attacking: entry.attacking,
-                    manifested: entry.manifested,
+                    face_down: entry.face_down,
                     exiled_face_down: entry.exiled_face_down,
                 },
             )?;

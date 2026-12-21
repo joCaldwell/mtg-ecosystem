@@ -1,5 +1,6 @@
 //! Structural validation is shared by the two identity spaces.
 use super::shape::*;
+use crate::Space;
 use mtg_contracts::Quantity;
 use mtg_contracts::{Color, ManaCost};
 use std::collections::BTreeMap;
@@ -24,7 +25,7 @@ impl TapSymbol {
     }
 }
 
-impl Shape {
+impl<S: Space> Shape<S> {
     pub fn check(&self, answer: &Answer) -> Result<(), String> {
         match (self, answer) {
             (Self::Pick { slots, rules }, Answer::Pick { picks }) => {
@@ -204,7 +205,7 @@ impl CombatLethal {
     }
 }
 
-impl Shape {
+impl<S: Space> Shape<S> {
     /// Thresholds in decision order, even when the draft assigns no excess.
     pub fn gates_met(&self, answer: &Answer) -> Vec<bool> {
         let Answer::Distribute { amounts } = answer else {

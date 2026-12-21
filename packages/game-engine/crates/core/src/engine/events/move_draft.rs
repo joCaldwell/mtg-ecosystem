@@ -22,11 +22,11 @@ pub(super) fn move_draft(
         _ => CardFace::Front,
     };
     // CR 702.37c, 708.3–4, 708.9: only a face-down cast, a face-down
-    // permanent spell resolving or a manifest (CR 701.40a) enters face down.
+    // permanent spell resolving or an explicit face-down entry enters face down.
     let face_down = match destination {
         Zone::Stack => face_down_cast.then_some(FaceDown::Cast),
         Zone::Battlefield if previous.zone == Zone::Stack => previous.face_down,
-        Zone::Battlefield => modifiers.manifested.then_some(FaceDown::Manifested),
+        Zone::Battlefield => modifiers.face_down,
         _ => None,
     };
     // CR 400.7: both preview and commit use the same successor incarnation.

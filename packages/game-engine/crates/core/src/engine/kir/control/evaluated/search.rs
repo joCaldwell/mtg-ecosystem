@@ -995,7 +995,7 @@ fn settle_group(
         Destination::Battlefield {
             tapped,
             attacking: None,
-            face_down: false,
+            face_down: None,
             counters,
             ..
         } if counters.is_empty() => *tapped,

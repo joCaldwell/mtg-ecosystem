@@ -640,7 +640,7 @@ pub(super) fn on_entry(
             .targets
             .get(*slot as usize)
             .is_some_and(TargetSpec::graveyard_creature)
-        || !matches!(to, kir::Destination::Battlefield { controller, tapped: false, counters, attacking: None, face_down: false }
+        || !matches!(to, kir::Destination::Battlefield { controller, tapped: false, counters, attacking: None, face_down: None }
             if *controller == PlayerExpr::you(context) && counters.is_empty())
     {
         return Err(gap());

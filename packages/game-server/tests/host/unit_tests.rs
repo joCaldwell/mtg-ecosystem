@@ -2457,7 +2457,9 @@ mod worker {
             let observation = observe(&worker.game, 0).unwrap();
             let decision = observation.decision.clone().unwrap();
             if let Some(PaymentAdvice::Plan {
-                stack, activations, ..
+                anchor: mtg_core::PaymentAnchor::Stack { stack },
+                activations,
+                ..
             }) = payment_advice(&worker.catalog, &observation)
             {
                 assert!(!activations.is_empty());

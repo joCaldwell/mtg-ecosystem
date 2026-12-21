@@ -87,7 +87,7 @@ fn pick_route<'a, S: Space>(node: Option<&'a Node>, reason: &Reason<S>) -> Optio
         } => {
             counters.is_empty()
                 && attacking.is_none()
-                && !face_down
+                && face_down.is_none()
                 && chooser.is_none_or(|p| p == controller)
         }
         BattlefieldWithEffects { .. } => false,
@@ -1156,15 +1156,21 @@ pub(super) fn describe(
     debug_assert!(!ctx.prompt.is_empty() && ctx.prompt.chars().count() <= 36);
     ctx.direction = direction;
     if d.cancel {
-        let cast = txn
-            .underlying_mana_frame(frame)
-            .ok()
-            .and_then(Frame::announcement);
+        let root = txn.underlying_mana_frame(frame).ok();
         ctx.cancel = Some(
-            match cast {
-                Some(cast) if cast.origin.is_spell() => "Cancel cast",
-                Some(_) => "Cancel ability",
-                None => "Cancel mana",
+            match (root, root.and_then(Frame::announcement)) {
+                (_, Some(cast)) if cast.origin.is_spell() => "Cancel cast",
+                (_, Some(_)) => "Cancel ability",
+                (Some(Frame::SpecialAction { .. }), _) => "Cancel action",
+                (Some(Frame::ResolutionPayment { .. }), _) => "Don't pay",
+                // CR 508.1, 509.1: the active player attacks; others block.
+                (Some(Frame::DeclarationPayment { .. }), _)
+                    if txn.state.rules.active == Some(viewer) =>
+                {
+                    "Cancel attack"
+                }
+                (Some(Frame::DeclarationPayment { .. }), _) => "Cancel block",
+                _ => "Cancel mana",
             }
             .into(),
         );

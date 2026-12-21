@@ -26,15 +26,21 @@ type Produce = Extract<PayShape['step'], { step: 'produce' }>;
 type ManaOption = Produce['sources'][number]['options'][number];
 type ManaCost = PayShape['cost'];
 
-/** The stack entry the decision's payment belongs to, when core's advice
- * can address it: the viewer's own producing or spending step, for the top
- * entry (a spell or ability being put on the stack, or one resolving). */
-export function paymentStack(decision: Decision | null | undefined, view: View): string | null {
+/** What the decision's payment is for, as core anchors it (a stack entry,
+ * a special action's object or a declaration), when core's advice can
+ * address it: the viewer's own producing or spending step. */
+export type PaymentAnchor = NonNullable<PayShape['anchor']>;
+export function paymentAnchor(decision: Decision | null | undefined, view: View): PaymentAnchor | null {
   if (!decision || decision.player !== view.viewer || decision.shape.shape !== 'pay') return null;
   const { reason } = decision, step = decision.shape.step.step;
   const own = (reason.reason === 'mana' && reason.source === null && step === 'produce')
     || (reason.reason === 'spend_mana' && reason.source === null && step === 'spend');
-  return own ? view.stack.at(-1)?.handle ?? null : null;
+  return own ? decision.shape.anchor ?? null : null;
+}
+
+/** One string per anchor, for keys and comparison. */
+export function anchorKey(anchor: PaymentAnchor | null): string | null {
+  return !anchor ? null : anchor.anchor === 'stack' ? `stack:${anchor.stack}` : anchor.anchor === 'object' ? `object:${anchor.object}` : 'declaration';
 }
 
 interface PaymentSource {
@@ -164,11 +170,11 @@ export function adviceAt(read: AdviceRead | null, revision: string | null, token
  * the autopilot's status; null without a session. */
 export type Pilot = (request: AutopilotAsk, signal?: AbortSignal) => Promise<AutopilotResult | null>;
 
-/** A confirmed auto-pay: spell `stack`, the decision it started from and
- * the plan core advised, shown on the table while the host pays. */
+/** A confirmed auto-pay: the payment's `anchor`, the decision it started
+ * from and the plan core advised, shown on the table while the host pays. */
 export interface AutoPayRun {
-  readonly stack: string;
-  /** The entry was resolving, not being put on the stack, when the run began. */
+  readonly anchor: PaymentAnchor;
+  /** A stack anchor's entry was resolving, not being put on the stack, when the run began. */
   readonly resolving: boolean;
   readonly token: string;
   readonly plan: readonly PlannedMana[];
@@ -180,8 +186,8 @@ export interface AutoPayRun {
 export function startAutoPay(advice: PaymentAdviceResponse | 'failed' | null, decision: Decision | null | undefined, view: View, revision: string | null): AutoPayRun | null {
   const advised = advice && advice !== 'failed' ? advice.advice : null;
   if (!advice || advice === 'failed' || !advised || advised.kind === 'none' || !decision || revision === null || advice.token !== decision.token
-    || advice.revision !== revision || decision.shape.shape !== 'pay' || paymentStack(decision, view) !== advised.stack) return null;
-  return { stack: advised.stack, resolving: !!view.stack.at(-1)?.cast_complete, token: decision.token, plan: advised.kind === 'plan' ? advised.activations : [],
+    || advice.revision !== revision || decision.shape.shape !== 'pay' || anchorKey(paymentAnchor(decision, view)) !== anchorKey(advised.anchor)) return null;
+  return { anchor: advised.anchor, resolving: advised.anchor.anchor === 'stack' && !!view.stack.at(-1)?.cast_complete, token: decision.token, plan: advised.kind === 'plan' ? advised.activations : [],
     taps: advised.kind === 'plan' ? advised.taps : [] };
 }
 
@@ -190,14 +196,17 @@ export type ManaColor = 'W' | 'U' | 'B' | 'R' | 'G' | 'C';
 export const MANA_REASONS = new Set(['mana', 'spend_mana', 'mana_ability', 'mana_color']);
 
 /** A run on the latest observation: running while its decision is open.
- * A cast or activation run is done once its entry is on the stack; a
- * resolution run is stopped while the host hands back a mana step for the
- * still-resolving entry, else done. */
+ * A cast or activation run is done once its entry is on the stack. A
+ * resolution, special-action or declaration run is stopped while the host
+ * hands back a mana step (for a resolution, of the still-resolving entry),
+ * else done: a non-stack anchor has no entry to read. */
 export function autoPayState(run: AutoPayRun, decision: Decision | null | undefined, view: View): 'running' | 'done' | 'stopped' {
   if (decision?.token === run.token) return 'running';
-  const entry = view.stack.find((row) => row.handle === run.stack);
+  const handedBack = decision?.player === view.viewer && MANA_REASONS.has(decision.reason.reason);
+  if (run.anchor.anchor !== 'stack') return handedBack ? 'stopped' : 'done';
+  const { stack } = run.anchor, entry = view.stack.find((row) => row.handle === stack);
   if (!run.resolving) return !entry || entry.cast_complete ? 'done' : 'stopped';
-  return entry && decision?.player === view.viewer && MANA_REASONS.has(decision.reason.reason) ? 'stopped' : 'done';
+  return entry && handedBack ? 'stopped' : 'done';
 }
 
 /** An exact offered activation. Only the wire indices go back to the host. */

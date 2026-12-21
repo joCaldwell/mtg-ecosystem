@@ -273,7 +273,7 @@ impl Walk<'_, '_> {
                 what: SetExpr::Captured {},
                 to:
                     Destination::Battlefield {
-                        face_down: false,
+                        face_down: None,
                         controller,
                         tapped: false,
                         counters,

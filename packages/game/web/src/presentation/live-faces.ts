@@ -132,8 +132,9 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   if (object.face_down) {
     // An opponent's row carries no identity; the controller's does, and in
     // exile the player core lets look (CR 406.3). On the battlefield its
-    // characteristics are the face-down 2/2's, so the real face shows only
-    // printed facts; in exile it has none (CR 406.3a).
+    // characteristics are whatever core states for the face-down permanent
+    // (a 2/2, or those an effect lists, such as a Forest land: CR 708.2), so
+    // the real face shows only printed facts; in exile it has none (CR 406.3a).
     const hidden = object.oracle_id ? facesOf({ ...object, face_down: false, characteristics: null }, printed, images).face : null;
     const face = object.zone.zone === 'exile' ? EXILED_FACE_DOWN : { name: 'Face-down', typeLine, stats };
     return { face, ...(hidden ? { hiddenFace: hidden } : {}) };

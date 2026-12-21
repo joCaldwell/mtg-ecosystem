@@ -351,14 +351,14 @@ pub struct PaymentActivation {
     pub hybrid: Vec<mtg_contracts::HybridPayment>,
 }
 
-/// Core's whole-payment advice for the entry on the stack.
+/// Core's whole-payment advice for the payment its anchor names.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PaymentAdvice {
     None,
     Plan {
-        stack: mtg_core::StackHandle,
+        anchor: mtg_core::PaymentAnchor,
         #[schemars(length(max = 32))]
         activations: Vec<PaymentActivation>,
         /// Explicit replacement reservations, at most one per cost symbol.
@@ -366,7 +366,7 @@ pub enum PaymentAdvice {
         taps: Vec<mtg_core::TapPick>,
     },
     Answer {
-        stack: mtg_core::StackHandle,
+        anchor: mtg_core::PaymentAnchor,
         answer: Answer,
     },
 }
@@ -400,14 +400,14 @@ impl PaymentAdviceResponse {
         }
         let advice = match payment_advice(catalog, &observation) {
             None => PaymentAdvice::None,
-            Some(Core::Answer { stack, answer }) => PaymentAdvice::Answer { stack, answer },
+            Some(Core::Answer { anchor, answer }) => PaymentAdvice::Answer { anchor, answer },
             Some(Core::Plan {
-                stack,
+                anchor,
                 activations,
                 taps,
             }) => PaymentAdvice::Plan {
                 taps,
-                stack,
+                anchor,
                 activations: activations
                     .into_iter()
                     .map(|row| PaymentActivation {

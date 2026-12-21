@@ -28,6 +28,7 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
         assert_eq!(pick.check(&Answer::Pick { picks }).is_ok(), ok);
     }
     let mut pay = Shape::Pay {
+        anchor: None,
         life: None,
         cost: ManaCost {
             generic: 1.into(),

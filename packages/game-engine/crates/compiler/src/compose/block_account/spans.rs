@@ -1,5 +1,6 @@
 //! Prove the correspondence between printed clauses and AST fields.
 use super::*;
+mod fold;
 
 enum Owner {
     Fields(Vec<String>),
@@ -71,18 +72,6 @@ fn list_tail(after_comma: &str) -> bool {
 }
 
 const ACTION_LIMIT: &str = "Do this only once each turn";
-
-/// The printed sentence of an added mana's retention (CR 106.4, 500.5).
-fn retention_sentence(duration: ast::EffectAddManaKeptUntilDuration) -> &'static str {
-    match duration {
-        ast::EffectAddManaKeptUntilDuration::EndOfTurn => {
-            "Until end of turn, you don't lose this mana as steps and phases end."
-        }
-        ast::EffectAddManaKeptUntilDuration::EndOfCombat => {
-            "Until end of combat, you don't lose this mana as steps end."
-        }
-    }
-}
 
 /// `action` admits CR 603.2h's "Do this only once each turn.", printed
 /// exactly when the triggered ability carries its action limit.
@@ -180,14 +169,16 @@ pub(super) fn spans(
                 .into_iter()
                 .map(|(a, b)| (prefix + a, prefix + b))
                 .collect();
-            // CR 601.2b, 700.2a/d: a conditional count or permission to
-            // repeat completes the same declaration. The modal lowerer
-            // checks both sentences against the declared choice.
+            // CR 601.2b-c, 700.2a/d: a conditional count, permission to
+            // repeat or distinct-player rule completes the same
+            // declaration. The modal lowerer checks both sentences
+            // against the declared choice.
             let sentences = match (sentences.as_slice(), effects) {
                 ([(start, _), (_, end)], [effect])
                     if matches!(effect.steps.as_slice(),
                         [ast::Effect::Modal(modal)] if modal.conditional_count.is_some()
-                            || modal.allow_repeat.is_some()) =>
+                            || modal.allow_repeat.is_some()
+                            || modal.distinct_target_players.is_some()) =>
                 {
                     vec![(*start, *end)]
                 }
@@ -207,20 +198,11 @@ pub(super) fn spans(
                 let kept_len = kept.len();
                 if !kept.is_empty() && sentence.starts_with("Spend this mana only") {
                     folded.push((a, b, vec![format!("/effects/{}", kept.len() - 1)]));
-                } else if let Some(owner) = kept_len.checked_sub(1).and_then(|i| {
-                    let j = one_step(effects.get(i)?, |step| {
-                        matches!(step, ast::Effect::AddMana(add)
-                        if add.kept_until.as_ref().is_some_and(|kept| {
-                            sentence == retention_sentence(kept.duration)
-                        }))
-                    })?;
-                    let owner = vec![format!("/effects/{i}/steps/{j}/keptUntil")];
-                    (!folded.iter().any(|(_, _, owners)| *owners == owner)).then_some(owner)
-                }) {
-                    // CR 106.4, 500.5: the retention sentence completes the
-                    // mana the sentence before it adds, exactly when that
-                    // step carries its retention field.
-                    folded.push((a, b, owner));
+                } else if let Some(owner) = fold::owner(sentence, effects, kept_len)? {
+                    if folded.iter().any(|(_, _, owners)| owners.contains(&owner)) {
+                        return Err(no("spans:duplicate_owner"));
+                    }
+                    folded.push((a, b, vec![owner]));
                 } else if let Some(i) = kept.len().checked_sub(1).filter(|&i| {
                     (sentence.starts_with("If that mana is spent")
                         || sentence.starts_with("If this mana is spent")

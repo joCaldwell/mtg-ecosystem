@@ -769,12 +769,9 @@ fn apply_effect_event(
                         && txn.continuous_kind(frame, verb)?.as_ref() == Some(kind)
                 }
                 (
-                    kernel!(GrantPlay { what, action, until } @ source_block),
+                    kernel!(GrantPlay { what, action, cost, until } @ source_block),
                     ResolvedEffectKind::PlayPermission {
-                        zone,
-                        objects,
-                        filter,
-                        action: granted,
+                        action: granted, ..
                     },
                 ) => {
                     txn.is_live(effect.origin.controller)
@@ -784,9 +781,8 @@ fn apply_effect_event(
                         && txn.valid_play_scope(
                             what,
                             effect.origin.controller,
-                            *zone,
-                            objects,
-                            filter.as_ref(),
+                            &effect.kind,
+                            cost.as_ref(),
                             true,
                         )
                 }

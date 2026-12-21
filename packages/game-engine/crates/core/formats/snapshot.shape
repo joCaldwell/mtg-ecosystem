@@ -2705,8 +2705,11 @@ $.state.pending.decision.reason.specs[].domain.stack.classes[]: string
 $.state.pending.decision.reason.specs[].selection_id: string
 $.state.pending.decision.reason.specs[].slot: number
 $.state.pending.decision.reason.specs[].stage: string
-$.state.pending.decision.shape {cost,pool,shape,step}
+$.state.pending.decision.shape {anchor,cost,pool,shape,step}
 $.state.pending.decision.shape {rules,shape,slots}
+$.state.pending.decision.shape.anchor {anchor,stack}
+$.state.pending.decision.shape.anchor.anchor: string
+$.state.pending.decision.shape.anchor.stack: number
 $.state.pending.decision.shape.cost {colored,generic}
 $.state.pending.decision.shape.cost.colored: []
 $.state.pending.decision.shape.cost.generic: string
@@ -4178,6 +4181,8 @@ $.state.tokens{}.spec.kind: string
 $.state.tokens{}.spec.original {card,incarnation}
 $.state.tokens{}.spec.original.card: number
 $.state.tokens{}.spec.original.incarnation: number
+$.state.tokens{}.spec.original_face_down {listed}
+$.state.tokens{}.spec.original_face_down.listed: number
 $.state.tokens{}.spec.original_face_down: bool
 $.state.tokens{}.spec.stack_id: number
 $.state.tokens{}.spec.subtypes[]: string

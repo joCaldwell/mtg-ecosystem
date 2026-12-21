@@ -54,7 +54,17 @@ fn viewer_decision(txn: &RulesTxn, viewer: PlayerId) -> Result<Option<Decision<V
         player: viewer,
         reason,
         candidates,
-        shape: decision.shape,
+        shape: decision.shape.map_anchor(|anchor| {
+            Ok::<_, String>(match anchor {
+                PaymentAnchor::Stack { stack } => PaymentAnchor::Stack {
+                    stack: txn.stack_handle_for(viewer, stack)?,
+                },
+                PaymentAnchor::Object { object } => PaymentAnchor::Object {
+                    object: txn.handle_for(viewer, object)?,
+                },
+                PaymentAnchor::Declaration => PaymentAnchor::Declaration,
+            })
+        })?,
         cancel: decision.cancel,
         back: decision.back,
         mana_hint,

@@ -5142,6 +5142,54 @@
       ],
       "type": "string"
     },
+    "CastOrigin": {
+      "description": "CR 601.2a: the zone a spell is cast from, \"your\" zones read for the\nstatic's controller.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "additionalProperties": false,
+              "properties": {
+                "zone": {
+                  "$ref": "#/$defs/HistoryZone"
+                }
+              },
+              "required": [
+                "zone"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "from"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "\"From anywhere other than [zone]\".",
+          "properties": {
+            "not_from": {
+              "additionalProperties": false,
+              "properties": {
+                "zone": {
+                  "$ref": "#/$defs/HistoryZone"
+                }
+              },
+              "required": [
+                "zone"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "not_from"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Catalog": {
       "additionalProperties": false,
       "properties": {
@@ -9768,8 +9816,14 @@
               "type": "array"
             },
             "face_down": {
-              "description": "CR 701.40a, 708.2a: the entrant is manifested, entering face down\nas a 2/2 creature its controller may turn face up for its mana\ncost if it is a creature card (CR 701.40b).",
-              "type": "boolean"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FaceDownEntry"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "tapped": {
               "type": "boolean"
@@ -11521,6 +11575,23 @@
       ],
       "type": "object"
     },
+    "FaceDownEntry": {
+      "additionalProperties": false,
+      "description": "CR 708.2a: absent a listing, a face-down entrant is a textless 2/2.",
+      "properties": {
+        "listing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FaceDownListing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
     "FaceDownKind": {
       "description": "The printed keyword that lets a card be cast face down (CR 702.37a-b).",
       "oneOf": [
@@ -11535,6 +11606,51 @@
           "type": "string"
         }
       ]
+    },
+    "FaceDownListing": {
+      "additionalProperties": false,
+      "description": "CR 708.2: the entire type line and stats supplied by the effect.",
+      "properties": {
+        "power": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subtypes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "toughness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "types": {
+          "items": {
+            "$ref": "#/$defs/CardKind"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "types",
+        "subtypes",
+        "power",
+        "toughness"
+      ],
+      "type": "object"
     },
     "FaceLayout": {
       "description": "How the two printed parts of one physical card relate (CR 712, 716).\n<https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt>",
@@ -16549,7 +16665,7 @@
       "type": "object"
     },
     "PaymentAdvice": {
-      "description": "Core's whole-payment advice for the entry on the stack.",
+      "description": "Core's whole-payment advice for the payment its anchor names.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -16574,11 +16690,11 @@
               "maxItems": 32,
               "type": "array"
             },
+            "anchor": {
+              "$ref": "#/$defs/PaymentAnchor"
+            },
             "kind": {
               "const": "plan",
-              "type": "string"
-            },
-            "stack": {
               "type": "string"
             },
             "taps": {
@@ -16591,7 +16707,7 @@
           },
           "required": [
             "kind",
-            "stack",
+            "anchor",
             "activations",
             "taps"
           ],
@@ -16600,20 +16716,20 @@
         {
           "additionalProperties": false,
           "properties": {
+            "anchor": {
+              "$ref": "#/$defs/PaymentAnchor"
+            },
             "answer": {
               "$ref": "#/$defs/AnswerOutbound"
             },
             "kind": {
               "const": "answer",
               "type": "string"
-            },
-            "stack": {
-              "type": "string"
             }
           },
           "required": [
             "kind",
-            "stack",
+            "anchor",
             "answer"
           ],
           "type": "object"
@@ -16688,6 +16804,61 @@
         "advice"
       ],
       "type": "object"
+    },
+    "PaymentAnchor": {
+      "description": "The one thing a mana payment belongs to, so advice and auto-pay apply\nonly to the payment they were made for.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The spell or ability being put on the stack (CR 601.2g-h, 602.2b),\nor the entry resolving (CR 608.2d, 118.12).",
+          "properties": {
+            "anchor": {
+              "const": "stack",
+              "type": "string"
+            },
+            "stack": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "anchor",
+            "stack"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A special action (CR 116.2b, 709.5e) or a mana ability's own cost\n(CR 605.3a): neither uses the stack.",
+          "properties": {
+            "anchor": {
+              "const": "object",
+              "type": "string"
+            },
+            "object": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "anchor",
+            "object"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The cost to attack or block (CR 508.1h-j, 509.1d-f).",
+          "properties": {
+            "anchor": {
+              "const": "declaration",
+              "type": "string"
+            }
+          },
+          "required": [
+            "anchor"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "PaymentProgress": {
       "additionalProperties": false,
@@ -21671,6 +21842,17 @@
         {
           "additionalProperties": false,
           "properties": {
+            "anchor": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PaymentAnchor"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What this payment is for, derived from the pending payment. Saved\nonly inside a retained issued decision, which restore re-derives and\ncompares. None only for a resolving entry that already left the stack."
+            },
             "cost": {
               "$ref": "#/$defs/ManaCost"
             },
@@ -22021,6 +22203,10 @@
             "reduce": {
               "additionalProperties": false,
               "properties": {
+                "colored_only": {
+                  "description": "CR 118.7b-c, 601.2f: \"This effect reduces only the amount of\ncolored mana you pay\": an unmatched colored symbol reduces\nnothing. Colored symbols only; admitted on a spell cost static.",
+                  "type": "boolean"
+                },
                 "floor": {
                   "description": "CR 601.2f: \"This effect can't reduce the mana in that cost to less\nthan one mana.\" Generic only; admitted on an activation static.",
                   "type": "boolean"
@@ -22715,6 +22901,28 @@
           "properties": {
             "affects": {
               "$ref": "#/$defs/Scope"
+            },
+            "cast_from": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CastOrigin"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "CR 601.2a, 601.2f: the change applies only to a spell cast from\n(or not from) this zone, read from where the cast began."
+            },
+            "cast_if": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CondOutbound"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "CR 601.2f: \"the Nth [spell] you cast each turn\": the caster's\nearlier casts this turn the affects filter matches number N-1.\nThe cast being made is recorded only once it is paid for."
             },
             "caster": {
               "$ref": "#/$defs/PlayerExprOutbound"
@@ -26022,10 +26230,20 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 611.2a-b: from resolution, the controller may play or cast the\nexact exiled cards of `what` until `until`. A card that leaves exile\nis a new object the permission does not name (CR 400.7).",
+          "description": "CR 611.2a-c, 400.7: grant play from exile or the graveyard.\nA granted ability fixes its recipients as the effect begins.",
           "properties": {
             "action": {
               "$ref": "#/$defs/PlayAction"
+            },
+            "cost": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PermissionCost"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "until": {
               "$ref": "#/$defs/Until"
@@ -30834,6 +31052,10 @@
           },
           "type": "array"
         },
+        "mana_quiet": {
+          "description": "CR 111.3, 605.4a, 613.1f: a face-up battlefield token without a\ncopied card identity has active recipe text with no static abilities,\ntriggers on tapping for mana, or mana abilities that read power or\ntoughness. Keywords and grants are separate. Absence gives no proof.",
+          "type": "boolean"
+        },
         "mana_template": {
           "allOf": [
             {
@@ -30844,10 +31066,6 @@
         },
         "name": {
           "type": "string"
-        },
-        "quiet": {
-          "description": "CR 111.3, 613.1f, 707.2: the face-up battlefield token has\nactive recipe text with no static or triggered abilities, including\nwhen it copied that text. Keywords and grants are separate.\nAbsence gives no proof.",
-          "type": "boolean"
         }
       },
       "required": [

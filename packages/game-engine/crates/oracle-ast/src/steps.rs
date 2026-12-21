@@ -7196,6 +7196,7 @@ impl Visit for GrantedKeywordCost {
 impl Visit for GainedAbilityKeyword {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if self.cost_definition.is_some() { walk.member(path, "costDefinition", PrintedCarrier::Field); }
         at(path, "keyword", |path| self.keyword.visit(path, walk));
         at(path, "protectionAttachmentException", |path| self.protection_attachment_exception.visit(path, walk));
         at(path, "costDefinition", |path| self.cost_definition.visit(path, walk));

@@ -254,7 +254,7 @@ fn event_trigger(
 fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     triggered_mana_body(a)?;
     if let Some(modal) = &a.modal {
-        modal_shape(&a.program, modal, true)?;
+        modal_shape(&a.program, modal, Context::Triggered)?;
     }
     for p in a.programs() {
         // CR 702.138b: a step "if"/"unless" reads a cost this card declares.

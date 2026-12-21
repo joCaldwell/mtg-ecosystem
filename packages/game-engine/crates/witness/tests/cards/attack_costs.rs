@@ -24,6 +24,13 @@ fn attack_and_block_declaration_costs() {
         ),
         (
             &[PROPAGANDA],
+            "profile=attack-costs; seed=31; step=BeginningCombat; unstarted; 0B Grizzly Bears; 0B Plains*2; 1B Propaganda; libs Plains*4",
+            "atk 0->1; mana 1; cancel; req",
+            "reason=Attackers; tap 0=n; tap 1=n; mana 0=-",
+            &[][..],
+        ),
+        (
+            &[PROPAGANDA],
             "profile=attack-costs; seed=31; step=BeginningCombat; unstarted; 0B Llanowar Elves; 0B Grizzly Bears; 0B Plains; 1B Propaganda; libs Plains*4",
             "atk 0->1; req; chk can_mana 0=n; chk can_mana 2=y; recover; pay 2; req; chk reason=Attackers; atk 1->1; req; chk can_mana 0=y; pay 0,2; recover",
             "tap 0=y; tap 1=y; tap 2=y",

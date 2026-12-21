@@ -82,7 +82,7 @@ export function useTableSeats({ model, view, adapter, settings, access, cards, s
   focusId: string | null;
   opening: boolean;
   lighting: Pick<PlayEffect, 'cards' | 'seats' | 'source'> | null | undefined;
-  rollNotice: { outcome: PlayRollOutcome; early: boolean; onLand?: (id: number) => void; onDone: (id: number) => void } | null | undefined;
+  rollNotice: { outcome: PlayRollOutcome; early: boolean; clear?: boolean; onLand?: (id: number) => void; onDone: (id: number) => void } | null | undefined;
   band: RefObject<HTMLDivElement | null>;
   box: { width: number; height: number } | null;
   tableWidth: number | null;

@@ -51,6 +51,17 @@ fn alternative_cost_and_graveyard_scenarios() {
             "zone 0=B; zone 1=G0; zone 2=G0",
         ),
         (
+            "Past in Flames grants flashback only to cards already in the graveyard",
+            &[
+                record!("37a18736-5fe2-4897-809b-013497bdd890"), // Past in Flames
+                record!("9d08af23-9f4a-4097-9abc-3b17475ab744"), // Act of Treason
+                record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7"), // Thought Scour
+            ],
+            "0H Past in Flames; 0G Act of Treason; 0H Thought Scour; 0B Mountain*7; 0B Island; 1B Grizzly Bears; 0L Act of Treason*3",
+            "play 0 pay=3..=6; play 2 t=p0 pay=10; chk zone 13=G0; chk can_cast 13=n; cast 1; t 11; chk cost=2+R; pay 7..=9; recover; settle",
+            "zone 1=E; ctrl 11=0",
+        ),
+        (
             "printed and granted flashback show the chosen cost and grantor",
             &[LIER, THINK_TWICE],
             "0B Lier, Disciple of the Drowned; 0G Lightning Bolt; 0B Mountain; 0G Think Twice",

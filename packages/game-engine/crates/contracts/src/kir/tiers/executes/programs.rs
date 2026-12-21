@@ -265,7 +265,7 @@ pub(super) fn check_spell_programs(
             modal_shape(
                 d.spell.as_ref().ok_or("missing spell program")?,
                 modal,
-                false,
+                Context::Spell,
             )?;
             for &mask in modal.selections.keys() {
                 if modal
@@ -302,12 +302,15 @@ pub(super) fn check_spell_programs(
 }
 
 /// CR 700.2a–d: a selection announces the targets of its chosen modes.
-/// Fixed spell selections can also announce independent player and permanent slots.
+/// Fixed spell selections can also announce independent player and permanent
+/// slots; a trigger's selection announces its modes' slots as a trigger's
+/// program does (CR 603.3c-d), and an activation's at most one.
 pub(super) fn modal_shape(
     base: &SpellProgram,
     modal: &ModalSpell,
-    ability: bool,
+    context: Context,
 ) -> Result<(), String> {
+    let ability = context != Context::Spell;
     let count = modal.labels.len();
     if let Some(range) = &modal.conditional_count {
         if ability {
@@ -394,26 +397,32 @@ pub(super) fn modal_shape(
                 .iter()
                 .any(|i| i.source_block() != modal.source_block)
             || (variant.targets.len() > 1
-                && (ability || !variant.independent_routes(true)))
+                && match context {
+                    Context::Spell => !variant.independent_routes(true),
+                    Context::Triggered => false,
+                    Context::Activated => true,
+                })
             || (variant.targets.len() > 1
                 && variant.target_group().is_none()
                 && variant.instructions.iter().any(|instruction| {
                     let Instruction::Kernel { node, .. } = instruction;
                     let slots = kir::target_slots(node);
-                    // A fight reads both independent targets and does nothing
-                    // if either is illegal (CR 608.2b, 701.14b). "[Act on
-                    // a target] unless [a player] pays" does no work but
-                    // that action, so it does nothing if the target is
-                    // illegal (CR 118.12a, 608.2b).
-                    let single = |node: &kir::Node| {
-                        matches!(node, kir::Node::Do(_))
-                            && matches!(slots.iter().collect::<Vec<_>>()[..], [&slot]
-                                if kir::requires_target(node, slot))
+                    // CR 608.2b: a single action can read multiple targets
+                    // when it needs all of them (both fighters, or a damage
+                    // source and its recipient). A payment can be skipped
+                    // only for a single required target (CR 118.12a).
+                    let requires_all = |action: &kir::Node| {
+                        matches!(action, kir::Node::Do(_))
+                            && slots.iter().all(|&slot| kir::requires_target(action, slot))
                     };
+                    // Only spells admit general joint actions. A trigger
+                    // retains its existing two-fighter limit (CR 701.14b).
+                    let joint = !ability || matches!(node, kir::Node::Do(kir::Verb::Fight { .. }));
                     !slots.is_empty()
                         && !matches!(node, kir::Node::Do(_) if slots.len() == 1)
-                        && !matches!(node, kir::Node::UnlessPays { node, .. } if single(node))
-                        && !matches!(node, kir::Node::Do(kir::Verb::Fight { .. }) if slots.len() == 2)
+                        && !(joint && requires_all(node))
+                        && !matches!(node, kir::Node::UnlessPays { node, .. }
+                            if slots.len() == 1 && requires_all(node))
                 }))
             || (ability && variant.has_optional_targets())
         {

@@ -320,11 +320,15 @@ fn validate_characteristic_identity(
     }
     // CR 708.2: face-down facts have the face-down copiable values. Any
     // card can be manifested face down (CR 701.40a), never transformed.
-    if face_down && transforms > 0 {
+    if face_down.is_some() && transforms > 0
+        || matches!(face_down, Some(FaceDown::Listed(_)))
+            && (zone != Zone::Battlefield || txn.state.rules.tokens.contains_key(&source.card))
+    {
         return Err("captured face-down facts for a card that cannot be face down".into());
     }
     let values = txn.copiable_values(view)?;
-    let mut base = if copy.is_none()
+    let mut base = if face_down.is_none()
+        && copy.is_none()
         && definition.layout == FaceLayout::Split
         && zone != Zone::Stack
         && values.lock().is_none()

@@ -809,6 +809,7 @@ pub enum Evaluated<'a> {
     GrantPlay {
         what: &'a SetExpr,
         action: PlayAction,
+        cost: Option<&'a PermissionCost>,
         until: &'a Until,
     },
     Play {
@@ -1120,12 +1121,14 @@ impl Verb {
             Self::GrantPlay {
                 what,
                 action,
+                cost,
                 until,
             } => Some((
                 &GRANT_PLAY,
                 Evaluated::GrantPlay {
                     what,
                     action: *action,
+                    cost: cost.as_ref(),
                     until,
                 },
             )),
@@ -1340,7 +1343,7 @@ pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
             what: SetExpr::One { object },
             to:
                 Destination::Battlefield {
-                    face_down: false,
+                    face_down: None,
                     controller: PlayerExpr::OwnerOf { object: owner },
                     counters,
                     ..

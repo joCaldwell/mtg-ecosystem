@@ -178,10 +178,11 @@ impl RulesTxn {
         task: Task,
         what: &SetExpr,
         action: PlayAction,
+        cost: Option<&kir::PermissionCost>,
         until: &Until,
         block: u32,
     ) -> Result<(), String> {
-        grant_play(self, task, what, action, until, block)
+        grant_play(self, task, what, action, cost, until, block)
     }
 
     /// CR 611.2a-c, 613.1, 400.7: the continuous effect a step inside an
@@ -1152,6 +1153,7 @@ fn grant_play(
     task: Task,
     what: &SetExpr,
     action: PlayAction,
+    cost: Option<&kir::PermissionCost>,
     until: &Until,
     block: u32,
 ) -> Result<(), String> {
@@ -1164,7 +1166,9 @@ fn grant_play(
         _ => PlayZone::OwnGraveyard,
     };
     let (mut objects, filter) = match what {
-        SetExpr::Matching { filter, .. } => (vec![], Some(filter.clone())),
+        // CR 611.2c: a rules change stays live, a granted ability captures
+        // its recipients just like a targeted grant.
+        SetExpr::Matching { filter, .. } if cost.is_none() => (vec![], Some(filter.clone())),
         _ => (
             match txn.evaluated_objects(&task, what)? {
                 Resolved::Present(objects) => objects,
@@ -1185,6 +1189,7 @@ fn grant_play(
             zone,
             objects,
             filter,
+            cost: cost.cloned(),
             action,
         },
         until,
@@ -2131,10 +2136,11 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     if let Evaluated::GrantPlay {
         what,
         action,
+        cost,
         until,
     } = operands
     {
-        return txn.grant_play(task, what, action, until, block);
+        return txn.grant_play(task, what, action, cost, until, block);
     }
     if let Evaluated::TapStatus { what, tap } = operands {
         let objects = match txn.evaluated_objects(&task, what)? {

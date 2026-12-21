@@ -1,6 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    ActivationBan, ActivationProhibition, PlayerAction, PlayerRestriction, UntapStepRule,
+    ActivationBan, ActivationProhibition, CastOrigin, PlayerAction, PlayerRestriction,
+    UntapStepRule,
 };
 
 impl RulesTxn {
@@ -573,19 +574,21 @@ impl RulesTxn {
         has_uncounterable_static(self, target, caster)
     }
 
-    /// CR 601.2f: the static changes to `proposed`'s total cost, with
-    /// `targets` announced target instances (zero before 601.2c) and X
-    /// `x` (CR 601.2b), and whether a reduction among them reads that count.
+    /// CR 601.2f: the static changes to `proposed`'s total cost, cast
+    /// from `from` (CR 601.2a: where the cast began, never the stack),
+    /// with `targets` announced target instances (zero before 601.2c) and
+    /// X `x` (CR 601.2b), and whether a reduction among them reads that count.
     #[inline]
     pub(in crate::engine) fn static_cost_changes(
         &self,
         proposed: ObjectId,
         caster: PlayerId,
+        from: Zone,
         targets: u32,
         chosen: &[ObjectId],
         x: Option<&Quantity>,
     ) -> Result<(Vec<costs::LockedChange>, bool), String> {
-        static_cost_changes(self, proposed, caster, targets, chosen, x)
+        static_cost_changes(self, proposed, caster, from, targets, chosen, x)
     }
 
     /// CR 115.1, 601.2c: some chosen object target is a permanent in `scope`.
@@ -2332,6 +2335,7 @@ fn static_cost_changes(
     txn: &RulesTxn,
     proposed: ObjectId,
     caster: PlayerId,
+    from: Zone,
     targets: u32,
     chosen: &[ObjectId],
     x: Option<&Quantity>,
@@ -2369,12 +2373,26 @@ fn static_cost_changes(
             change,
             multiplier,
             targets: wanted,
+            cast_from,
+            cast_if,
         } = rule
         else {
             continue;
         };
         if txn.static_player(who, source.controller, caster)
             && txn.action_scope_matches(affects, source, &object, &characteristics, &[], x)?
+            // CR 601.2a: the zone the cast began in, "your" zones the
+            // static controller's.
+            && cast_from.is_none_or(|origin| {
+                let (zone, not) = match origin {
+                    CastOrigin::From { zone } => (Some(zone), None),
+                    CastOrigin::NotFrom { zone } => (None, Some(zone)),
+                };
+                triggers::cast_zone_holds(zone, not, from, source.controller)
+            })
+            // CR 601.2f: the Nth such spell this turn; this cast is not
+            // yet in the turn's history.
+            && txn.condition_holds(source, cast_if.as_ref())?
         {
             // CR 601.2c, 601.2f: "if it targets [a permanent]" reads the
             // targets announced; before them the quote is a bound.

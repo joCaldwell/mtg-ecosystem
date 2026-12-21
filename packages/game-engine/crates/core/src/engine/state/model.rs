@@ -229,6 +229,8 @@ pub enum FaceDown {
     /// cost if it is a creature card (CR 701.40b) or for a printed
     /// face-down cost (CR 701.40c).
     Manifested,
+    /// CR 708.2: index into the game's immutable compiled listings.
+    Listed(u32),
 }
 
 /// CR 122.1, 613.7c: every counter of one kind other than +1/+1 on a

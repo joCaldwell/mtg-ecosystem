@@ -3,7 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{Planner, Source, Work, active_face, departure_stable, object_rows};
 use crate::query::production::{
-    BoardReads, damage_moves_counters, mana_reads_pt, mana_tap, static_interference, tap_stable,
+    BoardReads, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
+    triggers_on_mana_tap,
 };
 use mtg_contracts::kir::{Change, GrantedAbility, PlayerAction, StaticEffect};
 use mtg_contracts::{
@@ -11,7 +12,7 @@ use mtg_contracts::{
 };
 use mtg_view::{
     Action, Answer, Candidate, ManaEffect, ManaSource, ObjectHandle, Observation, PayAnswer,
-    PayStep, PermittedView, Reason, Shape, StackHandle, TapPick, TapSymbol, VisibleAbility,
+    PayStep, PaymentAnchor, PermittedView, Reason, Shape, TapPick, TapSymbol, VisibleAbility,
     VisibleEffect, VisibleObject, VisibleStackEntry, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,11 +23,11 @@ const MAX_ACTIVATIONS: usize = 32;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaymentAdvice {
     Answer {
-        stack: StackHandle,
+        anchor: PaymentAnchor,
         answer: Answer,
     },
     Plan {
-        stack: StackHandle,
+        anchor: PaymentAnchor,
         activations: Vec<ActivationAdvice>,
         taps: Vec<TapPick>,
     },
@@ -45,7 +46,8 @@ pub struct ActivationAdvice {
 }
 
 /// A preview for the viewer's current mana payment: a spell or ability being
-/// put on the stack, or a payment while the top entry resolves.
+/// put on the stack, a payment while the top entry resolves, a special
+/// action, or a cost to attack or block.
 pub fn payment_advice(catalog: &Catalog, observation: &Observation) -> Option<PaymentAdvice> {
     advice(catalog, observation, MAX_STEPS)
 }
@@ -66,11 +68,16 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
     let view = &observation.view;
     let decision = observation.decision.as_ref()?;
     let Shape::Pay {
-        cost, pool, step, ..
+        anchor,
+        cost,
+        life,
+        pool,
+        step,
     } = &decision.shape
     else {
         return None;
     };
+    let anchor = anchor.as_ref()?;
     if decision.player != view.viewer
         || !matches!(
             (&decision.reason, step),
@@ -80,11 +87,6 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
     {
         return None;
     }
-    // The anchor is the entry this payment belongs to: the spell or ability
-    // being put on the stack (CR 601.2g-h, 602.2b) or, mid-resolution, the
-    // resolving entry (CR 608.2d, 118.12).
-    let entry = view.stack.last()?;
-    let stack = entry.handle.as_ref()?;
     work.charge(view.stack.len() + view.objects.len())?;
     let mut objects = BTreeMap::new();
     for (index, object) in view.objects.iter().enumerate() {
@@ -92,36 +94,22 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             return None;
         }
     }
-    let incomplete = |spell: bool| {
-        view.stack
-            .iter()
-            .filter(|row| !row.cast_complete && (!spell || row.spell.is_some()))
-            .count()
-    };
-    if entry.cast_complete {
-        if incomplete(false) != 0 {
-            return None;
+    match anchor {
+        // The spell or ability being put on the stack (CR 601.2g-h, 602.2b)
+        // or, mid-resolution, the resolving entry (CR 608.2d, 118.12).
+        PaymentAnchor::Stack { stack } => {
+            let entry = view.stack.last()?;
+            if entry.handle.as_ref() != Some(stack)
+                || !mana_only_entry(catalog, view, &objects, entry, &mut work)?
+            {
+                return None;
+            }
         }
-    } else if entry.controller != view.viewer || entry.triggered.is_some() {
-        return None;
-    } else if let Some(ability) = &entry.ability {
-        if incomplete(false) != 1
-            || !mana_only_activation(catalog, &objects, ability, entry, &mut work)?
-        {
-            return None;
-        }
-    } else {
-        if incomplete(true) != 1 {
-            return None;
-        }
-        let (_, spell) = *objects.get(&entry.spell.as_ref()?.0)?;
-        if spell.zone != Zone::Stack || spell.controller != view.viewer || spell.token.is_some() {
-            return None;
-        }
-        let definition = active_face(catalog, spell)?;
-        if !mana_only_cast(definition, entry, &mut work)? {
-            return None;
-        }
+        // CR 116.2b, 709.5e, 508.1h-j, 509.1d-f: a special action or a cost
+        // to attack or block uses no stack. Life due with it is the seat's.
+        PaymentAnchor::Object { object } if objects.contains_key(&object.0) && life.is_none() => {}
+        PaymentAnchor::Declaration if life.is_none() => {}
+        PaymentAnchor::Object { .. } | PaymentAnchor::Declaration => return None,
     }
 
     work.charge(1 + cost.colored.len() + pool.restricted.len())?;
@@ -133,7 +121,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
             PayStep::Spend { .. } => spend,
         };
         return Some(PaymentAdvice::Answer {
-            stack: stack.clone(),
+            anchor: anchor.clone(),
             answer: Answer::Pay { pay },
         });
     }
@@ -279,10 +267,45 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
         })
         .collect::<Option<_>>()?;
     Some(PaymentAdvice::Plan {
-        stack: stack.clone(),
+        anchor: anchor.clone(),
         activations,
         taps,
     })
+}
+
+/// The stack entry a payment belongs to has no part but mana left to pay.
+fn mana_only_entry(
+    catalog: &Catalog,
+    view: &PermittedView,
+    objects: &BTreeMap<&String, (usize, &VisibleObject)>,
+    entry: &VisibleStackEntry,
+    work: &mut Work,
+) -> Option<bool> {
+    let incomplete = |spell: bool| {
+        view.stack
+            .iter()
+            .filter(|row| !row.cast_complete && (!spell || row.spell.is_some()))
+            .count()
+    };
+    if entry.cast_complete {
+        return Some(incomplete(false) == 0);
+    }
+    if entry.controller != view.viewer || entry.triggered.is_some() {
+        return Some(false);
+    }
+    if let Some(ability) = &entry.ability {
+        return Some(
+            incomplete(false) == 1 && mana_only_activation(catalog, objects, ability, entry, work)?,
+        );
+    }
+    if incomplete(true) != 1 {
+        return Some(false);
+    }
+    let (_, spell) = *objects.get(&entry.spell.as_ref()?.0)?;
+    if spell.zone != Zone::Stack || spell.controller != view.viewer || spell.token.is_some() {
+        return Some(false);
+    }
+    mana_only_cast(active_face(catalog, spell)?, entry, work)
 }
 
 /// CR 602.2b: a printed ability whose whole cost is mana, with no hybrid
@@ -505,9 +528,9 @@ fn stable_production(
         {
             continue;
         }
-        // CR 111.3, 708.2: only skip printed rows proved absent.
+        // CR 111.3, 708.2: skip printed rows only when they cannot affect production.
         // Grants below still apply independently of the token's recipe.
-        if !object.face_down && !object.token.as_ref().is_some_and(|token| token.quiet) {
+        if !object.face_down && !object.token.as_ref().is_some_and(|token| token.mana_quiet) {
             for rows in object_rows(catalog, object)?.possible() {
                 for ability in rows.statics {
                     work.charge(1)?;
@@ -525,10 +548,7 @@ fn stable_production(
                 for ability in rows.triggered {
                     work.charge(1)?;
                     if functions_in(ability.functioning_zone, &object.zone)
-                        && match ability.condition.event() {
-                            Some(event) => mana_tap(event, &mut |steps| work.charge(steps))?,
-                            None => false,
-                        }
+                        && triggers_on_mana_tap(ability, |steps| work.charge(steps))?
                     {
                         return Some(false);
                     }
@@ -539,10 +559,7 @@ fn stable_production(
             work.charge(1)?;
             match &grant.ability {
                 GrantedAbility::Triggered(ability)
-                    if match ability.condition.event() {
-                        Some(event) => mana_tap(event, &mut |steps| work.charge(steps))?,
-                        None => false,
-                    } =>
+                    if triggers_on_mana_tap(ability, |steps| work.charge(steps))? =>
                 {
                     return Some(false);
                 }
@@ -607,9 +624,7 @@ fn board_reads(catalog: &Catalog, view: &PermittedView, work: &mut Work) -> Opti
     let mut board = BoardReads::default();
     for object in view.objects.iter().filter(|o| relevant_zone(&o.zone)) {
         work.charge(1)?;
-        // A quiet token has no static rows, and no predefined token's mana
-        // ability reads power or toughness.
-        if !object.face_down && !object.token.as_ref().is_some_and(|token| token.quiet) {
+        if !object.face_down && !object.token.as_ref().is_some_and(|token| token.mana_quiet) {
             for rows in object_rows(catalog, object)?.possible() {
                 board.reads_pt |= rows.mana.iter().any(mana_reads_pt);
                 for ability in rows.statics {

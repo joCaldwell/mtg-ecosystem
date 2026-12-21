@@ -20,8 +20,8 @@ pub use counters::{
     SplitHalf, plain_counter_name,
 };
 pub use movement::{
-    AttackEntry, Destination, FaceChange, LibraryPartitionDestination, SearchGroup, SearchSpec,
-    SelectionZone,
+    AttackEntry, Destination, FaceChange, FaceDownEntry, FaceDownListing,
+    LibraryPartitionDestination, SearchGroup, SearchSpec, SelectionZone,
 };
 pub use play::{PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, TurnUseLimit};
 pub use rules::{
@@ -242,12 +242,13 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<Pred>,
     },
-    /// CR 611.2a-b: from resolution, the controller may play or cast the
-    /// exact exiled cards of `what` until `until`. A card that leaves exile
-    /// is a new object the permission does not name (CR 400.7).
+    /// CR 611.2a-c, 400.7: grant play from exile or the graveyard.
+    /// A granted ability fixes its recipients as the effect begins.
     GrantPlay {
         what: SetExpr,
         action: PlayAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost: Option<PermissionCost>,
         until: Until,
     },
     /// CR 707.12: the controller creates `count` copies of each card in

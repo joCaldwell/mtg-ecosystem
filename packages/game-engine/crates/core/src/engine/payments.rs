@@ -43,6 +43,21 @@ impl ManaUse {
     }
 }
 
+/// CR 106.6: the pool, production offers and viewer hint belong to the
+/// same payment, including a mana ability nested inside another payment.
+pub(super) fn payment_use(txn: &RulesTxn) -> Result<ManaUse, String> {
+    match &txn.state.rules.frame {
+        Frame::Mana { .. } | Frame::SpendMana { .. } => txn.announced_mana_use(txn.top()?),
+        Frame::ManaAbility { activation } => txn.activation_mana_use(activation.source, None),
+        Frame::ResolutionPayment { payment, .. } => {
+            resolution_payment::resolution_use(txn, payment)
+        }
+        Frame::SpecialAction { payment } => face_down::special_action_use(txn, payment),
+        Frame::DeclarationPayment { .. } => Ok(declaration_cost::DECLARATION_USE),
+        _ => Err("missing mana payment frame".into()),
+    }
+}
+
 /// Lack of funds is an ordinary casting outcome; corrupt inputs are not.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PaymentError {
@@ -426,7 +441,7 @@ fn announced_mana_use(txn: &RulesTxn, stack: &StackInstance) -> Result<ManaUse, 
         )?
     })
 }
-fn activation_mana_use(
+pub(super) fn activation_mana_use(
     txn: &RulesTxn,
     source: ObjectId,
     last: Option<&ObjectBefore>,
@@ -486,7 +501,8 @@ fn validate_spending(
             restricted: restricted.to_vec(),
         }
     };
-    Shape::Pay {
+    Shape::<Rules>::Pay {
+        anchor: None,
         life: None,
         cost: cost.clone(),
         pool,
