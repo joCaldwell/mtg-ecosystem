@@ -100,6 +100,10 @@ impl TargetDomain {
 #[serde(deny_unknown_fields)]
 pub struct TargetSpec {
     pub slot: u32,
+    /// CR 700.2c-d: in a modal selection, the position among its announced
+    /// modes of the one this slot belongs to, each repeat its own position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u8>,
     pub selection_id: String,
     pub chooser: Chooser,
     pub stage: EvaluationStage,

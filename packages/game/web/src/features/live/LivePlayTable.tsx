@@ -4,7 +4,7 @@ import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label }
 import { libraryLayout } from '../../decisions/library-view.ts';
 import { poolText, type Advise, type Pilot } from '../../decisions/payment.ts';
 import type { PriorityStops } from '../../decisions/priority-stops.ts';
-import { chooseTablePick, onTableHandles, openingTableDraft, seatHandle, tableAnswer, tableDraftComplete, tablePick, targetSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
+import { chooseTablePick, onTableHandles, modeSlotNames, openingTableDraft, seatHandle, tableAnswer, tableDraftComplete, tablePick, targetSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { dropTablePairs, tablePairing } from '../../decisions/table-pairing.ts';
 import type { QueuedCoin } from '../../presentation/coin-feed.ts';
 import type { LiveLogPanel } from '../../presentation/live-log-panel.ts';
@@ -181,11 +181,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // last one is still in flight. The bar names it and Space is held for it.
   const catching = !current && !!request && request.player === view.viewer && draft?.request.token !== request.token;
   const asked = draft?.request ?? null;
+  // Targets are chosen for the top entry, whose modes are announced (CR 601.2b-c).
+  const modeLabels = view.stack.at(-1)?.chosen_mode_labels;
   // Join the host's original-target wording to the displayed seat, just
   // as for player candidates. The deciding seat already has a local label.
   const explanation = useMemo(() => {
-    const context = draft?.explanation;
-    if (!context?.slots?.some(({ original }) => original?.player != null && !original.name)) return context ?? null;
+    const context = modeSlotNames(draft?.explanation ?? null, asked, modeLabels);
+    if (!context?.slots?.some(({ original }) => original?.player != null && !original.name)) return context;
     let prompt = context.prompt;
     const slots = context.slots.map((slot) => {
       const old = slot.original;
@@ -196,7 +198,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       return { ...slot, name: `${slot.name} ${seat}` };
     });
     return { ...context, prompt, slots };
-  }, [draft?.explanation, chipNames]);
+  }, [draft?.explanation, asked, modeLabels, chipNames]);
 
   // Library arrangements (scry, surveil, ordering) are answered in the
   // library panel or on the stage, never by table clicks.

@@ -428,6 +428,15 @@ pub(super) fn modal_shape(
         {
             return cell("modal", "selection_shape");
         }
+        // CR 700.2c-d: every slot names one of the announced modes.
+        let modes = choices.get(&mask).map_or(0, Vec::len);
+        if variant
+            .targets
+            .iter()
+            .any(|target| target.mode.is_none_or(|mode| usize::from(mode) >= modes))
+        {
+            return cell("modal", "target_mode");
+        }
     }
     Ok(())
 }

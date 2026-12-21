@@ -60,6 +60,27 @@ fn write_snapshot<W: std::io::Write>(
     })
 }
 
+/// CR 601.2c, 700.2c: the announced program fixes each target occurrence and
+/// the mode it belongs to. A save's copy is compared with it, never trusted.
+fn saved_targets_match_program(txn: &RulesTxn) -> Result<(), String> {
+    let rules = &txn.state.rules;
+    let Some(saved) = rules.pending.as_ref().map(|input| &input.decision.reason) else {
+        return Ok(());
+    };
+    if !matches!(saved, Reason::Targets { .. }) || matches!(rules.frame, Frame::Fault { .. }) {
+        return Ok(());
+    }
+    if let Frame::Stabilize { resume, .. } = &rules.frame {
+        let mut resumed = txn.fork();
+        resumed.rules_mut().frame = txn.saved_frame(*resume)?.clone();
+        return saved_targets_match_program(&resumed);
+    }
+    if txn.frame_decision()?.is_none_or(|d| d.reason != *saved) {
+        return Err("target occurrences differ from their program".into());
+    }
+    Ok(())
+}
+
 impl Game {
     pub(crate) fn read_snapshot(prepared: Prepared, json: &str) -> Result<(Self, String), String> {
         Self::admit_decoded_snapshot(prepared, strict_read_for_build(json, build_id())?)
@@ -113,6 +134,7 @@ impl Game {
         };
         game.validate_stack_links()?;
         game.validate_state()?;
+        saved_targets_match_program(&game)?;
         Ok((Self::from_initial(game), s.state_sha256))
     }
     pub(in crate::engine) fn prove_decoded_snapshot(
