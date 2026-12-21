@@ -4,6 +4,7 @@ import { TableThrow } from './TableThrow.tsx';
 import type { ThrowResult } from './table-throw.ts';
 import { useNoticePlacement } from './notice-place.ts';
 import { coinSummary } from './coin-result.ts';
+import { focusBoardChoice } from './PlayTableZones.tsx';
 import styles from './PlayRollNotice.module.css';
 
 export interface PlayRollOutcome extends ThrowResult {
@@ -74,6 +75,14 @@ export function PlayRollNotice({
     const timers = [setTimeout(() => setLate(true), LAND_MS), setTimeout(() => setExpired(true), SHOW_MS)];
     return () => timers.forEach(clearTimeout);
   }, []);
+
+  // Cleared for a board decision while it holds focus: hand focus to that decision.
+  useEffect(() => {
+    const el = panel.current;
+    if (!clear || !el?.matches(':focus-within')) return;
+    const table = el.closest<HTMLElement>('[data-play-table]');
+    requestAnimationFrame(() => focusBoardChoice(table));
+  }, [clear]);
 
   const done = useRef(onDone);
   useLayoutEffect(() => {
