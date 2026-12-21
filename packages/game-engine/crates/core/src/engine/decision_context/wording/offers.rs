@@ -483,6 +483,7 @@ pub(in crate::engine::decision_context) fn cost_name(
         EVOKE_COST => "Evoke",
         DASH_COST => "Dash",
         OVERLOAD_COST => "Overload",
+        MUTATE_COST => "Mutate",
         SPECTACLE_COST => "Spectacle",
         DISTURB_COST => "Disturb",
         _ if cost.terms.is_empty() => "Cast for free",

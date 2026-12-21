@@ -817,6 +817,10 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             let source = txn.source_facts(txn.entry(frame.stack_id)?)?;
             history_query::payments(txn, &source.restored_object(), identity, None)
         }
+        Amount::Mutations {} => {
+            let source = txn.source_facts(txn.entry(frame.stack_id)?)?;
+            Ok((source.merged.len().saturating_sub(1) as i64).into())
+        }
         Amount::Var {
             of: Ref::AnnouncedX,
         } => txn

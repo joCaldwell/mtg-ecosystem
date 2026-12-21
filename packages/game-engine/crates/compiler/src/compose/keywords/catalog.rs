@@ -137,6 +137,7 @@ const NAMED: &[&str] = &[
     "entwine",
     "escalate",
     "overload",
+    "mutate",
     "spectacle",
     "disturb",
     "split second",
@@ -318,9 +319,11 @@ pub(in crate::compose) fn admit(keyword: &mut ast::KeywordInstance) -> Result<()
     }
     let allowed: &[&str] = match name {
         "kicker" | "multikicker" | "squad" | "buyback" | "evoke" | "echo" | "entwine"
-        | "escalate" | "overload" | "unearth" | "encore" | "embalm" | "eternalize" | "dash"
-        | "escape" | "cycling" | "ninjutsu" | "flashback" | "morph" | "megamorph" | "outlast"
-        | "level up" | "spectacle" | "disturb" | "foretell" | "madness" | "miracle" => &["cost"],
+        | "escalate" | "overload" | "mutate" | "unearth" | "encore" | "embalm" | "eternalize"
+        | "dash" | "escape" | "cycling" | "ninjutsu" | "flashback" | "morph" | "megamorph"
+        | "outlast" | "level up" | "spectacle" | "disturb" | "foretell" | "madness" | "miracle" => {
+            &["cost"]
+        }
         "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],

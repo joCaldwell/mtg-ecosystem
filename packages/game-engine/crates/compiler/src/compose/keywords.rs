@@ -52,7 +52,7 @@ use affinity::only;
 pub(super) use affinity::{affinity, affinity_atoms, undaunted};
 pub(super) use cast_costs::{
     alternative_mana, buyback, dash, escape, evoke, face_down, flashback, foretell, keyword_mana,
-    linked_cost, madness, miracle, mode_cost, mode_cost_instance, overload, suspend,
+    linked_cost, madness, miracle, mode_cost, mode_cost_instance, mutate, overload, suspend,
 };
 use cast_costs::{printed_mana, single_mana};
 use catalog::{LANDWALK, TABLE, TRIGGERED, amount};

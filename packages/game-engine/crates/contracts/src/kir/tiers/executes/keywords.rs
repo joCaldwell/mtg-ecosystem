@@ -316,9 +316,12 @@ pub(super) fn check_alternative_costs(d: &Definition) -> Result<(), String> {
         })
         .collect::<Vec<_>>();
     if d.alternative_spell.is_some()
-        && d.alternative_cost
-            .as_ref()
-            .is_none_or(|cost| cost.identity != crate::OVERLOAD_COST)
+        && d.alternative_cost.as_ref().is_none_or(|cost| {
+            !matches!(
+                cost.identity.as_str(),
+                crate::OVERLOAD_COST | crate::MUTATE_COST
+            )
+        })
     {
         return cell("keyword", "alternative-program");
     }
@@ -397,6 +400,22 @@ pub(super) fn check_alternative_costs(d: &Definition) -> Result<(), String> {
                             && alternate.additional_costs == base.additional_costs
                             && alternate.optional_additional_costs == base.optional_additional_costs
                     }) => {}
+        // CR 702.140a: only a creature spell mutates, and its target rides on
+        // the alternative program alone.
+        Some(cost)
+            if cost.identity == crate::MUTATE_COST
+                && !cost.repeatable
+                && cost.condition.is_none()
+                && cost.permanent_completion.is_none()
+                && evoke_triggers.is_empty()
+                && c.kind == CardKind::Creature
+                && d.back_face.is_none()
+                && !d.announces_x()
+                && c.hybrid_mana.is_empty()
+                && cost.mana_only().is_some_and(valid_alternative_mana)
+                && d.spell
+                    .as_ref()
+                    .is_some_and(|base| d.alternative_spell == Some(base.mutating())) => {}
         Some(cost)
             if cost.identity == crate::DISTURB_COST
                 && !cost.repeatable
