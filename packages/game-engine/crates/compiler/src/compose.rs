@@ -43,13 +43,13 @@ mod opening_hand_tests;
 mod printed;
 mod printed_alternative;
 mod printed_keywords;
-mod room;
 pub(crate) mod probe;
 #[cfg(test)]
 mod quoted_trigger_tests;
 #[cfg(test)]
 mod repeat_tests;
 pub(super) mod resolution_triggers;
+mod room;
 mod sagas;
 #[cfg(test)]
 mod tests;
@@ -1265,8 +1265,8 @@ fn compose_card(
     }
     // CR 702.102: the halves a fused lowering reads again.
     // CR 709.5: the halves a Room's both-unlocked lowering reads again.
-    let fused_input = (fuse::printed(&card) || card.is_room())
-        .then(|| (card.faces.clone(), typed_faces.clone()));
+    let fused_input =
+        (fuse::printed(&card) || card.is_room()).then(|| (card.faces.clone(), typed_faces.clone()));
     let mut lowered = Vec::new();
     let faces = std::mem::take(&mut card.faces).into_iter().zip(typed_faces);
     for (index, (face, typed_blocks)) in faces.enumerate() {

@@ -546,6 +546,9 @@ pub fn encode(
                     0,
                 ),
                 Action::ExileFromHand { card: h } => (16, object(h), -1, 1, 0),
+                Action::UnlockDoor { permanent: h, half } => {
+                    (16, object(h), -1, 4 + *half as i32, 0)
+                }
                 Action::ActivateMana { object: h } => (12, object(h), -1, 0, 0),
                 Action::ActivateAbility {
                     object: h,

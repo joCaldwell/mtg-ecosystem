@@ -586,6 +586,23 @@ fn collect_triggers(
         // Creation, entry and movement match their facets, never the
         // outcome or batch cause.
         witnesses.extend(members.iter().filter_map(RulesTxn::actual_witness));
+        // CR 709.5h: a Room entering with a door unlocked unlocks it then;
+        // phasing in is no move and unlocks nothing.
+        for member in members {
+            if let Some(Facet::Moved { change, .. }) = member.facet(FacetKind::Moved)
+                && change.destination == Zone::Battlefield
+                && let Ok(entrant) = txn.current(change.successor)
+            {
+                for &half in &entrant.designations.unlocked {
+                    witnesses.extend(txn.source_status_witness(
+                        mtg_contracts::kir::ObjectStatus::Designated(
+                            mtg_contracts::kir::ObjectDesignation::Unlocked { half },
+                        ),
+                        change.successor,
+                    )?);
+                }
+            }
+        }
         for (object, untapped, member) in taps.filter(|_| tap_observed) {
             let Some(mut tap) = txn.tap_witness(object, untapped)? else {
                 continue;

@@ -16,6 +16,9 @@ pub struct ObjectDesignations {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ring_bearer: bool,
     pub goaders: Vec<PlayerId>,
+    /// CR 709.5c: the Room's unlocked doors, sorted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlocked: Vec<mtg_contracts::kir::SplitHalf>,
 }
 
 impl ObjectDesignations {
@@ -25,6 +28,7 @@ impl ObjectDesignations {
             && !self.prepared
             && !self.ring_bearer
             && self.goaders.is_empty()
+            && self.unlocked.is_empty()
     }
     pub fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
         use mtg_contracts::kir::Cmp;
@@ -42,6 +46,7 @@ impl ObjectDesignations {
             Prepared => self.prepared,
             RingBearer => self.ring_bearer,
             Goaded => !self.goaders.is_empty(),
+            Unlocked { half } => self.unlocked.contains(&half),
         }
     }
     pub fn valid(&self, zone: Zone, seats: usize) -> bool {
@@ -49,6 +54,7 @@ impl ObjectDesignations {
             && !matches!(self.class_level, Some(0 | 1))
             && self.goaders.windows(2).all(|p| p[0] < p[1])
             && self.goaders.iter().all(|p| (p.0 as usize) < seats)
+            && self.unlocked.windows(2).all(|h| h[0] < h[1])
     }
 }
 

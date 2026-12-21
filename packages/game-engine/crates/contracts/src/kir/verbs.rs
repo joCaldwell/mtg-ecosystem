@@ -424,7 +424,9 @@ pub enum ObjectDesignation {
     /// CR 701.54a: held only while control lasts.
     RingBearer,
     /// CR 709.5c: an unlocked door of a Room.
-    Unlocked { half: SplitHalf },
+    Unlocked {
+        half: SplitHalf,
+    },
 }
 
 /// CR 709.5: one half of a split card (a Room's door).

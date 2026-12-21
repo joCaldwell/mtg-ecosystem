@@ -165,6 +165,13 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                         card,
                     )?;
                 }
+                Action::UnlockDoor { permanent, half } => {
+                    txn.begin_special_action(
+                        face_down::SpecialActionKind::Unlock { half },
+                        input.player,
+                        permanent,
+                    )?;
+                }
                 Action::Pass => {
                     txn.record_event(Event::PriorityPassed {
                         player: input.player,

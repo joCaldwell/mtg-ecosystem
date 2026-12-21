@@ -645,6 +645,21 @@ fn beginning_candidates(
         {
             actions.push(Action::ExileFromHand { card: id });
         }
+        // CR 709.5e, 116.2m: unlock each locked half of a Room.
+        if priority && controlled {
+            for half in [
+                mtg_contracts::kir::SplitHalf::Left,
+                mtg_contracts::kir::SplitHalf::Right,
+            ] {
+                let kind = face_down::SpecialActionKind::Unlock { half };
+                if txn.validate_special_action(kind, player, id).is_ok() {
+                    actions.push(Action::UnlockDoor {
+                        permanent: id,
+                        half,
+                    });
+                }
+            }
+        }
         if controlled && txn.validate_mana_activation(player, id).is_ok() {
             actions.push(Action::ActivateMana { object: id });
         }

@@ -87,7 +87,8 @@ pub(super) fn funding(
                 Action::CastFaceDown { .. }
                 | Action::CastFused { .. }
                 | Action::TurnFaceUp { .. }
-                | Action::ExileFromHand { .. } => return 2,
+                | Action::ExileFromHand { .. }
+                | Action::UnlockDoor { .. } => return 2,
                 _ => return 1,
             };
             let Some(obj) = v.objects.iter().find(|obj| &obj.handle == h) else {

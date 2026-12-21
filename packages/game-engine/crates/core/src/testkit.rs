@@ -1338,6 +1338,7 @@ impl GameTestkit for Game {
                 transforms: 0,
                 face_down: false,
                 copy: None,
+                lock: None,
             },
             self.current(source)?.zone,
             c,

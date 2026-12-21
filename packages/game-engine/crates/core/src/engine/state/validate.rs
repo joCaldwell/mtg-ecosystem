@@ -136,6 +136,16 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     {
         return Err("invalid object designations".into());
     }
+    // CR 709.5, 709.5c: a battlefield Room is its whole card, and only a
+    // Room has unlocked doors.
+    for object in s.rules.objects.values() {
+        let room = txn.physical_definition(object.id.card)?.room.is_some();
+        if (room && object.zone == Zone::Battlefield && object.id.face != CardFace::Front)
+            || (!object.designations.unlocked.is_empty() && !rooms::is_room(txn, object.id)?)
+        {
+            return Err("snapshot has an impossible Room".into());
+        }
+    }
     if s.rules.objects.values().any(|object| {
         // Turn 0 is before the first turn: a permanent begun on the
         // battlefield (CR 103.6a, 103.8).

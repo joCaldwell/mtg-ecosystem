@@ -43,23 +43,33 @@ pub(super) fn start(
     let Some(printed) = left.source_labels.as_ref() else {
         return Err(invalid("room", "half without source labels"));
     };
-    definition.activated.splice(0..0, left.activated.iter().cloned());
+    definition
+        .activated
+        .splice(0..0, left.activated.iter().cloned());
     definition
         .mana_abilities
         .splice(0..0, left.mana_abilities.iter().cloned());
-    definition.triggered.splice(0..0, left.triggered.iter().cloned());
+    definition
+        .triggered
+        .splice(0..0, left.triggered.iter().cloned());
     definition
         .static_abilities
         .splice(0..0, left.static_abilities.iter().cloned());
-    definition.keywords.splice(0..0, left.keywords.iter().copied());
+    definition
+        .keywords
+        .splice(0..0, left.keywords.iter().copied());
     definition
         .protection_qualities
         .splice(0..0, left.protection_qualities.iter().cloned());
     labels.text = format!("{}\n{}", printed.text, labels.text);
     labels.blocks.splice(0..0, printed.blocks.iter().cloned());
-    labels.activated.splice(0..0, printed.activated.iter().copied());
+    labels
+        .activated
+        .splice(0..0, printed.activated.iter().copied());
     labels.mana.splice(0..0, printed.mana.iter().copied());
-    labels.triggered.splice(0..0, printed.triggered.iter().copied());
+    labels
+        .triggered
+        .splice(0..0, printed.triggered.iter().copied());
     labels.statics.splice(0..0, printed.statics.iter().copied());
     Ok(())
 }

@@ -256,6 +256,10 @@ fn viewer_candidate(
                 Action::ExileFromHand { card } => Action::ExileFromHand {
                     card: handle(card)?,
                 },
+                Action::UnlockDoor { permanent, half } => Action::UnlockDoor {
+                    permanent: handle(permanent)?,
+                    half,
+                },
                 Action::PlayLandBackFace { object } => Action::PlayLandBackFace {
                     object: handle(object)?,
                 },

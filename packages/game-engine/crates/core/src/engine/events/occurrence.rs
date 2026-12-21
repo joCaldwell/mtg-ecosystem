@@ -91,7 +91,7 @@ fn apply_move(
     let prior = movement.prior.unwrap_or(txn);
     let intended_exile = destination == Zone::Exile;
     let draft = (destination == Zone::Battlefield)
-        .then(|| move_draft(prior, &o, owner, destination, intent, &modifiers))
+        .then(|| move_draft::move_draft(prior, &o, owner, destination, intent, &modifiers))
         .transpose()?;
     let settlement =
         super::replacement::settle_move(prior, *object, destination, movement, draft.as_ref());
@@ -102,7 +102,7 @@ fn apply_move(
     let mut entering = if destination == Zone::Battlefield {
         draft.ok_or("battlefield entry has no move proposal")?
     } else {
-        move_draft(
+        move_draft::move_draft(
             movement.prior.unwrap_or(txn),
             &o,
             owner,
@@ -133,7 +133,8 @@ fn apply_move(
                     return Err("hostless Aura redirected to the battlefield".into());
                 }
                 let prior = movement.prior.unwrap_or(txn);
-                entering = move_draft(prior, &o, owner, destination, intent, &modifiers)?;
+                entering =
+                    move_draft::move_draft(prior, &o, owner, destination, intent, &modifiers)?;
             }
             battlefield_entry::EntryCopy::Hostless => return Ok(None),
         }
@@ -329,7 +330,11 @@ fn apply_move(
     if o.zone == Zone::Stack && *destination == Zone::Battlefield {
         txn.carry_spell_changes(*object, successor)?;
     }
-    tokens::settle_prepared(txn, successor, true)?;
+    let resolved_card = o.zone == Zone::Stack
+        && movement.completing_spell.is_some()
+        && !txn.state.rules.tokens.contains_key(&object.card);
+    let cast = resolved_card.then_some(object.face);
+    tokens::settle_entry(txn, successor, tokens::Entry::Moved { cast })?;
     // CR 708.9: a face-down permanent or spell leaving for any zone other
     // than the battlefield is revealed to all players as it moves. Public
     // zones show it; a hand or library keeps that public knowledge.
@@ -365,64 +370,6 @@ fn apply_move(
         destination: *destination,
         redirect,
     }))
-}
-
-fn move_draft(
-    prior: &RulesTxn,
-    previous: &Object,
-    owner: PlayerId,
-    destination: Zone,
-    (intended, face_down_cast): (Option<(PlayerId, CardFace)>, bool),
-    modifiers: &battlefield_entry::EntryModifiers,
-) -> Result<Object, String> {
-    // CR 712.6a,e, 712.8–11: use the chosen face on cast or land play,
-    // retain it on spell resolution, and otherwise use the front.
-    let face = match destination {
-        Zone::Battlefield if previous.zone == Zone::Stack => previous.id.face,
-        Zone::Battlefield | Zone::Stack => intended.map_or(CardFace::Front, |(_, face)| face),
-        _ => CardFace::Front,
-    };
-    // CR 702.37c, 708.3–4, 708.9: only a face-down cast, a face-down
-    // permanent spell resolving or a manifest (CR 701.40a) enters face down.
-    let face_down = match destination {
-        Zone::Stack => face_down_cast.then_some(FaceDown::Cast),
-        Zone::Battlefield if previous.zone == Zone::Stack => previous.face_down,
-        Zone::Battlefield => modifiers.manifested.then_some(FaceDown::Manifested),
-        _ => None,
-    };
-    // CR 400.7: both preview and commit use the same successor incarnation.
-    let successor = ObjectId {
-        face,
-        incarnation: previous
-            .id
-            .incarnation
-            .checked_add(1)
-            .ok_or("incarnation resource limit")?,
-        ..previous.id
-    };
-    let controller = match destination {
-        Zone::Battlefield => intended.map_or(previous.controller, |(player, _)| player),
-        Zone::Stack => intended.map_or(owner, |(player, _)| player),
-        _ => owner,
-    };
-    let mut draft = prior.new_zone_object(
-        successor,
-        controller,
-        destination,
-        face_down,
-        (destination == Zone::Battlefield).then(|| prior.state.rules.timestamps.next()),
-        modifiers,
-    );
-    // CR 702.109a: an alternative cost can grant haste before entry
-    // characteristics are read.
-    if destination == Zone::Battlefield
-        && let Some(spell) = modifiers.resolving_spell
-    {
-        draft.entry_haste = prior
-            .paid_permanent_completion(prior.entry(spell)?)?
-            .is_some_and(|completion| completion.grant_haste);
-    }
-    Ok(draft)
 }
 
 fn apply_occurrence(txn: &mut RulesTxn, proposed: &ProposedEvent) -> Result<EventFacts, String> {

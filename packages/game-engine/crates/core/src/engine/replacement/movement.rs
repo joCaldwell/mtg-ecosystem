@@ -122,7 +122,7 @@ pub(in crate::engine) fn settle_move(
 pub(in crate::engine) struct EntryRules {
     pub tapped: bool,
     pub additions: BTreeMap<CounterKind, Quantity>,
-    /// CR 723.3a: settled once the entrant is live (`tokens::settle_prepared`).
+    /// CR 723.3a: settled once the entrant is live (`tokens::settle_entry`).
     pub prepared: bool,
 }
 

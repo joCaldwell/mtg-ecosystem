@@ -2075,16 +2075,19 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
         // CR 709.3–4: both parts must be complete spell programs; permanent
         // splits need distinct rules. CR 702.102a: a card printing Fuse has
         // the fused definition, and only such a card.
-        FaceLayout::Split if d.room.is_some() => [d, back].iter().all(|half| {
-            permanent(half)
-                && half.characteristics.kind == CardKind::Enchantment
-                && half.characteristics.additional_types.is_empty()
-                && half.characteristics.subtypes == ["Room"]
-                && half.characteristics.front_face_mana_value.is_none()
-                && half.spell.as_ref().is_some_and(|spell| {
-                    spell.resolution == crate::SpellResolution::Permanent
-                })
-        }) && d.fused.is_none(),
+        FaceLayout::Split if d.room.is_some() => {
+            [d, back].iter().all(|half| {
+                permanent(half)
+                    && half.characteristics.kind == CardKind::Enchantment
+                    && half.characteristics.additional_types.is_empty()
+                    && half.characteristics.subtypes == ["Room"]
+                    && half.characteristics.front_face_mana_value.is_none()
+                    && half
+                        .spell
+                        .as_ref()
+                        .is_some_and(|spell| spell.resolution == crate::SpellResolution::Permanent)
+            }) && d.fused.is_none()
+        }
         FaceLayout::Split => {
             let fuse = source
                 .and_then(|source| source["keywords"].as_array())

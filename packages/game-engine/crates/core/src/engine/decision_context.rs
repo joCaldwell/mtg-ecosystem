@@ -1103,6 +1103,16 @@ fn candidate_label(
                     None => "Exile from hand".into(),
                 }
             }
+            // CR 709.5e: the unlock names the door it opens.
+            Action::UnlockDoor { permanent, half } => {
+                source = describe(permanent, DecisionSourceKind::Spell, None);
+                let face = match half {
+                    mtg_contracts::kir::SplitHalf::Left => CardFace::Front,
+                    mtg_contracts::kir::SplitHalf::Right => CardFace::Back,
+                };
+                let door = chosen_face(permanent, face).map_or("door", |d| d.name.as_str());
+                format!("Unlock {door}")
+            }
             Action::ActivateMana { object } => {
                 // The source is described whole; its options name each ability.
                 source = describe(object, DecisionSourceKind::ManaAbility, None);

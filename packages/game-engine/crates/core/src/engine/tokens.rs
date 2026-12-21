@@ -410,6 +410,8 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
             transforms,
             face_down,
             copy: copy.as_ref(),
+            // CR 709.5b: a token copy of a Room has both doors.
+            lock: None,
         })?,
         face_down,
         copy.clone(),
@@ -870,20 +872,35 @@ fn enter_token(
     };
     txn.insert_token_definition(card, controller, identity);
     txn.rules_mut().objects.insert(card, entrant);
-    settle_prepared(txn, id, true)?;
+    settle_entry(txn, id, Entry::Created)?;
     if let Some(defender) = defender {
         txn.enter_attacking(id, defender);
     }
     Ok(Some((id, defender)))
 }
-/// CR 723.3a, 723.3c: a live permanent that entered or phased in prepared
-/// gets its fresh exile copy. An entrant without a prepare spell never
-/// gains the mark; a permanent that already has it keeps it.
-pub(super) fn settle_prepared(
-    txn: &mut RulesTxn,
-    id: ObjectId,
-    entered: bool,
-) -> Result<(), String> {
+/// How a permanent became live on the battlefield, for the designations it
+/// settles with once inserted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Entry {
+    /// A move onto the battlefield; `cast` is the face of the resolving
+    /// spell that became it (CR 709.5d), never a copy's.
+    Moved {
+        cast: Option<CardFace>,
+    },
+    Created,
+    PhasedIn,
+}
+
+/// The designations a live permanent settles with as it enters or phases
+/// in. CR 709.5d: a Room entering from its half's spell has that door
+/// unlocked. CR 723.3a, 723.3c: a permanent that entered or phased in
+/// prepared gets its fresh exile copy. An entrant without a prepare spell
+/// never gains the mark; a permanent that already has it keeps it.
+pub(super) fn settle_entry(txn: &mut RulesTxn, id: ObjectId, entry: Entry) -> Result<(), String> {
+    if let Entry::Moved { cast } = entry {
+        rooms::settle_doors(txn, id, cast)?;
+    }
+    let entered = entry != Entry::PhasedIn;
     if !txn.current(id)?.designations.prepared {
         return Ok(());
     }
