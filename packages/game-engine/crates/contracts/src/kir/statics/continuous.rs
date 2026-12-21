@@ -511,6 +511,9 @@ fn continuous_change_supported(
         Change::GrantAbility {
             ability: GrantedAbility::Triggered(ability),
         } => granted_triggered_supported(condition, ability),
+        Change::AbilitiesOf { of } => {
+            condition.is_none() && borrowed_abilities_supported(affects, of, definition)
+        }
         Change::Controller { .. } | Change::Copy { .. } | Change::SwitchPowerToughness => false,
         Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
             removable_keywords(keywords) && creature_type_scope(affects, definition)
@@ -518,7 +521,7 @@ fn continuous_change_supported(
         Change::RemoveAllAbilities { except_own_grants } => {
             let grants = changes
                 .iter()
-                .any(|c| c.grants_unquoted() || matches!(c, Change::GrantAbility { .. }));
+                .any(|c| c.grants_unquoted() || c.grants_ability());
             *except_own_grants == grants
         }
         Change::SetCardTypes { kinds } => {

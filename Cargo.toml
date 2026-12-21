@@ -110,8 +110,8 @@ opt-level = 2
 [profile.dev.package.mtg-observe]
 opt-level = 2
 
-# Never rebuilt on `mtg-core` edits; speeds up witness IR lowering on cache miss
-# and `mtg_compiler` tests.
+# Never rebuilt on `mtg-core` edits; speeds up witness IR lowering and
+# `mtg_compiler` tests.
 [profile.dev.package.mtg-compiler]
 opt-level = 1
 

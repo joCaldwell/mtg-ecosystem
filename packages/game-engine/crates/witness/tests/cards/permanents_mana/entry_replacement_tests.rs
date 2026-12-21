@@ -13,6 +13,7 @@ const PORT_TOWN: &str = record!("458d2b12-f578-4392-98d3-c3bc83f316c4");
 const GILT_LEAF_PALACE: &str = record!("85573a3d-2993-491a-8f8d-bbdb844fa84e");
 const TURBULENT_CRATER: &str = record!("e86a0b64-fe4a-4ea8-99e8-35860dbac765");
 const WOODLAND_CHANGELING: &str = record!("338f0ab6-f744-4e5a-a358-05e71b93758d");
+const MURMURING_BOSK: &str = record!("42b9d383-3fe2-4fc8-ab86-f80a288d502b");
 
 /// CR 614.1c/12, 701.20a, 702.73a, 800.4a: check/fast/slow/crowd/opponents-lands, Watchdog entry
 /// counters, Hallowed Fountain shockland offer, and Port Town / Gilt-Leaf Palace private reveals.
@@ -105,8 +106,8 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
             false,
         ),
         (
-            GILT_LEAF_PALACE,
-            "Gilt-Leaf Palace",
+            MURMURING_BOSK,
+            "Murmuring Bosk",
             &["Woodland Changeling"][..],
             &["Woodland Changeling"][..],
             true,
@@ -184,4 +185,9 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
         }
         g.checked_recoverable();
     }
+    let mut g = setup(&[MURMURING_BOSK], "0B Murmuring Bosk*2");
+    exec(
+        &mut g,
+        "mana 0; pick 0; req; chk mana 0=G:1; chk life 0=40; mana 1; pick 1; col W; req; chk mana 0=W:1,G:1; chk life 0=39",
+    );
 }

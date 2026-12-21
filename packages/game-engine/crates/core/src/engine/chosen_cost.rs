@@ -5,7 +5,7 @@ use super::*;
 use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
 use activation_payment::PaymentBinding;
 use mtg_contracts::LifeAmount;
-use mtg_contracts::kir::{Amount, Atom, CounterKind, Pred, ValueKind};
+use mtg_contracts::kir::{Amount, Atom, CounterKind, Pred};
 
 mod ceiling;
 pub(super) mod contribution;
@@ -810,7 +810,7 @@ fn counter_cost_request(
             txn.pick(
                 player,
                 Reason::ChooseValue {
-                    kind: ValueKind::CounterKind,
+                    kind: mtg_view::ChooseValueKind::CounterKind,
                 },
                 candidates,
                 1,
@@ -1094,7 +1094,14 @@ fn record_chosen_payment(
                 .iter()
                 .position(|facts| facts.object == id)
                 .map(|index| tap_facts.swap_remove(index))
-                .or_else(|| event.before.objects.into_iter().find(|o| o.object == id))
+                .or_else(|| {
+                    event
+                        .before
+                        .objects
+                        .iter()
+                        .find(|o| o.object == id)
+                        .cloned()
+                })
                 .ok_or("missing chosen-object payment facts")?;
             let attack = attacks
                 .iter()
@@ -1231,7 +1238,7 @@ fn mark_chosen_cost_untapped(txn: &mut RulesTxn, object: ObjectId) {
         for receipt in rules
             .stack
             .iter_mut()
-            .chain(rules.detached.values_mut())
+            .chain(rules.cold.detached.values_mut())
             .flat_map(|e| &mut e.chosen_payment)
         {
             if receipt.before.object == object

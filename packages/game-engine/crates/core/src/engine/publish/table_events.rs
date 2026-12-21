@@ -747,7 +747,7 @@ impl Beat {
             Self::Designated(player, id, designation) => Event::ObjectDesignated {
                 player,
                 object: new(id).or_else(|| old(id))?,
-                designation,
+                designation: designation.into(),
             },
             Self::Counters(ref c) => Event::CountersChanged {
                 holder: match c.holder {
@@ -756,7 +756,7 @@ impl Beat {
                         object: new(object).or_else(|| old(object))?,
                     },
                 },
-                counter: c.counter.clone(),
+                counter: mtg_view::counter_kind_label(&c.counter),
                 previous: c.previous.clone(),
                 current: c.current.clone(),
             },

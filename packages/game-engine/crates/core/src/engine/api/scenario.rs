@@ -223,24 +223,29 @@ impl Prepared {
             stack_limit: None,
         })
     }
-    /// Admit a match pod backed directly by a reviewed embedded `MatchProfile`,
-    /// sharing its already-validated, already-digested `Arc<Catalog>`.
-    pub fn admit_embedded_pod(
+    /// Admits a pod against an embedded profile's already-validated shared
+    /// catalog without cloning or re-hashing the catalog. Only takes the
+    /// shortcut when `profile` is the canonical embedded singleton resolved by
+    /// `config.profile`; any cloned or mutated profile falls through to full
+    /// catalog validation and hashing.
+    pub fn admit_profile(
         profile: &MatchProfile,
         config: MatchConfig,
     ) -> Result<Self, MatchAdmissionError> {
-        let (pod, verified_digest) = validate_embedded_pod(profile, &config)?;
-        let catalog_digest = match verified_digest {
-            Some(digest) => digest,
-            None => digest(profile.catalog())
-                .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?,
+        let Some(canonical) = match_profile(&config.profile) else {
+            return Self::admit_pod(profile.catalog().clone(), config);
         };
+        if !std::ptr::eq(profile, canonical) {
+            return Self::admit_pod(profile.catalog().clone(), config);
+        }
+        let pod = validate_profile_pod(canonical, &config)?;
+        let catalog_digest = canonical.catalog_sha256.clone();
         let profile_digest = pod
             .identity_digest(&catalog_digest)
             .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
         Ok(Self {
             listings: Default::default(),
-            catalog: profile.shared_catalog(),
+            catalog: canonical.catalog_arc(),
             catalog_digest,
             config: pod.config,
             profile_digest,

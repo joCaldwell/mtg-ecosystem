@@ -160,7 +160,7 @@ pub(in crate::engine) fn tap_candidates_for(
         let characteristics = txn.derived_characteristics_with_sources(object.id, None)?;
         let mut pays = vec![];
         if keywords.convoke && characteristics.has_type(CardKind::Creature) {
-            let via = TapKeyword::Convoke;
+            let via = mtg_view::TapPayKind::Convoke;
             pays.extend(
                 characteristics
                     .colors
@@ -178,7 +178,7 @@ pub(in crate::engine) fn tap_candidates_for(
         }
         if keywords.improvise && characteristics.has_type(CardKind::Artifact) {
             pays.push(TapPay {
-                via: TapKeyword::Improvise,
+                via: mtg_view::TapPayKind::Improvise,
                 symbol: TapSymbol::Generic,
             });
         }

@@ -80,6 +80,11 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(crate) fn current_opt(&self, id: ObjectId) -> Option<&Object> {
+        current_opt(self, id)
+    }
+
+    #[inline]
     pub(in crate::engine) fn graveyard(&self, owner: PlayerId) -> &[ObjectId] {
         graveyard(self, owner)
     }
@@ -267,16 +272,18 @@ fn card_owner(txn: &RulesTxn, card: CardId) -> Option<PlayerId> {
     }
     txn.state.rules.cards.get(&card).map(|c| c.owner)
 }
+#[inline]
 fn current(txn: &RulesTxn, id: ObjectId) -> Result<&Object, RuleError> {
-    txn.state
-        .rules
-        .objects
-        .get(&id.card)
-        .filter(|o| o.id == id)
-        .ok_or_else(|| "stale or absent object incarnation".into())
+    current_opt(txn, id).ok_or_else(|| "stale or absent object incarnation".into())
 }
+#[inline]
+fn current_opt(txn: &RulesTxn, id: ObjectId) -> Option<&Object> {
+    txn.state.rules.objects.get(&id.card).filter(|o| o.id == id)
+}
+#[inline]
 fn is_battlefield_object(txn: &RulesTxn, id: ObjectId) -> bool {
-    txn.current(id).is_ok_and(|o| o.present_on_battlefield())
+    txn.current_opt(id)
+        .is_some_and(|o| o.present_on_battlefield())
 }
 fn is_battlefield_creature(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
     if !txn.is_battlefield_object(id) {
@@ -300,6 +307,17 @@ fn program_for<'a>(
     txn: &'a RulesTxn,
     stack: &'a StackInstance,
 ) -> Result<&'a SpellProgram, RuleError> {
+    if let StackKind::Triggered {
+        ability: EffectiveTriggerAbility::FaceDown { origin, index },
+        ..
+    } = stack.kind
+    {
+        if stack.source_key.is_some() {
+            return Err("face-down program with a printed key".into());
+        }
+        let ability = origin.trigger(txn, index)?;
+        return selected(&ability.program, ability.modal.as_ref(), stack.mode_mask);
+    }
     if let StackKind::Triggered {
         ability: EffectiveTriggerAbility::Rule { ability },
         ..
@@ -338,7 +356,9 @@ fn program_face(txn: &RulesTxn, stack: &StackInstance) -> Option<copiable_identi
         StackKind::Spell => None,
         StackKind::Triggered { ability, .. } if ability.emblem_origin(txn).is_some() => None,
         StackKind::Triggered { ability, .. } => match ability {
-            EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. } => None,
+            EffectiveTriggerAbility::FaceDown { .. }
+            | EffectiveTriggerAbility::Rule { .. }
+            | EffectiveTriggerAbility::Emblem { .. } => None,
             EffectiveTriggerAbility::Granted { key, .. } => Some(key),
             EffectiveTriggerAbility::Followup { creator, cursor } => txn
                 .resolution_trigger_key(ResolutionTriggerKey { creator, cursor })
@@ -386,6 +406,9 @@ pub(in crate::engine) fn ability_program<'a>(
                 }
                 let a = origin.triggered(txn)?;
                 selected(&a.program, a.modal.as_ref(), mask)
+            }
+            EffectiveTriggerAbility::FaceDown { .. } => {
+                Err("face-down ability cannot have a printed program key".into())
             }
             EffectiveTriggerAbility::Intrinsic { index } => {
                 let ability = txn

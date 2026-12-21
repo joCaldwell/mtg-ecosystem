@@ -81,7 +81,7 @@ pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
 impl<O, E> VisibleTriggerAbility<O, E> {
     pub fn map_handles<T, F>(
         self,
-        convert: impl FnOnce(O) -> T,
+        convert: impl FnMut(O) -> T,
         effect: impl FnOnce(E) -> F,
     ) -> VisibleTriggerAbility<T, F> {
         match self {
@@ -255,7 +255,7 @@ pub enum PaidAction {
     Convoke,
     Improvise,
     Discard,
-    Exile { from: mtg_contracts::CostCardZone },
+    Exile { from: CostZone },
     Reveal,
     ReturnToHand,
     Sacrifice,
@@ -267,7 +267,7 @@ impl From<mtg_contracts::ChosenCostAction> for PaidAction {
         use mtg_contracts::ChosenCostAction as A;
         match action {
             A::Discard => Self::Discard,
-            A::Exile { from } => Self::Exile { from },
+            A::Exile { from } => Self::Exile { from: from.into() },
             A::Reveal => Self::Reveal,
             A::ReturnToHand => Self::ReturnToHand,
             A::Sacrifice => Self::Sacrifice,
@@ -307,13 +307,13 @@ pub struct VisiblePaidObject<O = ObjectHandle> {
 pub enum VisiblePaidCounters<O = ObjectHandle> {
     Source {
         removed: bool,
-        counter: mtg_contracts::kir::CounterKind,
+        counter: String,
         count: Quantity,
     },
     /// A permanent chosen as the cost was paid.
     Object {
         removed: bool,
-        counter: mtg_contracts::kir::CounterKind,
+        counter: String,
         count: Quantity,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         handle: Option<O>,
@@ -321,10 +321,7 @@ pub enum VisiblePaidCounters<O = ObjectHandle> {
         name: Option<String>,
     },
     /// CR 107.14: the payer's own counters, removed.
-    Payer {
-        counter: mtg_contracts::kir::PlayerCounterKind,
-        count: Quantity,
-    },
+    Payer { counter: String, count: Quantity },
 }
 
 /// What a spell's or ability's cost did, mana excluded.
@@ -413,8 +410,8 @@ pub struct VisibleCostChange<O = ObjectHandle> {
     pub source: Option<O>,
     /// CR 400.7: the maker has since left its zone.
     pub gone: bool,
-    /// CR 601.2f, 602.2b: the full change before applying any floor.
-    pub change: mtg_contracts::kir::SpellCostChange,
+    /// CR 601.2f, 602.2b: formatted change amount ("−{2}", "+{1}").
+    pub label: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -551,7 +548,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
                 .map(|row| VisibleCostChange {
                     source: row.source.as_ref().map(P::from),
                     gone: row.gone,
-                    change: row.change,
+                    label: row.label,
                 })
                 .collect(),
             tax: self.tax,

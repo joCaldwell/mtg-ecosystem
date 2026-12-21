@@ -194,8 +194,10 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                 || object.id.face != CardFace::Front
                 || s.rules.tokens.contains_key(&object.id.card)
                 || match origin {
-                    FaceDown::Cast => physical.face_down.is_none(),
-                    FaceDown::Manifested | FaceDown::Listed(_) => {
+                    FaceDown::Cast | FaceDown::Disguised => {
+                        FaceDown::cast(txn, object.id.card, true)? != Some(origin)
+                    }
+                    FaceDown::Cloaked | FaceDown::Manifested | FaceDown::Listed(_) => {
                         object.zone != Zone::Battlefield || origin.definition(txn).is_err()
                     }
                 }

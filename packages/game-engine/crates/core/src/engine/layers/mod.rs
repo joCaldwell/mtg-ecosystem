@@ -123,7 +123,7 @@ fn reject_simultaneous_timestamp_order(txn: &RulesTxn) -> Result<(), String> {
             for (other, granting, _, grant) in &rows {
                 let overlaps = match (grant, removed) {
                     (grant, None) if grant.grants_unquoted() => true,
-                    (Change::GrantAbility { .. }, None) => true,
+                    (grant, None) if grant.grants_ability() => true,
                     (grant, Some(removed)) if grant.grants_keywords() => grant
                         .possible_keywords()
                         .iter()

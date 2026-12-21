@@ -157,12 +157,22 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         status: p.status,
         life: p.life.clone(),
         mana: p.mana.clone(),
-        restricted_mana: p.restricted_mana.clone(),
+        restricted_mana: p
+            .restricted_mana
+            .iter()
+            .map(|u| effects::display::format_restricted_mana(u, viewer, player))
+            .collect(),
         emptying_mana: p.emptying_pool(txn.state.rules.turn.step),
         hand_count: checked_count(hand_count)?,
         library_count: checked_count(library_count)?,
-        restrictions: txn.player_restrictions_with_sources(player, sources)?,
-        keywords: txn.player_keywords(player, sources)?,
+        cant_lose_life: txn
+            .player_restrictions_with_sources(player, sources)?
+            .contains(&mtg_contracts::kir::PlayerAction::LoseLife),
+        keywords: txn
+            .player_keywords(player, sources)?
+            .into_iter()
+            .map(mtg_view::keyword_wire)
+            .collect(),
     })
 }
 
@@ -204,7 +214,7 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
         Some(VisibleChoosing {
             chooser,
             member,
-            fate: (!picks.is_empty()).then_some(choice.fate),
+            fate: (!picks.is_empty()).then_some(choice.fate.into()),
             answers: choice.answers,
             picks,
             paying,
@@ -291,7 +301,7 @@ fn view_header_with<O: for<'a> From<&'a HandleId<b'o'>>>(
         viewer,
         active: txn.state.rules.active,
         turn_owner: txn.state.rules.turn_owner,
-        turn: txn.state.rules.turn.clone(),
+        turn: (*txn.state.rules.turn).clone(),
         live_turn_order,
         commanders: if include_commanders {
             txn.state
@@ -312,7 +322,7 @@ fn view_header_with<O: for<'a> From<&'a HandleId<b'o'>>>(
         } else {
             vec![]
         },
-        passed: txn.state.rules.passes.clone(),
+        passed: txn.state.rules.passes.to_vec(),
         priority: matches!(txn.state.rules.frame, Frame::Priority)
             .then_some(txn.state.rules.priority),
         players: vec![],
@@ -374,6 +384,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         handle: _,
         faces: _,
         face_down: _,
+        face_down_abilities: _,
         exile_permission: _,
         phased_out: _,
         entry_selection: _,
@@ -461,10 +472,21 @@ fn try_fast_stored_objects(
         )))
     } else {
         let mut objects = last.objects.rows.clone();
+        let incremental_charge = last.objects.cached_charge().map(|mut total| {
+            for (pos, row) in &patches {
+                total = total
+                    .saturating_sub(objects[*pos].charge())
+                    .saturating_add(row.charge());
+            }
+            total
+        });
         for (pos, row) in patches {
             objects[pos] = row;
         }
-        Ok(Some(stored_history::StoredObjects::Fresh(objects)))
+        Ok(Some(match incremental_charge {
+            Some(charge) => stored_history::StoredObjects::FreshWithCharge(objects, charge),
+            None => stored_history::StoredObjects::Fresh(objects),
+        }))
     }
 }
 
@@ -541,6 +563,15 @@ fn stored_view(
             }
             if all_reused {
                 stored_history::StoredPlayers::Reused(last.players.clone())
+            } else if let Some(mut total) = last.players.cached_charge() {
+                for (old_row, new_row) in last.players.iter().zip(&stored) {
+                    if !Arc::ptr_eq(&old_row.0, &new_row.0) {
+                        total = total
+                            .saturating_sub(old_row.charge())
+                            .saturating_add(new_row.charge());
+                    }
+                }
+                stored_history::StoredPlayers::FreshWithCharge(stored, total)
             } else {
                 stored_history::StoredPlayers::Fresh(stored)
             }

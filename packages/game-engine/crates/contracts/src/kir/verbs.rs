@@ -395,6 +395,30 @@ pub(crate) enum VerbFamily {
 }
 
 impl Verb {
+    /// CR 607.2a: whether the exiled cards are linked to the source.
+    pub fn exiles_linked(&self) -> bool {
+        self.linked_exile_face_down().is_some()
+    }
+
+    /// CR 406.3, 607.2a: [`Self::exiles_linked`], face down.
+    pub fn exiles_linked_face_down(&self) -> bool {
+        self.linked_exile_face_down() == Some(true)
+    }
+
+    fn linked_exile_face_down(&self) -> Option<bool> {
+        match self {
+            Self::Move { to, .. }
+            | Self::Search {
+                search: SearchSpec { to, .. },
+                ..
+            } => match to {
+                Destination::ExileLinkedToSource { face_down } => Some(*face_down),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// CR 111.1, 111.4: the controller creates tokens whose counts and
     /// characteristics are all printed, reading no binding.
     pub fn fixed_token_recipe(&self) -> bool {

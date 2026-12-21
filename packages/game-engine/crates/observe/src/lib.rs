@@ -138,9 +138,20 @@ fn zone(z: Zone) -> i32 {
 /// pads the list; a digit of one denotes the first printed mode.
 /// CR 113.10a: a granted ability's grantor (a static's), its kind (0 a
 /// static's grant, 1 a resolved effect's), and its static ability or grant
-/// step and change packed in fixed width.
+/// step and change packed in fixed width. A borrowed one (kind 2) is its
+/// exiled card, linked to one grantor (CR 607.2a), and its position there.
 fn granted(grant: &GrantedAbilityId) -> (Option<&ObjectHandle>, i32, i32) {
     let (kind, slot, change) = match grant {
+        GrantedAbilityId::Borrowed {
+            member, position, ..
+        } => {
+            let (table, index) = match position {
+                BorrowedPosition::Activated { index } => (0, *index),
+                BorrowedPosition::Mana { index } => (1, *index),
+                BorrowedPosition::Intrinsic { color: c } => (2, color(*c) as u32),
+            };
+            return (Some(member), 2, packed(table, index));
+        }
         GrantedAbilityId::Static {
             static_ability,
             change,
@@ -148,8 +159,11 @@ fn granted(grant: &GrantedAbilityId) -> (Option<&ObjectHandle>, i32, i32) {
         } => (0, *static_ability, *change),
         GrantedAbilityId::Effect { step, change, .. } => (1, *step, *change),
     };
-    let packed = i32::try_from(slot.min(0x7fff) << 16 | change.min(0xffff)).unwrap_or(i32::MAX);
-    (grant.grantor(), kind, packed)
+    (grant.grantor(), kind, packed(slot, change))
+}
+
+fn packed(slot: u32, change: u32) -> i32 {
+    i32::try_from(slot.min(0x7fff) << 16 | change.min(0xffff)).unwrap_or(i32::MAX)
 }
 
 fn packed_modes(indices: &[u8]) -> i32 {
@@ -318,19 +332,19 @@ pub fn encode(
         }
         // CR 122.1: -1/-1 counters, then every other kind together.
         for counter in &o.counters {
-            let column = if counter.kind == mtg_contracts::kir::CounterKind::MinusOneMinusOne {
-                20
-            } else {
-                21
-            };
+            let column = if counter.kind == "-1/-1" { 20 } else { 21 };
             n[column] = n[column].saturating_add(int(&counter.count));
         }
         for k in &o.keywords {
-            let bit = *k as usize;
-            n[11 + bit / 32] |= 1 << (bit % 32);
+            if let Ok(kw) = serde_json::from_value::<mtg_contracts::KeywordAbility>(
+                serde_json::Value::String(k.clone()),
+            ) {
+                let bit = kw as usize;
+                n[11 + bit / 32] |= 1 << (bit % 32);
+            }
         }
-        for k in &o.restrictions {
-            n[13] |= 1 << (*k as u32);
+        for r in &o.restrictions {
+            n[13] |= 1 << r.kind.bit();
         }
         n[10] = i32::try_from(o.granted_abilities.len()).unwrap_or(i32::MAX);
         n[15] = -1;
@@ -472,8 +486,24 @@ pub fn encode(
             ),
             Candidate::Color { color: c } => (4, -1, -1, color(*c) as i32, 0),
             // CR 608.2d: one named value; `b` is its kind.
-            Candidate::CreatureType { kind } => (17, -1, -1, i32::from(kind.index()), 0),
-            Candidate::CardType { kind } => (17, -1, -1, i32::from(kind.index()), 1),
+            Candidate::CreatureType { kind } => (
+                17,
+                -1,
+                -1,
+                mtg_contracts::kir::CreatureType::from_name(kind)
+                    .map_or(-1, |k| i32::from(k.index())),
+                0,
+            ),
+            Candidate::CardType { kind } => (
+                17,
+                -1,
+                -1,
+                mtg_contracts::kir::CardTypeName::ALL
+                    .iter()
+                    .find(|t| t.name() == kind)
+                    .map_or(-1, |t| i32::from(t.index())),
+                1,
+            ),
             // CR 122.5: named counters have no finite catalog. Encode the
             // ordinal within this public holder's offered kinds.
             Candidate::CounterKind { .. } => (17, -1, -1, (offset + i) as i32, 3),

@@ -1,6 +1,6 @@
 import { playerAttachments, type PlayEffect } from './play-effect-model.ts';
 import type { PlayAmount, PlayBadge, PlayCard, PlayFace, PlayTableModel } from './play-model.ts';
-export { attachedKind, attackedShort } from './play-model.ts';
+export { attachedKind, attackedShort, commanderShort } from './play-model.ts';
 
 /** Badges and faces both tables build the same way; each host supplies its
  * own numbers and names. */
@@ -59,6 +59,11 @@ export function temptationsBadge(value: PlayAmount, adjustable = false): PlayBad
 /** CR 702.131c. A public designation shared by live and manual seats. */
 export function citysBlessingBadge(active: boolean) {
   return { key: 'citys_blessing', short: "City's blessing", label: "The city's blessing", icon: 'citys_blessing' as const, active };
+}
+
+/** CR 708.2: public abilities in the supplied values, including on face-up copies. */
+export function faceDownAbilityMarks(lines: readonly string[] = []): PlayBadge[] {
+  return lines.map((label, index) => ({ key: `face-down-ability-${index}`, short: label, label }));
 }
 
 /** Current abilities on a player, with no counter total or stepper. */

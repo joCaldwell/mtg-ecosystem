@@ -171,10 +171,8 @@ impl<'a> PodSource<'a> {
             Self::Embedded(profile) => {
                 let config = case.config(&profile.name)?;
                 let starting = config.starting_player.0;
-                let prepared = timed(admission_ns, || {
-                    Prepared::admit_embedded_pod(profile, config)
-                })
-                .map_err(|error| error.to_string())?;
+                let prepared = timed(admission_ns, || Prepared::admit_profile(profile, config))
+                    .map_err(|error| error.to_string())?;
                 Ok((prepared, starting, None))
             }
             Self::Dynamic(template) => {

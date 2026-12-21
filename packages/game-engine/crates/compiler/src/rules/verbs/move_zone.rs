@@ -208,10 +208,19 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 {
                     return Ok(cx.act(Verb::ReturnFromLinkedExile));
                 }
-                return Ok(owner_return(cx, SetExpr::LinkedExile {}, false, None));
+                return Ok(owner_return(
+                    cx,
+                    SetExpr::LinkedExile {
+                        filter: kir::Pred::default(),
+                    },
+                    false,
+                    None,
+                ));
             }
             return Ok(cx.act(Verb::Move {
-                what: SetExpr::LinkedExile {},
+                what: SetExpr::LinkedExile {
+                    filter: kir::Pred::default(),
+                },
                 to: Destination::Battlefield {
                     face_down: None,
                     controller: PlayerExpr::you(cx.context),
@@ -769,6 +778,7 @@ fn lower_listing(listing: &ast::FaceDownCharacteristics) -> Result<kir::FaceDown
             .transpose()
     };
     Ok(kir::FaceDownEntry {
+        ward: false,
         listing: Some(Box::new(kir::FaceDownListing {
             types: types
                 .iter()

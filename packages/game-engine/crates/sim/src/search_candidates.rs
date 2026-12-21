@@ -557,8 +557,8 @@ mod tests {
             o
         };
         obs.view.objects = vec![
-            obj("artifact", Some(CardKind::Artifact)),
-            obj("creature", Some(CardKind::Creature)),
+            obj("artifact", Some("artifact".into())),
+            obj("creature", Some("creature".into())),
             obj("unknown", None),
         ];
         let mut p = SpellProgram::instructions(mtg_contracts::SpellTiming::Instant);

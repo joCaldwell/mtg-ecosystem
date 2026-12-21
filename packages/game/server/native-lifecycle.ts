@@ -2,8 +2,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { isAbsolute, join } from "node:path";
 import { existsSync, rmSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
-import { producePresentation, producePresentationFromCatalogBytes } from "@multiverse/game-server-sdk/presentation-producer";
-import { GameClient, parseSeatBootstrap } from "@multiverse/game-server-sdk";
+import { producePresentationFromCatalogBytes } from "@multiverse/game-server-sdk/presentation-producer";
+import { parseSeatBootstrap } from "@multiverse/game-server-sdk";
 import type { GameIdentity, GameRecord, GameStopTarget, NativeGameAdapter, GameDiagnosticSink } from "../shared/contracts.ts";
 import { nativeDiagnostics, nativeFailureCause, type NativeDiagnosticCause, type NativeFileDetail } from "./native-diagnostics.ts";
 import { readNativeBootstrap } from "./native-bootstrap.ts";
@@ -22,7 +22,7 @@ interface Running {
   catalog?: string;
   /** Started: seat file validated and presentation produced. */
   live?: boolean;
-  presentation?: { descriptor: Awaited<ReturnType<typeof producePresentation>>["descriptor"]; body: string };
+  presentation?: { descriptor: Awaited<ReturnType<typeof producePresentationFromCatalogBytes>>["descriptor"]; body: string };
   stopping: boolean;
   binding: string;
 }
@@ -226,12 +226,10 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
               if (cached) {
                 pres = cached;
               } else {
-                const human = parseSeatBootstrap(bootstrap(game, detail => { fileDetail = detail; }));
-                const sdk = new GameClient({ baseURL: state.origin, matchId: game.id, capability: human.capability });
-                cause = "adapter_failure";
-                const manifest = await sdk.manifest({ signal });
                 cause = "presentation_failure";
-                const produced = await producePresentation(manifest, { match_id: game.id, ...game.identity, catalog_sha256: ready.catalog_sha256 });
+                const catalogPath = join(directory, "registry", "matches", game.id, "catalog.json");
+                const catalogBytes = readPrivate(catalogPath, 8 * 1024 * 1024);
+                const produced = await producePresentationFromCatalogBytes(catalogBytes, ready.catalog_sha256);
                 pres = { descriptor: produced.descriptor, body: new TextDecoder("utf-8", { fatal: true }).decode(produced.bytes) };
               }
             }

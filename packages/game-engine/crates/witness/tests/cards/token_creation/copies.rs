@@ -159,8 +159,10 @@ fn copies_for_each_opponent() {
         &mut g,
         "atk 1->1; pass; concede 1; to_choice; pickp 2,3; pickp 2; pickp 3; settle",
     );
-    assert!(g.visible_effects(PlayerId(0)).unwrap().iter().any(|e| matches!(e,
-        VisibleEffect::DelayedTrigger { text: Some(t), .. } if t == "Exile the tokens at end of combat.")));
+    assert!(g.visible_effects(PlayerId(0)).unwrap().iter().any(|e| {
+        e.kind == VisibleEffectKind::DelayedTrigger
+            && e.text == "Exile the tokens at end of combat."
+    }));
     exec(&mut g, "to PostcombatMain");
     check(&g, "life 2=38; life 3=38; tok 0=0");
     // CR 113.7: the granted trigger's choice reads its granting line.

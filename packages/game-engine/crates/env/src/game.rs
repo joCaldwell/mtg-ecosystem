@@ -31,7 +31,7 @@ impl Source {
                 })
                 .collect::<Result<_, _>>()?;
             return Ok(Self {
-                observer: mtg_observe::catalog::ObservationCatalog::new(p.shared_catalog()),
+                observer: mtg_observe::catalog::ObservationCatalog::new(p.catalog_arc()),
                 decks: DeckSource::Profile(p, decks),
             });
         }
@@ -67,7 +67,7 @@ impl Source {
                 if !pods.is_empty() {
                     config.decks = pods[index % pods.len()].clone();
                 }
-                Prepared::admit_embedded_pod(p, config).map_err(|e| e.to_string())
+                Prepared::admit_profile(p, config).map_err(|e| e.to_string())
             }
             DeckSource::Bulk(a, pods) => admit_dynamic_pod(
                 a,

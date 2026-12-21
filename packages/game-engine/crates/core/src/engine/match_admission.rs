@@ -255,40 +255,44 @@ pub fn validate_pod(
     catalog: &Catalog,
     config: &MatchConfig,
 ) -> Result<ValidatedPod, MatchAdmissionError> {
-    validate_pod_inner(catalog, config, None).map(|(pod, _)| pod)
+    validate_pod_with_digest(catalog, config).map(|(pod, _)| pod)
 }
 
 pub(super) fn validate_pod_with_digest(
     catalog: &Catalog,
     config: &MatchConfig,
 ) -> Result<(ValidatedPod, Option<String>), MatchAdmissionError> {
-    validate_pod_inner(catalog, config, None)
-}
-
-pub(super) fn validate_embedded_pod(
-    profile: &MatchProfile,
-    config: &MatchConfig,
-) -> Result<(ValidatedPod, Option<String>), MatchAdmissionError> {
-    validate_pod_inner(profile.catalog(), config, Some(profile))
-}
-
-fn validate_pod_inner(
-    catalog: &Catalog,
-    config: &MatchConfig,
-    embedded_profile: Option<&MatchProfile>,
-) -> Result<(ValidatedPod, Option<String>), MatchAdmissionError> {
     let rules = PodRules::of(&config.profile)?;
     if config.starting_player.0 >= 4 {
         return Err(MatchAdmissionError::InvalidStartingPlayer);
     }
-    let verified_digest = match (embedded_profile, &rules) {
-        (Some(expected), PodRules::Profile(actual)) if std::ptr::eq(expected, *actual) => {
-            Some(actual.catalog_sha256.clone())
-        }
-        _ => rules
-            .check_catalog(catalog, config)
-            .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?,
-    };
+    let verified_digest = rules
+        .check_catalog(catalog, config)
+        .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
+    let pod = validate_pod_decks(rules, catalog, config)?;
+    Ok((pod, verified_digest))
+}
+
+/// Validates a pod config against the canonical embedded profile's
+/// already-validated catalog (skipping redundant catalog validation and hashing).
+pub(in crate::engine) fn validate_profile_pod(
+    profile: &'static MatchProfile,
+    config: &MatchConfig,
+) -> Result<ValidatedPod, MatchAdmissionError> {
+    if config.profile != profile.name {
+        return Err(MatchAdmissionError::UnsupportedProfile);
+    }
+    if config.starting_player.0 >= 4 {
+        return Err(MatchAdmissionError::InvalidStartingPlayer);
+    }
+    validate_pod_decks(PodRules::Profile(profile), profile.catalog(), config)
+}
+
+fn validate_pod_decks(
+    rules: PodRules,
+    catalog: &Catalog,
+    config: &MatchConfig,
+) -> Result<ValidatedPod, MatchAdmissionError> {
     let definitions = catalog
         .definitions
         .iter()
@@ -403,13 +407,10 @@ fn validate_pod_inner(
             .map(|(oracle_id, count)| DeckEntry { oracle_id, count })
             .collect();
     }
-    Ok((
-        ValidatedPod {
-            config: physical_match_config(&config.profile, &normalized.decks),
-            match_config: normalized,
-        },
-        verified_digest,
-    ))
+    Ok(ValidatedPod {
+        config: physical_match_config(&config.profile, &normalized.decks),
+        match_config: normalized,
+    })
 }
 
 pub(super) fn physical_match_config(profile: &str, decks: &[Decklist; 4]) -> ScenarioConfig {

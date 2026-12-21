@@ -662,16 +662,16 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
                 && d.spell.as_ref().is_some_and(permanent_spell)
         }
         // CR 305.1, 305.9: lands are played, never cast, and have no mana cost.
-        // CR 305.6: a land with basic land types has their intrinsic mana
-        // abilities, so its subtypes are either all basic land types with no
-        // printed mana ability, or all descriptive.
+        // CR 305.6: a land with a basic land type has its intrinsic mana
+        // ability beside any printed one. Its subtypes are either all basic
+        // land types or all descriptive.
         CardKind::Land => {
             let typed = c
                 .subtypes
                 .iter()
                 .filter(|s| basic_land_color(s).is_some())
                 .count();
-            (typed == 0 || (typed == c.subtypes.len() && d.mana_abilities.is_empty()))
+            (typed == 0 || typed == c.subtypes.len())
                 // CR 305.9: a land may also be exactly an artifact; it is
                 // still only played, never cast.
                 && matches!(c.additional_types.as_slice(), [] | [CardKind::Artifact])
@@ -683,8 +683,7 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
                 && d.intrinsic_zone == Some(FunctioningZone::Battlefield)
         }
         CardKind::Instant | CardKind::Sorcery => {
-            !c.legendary
-                && c.power.is_none()
+            c.power.is_none()
                 && c.toughness.is_none()
                 && d.intrinsic_zone.is_none()
                 && d.activated.iter().all(|a| {

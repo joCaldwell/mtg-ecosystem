@@ -13,7 +13,10 @@
 //!    chooser's own selection (CR 701.21a), an object a move hid
 //!    (CR 400.2), an instruction's objects before it acts, what the half an
 //!    "instead" replaces would have acted on (CR 614.15), cards a later
-//!    choice chose among in place (CR 608.2d).
+//!    choice chose among in place (CR 608.2d). After one card is picked from
+//!    several, "that card" does not see the several, and the "them" of a
+//!    later pick sees only the cards of the library both picks draw from
+//!    (CR 608.2c-d).
 //! 2. **Agreement.** Sort, number and noun (CR 608.2c): "that card" is not
 //!    a permanent (CR 109.2), "it" is one object, "that creature" agrees
 //!    with a described type.
@@ -603,14 +606,7 @@ impl Walker<'_> {
                 return None;
             }
         }
-        let one = match self.paths.object(&pick.at) {
-            Some(ast::ObjectRef::FromPool(chosen)) => {
-                matches!(chosen.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
-            }
-            Some(object) => printed_number(object) == Some(true),
-            None => false,
-        };
-        if one && !anaphor.one {
+        if self.one_object(&pick.at) && !anaphor.one {
             return None;
         }
         Some(pick)
@@ -797,9 +793,75 @@ impl Walker<'_> {
             if until == Some(true) && !path.ends_with("/other") {
                 return Ok(true);
             }
+            // CR 608.2c: "that card" after one card of several was picked
+            // is the pick; it cannot be the several.
+            if anaphor.one
+                && anaphor.described
+                && self.produced_number(at) == Some(false)
+                && matches!(self.picks(at).as_slice(), [pick]
+                    if self.one_object(pick) && after(pick, path))
+            {
+                return Ok(false);
+            }
+            // CR 608.2c-d: a later pick is drawn from the same cards.
+            if picks_again(anaphor) && self.library_pool(at) {
+                return Ok(true);
+            }
             return Err(no("ref:ambiguous"));
         }
+        if picks_again(anaphor)
+            && matches!(named, Named::Produced { .. } | Named::Selection)
+            && self
+                .refined
+                .iter()
+                .filter(|pool| self.library_pool(pool))
+                .any(|pool| self.picks(pool).iter().any(|pick| within(at, pick)))
+        {
+            return Ok(false);
+        }
         Ok(true)
+    }
+
+    /// Whether the instruction at `step` shows cards of a library where
+    /// they are (CR 701.20a, e).
+    fn library_pool(&self, step: &str) -> bool {
+        self.paths
+            .effect(step)
+            .is_some_and(|effect| library_cards(effect).is_some())
+    }
+
+    /// CR 608.2c-d: the objects picked so far from the instruction at
+    /// `pool`, read from the references that name it as their pool.
+    fn picks(&self, pool: &str) -> Vec<&str> {
+        self.out
+            .iter()
+            .filter_map(|entry| match entry {
+                RefEntry::Ref(row)
+                    if matches!(row.r#ref.as_ref(), ResolvedRef::StepResult(result)
+                        if result.step == pool && result.role == StepResultRole::Objects) =>
+                {
+                    let path = entry_path(entry);
+                    path.strip_suffix("/filter/fromAmong")
+                        .or_else(|| path.strip_suffix("/pool"))
+                        .or_else(|| {
+                            matches!(self.paths.object(path), Some(ast::ObjectRef::All(_)))
+                                .then_some(path)
+                        })
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether the object at `at` is printed as one object.
+    fn one_object(&self, at: &str) -> bool {
+        match self.paths.object(at) {
+            Some(ast::ObjectRef::FromPool(chosen)) => {
+                matches!(chosen.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
+            }
+            Some(object) => printed_number(object) == Some(true),
+            None => false,
+        }
     }
 
     /// "If it's a permanent card": a condition testing its object as a card.
@@ -976,7 +1038,12 @@ impl Walker<'_> {
                     object => printed_number(object),
                 }
             }
-            _ => None,
+            // One card of each of several libraries is several cards.
+            effect => match library_cards(effect)? {
+                (ast::Amount::Fixed(fixed), _) if fixed.value > 1 => Some(false),
+                (ast::Amount::Fixed(_), true) => Some(true),
+                _ => None,
+            },
         }
     }
 
@@ -2093,6 +2160,37 @@ impl Agreement {
         // an instruction printed, nor a plural one a single object.
         candidates.retain(|c| !named(c, &self.miscounted));
     }
+}
+
+/// CR 701.20a, e: the printed count of the library cards `effect` shows
+/// where they are, and whether they are of your one library.
+fn library_cards(effect: &ast::Effect) -> Option<(&ast::Amount, bool)> {
+    let (count, of, for_each) = match effect {
+        ast::Effect::LookAt(look) => match look.what.as_ref() {
+            ast::EffectLookAtWhat::LookTop(top) => (&top.top, &top.of, &look.for_each),
+            ast::EffectLookAtWhat::ObjectRef(object) => match object.as_ref() {
+                ast::ObjectRef::LibraryCards(cards) => (&cards.count, &cards.of, &look.for_each),
+                _ => return None,
+            },
+        },
+        ast::Effect::Reveal(reveal) => match reveal.what.as_ref() {
+            ast::ObjectRef::LibraryCards(cards) => (&cards.count, &cards.of, &reveal.for_each),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let yours = matches!(
+        of.owner.as_deref(),
+        Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your)
+    );
+    Some((count, yours && for_each.is_none()))
+}
+
+/// CR 608.2c-d: whether `anaphor` is the "them" a pick is drawn from.
+fn picks_again(anaphor: &Anaphor<'_>) -> bool {
+    !anaphor.one
+        && !anaphor.described
+        && (anaphor.path.ends_with("/fromAmong") || anaphor.path.ends_with("/pool"))
 }
 
 /// CR 701.20a: whether a reveal "until" stops at one card; `None` for any

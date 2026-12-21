@@ -22,7 +22,7 @@ export type {
   StreamPage, StreamEntry, ViewChanges, VisibleTableEvent, VisibleStackOutcome, VisiblePaidCosts, VisiblePaidCounters, VisiblePaidObject, PaidAction, Observation, DecisionContext, DecisionSource, Decision, Shape, Candidate, Action, Reason, Publication, ExecutionStatus, RulesResult, DecimalU64Counter,
   SubmissionResult, RejectionReason,
   CommandExecution, CommandExecutionStatus,
-  PublicManifest, Catalog, Decklist, DeckEntry,
+  PublicManifest, Decklist, DeckEntry,
   SeatResume, ResumeState,
   DraftCheckRequest, DraftCheckResponse,
   PaymentAdviceRequest, PaymentAdviceResponse, PaymentActivation,

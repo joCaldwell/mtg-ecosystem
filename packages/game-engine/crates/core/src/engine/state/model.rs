@@ -117,6 +117,54 @@ pub struct Card {
     pub owner: PlayerId,
     pub oracle_id: String,
 }
+/// A CR 614.1c choice attached to one public battlefield incarnation (internal rules type).
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "chosen", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EntrySelection {
+    Color {
+        color: Color,
+    },
+    CreatureType {
+        kind: mtg_contracts::kir::CreatureType,
+    },
+    Player {
+        player: PlayerId,
+    },
+    Anchor {
+        word: String,
+    },
+}
+
+impl EntrySelection {
+    pub fn color(&self) -> Option<Color> {
+        match *self {
+            Self::Color { color } => Some(color),
+            _ => None,
+        }
+    }
+
+    pub fn chosen_type(&self) -> Option<mtg_contracts::kir::ChosenValue> {
+        match *self {
+            Self::CreatureType { kind } => {
+                Some(mtg_contracts::kir::ChosenValue::CreatureType { kind })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn to_visible(&self) -> mtg_view::VisibleEntrySelection {
+        match self {
+            Self::Color { color } => mtg_view::VisibleEntrySelection::Color { color: *color },
+            Self::CreatureType { kind } => mtg_view::VisibleEntrySelection::CreatureType {
+                kind: kind.name().to_owned(),
+            },
+            Self::Player { player } => mtg_view::VisibleEntrySelection::Player { player: *player },
+            Self::Anchor { word } => mtg_view::VisibleEntrySelection::Anchor { word: word.clone() },
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Object {
@@ -219,12 +267,16 @@ impl StackInstance {
 }
 /// CR 708.2a: how a face-down spell or permanent came to be face down,
 /// which decides how it may be turned face up.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FaceDown {
-    /// CR 702.37c, 702.168a: cast face down for a printed face-down cost,
+    /// CR 702.37c: cast face down for a printed face-down cost,
     /// or resolved from such a spell.
     Cast,
+    /// CR 702.168b: cast with disguise.
+    Disguised,
+    /// CR 701.58a: cloaked by an effect.
+    Cloaked,
     /// CR 701.40a: manifested from a library; turned face up for its mana
     /// cost if it is a creature card (CR 701.40b) or for a printed
     /// face-down cost (CR 701.40c).

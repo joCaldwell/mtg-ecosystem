@@ -595,7 +595,7 @@ fn collect_triggers(
                 for &half in &entrant.designations.unlocked {
                     witnesses.extend(txn.source_status_witness(
                         mtg_contracts::kir::ObjectStatus::Designated(
-                            mtg_contracts::kir::ObjectDesignation::Unlocked { half },
+                            mtg_contracts::kir::ObjectDesignation::Unlocked { half: half.into() },
                         ),
                         change.successor,
                     )?);

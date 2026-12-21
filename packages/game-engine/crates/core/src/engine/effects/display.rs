@@ -1,0 +1,2176 @@
+//! Rust-owned display formatting for effects, protection qualities and
+//! restricted mana buckets (replaces TS IR interpretation in `live-effects.ts`
+//! and `live-mana.ts` with byte-identical output).
+use super::*;
+use mtg_contracts::kir::{
+    ActivationBan, Atom, ChangeOp, CombatProhibitionScope, CombatRequirement, Cond, ControllerRole,
+    DamageKindFilter, DelayedEvent, Destination, EventObjectRole, EventPattern, HandSizeChange,
+    HistoryZone, MoveSubject, Node, PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref,
+    SetExpr, SubtypeFamily, Verb, ZoneExpr,
+};
+use mtg_contracts::{ManaSpendEffect, ManaSpendPermit, RestrictedMana};
+use mtg_view::{
+    EffectMark, EffectMarkIcon, EffectMarkTone, VisibleEffect, VisibleEffectKind,
+    VisibleEffectSource, VisiblePlayerRule, VisibleRestrictedMana, VisibleTarget, VisibleUnmet,
+    beginning_step_label, counter_kind_label, keyword_wire,
+};
+use std::collections::BTreeSet;
+
+fn player_name(viewer: PlayerId, player: PlayerId) -> String {
+    if player == viewer {
+        "You".into()
+    } else {
+        format!("Seat {}", player.0 + 1)
+    }
+}
+
+fn player_list(viewer: PlayerId, players: &[PlayerId]) -> String {
+    players
+        .iter()
+        .map(|&p| player_name(viewer, p))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn controls(viewer: PlayerId, player: PlayerId) -> String {
+    if player == viewer {
+        "you control".into()
+    } else {
+        format!("{} controls", player_name(viewer, player))
+    }
+}
+
+fn own(viewer: PlayerId, player: PlayerId) -> &'static str {
+    if player == viewer { "your" } else { "their" }
+}
+
+fn possessive(viewer: PlayerId, player: PlayerId) -> String {
+    if player == viewer {
+        "your".into()
+    } else {
+        format!("{}\u{2019}s", player_name(viewer, player))
+    }
+}
+
+fn signed(n: &Quantity) -> String {
+    let s = n.to_string();
+    if let Some(rest) = s.strip_prefix('-') {
+        format!("\u{2212}{rest}")
+    } else {
+        format!("+{s}")
+    }
+}
+
+fn article(noun: &str) -> String {
+    let vowel = noun
+        .chars()
+        .next()
+        .is_some_and(|c| matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u'));
+    format!("{} {noun}", if vowel { "an" } else { "a" })
+}
+
+fn alternatives(items: &[String]) -> String {
+    match items.len() {
+        0 => String::new(),
+        1 => items[0].clone(),
+        2 => format!("{} or {}", items[0], items[1]),
+        n => format!("{}, or {}", items[..n - 1].join(", "), items[n - 1]),
+    }
+}
+
+fn list(items: &[String]) -> String {
+    match items.len() {
+        0 => String::new(),
+        1 => items[0].clone(),
+        2 => format!("{} and {}", items[0], items[1]),
+        n => format!("{} and {}", items[..n - 1].join(", "), items[n - 1]),
+    }
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        None => String::new(),
+        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+    }
+}
+
+fn color_word(c: Color) -> &'static str {
+    match c {
+        Color::W => "white",
+        Color::U => "blue",
+        Color::B => "black",
+        Color::R => "red",
+        Color::G => "green",
+        Color::C => "colorless",
+    }
+}
+
+fn plural_kind(kind: CardKind) -> &'static str {
+    match kind {
+        CardKind::Land => "lands",
+        CardKind::Creature => "creatures",
+        CardKind::Instant => "instants",
+        CardKind::Sorcery => "sorceries",
+        CardKind::Enchantment => "enchantments",
+        CardKind::Artifact => "artifacts",
+        CardKind::Planeswalker => "planeswalkers",
+        CardKind::Kindred => "kindreds",
+    }
+}
+
+fn kind_word(kind: CardKind) -> &'static str {
+    mtg_view::card_kind_str(kind)
+}
+
+fn keyword_text(kw: KeywordAbility) -> String {
+    if kw == KeywordAbility::ProtectionFromEverything {
+        "protection from everything".into()
+    } else {
+        keyword_wire(kw).replace('_', " ")
+    }
+}
+
+fn protection_hue(kw: KeywordAbility) -> Option<&'static str> {
+    match kw {
+        KeywordAbility::ProtectionFromWhite => Some("white"),
+        KeywordAbility::ProtectionFromBlue => Some("blue"),
+        KeywordAbility::ProtectionFromBlack => Some("black"),
+        KeywordAbility::ProtectionFromRed => Some("red"),
+        KeywordAbility::ProtectionFromGreen => Some("green"),
+        _ => None,
+    }
+}
+
+/// CR 702.16g-h: collapse multiple colour protections into one phrase.
+fn granted_keywords(kws: &[KeywordAbility]) -> Vec<String> {
+    let mut hues = Vec::new();
+    for &kw in kws {
+        if let Some(h) = protection_hue(kw)
+            && !hues.contains(&h)
+        {
+            hues.push(h);
+        }
+    }
+    if hues.len() < 2 {
+        return kws.iter().copied().map(keyword_text).collect();
+    }
+    let first = kws.iter().position(|&kw| protection_hue(kw).is_some());
+    let one = if hues.len() == 5 {
+        "protection from each color".to_owned()
+    } else {
+        let parts: Vec<String> = hues
+            .iter()
+            .enumerate()
+            .map(|(i, h)| {
+                if i > 0 {
+                    format!("from {h}")
+                } else {
+                    (*h).into()
+                }
+            })
+            .collect();
+        format!("protection from {}", list(&parts))
+    };
+    kws.iter()
+        .enumerate()
+        .filter_map(|(i, &kw)| {
+            if Some(i) == first {
+                Some(one.clone())
+            } else if protection_hue(kw).is_some() {
+                None
+            } else {
+                Some(keyword_text(kw))
+            }
+        })
+        .collect()
+}
+
+fn cardinality(groups: &[Pred]) -> Option<&'static str> {
+    let colors = [Color::W, Color::U, Color::B, Color::R, Color::G];
+    let mut expected = BTreeSet::<String>::new();
+    if groups.len() == 5 {
+        for c in colors {
+            expected.insert(mtg_view::color_code(c).to_owned());
+        }
+    } else if groups.len() == 10 {
+        for i in 0..colors.len() {
+            for j in (i + 1)..colors.len() {
+                expected.insert(format!(
+                    "{}{}",
+                    mtg_view::color_code(colors[i]),
+                    mtg_view::color_code(colors[j])
+                ));
+            }
+        }
+    } else {
+        return None;
+    }
+    for group in groups {
+        let yes: Vec<Color> = group
+            .0
+            .iter()
+            .filter_map(|a| match a {
+                Atom::Color { color } => Some(*color),
+                _ => None,
+            })
+            .collect();
+        let no: Vec<Color> = group
+            .0
+            .iter()
+            .filter_map(|a| match a {
+                Atom::NotColor { color } => Some(*color),
+                _ => None,
+            })
+            .collect();
+        if groups.len() == 5 {
+            if group.0.len() != 5
+                || yes.len() != 1
+                || !colors.iter().all(|c| *c == yes[0] || no.contains(c))
+            {
+                return None;
+            }
+        } else if group.0.len() != 2 || yes.len() != 2 {
+            return None;
+        }
+        let key: String = yes.iter().map(|&c| mtg_view::color_code(c)).collect();
+        if !expected.remove(&key) {
+            return None;
+        }
+    }
+    if !expected.is_empty() {
+        return None;
+    }
+    Some(if groups.len() == 5 {
+        "monocolored"
+    } else {
+        "multicolored"
+    })
+}
+
+fn is_you_role(role: ControllerRole) -> bool {
+    matches!(
+        role,
+        ControllerRole::SpellController
+            | ControllerRole::AbilityController
+            | ControllerRole::StaticController
+    )
+}
+
+fn controller_of(player: &PlayerExpr, controller: PlayerId) -> Option<PlayerId> {
+    match player {
+        PlayerExpr::Is {
+            who: Ref::Controller { role },
+        } if is_you_role(*role) => Some(controller),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) enum NounBase {
+    Sources,
+    Creatures,
+    Permanents,
+    Spells,
+    Spell,
+    Cards,
+    Quality,
+}
+
+impl NounBase {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Sources => "sources",
+            Self::Creatures => "creatures",
+            Self::Permanents => "permanents",
+            Self::Spells => "spells",
+            Self::Spell => "spell",
+            Self::Cards => "cards",
+            Self::Quality => "quality",
+        }
+    }
+}
+
+pub(in crate::engine) fn noun_phrase(
+    pred: &Pred,
+    base: NounBase,
+    viewer: Option<PlayerId>,
+    controller: PlayerId,
+) -> Option<String> {
+    let mut before: Vec<String> = Vec::new();
+    let mut subtypes: Vec<String> = Vec::new();
+    let mut after: Vec<String> = Vec::new();
+    let mut kinds: Vec<CardKind> = Vec::new();
+    let mut either: Option<Vec<CardKind>> = None;
+    let mut token = false;
+
+    for atom in &pred.0 {
+        if base == NounBase::Quality
+            && !matches!(
+                atom,
+                Atom::Type { .. }
+                    | Atom::Subtype { .. }
+                    | Atom::NotSubtype { .. }
+                    | Atom::Basic
+                    | Atom::Legendary
+                    | Atom::AnyOf { .. }
+            )
+        {
+            return None;
+        }
+        match atom {
+            Atom::Type { kind } => kinds.push(*kind),
+            Atom::AnyType { kinds: ks } => {
+                if either.is_some() || ks.is_empty() {
+                    return None;
+                }
+                either = Some(ks.clone());
+            }
+            Atom::AnyOf { alternatives: alts } => {
+                if let Some(count) = cardinality(alts) {
+                    before.push(count.into());
+                } else {
+                    if base == NounBase::Quality || either.is_some() || alts.is_empty() {
+                        return None;
+                    }
+                    let mut ks = Vec::with_capacity(alts.len());
+                    for alt in alts {
+                        if let [Atom::Type { kind }] = alt.0.as_slice() {
+                            ks.push(*kind);
+                        } else {
+                            return None;
+                        }
+                    }
+                    either = Some(ks);
+                }
+            }
+            Atom::NotType { kind } => before.push(format!("non{}", kind_word(*kind))),
+            Atom::Subtype { subtype } => subtypes.push(subtype.clone()),
+            Atom::NotSubtype { subtype } => before.push(format!("non-{subtype}")),
+            Atom::Legendary => before.push("legendary".into()),
+            Atom::Basic => before.push("basic".into()),
+            Atom::Tapped => before.push("tapped".into()),
+            Atom::Untapped => before.push("untapped".into()),
+            Atom::FaceUp => before.push("face-up".into()),
+            Atom::FaceDown => before.push("face-down".into()),
+            Atom::Attacking { .. } => before.push("attacking".into()),
+            Atom::Blocking => before.push("blocking".into()),
+            Atom::Modified => before.push("modified".into()),
+            Atom::NotLegendary => before.push("nonlegendary".into()),
+            Atom::NotBasic => before.push("nonbasic".into()),
+            Atom::Color { color } => before.push(color_word(*color).into()),
+            Atom::NotColor { color } => {
+                if *color == Color::C {
+                    return None;
+                }
+                before.push(format!("non{}", color_word(*color)));
+            }
+            Atom::Token => token = true,
+            Atom::NotToken => before.push("nontoken".into()),
+            Atom::Keyword { keyword } => after.push(format!("with {}", keyword_text(*keyword))),
+            Atom::NotKeyword { keyword } => {
+                after.push(format!("without {}", keyword_text(*keyword)))
+            }
+            Atom::Named { name } => after.push(format!("named {name}")),
+            Atom::ControlledBy { player } => {
+                let viewer = viewer?;
+                match player {
+                    PlayerExpr::OpponentsOf { player: of } => {
+                        let who = controller_of(of, controller)?;
+                        let prefix = if who == viewer {
+                            "your".into()
+                        } else {
+                            format!("{}\u{2019}s", player_name(viewer, who))
+                        };
+                        after.push(format!("{prefix} opponents control"));
+                    }
+                    other => {
+                        let who = controller_of(other, controller)?;
+                        after.push(controls(viewer, who));
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+
+    if either.is_some() && !kinds.is_empty() {
+        return None;
+    }
+
+    let mut head: Vec<String> = subtypes.clone();
+    if let Some(ks) = &either {
+        let names: Vec<String> = ks.iter().map(|&k| kind_word(k).into()).collect();
+        head.push(alternatives(&names));
+    }
+    head.extend(kinds.iter().map(|&k| kind_word(k).into()));
+
+    if base == NounBase::Quality && kinds.is_empty() {
+        let mut parts = before;
+        let last = subtypes.pop();
+        parts.extend(subtypes);
+        if let Some(n) = last {
+            let plural = match n.as_str() {
+                "Elf" => "Elves".into(),
+                "Dwarf" => "Dwarves".into(),
+                "Sheep" => "Sheep".into(),
+                "Fish" => "Fish".into(),
+                "Plains" => "Plains".into(),
+                _ => format!("{n}s"),
+            };
+            parts.push(plural);
+        }
+        let joined = parts.join(" ");
+        return (!joined.is_empty()).then_some(joined);
+    }
+
+    let noun = if token {
+        let mut h = head;
+        h.push("tokens".into());
+        h.join(" ")
+    } else if matches!(
+        base,
+        NounBase::Sources | NounBase::Creatures | NounBase::Permanents | NounBase::Quality
+    ) && !kinds.is_empty()
+        && either.is_none()
+    {
+        let mut parts = subtypes;
+        parts.extend(
+            kinds[..kinds.len() - 1]
+                .iter()
+                .map(|&k| kind_word(k).into()),
+        );
+        parts.push(plural_kind(*kinds.last().unwrap()).into());
+        parts.join(" ")
+    } else if matches!(base, NounBase::Sources | NounBase::Permanents)
+        && let Some(ks) = &either
+        && kinds.is_empty()
+        && subtypes.is_empty()
+    {
+        let names: Vec<String> = ks.iter().map(|&k| plural_kind(k).into()).collect();
+        alternatives(&names)
+    } else {
+        let mut h = head;
+        h.push(base.word().into());
+        h.join(" ")
+    };
+
+    let mut out = before;
+    out.push(noun);
+    out.extend(after);
+    Some(out.join(" "))
+}
+
+/// Format one protection quality predicate as a display phrase ("Demons",
+/// "monocolored creatures", or fallback `None`).
+pub(in crate::engine) fn quality_phrase(quality: &Pred) -> Option<String> {
+    noun_phrase(quality, NounBase::Quality, None, PlayerId(0))
+}
+
+/// Format a list of protection qualities ("protection from Demons and from Dragons").
+pub(in crate::engine) fn protection_text(qualities: &[Pred]) -> String {
+    let parts: Option<Vec<String>> = qualities
+        .iter()
+        .map(|q| quality_phrase(q).map(|p| format!("from {p}")))
+        .collect();
+    match parts {
+        Some(parts) if !parts.is_empty() => format!("protection {}", list(&parts)),
+        _ => "protection from a quality".into(),
+    }
+}
+
+/// Format a single `RestrictedMana` bucket for wire display (`VisiblePlayer` and `ManaPool`).
+pub(in crate::engine) fn format_restricted_mana(
+    unit: &RestrictedMana,
+    viewer: PlayerId,
+    owner: PlayerId,
+) -> VisibleRestrictedMana {
+    let key = mtg_contracts::digest(&unit.key()).unwrap_or_default();
+    let permits = &unit.restriction.permit;
+    let is_open = |p: &ManaSpendPermit| match p {
+        ManaSpendPermit::Spell { filter } => filter.0.is_empty(),
+        ManaSpendPermit::Activation {
+            source,
+            battlefield,
+        } => source.0.is_empty() && !battlefield,
+        ManaSpendPermit::Resolution {} => true,
+        ManaSpendPermit::CostContainsX {} => false,
+    };
+    let has_spell = permits
+        .iter()
+        .any(|p| matches!(p, ManaSpendPermit::Spell { .. }));
+    let has_act = permits
+        .iter()
+        .any(|p| matches!(p, ManaSpendPermit::Activation { .. }));
+    let has_res = permits
+        .iter()
+        .any(|p| matches!(p, ManaSpendPermit::Resolution {}));
+    let unrestricted = permits.iter().all(is_open) && has_spell && has_act && has_res;
+
+    let mut clauses = Vec::new();
+    if !unrestricted {
+        let uses: Vec<String> = permits
+            .iter()
+            .map(|p| match p {
+                ManaSpendPermit::Spell { filter } => format!(
+                    "cast {}",
+                    noun_phrase(filter, NounBase::Spells, Some(viewer), owner)
+                        .unwrap_or_else(|| "certain spells".into())
+                ),
+                ManaSpendPermit::Activation { source, .. } => format!(
+                    "activate abilities of {}",
+                    noun_phrase(source, NounBase::Sources, Some(viewer), owner)
+                        .unwrap_or_else(|| "certain sources".into())
+                ),
+                ManaSpendPermit::Resolution {} => "pay costs while an effect resolves".into(),
+                ManaSpendPermit::CostContainsX {} => "pay costs that contain {X}".into(),
+            })
+            .collect();
+        clauses.push(format!("Spend only to {}", uses.join(" or ")));
+    }
+    if let Some(spent) = &unit.restriction.on_spend {
+        match spent {
+            ManaSpendEffect::CannotBeCountered { .. } => {
+                clauses.push("that spell can't be countered".into());
+            }
+            ManaSpendEffect::Trigger { .. } => {
+                clauses.push("spending it triggers an ability".into());
+            }
+            ManaSpendEffect::EntryCounters { spell, .. } => {
+                let noun = noun_phrase(spell, NounBase::Spells, Some(viewer), owner)
+                    .unwrap_or_else(|| "certain spells".into());
+                clauses.push(format!(
+                    "spent on {noun}, its permanent enters with additional counters"
+                ));
+            }
+        }
+    }
+    let label = clauses.join("; ");
+
+    let mut short_uses = Vec::new();
+    for p in permits {
+        let s = match p {
+            ManaSpendPermit::Spell { .. } => "spells",
+            ManaSpendPermit::Activation { .. } => "abilities",
+            ManaSpendPermit::Resolution {} => "costs while resolving",
+            ManaSpendPermit::CostContainsX {} => "costs that contain {X}",
+        };
+        if !short_uses.contains(&s) {
+            short_uses.push(s);
+        }
+    }
+    let short_label = format!("for {}", short_uses.join(" or "));
+
+    VisibleRestrictedMana {
+        key,
+        color: unit.color,
+        amount: unit.amount.clone(),
+        label,
+        short_label,
+    }
+}
+
+fn damage_kind_prefix(kind: DamageKindFilter) -> &'static str {
+    match kind {
+        DamageKindFilter::Combat => "combat ",
+        DamageKindFilter::Noncombat => "noncombat ",
+        DamageKindFilter::All => "",
+    }
+}
+
+fn fallback(kind: &str, source: &str) -> String {
+    format!("{kind} from {source}")
+}
+
+fn cast_zone(from: Option<HistoryZone>, caster: PlayerId, viewer: PlayerId) -> String {
+    match from {
+        None | Some(HistoryZone::Any) => String::new(),
+        Some(HistoryZone::OwnHand) => format!(" from {} hand", own(viewer, caster)),
+        Some(HistoryZone::Hand) => " from a hand".into(),
+        Some(HistoryZone::Graveyard) => " from a graveyard".into(),
+        Some(HistoryZone::OwnGraveyard) => format!(" from {} graveyard", own(viewer, caster)),
+        Some(HistoryZone::Exile) => " from exile".into(),
+        Some(HistoryZone::Battlefield) => " from the battlefield".into(),
+        Some(HistoryZone::Command) => " from the command zone".into(),
+    }
+}
+
+fn move_event(from: Option<&ZoneExpr>, to: &ZoneExpr) -> Option<&'static str> {
+    let anywhere = ZoneExpr::Anywhere;
+    let from = from.unwrap_or(&anywhere);
+    let graveyard = matches!(
+        to,
+        ZoneExpr::Graveyards
+            | ZoneExpr::Graveyard {
+                of: PlayerExpr::OwnerOf { .. }
+            }
+    );
+    if matches!(from, ZoneExpr::Battlefield) && graveyard {
+        return Some("die");
+    }
+    if matches!(from, ZoneExpr::Battlefield) && matches!(to, ZoneExpr::Anywhere) {
+        return Some("leave the battlefield");
+    }
+    if matches!(from, ZoneExpr::Anywhere) && graveyard {
+        return Some("be put into a graveyard");
+    }
+    None
+}
+
+fn destination_text(to: &Destination, source: &str) -> Option<String> {
+    Some(match to {
+        Destination::Exile { .. } | Destination::ExileLinkedToSource { .. } => "exile it".into(),
+        Destination::ExileUntilSourceLeaves => {
+            format!("exile it until {source} leaves the battlefield")
+        }
+        Destination::OwnerHand => "return it to its owner\u{2019}s hand".into(),
+        Destination::OwnerLibraryTop => "put it on top of its owner\u{2019}s library".into(),
+        Destination::OwnerLibraryBottom | Destination::OwnerLibraryBottomRandom => {
+            "put it on the bottom of its owner\u{2019}s library".into()
+        }
+        Destination::OwnerLibraryShuffled => "shuffle it into its owner\u{2019}s library".into(),
+        Destination::OwnerGraveyard => "put it into its owner\u{2019}s graveyard".into(),
+        _ => return None,
+    })
+}
+
+fn requirement_text(
+    rule: CombatRequirement<PlayerId>,
+    plural: bool,
+    viewer: PlayerId,
+    once: bool,
+) -> String {
+    match rule {
+        CombatRequirement::Designated { .. } => {
+            if plural { "are goaded" } else { "is goaded" }.into()
+        }
+        CombatRequirement::AttackPlayer { player } => format!(
+            "{} {} if able",
+            if plural { "attack" } else { "attacks" },
+            player_name(viewer, player)
+        ),
+        CombatRequirement::AdditionalBlocks(n) => {
+            if n == 1 {
+                "can block an additional creature each combat".into()
+            } else {
+                format!("can block {n} additional creatures each combat")
+            }
+        }
+        CombatRequirement::CantAttack => "can\u{2019}t attack".into(),
+        CombatRequirement::CantBlock => "can\u{2019}t block".into(),
+        CombatRequirement::CantAttackOrBlock => "can\u{2019}t attack or block".into(),
+        CombatRequirement::CantBeBlocked => "can\u{2019}t be blocked".into(),
+        CombatRequirement::AttackEachCombat => format!(
+            "{}{} if able",
+            if plural { "attack" } else { "attacks" },
+            if once { "" } else { " each combat" }
+        ),
+        CombatRequirement::AssignAsThoughUnblocked => if plural {
+            "may assign combat damage as though they weren\u{2019}t blocked"
+        } else {
+            "may assign combat damage as though it weren\u{2019}t blocked"
+        }
+        .into(),
+        CombatRequirement::AssignCombatDamageWithToughness => if plural {
+            "assign combat damage equal to their toughness rather than their power"
+        } else {
+            "assigns combat damage equal to its toughness rather than its power"
+        }
+        .into(),
+        CombatRequirement::UnlimitedBlocks => "can block any number of creatures".into(),
+        CombatRequirement::AttackAsThoughNoDefender => if plural {
+            "can attack as though they didn\u{2019}t have defender"
+        } else {
+            "can attack as though it didn\u{2019}t have defender"
+        }
+        .into(),
+    }
+}
+
+fn player_action_text(
+    action: &PlayerAction,
+    viewer: PlayerId,
+    controller: PlayerId,
+) -> Option<String> {
+    match action {
+        PlayerAction::Cast { spells } => {
+            let noun = noun_phrase(spells, NounBase::Spells, Some(viewer), controller)?;
+            Some(format!("can\u{2019}t cast {noun}"))
+        }
+        PlayerAction::Activate { abilities, sources } => {
+            let except = match abilities {
+                ActivationBan::NonMana => " that aren\u{2019}t mana abilities",
+                ActivationBan::All => "",
+            };
+            match sources {
+                None => Some(format!("can\u{2019}t activate abilities{except}")),
+                Some(filter) => {
+                    let noun = noun_phrase(filter, NounBase::Sources, Some(viewer), controller)?;
+                    Some(format!("can\u{2019}t activate abilities of {noun}{except}"))
+                }
+            }
+        }
+        PlayerAction::GainLife => Some("can\u{2019}t gain life".into()),
+        PlayerAction::LoseLife => Some("can\u{2019}t lose life".into()),
+        PlayerAction::LoseGame => Some("can\u{2019}t lose the game".into()),
+        PlayerAction::WinGame => Some("can\u{2019}t win the game".into()),
+    }
+}
+
+fn prevention_followup(
+    after: Option<&Node>,
+    has_to_object: bool,
+    viewer: PlayerId,
+    controller: PlayerId,
+) -> Option<String> {
+    let Some(body) = after else {
+        return Some(String::new());
+    };
+    let steps: &[Node] = match body {
+        Node::Seq(seq) => seq.as_slice(),
+        single => std::slice::from_ref(single),
+    };
+    if steps.is_empty() {
+        return None;
+    }
+    let mut phrases = Vec::new();
+    for step in steps {
+        let Node::Do(verb) = step else {
+            return None;
+        };
+        match verb {
+            Verb::GainLife { player, amount }
+                if matches!(
+                    player,
+                    PlayerExpr::Is {
+                        who: Ref::Controller { .. }
+                    }
+                ) && matches!(
+                    amount,
+                    mtg_contracts::kir::Amount::Var {
+                        of: Ref::EventAmount
+                    }
+                ) =>
+            {
+                let verb = if controller == viewer {
+                    "gain"
+                } else {
+                    "gains"
+                };
+                phrases.push(format!(
+                    "{} {verb} that much life",
+                    player_name(viewer, controller)
+                ));
+            }
+            Verb::PutCounters { parts } if parts.len() == 1 && has_to_object => {
+                let p = &parts[0];
+                if !matches!(
+                    p.on,
+                    SetExpr::One {
+                        object: Ref::EventObject {
+                            role: EventObjectRole::Damaged
+                        }
+                    }
+                ) || !matches!(
+                    p.amount,
+                    mtg_contracts::kir::Amount::Var {
+                        of: Ref::EventAmount
+                    }
+                ) {
+                    return None;
+                }
+                phrases.push(format!(
+                    "Put that many {} counters on it",
+                    counter_kind_label(&p.counter)
+                ));
+            }
+            _ => return None,
+        }
+    }
+    Some(format!(". {}", phrases.join(". ")))
+}
+
+fn ref_name(r: &Ref, source: &str, recipient: Option<&str>) -> Option<String> {
+    match r {
+        Ref::Source => Some(source.to_owned()),
+        Ref::Target { slot: 0 } => recipient.map(str::to_owned),
+        _ => None,
+    }
+}
+
+pub(in crate::engine) fn format_condition(
+    cond: &Cond,
+    viewer: PlayerId,
+    controller: PlayerId,
+    source: &str,
+    recipient: Option<&str>,
+) -> Option<String> {
+    match cond {
+        Cond::Exists { set } => {
+            if let SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } = set
+                && let [Atom::Is { object }] = filter.0.as_slice()
+            {
+                let obj = ref_name(object, source, recipient)?;
+                return Some(format!("{obj} is on the battlefield"));
+            }
+            None
+        }
+        Cond::Satisfies { object, filter } => {
+            let obj = ref_name(object, source, recipient)?;
+            if filter.0.is_empty() {
+                return None;
+            }
+            let mut states = Vec::new();
+            for atom in &filter.0 {
+                match atom {
+                    Atom::Tapped => states.push("tapped"),
+                    Atom::Untapped => states.push("untapped"),
+                    Atom::FaceUp => states.push("face-up"),
+                    Atom::FaceDown => states.push("face-down"),
+                    Atom::Attacking { .. } => states.push("attacking"),
+                    Atom::Blocking => states.push("blocking"),
+                    Atom::ControlledBy { player } if filter.0.len() == 1 => {
+                        let who = controller_of(player, controller)?;
+                        return Some(format!("{} {obj}", controls(viewer, who)));
+                    }
+                    _ => return None,
+                }
+            }
+            Some(format!("{obj} is {}", states.join(" and ")))
+        }
+        Cond::All { conditions } => {
+            if conditions.is_empty() {
+                return None;
+            }
+            let parts: Option<Vec<String>> = conditions
+                .iter()
+                .map(|c| format_condition(c, viewer, controller, source, recipient))
+                .collect();
+            Some(parts?.join(" and "))
+        }
+        _ => None,
+    }
+}
+
+fn delayed_event_text(event: &DelayedEvent, viewer: PlayerId, controller: PlayerId) -> String {
+    if let EventPattern::StepBegins { step, active } = &event.pattern {
+        let anyone = matches!(active, PlayerExpr::EachPlayer);
+        let mine = controller_of(active, controller);
+        let whose: Option<String> = if anyone {
+            Some(
+                if event.this_turn {
+                    "this turn\u{2019}s"
+                } else if event.next_turn_only {
+                    "the next turn\u{2019}s"
+                } else {
+                    "the next"
+                }
+                .into(),
+            )
+        } else if let Some(who) = mine
+            && !event.this_turn
+            && !event.next_turn_only
+        {
+            Some(format!("{} next", possessive(viewer, who)))
+        } else {
+            None
+        };
+        if let Some(whose) = whose {
+            if *step == mtg_contracts::BeginningStep::EndOfCombat {
+                return format!("At {whose} end of combat");
+            }
+            let step_str = if *step == mtg_contracts::BeginningStep::BeginningOfCombat {
+                "combat".into()
+            } else {
+                beginning_step_label(*step)
+            };
+            return format!("At the beginning of {whose} {step_str}");
+        }
+    }
+    let tag = serde_json::to_value(&event.pattern)
+        .ok()
+        .and_then(|v| v.get("event").and_then(|e| e.as_str()).map(str::to_owned))
+        .unwrap_or_default();
+    format!("Delayed trigger: {}", tag.replace('_', " "))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChangeDir {
+    Up,
+    Down,
+    Control,
+    Other,
+}
+
+fn change_direction(change: &ResolvedChange) -> ChangeDir {
+    match change {
+        ResolvedChange::PowerToughness { deltas } => {
+            let mut only: Option<ChangeDir> = None;
+            for d in deltas {
+                let zero = Quantity::zero();
+                let mut sum = d.power.clone();
+                sum.add(&d.toughness);
+                let dir = if d.power >= zero && d.toughness >= zero && sum > zero {
+                    ChangeDir::Up
+                } else if d.power <= zero && d.toughness <= zero && sum < zero {
+                    ChangeDir::Down
+                } else {
+                    ChangeDir::Other
+                };
+                match only {
+                    None => only = Some(dir),
+                    Some(prev) if prev == dir => {}
+                    Some(_) => return ChangeDir::Other,
+                }
+            }
+            only.unwrap_or(ChangeDir::Other)
+        }
+        ResolvedChange::QualityProtection { .. } | ResolvedChange::GrantAbility { .. } => {
+            ChangeDir::Up
+        }
+        ResolvedChange::AddKeywords { keywords } => {
+            if keywords.is_empty() {
+                ChangeDir::Other
+            } else {
+                ChangeDir::Up
+            }
+        }
+        ResolvedChange::RemoveKeywords { .. }
+        | ResolvedChange::ForbidKeywords { .. }
+        | ResolvedChange::RemoveAllAbilities { .. } => ChangeDir::Down,
+        ResolvedChange::Controller { .. } | ResolvedChange::Owners => ChangeDir::Control,
+        _ => ChangeDir::Other,
+    }
+}
+
+fn continuous_mark(changes: &[ResolvedChange]) -> EffectMark {
+    let mut only: Option<ChangeDir> = None;
+    for ch in changes {
+        let d = change_direction(ch);
+        match only {
+            None => only = Some(d),
+            Some(prev) if prev == d => {}
+            Some(_) => return EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Neutral),
+        }
+    }
+    match only {
+        Some(ChangeDir::Up) => EffectMark::new(EffectMarkIcon::Up, EffectMarkTone::Good),
+        Some(ChangeDir::Down) => EffectMark::new(EffectMarkIcon::Down, EffectMarkTone::Bad),
+        Some(ChangeDir::Control) => EffectMark::new(EffectMarkIcon::Link, EffectMarkTone::Accent),
+        _ => EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Neutral),
+    }
+}
+
+fn change_text(
+    change: &ResolvedChange,
+    viewer: PlayerId,
+    all: &[ResolvedChange],
+    plural: bool,
+    target_names: &[Option<String>],
+) -> Option<String> {
+    let verb = |one: &'static str, many: &'static str| if plural { many } else { one };
+    match change {
+        ResolvedChange::PowerToughness { deltas } => {
+            let pairs: Vec<String> = deltas
+                .iter()
+                .map(|d| format!("{}/{}", signed(&d.power), signed(&d.toughness)))
+                .collect();
+            if let Some(first) = pairs.first()
+                && pairs.iter().all(|p| p == first)
+            {
+                return Some(first.clone());
+            }
+            let shown: Vec<String> = target_names
+                .iter()
+                .zip(&pairs)
+                .filter_map(|(name, pair)| name.as_ref().map(|n| format!("{n} {pair}")))
+                .collect();
+            (!shown.is_empty()).then(|| shown.join(", "))
+        }
+        ResolvedChange::SetPowerToughness { power, toughness } => match (power, toughness) {
+            (Some(p), Some(t)) => Some(format!("base power and toughness {p}/{t}")),
+            (Some(p), None) => Some(format!("base power {p}")),
+            (None, Some(t)) => Some(format!("base toughness {t}")),
+            (None, None) => None,
+        },
+        ResolvedChange::SwitchPowerToughness => Some("power and toughness switched".into()),
+        ResolvedChange::QualityProtection { qualities } => Some(format!(
+            "{} {}",
+            verb("gains", "gain"),
+            protection_text(qualities)
+        )),
+        ResolvedChange::AddKeywords { keywords } => (!keywords.is_empty()).then(|| {
+            format!(
+                "{} {}",
+                verb("gains", "gain"),
+                list(&granted_keywords(keywords))
+            )
+        }),
+        ResolvedChange::RemoveKeywords { keywords } => (!keywords.is_empty()).then(|| {
+            let words: Vec<String> = keywords.iter().copied().map(keyword_text).collect();
+            format!("{} {}", verb("loses", "lose"), list(&words))
+        }),
+        ResolvedChange::ForbidKeywords { keywords } => (!keywords.is_empty()).then(|| {
+            let words: Vec<String> = keywords.iter().copied().map(keyword_text).collect();
+            format!("can\u{2019}t have {}", alternatives(&words))
+        }),
+        ResolvedChange::GrantAbility { .. } => {
+            Some(format!("{} an ability", verb("gains", "gain")))
+        }
+        ResolvedChange::RemoveAllAbilities { except_own_grants } => {
+            let other = *except_own_grants
+                && all.iter().any(|c| {
+                    matches!(
+                        c,
+                        ResolvedChange::AddKeywords { .. }
+                            | ResolvedChange::QualityProtection { .. }
+                            | ResolvedChange::GrantAbility { .. }
+                    )
+                });
+            Some(format!(
+                "{} all {}abilities",
+                verb("loses", "lose"),
+                if other { "other " } else { "" }
+            ))
+        }
+        ResolvedChange::Colors { op, colors } => match op {
+            ChangeOp::Add => {
+                if colors.is_empty() || colors.contains(&Color::C) {
+                    return None;
+                }
+                let words: Vec<String> = colors.iter().map(|&c| color_word(c).into()).collect();
+                Some(format!("{} also {}", verb("is", "are"), list(&words)))
+            }
+            ChangeOp::Set => {
+                if colors.is_empty() || colors.as_slice() == [Color::C] {
+                    Some(format!("{} colorless", verb("becomes", "become")))
+                } else if colors.contains(&Color::C) {
+                    None
+                } else {
+                    let words: Vec<String> = colors.iter().map(|&c| color_word(c).into()).collect();
+                    Some(format!("{} {}", verb("becomes", "become"), list(&words)))
+                }
+            }
+        },
+        ResolvedChange::AddTypes { kinds } => {
+            if kinds.is_empty() {
+                return None;
+            }
+            if plural {
+                let words: Vec<String> = kinds.iter().map(|&k| plural_kind(k).into()).collect();
+                Some(format!("are also {}", list(&words)))
+            } else {
+                let words: Vec<String> = kinds.iter().map(|&k| article(kind_word(k))).collect();
+                Some(format!("is also {}", list(&words)))
+            }
+        }
+        ResolvedChange::Subtypes {
+            op,
+            family,
+            subtypes,
+        } => {
+            if subtypes.is_empty() {
+                return (*op == ChangeOp::Set && *family == SubtypeFamily::Creature)
+                    .then(|| format!("{} all creature types", verb("loses", "lose")));
+            }
+            let fam = match family {
+                SubtypeFamily::Creature => "creature",
+                SubtypeFamily::Land => "land",
+            };
+            let joined = subtypes.join(" ");
+            if *op == ChangeOp::Add {
+                Some(format!(
+                    "{} also {}",
+                    verb("is", "each is"),
+                    article(&joined)
+                ))
+            } else {
+                Some(format!(
+                    "{fam} type{} {joined}",
+                    if subtypes.len() > 1 { "s are" } else { " is" }
+                ))
+            }
+        }
+        ResolvedChange::AllCreatureTypes => {
+            Some(format!("{} all creature types", verb("has", "have")))
+        }
+        ResolvedChange::Controller { player } => Some(if *player == viewer {
+            "under your control".into()
+        } else {
+            format!("controlled by {}", player_name(viewer, *player))
+        }),
+        ResolvedChange::Owners => {
+            Some(verb("under its owner's control", "under their owners' control").into())
+        }
+    }
+}
+
+/// Display name of an object for a specific viewer (matches `live-faces.ts` `faceOf`).
+pub(in crate::engine) fn viewer_object_name(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    object_id: ObjectId,
+) -> Option<String> {
+    let object = txn.current(object_id).ok()?;
+    if !txn.visible_to(viewer, object) {
+        return None;
+    }
+    if object.face_down.is_some() || object.exiled_face_down.is_some() {
+        return Some(if object.zone == Zone::Exile {
+            "Face-down card".into()
+        } else {
+            "Face-down".into()
+        });
+    }
+    let identified = txn.object_identity_visible(viewer, object);
+    if !identified {
+        return Some("Unidentified card".into());
+    }
+    if let Some(token) = txn
+        .state
+        .rules
+        .tokens
+        .get(&object.id.card)
+        .filter(|t| t.is_token(object))
+    {
+        let copied = if txn.effective_copy(object).is_some() {
+            txn.copied_oracle_id(&txn.copiable_values(CopiableView::Live(object.id)).ok()?)
+                .ok()
+                .flatten()
+        } else {
+            token.spec.copied_oracle_id().map(str::to_owned)
+        };
+        if copied.is_none() {
+            return Some(token.generated_definition().ok()?.name.clone());
+        }
+    }
+    let physical = txn.physical_definition(object.id.card).ok()?;
+    let copied = if txn.effective_copy(object).is_some() {
+        txn.copied_oracle_id(&txn.copiable_values(CopiableView::Live(object.id)).ok()?)
+            .ok()
+            .flatten()
+    } else {
+        txn.state
+            .rules
+            .tokens
+            .get(&object.id.card)
+            .and_then(|c| c.spec.copied_oracle_id().map(str::to_owned))
+    };
+    let card_def = copied
+        .as_deref()
+        .and_then(|oid| txn.prepared.catalog.definition_by_oracle_id(oid))
+        .unwrap_or(physical);
+    let faces = txn.visible_faces(object).ok().flatten();
+    let active = faces.as_ref().map(|f| match f.active_face {
+        Some(mtg_view::ViewCardFace::Back) => f.back_name.as_str(),
+        _ => f.front_name.as_str(),
+    });
+    let published_names = txn.object_names(object).unwrap_or_default();
+    let card_faces: Vec<&str> = std::iter::once(card_def.name.as_str())
+        .chain(card_def.back_face.as_deref().map(|b| b.name.as_str()))
+        .collect();
+    let face_name = if let Some(active_name) = active {
+        card_faces.iter().copied().find(|&f| f == active_name)
+    } else if card_faces.len() == 1 {
+        Some(card_faces[0])
+    } else {
+        let mut matching = card_faces
+            .iter()
+            .copied()
+            .filter(|f| published_names.contains(f));
+        match (matching.next(), matching.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        }
+    };
+    let Some(face_name) = face_name else {
+        return Some(
+            active
+                .map(str::to_owned)
+                .or_else(|| {
+                    txn.state
+                        .rules
+                        .tokens
+                        .get(&object.id.card)
+                        .filter(|t| t.is_token(object))
+                        .and_then(|t| t.generated_definition().ok().map(|d| d.name.clone()))
+                })
+                .unwrap_or_else(|| "Unidentified card".into()),
+        );
+    };
+    if let Some(f) = faces
+        && card_faces.len() >= 2
+        && f.layout == mtg_view::ViewFaceLayout::Split
+        && (f.active_face == Some(mtg_view::ViewCardFace::Fused)
+            || (f.active_face.is_none() && object.zone != Zone::Stack))
+    {
+        if object.zone == Zone::Battlefield
+            && object.face_down.is_none()
+            && txn
+                .characteristics(object.id)
+                .ok()
+                .is_some_and(|c| c.subtypes.iter().any(|s| s == "Room"))
+        {
+            let doors: Vec<&str> = card_faces
+                .iter()
+                .copied()
+                .filter(|name| published_names.contains(name))
+                .collect();
+            return Some(if doors.is_empty() {
+                "Locked Room".into()
+            } else {
+                doors.join(" // ")
+            });
+        }
+        return Some(card_faces.join(" // "));
+    }
+    Some(face_name.to_owned())
+}
+
+/// Display name of an oracle ID (matches `names.oracle(oracleId)` in `live-play.ts`).
+pub(in crate::engine) fn oracle_display_name(txn: &RulesTxn, oracle_id: &str) -> Option<String> {
+    if oracle_id.is_empty() {
+        return None;
+    }
+    let def = txn.prepared.catalog.definition_by_oracle_id(oracle_id)?;
+    Some(match &def.back_face {
+        Some(back) => format!("{} // {}", def.name, back.name),
+        None => def.name.clone(),
+    })
+}
+
+/// Display name of an effect's source (matches `names.source(origin).name` in `live-play.ts`).
+pub(in crate::engine) fn effect_source_name(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    source_obj: Option<ObjectId>,
+    oracle_id: &str,
+) -> String {
+    if let Some(obj_id) = source_obj
+        && let Ok(object) = txn.current(obj_id)
+        && txn.visible_to(viewer, object)
+    {
+        let same_card = if oracle_id.is_empty() {
+            true
+        } else {
+            let copied = if txn.effective_copy(object).is_some() {
+                txn.copiable_values(CopiableView::Live(object.id))
+                    .ok()
+                    .and_then(|v| txn.copied_oracle_id(&v).ok().flatten())
+            } else {
+                txn.state
+                    .rules
+                    .tokens
+                    .get(&object.id.card)
+                    .and_then(|c| c.spec.copied_oracle_id().map(str::to_owned))
+            };
+            let physical_oid = txn
+                .state
+                .rules
+                .cards
+                .get(&object.id.card)
+                .map(|c| c.oracle_id.as_str())
+                .unwrap_or("");
+            let is_named_apart = copied.as_deref().is_some_and(|c| c != oracle_id)
+                || (copied.is_none() && physical_oid != oracle_id);
+            !is_named_apart
+        };
+        if same_card && let Some(name) = viewer_object_name(txn, viewer, obj_id) {
+            return name;
+        }
+    }
+    oracle_display_name(txn, oracle_id).unwrap_or_else(|| "Unidentified card".into())
+}
+
+fn object_hidden(txn: &RulesTxn, viewer: PlayerId, object_id: ObjectId) -> bool {
+    let Ok(object) = txn.current(object_id) else {
+        return true;
+    };
+    if !txn.visible_to(viewer, object)
+        || object.face_down.is_some()
+        || object.exiled_face_down.is_some()
+    {
+        return true;
+    }
+    !txn.object_identity_visible(viewer, object)
+        || txn
+            .state
+            .rules
+            .tokens
+            .get(&object.id.card)
+            .is_some_and(|t| t.is_token(object))
+}
+
+fn live_players(txn: &RulesTxn) -> Vec<PlayerId> {
+    txn.state
+        .rules
+        .players
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.status == PlayerStatus::Live)
+        .map(|(i, _)| PlayerId(i as u8))
+        .collect()
+}
+
+fn every_player(players: &[PlayerId], live: &[PlayerId]) -> bool {
+    !live.is_empty() && live.iter().all(|p| players.contains(p))
+}
+
+/// Build the flat display `VisibleEffect` for a waiting delayed trigger.
+pub(in crate::engine) fn build_delayed_effect<H, O>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    handle: H,
+    controller: PlayerId,
+    source_obj: Option<ObjectId>,
+    source_handle: Option<O>,
+    oracle_id: Option<String>,
+    text: Option<String>,
+    event: &DelayedEvent,
+    members: &[(ObjectId, O)],
+) -> VisibleEffect<H, O>
+where
+    O: Clone,
+{
+    let cards: Vec<O> = members.iter().map(|(_, h)| h.clone()).collect();
+    let all_bf = members
+        .iter()
+        .all(|(id, _)| txn.current(*id).is_ok_and(|o| o.zone == Zone::Battlefield));
+    let noun = if all_bf { "permanents" } else { "cards" };
+    let affects = if members.len() == 1 {
+        viewer_object_name(txn, viewer, members[0].0)
+    } else if !members.is_empty() {
+        Some(format!("{} {noun}", members.len()))
+    } else {
+        None
+    };
+    let origin = VisibleEffectSource {
+        source: source_handle.map(|h| VisibleTarget {
+            legal: None,
+            announced: h.clone(),
+            current: Some(h),
+        }),
+        oracle_id: oracle_id.unwrap_or_default(),
+        controller,
+    };
+    let _ = source_obj;
+    VisibleEffect {
+        handle,
+        kind: VisibleEffectKind::DelayedTrigger,
+        origin,
+        duration: VisibleDuration::Indefinite {},
+        text: text.unwrap_or_else(|| delayed_event_text(event, viewer, controller)),
+        affects,
+        cards,
+        players: vec![],
+        table: false,
+        mark: EffectMark::new(EffectMarkIcon::More, EffectMarkTone::Neutral),
+        unmet: None,
+        unmet_on: vec![],
+        player_rule: None,
+        additional_land_plays: None,
+        removes_all_abilities: false,
+        tap_unstable_ban: false,
+    }
+}
+
+/// Build the flat display `VisibleEffect` for a resolved effect.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::engine) fn build_resolved_effect<H, O>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    handle: H,
+    origin: VisibleEffectSource<O>,
+    source_obj: Option<ObjectId>,
+    effect: &ResolvedEffect,
+    pending: bool,
+    target_view: &impl Fn(ObjectId) -> Result<(Option<ObjectId>, O), String>,
+    set_views: &impl Fn(&[ObjectId]) -> Result<Vec<(usize, Option<ObjectId>, O)>, String>,
+) -> Result<VisibleEffect<H, O>, String>
+where
+    O: Clone + PartialEq,
+{
+    let controller = effect.origin.controller;
+    let source_name = effect_source_name(txn, viewer, source_obj, &origin.oracle_id);
+    let recipient_obj: Option<ObjectId> = match &effect.kind {
+        ResolvedEffectKind::RegenerationShield { target }
+        | ResolvedEffectKind::ActivationProhibition { target, .. }
+        | ResolvedEffectKind::UntapSkip { target, .. }
+        | ResolvedEffectKind::Copy { target, .. } => Some(*target),
+        ResolvedEffectKind::MoveReplacement {
+            affects: MoveSubject::Target { target },
+            ..
+        }
+        | ResolvedEffectKind::CombatProhibition {
+            affects: CombatProhibitionScope::Target { target },
+            ..
+        } => Some(*target),
+        _ => None,
+    };
+    let recipient_name = recipient_obj.and_then(|id| viewer_object_name(txn, viewer, id));
+
+    let duration = {
+        let turn = effect.duration.turn;
+        let player = effect.origin.controller;
+        match &effect.duration.until {
+            Until::EndOfTurn => VisibleDuration::EndOfTurn { turn },
+            Until::EndOfCombat => VisibleDuration::EndOfCombat { turn },
+            Until::ControllerNextTurn => VisibleDuration::UntilTurnOf { player },
+            Until::EndOfControllerNextTurn => VisibleDuration::ThroughTurnOf { player, turn },
+            Until::ControllerNextStep { step } => VisibleDuration::UntilStepOf {
+                player,
+                step: beginning_step_label(*step),
+            },
+            Until::AsLongAs { cond } => VisibleDuration::AsLongAs {
+                condition: format_condition(
+                    cond,
+                    viewer,
+                    controller,
+                    &source_name,
+                    recipient_name.as_deref(),
+                ),
+                pending,
+            },
+            Until::Indefinite => VisibleDuration::Indefinite {},
+        }
+    };
+
+    let once_duration = matches!(
+        duration,
+        VisibleDuration::EndOfTurn { .. } | VisibleDuration::EndOfCombat { .. }
+    ) || matches!(
+        duration,
+        VisibleDuration::ThroughTurnOf { player, turn }
+            if txn.state.rules.active == Some(player) && turn < txn.state.rules.turn.number
+    );
+
+    let live = live_players(txn);
+    let mut kind = VisibleEffectKind::Other;
+    let text;
+    let mut affects: Option<String> = None;
+    let mut cards: Vec<O> = Vec::new();
+    let mut players: Vec<PlayerId> = Vec::new();
+    let mut table = false;
+    let mark;
+    let mut unmet: Option<String> = None;
+    let mut unmet_on: Vec<VisibleUnmet<O>> = Vec::new();
+    let mut player_rule: Option<VisiblePlayerRule> = None;
+    let mut additional_land_plays: Option<Quantity> = None;
+    let mut removes_all_abilities = false;
+    let mut tap_unstable_ban = false;
+
+    let one_target = |id: ObjectId| -> Result<(Vec<O>, Option<String>), String> {
+        let (cur_id, h) = target_view(id)?;
+        Ok(match cur_id {
+            Some(oid) => (vec![h], viewer_object_name(txn, viewer, oid)),
+            None => (vec![], None),
+        })
+    };
+
+    match &effect.kind {
+        ResolvedEffectKind::RegenerationShield { target } => {
+            mark = EffectMark::new(EffectMarkIcon::Shield, EffectMarkTone::Accent);
+            text = "Regeneration shield".into();
+            (cards, affects) = one_target(*target)?;
+        }
+        ResolvedEffectKind::ActivationProhibition { target, abilities } => {
+            mark = EffectMark::new(EffectMarkIcon::Lock, EffectMarkTone::Bad);
+            text = match abilities {
+                ActivationBan::All => "Activated abilities can\u{2019}t be activated".into(),
+                ActivationBan::NonMana => {
+                    "Non-mana activated abilities can\u{2019}t be activated".into()
+                }
+            };
+            (cards, affects) = one_target(*target)?;
+        }
+        ResolvedEffectKind::UntapSkip { target, next } => {
+            if *next {
+                kind = VisibleEffectKind::UntapSkipNext;
+            }
+            mark = EffectMark::new(EffectMarkIcon::Lock, EffectMarkTone::Bad);
+            text = format!(
+                "Doesn\u{2019}t untap during its controller\u{2019}s {}untap step",
+                if *next { "next " } else { "" }
+            );
+            (cards, affects) = one_target(*target)?;
+        }
+        ResolvedEffectKind::Copy { target, values } => {
+            mark = EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Neutral);
+            let copied_oid = txn.copied_name(viewer, *target, values)?;
+            let copied = copied_oid
+                .as_deref()
+                .and_then(|oid| oracle_display_name(txn, oid));
+            text = match copied {
+                Some(name) => format!("Copy of {name}"),
+                None => fallback("Copy", &source_name),
+            };
+            (cards, affects) = one_target(*target)?;
+        }
+        ResolvedEffectKind::MoveReplacement {
+            affects: scope,
+            from,
+            to,
+            instead,
+        } => {
+            mark = EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Accent);
+            let label = move_event(from.as_ref(), to)
+                .zip(destination_text(instead, &source_name))
+                .map(|(when, dest)| format!("If it would {when}, {dest} instead"))
+                .unwrap_or_else(|| fallback("Replacement", &source_name));
+            text = label;
+            match scope {
+                MoveSubject::Target { target } => {
+                    let mut rows = set_views(std::slice::from_ref(target))?;
+                    if let Some((_, Some(oid), h)) = rows.pop() {
+                        cards = vec![h];
+                        affects = viewer_object_name(txn, viewer, oid);
+                    }
+                }
+                MoveSubject::Matching { filter } => {
+                    affects = noun_phrase(filter, NounBase::Permanents, Some(viewer), controller);
+                    table = true;
+                }
+                MoveSubject::Captured { objects, filter } => {
+                    let noun = noun_phrase(filter, NounBase::Permanents, Some(viewer), controller);
+                    let rows = set_views(objects)?;
+                    cards = rows
+                        .into_iter()
+                        .filter_map(|(_, cur, h)| cur.map(|_| h))
+                        .collect();
+                    affects = noun.map(|n| format!("{n} dealt damage this way"));
+                }
+            }
+        }
+        ResolvedEffectKind::CombatProhibition {
+            affects: scope,
+            restriction,
+        } => {
+            mark = match restriction {
+                CombatRequirement::AttackPlayer { .. } => {
+                    EffectMark::new(EffectMarkIcon::Attack, EffectMarkTone::Bad)
+                }
+                CombatRequirement::Designated { .. }
+                | CombatRequirement::AdditionalBlocks(_)
+                | CombatRequirement::UnlimitedBlocks
+                | CombatRequirement::CantBeBlocked
+                | CombatRequirement::AttackAsThoughNoDefender
+                | CombatRequirement::AssignAsThoughUnblocked => {
+                    EffectMark::new(EffectMarkIcon::Attack, EffectMarkTone::Good)
+                }
+                CombatRequirement::AttackEachCombat => {
+                    EffectMark::new(EffectMarkIcon::Attack, EffectMarkTone::Bad)
+                }
+                CombatRequirement::AssignCombatDamageWithToughness => {
+                    EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Neutral)
+                }
+                CombatRequirement::CantAttack
+                | CombatRequirement::CantBlock
+                | CombatRequirement::CantAttackOrBlock => {
+                    EffectMark::new(EffectMarkIcon::Ban, EffectMarkTone::Bad)
+                }
+            };
+            match scope {
+                CombatProhibitionScope::Target { target } => {
+                    text = capital(&requirement_text(
+                        *restriction,
+                        false,
+                        viewer,
+                        once_duration,
+                    ));
+                    (cards, affects) = one_target(*target)?;
+                }
+                CombatProhibitionScope::Matching { filter } => {
+                    table = true;
+                    match noun_phrase(filter, NounBase::Creatures, Some(viewer), controller) {
+                        None => {
+                            text = fallback("Combat restriction", &source_name);
+                            affects = None;
+                        }
+                        Some(noun) => {
+                            text = format!(
+                                "{} {}",
+                                capital(&noun),
+                                requirement_text(*restriction, true, viewer, once_duration)
+                            );
+                            affects = Some(noun);
+                        }
+                    }
+                }
+            }
+        }
+        ResolvedEffectKind::Continuous {
+            targets, changes, ..
+        } => {
+            kind = VisibleEffectKind::Continuous;
+            removes_all_abilities = changes
+                .iter()
+                .any(|c| matches!(c, ResolvedChange::RemoveAllAbilities { .. }));
+            let ordered = set_views(targets)?;
+            let ordered_changes: Vec<ResolvedChange> = changes
+                .iter()
+                .map(|c| match c {
+                    ResolvedChange::PowerToughness { deltas } => {
+                        let reordered = ordered
+                            .iter()
+                            .map(|(i, _, _)| deltas.get(*i).cloned().ok_or("missing member delta"))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        Ok(ResolvedChange::PowerToughness { deltas: reordered })
+                    }
+                    other => Ok(other.clone()),
+                })
+                .collect::<Result<_, String>>()?;
+            mark = continuous_mark(&ordered_changes);
+            let live_members: Vec<(ObjectId, O)> = ordered
+                .iter()
+                .filter_map(|(_, cur, h)| cur.map(|id| (id, h.clone())))
+                .collect();
+            cards = live_members.iter().map(|(_, h)| h.clone()).collect();
+            let target_names: Vec<Option<String>> = ordered
+                .iter()
+                .map(|(_, cur, _)| cur.and_then(|id| viewer_object_name(txn, viewer, id)))
+                .collect();
+            let plural = cards.len() > 1;
+            let parts: Option<Vec<String>> = ordered_changes
+                .iter()
+                .map(|ch| change_text(ch, viewer, &ordered_changes, plural, &target_names))
+                .collect();
+            text = match parts {
+                Some(p) if !p.is_empty() => capital(&p.join(", ")),
+                _ => fallback("Effect", &source_name),
+            };
+            affects = if live_members.len() == 1 {
+                viewer_object_name(txn, viewer, live_members[0].0)
+            } else if !live_members.is_empty() {
+                Some(format!("{} permanents", live_members.len()))
+            } else {
+                None
+            };
+            if !pending {
+                (unmet, unmet_on) =
+                    compute_unmet_keywords(txn, viewer, &ordered_changes, &live_members)?;
+            }
+        }
+        ResolvedEffectKind::PreventDamage {
+            kind: dk,
+            to,
+            by,
+            remaining,
+            after,
+        } => {
+            kind = VisibleEffectKind::PreventDamage;
+            mark = EffectMark::new(EffectMarkIcon::Shield, EffectMarkTone::Good);
+            let by_phrase: Option<Option<String>> = match by {
+                None => Some(None),
+                Some(damage_rules::PreventedSources::One { object }) => {
+                    let (cur, _) = target_view(*object)?;
+                    cur.and_then(|id| viewer_object_name(txn, viewer, id))
+                        .map(Some)
+                }
+                Some(damage_rules::PreventedSources::Matching { filter }) => {
+                    noun_phrase(filter, NounBase::Sources, Some(viewer), controller).map(Some)
+                }
+            };
+            let has_to_obj = matches!(to.as_deref(), Some([TargetEntity::Object { .. }]));
+            let followup = prevention_followup(after.as_deref(), has_to_obj, viewer, controller);
+            match (by_phrase, followup) {
+                (Some(by_str), Some(after_str)) => {
+                    let amount = match remaining {
+                        Some(rem) => format!("the next {rem}"),
+                        None => "all".into(),
+                    };
+                    let by_part = match by_str {
+                        Some(s) => format!(" dealt by {s}"),
+                        None => String::new(),
+                    };
+                    let built = format!(
+                        "Prevent {amount} {}damage{by_part}{after_str}",
+                        damage_kind_prefix(*dk)
+                    );
+                    match to.as_deref() {
+                        Some([TargetEntity::Object { object }]) => {
+                            text = built;
+                            (cards, affects) = one_target(*object)?;
+                        }
+                        Some([TargetEntity::Player { player }]) => {
+                            text = built;
+                            players = vec![*player];
+                            affects = Some(player_list(viewer, &players));
+                        }
+                        Some(targets) => {
+                            let ps: Vec<PlayerId> = targets
+                                .iter()
+                                .filter_map(|t| match t {
+                                    TargetEntity::Player { player } => Some(*player),
+                                    _ => None,
+                                })
+                                .collect();
+                            if ps.is_empty() {
+                                text = fallback("Prevention", &source_name);
+                            } else {
+                                text = built;
+                                affects = Some(player_list(viewer, &ps));
+                                players = ps;
+                            }
+                        }
+                        None => {
+                            text = built;
+                            affects = Some("everyone".into());
+                            table = true;
+                        }
+                    }
+                }
+                _ => {
+                    text = fallback("Prevention", &source_name);
+                }
+            }
+        }
+        ResolvedEffectKind::AdditionalLandPlays { count } => {
+            kind = VisibleEffectKind::AdditionalLandPlays;
+            additional_land_plays = Some(count.clone());
+            mark = EffectMark::new(EffectMarkIcon::Plus, EffectMarkTone::Good);
+            let who = controller;
+            let what = if *count == Quantity::from(1) {
+                "an additional land".into()
+            } else {
+                format!("{count} additional lands")
+            };
+            text = format!("{} may play {what}", player_name(viewer, who));
+            players = vec![who];
+        }
+        ResolvedEffectKind::PlayerKeywords {
+            players: ps,
+            keywords,
+        } => {
+            kind = VisibleEffectKind::PlayerRule;
+            mark = EffectMark::new(EffectMarkIcon::Shield, EffectMarkTone::Good);
+            players = ps.clone();
+            let have = if ps.len() == 1 && ps[0] != viewer {
+                "has"
+            } else {
+                "have"
+            };
+            let words: Vec<String> = keywords.iter().copied().map(keyword_text).collect();
+            let does = format!("{have} {}", list(&words));
+            let every = every_player(ps, &live);
+            player_rule = Some(VisiblePlayerRule {
+                does: does.clone(),
+                every,
+                solo_capital: false,
+            });
+            if every {
+                text = format!("Players {does}");
+                affects = Some("everyone".into());
+                table = true;
+            } else {
+                let names: Vec<String> = ps.iter().map(|&p| player_name(viewer, p)).collect();
+                text = format!("{} {does}", list(&names));
+            }
+        }
+        ResolvedEffectKind::MaximumHandSize {
+            players: ps,
+            change,
+        } => {
+            kind = VisibleEffectKind::PlayerRule;
+            mark = EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Neutral);
+            players = ps.clone();
+            let have = if ps.len() == 1 && ps[0] != viewer {
+                "has"
+            } else {
+                "have"
+            };
+            let does = match change {
+                HandSizeChange::Unlimited => format!("{have} no maximum hand size"),
+                HandSizeChange::Set { size } => format!("{have} a maximum hand size of {size}"),
+                HandSizeChange::Adjust { delta } => {
+                    format!("{have} {} to maximum hand size", signed(delta))
+                }
+            };
+            let every = every_player(ps, &live);
+            player_rule = Some(VisiblePlayerRule {
+                does: does.clone(),
+                every,
+                solo_capital: false,
+            });
+            if every {
+                text = format!("Players {does}");
+                affects = Some("everyone".into());
+                table = true;
+            } else {
+                let names: Vec<String> = ps.iter().map(|&p| player_name(viewer, p)).collect();
+                text = format!("{} {does}", list(&names));
+            }
+        }
+        ResolvedEffectKind::PlayerRestriction {
+            players: ps,
+            action,
+        } => {
+            kind = VisibleEffectKind::PlayerRule;
+            mark = match action {
+                PlayerAction::Cast { .. } | PlayerAction::Activate { .. } => {
+                    EffectMark::new(EffectMarkIcon::Ban, EffectMarkTone::Bad)
+                }
+                PlayerAction::GainLife => {
+                    EffectMark::new(EffectMarkIcon::Nolife, EffectMarkTone::Bad)
+                }
+                PlayerAction::WinGame => {
+                    EffectMark::new(EffectMarkIcon::Close, EffectMarkTone::Bad)
+                }
+                PlayerAction::LoseLife | PlayerAction::LoseGame => {
+                    EffectMark::new(EffectMarkIcon::Shield, EffectMarkTone::Good)
+                }
+            };
+            if let PlayerAction::Activate {
+                sources: Some(filter),
+                ..
+            } = action
+            {
+                // Conservative: flag if not tap-stable even when counters move.
+                tap_unstable_ban = !crate::query::production::tap_stable(filter, true);
+            }
+            players = ps.clone();
+            let every = every_player(ps, &live);
+            match player_action_text(action, viewer, controller) {
+                None => {
+                    text = fallback("Rule", &source_name);
+                    affects = Some(player_list(viewer, ps));
+                }
+                Some(does) => {
+                    player_rule = Some(VisiblePlayerRule {
+                        does: does.clone(),
+                        every,
+                        solo_capital: true,
+                    });
+                    if every {
+                        text = format!("Players {does}");
+                        affects = Some("everyone".into());
+                        table = true;
+                    } else {
+                        text = capital(&does);
+                        affects = Some(player_list(viewer, ps));
+                    }
+                }
+            }
+        }
+        ResolvedEffectKind::DamageCantBePrevented { kind: dk } => {
+            mark = EffectMark::new(EffectMarkIcon::Bolt, EffectMarkTone::Bad);
+            text = capital(&format!(
+                "{}damage can\u{2019}t be prevented",
+                damage_kind_prefix(*dk)
+            ));
+            affects = Some("everyone".into());
+            table = true;
+        }
+        ResolvedEffectKind::SpellRule {
+            caster,
+            spells,
+            from,
+            next,
+            gives,
+            ..
+        } => {
+            mark = EffectMark::new(EffectMarkIcon::Plus, EffectMarkTone::Good);
+            players = vec![*caster];
+            affects = Some(player_name(viewer, *caster));
+            let casts = if *caster == viewer {
+                "you cast".into()
+            } else {
+                format!("{} casts", player_name(viewer, *caster))
+            };
+            let zone = cast_zone(*from, *caster, viewer);
+            if !*next {
+                text = format!("Spells {casts}{zone} gain an ability from {source_name}");
+            } else {
+                match noun_phrase(spells, NounBase::Spell, Some(viewer), controller) {
+                    None => text = fallback("Rule", &source_name),
+                    Some(noun) => {
+                        let gift = match gives {
+                            SpellGift::CantBeCountered => "can't be countered".into(),
+                            SpellGift::TapPayment { keyword } => {
+                                format!("has {}", mtg_view::TapPayKind::from(*keyword).as_str())
+                            }
+                            SpellGift::Trigger { .. } => {
+                                format!("gains an ability from {source_name}")
+                            }
+                        };
+                        text = format!("The next {noun} {casts}{zone} {gift}");
+                    }
+                }
+            }
+        }
+        ResolvedEffectKind::PlayPermission {
+            zone,
+            objects,
+            filter,
+            action,
+            ..
+        } => {
+            mark = EffectMark::new(EffectMarkIcon::Play, EffectMarkTone::Accent);
+            let ordered = set_views(objects)?;
+            let live_objs: Vec<(ObjectId, O)> = ordered
+                .iter()
+                .filter_map(|(_, cur, h)| cur.map(|id| (id, h.clone())))
+                .collect();
+            cards = live_objs.iter().map(|(_, h)| h.clone()).collect();
+            players = vec![controller];
+            let verb = match action {
+                PlayAction::Play => "play",
+                PlayAction::Cast => "cast",
+            };
+            let origin_str = match zone {
+                PlayZone::Exile => "exile".into(),
+                PlayZone::OwnLibraryTop => {
+                    format!("the top of {} library", own(viewer, controller))
+                }
+                PlayZone::OwnGraveyard => format!("{} graveyard", own(viewer, controller)),
+            };
+            let has_filter = filter.as_ref().is_some_and(|f| !f.0.is_empty());
+            let subject = format!("{} may {verb}", player_name(viewer, controller));
+            let perm_text = if !objects.is_empty() && !has_filter {
+                let n = live_objs.len();
+                if n == 0 {
+                    None
+                } else {
+                    let seen: Option<Vec<String>> = if n <= 3 {
+                        live_objs
+                            .iter()
+                            .map(|(id, _)| {
+                                if object_hidden(txn, viewer, *id) {
+                                    None
+                                } else {
+                                    viewer_object_name(txn, viewer, *id)
+                                }
+                            })
+                            .collect()
+                    } else {
+                        None
+                    };
+                    let unique = seen
+                        .as_ref()
+                        .is_some_and(|s| s.iter().collect::<BTreeSet<_>>().len() == s.len());
+                    if let Some(names) = seen.filter(|_| unique) {
+                        Some(format!("{subject} {} from {origin_str}", list(&names)))
+                    } else if *zone == PlayZone::Exile {
+                        Some(format!(
+                            "{subject} {}",
+                            if n == 1 {
+                                "an exiled card".into()
+                            } else {
+                                format!("{n} exiled cards")
+                            }
+                        ))
+                    } else {
+                        Some(format!(
+                            "{subject} {} from {origin_str}",
+                            if n == 1 {
+                                "a card".into()
+                            } else {
+                                format!("{n} cards")
+                            }
+                        ))
+                    }
+                }
+            } else if objects.is_empty()
+                && let Some(f) = filter.as_ref().filter(|f| !f.0.is_empty())
+            {
+                let base = match action {
+                    PlayAction::Cast => NounBase::Spells,
+                    PlayAction::Play => NounBase::Cards,
+                };
+                noun_phrase(f, base, Some(viewer), controller)
+                    .map(|noun| format!("{subject} {noun} from {origin_str}"))
+            } else {
+                None
+            };
+            text = perm_text.unwrap_or_else(|| fallback("Permission", &source_name));
+        }
+    }
+
+    Ok(VisibleEffect {
+        handle,
+        kind,
+        origin,
+        duration,
+        text,
+        affects,
+        cards,
+        players,
+        table,
+        mark,
+        unmet,
+        unmet_on,
+        player_rule,
+        additional_land_plays,
+        removes_all_abilities,
+        tap_unstable_ban,
+    })
+}
+
+/// Port of `unmetKeywords` in `live-effects.ts`.
+fn compute_unmet_keywords<O: Clone + PartialEq>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    changes: &[ResolvedChange],
+    live_members: &[(ObjectId, O)],
+) -> Result<(Option<String>, Vec<VisibleUnmet<O>>), String> {
+    let given: Vec<KeywordAbility> = changes
+        .iter()
+        .flat_map(|c| match c {
+            ResolvedChange::AddKeywords { keywords } => keywords.as_slice(),
+            _ => &[],
+        })
+        .copied()
+        .collect();
+    let qualities: Vec<&Pred> = changes
+        .iter()
+        .flat_map(|c| match c {
+            ResolvedChange::QualityProtection { qualities } => qualities.iter().collect(),
+            _ => vec![],
+        })
+        .collect();
+    if given.is_empty() && qualities.is_empty() {
+        return Ok((None, vec![]));
+    }
+    // Preserve insertion order of distinct `text` keys (matching JS Map).
+    let mut says: Vec<(String, Vec<(ObjectId, O)>)> = Vec::new();
+    let mut push_say = |text: String, pair: (ObjectId, O)| {
+        if let Some((_, list)) = says.iter_mut().find(|(t, _)| *t == text) {
+            list.push(pair);
+        } else {
+            says.push((text, vec![pair]));
+        }
+    };
+
+    if !given.is_empty() {
+        for (oid, handle) in live_members {
+            let Ok(obj) = txn.current(*oid) else { continue };
+            if obj.zone != Zone::Battlefield || obj.phased_out.is_some() {
+                continue;
+            }
+            let held = attachments::current_abilities(txn, *oid, None)?;
+            let missing: Vec<KeywordAbility> = given
+                .iter()
+                .copied()
+                .filter(|kw| !held.keywords.contains(kw))
+                .collect();
+            if missing.is_empty() {
+                continue;
+            }
+            let mut causes: Vec<String> = Vec::new();
+            for other in &txn.state.rules.effects {
+                if let ResolvedEffectKind::Continuous {
+                    targets,
+                    changes: other_changes,
+                    ..
+                } = &other.kind
+                    && targets.contains(oid)
+                    && other_changes.iter().any(|c| {
+                        matches!(c, ResolvedChange::ForbidKeywords { keywords } if missing.iter().all(|kw| keywords.contains(kw)))
+                    })
+                {
+                    let other_src = txn
+                        .effect_origin_view::<ObjectHandle>(viewer, &EffectKey::Resolved { id: other.id })
+                        .ok();
+                    let name = effect_source_name(
+                        txn,
+                        viewer,
+                        txn.current(other.origin.source).ok().map(|o| o.id),
+                        other_src.as_ref().map_or("", |s| s.oracle_id.as_str()),
+                    );
+                    if !causes.contains(&name) {
+                        causes.push(name);
+                    }
+                }
+            }
+            let cause_suffix = if causes.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", list(&causes))
+            };
+            let text = format!(
+                "no {} now{cause_suffix}",
+                alternatives(&granted_keywords(&missing))
+            );
+            push_say(text, (*oid, handle.clone()));
+        }
+    }
+
+    if !qualities.is_empty() {
+        for (oid, handle) in live_members {
+            let Ok(obj) = txn.current(*oid) else { continue };
+            if obj.zone != Zone::Battlefield || obj.phased_out.is_some() || obj.face_down.is_some()
+            {
+                continue;
+            }
+            let held = attachments::current_abilities(txn, *oid, None)?;
+            let missing: Vec<Pred> = qualities
+                .iter()
+                .filter(|q| !held.qualities.contains(q))
+                .map(|q| (*q).clone())
+                .collect();
+            if missing.is_empty() {
+                continue;
+            }
+            let text = format!("no {} now", protection_text(&missing));
+            push_say(text, (*oid, handle.clone()));
+        }
+    }
+
+    if says.is_empty() {
+        return Ok((None, vec![]));
+    }
+
+    let lines: Vec<String> = says
+        .iter()
+        .map(|(text, on)| {
+            if on.len() == live_members.len() {
+                capital(text)
+            } else if on.len() == 1 {
+                format!(
+                    "{}: {text}",
+                    viewer_object_name(txn, viewer, on[0].0).unwrap_or_default()
+                )
+            } else {
+                format!("{} permanents: {text}", on.len())
+            }
+        })
+        .collect();
+
+    let mut unmet_on = Vec::new();
+    for (oid, handle) in live_members {
+        let own_texts: Vec<&str> = says
+            .iter()
+            .filter(|(_, on)| on.iter().any(|(id, _)| id == oid))
+            .map(|(t, _)| t.as_str())
+            .collect();
+        if !own_texts.is_empty() {
+            unmet_on.push(VisibleUnmet {
+                object: handle.clone(),
+                text: capital(&own_texts.join("; ")),
+            });
+        }
+    }
+
+    Ok((Some(lines.join("; ")), unmet_on))
+}
+
+pub(in crate::engine) fn granted_ability_meta(
+    ability: crate::query::GrantedRef<'_>,
+) -> (mtg_view::GrantedAbilityKind, bool, bool) {
+    use crate::query::GrantedRef as G;
+    match ability {
+        G::Mana(m) => (
+            mtg_view::GrantedAbilityKind::Mana,
+            crate::query::production::mana_reads_pt(m),
+            false,
+        ),
+        G::Activated(_) => (mtg_view::GrantedAbilityKind::Activated, false, false),
+        G::Triggered(t) => (
+            mtg_view::GrantedAbilityKind::Triggered,
+            false,
+            crate::query::production::triggers_on_mana_tap(t, |_| Some(())).unwrap_or(true),
+        ),
+    }
+}

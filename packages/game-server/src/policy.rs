@@ -754,16 +754,15 @@ impl Table<'_> {
 fn num(q: &Quantity) -> i64 {
     q.to_u32().map_or(0, i64::from)
 }
-fn kinds(o: &VisibleObject) -> impl Iterator<Item = &CardKind> {
-    o.characteristics
-        .iter()
-        .flat_map(|c| std::iter::once(&c.kind).chain(&c.additional_types))
-}
 fn is_land(o: &VisibleObject) -> bool {
-    kinds(o).any(|k| *k == CardKind::Land)
+    o.characteristics
+        .as_ref()
+        .is_some_and(|c| c.has_type(CardKind::Land))
 }
 fn is_creature(o: &VisibleObject) -> bool {
-    kinds(o).any(|k| *k == CardKind::Creature)
+    o.characteristics
+        .as_ref()
+        .is_some_and(|c| c.has_type(CardKind::Creature))
 }
 /// Power, or toughness less marked damage.
 fn stat(o: &VisibleObject, power: bool) -> i64 {

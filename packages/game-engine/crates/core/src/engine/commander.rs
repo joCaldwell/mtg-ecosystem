@@ -310,6 +310,7 @@ fn revalidate_commander_departure(txn: &mut RulesTxn) -> Result<(), String> {
     let rules = txn.rules_mut();
     let objects = &rules.objects;
     rules
+        .cold
         .commander_returns
         .retain(|id| objects.get(&id.card).is_some_and(|o| o.id == *id));
     if let Frame::CommanderReturn {

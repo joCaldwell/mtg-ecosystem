@@ -438,12 +438,17 @@ fn combat_decision_player(txn: &RulesTxn) -> Option<PlayerId> {
 }
 fn creatures(txn: &RulesTxn, player: PlayerId, attacking: bool) -> Result<Vec<ObjectId>, String> {
     let mut creatures = Vec::new();
-    for object in txn.state.rules.objects.values() {
+    for card in txn.state.rules.battlefield_cards() {
+        let Some(object) = txn.state.rules.objects.get(card) else {
+            continue;
+        };
         // CR 508.1a, 509.1a: only untapped creatures can be declared as attackers or blockers.
         if object.controller != player
             || object.tapped
             || !object.present_on_battlefield()
-            || !txn.characteristics(object.id)?.has_type(CardKind::Creature)
+            || !txn
+                .structural_characteristics(object.id)?
+                .has_type(CardKind::Creature)
         {
             continue;
         }
@@ -1095,8 +1100,9 @@ fn combat_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 let mut walkers = txn
                     .state
                     .rules
-                    .objects
-                    .values()
+                    .battlefield_cards()
+                    .iter()
+                    .filter_map(|card| txn.state.rules.objects.get(card))
                     .filter(|o| o.controller != player && txn.is_battlefield_planeswalker(o.id))
                     .map(|o| {
                         Ok((
@@ -2103,13 +2109,15 @@ fn stabilization_wave_with_legends(
                 .filter_map(|o| txn.cessation(o)),
         );
     }
+    let may_restrict_loss =
+        summary.unresolved || summary.player_restrictions || !txn.state.rules.effects.is_empty();
     let mut losses = vec![];
     for p in txn.live_players() {
         // CR 104.3, 101.2: a player who can't lose the game doesn't, by
         // any state-based action. Life, poison and commander damage persist
         // (CR 104.3b, c, j), so that player loses at the first check after
         // the rule stops applying.
-        if txn.player_restricted(p, PlayerAction::LoseGame)? {
+        if may_restrict_loss && txn.player_restricted(p, PlayerAction::LoseGame)? {
             // CR 704.5b: an empty-library draw counts only until the next
             // check, so this check consumes it.
             if txn.state.rules.players[p.0 as usize].failed_draw {
@@ -2118,19 +2126,13 @@ fn stabilization_wave_with_legends(
             continue;
         }
         let x = &txn.state.rules.players[p.0 as usize];
-        let reason = if x.life <= Quantity::zero() {
+        let reason = if !x.life.is_positive() {
             PlayerLossReason::Life
         } else if x.poison_counters >= Quantity::from(10) {
             PlayerLossReason::Poison
         } else if x.failed_draw {
             PlayerLossReason::FailedDraw
-        } else if txn
-            .state
-            .rules
-            .commanders
-            .combat_loss_candidates()
-            .contains(&p)
-        {
+        } else if txn.state.rules.commanders.has_lethal_commander_damage(p) {
             PlayerLossReason::CommanderDamage
         } else {
             continue;

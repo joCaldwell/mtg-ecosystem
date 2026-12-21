@@ -26,12 +26,15 @@
 //! Creature-subtype additions may depend on an earlier resolved animation.
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+mod borrowed;
 use super::history_query::{HistoryContext, HistoryId};
 use super::*;
 use mtg_contracts::kir::{
     Change, ChangeOp, GrantedAbility, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
     Layer, Scope, SpellAbilityGrant, SpellRuleGift, StaticRule, SubtypeFamily,
 };
+
+pub(in crate::engine) use crate::query::GrantedRef;
 
 /// One static ability of one functioning object incarnation, or of one
 /// emblem in the command zone (CR 114.4).
@@ -108,6 +111,9 @@ pub(in crate::engine) fn capture_grant(
                 installers,
             }
         }
+        // CR 113.7a: an activation of one names the card it is printed on
+        // (`copiable_identity::activated_origin`).
+        GrantKey::Borrowed { .. } => return Err("borrowed ability recorded by its grant".into()),
     })
 }
 
@@ -164,13 +170,19 @@ pub(in crate::engine) fn grant_place(grant: GrantKey) -> (u8, u32, u32) {
             static_ability,
             change,
             ..
+        }
+        | GrantKey::Borrowed {
+            static_ability,
+            change,
+            ..
         } => (0, static_ability, change),
         GrantKey::Effect { step, change, .. } => (1, step, change),
     }
 }
 
 /// CR 113.7a, 113.10a: the values of the face a live grant reads: the
-/// static grantor's now, or the face whose program created the effect.
+/// static grantor's now, the face whose program created the effect, or the
+/// face a borrowed ability is printed on.
 pub(in crate::engine) fn grant_face_key(
     txn: &RulesTxn,
     grant: GrantKey,
@@ -178,6 +190,7 @@ pub(in crate::engine) fn grant_face_key(
     match grant {
         GrantKey::Static { grantor, .. } => txn.values_key(grantor),
         GrantKey::Effect { effect, .. } => Ok(grant_effect(txn, effect)?.origin.face_key()),
+        GrantKey::Borrowed { member, .. } => Ok(copiable_identity::ValuesKey::of_card(member)),
     }
 }
 
@@ -185,7 +198,7 @@ pub(in crate::engine) fn grant_face_key(
 /// grantor, or the source of the effect that grants it while it lasts.
 pub(in crate::engine) fn grant_source(txn: &RulesTxn, grant: GrantKey) -> Option<ObjectId> {
     match grant {
-        GrantKey::Static { grantor, .. } => Some(grantor),
+        GrantKey::Static { grantor, .. } | GrantKey::Borrowed { grantor, .. } => Some(grantor),
         GrantKey::Effect { effect, .. } => Some(grant_effect(txn, effect).ok()?.origin.source),
     }
 }
@@ -193,6 +206,7 @@ pub(in crate::engine) fn grant_source(txn: &RulesTxn, grant: GrantKey) -> Option
 /// Order a published list of grants that already survived layer 6. The
 /// timestamp and APNAP rank come from the rules layer. A seat's handle
 /// breaks ties only when presenting the surviving abilities (CR 613.7m).
+/// Abilities one change borrows keep the order their cards were exiled in.
 pub(super) fn order_grant_offers<T, H: Ord>(
     txn: &RulesTxn,
     offers: &mut [T],
@@ -208,6 +222,12 @@ pub(super) fn order_grant_offers<T, H: Ord>(
                 grantor,
                 static_ability,
                 change,
+            }
+            | GrantKey::Borrowed {
+                grantor,
+                static_ability,
+                change,
+                ..
             } => {
                 let time = txn.current(grantor).map_or((0, 0), |source| {
                     (source.keyword_timestamp.unwrap_or(0), source.keyword_rank)
@@ -247,8 +267,8 @@ pub(in crate::engine) enum AbilityRow<'a> {
     Qualities(&'a [mtg_contracts::kir::Pred]),
     Remove(&'a [KeywordAbility]),
     RemoveAll,
-    /// A quoted ability and its grant (CR 113.10a).
-    GrantAbility(GrantKey, &'a GrantedAbility),
+    /// A quoted or borrowed ability and its grant (CR 113.10a, 607.2a).
+    GrantAbility(GrantKey, GrantedRef<'a>),
 }
 
 pub(in crate::engine) fn first_layer(changes: &[Change]) -> Option<Layer> {
@@ -441,7 +461,7 @@ impl RulesTxn {
         &'a self,
         object: ObjectId,
         sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<(GrantKey, &'a GrantedAbility)>, String> {
+    ) -> Result<Vec<(GrantKey, GrantedRef<'a>)>, String> {
         granted_abilities(self, object, sources)
     }
 
@@ -572,7 +592,7 @@ fn player_expr_reads_board(expr: &mtg_contracts::kir::PlayerExpr) -> bool {
 pub(in crate::engine) fn pred_reads_board(pred: &mtg_contracts::kir::Pred) -> bool {
     use mtg_contracts::kir::{Atom, Ref};
     pred.0.iter().any(|atom| match atom {
-        Atom::SharesValue { .. } | Atom::History { .. } => true,
+        Atom::FaceUp | Atom::FaceDown | Atom::SharesValue { .. } | Atom::History { .. } => true,
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => value.as_fixed().is_none(),
@@ -652,6 +672,11 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
                     Change::RemoveAllAbilities { .. } => s.ability_removers = true,
                     Change::RemoveKeywords { .. } => s.remove_keywords = true,
                     Change::GrantAbility { .. } => s.grant_ability = true,
+                    // CR 607.2a: read from the cards linked to the source.
+                    Change::AbilitiesOf { .. } => {
+                        s.grant_ability = true;
+                        s.board_dependent_core_statics = true;
+                    }
                     Change::PowerToughness { power, toughness }
                         if !self_pt_only
                             && (power.as_fixed().is_none() || toughness.as_fixed().is_none()) =>
@@ -980,8 +1005,8 @@ fn granted_activated_abilities(
         .granted_abilities(object, None)?
         .into_iter()
         .filter_map(|(grant, ability)| match ability {
-            GrantedAbility::Activated(ability) => Some((grant, ability)),
-            GrantedAbility::Mana(_) | GrantedAbility::Triggered(_) => None,
+            GrantedRef::Activated(ability) => Some((grant, ability)),
+            GrantedRef::Mana(_) | GrantedRef::Triggered(_) => None,
         })
         .collect())
 }
@@ -1011,6 +1036,7 @@ fn object_triggered_abilities(
                     _ => None,
                 },
             );
+        let face_down = FaceDown::ability_origin(txn, txn.current(object)?)?;
         for (index, ability) in definition.triggered.iter().enumerate() {
             let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
             if let Some(word) = anchor.and_then(|choice| choice.linked_word(index))
@@ -1018,7 +1044,11 @@ fn object_triggered_abilities(
             {
                 continue;
             }
-            abilities.push((EffectiveTriggerAbility::Intrinsic { index }, ability));
+            let identity = match face_down {
+                Some(origin) => EffectiveTriggerAbility::FaceDown { origin, index },
+                None => EffectiveTriggerAbility::Intrinsic { index },
+            };
+            abilities.push((identity, ability));
         }
     }
     // CR 707.9a, 613.1a: copied abilities exist independently of layer-6 grants.
@@ -1037,7 +1067,7 @@ fn object_triggered_abilities(
     let summary = txn.static_summary();
     if summary.unresolved || summary.grant_ability || !txn.state.rules.effects.is_empty() {
         for (grant, ability) in txn.granted_abilities(object, None)? {
-            if let GrantedAbility::Triggered(ability) = ability {
+            if let GrantedRef::Triggered(ability) = ability {
                 let key = grant_face_key(txn, grant)?;
                 abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
             }
@@ -1210,7 +1240,7 @@ fn granted_abilities<'a>(
     txn: &'a RulesTxn,
     object: ObjectId,
     sources: Option<&'a [CardId]>,
-) -> Result<Vec<(GrantKey, &'a GrantedAbility)>, String> {
+) -> Result<Vec<(GrantKey, GrantedRef<'a>)>, String> {
     debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
     if txn
         .current(object)
@@ -1241,53 +1271,14 @@ fn granted_abilities<'a>(
     Ok(granted)
 }
 
-/// CR 113.7a, 113.10a: the quoted ability `grant` names in the face
-/// `definition` it reads: a static's change, or the change of a resolving
-/// grant step (`Definition::grant_steps`). It is read from the grant
-/// itself, so it exists after the grantor, effect or recipient is gone.
-pub(in crate::engine) fn granted_ability<O, E>(
-    definition: &Definition,
-    grant: GrantedAbilityId<O, E>,
-) -> Result<&GrantedAbility, String> {
-    let change = match grant {
-        GrantedAbilityId::Static {
-            static_ability,
-            change,
-            ..
-        } => match &definition
-            .static_abilities
-            .get(static_ability as usize)
-            .ok_or("missing granting static")?
-            .effect
-        {
-            mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
-                changes.get(change as usize)
-            }
-            _ => None,
-        },
-        GrantedAbilityId::Effect { step, change, .. } => {
-            match definition.grant_steps().get(step as usize) {
-                Some((_, mtg_contracts::kir::Verb::Continuous { changes, .. })) => {
-                    changes.get(change as usize)
-                }
-                _ => return Err("missing resolving grant step".into()),
-            }
-        }
-    };
-    match change {
-        Some(Change::GrantAbility { ability }) => Ok(ability),
-        _ => Err("grant names no granted ability".into()),
-    }
-}
-
 /// CR 113.7a, 113.10a: the activated ability `grant` names in the face
-/// `definition` (`granted_ability`).
+/// `definition` (`crate::query::granted_ability`).
 pub(in crate::engine) fn granted_activated(
     definition: &Definition,
     grant: GrantKey,
 ) -> Result<&ActivatedAbility, String> {
-    match granted_ability(definition, grant)? {
-        GrantedAbility::Activated(ability) => Ok(ability),
+    match crate::query::granted_ability(definition, &grant)? {
+        GrantedRef::Activated(ability) => Ok(ability),
         _ => Err("grant names no activated ability".into()),
     }
 }
@@ -1345,8 +1336,8 @@ pub fn granted_triggered<O, E>(
         {
             return Ok(ability);
         }
-        return match granted_ability(definition, grant)? {
-            GrantedAbility::Triggered(ability) => Ok(ability),
+        return match crate::query::granted_ability(definition, &grant)? {
+            GrantedRef::Triggered(ability) => Ok(ability),
             _ => Err("grant names no triggered ability".into()),
         };
     };
@@ -1446,8 +1437,15 @@ fn ability_rows<'a>(
                 }
                 Change::GrantAbility { ability } => rows.push((
                     (timestamp, 0, rank | 1),
-                    AbilityRow::GrantAbility(key.grant(change_index)?, ability),
+                    AbilityRow::GrantAbility(key.grant(change_index)?, ability.into()),
                 )),
+                Change::AbilitiesOf { of } => {
+                    let borrowed = borrowed::abilities_of(txn, key, change_index, of)?;
+                    rows.extend(borrowed.into_iter().map(|(grant, ability)| {
+                        let row = AbilityRow::GrantAbility(grant, ability);
+                        ((timestamp, 0, rank | 1), row)
+                    }));
+                }
                 Change::RemoveKeywords { keywords } => {
                     rows.push(((timestamp, 0, rank), AbilityRow::Remove(keywords)))
                 }
@@ -1517,7 +1515,7 @@ fn ability_rows<'a>(
                 let face = txn.face_definition(effect.origin.face_key())?;
                 rows.push((
                     order,
-                    AbilityRow::GrantAbility(grant, granted_ability(face, grant)?),
+                    AbilityRow::GrantAbility(grant, crate::query::granted_ability(face, &grant)?),
                 ));
             }
             _ => {}

@@ -16,10 +16,10 @@ use crate::protocol::{
 use mtg_contracts::{Color, HybridOutcome, HybridPayment};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::{
-    Action, ActivatedAbilityIdentity, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId,
-    ManaHint, ManaPool, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor,
-    PermittedView, PlayerId, Reason, Shape, TapPick, TurnStep, Viewer, VisibleEffect,
-    VisibleEntityTarget, VisibleStackEntry, VisibleTriggerAbility,
+    Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, Decision, DecisionToken,
+    GrantedAbilityId, ManaHint, ManaPool, ObjectHandle, Observation, PayAnswer, PayStep,
+    PaymentAnchor, PermittedView, PlayerId, Reason, Shape, TapPick, TurnStep, Viewer,
+    VisibleEffectKind, VisibleEntityTarget, VisibleStackEntry, VisibleTriggerAbility,
 };
 use std::collections::VecDeque;
 
@@ -412,7 +412,17 @@ fn pay(
                 PayAnswer::SpendRestricted {
                     unrestricted,
                     restricted,
-                } => (unrestricted.clone(), restricted.clone()),
+                } => (
+                    unrestricted.clone(),
+                    restricted
+                        .iter()
+                        .filter_map(|s| {
+                            let mut u = pool.restricted.get(s.bucket as usize)?.clone();
+                            u.amount = s.amount.clone();
+                            Some(u)
+                        })
+                        .collect(),
+                ),
                 _ => Default::default(),
             };
             let spent = ManaPool {
@@ -783,6 +793,19 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
                 },
             }
         }
+        // CR 113.10, 607.2a: a borrowed ability keys as its own card's, as a
+        // copy's does; its mana abilities never use the stack.
+        ActivatedAbilityIdentity::Granted {
+            grant: GrantedAbilityId::Borrowed {
+                member, position, ..
+            },
+        } => match position {
+            BorrowedPosition::Activated { index } => AbilityKey::Printed {
+                oracle: card(member)?,
+                index: *index,
+            },
+            BorrowedPosition::Mana { .. } | BorrowedPosition::Intrinsic { .. } => return None,
+        },
         ActivatedAbilityIdentity::Granted {
             grant:
                 GrantedAbilityId::Static {
@@ -803,11 +826,9 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
                     change,
                 },
         } => AbilityKey::Effect {
-            oracle: view.effects.iter().find_map(|e| match e {
-                VisibleEffect::Continuous { handle, origin, .. } if handle == effect => {
-                    Some(origin.oracle_id.clone())
-                }
-                _ => None,
+            oracle: view.effects.iter().find_map(|e| {
+                (e.kind == VisibleEffectKind::Continuous && &e.handle == effect)
+                    .then(|| e.origin.oracle_id.clone())
             })?,
             step: *step,
             change: *change,
@@ -930,6 +951,11 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
             static_ability: *static_ability,
             change: *change,
         }),
+        // Only activated abilities are borrowed.
+        VisibleTriggerAbility::Granted {
+            grant: GrantedAbilityId::Borrowed { .. },
+            ..
+        } => None,
         // The public label identifies the creating line, not a unique
         // trigger on it: no pass key.
         VisibleTriggerAbility::Followup {} | VisibleTriggerAbility::Emblem { .. } => None,

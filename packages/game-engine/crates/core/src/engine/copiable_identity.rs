@@ -160,7 +160,7 @@ impl AbilityKey {
     pub(super) fn visible(self, txn: &RulesTxn) -> Result<VisibleGainedAbility, String> {
         Ok(VisibleGainedAbility {
             oracle_id: txn.key_oracle_id(self.key)?.unwrap_or_default(),
-            face: self.key.face(),
+            face: self.key.face().into(),
             location: self.location,
             text: self.text(txn).map(str::to_owned),
         })
@@ -562,6 +562,12 @@ impl ValuesKey {
     /// is no copy of a permanent.
     pub(crate) fn of_spell(spell: ObjectId) -> Self {
         Self::printed(spell.card, spell.face)
+    }
+
+    /// CR 712.8a: a card outside the battlefield and the stack has only its
+    /// front face's characteristics.
+    pub(in crate::engine) fn of_card(card: ObjectId) -> Self {
+        Self::printed(card.card, CardFace::Front)
     }
 
     /// A definition key independent of any live incarnation (CR 114.3).
@@ -1058,6 +1064,21 @@ fn copiable_values<'txn: 'c, 'c>(
         ),
         CopiableView::Stack(entry) => {
             let source = entry.source_id()?;
+            if let StackKind::Triggered {
+                ability: EffectiveTriggerAbility::FaceDown { origin, .. },
+                ..
+            } = entry.kind
+            {
+                return Ok(CopiableValues {
+                    copied_face: false,
+                    definition: origin.definition(txn)?,
+                    face: CardFace::Front,
+                    card: None,
+                    key: None,
+                    changes: &[],
+                    lock: None,
+                });
+            }
             if !entry.kind.is_spell() {
                 // CR 113.7a: an ability is read from the face it came from.
                 let key = entry.program_key()?;
@@ -1074,7 +1095,7 @@ fn copiable_values<'txn: 'c, 'c>(
             (
                 source.card,
                 entry.program_face(),
-                txn.is_face_down(source).then_some(FaceDown::Cast),
+                FaceDown::cast(txn, source.card, txn.is_face_down(source))?,
                 false,
                 None,
                 None,
@@ -1086,7 +1107,7 @@ fn copiable_values<'txn: 'c, 'c>(
         } => (
             original.card,
             original.face,
-            face_down.then_some(FaceDown::Cast),
+            FaceDown::cast(txn, original.card, face_down)?,
             false,
             None,
             None,
@@ -1360,6 +1381,19 @@ fn activated_origin(
 ) -> Result<(ValuesKey, ability_layers::ActivatedKey), String> {
     Ok(match ability {
         ActivatedAbilityIdentity::Printed { .. } => (txn.values_key(object)?, ability),
+        // CR 113.7a, 607.2a: a borrowed ability is the exiled card's printed
+        // one, as a copy-gained ability is its giver's.
+        ActivatedAbilityIdentity::Granted {
+            grant:
+                ability_layers::GrantKey::Borrowed {
+                    member,
+                    position: mtg_view::BorrowedPosition::Activated { index },
+                    ..
+                },
+        } => (
+            ValuesKey::of_card(member),
+            ActivatedAbilityIdentity::Printed { index },
+        ),
         ActivatedAbilityIdentity::Granted { grant } => {
             (ability_layers::grant_face_key(txn, grant)?, ability)
         }
@@ -1456,6 +1490,7 @@ fn fact_definition<'txn>(
 }
 /// The immutable physical card or generated token definition, which no
 /// copy effect changes. Read only through the doors above.
+#[inline]
 fn definition(txn: &RulesTxn, card: CardId) -> Result<&Definition, String> {
     if !txn.state.rules.tokens.is_empty()
         && card.0 >= txn.state.rules.min_token_id()

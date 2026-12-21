@@ -9,31 +9,10 @@ pub(in crate::compose) fn ward(
     payment: kir::ResolutionCost,
     block: u32,
 ) -> Result<TriggeredAbility, Failure> {
-    use kir::{Node, PlayerExpr, Pred, Ref, TargetingKind, Verb};
     if !holder.permanent {
         return Err(unsupported("keyword", "keyword:ward:source"));
     }
-    let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    program.instructions.push(kernel(
-        Node::UnlessPays {
-            payer: PlayerExpr::ControllerOf {
-                object: Ref::EventStackObject,
-            },
-            payment,
-            node: Box::new(Node::Do(Verb::Counter {
-                what: Ref::EventStackObject,
-            })),
-        },
-        block,
-    ));
-    Ok(trigger_on(
-        EventPattern::BecomesTarget {
-            object: Pred::source(),
-            by: PlayerExpr::opponents(Context::Triggered),
-            kind: TargetingKind::SpellOrAbility,
-        },
-        program,
-    ))
+    Ok(TriggeredAbility::ward(payment, block))
 }
 
 /// Braced costs can occur in a list or a granted ability (CR 702.21a).
