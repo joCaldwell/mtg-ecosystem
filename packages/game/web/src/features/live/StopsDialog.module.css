@@ -23,7 +23,9 @@
 .group th { padding-block: .625rem .25rem; color: var(--game-muted); font: 600 var(--game-text-body)/1 var(--game-sans); }
 [data-combat] { background: rgb(255 255 255 / .025); }
 .column { padding: .25rem .25rem .5rem !important; color: var(--game-soft); font: 500 12px/1.2 var(--game-sans); vertical-align: bottom; }
-.table tbody tr { border-block-start: 1px solid var(--game-line); }
+.table tbody tr { border-block-start: 1px solid transparent; }
+/* A positioned cell's tint stops short of the row's border: tint that edge too, so no line shows. */
+.table tbody td[data-combat] { border-block-start: 1px solid rgb(255 255 255 / .025); }
 .side { padding: 0 .75rem !important; color: var(--game-text); font-weight: 500; text-align: start; white-space: nowrap; }
 .table .cell { position: relative; block-size: 3.5rem; padding-block-end: .75rem; text-align: center; vertical-align: middle; }
 .box {
@@ -48,7 +50,7 @@
 .section { margin: 1.125rem 0 .5rem; color: var(--game-text); font: 600 var(--game-text-lg)/1 var(--game-sans); }
 .rules { margin: 0; padding: 0; list-style: none; background: var(--game-surface); border-radius: 8px; }
 .rule { display: flex; align-items: center; gap: .875rem; min-block-size: 2.875rem; padding: .375rem .75rem; }
-.rule + .rule { border-block-start: 1px solid var(--game-line); }
+.rule + .rule { border-block-start: 1px solid transparent; }
 .name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quiet { color: var(--game-muted); }
 .art { flex: none; inline-size: 30px; block-size: 30px; overflow: hidden; border-radius: 4px; background: rgb(255 255 255 / .06); }
@@ -78,7 +80,7 @@
 
 .foot { display: flex; align-items: center; justify-content: space-between; margin-block-start: 1rem; }
 .hint { display: inline-flex; align-items: center; gap: .5rem; color: var(--game-muted); }
-.kbd { padding: .1875rem .4375rem; border: 1px solid rgb(255 255 255 / .2); border-radius: 4px; color: var(--game-soft); font: 500 var(--game-text-small)/1 var(--game-sans); }
+.kbd { padding: .1875rem .4375rem; border: 1px solid transparent; background: rgb(255 255 255 / .063); border-radius: 4px; color: var(--game-soft); font: 500 var(--game-text-small)/1 var(--game-sans); }
 .done {
   min-block-size: 0;
   padding: .5rem .875rem;

@@ -10,7 +10,7 @@
   background: var(--sidebar-bg);
 }
 .header h1 { margin: 0; font-size: var(--text-lg); }
-.notice { padding: var(--s-4) var(--s-6); border-block-end: 1px solid var(--line); }
+.notice { padding: var(--s-4) var(--s-6); border-block-end: 1px solid transparent; }
 .notice h2 { margin: 0; font-size: var(--text-lg); }
 .notice p { margin: var(--s-2) 0 0; color: var(--muted); }
 .workspace { flex: 1; min-block-size: 0; overflow: auto; }

@@ -28,7 +28,7 @@
 .list { display: grid; gap: .375rem; margin: 0; }
 .entry { display: grid; grid-template-columns: 7.5rem 1fr; align-items: baseline; gap: .75rem; }
 .entry dd { margin: 0; color: var(--game-soft); }
-.kbd { padding: .1875rem .4375rem; border: 1px solid var(--game-control-line); border-radius: 4px; color: var(--game-soft); font: 500 var(--game-text-small)/1 var(--game-sans); }
+.kbd { padding: .1875rem .4375rem; border: 1px solid transparent; background: rgb(255 255 255 / .063); border-radius: 4px; color: var(--game-soft); font: 500 var(--game-text-small)/1 var(--game-sans); }
 .foot { display: flex; justify-content: flex-end; margin-block-start: 1rem; }
 
 /* A host dialog has room for several columns of shortcuts. */
@@ -37,4 +37,4 @@
 .sheet .entry { display: flex; gap: .5rem; font-size: var(--game-text-md); line-height: 1.55; }
 .sheet dt { flex: 0 0 5.5rem; }
 .sheet dd { font-size: var(--game-text-body); }
-.sheet .kbd { display: inline-block; padding: 1px .25rem; border-color: rgb(255 255 255 / .11); border-bottom-width: 2px; background: var(--game-background); font: 400 .6875rem/1.2 var(--game-sans); }
+.sheet .kbd { display: inline-block; padding: 1px .25rem; border-bottom-width: 2px; background: var(--game-background); font: 400 .6875rem/1.2 var(--game-sans); }

@@ -63,7 +63,7 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
 .group[data-open] {
   margin-block-end: 15px;
   padding-block-end: 8px;
-  border-block-end: 1px solid var(--game-line);
+  border-block-end: 1px solid transparent;
 }
 .group[data-open]:last-child { border-block-end: 0; }
 .group[data-open]:last-child { margin-block-end: 0; }

@@ -37,7 +37,7 @@
 .lines[data-beside] {
   position: absolute;
   box-sizing: border-box;
-  border: 1px solid var(--game-card-edge);
+  border: 1px solid transparent;
   border-radius: .75rem;
   background: var(--game-dialog);
   box-shadow: 0 1.25rem 3rem rgb(0 0 0 / .7);
@@ -80,7 +80,7 @@
   padding: .25rem .625rem;
   border-radius: .875rem;
   background: rgb(10 10 10 / .9);
-  border: 1px solid rgb(255 255 255 / .3);
+  border: 1px solid transparent;
   box-shadow: 0 2px 8px rgb(0 0 0 / .6);
   font-weight: 650;
   font-size: .8125rem;
@@ -95,7 +95,7 @@
   flex-wrap: wrap;
   gap: .25rem;
   padding: .4375rem .5rem;
-  border-block-start: 1px solid rgb(255 255 255 / .1);
+  border-block-start: 1px solid transparent;
 }
 .facts {
   --game-mana-size: 1em;
@@ -104,7 +104,7 @@
   margin: 0;
   padding: .375rem .625rem;
   list-style: none;
-  border-block-start: 1px solid rgb(255 255 255 / .1);
+  border-block-start: 1px solid transparent;
   font-size: .75rem;
 }
 /* What choosing the card does now: each offered action on its own line,
@@ -115,7 +115,7 @@
   margin: 0;
   padding: .375rem .625rem;
   list-style: none;
-  border-block-start: 1px solid rgb(255 255 255 / .1);
+  border-block-start: 1px solid transparent;
   font-size: .75rem;
   font-weight: 600;
   --game-mana-size: 1em;
@@ -161,7 +161,7 @@
   gap: .25rem;
   margin: 0;
   padding: .4375rem .5rem;
-  border-block-start: 1px solid rgb(255 255 255 / .1);
+  border-block-start: 1px solid transparent;
   pointer-events: auto;
 }
 /* Over the previewed card, its chips would take the pointer from it. */
@@ -179,4 +179,4 @@
   cursor: default;
 }
 .chip[data-active] { border-color: var(--game-accent, #f2efe6); background: rgb(242 239 230 / .18); color: var(--game-text, #f5f5f5); }
-.effects { padding: .25rem .625rem .375rem; border-block-start: 1px solid rgb(255 255 255 / .1); }
+.effects { padding: .25rem .625rem .375rem; border-block-start: 1px solid transparent; }
