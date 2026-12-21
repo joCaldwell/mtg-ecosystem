@@ -188,10 +188,12 @@ fn forget_batched_library_entrants(txn: &mut RulesTxn, occurrences: &[Occurrence
         .iter()
         .flat_map(|o| o.actual.movement.iter().chain(&o.actual.movements));
     for m in moves {
-        if let (Zone::Library { owner }, false) =
-            (m.destination, matches!(m.from, Zone::Library { .. }))
-        {
-            entrants.entry(owner).or_default().insert(m.successor);
+        for part in m.arrivals() {
+            if let (Zone::Library { owner }, false) =
+                (part.destination, matches!(m.from, Zone::Library { .. }))
+            {
+                entrants.entry(owner).or_default().insert(part.successor);
+            }
         }
     }
     let forgotten: BTreeSet<_> = entrants

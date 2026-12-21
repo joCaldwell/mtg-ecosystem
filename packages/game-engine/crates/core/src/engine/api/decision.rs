@@ -35,10 +35,11 @@ impl RulesTxn {
     pub(in crate::engine) fn commander_decision(
         &self,
         object: ObjectId,
+        commander: CardId,
         destination: Zone,
         previous: Vec<(ObjectId, bool)>,
     ) -> Decision<Rules> {
-        commander_decision(self, object, destination, previous)
+        commander_decision(self, object, commander, destination, previous)
     }
 
     #[inline]
@@ -292,7 +293,12 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             object,
             destination,
             ..
-        } => txn.commander_decision(*object, *destination, txn.previous_commander_choices()),
+        } => txn.commander_decision(
+            *object,
+            object.card,
+            *destination,
+            txn.previous_commander_choices(),
+        ),
         Frame::Damage
         | Frame::CleanupClear
         | Frame::Stabilize { .. }
@@ -311,14 +317,15 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
 fn commander_decision(
     txn: &RulesTxn,
     object: ObjectId,
+    commander: CardId,
     destination: Zone,
     previous: Vec<(ObjectId, bool)>,
 ) -> Decision<Rules> {
     txn.pick_flags(
-        txn.state.rules.cards[&object.card].owner,
+        txn.state.rules.cards[&commander].owner,
         Reason::CommanderReturn {
             object: Some(object),
-            designation: object.card,
+            designation: commander,
             destination,
             previous,
         },

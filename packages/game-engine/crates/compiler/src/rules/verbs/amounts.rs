@@ -187,6 +187,11 @@ pub(super) fn pilot_amount_relative(
                 identity: mtg_contracts::KICKER_COST.into(),
             })
         }
+        // CR 702.140d: the ability's own permanent, merged once per mutation.
+        ast::Amount::MutationCount(count) => match pilot_object(cx, &count.of)? {
+            Ref::Source => Ok(Amount::Mutations {}),
+            _ => Err(operand("amount", "mutation-count-subject")),
+        },
         ast::Amount::DiceResult(result) => crate::operands::read_die_result(result),
         ast::Amount::VoteCount(count) => crate::operands::read_vote_count(&count.choice),
         ast::Amount::Variant(event) if let ast::AmountVariant::CoinFlip(wins) = event.as_ref() => {

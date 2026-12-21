@@ -171,18 +171,26 @@ fn player_facts(
                 Code::StatusNotAllowed,
             );
             match zone {
-                Zone::Exile => match card.exiled {
-                    Some(BoardExile::FaceUp) => {}
-                    Some(BoardExile::FaceDown) => out.add(at, Code::ExileStatusUnknown),
-                    Some(BoardExile::OnAdventure | BoardExile::Foretold { .. }) => {
-                        out.add(at, Code::StatusNotAllowed)
+                Zone::Exile => {
+                    let adventurer = |d: &Definition| d.layout == FaceLayout::Adventurer;
+                    match card.exiled {
+                        Some(BoardExile::FaceUp) => {}
+                        Some(BoardExile::FaceDown) => out.add(at, Code::ExileStatusUnknown),
+                        Some(BoardExile::OnAdventure) => out.unless(
+                            definition.is_none_or(adventurer),
+                            at,
+                            Code::StatusNotAllowed,
+                        ),
+                        Some(BoardExile::Foretold { .. }) => {
+                            out.unless(definition.is_none_or(foretells), at, Code::StatusNotAllowed)
+                        }
+                        None => out.unless(
+                            !definition.is_some_and(adventurer),
+                            at,
+                            Code::ExileStatusUnknown,
+                        ),
                     }
-                    None => out.unless(
-                        definition.is_none_or(|d| d.layout != FaceLayout::Adventurer),
-                        at,
-                        Code::ExileStatusUnknown,
-                    ),
-                },
+                }
                 _ => out.unless(
                     card.exiled.is_none() && card.counters.is_empty(),
                     at,
@@ -236,14 +244,19 @@ fn permanent_facts(
         at,
         Code::FaceDownKindUnknown,
     );
-    // Nothing loads these yet.
+    // Nothing loads a Ring-bearer yet. CR 702.26g: a permanent attached,
+    // through others, to itself has no host to phase in with.
+    let host_of = |of: &BoardPermanent| match &of.attached_to {
+        Some(BoardHost::Permanent(host)) => board.battlefield.iter().find(|p| p.handle == *host),
+        _ => None,
+    };
+    let own_host = || {
+        std::iter::successors(host_of(permanent), |host| host_of(host))
+            .take(board.battlefield.len())
+            .any(|host| host.handle == permanent.handle)
+    };
     out.unless(
-        !permanent.back_face
-            && !permanent.phased_out
-            && !permanent.ring_bearer
-            && permanent
-                .face_down
-                .is_none_or(|kind| kind == BoardFaceDown::Unknown),
+        !permanent.ring_bearer && !(permanent.phased_out && own_host()),
         at,
         Code::StatusNotAllowed,
     );
@@ -257,19 +270,59 @@ fn permanent_facts(
     }
 }
 
+/// CR 702.143a.
+fn foretells(card: &Definition) -> bool {
+    let action = card.hand_exile.as_ref();
+    action.is_some_and(|action| action.designation() == Some(ExileDesignation::Foretold))
+}
+
 /// The facts of a permanent that depend on which card it is.
 fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &Definition) {
-    let characteristics = &card.characteristics;
+    let back = card.back_face.as_deref().filter(|_| {
+        permanent.back_face
+            && permanent.face_down.is_none()
+            && (enters_back_up(card) || card.supports_permanent_face_change())
+    });
+    let printed_down = card.face_down.as_ref().map(|down| down.kind);
+    let down_allowed = match permanent.face_down {
+        None | Some(BoardFaceDown::Unknown) => true,
+        // CR 701.40a, 701.58a: any card can be manifested or cloaked.
+        Some(BoardFaceDown::Manifest | BoardFaceDown::Cloak) => true,
+        Some(BoardFaceDown::Morph) => matches!(
+            printed_down,
+            Some(FaceDownKind::Morph | FaceDownKind::Megamorph)
+        ),
+        Some(BoardFaceDown::Disguise) => printed_down == Some(FaceDownKind::Disguise),
+    };
+    out.unless(
+        down_allowed && back.is_some() == permanent.back_face,
+        at,
+        Code::StatusNotAllowed,
+    );
+    // CR 708.2: a face-down permanent has none of its card's text, and
+    // turning up is no entry, so its card remembers nothing.
+    let shown = match permanent.face_down {
+        Some(_) => face_down::face_down_definition(),
+        None => back.unwrap_or(card),
+    };
+    let characteristics = &shown.characteristics;
     // CR 304.4, 307.4.
     out.unless(
-        permanent.back_face
-            || !matches!(characteristics.kind, CardKind::Instant | CardKind::Sorcery),
+        !matches!(characteristics.kind, CardKind::Instant | CardKind::Sorcery),
         at,
         Code::ZoneNotAllowed,
     );
+    // CR 701.27: a permanent keeps what its other face did to it.
+    let mut faces = vec![shown];
+    if permanent.face_down.is_none() && card.transforms() {
+        faces = std::iter::once(card)
+            .chain(card.back_face.as_deref())
+            .collect();
+    }
     let subtype = |name| characteristics.has_subtype(name);
     let does = |wanted: &dyn Fn(&Verb) -> bool| {
-        card.face_programs().into_iter().any(|program| {
+        let programs = faces.iter().flat_map(|face| face.face_programs());
+        programs.into_iter().any(|program| {
             program
                 .instructions
                 .iter()
@@ -293,8 +346,8 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
     out.unless(
         (permanent.attached_to.is_none() || subtype("Aura") || subtype("Equipment"))
             && permanent.class_level.is_none_or(level_allowed)
-            && (permanent.unlocked.is_empty() || card.room.is_some())
-            && (!permanent.prepared || card.layout == FaceLayout::Preparation)
+            && (permanent.unlocked.is_empty() || shown.room.is_some())
+            && (!permanent.prepared || shown.layout == FaceLayout::Preparation)
             && (monstrosity || permanent.monstrous != Some(true)),
         at,
         Code::StatusNotAllowed,
@@ -304,7 +357,7 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
         at,
         Code::StatusUnknown,
     );
-    for fact in card.remembered_facts() {
+    for fact in faces.iter().flat_map(|face| face.remembered_facts()) {
         out.add(
             at,
             match fact {
@@ -332,7 +385,14 @@ pub(super) fn opening(prepared: &Prepared) -> Result<Vec<BoardRefusal>, String> 
         None => Err("a board refusal names no board card".to_owned()),
     };
     let mut out = Refusals::default();
-    for (object, controller) in txn.derived_controllers()? {
+    // A phased-out permanent has the controller it had with every effect here.
+    let mut before_phasing = txn.fork();
+    for object in before_phasing.rules_mut().objects.values_mut() {
+        object.phased_out = None;
+    }
+    let mut controllers = before_phasing.derived_controllers()?;
+    controllers.extend(txn.derived_controllers()?);
+    for (object, controller) in controllers {
         if txn.current(object)?.controller != controller {
             out.add(&At::Card(handle(object)?), Code::ControllerMismatch);
         }

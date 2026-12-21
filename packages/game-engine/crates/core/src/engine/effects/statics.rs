@@ -922,14 +922,18 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
         self.txn.is_equipped(self.target).map(Into::into)
     }
     fn try_stat_bound(&self, value: &Amount) -> Result<Option<Quantity>, String> {
-        // CR 509.1b: a relative term reads the affected creature now.
+        // CR 509.1b: a relative term reads the affected creature, or the
+        // source, now.
         Ok(match value {
             Amount::SignedStatOf {
-                object: Ref::Recipient,
+                object: object @ (Ref::Recipient | Ref::Source),
                 stat,
-            } => match self.holder.recipient {
-                Some(recipient) if self.txn.current(recipient).is_ok() => {
-                    let values = self.txn.characteristics(recipient)?;
+            } => match match object {
+                Ref::Source => self.holder.source,
+                _ => self.holder.recipient,
+            } {
+                Some(object) if self.txn.current(object).is_ok() => {
+                    let values = self.txn.characteristics(object)?;
                     match stat {
                         mtg_contracts::kir::Stat::Power => values.power,
                         mtg_contracts::kir::Stat::Toughness => values.toughness,

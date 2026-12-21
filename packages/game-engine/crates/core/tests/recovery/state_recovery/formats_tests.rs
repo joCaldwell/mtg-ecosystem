@@ -658,7 +658,7 @@ fn delayed_capture_without_an_event_selector_rejects_a_rehashed_event_capture() 
         let forged = rehash_snap(&g.snapshot().unwrap(), |f| {
             let mut rows = json!(&f.state.rules.resolution_triggers);
             let row = &mut rows.as_object_mut().unwrap().values_mut().next().unwrap()[0];
-            row["capture"] = json!({"event_object": g.obj(1)});
+            row["capture"] = json!({"event_objects": [g.obj(1)]});
             f.state.rules.resolution_triggers = jval(rows);
         });
         chk_err(Game::restore(g.prepared.as_ref().clone(), &forged), exp);

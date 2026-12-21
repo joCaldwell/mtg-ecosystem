@@ -410,6 +410,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         attack_ready: _,
         oracle_id: _,
         copied_oracle_id: _,
+        merged: _,
         owner: _,
         controller: _,
         zone: _,

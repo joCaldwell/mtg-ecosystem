@@ -66,6 +66,34 @@ fn validate_stack_links(txn: &RulesTxn) -> Result<(), RuleError> {
     }
     Ok(())
 }
+/// CR 731.2, 702.140b: a merged permanent lists its own card and every
+/// other component once, topmost first, as its values put them; no other
+/// component has a row, and one player owns them all.
+fn validate_merged(txn: &RulesTxn, object: &Object) -> Result<(), RuleError> {
+    let listed: BTreeSet<_> = object.merged.iter().map(|id| id.card).collect();
+    let owner = txn.card_owner(object.id.card);
+    let cards = object.merged.iter().map(|id| (id.card, id.face));
+    let valid = object.zone == Zone::Battlefield
+        && object.merged.len() > 1
+        && listed.len() == object.merged.len()
+        && object.merged.contains(&object.id)
+        && object.merged.iter().all(|id| {
+            *id == object.id
+                || txn.card_owner(id.card) == owner
+                    && !txn.state.rules.objects.contains_key(&id.card)
+        })
+        && CopiedValues::components(
+            object.copy.as_ref(),
+            (object.id.card, object.id.face),
+            object.merged.len() - 1,
+        )
+        .is_some_and(|(order, _)| cards.eq(order));
+    if valid {
+        Ok(())
+    } else {
+        Err("snapshot has an impossible merged permanent".into())
+    }
+}
 fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_stack_links()?;
     let rules = &txn.state.rules;
@@ -205,17 +233,31 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                 return Err("snapshot has an impossible face-down object".into());
             }
         }
+        // CR 707.5: only a permanent whose own values enter as a copy is one,
+        // and a copied key names a card face.
+        if !object.merged.is_empty() {
+            validate_merged(txn, object)?;
+        }
         if let Some(copy) = &object.copy {
-            if object.zone != Zone::Battlefield
-                || !physical.face(object.id.face).is_some_and(|face| {
-                    face.static_abilities
-                        .iter()
-                        .any(|a| matches!(a.effect, StaticEffect::EnterAsCopy { .. }))
-                })
-                || !copy.valid(txn)
+            if !copy.valid(txn) {
+                return Err("snapshot has an impossible copy".into());
+            }
+            let merges = object.merged.len().saturating_sub(1);
+            let (_, entered) =
+                CopiedValues::components(Some(copy), (object.id.card, object.id.face), merges)
+                    .ok_or("snapshot merged values disagree with its components")?;
+            if (entered.is_some() || object.copy_ends.is_some())
+                && (object.zone != Zone::Battlefield
+                    || !physical.face(object.id.face).is_some_and(|face| {
+                        face.static_abilities
+                            .iter()
+                            .any(|a| matches!(a.effect, StaticEffect::EnterAsCopy { .. }))
+                    }))
             {
                 return Err("snapshot has an impossible copy".into());
             }
+            // CR 514.2, 611.2a: an end-of-turn entry copy ends in this turn's
+            // cleanup, and only a timed rule leaves no copy behind it.
             if let Some(CopyEnd { then }) = &object.copy_ends
                 && (object.battlefield_entry_turn != Some(turn_number)
                     || then.as_ref().is_some_and(|then| !then.valid(txn))
@@ -442,7 +484,11 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             return Err("snapshot physical identity invariant".into());
         }
         let Some(o) = s.rules.objects.get(&setup.id) else {
-            if txn.is_live(setup.owner) {
+            // CR 731.2: one merged permanent holds a component's card.
+            let holders = (s.rules.objects.values())
+                .filter(|object| object.merged.iter().any(|id| id.card == setup.id))
+                .count();
+            if holders != usize::from(txn.is_live(setup.owner)) {
                 return Err("snapshot missing live owner's object".into());
             }
             continue;
