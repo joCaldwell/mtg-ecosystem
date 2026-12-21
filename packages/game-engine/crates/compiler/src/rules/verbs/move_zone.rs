@@ -198,8 +198,17 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 return Err(step("move-zone", "battlefield_entry_modifier"));
             }
             uncountered()?;
+            // CR 603.6c: once the source has left, its leaves trigger returns
+            // the cards as their links are released; a source still in play
+            // (a chapter, CR 715.2) returns them as one owner return.
             if matches!(controller, Some(ast::EffectMoveZoneController::Owner)) {
-                return Ok(cx.act(Verb::ReturnFromLinkedExile));
+                if cx
+                    .event
+                    .source_object(kir::EventObjectRole::LeftBattlefield)
+                {
+                    return Ok(cx.act(Verb::ReturnFromLinkedExile));
+                }
+                return Ok(owner_return(cx, SetExpr::LinkedExile {}, false, None));
             }
             return Ok(cx.act(Verb::Move {
                 what: SetExpr::LinkedExile {},

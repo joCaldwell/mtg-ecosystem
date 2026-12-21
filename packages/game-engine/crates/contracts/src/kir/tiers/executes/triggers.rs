@@ -310,40 +310,74 @@ fn reads_linked(condition: &kir::Cond) -> bool {
 
 /// CR 607.2a: count linked-exile producers and readers across `d`'s abilities,
 /// rejecting self-cast announcements with turn restrictions along the way.
+/// A producer is an ability whose program links any exile; the chapters
+/// one Saga block prints share its program and are one producer (CR 715.2c).
 pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), String> {
-    let mut linked_exiles = 0;
-    let mut linked_reads = 0;
-    let programs = d
-        .triggered
-        .iter()
-        .flat_map(|ability| ability.programs())
-        .chain(d.activated.iter().flat_map(|ability| ability.programs()));
-    for program in programs {
-        for Instruction::Kernel { node, .. } in &program.instructions {
-            kir::visit_verbs(node, &mut |verb| match verb {
-                kir::Verb::Move {
+    let links = |verb: &kir::Verb| {
+        matches!(
+            verb,
+            kir::Verb::Move {
+                to: kir::Destination::ExileLinkedToSource { .. },
+                ..
+            } | kir::Verb::Search {
+                search: kir::SearchSpec {
                     to: kir::Destination::ExileLinkedToSource { .. },
                     ..
-                }
-                | kir::Verb::Search {
-                    search:
-                        kir::SearchSpec {
-                            to: kir::Destination::ExileLinkedToSource { .. },
-                            ..
+                },
+                ..
+            }
+        )
+    };
+    let mut chapters: Vec<&SpellProgram> = vec![];
+    let mut linked_exiles = 0;
+    let mut linked_reads = 0;
+    let abilities = (d.triggered.iter())
+        .map(|a| {
+            (
+                a.chapter.is_some(),
+                &a.program,
+                a.programs().collect::<Vec<_>>(),
+            )
+        })
+        .chain((d.activated.iter()).map(|a| (false, &a.program, a.programs().collect())));
+    for (chapter, program, programs) in abilities {
+        let nodes = || {
+            programs
+                .iter()
+                .flat_map(|program| &program.instructions)
+                .map(|Instruction::Kernel { node, .. }| node)
+        };
+        if nodes().any(|node| node.any_verb(&mut |verb| links(verb)))
+            && !(chapter && chapters.contains(&program))
+        {
+            linked_exiles += 1;
+            if chapter {
+                chapters.push(program);
+            }
+        }
+        for node in nodes() {
+            node.each_node(&mut |node| match node {
+                kir::Node::Do(
+                    kir::Verb::ReturnFromLinkedExile
+                    | kir::Verb::Move {
+                        what: kir::SetExpr::LinkedExile {},
+                        ..
+                    }
+                    | kir::Verb::CopyCard {
+                        what: kir::SetExpr::LinkedExile {},
+                        ..
+                    }
+                    | kir::Verb::Play {
+                        what: kir::SetExpr::LinkedExile {},
+                        ..
+                    },
+                )
+                // CR 110.2a: an owner return of the linked cards.
+                | kir::Node::ForEach {
+                    over:
+                        kir::Domain::Objects {
+                            set: kir::SetExpr::LinkedExile {},
                         },
-                    ..
-                } => linked_exiles += 1,
-                kir::Verb::ReturnFromLinkedExile
-                | kir::Verb::Move {
-                    what: kir::SetExpr::LinkedExile {},
-                    ..
-                }
-                | kir::Verb::CopyCard {
-                    what: kir::SetExpr::LinkedExile {},
-                    ..
-                }
-                | kir::Verb::Play {
-                    what: kir::SetExpr::LinkedExile {},
                     ..
                 } => linked_reads += 1,
                 _ => {}

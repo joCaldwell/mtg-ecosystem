@@ -294,7 +294,10 @@ impl Walk<'_, '_> {
     fn audit_selection(&self, player: &PlayerExpr, search: &SearchSpec) -> Result<(), KirError> {
         // CR 406.2-3: only a single announced or event player chooses
         // graveyard cards to exile face up.
-        let exile = matches!(&search.to, Destination::Exile { counters } if counters.is_empty())
+        // CR 607.2a: a face-up linked exile is admitted as a plain one.
+        let to = self.linked_as_plain(&search.to);
+        let to = to.as_ref().unwrap_or(&search.to);
+        let exile = matches!(to, Destination::Exile { counters } if counters.is_empty())
             && search.from == SelectionZone::Graveyard
             && !search.optional;
         let admitted = if exile {

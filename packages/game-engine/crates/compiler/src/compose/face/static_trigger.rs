@@ -107,6 +107,7 @@ pub(super) fn lower_chapter_block(
         effects,
         &face.result.lines[idx].text,
         &site,
+        block.producer,
     )?;
     labels
         .triggered
