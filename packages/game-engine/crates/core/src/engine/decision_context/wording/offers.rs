@@ -440,6 +440,28 @@ pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8)
         .map(|option| option.word.clone())
 }
 
+/// CR 731.3b: the card a merged permanent's order lists at `index`. A
+/// face-down one is unnamed but to the player who may look at it (CR 708.5).
+pub(in crate::engine::decision_context) fn arranged_card(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    index: u8,
+) -> Option<String> {
+    let Frame::ReplacementOrder { order } = &txn.state.rules.frame else {
+        return None;
+    };
+    let request = order.request.as_ref()?;
+    let ReplacementChoice::Arrange { cards, .. } = &request.choice else {
+        return None;
+    };
+    let id = *cards.get(usize::from(index))?;
+    let permanent = txn.current(request.object()?).ok()?;
+    if permanent.face_down_component() == Some(id) && viewer != permanent.controller {
+        return Some("The face-down card".into());
+    }
+    Some(txn.physical_definition(id.card).ok()?.name.clone())
+}
+
 /// CR 702.140c: `frame` asks where the resolving spell merges.
 pub(super) fn merging(frame: &Frame) -> bool {
     matches!(
@@ -465,6 +487,7 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
             },
             "Choose",
         ),
+        Some(Arrange { .. }) => ("Order the cards. The first goes on top.", "Set order"),
         Some(EntryCopy { .. }) => ("Choose what to copy", "Copy"),
         // CR 616.1: regeneration or a shield counter replaces the destroy.
         Some(Destroy { .. }) => ("Which effect replaces the destroy?", "Apply"),

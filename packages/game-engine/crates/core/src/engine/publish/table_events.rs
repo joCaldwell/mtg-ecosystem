@@ -48,15 +48,15 @@ pub(in crate::engine) enum Beat {
     Resolving(StackId, Vec<PlayerId>),
     OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
-    /// The seats shown the card as it moved, whether it was sacrificed,
-    /// and the library end it went to when proven.
+    /// The seats shown the card as it moved and that card, whether it was
+    /// sacrificed, and the library end it went to when proven.
     Move(
         Zone,
         Zone,
         ObjectId,
         ObjectId,
         Option<ZoneRedirect>,
-        [bool; 4],
+        ([bool; 4], ObjectId),
         bool,
         Option<LibraryEnd>,
     ),
@@ -283,6 +283,20 @@ impl TableEvents {
                     push(Beat::Phased(ids.clone(), out));
                 }
             }
+            // CR 702.140c: the spell becomes part of the creature.
+            if let ProposedEvent::Mutate {
+                object, spell: id, ..
+            } = facts.proposed
+                && let Some(entry) = spell(id)
+            {
+                let battlefield = Some(Zone::Battlefield);
+                push(Beat::Depart(
+                    entry.id,
+                    Exit::Resolved,
+                    battlefield,
+                    Some(object),
+                ));
+            }
             // No facet records a created effect; this one changes what the
             // object is (CR 707.2).
             if let ProposedEvent::CreateEffect { effect } = &facts.proposed {
@@ -373,6 +387,24 @@ impl TableEvents {
                         // A cast from a hand or library links through its Pushed alone. One
                         // from a public zone (CR 400.2), face-down exile included, also
                         // publishes its move so every seat links the exiled card to the spell.
+                        // CR 731.3: each card of a merged permanent moves from it.
+                        // They were public, and CR 708.9 reveals a face-down one.
+                        Facet::Moved { change: m, .. } if !m.components.is_empty() => {
+                            for part in &m.components {
+                                let whole = part.destination == m.destination;
+                                push(Beat::Move(
+                                    m.from,
+                                    part.destination,
+                                    m.previous,
+                                    part.successor,
+                                    m.redirect.clone().filter(|_| whole),
+                                    ([true; 4], part.previous),
+                                    sacrificed,
+                                    library::position(&facts.proposed, m).filter(|_| whole),
+                                ));
+                            }
+                            continue;
+                        }
                         Facet::Moved { change: m, .. }
                             if m.destination != Zone::Stack
                                 || !matches!(m.from, Zone::Hand { .. } | Zone::Library { .. }) =>
@@ -383,7 +415,7 @@ impl TableEvents {
                                 m.previous,
                                 m.successor,
                                 m.redirect.clone(),
-                                shown(m),
+                                (shown(m), m.previous),
                                 sacrificed,
                                 library::position(&facts.proposed, m),
                             )
@@ -678,13 +710,13 @@ impl Beat {
                     .filter(|_| !destination.is_some_and(hidden))
                     .and_then(new),
             },
-            Self::Move(from, to, prev, next, ref redirect, shown, sacrificed, position) => {
+            Self::Move(from, to, prev, next, ref redirect, (shown, card), sacrificed, position) => {
                 let previous = old(prev).filter(|_| !hidden(from));
                 let successor = new(next).filter(|_| !hidden(to));
                 // The card that moved, read where it has left, so a face-down
                 // permanent names its card and a plain token none.
                 let oracle_id = shown[seat.0 as usize]
-                    .then(|| after.visible_ability_oracle_id(prev).ok())
+                    .then(|| after.visible_ability_oracle_id(card).ok())
                     .flatten()
                     .filter(|oracle| !oracle.is_empty())
                     .map(str::to_owned);
