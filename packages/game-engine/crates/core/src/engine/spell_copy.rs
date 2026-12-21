@@ -812,6 +812,9 @@ pub(super) fn copied_spell<'txn>(
         Copied::Ability { entry, .. } => entry.source_id().ok().map(CopiedSpell::AbilitySource),
     }
 }
+/// An old target with the printed line of the mode it was chosen for.
+type OriginalSlot = (Candidate<Rules>, Option<String>);
+
 /// CR 115.7, 707.10. Use the same frozen tuple and cursor as the pending offer.
 /// An unconstrained copy asks for one occurrence at a time. Each target comes
 /// with the printed line of the mode it was chosen for (CR 700.2c), if any.
@@ -819,7 +822,7 @@ pub(super) fn original_targets(
     txn: &RulesTxn,
     frame: &Resolving,
     choice: &ResolutionChoice,
-) -> Result<Vec<(Candidate<Rules>, Option<String>)>, String> {
+) -> Result<Vec<OriginalSlot>, String> {
     match choice {
         ResolutionChoice::MergePlace => Ok(vec![]),
         ResolutionChoice::Retarget { affected } => {
@@ -854,7 +857,7 @@ fn with_modes(
     targets: &[AnnouncedTarget],
     asked: std::ops::Range<usize>,
     modes: Result<Option<modal::AnnouncedModes>, String>,
-) -> Vec<(Candidate<Rules>, Option<String>)> {
+) -> Vec<OriginalSlot> {
     let labels = modes.ok().flatten().map_or(vec![], |(_, labels)| labels);
     asked
         .map(|slot| {
