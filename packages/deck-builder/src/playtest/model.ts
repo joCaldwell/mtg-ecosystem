@@ -93,6 +93,13 @@ export interface TableObject {
    * seat: shown as "Entered this turn", never enforced (CR 302.6). Absent
    * off the battlefield. */
   entered?: { turn: number; seat: number };
+  /** When its controller last changed since it entered, as your turn count and
+   * the active seat; absent if it never did. */
+  control_changed?: { turn: number; seat: number };
+  /** Its place in timestamp order among the permanents, higher is newer (CR
+   * 613.7d-g). Absent off the battlefield, and on a permanent saved before
+   * these marks: those are older than every marked one, in battlefield order. */
+  timestamp?: number;
   /** An ability the player put on the stack, with its source's card and
    * face: only ever on the stack, and gone once it leaves (CR 113.7, 405.1). */
   /** `copy`: put on the stack as a copy of another ability (CR 707.10). */
@@ -254,6 +261,8 @@ export interface Frame {
   /** The step automation that has already run this turn, so stepping back
    * and forward again never untaps or draws twice. */
   fired: { untap: boolean; draw: boolean };
+  /** Lands the active seat has played this turn (CR 305.2a); absent is none. */
+  lands_played?: number;
   /** Your opening hand; the mode is the table's. */
   opening: Opening & { mode: Mode };
   /** The game this frame belongs to, once the session has started another:
@@ -764,6 +773,26 @@ function nextSeat(f: Frame): number {
 function untapsFor(f: Frame, controller: number, seat: number): boolean {
   return controller === seat || (seat === 0 && !takesTurns(f, controller));
 }
+/** Whether a permanent's controller has held it since that player's own last
+ * turn began (CR 302.6). A seat with no deck takes no turns: its turn counts
+ * as passing in seat order. */
+export function heldSinceTurnBegan(f: Frame, id: string): boolean {
+  const { controller, control_changed, entered } = object(f, id);
+  const began = f.active >= controller ? f.turn : f.turn - 1;
+  const since = control_changed ?? entered;
+  return began > 0 && (!since || since.turn < began || (since.turn === began && since.seat < controller));
+}
+/** The timestamp of a permanent given a new one by the action in progress,
+ * until `stampNew` orders it. */
+const NEW_TIMESTAMP = 0;
+/** Puts the permanents this action gave a new timestamp after all others: the
+ * active player's first, then each other player's in turn order (CR 613.7m). */
+function stampNew(f: Frame) {
+  const field = f.zones.battlefield.map((id) => f.objects[id]!), seats = f.opponents.length + 1;
+  const turnOrder = (obj: TableObject) => (obj.controller - f.active + seats) % seats;
+  let last = field.reduce((max, obj) => Math.max(max, obj.timestamp ?? 0), 0);
+  for (const obj of field.filter((o) => o.timestamp === NEW_TIMESTAMP).sort((a, b) => turnOrder(a) - turnOrder(b))) obj.timestamp = ++last;
+}
 /** Refuses a save that would take the session's version past what a stored
  * session reads back (a safe integer). */
 export function checkSaveRoom(session: PlaytestSession): void {
@@ -819,10 +848,13 @@ function move(
       obj.control = [];
       obj.attacking = null;
       delete obj.entered;
+      delete obj.control_changed;
+      delete obj.timestamp;
       for (const other of Object.values(frame.objects))
         if (other.attached_to === id) other.attached_to = null;
     }
     if (zone === "battlefield" && source !== "battlefield") obj.entered = { turn: frame.turn, seat: frame.active };
+    if (zone === "battlefield" && (source !== "battlefield" || (faceDown && !obj.face_down))) obj.timestamp = NEW_TIMESTAMP;
     if (source === "hand" && zone !== "hand") {
       const opening = openingOf(frame, obj.owner);
       if (opening?.bottom.includes(id)) opening.bottom = opening.bottom.filter((picked) => picked !== id);
@@ -899,6 +931,7 @@ function leave(frame: Frame, seat: number) {
     obj.control = obj.control.filter((s) => s !== seat);
     if (obj.controller === seat) {
       obj.controller = obj.control.at(-1) ?? obj.owner;
+      obj.control_changed = { turn: frame.turn, seat: frame.active };
       obj.attacking = null;
     }
     if (obj.attacking === seat) obj.attacking = null;
@@ -989,12 +1022,16 @@ export function applyAction(
   else perform(session, action, tokenCard, entries, deck, next);
   tidyCombat(session.frame);
   tidyTargets(session.frame);
+  stampNew(session.frame);
   if (action.type !== "reveal") session.frame.revealed = null;
   const stats = session.frame.stats;
   for (const entry of entries) {
     const n = entry.count ?? entry.cards?.length ?? 0;
     if (entry.kind === "draw") stats.drawn += n;
-    else if (entry.kind === "land") stats.lands += n;
+    else if (entry.kind === "land") {
+      stats.lands += n;
+      if ((entry.seat ?? 0) === session.frame.active) session.frame.lands_played = (session.frame.lands_played ?? 0) + n;
+    }
     else if (entry.kind === "cast") stats.spells += n;
   }
   // Reject the entire action if the resulting session could not be read back.
@@ -1248,6 +1285,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       for (const id of changed) {
         const obj = object(f, id);
         obj.face_down = action.face_down;
+        obj.timestamp = NEW_TIMESTAMP;
         // Turned down, a Room forgets which doors were unlocked by hand.
         if (action.face_down) delete obj.locked;
         // A face-down permanent is a 2/2 creature (CR 708.2a) and sits with
@@ -1329,6 +1367,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       f.active = next;
       f.phase = "untap";
       f.fired = { untap: action.untap !== false, draw: false };
+      delete f.lands_played;
       // Combat ends with the turn (CR 511.3); the new active player's
       // permanents untap (CR 502.3).
       for (const id of f.zones.battlefield) {
@@ -1504,7 +1543,10 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (f.effects) f.effects = f.effects.filter((e) => e.controller <= action.count);
       pruneEffects(f, (e) => { e.seats = e.seats.filter((s) => s <= action.count); });
       // A removed seat's turn passes back to you.
-      if (f.active > action.count) f.active = 0;
+      if (f.active > action.count) {
+        f.active = 0;
+        delete f.lands_played;
+      }
       for (let seat = had + 1; seat <= action.count; seat++) f.opponents.push(makeOpponent(seat));
       log.push({ kind: "opponents", value: action.count });
       break;
@@ -1607,7 +1649,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       // permanent's attack mark clears.
       for (const id of changed) {
         const obj = object(f, id);
-        Object.assign(obj, { controller: action.seat, attacking: null, control: [...obj.control.filter((s) => s !== action.seat), action.seat] });
+        Object.assign(obj, { controller: action.seat, attacking: null, control: [...obj.control.filter((s) => s !== action.seat), action.seat],
+          control_changed: { turn: f.turn, seat: f.active } });
       }
       if (changed.length) log.push(...byVisibility(f, changed, unknown, { kind: "control", ...(action.seat ? { target: action.seat } : {}) }));
       break;
@@ -1619,6 +1662,10 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         action.face >= Math.max(1, session.cards[obj.oracle_id].faces.length)
       )
         throw new ServiceError("That card face does not exist");
+      // Only a double-faced permanent transforms (CR 613.7g): the faces of any
+      // other card share its front image.
+      if (action.face !== undefined && action.face !== obj.face && !obj.face_down && session.cards[obj.oracle_id].image_back !== null &&
+        zoneOf(f, obj.id) === "battlefield") obj.timestamp = NEW_TIMESTAMP;
       for (const key of ["power", "toughness", "face", "cast_count"] as const)
         if (action[key] !== undefined)
           Object.assign(obj, { [key]: action[key] });
@@ -1631,6 +1678,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (action.player !== undefined) {
         if (action.host) throw new ServiceError("Attach to a permanent or a player, not both");
         livePlayer(f, action.player);
+        if (obj.attached_player !== action.player) obj.timestamp = NEW_TIMESTAMP;
         obj.attached_to = null;
         obj.attached_player = action.player;
         break;
@@ -1648,6 +1696,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           host = object(f, host).attached_to;
         }
       }
+      // Attached again to the same host, it keeps its timestamp (CR 701.3b).
+      if (action.host && obj.attached_to !== action.host) obj.timestamp = NEW_TIMESTAMP;
       obj.attached_to = action.host;
       delete obj.attached_player;
       break;
@@ -1662,29 +1712,15 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         if (action.copy_id) {
           const original = object(f, action.copy_id);
           if (original.ability) throw new ServiceError("An ability is copied onto the stack, not the battlefield");
-          obj = {
-            ...structuredClone(original),
-            id: randomUUID(),
-            role: "card",
-            token: true,
-            attached_to: null,
-            cast_count: 0,
-            // Status and counters are not copiable values (CR 707.2).
-            tapped: false,
-            counters: {},
-            attacking: null,
-            control: [],
-          };
-          delete obj.phased_out;
-          delete obj.prepared;
-          delete obj.class_level;
-          delete obj.locked;
-          delete obj.attached_player;
+          // Only what it is: status, counters, damage, combat and every other
+          // mark stay with the original (CR 707.2).
+          const { face, row, power, toughness } = original;
+          obj = { ...makeObject(session.cards[original.oracle_id]!), token: true, face, row, power, toughness };
           // A copy of a face-down permanent copies its face-down values: a
           // face-up nameless 2/2 that cannot be turned face up (CR 707.2, 708.2a).
           if (original.face_down) {
             session.cards[FACE_DOWN_COPY.oracle_id] ??= structuredClone(FACE_DOWN_COPY);
-            Object.assign(obj, { oracle_id: FACE_DOWN_COPY.oracle_id, face: 0, face_down: false, power: null, toughness: null, row: "creatures" });
+            Object.assign(obj, { oracle_id: FACE_DOWN_COPY.oracle_id, face: 0, power: null, toughness: null, row: "creatures" });
           }
         } else {
           if (!tokenCard)
@@ -1693,9 +1729,9 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           obj = { ...makeObject(tokenCard), token: true };
         }
         obj.owner = obj.controller = seat;
-        obj.entered = { turn: f.turn, seat: f.active };
         f.objects[obj.id] = obj;
         const to = session.cards[obj.oracle_id].emblem ? "command" : "battlefield";
+        if (to === "battlefield") Object.assign(obj, { entered: { turn: f.turn, seat: f.active }, timestamp: NEW_TIMESTAMP });
         f.zones[to].push(obj.id);
         // Like tokens made in one step share a line: "Created Warrior ×3".
         const last = log.at(-1);
@@ -1886,6 +1922,8 @@ const objectSchema = z.object({
   ability: z.object({ kind: z.enum(["activated", "triggered"]), text: z.string().min(1).max(500), copy: z.literal(true).optional() }).optional(),
   copy: z.literal(true).optional(),
   entered: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0).max(MAX_OPPONENTS) }).optional(),
+  control_changed: z.object({ turn: z.number().int().min(0), seat }).optional(),
+  timestamp: z.number().int().min(1).optional(),
   blocking: z.array(z.string()).min(1).max(1000).optional(),
   damage: z.number().int().min(1).max(COUNTER_LIMIT).optional(),
   targets: z.array(stackTarget).min(1).max(100).optional(),
@@ -1981,6 +2019,7 @@ export const frameSchema = z.object({
   active: z.number().int().min(0).max(MAX_OPPONENTS),
   phase: z.enum(PHASES),
   fired: z.object({ untap: z.boolean(), draw: z.boolean() }),
+  lands_played: z.number().int().min(1).optional(),
   opening: openingObject.extend({ mode: z.enum(["commander", "practice"]) }),
   game: z.object({ step: z.number().int().min(0), deck_revision: z.number().int().min(0) }).optional(),
   effects: z.array(z.object({
@@ -2028,6 +2067,7 @@ export const sessionSchema = z.object({
     z.string(),
     faceSchema.extend({
       oracle_id: z.string(),
+      emblem: z.boolean().optional(),
       faces: z.array(faceSchema),
       image_small: z.string().nullable().optional(),
       image_normal: z.string().nullable().optional(),
