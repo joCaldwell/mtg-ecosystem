@@ -1,0 +1,161 @@
+//! How a match starts: four decks, or a board set up by hand. Every saved
+//! start (registry, lifecycle, worker bootstrap) is this one type.
+use mtg_contracts::Catalog;
+use mtg_core::{
+    BOARD_PROFILE, BoardHandle, BoardHost, BoardSeat, BoardStart, DeckEntry, Decklist,
+    HOSTED_DYNAMIC_PROFILE, MatchConfig, PlayerId, Prepared,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// A request that carries decks, or none.
+pub const MAX_REQUEST_BYTES: usize = 65_536;
+/// A request that carries a board. The largest legal board is 400 cards and
+/// 256 tokens: a permanent with every field and full handles is about 700
+/// bytes, a token's own facts about 600 more, so about 620 KiB in all. The
+/// site also takes no larger body than 1 MiB.
+pub const MAX_BOARD_REQUEST_BYTES: usize = 768 * 1024;
+/// A saved start: a board's omitted optional fields are written out as null.
+pub const MAX_START_BYTES: usize = 1024 * 1024;
+/// Handles are the sender's text. Rows over the legal count still get their
+/// refusals, up to this many.
+const MAX_HANDLE_BYTES: usize = 64;
+const MAX_BOARD_ROWS: usize = 1_024;
+
+/// Neither Debug nor logged: it holds the seed and every hidden card.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum MatchStart {
+    Decks(MatchConfig),
+    Board {
+        board: Box<BoardStart>,
+        seed: [u8; 32],
+    },
+}
+impl From<MatchConfig> for MatchStart {
+    fn from(config: MatchConfig) -> Self {
+        Self::Decks(config)
+    }
+}
+impl MatchStart {
+    /// Admits the start with exactly its own cards. A refused board's reasons
+    /// name its cards, so they stay out of the error.
+    pub fn prepare(&self, catalog: Catalog) -> Result<Prepared, String> {
+        match self {
+            Self::Decks(config) => Prepared::admit_pod(catalog, config.clone())
+                .map_err(|e| format!("match admission: {e:?}")),
+            Self::Board { board, seed } => {
+                if !bounded(board) {
+                    return Err("board exceeds bound".into());
+                }
+                Prepared::admit_board(catalog, (**board).clone(), *seed)
+                    .map_err(|_| "board is not admitted".into())
+            }
+        }
+    }
+    pub fn profile(&self) -> &str {
+        match self {
+            Self::Decks(config) => &config.profile,
+            Self::Board { .. } => BOARD_PROFILE,
+        }
+    }
+    /// A board plays any card the dynamic profile does, under its policy.
+    pub fn policy_digest(&self) -> Result<String, String> {
+        mtg_core::policy_digest(match self {
+            Self::Decks(config) => &config.profile,
+            Self::Board { .. } => HOSTED_DYNAMIC_PROFILE,
+        })
+    }
+    /// Its catalog is a projection of the shipped bulk catalog.
+    pub fn is_projected(&self) -> bool {
+        match self {
+            Self::Decks(config) => config.profile == HOSTED_DYNAMIC_PROFILE,
+            Self::Board { .. } => true,
+        }
+    }
+    pub fn same_but_seed(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Decks(a), Self::Decks(b)) => {
+                let seed = b.seed;
+                MatchConfig { seed, ..a.clone() } == *b
+            }
+            (Self::Board { board: a, .. }, Self::Board { board: b, .. }) => a == b,
+            _ => false,
+        }
+    }
+    pub fn starting_player(&self) -> PlayerId {
+        match self {
+            Self::Decks(config) => config.starting_player,
+            Self::Board { board, .. } => board.active,
+        }
+    }
+    /// The open decklists: a board's are each seat's own cards, without where
+    /// any of them is.
+    pub fn decks(&self) -> [Decklist; 4] {
+        match self {
+            Self::Decks(config) => config.decks.clone(),
+            Self::Board { board, .. } => std::array::from_fn(|seat| {
+                let owned = || {
+                    board
+                        .owned_cards()
+                        .filter(move |(owner, ..)| usize::from(owner.0) == seat)
+                };
+                let mut counts = BTreeMap::new();
+                for (_, _, oracle_id) in owned() {
+                    *counts.entry(oracle_id).or_insert(0) += 1;
+                }
+                let commander = |handle: &BoardHandle| match &board.seats[seat] {
+                    BoardSeat::Playing(player) => {
+                        player.commanders.iter().any(|c| c.card == *handle)
+                    }
+                    BoardSeat::Unused => false,
+                };
+                Decklist {
+                    commanders: owned()
+                        .filter(|(_, handle, _)| commander(handle))
+                        .map(|(_, _, oracle_id)| oracle_id.into())
+                        .collect(),
+                    cards: counts
+                        .into_iter()
+                        .map(|(oracle_id, count)| DeckEntry {
+                            oracle_id: oracle_id.into(),
+                            count,
+                        })
+                        .collect(),
+                }
+            }),
+        }
+    }
+}
+
+/// Whether a board's handles and rows are few and short enough to look at.
+pub fn bounded(board: &BoardStart) -> bool {
+    let mut rows = board.battlefield.len();
+    let mut handles: Vec<_> = board.battlefield.iter().map(|p| &p.handle).collect();
+    handles.extend(
+        board
+            .battlefield
+            .iter()
+            .filter_map(|p| match &p.attached_to {
+                Some(BoardHost::Permanent(host)) => Some(host),
+                _ => None,
+            }),
+    );
+    for seat in &board.seats {
+        let BoardSeat::Playing(player) = seat else {
+            continue;
+        };
+        handles.extend(player.commanders.iter().map(|c| &c.card));
+        for list in [
+            &player.hand,
+            &player.library,
+            &player.graveyard,
+            &player.exile,
+            &player.command,
+        ] {
+            rows += list.len();
+            handles.extend(list.iter().map(|card| &card.handle));
+        }
+    }
+    rows <= MAX_BOARD_ROWS && handles.iter().all(|h| h.0.len() <= MAX_HANDLE_BYTES)
+}

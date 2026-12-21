@@ -1,6 +1,7 @@
 import { ServiceError, type ApplicationRequest } from "@mtg-ecosystem/deck-builder/application";
 import type { createGameCoordinator } from "./games.ts";
 import type { SeatChoice } from "../shared/contracts.ts";
+import type { BoardStart } from "@multiverse/game-server-sdk";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import { playableDecks, type PlayableList } from "./playable.ts";
@@ -24,6 +25,11 @@ function server(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "string" || !/^[a-f0-9]{32}$/.test(value)) throw new ServiceError("That server is no longer connected to your account.", 404);
   return value;
+}
+/** The board itself is checked by the game server, which owns its shape. */
+function board(value: unknown): BoardStart {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new ServiceError("That is not a board.");
+  return value as BoardStart;
 }
 /** Four seats: seat 0 is the human's deck; seats 1–3 are explicit bot seats. */
 function seats(value: unknown): SeatChoice[] {
@@ -76,13 +82,18 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   };
   const body = req.method === "POST" ? await readJson(req) : {};
   const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end))?$/);
-  if (req.method === "POST" && url.pathname === "/api/games/admission") {
+  const checksBoard = url.pathname === "/api/games/board/check";
+  if (req.method === "POST" && (checksBoard || url.pathname === "/api/games/admission")) {
     const gone = new AbortController();
     res.once("close", () => { if (!res.writableFinished) gone.abort(); });
-    const admission = await games.admission(actor, seats(body.seats), server(body.server_id), gone.signal);
+    const admission = checksBoard
+      ? await games.checkBoard(actor, board(body.board), server(body.server_id), gone.signal)
+      : await games.admission(actor, seats(body.seats), server(body.server_id), gone.signal);
     if (!gone.signal.aborted) json(200, { admission });
     return;
   }
+  if (req.method === "POST" && url.pathname === "/api/games" && body.board !== undefined)
+    return sendJson(200, await games.launchBoard(actor, board(body.board), num(body.deck_id, "deck_id", 1), body.request_id, server(body.server_id)));
   if (req.method === "POST" && url.pathname === "/api/games") return sendJson(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id)));
   if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons() });
   // The deck builder's "playable now" marks: the list (revalidated by its

@@ -6,9 +6,10 @@ use crate::{
     ipc::{WorkerCommand, WorkerReply},
     protocol::{ResumeState, RulesResult},
     registry::MatchRegistry,
+    start::{MAX_BOARD_REQUEST_BYTES, MAX_REQUEST_BYTES, MAX_START_BYTES, MatchStart, bounded},
     worker::ClockControl,
 };
-use mtg_core::{Decklist, MatchConfig, PlayerId, match_profile, validate_pod};
+use mtg_core::{BoardStart, Decklist, MatchConfig, PlayerId, match_profile, validate_pod};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -32,11 +33,27 @@ pub struct Binding {
     pub engine_build_id: String,
     pub server_build_id: String,
     pub catalog_sha256: String,
-    /// The product's digest of the human's deck.
+    /// The product's digest of the human's deck, or of the deck whose
+    /// playtest a board came from.
     pub deck_sha256: String,
-    /// Seat 0 is the human's; seats 1-3 are the bots'.
-    pub decks: [Decklist; 4],
+    pub start: BindingStart,
     pub human_origin: String,
+}
+/// Seat 0 is the human's; seats 1-3 are the bots'.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BindingStart {
+    Decks([Decklist; 4]),
+    Board(Box<BoardStart>),
+}
+impl BindingStart {
+    /// The most one request line carrying this start may hold.
+    pub(crate) fn max_request_bytes(&self) -> usize {
+        match self {
+            Self::Decks(_) => MAX_REQUEST_BYTES,
+            Self::Board(_) => MAX_BOARD_REQUEST_BYTES,
+        }
+    }
 }
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,7 +132,7 @@ fn private_dir_with_sync(
 }
 fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
     let m = fs::symlink_metadata(path).map_err(err)?;
-    if !m.is_file() || m.permissions().mode() & 0o777 != 0o600 || m.len() > 65_536 {
+    if !m.is_file() || m.permissions().mode() & 0o777 != 0o600 || m.len() > MAX_START_BYTES as u64 {
         return Err("invalid private lifecycle file".into());
     }
     let bytes = fs::read_to_string(path).map_err(err)?;
@@ -173,7 +190,7 @@ fn project(path: &Path, value: &impl Serialize, last: &mut Option<String>) -> Re
     Ok(())
 }
 #[doc(hidden)]
-pub fn check(binding: &Binding) -> Result<MatchConfig, String> {
+pub fn check(binding: &Binding) -> Result<MatchStart, String> {
     if binding.version != 1
         || binding.id.len() != 32
         || !binding
@@ -198,7 +215,25 @@ pub fn check(binding: &Binding) -> Result<MatchConfig, String> {
     {
         return Err("invalid human origin".into());
     }
-    for deck in &binding.decks {
+    let mut seed = [0; 32];
+    getrandom::fill(&mut seed).map_err(err)?;
+    let dynamic = binding.profile == mtg_core::HOSTED_DYNAMIC_PROFILE;
+    // A projected start is admitted when the match is created from the bulk
+    // catalog this digest pins (`MatchRegistry::create_projected`).
+    if dynamic
+        && crate::bulk::manifest_sha256(&crate::bulk::directory()?)? != binding.catalog_sha256
+    {
+        return Err("lifecycle catalog differs".into());
+    }
+    let decks = match &binding.start {
+        BindingStart::Decks(decks) => decks,
+        BindingStart::Board(board) if dynamic && bounded(board) => {
+            let board = board.clone();
+            return Ok(MatchStart::Board { board, seed });
+        }
+        BindingStart::Board(_) => return Err("unsupported lifecycle board".into()),
+    };
+    for deck in decks {
         let unique = deck
             .cards
             .iter()
@@ -208,20 +243,13 @@ pub fn check(binding: &Binding) -> Result<MatchConfig, String> {
             return Err("invalid lifecycle deck rows".into());
         }
     }
-    let mut seed = [0; 32];
-    getrandom::fill(&mut seed).map_err(err)?;
-    if binding.profile == mtg_core::HOSTED_DYNAMIC_PROFILE {
-        // Its decks are admitted when the match is created from the bulk
-        // catalog this digest pins (`MatchRegistry::create_projected`).
-        if crate::bulk::manifest_sha256(&crate::bulk::directory()?)? != binding.catalog_sha256 {
-            return Err("lifecycle catalog differs".into());
-        }
-        return Ok(MatchConfig {
+    if dynamic {
+        return Ok(MatchStart::Decks(MatchConfig {
             profile: binding.profile.clone(),
-            decks: binding.decks.clone(),
+            decks: decks.clone(),
             starting_player: PlayerId(0),
             seed,
-        });
+        }));
     }
     let p = match_profile(&binding.profile).ok_or("unsupported lifecycle profile")?;
     if p.catalog_sha256 != binding.catalog_sha256 {
@@ -230,9 +258,33 @@ pub fn check(binding: &Binding) -> Result<MatchConfig, String> {
     p.require_feature(p.catalog(), mtg_core::Feature::Hosting)
         .map_err(err)?;
     let mut config = MatchConfig::for_profile(&binding.profile, seed, PlayerId(0)).map_err(err)?;
-    config.decks = binding.decks.clone();
+    config.decks = decks.clone();
     validate_pod(p.catalog(), &config).map_err(|_| "unsupported lifecycle deck")?;
-    Ok(config)
+    Ok(MatchStart::Decks(config))
+}
+/// The match's start, with the seed drawn when it was first saved. The saved
+/// binding and start never change; only the generation does.
+fn saved_start(root: &Path, binding: &Binding, proposed: MatchStart) -> Result<MatchStart, String> {
+    let binding_path = root.join("binding.json");
+    if binding_path.exists() {
+        let mut original: Binding = read(&binding_path)?;
+        original.generation = binding.generation;
+        if original != *binding {
+            return Err("immutable lifecycle binding differs".into());
+        }
+    } else {
+        create(&binding_path, mtg_contracts::canonical(binding)?.as_bytes())?;
+    }
+    let path = root.join("config.json");
+    if !path.exists() {
+        create(&path, mtg_contracts::canonical(&proposed)?.as_bytes())?;
+        return Ok(proposed);
+    }
+    let saved: MatchStart = read(&path)?;
+    if !saved.same_but_seed(&proposed) {
+        return Err("immutable lifecycle configuration differs".into());
+    }
+    Ok(saved)
 }
 /// Each stop advances the durable generation before waiting for the owner.
 /// A delayed ensure carries its original generation and cannot cross this fence.
@@ -387,7 +439,7 @@ fn now() -> Result<u64, String> {
     .map_err(err)
 }
 
-/// Pre-register a dynamic match's binding, config and projected catalog using
+/// Pre-register a dynamic or board match's binding, config and projected catalog using
 /// an already-loaded resident bulk artifact + provenance offset index so the
 /// subsequent `lifecycle` spawn skips loading the ~170 MiB bulk catalog.
 pub(crate) fn prepare_match(
@@ -417,39 +469,14 @@ pub(crate) fn prepare_match(
         return Err("lifecycle stopped".into());
     }
     let proposed = check(binding)?;
-    let binding_path = root.join("binding.json");
-    if binding_path.exists() {
-        let mut original: Binding = read(&binding_path)?;
-        original.generation = binding.generation;
-        if original != *binding {
-            return Err("immutable lifecycle binding differs".into());
-        }
-    } else {
-        create(&binding_path, mtg_contracts::canonical(binding)?.as_bytes())?;
-    }
-    let config_path = root.join("config.json");
-    let config: MatchConfig = if config_path.exists() {
-        read(&config_path)?
-    } else {
-        create(
-            &config_path,
-            mtg_contracts::canonical(&proposed)?.as_bytes(),
-        )?;
-        proposed.clone()
-    };
-    let mut expected_config = proposed;
-    expected_config.seed = config.seed;
-    if config != expected_config {
-        return Err("immutable lifecycle configuration differs".into());
-    }
+    let config = saved_start(root, binding, proposed)?;
     let mut registry = MatchRegistry::open(&root.join("registry"))?;
     let mut matches = registry.load_all_matches()?;
     if matches.is_empty() {
         if generation(root)? != binding.generation {
             return Err("lifecycle stopped".into());
         }
-        let catalog =
-            crate::bulk::projection_indexed(artifact, provenance, catalog_dir, &config.decks)?;
+        let catalog = crate::bulk::projection_indexed(artifact, provenance, catalog_dir, &config)?;
         let initializer = |dir: &Path, _: &_, _: &_| {
             use std::os::unix::fs::DirBuilderExt;
             fs::DirBuilder::new().mode(0o700).create(dir).map_err(err)
@@ -491,11 +518,14 @@ pub async fn run(root: &Path) -> Result<(), String> {
     std::thread::spawn(move || {
         let mut input = std::io::BufReader::new(std::io::stdin());
         let mut line = String::new();
-        let request = input.by_ref().take(65_537).read_line(&mut line);
-        let value = request
-            .ok()
-            .filter(|n| *n <= 65_536)
-            .and_then(|_| mtg_contracts::strict_read::<Binding>(&line).ok());
+        let request = input
+            .by_ref()
+            .take(MAX_BOARD_REQUEST_BYTES as u64 + 1)
+            .read_line(&mut line);
+        let value = request.ok().and_then(|n| {
+            let binding = mtg_contracts::strict_read::<Binding>(&line).ok()?;
+            (n <= binding.start.max_request_bytes()).then_some(binding)
+        });
         let _ = tx.send(value);
         let mut byte = [0; 1];
         // No additional control data: any byte or EOF ends this lease.
@@ -507,34 +537,7 @@ pub async fn run(root: &Path) -> Result<(), String> {
     if fenced(root, &alive, binding.generation) {
         return Err("lifecycle stopped".into());
     }
-    let binding_path = root.join("binding.json");
-    if binding_path.exists() {
-        let mut original: Binding = read(&binding_path)?;
-        original.generation = binding.generation;
-        if original != binding {
-            return Err("immutable lifecycle binding differs".into());
-        }
-    } else {
-        create(
-            &binding_path,
-            mtg_contracts::canonical(&binding)?.as_bytes(),
-        )?;
-    }
-    let config_path = root.join("config.json");
-    let config: MatchConfig = if config_path.exists() {
-        read(&config_path)?
-    } else {
-        create(
-            &config_path,
-            mtg_contracts::canonical(&proposed)?.as_bytes(),
-        )?;
-        proposed.clone()
-    };
-    let mut expected_config = proposed;
-    expected_config.seed = config.seed;
-    if config != expected_config {
-        return Err("immutable lifecycle configuration differs".into());
-    }
+    let config = saved_start(root, &binding, proposed)?;
     let mut registry = MatchRegistry::open(&root.join("registry"))?;
     let mut matches = registry.load_all_matches()?;
     if matches.is_empty() {

@@ -1,9 +1,12 @@
 import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
-import type { AdmissionDeck, GameCards, GameIdentity, NativeAdmission, NativeGameAdapter, UnplayableCard } from "../shared/contracts.ts";
-import type { NativeCatalogService } from "./native-catalog-service.ts";
+import type { BoardStart } from "@multiverse/game-server-sdk";
+import type { AdmissionDeck, GameCards, GameIdentity, NativeAdmission, NativeBoardAdmission, NativeGameAdapter, UnplayableCard } from "../shared/contracts.ts";
+import { MAX_BOARD_REQUEST_BYTES, type NativeCatalogService } from "./native-catalog-service.ts";
 
-const unavailable = (): NativeAdmission => ({ state: "unavailable", reason: "native_unavailable" });
+type Unavailable = Extract<NativeAdmission, { state: "unavailable" }>;
+const unavailable = (): Unavailable => ({ state: "unavailable", reason: "native_unavailable" });
+const samePins = (answer: GameIdentity, pins: GameIdentity) => answer.profile === pins.profile && answer.engine_build_id === pins.engine_build_id && answer.server_build_id === pins.server_build_id && answer.catalog_sha256 === pins.catalog_sha256;
 type NativeDeck = { commanders: string[]; cards: { oracle_id: string; count: number }[] };
 
 function parseAdmissionAnswer(raw: string, pins: GameIdentity, native: readonly (NativeDeck & { fill: boolean })[]): NativeAdmission {
@@ -13,7 +16,7 @@ function parseAdmissionAnswer(raw: string, pins: GameIdentity, native: readonly 
     if (answer.status === "rejected") {
       return answer.reason === "identity" ? { state: "unavailable", reason: "identity_mismatch" } : answer.reason === "profile" ? { state: "unsupported", code: "catalog", seat: 0 } : unavailable();
     }
-    if (answer.status !== "answered" || answer.profile !== pins.profile || answer.engine_build_id !== pins.engine_build_id || answer.server_build_id !== pins.server_build_id || answer.catalog_sha256 !== pins.catalog_sha256 || !Array.isArray(answer.seats) || answer.seats.length !== 4) {
+    if (answer.status !== "answered" || !samePins(answer, pins) || !Array.isArray(answer.seats) || answer.seats.length !== 4) {
       return { state: "unavailable", reason: "identity_mismatch" };
     }
     const admitted: GameCards[] = [];
@@ -27,6 +30,16 @@ function parseAdmissionAnswer(raw: string, pins: GameIdentity, native: readonly 
   } catch { return unavailable(); }
 }
 
+function parseBoardAnswer(raw: string, pins: GameIdentity): NativeBoardAdmission {
+  try {
+    const answer = JSON.parse(raw);
+    if (answer.version !== 1) return unavailable();
+    if (answer.status === "rejected") return answer.reason === "board" ? { state: "invalid" } : answer.reason === "identity" ? { state: "unavailable", reason: "identity_mismatch" } : unavailable();
+    if (answer.status !== "checked" || !samePins(answer, pins) || !Array.isArray(answer.refusals)) return { state: "unavailable", reason: "identity_mismatch" };
+    return { state: "checked", identity: pins, refusals: answer.refusals };
+  } catch { return unavailable(); }
+}
+
 /** Admission-only real native CLI adapter. No shell, inherited secrets, catalog
  * secrets, seeds, registry mutation, or pretend provisioning. Rust admit-client
  * (or the resident catalog-service of the same build) is authoritative for the
@@ -34,6 +47,34 @@ function parseAdmissionAnswer(raw: string, pins: GameIdentity, native: readonly 
 export function createNativeAdmission(executable: string, identity: GameIdentity, service?: NativeCatalogService): NativeGameAdapter {
   if (!isAbsolute(executable)) throw new Error("Native executable must be an absolute path");
   const pins = { catalog_sha256: identity.catalog_sha256, profile: identity.profile, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id };
+  /** The resident service's answer, or a one-shot admit-client's when it has none. */
+  async function ask<T extends { state: string }>(input: string, signal: AbortSignal, parse: (raw: string) => T | Unavailable): Promise<T | Unavailable> {
+    if (service) {
+      try {
+        const parsed = parse(await service.request(input, signal, OUTPUT_LIMIT));
+        if (parsed.state !== "unavailable" || (parsed as Unavailable).reason === "identity_mismatch") return parsed;
+      } catch {
+        if (signal.aborted) return unavailable();
+      }
+    }
+    return new Promise(resolve => {
+      let child: ReturnType<typeof spawn>;
+      try { child = spawn(executable, ["admit-client"], { stdio: ["pipe", "pipe", "ignore"], env: catalogEnvironment(), signal, timeout: 10_000, killSignal: "SIGKILL" }); }
+      catch { resolve(unavailable()); return; }
+      const chunks: Buffer[] = []; let size = 0, overflow = false;
+      child.stdout!.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > OUTPUT_LIMIT) { overflow = true; child.kill("SIGKILL"); } else chunks.push(chunk);
+      });
+      child.stdin!.on("error", () => {});
+      child.on("error", () => resolve(unavailable()));
+      child.on("close", code => {
+        if (code !== 0 || overflow || signal.aborted) { resolve(unavailable()); return; }
+        resolve(parse(Buffer.concat(chunks).toString("utf8")));
+      });
+      child.stdin!.end(input);
+    });
+  }
   return {
     identity: pins,
     lifecycle_qualified: false,
@@ -50,32 +91,14 @@ export function createNativeAdmission(executable: string, identity: GameIdentity
       }
       const input = JSON.stringify({ version: 1, operation: "admit", profile: pins.profile, engine_build_id: pins.engine_build_id, server_build_id: pins.server_build_id, catalog_sha256: pins.catalog_sha256, decks: native });
       if (Buffer.byteLength(input) > 65_536 || signal.aborted) return unavailable();
-      if (service) {
-        try {
-          const reply = await service.request(input, signal, OUTPUT_LIMIT);
-          const parsed = parseAdmissionAnswer(reply, pins, native);
-          if (parsed.state !== "unavailable" || parsed.reason === "identity_mismatch") return parsed;
-        } catch {
-          if (signal.aborted) return unavailable();
-        }
-      }
-      return new Promise<NativeAdmission>(resolve => {
-        let child: ReturnType<typeof spawn>;
-        try { child = spawn(executable, ["admit-client"], { stdio: ["pipe", "pipe", "ignore"], env: catalogEnvironment(), signal, timeout: 10_000, killSignal: "SIGKILL" }); }
-        catch { resolve(unavailable()); return; }
-        const chunks: Buffer[] = []; let size = 0, overflow = false;
-        child.stdout!.on("data", (chunk: Buffer) => {
-          size += chunk.length;
-          if (size > OUTPUT_LIMIT) { overflow = true; child.kill("SIGKILL"); } else chunks.push(chunk);
-        });
-        child.stdin!.on("error", () => {});
-        child.on("error", () => resolve(unavailable()));
-        child.on("close", code => {
-          if (code !== 0 || overflow || signal.aborted) { resolve(unavailable()); return; }
-          resolve(parseAdmissionAnswer(Buffer.concat(chunks).toString("utf8"), pins, native));
-        });
-        child.stdin!.end(input);
-      });
+      return ask(input, signal, raw => parseAdmissionAnswer(raw, pins, native));
+    },
+    async checkBoard(board: BoardStart, signal: AbortSignal): Promise<NativeBoardAdmission> {
+      const input = JSON.stringify({ version: 1, operation: "check_board", ...pins, board });
+      // Room for `prepare_match`, which wraps the same board in a longer envelope.
+      if (Buffer.byteLength(input) > MAX_BOARD_REQUEST_BYTES - 16_384) return { state: "invalid" };
+      if (signal.aborted) return unavailable();
+      return ask(input, signal, raw => parseBoardAnswer(raw, pins));
     },
     async ensure() { throw new Error("Native provisioning bridge is not qualified"); },
     async status() { throw new Error("Native consumer supervision is not qualified"); },

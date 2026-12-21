@@ -20,11 +20,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ))?;
     let mut seed = [0; 32];
     getrandom::fill(&mut seed)?;
-    let config = mtg_core::MatchConfig::for_profile(
+    let config: mtg_server::start::MatchStart = mtg_core::MatchConfig::for_profile(
         "commander-foundations-v1",
         seed,
         mtg_core::PlayerId(0),
-    )?;
+    )?
+    .into();
     let mut registry = mtg_server::registry::MatchRegistry::open(root)?;
     let issued = output.join("issued.json");
     registry.create(

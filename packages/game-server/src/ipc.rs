@@ -1,4 +1,5 @@
 //! Host-private, length-prefixed stdio protocol. Never route these DTOs to HTTP.
+use crate::start::{MAX_START_BYTES, MatchStart};
 pub use crate::worker::WorkerIdentity;
 use crate::{
     protocol::{
@@ -8,7 +9,6 @@ use crate::{
     worker::{ClockControl, Worker},
 };
 use mtg_contracts::{Catalog, strict_read};
-use mtg_core::MatchConfig;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs::{self, File},
@@ -522,8 +522,8 @@ pub fn run_child(
                 return Err("worker config must be private".into());
             }
         }
-        let config: MatchConfig =
-            strict_read(&bounded_file(config, 65_536)?).map_err(|_| "worker config invalid")?;
+        let config: MatchStart = strict_read(&bounded_file(config, MAX_START_BYTES)?)
+            .map_err(|_| "worker config invalid")?;
         Worker::open(directory, catalog, config, match_id, Instant::now())?
     } else {
         Worker::recover(directory, catalog, match_id, Instant::now())?

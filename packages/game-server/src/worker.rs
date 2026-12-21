@@ -7,17 +7,18 @@ use crate::protocol::{
 };
 use crate::recent::{Page, Recent};
 use crate::recovery_hashes::{AfterHashJob, AfterHashPool, BATCH_SIZE};
+use crate::start::MatchStart;
 use crate::store::{
-    CommitResult, DurableRecord, ExecutionUpdate, Head, MAX_RECORD_BYTES, MAX_VIEW_BYTES,
-    MatchStore, PreparedCommandCommit, WorkerTransition, durable_record_bound_len,
+    CommitResult, DurableRecord, ExecutionUpdate, Head, MAX_BOOTSTRAP_BYTES, MAX_RECORD_BYTES,
+    MAX_VIEW_BYTES, MatchStore, PreparedCommandCommit, WorkerTransition, durable_record_bound_len,
     execution_status_json, initial_execution_status_json,
 };
 use crate::views::{Encoded, Staged};
 use mtg_contracts::{Catalog, canonical, digest, sha256};
 use mtg_core::{
     Advance, Answer, Budget, CommittedObservation, CoreInputIdentity, Game, InputProcessingCause,
-    InputProcessingFact, MatchConfig, Observation, PlayerId, Prepared, QueryResult, QueryValue,
-    TraceMode, VisibleTableEvent,
+    InputProcessingFact, Observation, PlayerId, Prepared, QueryResult, QueryValue, TraceMode,
+    VisibleTableEvent,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -250,7 +251,7 @@ struct WorkerRecord {
     after_host: HostState,
     execution_updates: Vec<ExecutionUpdate>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Bootstrap {
     worker_version: u32,
@@ -260,7 +261,7 @@ struct Bootstrap {
     catalog_sha256: String,
     rules_sha256: String,
     commander_policy_sha256: String,
-    config: MatchConfig,
+    config: MatchStart,
     checkpoint_sha256: String,
     initial_state_sha256: String,
     decision_clock_ns: u64,
@@ -786,7 +787,7 @@ impl Worker {
     pub fn open(
         directory: &Path,
         catalog: Catalog,
-        config: MatchConfig,
+        config: impl Into<MatchStart>,
         match_id: &str,
         now: Instant,
     ) -> Result<Self, String> {
@@ -804,7 +805,7 @@ impl Worker {
     pub fn create(
         directory: &Path,
         catalog: Catalog,
-        config: MatchConfig,
+        config: impl Into<MatchStart>,
         match_id: &str,
         now: Instant,
     ) -> Result<Self, String> {
@@ -829,16 +830,16 @@ impl Worker {
         if directory.join("bootstrap.json").exists() {
             return Err("worker already created".into());
         }
+        let config = config.into();
         let kept = std::sync::Arc::new(catalog.clone());
-        let prepared = Prepared::admit_pod(catalog.clone(), config.clone())
-            .map_err(|e| format!("match admission: {e:?}"))?;
+        let prepared = config.prepare(catalog.clone())?;
         let identity = WorkerIdentity::from_prepared(&prepared, match_id);
         let game = Game::with_trace(prepared, TraceMode::Off);
         let (checkpoint, initial_state_sha256) = game.snapshot_with_digest()?;
         if checkpoint.len() as u64 > INITIAL_CHECKPOINT_BYTES {
             return Err("initial checkpoint exceeds bound".into());
         }
-        let profile = config.profile.clone();
+        let profile = config.profile().to_owned();
         let bootstrap = Bootstrap {
             worker_version: VERSION,
             match_id: match_id.into(),
@@ -846,14 +847,14 @@ impl Worker {
             server_build_id: crate::SERVER_BUILD_ID.to_string(),
             catalog_sha256: identity.catalog_sha256.clone(),
             rules_sha256: catalog.rules_sha256.clone(),
-            commander_policy_sha256: mtg_core::policy_digest(&config.profile)?,
+            commander_policy_sha256: config.policy_digest()?,
             config,
             checkpoint_sha256: sha256(checkpoint.as_bytes()),
             initial_state_sha256: initial_state_sha256.clone(),
             decision_clock_ns: DECISION_CLOCK_NS,
         };
         let bootstrap_text = canonical(&bootstrap)?;
-        if bootstrap_text.len() > MAX_RECORD_BYTES {
+        if bootstrap_text.len() > MAX_BOOTSTRAP_BYTES {
             return Err("worker bootstrap exceeds bound".into());
         }
         private_file(directory, "checkpoint0.json", checkpoint.as_bytes())?;
@@ -918,23 +919,21 @@ impl Worker {
         let busy = Instant::now();
         let bootstrap: Bootstrap = strict_read(&bounded_read(
             &directory.join("bootstrap.json"),
-            MAX_RECORD_BYTES as u64,
+            MAX_BOOTSTRAP_BYTES as u64,
         )?)?;
         if bootstrap.worker_version != VERSION
             || bootstrap.match_id != match_id
             || bootstrap.engine_build_id != crate::ENGINE_BUILD.id
             || bootstrap.server_build_id != *crate::SERVER_BUILD_ID
             || bootstrap.rules_sha256 != catalog.rules_sha256
-            || bootstrap.commander_policy_sha256
-                != mtg_core::policy_digest(&bootstrap.config.profile)?
+            || bootstrap.commander_policy_sha256 != bootstrap.config.policy_digest()?
             || bootstrap.decision_clock_ns != DECISION_CLOCK_NS
         {
             return Err("worker bootstrap identity mismatch".into());
         }
-        let profile = bootstrap.config.profile.clone();
+        let profile = bootstrap.config.profile().to_owned();
         let kept = std::sync::Arc::new(catalog.clone());
-        let prepared = Prepared::admit_pod(catalog, bootstrap.config.clone())
-            .map_err(|e| format!("match admission: {e:?}"))?;
+        let prepared = bootstrap.config.prepare(catalog)?;
         if bootstrap.catalog_sha256 != prepared.catalog_digest() {
             return Err("worker bootstrap identity mismatch".into());
         }

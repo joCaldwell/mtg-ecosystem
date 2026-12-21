@@ -1,13 +1,14 @@
 //! Read-only, exact-build admission bridge for the product coordinator.
 //! This command creates no registry, seed, seat, credential or consumer.
+use crate::start::{MAX_BOARD_REQUEST_BYTES, MAX_REQUEST_BYTES, bounded};
+use mtg_contracts::bulk_catalog::BulkArtifact;
 use mtg_core::{
-    DeckEntry, DeckInspection, Decklist, Feature, HOSTED_DYNAMIC_PROFILE, MatchConfig, PlayerId,
-    inspect_dynamic_deck, match_profile, validate_pod,
+    BoardRefusal, BoardStart, DeckEntry, DeckInspection, Decklist, Feature, HOSTED_DYNAMIC_PROFILE,
+    MatchConfig, PlayerId, inspect_board, inspect_dynamic_deck, match_profile, validate_pod,
 };
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 
-pub const MAX_ADMISSION_BYTES: usize = 65_536;
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AdmissionRequest {
@@ -29,6 +30,21 @@ pub struct SeatDeck {
     pub cards: Vec<DeckEntry>,
     pub fill: bool,
 }
+/// Under the 1 MiB a caller reads.
+const MAX_REFUSAL_BYTES: usize = 960 * 1024;
+/// Asks whether a board set up by hand can start a game.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckBoardRequest {
+    pub version: u32,
+    pub operation: String,
+    pub profile: String,
+    pub engine_build_id: String,
+    pub server_build_id: String,
+    pub catalog_sha256: String,
+    /// A `BoardStart`; one that isn't is answered, not an invalid request.
+    pub board: serde_json::Value,
+}
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum AdmissionResponse {
@@ -40,6 +56,15 @@ pub enum AdmissionResponse {
         server_build_id: String,
         catalog_sha256: String,
         seats: Vec<SeatAnswer>,
+    },
+    /// Everything that keeps the board from starting; empty: it can.
+    Checked {
+        version: u32,
+        profile: String,
+        engine_build_id: String,
+        server_build_id: String,
+        catalog_sha256: String,
+        refusals: Vec<BoardRefusal>,
     },
     Rejected {
         version: u32,
@@ -105,7 +130,7 @@ pub fn admit(request: AdmissionRequest) -> AdmissionResponse {
 }
 pub fn admit_with_artifact(
     request: AdmissionRequest,
-    preloaded: Option<&mtg_contracts::bulk_catalog::BulkArtifact>,
+    preloaded: Option<&BulkArtifact>,
 ) -> AdmissionResponse {
     if request.version != 1 || request.operation != "admit" {
         return rejected("identity", "unsupported admission protocol");
@@ -160,37 +185,124 @@ pub fn admit_with_artifact(
         .collect();
     answered(request, seats)
 }
+/// The bulk catalog shipped with this server, when the request names it and
+/// this build (`[engine, server, catalog]`). An operational failure is
+/// `unavailable`, never a verdict on a deck or board.
+fn bulk_catalog<'a>(
+    identity: [&str; 3],
+    preloaded: Option<&'a BulkArtifact>,
+) -> Result<Loaded<'a>, Box<AdmissionResponse>> {
+    let refuse = |reason, detail| Err(Box::new(rejected(reason, detail)));
+    let Some((directory, catalog_sha256)) = crate::bulk::directory()
+        .and_then(|d| Ok((crate::bulk::manifest_sha256(&d)?, d)))
+        .map(|(sha256, d)| (d, sha256))
+        .ok()
+    else {
+        return refuse("unavailable", "bulk catalog unavailable");
+    };
+    if identity
+        != [
+            crate::ENGINE_BUILD.id,
+            &crate::SERVER_BUILD_ID,
+            &catalog_sha256,
+        ]
+    {
+        return refuse("identity", "producer or catalog identity differs");
+    }
+    match preloaded {
+        Some(artifact) if artifact.manifest_sha256() == catalog_sha256 => {
+            Ok(Loaded::Resident(artifact))
+        }
+        Some(_) => refuse("unavailable", "bulk catalog is invalid or changed"),
+        None => match crate::bulk::load(&directory, Some(&catalog_sha256)) {
+            Ok(artifact) => Ok(Loaded::Now(Box::new(artifact))),
+            Err(_) => refuse("unavailable", "bulk catalog is invalid or changed"),
+        },
+    }
+}
+enum Loaded<'a> {
+    Resident(&'a BulkArtifact),
+    Now(Box<BulkArtifact>),
+}
+impl std::ops::Deref for Loaded<'_> {
+    type Target = BulkArtifact;
+    fn deref(&self) -> &BulkArtifact {
+        match self {
+            Self::Resident(artifact) => artifact,
+            Self::Now(artifact) => artifact,
+        }
+    }
+}
+/// Every reason a board can't start a game on this server.
+pub fn check_board(
+    request: CheckBoardRequest,
+    preloaded: Option<&BulkArtifact>,
+) -> AdmissionResponse {
+    if request.version != 1 || request.operation != "check_board" {
+        return rejected("identity", "unsupported admission protocol");
+    }
+    if request.profile != HOSTED_DYNAMIC_PROFILE {
+        return rejected("profile", "only the dynamic profile starts from a board");
+    }
+    // Rejections never repeat the board: it holds hidden cards.
+    let Ok(board) = serde_json::from_value::<BoardStart>(request.board) else {
+        return rejected("board", "not a board");
+    };
+    if !bounded(&board) {
+        return rejected("board", "board exceeds bound");
+    }
+    let identity = [
+        &*request.engine_build_id,
+        &request.server_build_id,
+        &request.catalog_sha256,
+    ];
+    let artifact = match bulk_catalog(identity, preloaded) {
+        Ok(loaded) => loaded,
+        Err(rejection) => return *rejection,
+    };
+    let Ok(refusals) = inspect_board(&artifact, &board) else {
+        return rejected("unavailable", "board inspection failed");
+    };
+    // A reply past the caller's own bound would cost it this process.
+    if !serde_json::to_vec(&refusals).is_ok_and(|bytes| bytes.len() <= MAX_REFUSAL_BYTES) {
+        return rejected("board", "too many refusals");
+    }
+    AdmissionResponse::Checked {
+        version: 1,
+        profile: request.profile,
+        engine_build_id: request.engine_build_id,
+        server_build_id: request.server_build_id,
+        catalog_sha256: request.catalog_sha256,
+        refusals,
+    }
+}
+/// Answers one `admit` or `check_board` line; `Err` for anything else.
+pub(crate) fn answer(
+    operation: &str,
+    line: &str,
+    preloaded: Option<&BulkArtifact>,
+) -> Result<AdmissionResponse, String> {
+    match operation {
+        "admit" if line.len() <= MAX_REQUEST_BYTES => {
+            crate::codec::exact(line).map(|request| admit_with_artifact(request, preloaded))
+        }
+        "check_board" => crate::codec::exact(line).map(|request| check_board(request, preloaded)),
+        _ => Err("invalid admission request".into()),
+    }
+}
 /// Any Commander deck whose every card executes, checked against the bulk
 /// catalog shipped with this server; a rejection lists every failing card.
-fn admit_dynamic(
-    request: AdmissionRequest,
-    preloaded: Option<&mtg_contracts::bulk_catalog::BulkArtifact>,
-) -> AdmissionResponse {
-    // An operational failure is `unavailable`, never a verdict on a deck.
-    let Ok(directory) = crate::bulk::directory() else {
-        return rejected("unavailable", "bulk catalog unavailable");
+fn admit_dynamic(request: AdmissionRequest, preloaded: Option<&BulkArtifact>) -> AdmissionResponse {
+    let identity = [
+        &*request.engine_build_id,
+        &request.server_build_id,
+        &request.catalog_sha256,
+    ];
+    let loaded = match bulk_catalog(identity, preloaded) {
+        Ok(loaded) => loaded,
+        Err(rejection) => return *rejection,
     };
-    let Ok(catalog_sha256) = crate::bulk::manifest_sha256(&directory) else {
-        return rejected("unavailable", "bulk catalog unavailable");
-    };
-    if request.engine_build_id != crate::ENGINE_BUILD.id
-        || request.server_build_id != *crate::SERVER_BUILD_ID
-        || request.catalog_sha256 != catalog_sha256
-    {
-        return rejected("identity", "producer or catalog identity differs");
-    }
-    let loaded;
-    let artifact = match preloaded {
-        Some(artifact) if artifact.manifest_sha256() == catalog_sha256 => artifact,
-        Some(_) => return rejected("unavailable", "bulk catalog is invalid or changed"),
-        None => {
-            let Ok(a) = crate::bulk::load(&directory, Some(&catalog_sha256)) else {
-                return rejected("unavailable", "bulk catalog is invalid or changed");
-            };
-            loaded = a;
-            &loaded
-        }
-    };
+    let artifact = &*loaded;
     let mut seats = Vec::new();
     for seat in &request.decks {
         let mut deck = Decklist {
@@ -239,21 +351,26 @@ pub fn playable() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+#[derive(Deserialize)]
+pub(crate) struct OpPeek {
+    pub operation: String,
+}
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut bytes = Vec::new();
     std::io::stdin()
-        .take(MAX_ADMISSION_BYTES as u64 + 1)
+        .take(MAX_BOARD_REQUEST_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
-    if bytes.len() > MAX_ADMISSION_BYTES {
+    if bytes.len() > MAX_BOARD_REQUEST_BYTES {
         return Err("admission input exceeds bound".into());
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| "invalid admission encoding")?;
     // Duplicate-aware and strict, including nested fields/count spellings.
-    let request: AdmissionRequest =
-        crate::codec::exact(text).map_err(|_| "invalid admission request")?;
-    let response = serde_json::to_vec(&admit(request))?;
+    let response = serde_json::from_str::<OpPeek>(text)
+        .map_err(|_| String::new())
+        .and_then(|peek| answer(&peek.operation, text, None))
+        .map_err(|_| "invalid admission request")?;
     let mut stdout = std::io::stdout().lock();
-    stdout.write_all(&response)?;
+    stdout.write_all(&serde_json::to_vec(&response)?)?;
     stdout.write_all(b"\n")?;
     Ok(())
 }

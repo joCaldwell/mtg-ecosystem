@@ -116,7 +116,7 @@ impl BoardStart {
     }
 
     /// Every card, with its owner: the battlefield, then each seat's lists.
-    fn owned_cards(&self) -> impl Iterator<Item = (PlayerId, &BoardHandle, &str)> {
+    pub fn owned_cards(&self) -> impl Iterator<Item = (PlayerId, &BoardHandle, &str)> {
         let permanents = self.battlefield.iter().filter_map(|permanent| {
             Some((permanent.owner, &permanent.handle, permanent.kind.card()?))
         });
@@ -129,7 +129,7 @@ impl BoardStart {
         }))
     }
 
-    fn oracle_ids(&self) -> BTreeSet<&str> {
+    pub fn oracle_ids(&self) -> BTreeSet<&str> {
         self.owned_cards().map(|(_, _, id)| id).collect()
     }
 }
