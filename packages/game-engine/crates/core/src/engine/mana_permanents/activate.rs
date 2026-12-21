@@ -782,8 +782,10 @@ fn permanent_mana_request(
             txn.next_mana_cost_objects(a)?,
             1,
         )),
+        // CR 605.3a: a mana ability's own cost belongs to its source.
         ManaStage::Payment | ManaStage::Spend => txn.payment_decision(
             a.player,
+            Some(PaymentAnchor::Object { object: a.source }),
             a.payment_cost()?.ok_or("missing mana ability cost")?,
             a.ability.costs.life().cloned(),
             Some(a.source),

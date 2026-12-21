@@ -8,7 +8,7 @@ impl RulesTxn {
         player: PlayerId,
         reason: Reason<Rules>,
         candidates: Vec<Candidate<Rules>>,
-        shape: Shape,
+        shape: Shape<Rules>,
     ) -> Decision<Rules> {
         decision(self, player, reason, candidates, shape)
     }
@@ -21,8 +21,8 @@ impl RulesTxn {
         player: PlayerId,
         reason: &Reason<Rules>,
         candidates: Vec<Candidate<Rules>>,
-        shape: Shape,
-    ) -> (Vec<Candidate<Rules>>, Shape) {
+        shape: Shape<Rules>,
+    ) -> (Vec<Candidate<Rules>>, Shape<Rules>) {
         public_candidate_order(self, player, reason, candidates, shape)
     }
 
@@ -101,13 +101,14 @@ impl RulesTxn {
     pub(in crate::engine) fn payment_decision(
         &self,
         player: PlayerId,
+        anchor: Option<PaymentAnchor<Rules>>,
         cost: ManaCost,
         life: Option<Quantity>,
         source: Option<ObjectId>,
         produce: bool,
         use_on: payments::ManaUse,
     ) -> Result<Decision<Rules>, String> {
-        payment_decision(self, player, cost, life, source, produce, use_on)
+        payment_decision(self, player, anchor, cost, life, source, produce, use_on)
     }
 
     #[inline]
@@ -137,7 +138,7 @@ fn decision(
     player: PlayerId,
     reason: Reason<Rules>,
     candidates: Vec<Candidate<Rules>>,
-    shape: Shape,
+    shape: Shape<Rules>,
 ) -> Decision<Rules> {
     let (candidates, shape) = txn.public_candidate_order(player, &reason, candidates, shape);
     Decision {
@@ -156,8 +157,8 @@ fn public_candidate_order(
     player: PlayerId,
     reason: &Reason<Rules>,
     mut candidates: Vec<Candidate<Rules>>,
-    shape: Shape,
-) -> (Vec<Candidate<Rules>>, Shape) {
+    shape: Shape<Rules>,
+) -> (Vec<Candidate<Rules>>, Shape<Rules>) {
     let object = |c: &Candidate<Rules>| match c {
         Candidate::Object { object } => Some(*object),
         _ => None,
@@ -390,6 +391,7 @@ fn public_candidate_order(
             }
         }
         Shape::Pay {
+            anchor,
             cost,
             life,
             pool,
@@ -413,6 +415,7 @@ fn public_candidate_order(
                 pick.candidate = m(&pick.candidate);
             }
             Shape::Pay {
+                anchor,
                 cost,
                 life,
                 pool,
@@ -726,9 +729,11 @@ fn priority_decision(txn: &RulesTxn, player: PlayerId) -> Result<Decision<Rules>
         1,
     ))
 }
+#[allow(clippy::too_many_arguments)]
 fn payment_decision(
     txn: &RulesTxn,
     player: PlayerId,
+    anchor: Option<PaymentAnchor<Rules>>,
     cost: ManaCost,
     life: Option<Quantity>,
     source: Option<ObjectId>,
@@ -825,6 +830,7 @@ fn payment_decision(
         reason,
         candidates,
         Shape::Pay {
+            anchor,
             cost,
             life,
             pool,

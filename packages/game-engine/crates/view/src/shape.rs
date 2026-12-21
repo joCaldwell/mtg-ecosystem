@@ -6,10 +6,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::{Space, Viewer};
+
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Shape {
+#[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields, bound = "")]
+#[schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema")]
+pub enum Shape<S: Space = Viewer> {
     Pick {
         slots: Vec<Slot>,
         rules: Vec<JointRule>,
@@ -35,6 +38,10 @@ pub enum Shape {
         max: Option<Quantity>,
     },
     Pay {
+        /// What this payment is for, derived from the pending payment and never
+        /// saved. None only for a resolving entry that already left the stack.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor: Option<PaymentAnchor<S>>,
         cost: ManaCost,
         /// Life still due when this payment completes (CR 119.4, 601.2h).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -42,6 +49,70 @@ pub enum Shape {
         pool: ManaPool,
         step: PayStep,
     },
+}
+
+/// The one thing a mana payment belongs to, so advice and auto-pay apply
+/// only to the payment they were made for.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "anchor", rename_all = "snake_case", deny_unknown_fields, bound = "")]
+#[schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema")]
+pub enum PaymentAnchor<S: Space = Viewer> {
+    /// The spell or ability being put on the stack (CR 601.2g-h, 602.2b),
+    /// or the entry resolving (CR 608.2d, 118.12).
+    Stack { stack: S::Stack },
+    /// A special action (CR 116.2b, 709.5e) or a mana ability's own cost
+    /// (CR 605.3a): neither uses the stack.
+    Object { object: S::Object },
+    /// The cost to attack or block (CR 508.1h-j, 509.1d-f).
+    Declaration,
+}
+
+impl<S: Space> Shape<S> {
+    /// The same shape with its payment anchor moved to another space.
+    pub fn map_anchor<T: Space, E>(
+        self,
+        f: impl FnOnce(PaymentAnchor<S>) -> Result<PaymentAnchor<T>, E>,
+    ) -> Result<Shape<T>, E> {
+        Ok(match self {
+            Self::Pick { slots, rules } => Shape::Pick { slots, rules },
+            Self::Order { items, min, max } => Shape::Order { items, min, max },
+            Self::Distribute {
+                total,
+                buckets,
+                gates,
+                default_amounts,
+            } => Shape::Distribute {
+                total,
+                buckets,
+                gates,
+                default_amounts,
+            },
+            Self::CombatDistribute {
+                groups,
+                lethal,
+                default_amounts,
+            } => Shape::CombatDistribute {
+                groups,
+                lethal,
+                default_amounts,
+            },
+            Self::Number { min, max } => Shape::Number { min, max },
+            Self::Pay {
+                anchor,
+                cost,
+                life,
+                pool,
+                step,
+            } => Shape::Pay {
+                anchor: anchor.map(f).transpose()?,
+                cost,
+                life,
+                pool,
+                step,
+            },
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

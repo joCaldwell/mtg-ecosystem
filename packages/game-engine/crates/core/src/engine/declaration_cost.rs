@@ -557,6 +557,7 @@ fn declaration_payment_request(
     }
     txn.payment_decision(
         payment.player,
+        Some(PaymentAnchor::Declaration),
         payment.due(),
         Some(payment.life()),
         None,
