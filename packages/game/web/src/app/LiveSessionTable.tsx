@@ -49,12 +49,14 @@ const leave = (back: LiveBack | undefined) => back && { label: back.label, href:
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, images = textOnlyImages, tokenPrintings, requestFetch, account, back }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, images = textOnlyImages, tokenPrintings, requestFetch, account, back }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
    * input is off and the bar says it. A rules outcome the session read wins. */
   readonly stopped?: string | undefined;
+  /** The host ended the game for good: a question left open is not asked. */
+  readonly closed?: boolean;
   /** Where card images come from: the product's own origin, or text only. */
   readonly images?: CardImages;
   /** Same-origin token printings route; without it tokens stay bare. */
@@ -72,7 +74,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const interactive = stopped === undefined;
   const currentContext = session.commandContext();
   const observation = snapshot.read?.state.status === 'available' ? snapshot.read.state.observation : null;
-  const request = observation?.decision ?? null;
+  const request = closed ? null : observation?.decision ?? null;
   const coinPrompt = observation && request?.player === observation.view.viewer ? request.token : null;
   const [coinFeed, setCoinFeed] = useState<CoinFeed | null>(null);
   const coinScope = snapshot.read && observation ? JSON.stringify([snapshot.read.match_id, observation.view.viewer]) : null;
@@ -158,7 +160,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // Never reconstruct context in a completion callback. Keep the disabled draft
   // across transient reads; identity changes reset the table's draft synchronously.
   // A seat that has left, or a game with an outcome, asks nothing more.
-  const gone = ended || view?.players.some((p) => p.player === view.viewer && p.status === 'left');
+  const gone = ended || closed || view?.players.some((p) => p.player === view.viewer && p.status === 'left');
   // Out of the game, nothing is left to concede. A concession that ended the
   // game stops the session, so its command never reads as answered.
   if (gone && conceding) setConceding(null);
