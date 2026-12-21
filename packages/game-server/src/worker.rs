@@ -352,7 +352,7 @@ pub struct Worker {
     #[doc(hidden)]
     pub halted: bool,
     automation: Option<crate::policy::Seats>,
-    /// Mirror of `automation.seats` kept while `automate()` temporarily takes
+    /// The automated seats, kept while `automate()` temporarily takes
     /// `self.automation`, so automated seats defer stream delta encoding.
     automated_seats: [bool; 4],
     /// Ready seats' committed observations at `self.head.sequence`, reused by
@@ -1658,7 +1658,7 @@ impl Worker {
     }
     /// The seats this worker plays itself. Host configuration, set at start.
     pub fn set_automation(&mut self, seats: crate::policy::Seats) {
-        self.automated_seats = seats.automation.seats;
+        self.automated_seats = seats.automation.automated();
         self.automation = Some(seats);
     }
     fn observe_committed_seat(&self, seat: u8) -> Result<CommittedObservation, String> {

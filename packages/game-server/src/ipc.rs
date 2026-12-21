@@ -528,7 +528,7 @@ pub fn run_child(
     } else {
         Worker::recover(directory, catalog, match_id, Instant::now())?
     };
-    if automation.seats.iter().any(|seat| *seat) {
+    if automation.automated().contains(&true) {
         worker.set_automation(crate::policy::Seats::scripted(automation));
     }
     let mut input = io::stdin().lock();

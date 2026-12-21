@@ -97,11 +97,8 @@ pub(super) fn single_facts(board: &BoardStart, lookup: &Lookup<'_>) -> Vec<Board
         let at = At::Card(handle.clone());
         out.unless(handles.insert(handle), &at, Code::BadValue);
     }
-    for seat in (0..4).map(PlayerId) {
-        match board.player(seat) {
-            Some(player) => player_facts(&mut out, board, seat, player, lookup),
-            None => out.add(&At::Player(seat), Code::SeatUnused),
-        }
+    for (seat, player) in board.players() {
+        player_facts(&mut out, board, seat, player, lookup);
     }
     for permanent in &board.battlefield {
         permanent_facts(&mut out, board, permanent, lookup);

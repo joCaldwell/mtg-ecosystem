@@ -12,6 +12,19 @@ pub struct PlayerLastKnown {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) restricted_mana: Vec<RestrictedMana>,
 }
+impl PlayerLastKnown {
+    /// CR 800.4i: `row`'s last known information, for a seat with no cards.
+    pub(super) fn without_cards(row: &Player) -> Self {
+        Self {
+            life: row.life.clone(),
+            mana: row.mana.clone(),
+            restricted_mana: row.restricted_mana.clone(),
+            hand_count: 0,
+            graveyard: vec![],
+            devotion: vec![],
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExternalInput {
