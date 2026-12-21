@@ -889,7 +889,7 @@ fn trigger(
     vars: &VarIds,
 ) -> Result<TriggeredAbility, Failure> {
     // CR 603.8: a state trigger names no event to qualify.
-    if let ast::Trigger::State(state) = event.0 {
+    if let Some(state) = events::state(event.0) {
         return state_trigger(event.0, state, modifiers, effects, condition, block, vars);
     }
     let your_turn = match modifiers.during {
