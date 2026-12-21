@@ -1,18 +1,22 @@
 //! Worker-memory private stream pages, kept as the bytes `views::Encoded`
 //! serialised once. Durable storage keeps only each seat's latest publication
-//! per kind (`store::resume_publications`); this ring keeps the last `RECENT`
-//! entries per seat for event paging. A cursor older than the ring receives
-//! the latest publication of each kind (a full view), exactly as a resume does.
+//! per kind (`store::resume_publications`); this ring keeps each seat's newest
+//! entries, up to `RING_BYTES`, for event paging. A cursor older than the ring
+//! receives the latest publication of each kind (a full view), exactly as a
+//! resume does, and the table log loses the plays in between.
 use crate::protocol::{StreamEntry, StreamPage};
 use crate::views::{Encoded, LatestPayload, Staged, WirePayload};
 use mtg_core::CommittedObservation;
 use std::{collections::VecDeque, fmt::Write as _, sync::Arc};
 
-/// Entries kept per seat: more than one broker step publishes (up to 64
-/// automated answers, each a view for every seat), so a reader that polls
-/// between steps never falls behind the ring and loses a step's events.
-#[doc(hidden)]
-pub const RECENT: usize = 512;
+/// Entry bytes kept per seat. Bots keep playing once the human is out, and
+/// a seat's whole bot-only finish arrives faster than a reader pages it (a
+/// real one: 519 entries in 88 ms), so the ring holds a whole game's stream
+/// rather than a few steps: a 35-turn bot game is 1,391 entries, 1.3 MB.
+/// Charged at the wire size, or the full view's for a seat's deferred diffs.
+pub const RING_BYTES: usize = 8 * 1024 * 1024;
+/// Per-entry charge on top of its bytes, so tiny entries stay bounded too.
+const ENTRY_BYTES: usize = 64;
 /// Entries per page; `PAGE_BYTES` is the binding cap.
 pub(crate) const PAGE_ENTRIES: u32 = 64;
 /// Serialized entry bytes per page, so a page of full views stays inside one
@@ -43,15 +47,30 @@ impl Page {
 
 /// A sequence number and its full payload (materialized lazily if read).
 type Stamped = (u64, LatestPayload);
-type RingEntry = (u64, WirePayload);
+/// A cursor, its wire payload and its `RING_BYTES` charge.
+type RingEntry = (u64, WirePayload, usize);
 
-#[derive(Default)]
 #[doc(hidden)]
 pub struct Recent {
     entries: [VecDeque<RingEntry>; 4],
+    bytes: [usize; 4],
+    /// `RING_BYTES`; a test shrinks it.
+    #[doc(hidden)]
+    pub budget: usize,
     latest: [[Option<Stamped>; 3]; 4],
     /// Each seat's latest view, the base its next changes are computed from.
     views: [Option<CommittedObservation>; 4],
+}
+impl Default for Recent {
+    fn default() -> Self {
+        Self {
+            entries: Default::default(),
+            bytes: [0; 4],
+            budget: RING_BYTES,
+            latest: Default::default(),
+            views: Default::default(),
+        }
+    }
 }
 impl Recent {
     #[doc(hidden)]
@@ -88,12 +107,18 @@ impl Recent {
         Ok(())
     }
     fn push(&mut self, seat: usize, cursor: u64, publication: &Encoded) {
-        let ring = &mut self.entries[seat];
-        if ring.len() == RECENT {
-            ring.pop_front();
+        let charge = ENTRY_BYTES
+            + match &publication.wire {
+                WirePayload::Ready(bytes) => bytes.len(),
+                WirePayload::Lazy(lazy) => lazy.full.len(),
+            };
+        let (ring, bytes) = (&mut self.entries[seat], &mut self.bytes[seat]);
+        ring.push_back((cursor, publication.wire.clone(), charge));
+        *bytes += charge;
+        while *bytes > self.budget && ring.len() > 1 {
+            *bytes -= ring.pop_front().map_or(0, |(_, _, charge)| charge);
         }
         self.latest[seat][kind(publication.kind)] = Some((cursor, publication.latest.clone()));
-        ring.push_back((cursor, publication.wire.clone()));
     }
     fn latest(&self, seat: usize) -> Result<Vec<(u64, Arc<str>)>, String> {
         let mut rows: Vec<_> = self.latest[seat].iter().flatten().cloned().collect();
@@ -125,11 +150,10 @@ impl Recent {
         let index = usize::from(seat);
         let ring = &self.entries[index];
         let candidates: Vec<(u64, Arc<str>)> =
-            if ring.front().is_some_and(|(first, _)| *first <= after + 1) {
-                ring.iter()
-                    .filter(|(cursor, _)| *cursor > after)
+            if ring.front().is_some_and(|(first, ..)| *first <= after + 1) {
+                ring.range(ring.partition_point(|(cursor, ..)| *cursor <= after)..)
                     .take(limit as usize)
-                    .map(|(cursor, payload)| Ok((*cursor, payload.render()?)))
+                    .map(|(cursor, payload, _)| Ok((*cursor, payload.render()?)))
                     .collect::<Result<Vec<_>, String>>()?
             } else {
                 self.latest(index)?
