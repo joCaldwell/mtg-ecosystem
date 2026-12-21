@@ -10,10 +10,11 @@ export interface PlayContextValue {
   readonly selected: ReadonlySet<string>;
   readonly select: (ids: readonly string[], mode: 'replace' | 'toggle' | 'add') => void;
   /** Shows `card` in the preview, anchored at `element`. A `reference` (a
-   * name in text) never shows the card itself, so it always gets the preview. */
-  readonly hover: (card: PlayCard | null, element: HTMLElement | null, reference?: boolean) => void;
+   * name in text) never shows the card itself, so it always gets the preview.
+   * `covered`, an index of `card.covered`, shows that card large instead. */
+  readonly hover: (card: PlayCard | null, element: HTMLElement | null, reference?: boolean, covered?: number) => void;
   /** Shows `card` in the preview at once, as a click to inspect it. */
-  readonly inspect: (card: PlayCard, element: HTMLElement) => void;
+  readonly inspect: (card: PlayCard, element: HTMLElement, covered?: number) => void;
   readonly openMenu: (target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => void;
   /** Opens a pile's menu, when the host offers one. */
   readonly openPileMenu: (id: string, x: number, y: number, element: HTMLElement) => void;

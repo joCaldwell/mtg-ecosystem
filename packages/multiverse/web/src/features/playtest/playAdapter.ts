@@ -4,7 +4,7 @@ import type { LibraryAction } from "./LibraryPanel.tsx";
 import { damageBadge } from "@multiverse/game-ui/badges";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
-  COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, commanderTax, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, opponentsOf,
+  COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, commanderIn, commanderTax, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, opponentsOf,
   playerState, publicNames, seatId, seatName, seatOf, shownFaces,
   type CounterKind, type PlayerCounterKey,
 } from "./playModel.ts";
@@ -145,10 +145,12 @@ export interface TableHost {
   putBack?(ids: readonly string[]): void;
   /** Opens the mana chooser on a permanent. */
   addMana?(id: string): void;
+  /** Asks whether a permanent merges over or under another. */
+  askMerge?(id: string, into: string): void;
 }
 
 /** A pick on the table, started from a menu. */
-export type PlaytestPick = { readonly kind: "targets" | "attach"; readonly id: string } | { readonly kind: "control"; readonly ids: readonly string[] };
+export type PlaytestPick = { readonly kind: "targets" | "attach" | "merge"; readonly id: string } | { readonly kind: "control"; readonly ids: readonly string[] };
 
 /** A pick whose source is still where it started: a stack object's targets
  * while it is on the stack, the rest while a source is on the battlefield. */
@@ -536,12 +538,15 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     }
     if (onField && single) {
       if (host.pick) items.push({ id: "attach", label: "Attach to…", onSelect: () => host.pick!({ kind: "attach", id: single.id }) });
+      if (host.pick && host.askMerge) items.push({ id: "merge", label: "Merge with…", onSelect: () => host.pick!({ kind: "merge", id: single.id }) });
+      if (single.covered) items.push({ id: "split", label: "Split pile", onSelect: () => act({ type: "split", id: single.id }) });
       if (single.attached_to || single.attached_player !== undefined)
         items.push({ id: "detach", label: "Detach", onSelect: () => act({ type: "attach", id: single.id, host: null }) });
     }
-    if (single?.role === "commander") items.push({ id: "tax", label: "Commander tax", detail: `+${commanderTax(single)}`, items: [
-      { id: "tax-add", label: "Add a cast", keepOpen: true, onSelect: () => taxStep(single.id, 1) },
-      { id: "tax-remove", label: "Remove a cast", keepOpen: true, disabled: single.cast_count === 0, onSelect: () => taxStep(single.id, -1) },
+    const commander = single && commanderIn(f, single);
+    if (commander) items.push({ id: "tax", label: "Commander tax", detail: `+${commanderTax(commander)}`, items: [
+      { id: "tax-add", label: "Add a cast", keepOpen: true, onSelect: () => taxStep(commander.id, 1) },
+      { id: "tax-remove", label: "Remove a cast", keepOpen: true, disabled: commander.cast_count === 0, onSelect: () => taxStep(commander.id, -1) },
     ] });
     if (!zones.has("exile") && !objs.some((o) => o.token || o.ability))
       items.push({ id: "exile-down", label: "Exile face down", onSelect: () => moveTo(ids, "exile", undefined, undefined, undefined, true) });
@@ -678,13 +683,14 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     return handle !== picking && (zone === "battlefield" || zone === "stack" || zone === "graveyard" || (zone === "exile" && !f.objects[handle]!.face_down))
       ? { id: handle } : null;
   };
-  /** A table handle as a place that changes something for an attach or
+  /** A table handle as a place that changes something for an attach, merge or
    * control pick: not where the source already is, and no host that hangs
    * from the source (a cycle). */
   const placeOf = (handle: string): Target | null => {
     if (!pick || pick.kind === "targets") return null;
     const seat = seatOf(handle);
     if (pick.kind === "control") return seat !== null && inGame(seat) && pick.ids.some((id) => onBattlefield(id) && f.objects[id].controller !== seat) ? { seat } : null;
+    if (pick.kind === "merge") return handle !== pick.id && zoneOf(handle) === "battlefield" ? { id: handle } : null;
     const source = f.objects[pick.id]!;
     if (seat !== null) return inGame(seat) && source.attached_player !== seat ? { seat } : null;
     if (zoneOf(handle) !== "battlefield" || handle === source.attached_to) return null;
@@ -701,7 +707,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     },
     openDoor(id, half) { act({ type: "door", id, half: half ? "right" : "left", locked: false }); },
     candidate(handle) {
-      if (pick && pick.kind !== "targets") return placeOf(handle) ? { label: pick.kind === "attach" ? "Attach" : "Give control", picked: false } : null;
+      if (pick && pick.kind !== "targets") return placeOf(handle) ? { label: { attach: "Attach", merge: "Merge", control: "Give control" }[pick.kind], picked: false } : null;
       const t = picking ? targetOf(handle) : null;
       if (!t) return null;
       const picked = (f.objects[picking!].targets ?? []).some((x) => same(x, t));
@@ -713,6 +719,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         if (!place) return;
         host.pick!(null);
         if (pick.kind === "control") { if ("seat" in place) giveControl(pick.ids, place.seat); }
+        else if (pick.kind === "merge") { if ("id" in place) host.askMerge?.(pick.id, place.id); }
         else act("seat" in place ? { type: "attach", id: pick.id, host: null, player: place.seat } : { type: "attach", id: pick.id, host: place.id });
         return;
       }
