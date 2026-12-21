@@ -188,9 +188,11 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
 /// mana the cost's coloured symbols don't need, whichever colour the fixed
 /// rule spends first. CR 601.2h: a plan leaves the other costs payable and
 /// the seat's to choose, and delve, which changes the mana due, gets none.
+/// CR 118.3, 122.1: a land's counter is spent only when nothing else pays.
 #[test]
 fn payment_advice_pays_what_it_names() {
     let signet = record!("2fda4fe7-8b0c-489c-a000-6d358e614e34");
+    let vivid = &[record!("20b32052-f66f-4eb8-b56e-00d531907f19")][..];
     for (cards, board, steps, after) in [
         (
             &[
@@ -260,6 +262,18 @@ fn payment_advice_pays_what_it_names() {
             "any; 0B Myriad Landscape; 0B Plains*2",
             "act 0",
             "",
+        ),
+        (
+            vivid,
+            "any; 0H Vivid Marsh; 0H Grizzly Bears; 0B Swamp",
+            "land 0; to_main 1; to_main 0; chk ctr 0:charge=2; cast 1",
+            "chk ctr 0:charge=1",
+        ),
+        (
+            vivid,
+            "any; 0H Vivid Marsh; 0H Grizzly Bears; 0B Forest",
+            "land 0; to_main 1; to_main 0; cast 1",
+            "chk tap 0=y; chk ctr 0:charge=2",
         ),
     ] {
         let mut g = setup(cards, board);
