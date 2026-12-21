@@ -407,8 +407,10 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         is attached to), the stack count, the decision's marks, counters (the
         counter pills open the counter panel), other marks, then how many cards are attached,
         which peek out above it anyway. A
-        token is a small mark in the top-left corner's notch. */}
+        token is a small mark in the top-right corner's notch; a card another
+        seat owns, a dot in that seat's colour in the top-left corner. */}
     {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
+    {card.owner && !edge && <span className={styles.owner} style={{ '--game-owner': `var(--game-seat-${card.owner.tone})` } as CSSProperties} aria-hidden="true" />}
     {((edge && stats) || aim || tucked.length > 0 || ids.length > 1 || marks.length > 0 || effects.length > 0 || counters.length > 0) && <div className={styles.badges} data-play-badges="" data-above={stats && !edge ? '' : undefined} ref={badgesRef}>
       {edge && statsPill}
       {aim}

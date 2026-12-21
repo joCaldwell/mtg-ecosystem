@@ -1,0 +1,271 @@
+import { useRef, useState } from 'react';
+import type { PlayCard, PlayFace, TableMenuItem } from '@multiverse/game-ui';
+import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
+import type { PilotPass } from '../../decisions/payment.ts';
+import { DECLARE_LABELS, pausedLabel, sameKey, stepName, toggleStop, yieldLabel, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { offeredPass, seatHandle } from '../../decisions/table-choice.ts';
+import { decisionImage, type LiveTableModel, type PrintedSource, type TokenNamed, type View } from '../../presentation/live-play.ts';
+import type { LiveDecisionDraft } from '../../session/live-decision.ts';
+import type { TrailStep } from '../../session/read-state.ts';
+import { othersChoice, waitingTitle } from './choosing.ts';
+import type { LivePassed, LivePrimary } from './LiveBar.tsx';
+import { livePicture, liveThumb } from './live-media.tsx';
+import { lastStacked, sourceName, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
+import type { LiveAutopilot } from './use-live-autopilot.ts';
+
+const NO_TRAIL: readonly TrailStep[] = [];
+
+interface RuleDraft {
+  readonly whose: RuleWhose;
+  readonly stopIfTargeted: boolean;
+  readonly keep: 'game' | 'every';
+}
+const WHOSE = [{ value: 'anyone', label: "Anyone's" }, { value: 'opponents', label: "Opponents'" }, { value: 'mine', label: 'Mine' }] as const;
+const KEEP = [{ value: 'game', label: 'This game' }, { value: 'every', label: 'Every game' }] as const;
+const WHOSE_WORDS: Record<RuleWhose, string> = { anyone: "anyone's", opponents: "opponents'", mine: 'mine' };
+
+/** One line of what the host passed this turn: by its cause, counted. */
+interface PassEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly sub: string;
+  /** The object's picture as it was passed: it has usually left since. */
+  readonly image: string | null;
+  readonly times: number;
+  /** Passed by a yield: counted while one holds. */
+  readonly yielded: boolean;
+  /** A rule's key: Remove drops the rule. */
+  readonly rule?: TriggerKey;
+  /** A step without a stop: Stop here adds it. */
+  readonly stop?: { readonly side: 'own' | 'others'; readonly step: StopStep };
+}
+
+/** Names a log line needs from the table: a rule's, an object's, the
+ * picture and the turn's owner. */
+interface PassNames {
+  readonly name: (key: TriggerKey, object?: string | null) => string;
+  readonly object: (id: string) => string | undefined;
+  readonly until: (id: string) => string | undefined;
+  readonly image: (pass: PilotPass) => string | null | undefined;
+  readonly owner: string;
+}
+
+function passEntry(pass: PilotPass, index: number, names: PassNames): PassEntry {
+  const why = pass.why;
+  const base = { id: `${index}`, image: pass.object ? names.image(pass) ?? null : null, times: pass.times, yielded: why.kind === 'yield' };
+  if (why.kind === 'rule') return { ...base, name: names.name(why.key), sub: `Always pass, ${WHOSE_WORDS[why.whose]}`, rule: why.key };
+  if (why.kind === 'declare') return { ...base, image: null, name: why.attack ? 'No attacks' : 'No blocks',
+    sub: why.why === 'none' ? (why.attack ? 'Nothing can attack' : 'Nothing can block') : DECLARE_LABELS[why.why],
+    ...(why.why === 'stops' ? { stop: { side: 'own', step: 'declare_attackers' } as const } : {}) };
+  const name = pass.object ? names.object(pass.object) ?? 'Stack object' : `${names.owner}, ${stepName(pass.step)}`;
+  if (why.kind === 'yield') {
+    const until = why.until;
+    const held: PriorityYield = until.kind === 'object' ? { ...until, name: names.until(until.id) ?? 'this object' }
+      : until.kind === 'run' ? { ...until, name: names.name(until.key, pass.object) } : until;
+    return { ...base, name, sub: yieldLabel(held).replace(/^Passing until/, 'Until') };
+  }
+  if (why.kind === 'own') return { ...base, name, sub: 'Yours' };
+  if (why.kind === 'announce') return { ...base, name, sub: 'Only payable cost' };
+  const sub = why.kind === 'step' ? 'No stop' : why.kind === 'idle' ? 'Nothing to play' : 'No attack on you';
+  return { ...base, name, sub, ...(why.kind === 'step' ? { stop: { side: pass.own ? 'own' : 'others', step: pass.step as StopStep } } : {}) };
+}
+
+export interface LiveBarInput {
+  readonly model: LiveTableModel;
+  readonly view: View;
+  readonly request: DecisionRequest | null;
+  readonly asked: DecisionRequest | null;
+  readonly draft: LiveDecisionDraft | null;
+  readonly binding: DecisionBinding | null;
+  readonly current: boolean;
+  readonly catching: boolean;
+  readonly over: string | null;
+  readonly requestKey: string;
+  readonly stops: PriorityStops;
+  readonly onStopsChange: (stops: PriorityStops) => void;
+  readonly rules: TableRules;
+  readonly onRulesChange?: ((rules: TableRules) => void) | undefined;
+  readonly printed: ReadonlyMap<string, PrintedSource>;
+  readonly tokenSource?: ((named: TokenNamed) => PlayFace | null) | undefined;
+  readonly cardAt: (id: string) => PlayCard | undefined;
+  readonly chipNames: ReadonlyMap<string, string>;
+  readonly seatName: (player: number) => string;
+  readonly beats?: LiveBeats | undefined;
+  readonly beat: { readonly hurried: boolean; readonly skip: () => void; readonly pending: ReadonlySet<string> };
+  readonly move: Move | null;
+  readonly declaring: boolean;
+  readonly paymentRunning: boolean;
+  readonly autopilot: LiveAutopilot;
+  readonly onHold: () => void;
+}
+
+/** Top bar status (`LivePrimary`, stop/valve notice, ↷ passed chip, combat
+ * step flags) and the stack object context menu. */
+export function useLiveBar({
+  model, view, request, asked, draft, binding, current, catching, over, requestKey,
+  stops, onStopsChange, rules, onRulesChange, printed, tokenSource, cardAt, chipNames, seatName,
+  beats, beat, move, declaring, paymentRunning, autopilot, onHold,
+}: LiveBarInput) {
+  const {
+    yields, setYields, ruleList, pilotStatus, verdict, askState, passIndex, forcing, passing, skipping,
+    passes, stackIds, stackKeys, ruleName, passNow, saveRule, removeRule, takeYield, offers, canYield,
+  } = autopilot;
+
+  // A stack object's own menu (its ⋯ or right-click): pass until it leaves,
+  // and Always pass for a trigger that can be keyed.
+  const [stackMenu, setStackMenu] = useState<{ readonly id: string; readonly anchor: HTMLElement; readonly draft: RuleDraft } | null>(null);
+  const stackEnter = useRef<'first' | 'last' | null>(null);
+  const stackEntry = (id: string) => view.stack.find((e) => (e.handle ?? e.spell) === id);
+  const stackKey = (id: string) => stackKeys?.[stackIds.indexOf(id)] ?? null;
+  const stackItems = (): TableMenuItem[] => {
+    if (!stackMenu) return [];
+    const { id, draft: ruleDraft } = stackMenu;
+    const key = onRulesChange ? stackKey(id) : null, card = cardAt(id), entry = stackEntry(id);
+    const saved = key && ruleList.find((r) => sameKey(r.key, key));
+    const set = (next: Partial<RuleDraft>) => setStackMenu({ ...stackMenu, draft: { ...ruleDraft, ...next } });
+    const oracle = entry?.triggered?.oracle_id ?? null;
+    return [
+      ...(canYield ? [{ kind: 'action', id: 'until', label: 'Pass until it leaves the stack', keys: ['O'],
+        onSelect: () => takeYield({ kind: 'object', id, name: sourceName(card?.face.name) ?? 'This object', covers: stackIds }) } as const] : []),
+      ...(canYield && key ? [{ kind: 'separator', id: 'line' } as const] : []),
+      ...(key ? [
+        { kind: 'heading', id: 'always', label: 'Always pass this trigger' } as const,
+        { kind: 'text', id: 'name', label: ruleName(key, card), media: liveThumb(cardAt, printed, id, oracle) } as const,
+        { kind: 'radio', id: 'whose', label: 'Whose', value: ruleDraft.whose, options: WHOSE, onChange: (v: string) => set({ whose: v as RuleWhose }) } as const,
+        { kind: 'switch', id: 'targeted', label: 'Stop if it targets me', checked: ruleDraft.stopIfTargeted,
+          onToggle: () => set({ stopIfTargeted: !ruleDraft.stopIfTargeted }) } as const,
+        { kind: 'radio', id: 'keep', label: 'Keep for', value: ruleDraft.keep, options: KEEP, onChange: (v: string) => set({ keep: v as RuleDraft['keep'] }) } as const,
+        { kind: 'button', id: 'save', label: saved ? 'Save' : 'Always pass',
+          onSelect: () => saveRule({ key, name: ruleName(key, card), whose: ruleDraft.whose, stopIfTargeted: ruleDraft.stopIfTargeted }, ruleDraft.keep) } as const,
+      ] : []),
+    ];
+  };
+  const openStackMenu = (id: string, anchor: HTMLElement) => {
+    const key = stackKey(id);
+    const saved = key ? rules.game.find((r) => sameKey(r.key, key)) : undefined;
+    const every = key ? rules.every.find((r) => sameKey(r.key, key)) : undefined;
+    const rule = saved ?? every;
+    stackEnter.current = anchor.matches(':focus-visible') ? 'first' : null;
+    setStackMenu({ id, anchor, draft: rule ? { whose: rule.whose, stopIfTargeted: rule.stopIfTargeted, keep: saved ? 'game' : 'every' }
+      : { whose: 'anyone', stopIfTargeted: true, keep: 'game' } });
+  };
+  // The menu closes once its object has left the stack.
+  if (stackMenu && !stackEntry(stackMenu.id)) setStackMenu(null);
+  const stackMenuAdapter = {
+    has: (id: string) => !!stackEntry(id) && (canYield || (!!onRulesChange && stackKey(id) !== null)),
+    open: openStackMenu,
+  };
+
+  // The bar's middle: Pass while a priority decision is open, a yield in
+  // force, or what the table waits on.
+  const held = yields.at(-1);
+  const yieldPrimary = held ? { kind: 'yield', held, onCancel: () => setYields(yields.filter((other) => other !== held)) } as const : null;
+  const waiting = !request || forcing || (!asked && !catching);
+  // Another seat holds priority or owes a public decision: the bar names it and takes its colour.
+  const choosing = othersChoice(view, chipNames);
+  // A finished match waits on nobody.
+  const acting = !waiting || view.setup || over !== null ? null
+    : view.priority !== null ? (view.priority === view.viewer ? null : view.priority)
+    : choosing ? choosing.chooser : null;
+  const seatOf = (player: number) => model.opponents?.find((seat) => seat.id === seatHandle(player));
+  const actingSeat = acting === null ? undefined : seatOf(acting);
+  // A held yield stays in the bar while it answers priority for the player,
+  // its pass in flight included.
+  const priorityAsked = !!asked && offeredPass(asked) !== null;
+  const holding = !!yieldPrimary && (waiting || !draft || !binding || (priorityAsked && (passing || askState === 'sent' || !current)));
+  const primary: LivePrimary = over !== null ? { kind: 'status', text: <b>{over}</b> }
+    : holding ? yieldPrimary! : waiting ? (actingSeat
+      ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1,
+        title: declaring ? undefined : choosing ? `${actingSeat.name} is ${choosing.doing}` : `${actingSeat.name} has priority`,
+        // The seat's chip names its commander.
+        text: <><b>{actingSeat.name}</b> is {declaring ? 'declaring attackers' : choosing?.doing ?? 'deciding'}</> }
+      : { kind: 'status', busy: true, text: waitingTitle(view, chipNames) })
+    : paymentRunning ? { kind: 'status', busy: true, text: 'Auto-paying' }
+    : skipping ? { kind: 'status', busy: true, text: request.reason.reason === 'attackers' ? 'No attacks' : 'No blocks' }
+    : passing || move?.to === 'pass' || askState === 'sent' ? { kind: 'status', busy: true, text: 'Passing' }
+    : catching ? offeredPass(request) !== null ? { kind: 'pass', id: requestKey, ...passes, disabled: false, onPass: onHold, offers: [] }
+      : { kind: 'status', busy: true, text: 'Your move', move: requestKey }
+    : passIndex !== null ? { kind: 'pass', id: requestKey, ...passes, disabled: !current,
+      // While what led here plays, a click shows it to its end first.
+      onPass: beat.hurried ? beat.skip : () => passNow(), offers }
+    : { kind: 'status', busy: !current, text: 'Your move', move: requestKey };
+
+  // Why the host stopped here, in the slot beside the primary: the safety
+  // valve (something targets the viewer or theirs) or the viewer's own stop,
+  // named by its step ("Upkeep stop").
+  const why = verdict?.verdict === 'stop' ? verdict.why : null;
+  const turnPasses = (pilotStatus?.passed ?? []).filter((p) => p.turn === view.turn.number);
+  // A passed object has usually left: its pass names its printed card then, or its token source.
+  const passedSource = (pass: PilotPass | undefined) => pass && (pass.oracle ? printed.get(pass.oracle) : tokenSource?.(pass));
+  const passedName = (object: string) => sourceName(cardAt(object)?.face.name)
+    ?? passedSource(turnPasses.find((p) => p.object === object))?.name;
+  /** An object a pass waited out, as the stack last showed it when it was never itself passed. */
+  const waitedName = (object: string) => passedName(object) ?? sourceName(lastStacked(beats, object)?.face.name);
+  const passedImage = (pass: PilotPass) => decisionImage(pass.object ? cardAt(pass.object) : undefined, passedSource(pass));
+  // A stop the stack emptied back into: the object the host passed last in
+  // this step, once its departure is the latest thing that happened and has
+  // played, as fresh priority follows its resolution (CR 117.3b).
+  const lastPassed = !view.stack.length ? turnPasses.filter((p) => p.object && p.step === view.turn.step).at(-1) : undefined;
+  const latest = (beats?.trail ?? NO_TRAIL).filter((step) => step.events?.length).at(-1)?.events;
+  const stopAfter = lastPassed && !beat.pending.has(lastPassed.object!)
+    && latest?.some((e) => e.kind === 'departed' && e.handle === lastPassed.object) && {
+    name: passedName(lastPassed.object!) ?? 'Stack object',
+    image: passedImage(lastPassed) };
+  // The valve names a yield it paused (the latest), small above "→ what it
+  // targets", in place of the image, so both lines fit a 1024 px bar.
+  const paused = why?.kind === 'valve' ? why.paused.at(-1) : undefined;
+  const head = paused && pausedLabel(paused);
+  const target = why?.kind === 'valve' && why.objects.length ? sourceName(cardAt(why.objects[0]!)?.face.name) ?? 'permanent' : null;
+  // Short of room the notice says less, never cut: a name to its first
+  // part ("Maja"), then none beside its image; its title keeps it whole.
+  const first = target?.split(',')[0];
+  const fewer = (lead: string, last: string) => [...first !== target ? [`${lead}${first}`] : [], last];
+  const stopWords = `${stepName(view.turn.step)} stop`;
+  const notice = why?.kind === 'valve' ? target
+    ? head ? { head, text: `→ ${target}`, shorter: fewer('→ ', '→ yours'), title: `${head}: targets your ${target}` }
+      : { text: `Targets your ${target}`, shorter: fewer('Targets your ', 'Targets yours'), media: liveThumb(cardAt, printed, why.objects[0], null) }
+    : why.player ? head ? { head, text: '→ you', title: `${head}: targets you` } : { text: 'Targets you' } : null
+    : why?.kind === 'stop' ? stopAfter ? { text: `${stopWords} · after ${stopAfter.name}`, shorter: [stopWords], media: livePicture(stopAfter.image), quiet: true }
+      : { text: stopWords, quiet: true } : null;
+  // The bar counts a pass once its object's beat has played; a rule's
+  // merged entry keeps its earlier passes meanwhile.
+  const turnLog = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []).map((p, i) => passEntry(p, i, {
+    name: (key, object) => ruleList.find((r) => sameKey(r.key, key))?.name ?? ruleName(key, undefined, object ? passedName(object) : undefined),
+    object: passedName, until: waitedName, image: passedImage,
+    owner: seatName(view.turn_owner) }));
+  const last = turnLog.at(-1);
+  const passed: LivePassed | null = yields.length || last ? {
+    running: yields.length ? turnLog.reduce((n, e) => n + (e.yielded ? e.times : 0), 0) : null,
+    total: turnLog.reduce((n, e) => n + e.times, 0),
+    last: last ? { name: last.name, media: livePicture(last.image), times: last.times, title: last.sub } : null,
+    entries: [...turnLog].reverse().map((e) => ({ id: e.id, name: e.times > 1 ? `${e.name} ×${e.times}` : e.name, sub: e.sub,
+      media: livePicture(e.image), action: e.rule ? { label: 'Remove', run: () => removeRule(e.rule!) }
+        : e.stop && !stops[e.stop.side].includes(e.stop.step) ? { label: 'Stop here', run: () => onStopsChange(toggleStop(stops, e.stop!.side, e.stop!.step)) }
+        : undefined })),
+  } : null;
+
+  const owner = view.turn_owner === view.viewer ? null : seatOf(view.turn_owner);
+  const ownerLabel = view.setup ? 'Opening hands' : owner ? `${owner.name}'s turn` : view.turn_owner === view.viewer ? 'Your turn' : `Seat ${view.turn_owner + 1}'s turn`;
+  // A combat has first-strike damage only once core reaches it (CR 510.4);
+  // a turn can have several combats (CR 500.8), so this keys by combat.
+  const combats = view.turn.schedule.begun.filter((p) => p.phase === 'combat').length;
+  const combatKey = `${view.turn.number}:${combats}`;
+  // A combat is ahead if one was added, or the printed combat hasn't begun.
+  const printedPhase = view.turn.schedule.begun.filter((p) => !p.added).at(-1)?.phase;
+  const combatToCome = view.turn.schedule.to_come.includes('combat') || printedPhase === 'beginning' || printedPhase === 'precombat_main';
+  const [firstStrike, setFirstStrike] = useState<string | null>(null);
+  if (view.turn.step === 'first_strike_damage' && firstStrike !== combatKey) setFirstStrike(combatKey);
+
+  return {
+    primary, holding, yieldPrimary, acting, notice, passed, ownerLabel,
+    combats, combatToCome, firstStrike: firstStrike === combatKey,
+    stackMenuAdapter,
+    stackMenuOpen: stackMenu !== null,
+    stackMenuAnchor: stackMenu?.anchor ?? null,
+    stackEnter,
+    closeStackMenu: () => setStackMenu(null),
+    stackItems,
+  };
+}
+
+export type LiveBarState = ReturnType<typeof useLiveBar>;

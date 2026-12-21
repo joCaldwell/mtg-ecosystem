@@ -1,0 +1,271 @@
+//! Player-reference resolution inside the block walker.
+use super::*;
+
+impl Walker<'_> {
+    /// Account a player reference at `path`. Returns `Ok(true)` when the
+    /// caller should return early without walking the player node's children.
+    pub(super) fn player_reference(&mut self, path: &str, printed: &str, you: You) -> Proof<bool> {
+        use ast::{AbilityNode, ObjectRef, PlayerRef as P};
+
+        let tree = self.tree;
+        let Some(player) = self.paths.player(path) else {
+            return Err(Decline(format!("player:{printed}")));
+        };
+        let in_trigger = event_mention(path);
+        match player {
+            P::You(_) => {
+                let you = controller(you);
+                self.refer(path.to_owned(), you);
+            }
+            P::TargetPlayer(_) | P::TargetOpponent(_) => {
+                let slot = self.target(path)?;
+                self.refer(path.to_owned(), target_ref(slot));
+                self.named.push((Named::Player, path.to_owned()));
+                self.player_row(path, Ok(Candidate::Named(target_ref(slot))));
+            }
+            // CR 608.2c: "the owner of target permanent" is one player
+            // a later "that player" or "they" may name.
+            P::Controller(_) | P::Owner(_)
+                if !in_trigger
+                    && matches!(
+                        self.paths.object(&format!("{path}/of")),
+                        Some(ObjectRef::Target(_))
+                    ) =>
+            {
+                self.evaluated(path.to_owned());
+                let relation = if matches!(player, P::Owner(_)) {
+                    PlayerRelation::Owner
+                } else {
+                    PlayerRelation::Controller
+                };
+                let slot = self.target(&format!("{path}/of"))?;
+                self.player_row(path, Ok(Candidate::Related(relation, target_ref(slot))));
+            }
+            // CR 608.2c-d: "choose an opponent" binds the player that the
+            // following instructions name.
+            P::AnOpponent(_)
+                if path.strip_suffix("/what").is_some_and(|step| {
+                    self.paths
+                        .effect(step)
+                        .is_some_and(admission::opponent_choice)
+                }) =>
+            {
+                self.evaluated(path.to_owned());
+                self.player_row(path, Ok(Candidate::Named(bound_var(path))));
+            }
+            // CR 608.2c: a player chosen or evaluated as the
+            // instruction resolves needs a bound variable; a trigger's
+            // player other than its event's has no accounted role.
+            P::APlayer(_) | P::AnOpponent(_) | P::Controller(_) | P::Owner(_) => {
+                self.evaluated(path.to_owned());
+                let code = if in_trigger {
+                    "ref:unrepresented"
+                } else {
+                    "ref:evaluated"
+                };
+                self.player_row(path, Err(code));
+            }
+            // A member of the group an instruction evaluates is in
+            // scope only within that instruction.
+            P::EachOpponent(_) | P::EachPlayer(_) => {
+                self.evaluated(path.to_owned());
+                if !path.strip_suffix("/base").is_some_and(|set| {
+                    self.player_rows
+                        .iter()
+                        .any(|row| row.member && row.at == set)
+                }) {
+                    self.member_row(path);
+                }
+            }
+            P::EachOpponentOf(_) => {
+                self.evaluated(path.to_owned());
+                self.member_row(path);
+            }
+            P::Group(group) if listed_player_group(group) => {
+                self.evaluated(path.to_owned());
+                self.member_row(path);
+            }
+            // CR 502.3: "each other player's untap step" is every player
+            // but the static's controller, fixed by the typed untap
+            // static; its "you" is the static's controller.
+            P::Filtered(filtered)
+                if filtered.random.is_none()
+                    && matches!(*filtered.base, P::EachPlayer(_))
+                    && crate::operands::player_filter_fields(&filtered.filter) == ["otherThan"]
+                    && matches!(filtered.filter.other_than.as_deref(), Some(P::You(_)))
+                    && path.strip_suffix("/step/owner").is_some_and(|effect| {
+                        tree.nodes(effect).any(|node| {
+                            matches!(
+                                node,
+                                AbilityNode::StaticEffect(ast::StaticEffect::UntapDuringStep(_))
+                            )
+                        })
+                    }) =>
+            {
+                self.evaluated(path.to_owned());
+                self.evaluated(format!("{path}/base"));
+                self.refer(format!("{path}/filter/otherThan"), controller(you));
+                return Ok(true);
+            }
+            // Its base and filter are the phrase itself: each player,
+            // less the controller.
+            player if each_other_player(player) => {
+                self.evaluated(path.to_owned());
+                self.evaluated(format!("{path}/base"));
+                self.member_row(path);
+                return Ok(true);
+            }
+            // CR 608.2c: resolved once every mention is recorded.
+            P::They(_) => self.player_anaphor(path, Pronoun::Personal),
+            // CR 608.2c: "that player" in the pool of a choice `for`
+            // each player is the member it is made for.
+            P::ThatPlayer(_)
+                if let Some(step) = step_of(path)
+                    && matches!(self.paths.effect(step),
+                        Some(ast::Effect::ChooseObject(choice)) if choice.r#for.is_some()) =>
+            {
+                self.refer(path.to_owned(), bound_var(&format!("{step}/for")));
+            }
+            P::ThatPlayer(_) | P::ThePlayer(_) => {
+                self.player_anaphor(path, Pronoun::Demonstrative);
+            }
+            // CR 506.2, 508.5: this explicit role belongs to the
+            // creature in the attack event, or a static's own source.
+            P::DefendingPlayer(_) => {
+                use mtg_contracts::kir::EventPlayerRole as Role;
+                let candidate = match (self.kind, self.trigger) {
+                    (
+                        "triggered",
+                        Some(
+                            ast::Trigger::Attacks(_)
+                            | ast::Trigger::AttacksAndIsntBlocked(_)
+                            | ast::Trigger::BecomesBlocked(_),
+                        ),
+                    ) if !self.grouped => {
+                        Candidate::Named(kernel_player_ref(Role::DefendingPlayer))
+                    }
+                    ("triggered", Some(ast::Trigger::PlayerAttacks(attack)))
+                        if attack.per == ast::TriggerPlayerAttacksPer::Attacker =>
+                    {
+                        Candidate::Named(kernel_player_ref(Role::DefendingPlayer))
+                    }
+                    ("static", _) => Candidate::Related(PlayerRelation::Defending, source()),
+                    _ => return Err(no("player:defending-player")),
+                };
+                match &candidate {
+                    Candidate::Named(player) => self.refer(path.to_owned(), player.clone()),
+                    Candidate::Related(relation, of) => {
+                        self.derive(path.to_owned(), *relation, of.clone());
+                    }
+                }
+                self.player_row(path, Ok(candidate));
+            }
+            P::AttackingPlayer(_) if !in_trigger => {
+                let player =
+                    kernel_player_ref(mtg_contracts::kir::EventPlayerRole::AttackingPlayer);
+                if !self.player_rows.iter().any(|row| {
+                    event_mention(&row.at) && row.named == Ok(Candidate::Named(player.clone()))
+                }) {
+                    return Err(no("player:attacking-player"));
+                }
+                self.refer(path.to_owned(), player);
+            }
+            // CR 508.3: these complete player filters are read by the
+            // defender matcher, independently of a body player's scope.
+            P::EnchantedPlayer(_)
+                if in_trigger
+                    || (self.kind == "static" && path.ends_with("/filter/controlledBy")) =>
+            {
+                self.evaluated(path.to_owned())
+            }
+            P::Filtered(_)
+                if matches!(
+                    self.trigger,
+                    Some(ast::Trigger::Attacks(_) | ast::Trigger::PlayerAttacks(_))
+                ) && (path == "/trigger/whom" || path.starts_with("/trigger/whom/"))
+                    && super::super::events::attack_player(player).is_some() =>
+            {
+                self.evaluated(path.to_owned());
+            }
+            P::Filtered(filtered)
+                if let Some(read) = crate::rules::card_result::player_result_read(filtered) =>
+            {
+                let prior = self.player_result_antecedent(path, filtered, read)?;
+                self.refer(path.to_owned(), step_result(prior, StepResultRole::Player));
+            }
+            // CR 102.2-102.3, 608.2h: the players a count reads, each by
+            // its own measure; the base and filter are walked as members.
+            P::Filtered(_)
+                if path.strip_suffix("/of").is_some_and(|count| {
+                    tree.nodes(count).any(|node| {
+                        matches!(node, AbilityNode::Amount(ast::Amount::PlayerCount(_)))
+                    })
+                }) =>
+            {
+                self.evaluated(path.to_owned());
+            }
+            // CR 608.2c/h: the subject or damage recipient binds one
+            // member. Walk its filter too, including any target slot.
+            P::Filtered(group)
+                if !in_trigger
+                    && path.starts_with("/effects/")
+                    && (path
+                        .strip_suffix("/who")
+                        .is_some_and(|p| self.paths.effect(p).is_some())
+                        || path.strip_suffix("/to/ref").is_some_and(|p| {
+                            matches!(self.paths.effect(p), Some(ast::Effect::Damage(_)))
+                        })) =>
+            {
+                if group.random.is_some() {
+                    return Err(no("player:random"));
+                }
+                let fields = crate::operands::player_filter_fields(&group.filter);
+                if !matches!(group.base.as_ref(), P::EachPlayer(_) | P::EachOpponent(_)) {
+                    return Err(no("player:filtered:base"));
+                }
+                match fields.as_slice() {
+                    ["controls" | "handSize" | "counterConstraints" | "otherThan"] => {}
+                    ["other"]
+                        if matches!(group.base.as_ref(), P::EachOpponent(_))
+                            && matches!(self.trigger, Some(ast::Trigger::DealsDamage(d)) if super::super::events::damage_to_opponent(d)) =>
+                        {}
+                    _ if super::super::reads_player_history(&group.filter) => {}
+                    _ => return Err(Decline(format!("player:filtered:{}", fields.join("+")))),
+                }
+                self.evaluated(path.to_owned());
+                self.member_row(path);
+            }
+            // Located boundaries, each with its owner: other filtered
+            // groups, "those players" and "a player" groups
+            // (CAP-5 PRs 3 and 5); the chosen player, "any one of" and
+            // "a player of choice" (S2); the enchanted player (S4); the
+            // attacking player (S3); an event's player in a replacement
+            // or prevention (S5); the monarch and the initiative
+            // (designations); "your team" (CR 102.3-102.4); "that player
+            // or that permanent's controller" (a union of sorts); the
+            // active player and a definite player (no accounted role).
+            P::Filtered(_)
+            | P::ThosePlayers(_)
+            | P::Group(_)
+            | P::ChosenPlayer(_)
+            | P::AnyOneOf(_)
+            | P::PlayerOfChoice(_)
+            | P::EnchantedPlayer(_)
+            | P::AttackingPlayer(_)
+            | P::ReplacementEventPlayer(_)
+            | P::PreventionEventPlayer(_)
+            | P::TheMonarch(_)
+            | P::TheInitiativeHolder(_)
+            | P::YourTeam(_)
+            | P::ThatPlayerOrController(_)
+            | P::ActivePlayer(_)
+            | P::InDirection(_) => return Err(Decline(format!("player:{printed}"))),
+            // A definite player whose tie a player breaks by choice.
+            P::Definite(definite) if definite.tie_chooser.is_some() => {
+                return Err(no("extremum:tie-choice"));
+            }
+            P::Definite(_) => return Err(Decline(format!("player:{printed}"))),
+        }
+        Ok(false)
+    }
+}
