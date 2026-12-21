@@ -1,6 +1,9 @@
 //! Objects chosen for each player in APNAP order, then the instruction
 //! performed once on them or on the rest. CR 101.4, 101.4b, 608.2c-d.
-use mtg_core::testkit::{Game, GameTestkit, assert_recoverable_pending};
+use mtg_contracts::kir::CombatRequirement;
+use mtg_core::testkit::{
+    CardId, Game, GameTestkit, PlayerId, ResolvedEffectKind, assert_recoverable_pending,
+};
 use mtg_witness::{check, exec, record, setup};
 
 const TRAGIC: &str = record!("8a29bd35-33ef-4317-9fe5-8aaff5d7d64d");
@@ -139,14 +142,56 @@ fn promise_of_loyalty_binds_each_kept_creature_while_it_has_its_counter() {
         "any; 0H Promise of Loyalty; 0B Plains*5; 0B Grizzly Bears*2; 1B Grizzly Bears*2; \
          1B Swamp*2; 1H Vampire Hexmage; 0B Mu Yanling, Celestial Wind",
     );
-    exec(&mut g, "play 0 pay=1..=5 prio; pass 4; req; chk offer_objs=6,7; pickc 6; req");
+    exec(
+        &mut g,
+        "play 0 pay=1..=5 prio; pass 4; req; chk offer_objs=6,7; pickc 6; req",
+    );
     check(&g, "offer_objs=8,9");
     assert_recoverable_pending(&g);
     exec(&mut g, "pickc 9; settle; chk ctr 6:vow=1; chk ctr 9:vow=1");
     check(&g, "zone 6=B; zone 7=G0; zone 8=G1; zone 9=B");
-    exec(&mut g, "to_turn 1; to Attackers; restore; chk no_offer=p0; chk no_offer=13");
-    exec(&mut g, "atk 9->2; to Main2; chk life 2=38; play 12 pay=10,11 check");
+    // A saved restriction names its caster and an object not named before,
+    // which still has its counter.
+    let ours = g.state.rules.effects[0].clone();
+    let forge = |edit: &dyn Fn(&mut Game)| {
+        let mut forged = g.fork();
+        edit(&mut forged);
+        forged.validate_state().is_ok()
+    };
+    let twice = forge(&|g| {
+        let theirs = &mut g.state.rules.effects[1];
+        theirs.kind = ours.kind.clone();
+        theirs.target_handles = ours.target_handles.clone();
+    });
+    let elsewhere = forge(&|g| {
+        if let ResolvedEffectKind::CombatProhibition {
+            restriction: CombatRequirement::CantAttackPlayer { player, .. },
+            ..
+        } = &mut g.state.rules.effects[1].kind
+        {
+            *player = PlayerId(2);
+        }
+    });
+    let bare = forge(&|g| {
+        let kept = g.state.rules.objects.get_mut(&CardId(9)).unwrap();
+        kept.counters.clear();
+    });
+    assert_eq!([twice, elsewhere, bare], [false; 3]);
+    exec(
+        &mut g,
+        "to_turn 1; to Attackers; restore; chk no_offer=p0; chk no_offer=13",
+    );
+    exec(
+        &mut g,
+        "atk 9->2; to Main2; chk life 2=38; play 12 pay=10,11 check",
+    );
     // Without its counter the creature attacks you and your planeswalkers.
-    exec(&mut g, "use 12 t=9; settle; chk ctr 9:vow=0; to_turn 1; to Attackers; restore");
-    exec(&mut g, "chk has_offer=p0; chk has_offer=13; atk 9->0; to Main2; chk life 0=38");
+    exec(
+        &mut g,
+        "use 12 t=9; settle; chk ctr 9:vow=0; to_turn 1; to Attackers; restore",
+    );
+    exec(
+        &mut g,
+        "chk has_offer=p0; chk has_offer=13; atk 9->0; to Main2; chk life 0=38",
+    );
 }
