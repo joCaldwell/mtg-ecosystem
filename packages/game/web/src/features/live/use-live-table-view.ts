@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import type { PlayCard, PlayReveal, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
@@ -7,7 +7,7 @@ import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-f
 import { heldSeat } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
-import { withAttackers, withCurrent, withMove, withPairs, withSlotMarks, withTapped, type Move } from './live-table-model.ts';
+import { withAttackers, withCurrent, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Move } from './live-table-model.ts';
 import type { LivePayment } from './use-live-payment.ts';
 
 export interface LiveTableViewInput {
@@ -56,6 +56,17 @@ export function useLiveTableView({
   // The card a choice is about, such as a land entering, rings as what the
   // viewer is answering; it is not a pick.
   const about = current ? explanation?.about ?? pick?.subject?.handle ?? null : null;
+  // The cards one source has asked about in turn (Lethal Scheme's creatures
+  // conniving), as "source|handles": they stay out of the pile of those still
+  // to come, so no copy changes piles between the steps.
+  const [answered, setAnswered] = useState('');
+  const asker = explanation?.source?.object ?? '';
+  const kept = (current ? asker && answered.startsWith(`${asker}|`) : request?.player === view.viewer) ? answered : '';
+  const done = kept.slice(kept.indexOf('|') + 1).split(' ').filter(Boolean);
+  const nextAnswered = current && asker && about && !done.includes(about) ? `${asker}|${[...done, about].join(' ')}` : kept;
+  if (nextAnswered !== answered) setAnswered(nextAnswered);
+  // Which copy is picked can matter only while permanents are chosen, not while mana is paid.
+  const choosing = current && boardPick && asked?.reason.reason !== 'priority' && !payment.payment;
   // Creatures or artifacts picked to tap for a cost show tapped, pending, as staged lands do.
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
@@ -68,9 +79,9 @@ export function useLiveTableView({
         const bottom = current && bottoming && pick ? new Set(picks.flat().flatMap((index) => pick.options.filter((o) => o.index === index).map((o) => o.handle))) : null;
         return bottom?.size ? { ...fronted, hand: { ...fronted.hand, cards: fronted.hand.cards.map((card) => bottom.has(card.id) ? { ...card, setAside: true } : card) } } : fronted;
       })();
-    const marked = withSlotMarks(base, { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
+    const marked = withSlotMarks(withReasons(base, choosing ? view : null, done.filter((id) => id !== about)), { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
     return withTapped(withMove(marked, move), new Set([...payment.staged.map(p => p.plan.source), ...costTaps, ...payment.tapReserved.keys()]), payment.payment?.tapped ?? null);
-  }, [current, fronted, pairing, asked, picks, bottoming, pick, payment.tapKey, move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request]);
+  }, [current, fronted, pairing, asked, picks, bottoming, pick, payment.tapKey, move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);
 
   // The table waits on another seat: its chip says so.
   const table = useMemo(() => {

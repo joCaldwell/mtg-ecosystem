@@ -1,4 +1,5 @@
-import { commanderShort, type PlayBadge, type PlayCard, type PlayLane, type PlayTableModel } from '@multiverse/game-ui';
+import { commanderShort } from '@multiverse/game-ui/badges';
+import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import type { AbilityMute, PassRule } from '../../decisions/priority-stops.ts';
 import { admitsTablePick, seatHandle, targetSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
@@ -6,6 +7,7 @@ import { draftedPairs, pairTablePick, subjectSlots, type PairSlot, type TablePai
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { View } from '../../presentation/live-printings.ts';
+import { isType } from '../../presentation/log-lines.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { pickMarks } from './choosing.ts';
 
@@ -231,6 +233,27 @@ export function withMove(model: PlayTableModel, move: Move | null): PlayTableMod
  * the viewer is answering, out of its pile. Display only. */
 export function withCurrent(model: PlayTableModel, id: string): PlayTableModel {
   return mapCards(model, (card) => card.id === id ? { ...card, current: true, stackKey: null } : card);
+}
+
+/** The table with each copy a choice can turn on out of its alike copies'
+ * pile, the reason among its facts: a creature that can't attack or tap yet
+ * (CR 302.6), what the stack or an effect points at, and those `answered`
+ * for one by one. Copies with the same reasons share a pile. */
+export function withReasons(model: PlayTableModel, view: View | null, answered: readonly string[]): PlayTableModel {
+  const reasons = new Map<string, Set<string>>();
+  const add = (id: string, why: string) => { reasons.set(id, (reasons.get(id) ?? new Set()).add(why)); };
+  for (const o of view?.objects ?? []) {
+    if (o.zone.zone === 'battlefield' && isType(o, 'creature') && !o.attack_ready && !o.keywords?.includes('haste')) add(o.handle, 'Summoning sick');
+  }
+  if (view) {
+    for (const card of model.stack?.cards ?? []) for (const target of card.onStack?.targets ?? []) if (target.card) add(target.card, `Targeted by ${card.face.name}`);
+    for (const effect of model.effects ?? []) for (const id of effect.cards ?? []) add(id, `Affected by ${effect.source.name}`);
+  }
+  for (const id of answered) add(id, 'Already answered for');
+  return reasons.size ? mapCards(model, (card) => {
+    const why = [...reasons.get(card.id) ?? []].sort();
+    return why.length && card.stackKey ? { ...card, stackKey: JSON.stringify([card.stackKey, why]), facts: [...card.facts ?? [], ...why] } : card;
+  }) : model;
 }
 
 /** Every card in play and in hand, opponents' included, through `card`. */

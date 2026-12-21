@@ -59,9 +59,6 @@ export interface PlayCandidate {
   /** Lit, but its stack does not split for it, such as a mana source while
    * a cost is paid: a click takes any offered copy. */
   readonly grouped?: boolean;
-  /** A creature that came too recently to attack: chosen apart from its
-   * ready copies, whose pile it otherwise shares. */
-  readonly unready?: boolean;
   /** The host's suggestion would use it for this mana, or tap it for this
    * symbol ("1" for generic): a dotted outline and a pip per symbol, counted
    * over its stack. Only a suggestion, not a pick. */
