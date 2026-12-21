@@ -19,7 +19,7 @@
   color: var(--game-muted);
   font-size: var(--game-text-small);
 }
-.turnline > span + span { padding-inline-start: var(--game-space-3); border-inline-start: 1px solid var(--game-line); }
+.turnline > span + span { padding-inline-start: var(--game-space-3); border-inline-start: 1px solid transparent; }
 .turnline strong { font-family: var(--game-sans); font-weight: 500; color: var(--game-soft); }
 .turnline > :nth-child(2) { color: var(--game-text); text-transform: capitalize; }
 
@@ -27,7 +27,7 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   background: var(--game-panel);
-  border-bottom: 1px solid var(--game-line);
+  border-bottom: 1px solid transparent;
 }
 
 .layout {
@@ -67,14 +67,14 @@
 .boardEmpty p { margin: 0; padding: var(--game-space-2); }
 .playerBoard { padding-block-end: var(--game-space-3); }
 .playerBoard h3 { margin: 0 0 var(--game-space-2); color: var(--game-soft); font-size: var(--game-text-small); }
-.command { padding-inline-start: var(--game-space-3); border-inline-start: 1px solid var(--game-line); }
+.command { padding-inline-start: var(--game-space-3); border-inline-start: 1px solid transparent; }
 .command .cards { --game-card-width: 100%; }
 .command .cards > li { inline-size: min(100%, clamp(8rem, 10.1cqi, 9.5rem)); }
 .other { grid-column: 1 / -1; }
 .combat { color: var(--game-soft); font-size: var(--game-text-small); }
 .hand {
   padding: var(--game-space-3) var(--game-space-5) var(--game-space-2);
-  border-block-start: 1px solid var(--game-line);
+  border-block-start: 1px solid transparent;
   background: var(--game-hand-surface);
   min-inline-size: 0;
 }
@@ -106,7 +106,7 @@
 .decisionDetails { margin-block: var(--game-space-3); }
 .decisionDetails summary, .provenance summary { padding-block: var(--game-space-1); }
 .decision .readOnly { color: var(--game-muted); font-size: var(--game-text-small); margin-block-end: 0; }
-.stack, .provenance { padding: var(--game-space-3) var(--game-space-4); border-block-start: 1px solid var(--game-line); }
+.stack, .provenance { padding: var(--game-space-3) var(--game-space-4); border-block-start: 1px solid transparent; }
 .provenance { overflow-wrap: anywhere; }
 
 @container game-table (max-width: 68.6875rem) {
@@ -125,5 +125,5 @@
 }
 @container game-table (max-width: 19rem) {
   .board { grid-template-columns: minmax(0, 1fr); }
-  .command { padding-inline-start: 0; padding-block-start: var(--game-space-3); border-inline-start: 0; border-block-start: 1px solid var(--game-line); }
+  .command { padding-inline-start: 0; padding-block-start: var(--game-space-3); border-inline-start: 0; border-block-start: 1px solid transparent; }
 }

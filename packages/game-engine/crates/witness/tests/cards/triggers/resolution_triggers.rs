@@ -77,6 +77,27 @@ fn delayed_and_reflexive_resolution_triggers() {
             "play 1 t=0 pay=2..=4; settle; chk zone 0=G0; to End; settle",
             "zone 0=H0",
         ),
+        (
+            "falcon declined stays without a trigger; sacrificed, its reflexive return fires",
+            &[record!("9f4093a6-83f1-4c1d-8b03-8fe15647fb11")],
+            "0B The Falcon, Airship Restored; 0B Grizzly Bears; 0G Grizzly Bears; libs Island*6",
+            "act 0.1; pickc 1; settle; atk 0->1; to_choice; opt n; settle; chk zone 0=B; chk zone 2=G0; to_turn 1; to_turn 0; to Main; act 0.1; pickc 1; settle; atk 0->1; to_choice; recover; opt y; to_choice; t 2; settle",
+            "zone 0=G0; zone 2=B",
+        ),
+        (
+            "foot chopper offers nothing once its creature left, else draws its last power",
+            &[record!("1eed017a-342a-47a8-9395-890ef0bd1eb2")],
+            "0B Foot Chopper; 0B Grizzly Bears*2; 0H Murder; 0H Giant Growth; 0B Swamp*5; 0B Forest*2; libs Island*8",
+            "use 0 t=1 pay=5,6; atk 1->1; blk -; to_pending; play 3 t=1 pay=7..=9 prio; settle; chk hand 0=1; chk zone 1=G0; to_turn 1; to_turn 0; to Main; use 0 t=2 pay=5,6; atk 2->1; play 4 t=2 pay=10; to_choice; recover; opt y; settle",
+            "zone 2=G0; hand 0=6",
+        ),
+        (
+            "curse of shallow graves lets the attacking opponent decide and keep the zombie",
+            &[record!("dc66dbed-f979-4ad1-b5f9-08538886167f")],
+            "0H Curse of Shallow Graves; 0B Swamp*3; 1B Grizzly Bears; libs Island*8",
+            "play 0 t=p2 pay=1..=3; settle; to_turn 1; to Main; atk 4->2; to_choice; chk reason=1:OptionalEffect; recover; opt y; settle",
+            "tok 1=1; tok 0=0; tap T0=y",
+        ),
     ]);
 
     // Eerie Interlude returns every exiled member under its owner, and a returned Clone's copy choice goes to its owner.

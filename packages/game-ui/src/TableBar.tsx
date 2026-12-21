@@ -106,7 +106,7 @@ export function TableBarBack({ label, href, onClick, name, art }: {
       onClick={onClick}>{content}</button>;
 }
 
-/** A hairline between groups of the bar. */
+/** Space between groups of the bar. */
 export function TableBarRule() {
   return <span className={styles.rule} />;
 }
