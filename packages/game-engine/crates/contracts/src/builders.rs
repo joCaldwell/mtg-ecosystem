@@ -96,6 +96,7 @@ impl TargetSpec {
     pub fn new(slot: u32, selection_id: impl Into<String>, domain: TargetDomain) -> Self {
         Self {
             slot,
+            mode: None,
             selection_id: selection_id.into(),
             chooser: Chooser::Controller,
             stage: EvaluationStage::Announcement,

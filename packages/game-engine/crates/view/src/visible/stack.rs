@@ -430,6 +430,24 @@ pub struct VisibleBound<O = ObjectHandle> {
     pub action: Option<CostChoiceAction>,
 }
 
+/// The target list of a [`VisibleStackEntry`] a reference points into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StackTargetList {
+    Targets,
+    PlayerTargets,
+    StackTargets,
+    EntityTargets,
+}
+
+/// One row of a stack entry's target lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StackTargetRef {
+    pub list: StackTargetList,
+    pub index: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleStackEntry")]
@@ -465,6 +483,10 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     /// CR 700.2: each chosen mode's printed line, in `chosen_modes` order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chosen_mode_labels: Vec<String>,
+    /// CR 601.2c, 700.2c-d: each chosen mode's targets, in `chosen_modes`
+    /// order, as references into the target lists of this entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mode_targets: Vec<Vec<StackTargetRef>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_additional_costs: Option<Vec<VisibleChosenCost>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -537,6 +559,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             mode_mask: self.mode_mask,
             chosen_modes: self.chosen_modes,
             chosen_mode_labels: self.chosen_mode_labels,
+            mode_targets: self.mode_targets,
             selected_additional_costs: self.selected_additional_costs,
             x: self.x,
             divided: self.divided,

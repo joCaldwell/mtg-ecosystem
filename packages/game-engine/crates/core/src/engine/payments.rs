@@ -52,7 +52,9 @@ pub(super) fn payment_use(txn: &RulesTxn) -> Result<ManaUse, String> {
         Frame::ResolutionPayment { payment, .. } => {
             resolution_payment::resolution_use(txn, payment)
         }
-        Frame::SpecialAction { payment } => face_down::special_action_use(txn, payment),
+        Frame::SpecialAction { payment } => {
+            face_down::special_action_use(txn, payment.kind, payment.object)
+        }
         Frame::DeclarationPayment { .. } => Ok(declaration_cost::DECLARATION_USE),
         _ => Err("missing mana payment frame".into()),
     }
