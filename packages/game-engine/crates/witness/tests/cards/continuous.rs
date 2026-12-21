@@ -51,7 +51,7 @@ fn continuous_layers_expiry_control_protection_and_lieutenants() {
             "sylvan awakening expires at creator next turn",
             &[SYLVAN_AWAKENING],
             "0H Sylvan Awakening; 0B Forest*3; 0H Forest; libs Forest*6",
-            "play 0 pay=1..=3 check; chk pt 1=2/2; chk has_kw 1=reach; land 4; settle; chk kind 4=Land; next_turn; chk pt 1=2/2; recover; next_turn; next_turn; next_turn",
+            "play 0 pay=1..=3 check; chk pt 1=2/2; chk has_kw 1=reach; land 4; settle; chk kind 4=Land; next_turn; chk pt 1=2/2; recover; next_turn; chk pt 1=2/2; next_turn; chk pt 1=2/2; next_turn",
             "kind 1=Land; no_pt 1=y; no_kw 1=reach",
         ),
         (
@@ -80,15 +80,15 @@ fn continuous_layers_expiry_control_protection_and_lieutenants() {
             "avacyn grants indestructible to other own permanents including lands",
             &[AVACYN],
             "0B Avacyn, Angel of Hope; 0H Murder; 0B Grizzly Bears; 1B Grizzly Bears; 0B Swamp*3; libs Forest*6",
-            "chk kw_changes 2=indestructible/-; chk kw 4=indestructible; chk no_kw 3=indestructible; play 1 t=2 pay=4..=6 check",
+            "chk kw_changes 0=-; chk kw_changes 2=indestructible/-; chk kw 4=indestructible; chk no_kw 3=indestructible; play 1 t=2 pay=4..=6 check",
             "zone 2=B",
         ),
         (
             "lieutenants follow control of commander across steal and return",
             &[THUNDERFOOT_BALOTH, ANGELIC_FIELD_MARSHAL, ACT_OF_TREASON],
             "profile=lieutenants; 0B Thunderfoot Baloth; 0B Angelic Field Marshal; 0B Grizzly Bears; 0B! Isamaru, Hound of Konda; 1H Act of Treason; 1B Mountain*3; libs Forest*6",
-            "chk pt 2=4/4; chk has_kw 2=trample; chk has_kw 2=vigilance; to_main 1; play 4 t=3 pay=5..=7 check; chk ctrl 3=1; chk pt 2=2/2; chk no_kw 2=trample; next_turn",
-            "ctrl 3=0; pt 2=4/4; has_kw 2=trample; has_kw 2=vigilance",
+            "chk pt 0=7/7; chk pt 1=7/7; chk pt 2=4/4; chk pt 3=4/4; chk has_kw 2=trample; chk has_kw 2=vigilance; to_main 1; play 4 t=3 pay=5..=7 check; chk ctrl 3=1; chk pt 0=5/5; chk pt 1=3/3; chk pt 2=2/2; chk pt 3=2/2; chk no_kw 2=trample; chk no_kw 2=vigilance; next_turn",
+            "ctrl 3=0; pt 0=7/7; pt 1=7/7; pt 2=4/4; pt 3=4/4; has_kw 2=trample; has_kw 2=vigilance",
         ),
         (
             "mirror entity base-setter keeps earlier glorious charge pump",

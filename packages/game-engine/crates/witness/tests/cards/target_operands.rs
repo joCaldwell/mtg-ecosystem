@@ -38,8 +38,8 @@ fn target_operands_and_independent_domains() {
             "blinking spirit double {0} activation bounces once then second is a no-op",
             &[BLINKING_SPIRIT],
             "0B Blinking Spirit; libs Plains*2",
-            "act 0; req; act 0; req; chk stack=2; restore; settle",
-            "zone 0=H0",
+            "act 0; req; act 0; req; chk stack=2; restore; pass 4; req; chk zone 0=H0; chk stack=1; restore; settle",
+            "zone 0=H0; stack=0",
         ),
         (
             "selenia commander self-bounce offers CommandZone replacement",
@@ -63,7 +63,7 @@ fn target_operands_and_independent_domains() {
             "zone 4=H1; zone 5=B",
         ),
         (
-            "declining up-to-one target still draws; fizzling when exiled first does not",
+            "only the first spell to exile the chosen card resolves and draws",
             &[heritage],
             "0H Heritage Reclamation*2; 0G Forest; 0B Forest*4; libs Forest*3",
             "cast 0; t 2; pay 3,4; cast 1; t 2; pay 5,6; settle",

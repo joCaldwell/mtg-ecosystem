@@ -1,6 +1,6 @@
 //! CR 106.4, 508.1d/f-k, 509.1d-g, 601.2f, 734.1: attack & block declaration costs and reversals.
 use mtg_core::testkit::*;
-use mtg_witness::{exec, record as r7, run_cases, setup};
+use mtg_witness::{exec, record as r7, run, setup};
 
 const ANNEX: &str = r7!("9a1fbe72-4a17-42be-8e23-d7d30a5e59c1");
 const ARCHANGEL: &str = r7!("ff5caed4-0276-476d-8fae-edae2536df7f");
@@ -14,43 +14,47 @@ fn attacking(g: &Game) -> Vec<ObjectId> {
 
 #[test]
 fn attack_and_block_declaration_costs() {
-    run_cases(&[
+    for (cards, board, script, expect, want_attackers) in [
         (
-            "propaganda taxes two attackers {4} and reverses unpaid declaration cleanly",
-            &[PROPAGANDA],
+            &[PROPAGANDA][..],
             "profile=attack-costs; seed=31; step=BeginningCombat; unstarted; 0B Grizzly Bears; 0B Plains; 1B Propaganda; libs Plains*4",
             "atk 0->1; pay 1; req; chk reason=Attackers; chk mana 0=-; chk tap 0=n; chk tap 1=n; recover; atk -; recover",
             "stack=0",
+            &[][..],
         ),
         (
-            "declared attacking mana dork cannot tap for its own propaganda tax",
             &[PROPAGANDA],
             "profile=attack-costs; seed=31; step=BeginningCombat; unstarted; 0B Llanowar Elves; 0B Grizzly Bears; 0B Plains; 1B Propaganda; libs Plains*4",
             "atk 0->1; req; chk can_mana 0=n; chk can_mana 2=y; recover; pay 2; req; chk reason=Attackers; atk 1->1; req; chk can_mana 0=y; pay 0,2; recover",
             "tap 0=y; tap 1=y; tap 2=y",
+            &[1],
         ),
         (
-            "sphere of safety stacks with propaganda for enchantment count",
             &[SPHERE_OF_SAFETY, PROPAGANDA],
             "profile=attack-costs; seed=31; step=BeginningCombat; 0B Grizzly Bears; 0B Plains*4; 1B Sphere of Safety; 1B Propaganda; libs Plains*4",
             "atk 0->1; req; pay 1..=4; recover",
-            "tap 0=y; tap 4=y",
+            "mana 0=-; tap 0=y; tap 4=y",
+            &[0],
         ),
         (
-            "norn's annex allows paying phyrexian white with life",
             &[ANNEX],
             "0B Grizzly Bears; 1B Norn's Annex",
             "atk 0->1; hyb life; finish",
             "life 0=38; tap 0=y",
+            &[0],
         ),
         (
-            "archangel of tithes taxes blockers and reverses unpaid block declaration",
             &[ARCHANGEL, r7!("5c92f375-ae6a-4be5-a499-ab87d6bdc49b")],
             "0B Archangel of Tithes; 0B Grizzly Bears*2; 1B Palace Guard; 1B Plains; 1B Grizzly Bears; libs Plains*6",
             "atk 0->1,1->1,2->1; blk 3->1,3->2; req; chk reason=1:Mana; recover; finish_undo; req; chk reason=1:Blockers; blk 3->1,3->2; pay 4; chk mana 1=-; to_choice; dmg_dist 1=1,2=0; to_main 1; atk 5->0; req",
             "reason=Priority; tap 5=y",
+            &[5],
         ),
-    ]);
+    ] {
+        let g = run(cards, board, script, expect);
+        let want: Vec<_> = want_attackers.iter().map(|&c| g.obj(c)).collect();
+        assert_eq!(attacking(&g), want);
+    }
 
     // Baird taxes planeswalker attacks while Propaganda does not.
     for (card, name, cost) in [

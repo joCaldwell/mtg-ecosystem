@@ -22,7 +22,7 @@ fn counter_cost_replacements_and_reversal() {
             "bloodletter quill orders blood counter cost and removes it",
             &[QUILL],
             "any; profile=r4-cost-witness; unstarted; 0B Bloodletter Quill; 0B Island; 0B Swamp; 0B Island; 0B Swamp; libs Forest*2",
-            "act 0; pay 1,2; req; chk reason=0:OrderCosts; pick 0; req; settle; chk life 0=39; chk hand 0=1; act 0.1; pay 3,4; settle",
+            "act 0; pay 1,2; req; chk reason=0:OrderCosts; pick 0; req; settle; chk life 0=39; chk hand 0=1; chk ctr 0:blood=1; act 0.1; pay 3,4; settle",
             "ctr 0:blood=0",
         ),
         (

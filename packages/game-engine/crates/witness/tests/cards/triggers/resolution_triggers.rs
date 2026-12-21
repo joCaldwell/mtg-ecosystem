@@ -60,8 +60,8 @@ fn delayed_and_reflexive_resolution_triggers() {
             "curse of the swine and blood money credit last controller and non-token deaths",
             &[CURSE_OF_THE_SWINE, BLOOD_MONEY, RAISE_THE_ALARM],
             "any; 0H Curse of the Swine; 0H Blood Money; 0H Raise the Alarm; 2>1B Grizzly Bears; 3B Grizzly Bears; 1B Grizzly Bears*2; 0B Plains*2; 0B Island*5; 0B Swamp*7",
-            "play 2 pay=7,8; settle; cast 0; x 3; t 3,4,T0; pay 9..=13; settle; chk tok 0:Boar Token=1; chk tok 1=1; chk tok 3=1; play 1 pay=14..=20; settle",
-            "tok 0:Treasure Token=2; tok 1=0; tok 3=0; tap T5=y; tap T6=y",
+            "play 2 pay=7,8; settle; cast 0; x 3; t 3,4,T0; pay 9..=13; settle; chk zone 3=E; chk zone 4=E; chk tok 0:Boar Token=1; chk tok 1=1; chk tok 2=0; chk tok 3=1; play 1 pay=14..=20; settle",
+            "tok 0=2; tok 0:Treasure Token=2; tok 1=0; tok 3=0; tap T5=y; tap T6=y",
         ),
         (
             "locust god returns from graveyard at end step unless exiled first",
@@ -74,7 +74,7 @@ fn delayed_and_reflexive_resolution_triggers() {
             "locust god returns to hand at end step when still in graveyard",
             &[LOCUST_GOD],
             "0B The Locust God; 0H Murder; 0B Swamp*3; libs Island*6",
-            "play 1 t=0 pay=2..=4; settle; to End; settle",
+            "play 1 t=0 pay=2..=4; settle; chk zone 0=G0; to End; settle",
             "zone 0=H0",
         ),
     ]);

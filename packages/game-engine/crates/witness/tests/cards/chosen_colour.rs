@@ -20,10 +20,10 @@ const BRAVE_THE_ELEMENTS: &str = record!("9d73a51a-1c8e-40cd-8124-aeff406a0884")
 fn chosen_colours_anchors_and_protection() {
     run_cases(&[
         (
-            "single chosen color unlocks Terror's nonblack filter and expires at cleanup",
+            "single chosen color expires at cleanup and unlocks Terror's nonblack filter",
             &[TIDAL_VISIONARY, YARGLE_AND_MULTANI, TERROR],
             "any; seed=54; 0B Tidal Visionary; 1B Yargle and Multani; 0H Terror; 0B Swamp*2; libs Island*8",
-            "act 0; t 1; choice; col U; settle; chk col 1=U; play 2 t=1 pay=3,4 check",
+            "cast 2; req; chk no_offer=1; cancel; act 0; t 1; choice; col U; settle; chk col 1=U; next_turn; chk col 1=B,G; to_main 0; act 0; t 1; choice; col U; settle; play 2 t=1 pay=3,4 check",
             "zone 1=G1",
         ),
         (
@@ -49,14 +49,14 @@ fn chosen_colours_anchors_and_protection() {
                 NATURALIZE,
             ],
             "any; seed=54; 0H Shifting Sky; 1B Yargle and Multani; 0B Grizzly Bears; 0B Sol Ring; 0B Tidal Visionary; 0B Island*3; 0B Forest*2; 0H Naturalize; libs Island*8",
-            "cast 0; pay 5..=7; choice; col U; settle; chk col 1=U; chk col 3=U; chk col 5=-; act 4; t 1; choice; col R; settle; chk col 1=R; play 10 t=0 pay=8,9 check",
+            "cast 0; pay 5..=7; choice; col U; settle; chk col 0=U; chk col 1=U; chk col 2=U; chk col 3=U; chk col 5=-; act 4; t 1; choice; col R; settle; chk col 1=R; play 10 t=0 pay=8,9 check",
             "zone 0=G0; col 2=G; col 3=-",
         ),
         (
             "multi-color choice sets chosen colors until EOT or indefinitely",
             &[QUICKCHANGE, PRISMATIC_LACE, YARGLE_AND_MULTANI],
             "any; seed=54; 1B Yargle and Multani; 0B Sol Ring; 0H Quickchange; 0H Prismatic Lace; 0B Island*3; libs Island*8",
-            "cast 2; t 0; pay 4,5; choice; cols U,R; settle; chk col 0=U,R; cast 3; t 1; pay 6; choice; cols W,G; settle; next_turn",
+            "cast 2; t 0; pay 4,5; choice; cols U,R; settle; chk col 0=U,R; cast 3; t 1; pay 6; choice; cols W,G; settle; chk col 1=W,G; next_turn",
             "col 0=B,G; col 1=W,G",
         ),
         (

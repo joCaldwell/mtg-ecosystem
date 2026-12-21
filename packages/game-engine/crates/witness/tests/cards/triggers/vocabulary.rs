@@ -15,7 +15,6 @@ const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
 const THORN: &str = record!("a7894a81-8c0a-4015-8bc1-2698cf5306d1");
 const LABYRINTH: &str = record!("d565cd3d-68d4-4039-9e45-7e69e31d0ffb");
 const CRUSHER: &str = record!("597bce51-af89-4d13-9a97-667b4f4f4694");
-const GHOSTLY_FLICKER: &str = record!("ad0070db-6454-41cb-861f-8f5b8fc2a3b8");
 const GRAVECRAWLER: &str = record!("09ff28b1-b6c9-48e6-b12e-2f0e644f709f");
 const ZUL_ASHUR: &str = record!("a7c6c9b3-91f2-4ecf-b2b0-b0edd96974d9");
 const STAFF: &str = record!("0c4e2c90-c17b-42cc-b4d7-cf75970fbe90");
@@ -53,9 +52,9 @@ fn trigger_vocabulary_monarch_linked_exile_amass_and_gy_permissions() {
             "zone 1=E",
         ),
         (
-            "ugin's labyrinth imprints for {C}{C}, returns imprinted card, and flicker breaks link",
-            &[LABYRINTH, CRUSHER, GHOSTLY_FLICKER],
-            "any; 0H Ugin's Labyrinth; 0H Ulamog's Crusher; 0B Ugin's Labyrinth; 0H Ghostly Flicker; 0B Island*3; libs Island*6",
+            "ugin's labyrinth imprints for {C}{C} and returns the imprinted card",
+            &[LABYRINTH, CRUSHER],
+            "any; 0H Ugin's Labyrinth; 0H Ulamog's Crusher; 0B Ugin's Labyrinth; libs Island*6",
             "land 0; choice; pickc 1; settle; chk zone 1=E; mana 0; req; chk mana 0=C:2; mana 2; req; chk mana 0=C:3; to_main 0; act 0; settle",
             "zone 1=H0",
         ),
@@ -107,7 +106,15 @@ fn trigger_vocabulary_monarch_linked_exile_amass_and_gy_permissions() {
     exec(&mut g, "cast 0; pay 3,4,5; choice");
     let armies = g.req().objects_offered();
     assert_eq!(armies.len(), 2);
-    exec(&mut g, "recover; pick 0; settle; cast 1; pay 6,7; settle");
+    exec(&mut g, "recover; pick 0; settle");
+    let c = g.characteristics(armies[0]).unwrap();
+    assert!(
+        c.has_subtype("Army")
+            && c.has_subtype("Orc")
+            && c.power == Some(2.into())
+            && g.current(armies[1]).is_err()
+    );
+    exec(&mut g, "cast 1; pay 6,7; settle");
     let c = g.characteristics(armies[0]).unwrap();
     assert!(
         c.has_subtype("Army")

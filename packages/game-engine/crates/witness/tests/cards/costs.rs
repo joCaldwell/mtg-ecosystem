@@ -88,11 +88,11 @@ fn core_cost_mechanics_table() {
             "life 0=1; stack=0; zone 0=H0",
         ),
         (
-            "greed life 1 not offered; pays 2 life at 20",
+            "greed pays 2 life to draw at 3 life and is not offered at 1 life",
             &[GREED],
-            "life 0=1; 0B Greed; 0B Swamp; libs Island*2",
-            "",
-            "can_act 0=n",
+            "life 0=3; 0B Greed; 0B Swamp*2; libs Island*2",
+            "chk can_act 0=y; act 0; pay 1; settle",
+            "life 0=1; hand 0=1; can_act 0=n",
         ),
         (
             "spike feeder removes counters; 0/0 dies while ability resolves",

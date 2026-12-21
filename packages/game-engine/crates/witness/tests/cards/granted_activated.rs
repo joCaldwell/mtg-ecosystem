@@ -108,7 +108,12 @@ fn granted_activated_abilities_aura_static_and_resolved_effects() {
         "any; profile=granted-activated-witness; 0H Hermetic Study; 0B Grizzly Bears; 0B Island*2; 1B Grizzly Bears; 0H Disenchant; 0B Plains*2; libs Forest*6",
     );
     let bears = g.obj(1);
-    exec(&mut g, "play 0 t=1 pay=2,3; play 5 t=0 pay=6,7; recover");
+    exec(&mut g, "play 0 t=1 pay=2,3");
+    assert_eq!(
+        offered_grants(&mut g),
+        vec![act_grant(bears, grant_of(&g, 0))]
+    );
+    exec(&mut g, "play 5 t=0 pay=6,7; recover");
     assert!(g.granted_activated_abilities(bears).is_empty());
 
     // Puresteel Paladin metalcraft equip {0} resolves even after metalcraft drops.
@@ -138,8 +143,13 @@ fn granted_activated_abilities_aura_static_and_resolved_effects() {
         exec(
             &mut g,
             &format!(
-                "use 0 t=1; play 2 t={} pay=3,4; atk 1->1; blk -; to Main2",
-                if alive { 0 } else { 1 }
+                "use 0 t=1; chk has_kw 1=trample; play 2 t={} pay=3,4; chk {}; atk 1->1; blk -; to Main2",
+                if alive { 0 } else { 1 },
+                if alive {
+                    "has_kw 1=trample"
+                } else {
+                    "no_kw 1=trample"
+                }
             ),
         );
         check(&g, if alive { "hand 0=1" } else { "hand 0=0" });
@@ -152,7 +162,10 @@ fn granted_activated_abilities_aura_static_and_resolved_effects() {
     );
     exec(&mut g, "play 0 pay=1..=4; play 7 pay=8");
     let [first, second, later] = [5, 6, 7].map(|i| g.obj(i));
-    assert!(g.granted_activated_abilities(later).is_empty());
+    assert!(
+        g.granted_activated_abilities(later).is_empty()
+            && g.granted_activated_abilities(second).len() == 1
+    );
     let shot = act_grant(first, g.granted_activated_abilities(first)[0]);
     Driver::action(&mut g, shot);
     exec(

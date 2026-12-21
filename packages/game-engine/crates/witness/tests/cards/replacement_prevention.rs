@@ -93,9 +93,9 @@ fn static_resolved_and_unpreventable_combat_prevention() {
         (
             "Fog prevents all combat damage until cleanup",
             &[FOG],
-            "0H Fog; 0B Forest; 0B Grizzly Bears*2; libs Forest*6",
-            "play 0 pay=1 check; atk 2->1,3->1; blk -; to Main2; next_turn; recover",
-            "life 1=40",
+            "0H Fog; 0B Forest; 0B Grizzly Bears*2; 1B Grizzly Bears; libs Forest*6",
+            "play 0 pay=1 check; atk 2->1,3->1; blk -; to Main2; chk life 1=40; next_turn; atk 4->0; blk -; to Main2; recover",
+            "life 1=40; life 0=38",
         ),
     ]);
 }

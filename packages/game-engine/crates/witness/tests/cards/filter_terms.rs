@@ -88,7 +88,7 @@ fn filter_terms_chosen_type_bounds_modified_and_shared_characteristics() {
                 record!("dd6601c6-810d-4883-89d2-5d31419fb1cc"),
             ],
             "0H Legions to Ashes; 1B Sol Ring*2; 0H Relm's Sketching; 0B Island*4; 1H Relm's Sketching; 1B Island*4; 0B Plains*2; 0B Swamp; libs Island*6",
-            "play 3 t=1 pay=4..=7 check; to_main 1; play 8 t=1 pay=9..=12 check; to_main 0; play 0 t=1 pay=13..=15 prio; restore; settle",
+            "play 3 t=1 pay=4..=7 check; to_main 1; play 8 t=1 pay=9..=12 check; to_main 0; chk tok 0=1; chk tok 1=1; play 0 t=1 pay=13..=15 prio; restore; settle",
             "zone 1=E; zone 2=B; tok 0=1; tok 1=0",
         ),
         (

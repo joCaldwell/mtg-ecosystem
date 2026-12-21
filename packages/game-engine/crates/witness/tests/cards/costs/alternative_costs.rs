@@ -40,7 +40,7 @@ fn alternative_cost_and_graveyard_scenarios() {
             "unearth exile replacement redirects death to exile",
             &[DREGSCAPE_ZOMBIE],
             "any; 0G Dregscape Zombie; 0B Swamp; 0H Lightning Bolt; 0B Mountain",
-            "act 0; pay 1; settle_order; cast 2; t 0; pay 3; settle_order; recover",
+            "act 0; pay 1; settle_order; chk zone 0=B; cast 2; t 0; pay 3; settle_order; recover",
             "zone 0=E",
         ),
         (
