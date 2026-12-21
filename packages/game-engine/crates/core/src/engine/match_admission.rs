@@ -256,6 +256,29 @@ pub fn validate_pod(
     rules
         .check_catalog(catalog, config)
         .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
+    validate_pod_decks(rules, catalog, config)
+}
+
+/// Validates a pod config against the canonical embedded profile's
+/// already-validated catalog (skipping redundant catalog validation and hashing).
+pub(in crate::engine) fn validate_profile_pod(
+    profile: &'static MatchProfile,
+    config: &MatchConfig,
+) -> Result<ValidatedPod, MatchAdmissionError> {
+    if config.profile != profile.name {
+        return Err(MatchAdmissionError::UnsupportedProfile);
+    }
+    if config.starting_player.0 >= 4 {
+        return Err(MatchAdmissionError::InvalidStartingPlayer);
+    }
+    validate_pod_decks(PodRules::Profile(profile), profile.catalog(), config)
+}
+
+fn validate_pod_decks(
+    rules: PodRules,
+    catalog: &Catalog,
+    config: &MatchConfig,
+) -> Result<ValidatedPod, MatchAdmissionError> {
     let definitions = catalog
         .definitions
         .iter()

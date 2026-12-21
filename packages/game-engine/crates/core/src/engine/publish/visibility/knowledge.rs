@@ -112,6 +112,39 @@ impl ObjectHandles {
         }
         self.reverse = Arc::default();
     }
+    pub fn is_bijective(&self) -> bool {
+        let reverse = self.reverse.get_or_init(|| {
+            let mut reverse = BTreeMap::new();
+            for (handle, object) in self.entries.iter() {
+                reverse.entry(*object).or_insert_with(|| handle.clone());
+            }
+            reverse
+        });
+        reverse.len() == self.entries.len()
+    }
+    pub fn remove_object(&mut self, object: ObjectId) -> bool {
+        let Some(handle) = self.handle_for(object).cloned() else {
+            return false;
+        };
+        if !self.is_bijective() {
+            self.retain_objects_with(|id| id != object);
+            return true;
+        }
+        Arc::make_mut(&mut self.entries).remove(&handle);
+        self.canonical = Arc::default();
+        if let Some(reverse) =
+            Arc::get_mut(&mut self.reverse).and_then(std::sync::OnceLock::get_mut)
+        {
+            reverse.remove(&object);
+        } else if let Some(existing) = self.reverse.get() {
+            let mut reverse = existing.clone();
+            reverse.remove(&object);
+            let lock = std::sync::OnceLock::new();
+            let _ = lock.set(reverse);
+            self.reverse = Arc::new(lock);
+        }
+        true
+    }
     #[cfg(feature = "testkit")]
     pub fn retain_objects(&mut self, current: &BTreeSet<ObjectId>) {
         self.retain_objects_with(|object| current.contains(&object));
@@ -140,9 +173,11 @@ impl ObjectHandles {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Knowledge {
+/// Infrequently written viewer handle tables and hand/library memory kept
+/// behind one `Shared` allocation so hot priority-pass updates to `last_view`
+/// and `decision_key` bump a single `Arc`.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize)]
+pub struct KnowledgeCold {
     /// CR 701.23e: the minimum number of publicly revealed copies of each
     /// Oracle identity known to be in each owner's hand.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -182,6 +217,12 @@ pub struct Knowledge {
     pub(super) next_ability_handle: u64,
     pub handles: ObjectHandles,
     pub(super) next_handle: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize)]
+pub struct Knowledge {
+    #[serde(flatten)]
+    pub(in crate::engine) cold: Shared<KnowledgeCold>,
     pub(super) decision_key: Option<(u64, u8)>,
     pub(in crate::engine) decision_token: Option<DecisionToken>,
     pub(super) next_decision: u64,
@@ -191,6 +232,93 @@ pub struct Knowledge {
     /// Most recently published permitted view for this viewer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_view: Option<StoredPermittedView>,
+}
+impl std::ops::Deref for Knowledge {
+    type Target = KnowledgeCold;
+    #[inline]
+    fn deref(&self) -> &KnowledgeCold {
+        &self.cold
+    }
+}
+impl std::ops::DerefMut for Knowledge {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut KnowledgeCold {
+        &mut self.cold
+    }
+}
+impl<'de> Deserialize<'de> for Knowledge {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct FlatKnowledge {
+            #[serde(default)]
+            revealed_hand: BTreeMap<PlayerId, BTreeMap<String, u32>>,
+            #[serde(default)]
+            looked_hand: BTreeMap<PlayerId, BTreeMap<String, u32>>,
+            #[serde(default)]
+            public_tucked_cards: BTreeSet<ObjectId>,
+            #[serde(default)]
+            looked_library: BTreeSet<ObjectId>,
+            #[serde(default)]
+            revealed_face_down: Vec<RevealedFaceDown>,
+            #[serde(default)]
+            own_knowledge: Shared<Vec<OwnKnowledgeAction>>,
+            #[serde(default)]
+            namespace: Option<String>,
+            #[serde(default)]
+            effect_handles: Vec<(EffectKey, HandleId<b'e'>)>,
+            #[serde(default)]
+            next_effect_handle: u64,
+            #[serde(default)]
+            damage_handles: Vec<((DamageTransactionId, DamageId), DamageHandle)>,
+            #[serde(default)]
+            next_damage_handle: u64,
+            #[serde(default)]
+            trigger_handles: BTreeMap<TriggerId, TriggerHandle>,
+            #[serde(default)]
+            next_trigger_handle: u64,
+            #[serde(default)]
+            ability_handles: BTreeMap<StackId, HandleId<b's'>>,
+            #[serde(default)]
+            next_ability_handle: u64,
+            handles: ObjectHandles,
+            next_handle: u64,
+            decision_key: Option<(u64, u8)>,
+            decision_token: Option<DecisionToken>,
+            next_decision: u64,
+            #[serde(default)]
+            history_len: u64,
+            #[serde(default)]
+            last_view: Option<StoredPermittedView>,
+        }
+        let flat = FlatKnowledge::deserialize(deserializer)?;
+        Ok(Self {
+            cold: Shared::new(KnowledgeCold {
+                revealed_hand: flat.revealed_hand,
+                looked_hand: flat.looked_hand,
+                public_tucked_cards: flat.public_tucked_cards,
+                looked_library: flat.looked_library,
+                revealed_face_down: flat.revealed_face_down,
+                own_knowledge: flat.own_knowledge,
+                namespace: flat.namespace,
+                effect_handles: flat.effect_handles,
+                next_effect_handle: flat.next_effect_handle,
+                damage_handles: flat.damage_handles,
+                next_damage_handle: flat.next_damage_handle,
+                trigger_handles: flat.trigger_handles,
+                next_trigger_handle: flat.next_trigger_handle,
+                ability_handles: flat.ability_handles,
+                next_ability_handle: flat.next_ability_handle,
+                handles: flat.handles,
+                next_handle: flat.next_handle,
+            }),
+            decision_key: flat.decision_key,
+            decision_token: flat.decision_token,
+            next_decision: flat.next_decision,
+            history_len: flat.history_len,
+            last_view: flat.last_view,
+        })
+    }
 }
 struct StackHashWriter<'a> {
     sink: &'a mut Sha256Sink,

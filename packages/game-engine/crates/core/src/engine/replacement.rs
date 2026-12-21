@@ -733,6 +733,8 @@ fn replacement_answer(
 ) -> Result<ReplacementAnswer, RuleError> {
     if let Some(answer) = txn
         .replacement_answers
+        .as_deref()
+        .unwrap_or(&[])
         .iter()
         .find(|answer| answer.request == request)
     {
@@ -826,6 +828,8 @@ fn recorded_token_entry_answer(
 ) -> Option<kir::EntryAnswer> {
     let request = token_entry_request(holder, chooser, question);
     txn.replacement_answers
+        .as_deref()
+        .unwrap_or(&[])
         .iter()
         .find(|answer| answer.request == request)
         .and_then(|answer| match &answer.chosen {
@@ -1110,7 +1114,11 @@ fn replacement_order_step(txn: &mut RulesTxn, mut order: PendingOrder) -> Result
         return Ok(());
     }
     txn.rules_mut().pending = order.deferred.map(|deferred| deferred.input);
-    txn.replacement_answers = order.answers.into();
+    txn.replacement_answers = if order.answers.is_empty() {
+        None
+    } else {
+        Some(order.answers.into())
+    };
     txn.step_frame(resume)
 }
 fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {

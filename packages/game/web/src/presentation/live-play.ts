@@ -33,7 +33,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const printed = printedCards(metadata, tokens);
   const tones = seatTones(view);
   const ordered = orderOpponents(view);
-  const name = (player: number) => player === view.viewer ? 'You' : `Seat ${player + 1}`;
+  const name = (player: number) => playerName(view, player);
   const commanderName = (c: View['commanders'][number]) => printed.cards.get(c.oracle_id)?.faces[0]?.name;
   const commander = (player: number) => {
     const names = view.commanders.filter((c) => c.history.owner === player).map(commanderName).filter((n): n is string => Boolean(n));
@@ -117,6 +117,17 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     ...(effects.length ? { effects } : {}),
   });
 }
+
+/** Only the stack's cards of one committed view, as `livePlayModel` shows
+ * them: a page can bring dozens of views, and the beats need no more. */
+export function liveStackCards(view: View, cursor: string, printed: Printings, images: CardImages): readonly PlayCard[] {
+  if (!view.stack.length) return [];
+  const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
+  const shared = { view, byHandle, printed, images, tones: seatTones(view), name: (player: number) => playerName(view, player) };
+  return buildStack({ ...shared, cursor, card: createCardBuilder(shared) }).cards;
+}
+
+const playerName = (view: View, player: number) => player === view.viewer ? 'You' : `Seat ${player + 1}`;
 
 /** The band after the viewer's chip: the engine's live turn order from the
  * viewer on, then seats that have left the game, which stay as pills. */

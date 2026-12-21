@@ -35,7 +35,7 @@ impl Deref for Game {
 impl std::ops::DerefMut for Game {
     fn deref_mut(&mut self) -> &mut RulesTxn {
         self.committed.published = None;
-        self.committed.priority_cache = Arc::default();
+        self.committed.priority_cache.take();
         #[cfg(debug_assertions)]
         {
             self.committed_valid = None;
@@ -109,10 +109,12 @@ impl Game {
     }
 
     pub fn fork(&self) -> Self {
-        let mut forked = self.committed.fork();
+        let forked = self.committed.fork();
         // Committed state is identical, so a warm priority decision can be
         // reused by `check_player_response` before any mutation runs.
-        forked.priority_cache = self.committed.priority_cache.clone();
+        if let Some(cached) = self.committed.priority_cache.get() {
+            let _ = forked.priority_cache.set(Arc::clone(cached));
+        }
         Self {
             committed: forked,
             #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
@@ -123,7 +125,7 @@ impl Game {
     /// state and stops at a fault, typed when a capacity was exhausted.
     pub(in crate::engine) fn enter_fault(&mut self, error: RuleError) -> Advance {
         self.committed.published = None;
-        self.committed.priority_cache = Arc::default();
+        self.committed.priority_cache.take();
         #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
         {
             self.committed_valid = None;
@@ -135,7 +137,7 @@ impl Game {
             reason: reason.clone(),
         };
         self.committed.state_token = crate::engine::next_identity_token();
-        self.committed.priority_cache = Arc::default();
+        self.committed.priority_cache.take();
         Advance::Fault(reason)
     }
 }
@@ -284,7 +286,7 @@ impl Game {
                     self.committed_valid = valid_before.then_some(true);
                 }
                 self.committed.state_token = crate::engine::next_identity_token();
-                self.committed.priority_cache = Arc::default();
+                self.committed.priority_cache.take();
                 Ok(value)
             }
             Err(error) => {
@@ -338,14 +340,14 @@ fn pre_event(txn: &RulesTxn) -> PreEvent {
         // A capture answers queries only; it never issues a receipt.
         executor: txn.executor,
         state_token: txn.state_token,
-        priority_cache: Default::default(),
+        priority_cache: std::sync::OnceLock::new(),
         in_rule_step: false,
         published: None,
         table_events: None,
         actual_journal: None,
         prospective_entry: None,
         step_first_batch: None,
-        replacement_answers: Arc::new([]),
+        replacement_answers: None,
         replacement_request: None,
         quantity_log: vec![],
         #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
