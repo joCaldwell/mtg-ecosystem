@@ -60,11 +60,10 @@
 }
 .art > img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; }
 .artName { position: absolute; inset: 0; display: grid; place-items: center; color: var(--game-soft); font: 650 .75rem/1 var(--game-sans); }
-/* A preview is narrow: the effects sit beside the art, the source and duration run under both. */
-.body { display: contents; }
-.body > * { grid-column: 2; min-inline-size: 0; }
+.body { display: grid; min-inline-size: 0; }
 .text { color: var(--game-text); line-height: 1.3; }
-.body > .sub { grid-column: 1 / -1; }
+/* A preview is narrow: the source and duration run under the art and the effects both. */
+.line > .sub { grid-column: 1 / -1; }
 .sub { color: var(--game-muted); font-size: var(--game-text-small); overflow-wrap: anywhere; }
 .pending {
   margin-inline-start: .375rem;
