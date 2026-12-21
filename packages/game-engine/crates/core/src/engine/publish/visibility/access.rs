@@ -46,6 +46,13 @@ impl RulesTxn {
     ) -> bool {
         object_identity_visible(self, viewer, object)
     }
+
+    /// CR 708.5, 731.2e: whether `viewer` may look at the face-down card of
+    /// the permanent `object`, covered by another or not.
+    #[inline]
+    pub(in crate::engine) fn component_visible(&self, viewer: PlayerId, object: &Object) -> bool {
+        component_visible(self, viewer, object)
+    }
 }
 
 pub(super) type LibraryTop = (PlayerId, ObjectId, LookAudience);
@@ -226,8 +233,10 @@ fn object_identity_visible(txn: &RulesTxn, viewer: PlayerId, object: &Object) ->
     // or permanent during the game. All face-down cards are revealed at its end.
     // CR 701.40b: a manifested permanent turned face up for its mana cost
     // is shown to every player as it is paid, nested mana abilities included.
-    object.face_down.is_none()
-        || (viewer == object.controller && txn.is_live(viewer))
+    object.face_down.is_none() || component_visible(txn, viewer, object)
+}
+fn component_visible(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
+    (viewer == object.controller && txn.is_live(viewer))
         || matches!(txn.state.rules.frame, Frame::Finished { .. })
         || face_down::turning_face_up(&txn.state.rules) == Some(object.id)
 }

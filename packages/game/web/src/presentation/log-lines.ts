@@ -73,7 +73,7 @@ export const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one
 export const isType = (object: VisibleObject, type: string) => object.characteristics?.kind === type || (object.characteristics?.additional_types ?? []).some((t) => t === type);
 
 /** Only collapse repeated names when the same printing can represent them. */
-export const cardKey = (o: VisibleObject) => o.face_down ? `handle:${o.handle}` : o.token
+export const cardKey = (o: VisibleObject) => o.face_down || o.merged?.length ? `handle:${o.handle}` : o.token
   ? JSON.stringify([o.copied_oracle_id, o.token.creator_oracle_id, o.token.name, o.token.keywords]) : o.copied_oracle_id ?? o.oracle_id;
 export const sameCard = (a: Card, b: Card): boolean => !seen(a) || !seen(b) ? !seen(a) && !seen(b) && a.oracle_id === b.oracle_id : !a.face_down && !b.face_down && cardKey(a) === cardKey(b)
   && (!a.token || (a.characteristics?.power === b.characteristics?.power && a.characteristics?.toughness === b.characteristics?.toughness

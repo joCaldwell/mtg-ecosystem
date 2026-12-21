@@ -398,6 +398,8 @@ impl ManaActivationReceipt {
     fn keeps_payment(&self, ability: &ManaAbility) -> bool {
         ability.costs.life().is_some()
             || !ability.riders.is_empty()
+            // CR 731.3a: its cards were put in an order.
+            || self.sacrificed && !self.source.merged.is_empty()
             || self
                 .chosen_sacrifice
                 .as_ref()
@@ -587,9 +589,9 @@ fn validate_mana_receipt_ability(
         // holder, which a sacrifice cost may have moved. A grantor that left
         // since keeps no definition to compare the holder's sacrifice with.
         ManaAbilityIdentity::Granted { grant } => {
-            let granted = ability_layers::grant_face_key(txn, grant)
-                .and_then(|key| txn.face_definition(key))
-                .and_then(|definition| crate::query::granted_ability(definition, &grant));
+            let granted = ability_layers::grant_origin(txn, grant).and_then(|(key, grant)| {
+                crate::query::granted_ability(txn.face_definition(key)?, &grant)
+            });
             let sacrifice = match granted {
                 Ok(ability_layers::GrantedRef::Mana(ability)) => Some(
                     ability

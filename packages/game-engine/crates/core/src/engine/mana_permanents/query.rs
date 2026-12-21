@@ -361,22 +361,27 @@ fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String
 }
 
 /// CR 602.5b, 607.2a: a borrowed ability is keyed by the card it is printed
-/// on, as a copy-gained one is (CR 707.9a).
+/// on, as a copy-gained one is (CR 707.9a), and a merged permanent's by the
+/// component that prints it (CR 702.140e).
 fn mana_use_key(
     txn: &RulesTxn,
     source: ObjectId,
     slot: ManaSlot,
 ) -> Result<ManaAbilityUse, String> {
+    let index = slot
+        .printed()
+        .ok_or("no use row for a quoted mana ability")?;
+    let (key, index) = match slot.borrowed_from() {
+        Some(card) => (copiable_identity::ValuesKey::of_card(card), index),
+        None => txn
+            .copiable_values(copiable_identity::CopiableView::Live(source))?
+            .origin(copiable_identity::AbilityList::Mana, index)?,
+    };
     Ok(ManaAbilityUse {
         source,
-        key: match slot.borrowed_from() {
-            Some(card) => copiable_identity::ValuesKey::of_card(card),
-            None => txn.values_key(source)?,
-        },
+        key,
         kind: ManaAbilityKind::Mana,
-        index: slot
-            .printed()
-            .ok_or("no use row for a quoted mana ability")?,
+        index,
         turn: txn.state.rules.turn.number,
     })
 }
@@ -418,7 +423,7 @@ fn mana_receipt_tap_matches(
             let facts = super::triggers::Frozen {
                 names: None,
                 facts: before,
-                token: txn.state.rules.tokens.contains_key(&tap.object.card),
+                token: txn.is_token_card(before.components()),
                 commander: None,
                 live: true,
             };

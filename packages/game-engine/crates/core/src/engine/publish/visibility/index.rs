@@ -131,6 +131,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         face_down: old_face_down,
         copy: old_copy,
         copy_ends: old_copy_ends,
+        merged: old_merged,
         exile_on_leave: old_exile_on_leave,
         entry_haste: old_entry_haste,
         designations: old_designations,
@@ -167,6 +168,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         && *old_face_down == now.face_down
         && *old_copy == now.copy
         && *old_copy_ends == now.copy_ends
+        && *old_merged == now.merged
         && *old_exile_on_leave == now.exile_on_leave
         && *old_entry_haste == now.entry_haste
         && *old_designations == now.designations

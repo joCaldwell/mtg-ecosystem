@@ -98,6 +98,9 @@ pub(super) fn funding(
             // the values that define it: a copy's copied card, or the card a
             // gained ability is printed on, as that printed ability.
             let (oracle_id, printed) = match action {
+                // CR 702.140e: the exact decision prices a merged
+                // permanent's ability, which its index alone doesn't place.
+                Action::ActivateAbility { .. } if !obj.merged.is_empty() => return 2,
                 Action::ActivateAbility {
                     ability: ActivatedAbilityIdentity::Printed { index },
                     ..

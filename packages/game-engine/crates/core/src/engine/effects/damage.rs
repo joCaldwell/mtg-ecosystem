@@ -938,7 +938,8 @@ fn apply_effect_event(
                     |o| o.copy_ends.is_some(),
                     |object| {
                         if let Some(CopyEnd { then }) = object.copy_ends.take() {
-                            object.copy = then;
+                            let merges = object.merged.len().saturating_sub(1);
+                            object.copy = CopiedValues::rebased(object.copy.take(), merges, then);
                         }
                     },
                 );
@@ -1061,18 +1062,10 @@ fn write_damage(
         // Loyalty, lifelink, deathtouch and commander damage read the full hit.
         let places_counters = match d.recipient {
             DamageRecipient::Player { player } => {
-                if tx.kind == DamageKind::Combat
-                    && txn
-                        .state
-                        .rules
-                        .commanders
-                        .history(d.source.object.card)
-                        .is_some()
-                {
-                    commanders
-                        .entry((d.source.object.card, player))
-                        .or_default()
-                        .add(&d.amount);
+                if tx.kind == DamageKind::Combat {
+                    for card in txn.commander_cards(d.source.components()) {
+                        commanders.entry((card, player)).or_default().add(&d.amount);
+                    }
                 }
                 infect
             }

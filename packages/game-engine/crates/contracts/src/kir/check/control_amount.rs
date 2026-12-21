@@ -36,7 +36,10 @@ impl Walk<'_, '_> {
             {
                 Ok(())
             }
-            Amount::Fixed { .. } | Amount::CostPayments { .. } | Amount::History { .. } => Ok(()),
+            Amount::Fixed { .. }
+            | Amount::CostPayments { .. }
+            | Amount::Mutations {}
+            | Amount::History { .. } => Ok(()),
             Amount::Var {
                 of: Ref::AnnouncedX,
             } => Ok(()),

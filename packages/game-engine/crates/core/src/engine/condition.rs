@@ -784,7 +784,7 @@ impl Walk<'_, '_, '_> {
                     filter,
                 },
             ) => {
-                let Some(facts) = read.binding.measured_object(txn, *role) else {
+                let Some(facts) = read.binding.measured_object(txn, *role)? else {
                     return Ok(Some(false));
                 };
                 let source = trigger_source_facts(txn, read);
@@ -828,7 +828,7 @@ impl Walk<'_, '_, '_> {
                     let facts = triggers::Frozen {
                         names: None,
                         facts: read.last_known,
-                        token: txn.state.rules.tokens.contains_key(&read.source.card),
+                        token: txn.is_token_card(read.last_known.components()),
                         commander: None,
                         live: false,
                     };
@@ -907,7 +907,7 @@ impl Walk<'_, '_, '_> {
                 },
             ) => {
                 let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-                let facts = entry.kind.event_binding()?.measured_object(txn, *role);
+                let facts = entry.kind.event_binding()?.measured_object(txn, *role)?;
                 facts
                     .filter(|facts| {
                         facts.exiled_face_down.is_none()
@@ -970,7 +970,7 @@ impl Walk<'_, '_, '_> {
                                 let facts = triggers::Frozen {
                                     names: None,
                                     facts,
-                                    token: txn.state.rules.tokens.contains_key(&id.card),
+                                    token: txn.is_token_card(facts.components()),
                                     commander: None,
                                     live: false,
                                 };
