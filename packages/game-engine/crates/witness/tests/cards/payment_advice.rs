@@ -253,7 +253,7 @@ fn payment_advice_pays_what_it_names() {
             &[record!("24227761-b50e-4b9e-93a2-e82d053b3e3d")][..],
             "any; 0H Fling; 0B Grizzly Bears; 0B Mountain*2",
             "cast 0; t p1",
-            "chk reason=0:ChosenObjectCost; pickc 1",
+            "chk reason=0:SacrificeCost; pickc 1",
         ),
         (
             &[record!("2549bc57-9ffb-4053-9f10-f2a5f792b845")][..],
