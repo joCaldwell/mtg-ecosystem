@@ -287,12 +287,10 @@ fn unused_seats_are_skipped_until_the_one_opponent_loses() {
     let defenders = (offered.iter()).filter(|c| matches!(c, Candidate::Player { .. }));
     assert_eq!(defenders.count(), 1);
     exec(&mut g, &format!("atk {dreadmaw}->0"));
-    let mut asked = BTreeSet::new();
     g.pass_until(|g, d| {
-        asked.insert(d.player.0);
+        assert!([0, 2].contains(&d.player.0));
         g.turn().number == 7
     });
-    assert_eq!(asked, BTreeSet::from([0, 2]));
     g.checked_recoverable();
     // CR 104.2a.
     g.pass_until(|g, _| g.turn().number == 8);

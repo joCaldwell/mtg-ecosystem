@@ -26,6 +26,12 @@ fn pod_config() -> mtg_core::MatchConfig {
     mtg_core::MatchConfig::for_profile("commander-foundations-v1", [3; 32], first).unwrap()
 }
 
+/// Seats played by `modes`, unpaced.
+fn seats(modes: &str) -> mtg_server::policy::Seats {
+    let automation = mtg_server::policy::Automation::parse(&format!("{modes}@0"));
+    mtg_server::policy::Seats::scripted(automation.unwrap())
+}
+
 struct TempDir(std::path::PathBuf);
 impl TempDir {
     fn new(prefix: &str) -> Self {
@@ -1159,7 +1165,7 @@ mod policy {
         o["decision"]["reason"] = json!({"reason": "mana"});
         o["decision"]["cancel"] = true.into();
         o["decision"]["candidates"] = json!([{"candidate": "action", "action": {"action": "activate_mana", "object": "prism"}}]);
-        let mut seats = Seats::scripted(Automation::parse("bot,person,person,person@0").unwrap());
+        let mut seats = super::seats("bot,person,person,person");
         let mut answer = |sources: serde_json::Value| {
             o["decision"]["shape"] = json!({"shape": "pay", "cost": {"generic": "0", "colored": ["U"]}, "pool": {"unrestricted": {}},
                 "step": {"step": "produce", "sources": sources, "tap_payers": [], "tapped": [], "equivalent": false}});
@@ -1221,7 +1227,7 @@ mod policy {
                 min: 7.into(),
             }],
         };
-        let mut seats = Seats::scripted(Automation::parse("bot,person,person,person@0").unwrap());
+        let mut seats = super::seats("bot,person,person,person");
         let picks = vec![vec![1, 2, 3]];
         assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
 
@@ -1236,7 +1242,7 @@ mod policy {
             slots,
             rules: vec![],
         };
-        let mut seats = Seats::scripted(Automation::parse("passive,bot,bot,bot@0").unwrap());
+        let mut seats = super::seats("passive,bot,bot,bot");
         let picks = vec![vec![1]];
         assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
     }
@@ -2156,7 +2162,7 @@ mod worker {
     }
     #[test]
     fn automated_seats_answer_through_the_command_path_and_fall_back_to_scripted() {
-        use mtg_server::policy::{Automation, PolicyInput, Scripted, SeatPolicy, Seats, Threaded};
+        use mtg_server::policy::{PolicyInput, Scripted, SeatPolicy, Threaded};
         struct Slow(Scripted);
         impl SeatPolicy for Slow {
             fn decide(&mut self, input: &PolicyInput<'_>) -> Result<Answer, String> {
@@ -2171,9 +2177,8 @@ mod worker {
             }
         }
         let (temp, mut worker) = create();
-        let automation = Automation::parse("person,bot,bot,bot@0").unwrap();
         worker.set_automation(
-            Seats::scripted(automation)
+            super::seats("person,bot,bot,bot")
                 .with_policy(
                     1,
                     Box::new(Threaded::spawn(Slow(Scripted::default()))),
@@ -2263,8 +2268,7 @@ mod worker {
         // A crash inside a step drops the whole step: recovery is back at
         // the previous step's digested head.
         let mut worker = recovered;
-        let all = Automation::parse("bot,bot,bot,bot@0").unwrap();
-        worker.set_automation(Seats::scripted(all));
+        worker.set_automation(super::seats("bot,bot,bot,bot"));
         worker.store.begin_batch().unwrap();
         worker.automate().unwrap();
         assert!(worker.head.sequence > head.sequence + 1);
@@ -2273,14 +2277,13 @@ mod worker {
         assert_eq!(worker.head, head);
         // A seat answering past the streak limit in one step pauses the match.
         worker.streak_limit = 1;
-        worker.set_automation(Seats::scripted(all));
+        worker.set_automation(super::seats("bot,bot,bot,bot"));
         while worker.step(Instant::now(), Worker::advance).unwrap() == ExecutionStatus::Running {}
         let stalled = PauseReason::AutomationFailed;
         assert_eq!(worker.host.phase, WorkerPhase::Paused { reason: stalled });
     }
     #[test]
     fn hosted_dynamic_profile_plays_its_deck_projection_and_recovers() {
-        use mtg_server::policy::{Automation, Seats};
         let temp = Temp::new();
         let mut config = super::pod_config();
         config.profile = mtg_core::HOSTED_DYNAMIC_PROFILE.into();
@@ -2301,8 +2304,7 @@ mod worker {
             Instant::now(),
         )
         .unwrap();
-        let automation = Automation::parse("bot,passive,bot,bot@0").unwrap();
-        worker.set_automation(Seats::scripted(automation));
+        worker.set_automation(super::seats("bot,passive,bot,bot"));
         let turn = |worker: &Worker| observe(&worker.game, 0).map_or(0, |o| o.view.turn.number);
         for _ in 0..10_000 {
             if turn(&worker) > 4 {
@@ -2406,12 +2408,10 @@ mod worker {
     fn autopilot_passes_and_pays_for_the_human_inside_one_step() {
         use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
         use mtg_core::{Reason, TurnStep};
-        use mtg_server::policy::{Automation, Scripted, Seats};
+        use mtg_server::policy::{Scripted, Seats};
         use mtg_server::protocol::AutoPay;
         let (_temp, mut worker) = create();
-        worker.set_automation(Seats::scripted(
-            Automation::parse("person,bot,bot,bot@0").unwrap(),
-        ));
+        worker.set_automation(super::seats("person,bot,bot,bot"));
         // Every step ends at its bound, so each can publish.
         worker.step_budget = Duration::ZERO;
         let pilot = |worker: &mut Worker, pay: Option<AutoPay>| {
@@ -2854,10 +2854,9 @@ mod worker {
     #[test]
     fn snapshot_and_tail_recovery_matches_a_full_replay() {
         use mtg_core::PayAnswer::Finish;
-        use mtg_server::policy::{Automation, Scripted, Seats};
+        use mtg_server::policy::{Scripted, Seats};
         let (temp, mut worker) = create();
-        let all = Automation::parse("bot,bot,bot,bot@0").unwrap();
-        worker.set_automation(Seats::scripted(all));
+        worker.set_automation(super::seats("bot,bot,bot,bot"));
         while worker.snapshot_sequence == 0 {
             worker
                 .step(now(&worker), |w, at| match w.host.phase {
