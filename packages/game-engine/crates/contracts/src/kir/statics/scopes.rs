@@ -7,7 +7,7 @@ use super::*;
 /// the source.
 pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
-        Atom::ClassLevel { .. } => false,
+        Atom::ClassLevel { .. } | Atom::FaceUp | Atom::FaceDown => false,
         atom if atom.unreadable_attack() => false,
         Atom::Type { .. }
         | Atom::NotType { .. }

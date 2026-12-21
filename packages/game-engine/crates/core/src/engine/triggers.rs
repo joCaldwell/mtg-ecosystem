@@ -1857,6 +1857,9 @@ impl ObjectFacts for Frozen<'_> {
     fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
         self.facts.effective_designations.has(designation).into()
     }
+    fn face_down(&self) -> Tri {
+        self.facts.face_down.is_some().into()
+    }
     fn tapped(&self) -> Tri {
         self.facts.tapped.into()
     }

@@ -798,6 +798,9 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     fn level_matches(&self, cmp: Cmp, level: u8) -> crate::query::Tri {
         self.target.designations.level_matches(cmp, level).into()
     }
+    fn face_down(&self) -> crate::query::Tri {
+        self.target.face_down.is_some().into()
+    }
     fn tapped(&self) -> crate::query::Tri {
         self.target.tapped.into()
     }
