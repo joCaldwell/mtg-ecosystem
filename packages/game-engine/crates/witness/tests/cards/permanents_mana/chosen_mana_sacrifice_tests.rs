@@ -1,13 +1,38 @@
 //! Chosen sacrifice mana costs: undo order, color reversal, rechecks, and exile redirects.
 //! CR 614.6, 701.21a, 734.1.
 use super::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 const ASHNODS_ALTAR: &str = record!("4d18bcba-a346-445e-a182-6cc30b7e066d");
 const PROSPECTOR: &str = record!("c18013e4-0b99-44e3-a2b2-027ace68723a");
 const PHYREXIAN_ALTAR: &str = record!("8d02b297-97c4-4379-9862-0a462400f66f");
 const ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
 const ARTIST: &str = record!("310f141c-7f37-4729-aed6-dd9c09db448d");
+const CATHODION: &str = record!("fcd4f816-2de1-4b30-82fb-cb87f45747ea");
+const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
+
+/// CR 605.1b, 605.5a: a trigger that adds mana on an event other than a
+/// mana ability's activation uses the stack, even when a mana ability's
+/// cost caused it.
+#[test]
+fn mana_trigger_on_other_events_uses_the_stack() {
+    run_cases(&[
+        (
+            "destroyed cathodion's trigger waits for the stack",
+            &[CATHODION, MURDER],
+            "any; 0B Cathodion; 0H Murder; 0B Swamp*3; libs Forest*6",
+            "play 1 t=0 pay=2..=4 prio; to_pending; chk triggers=1; chk mana 0=-; settle",
+            "zone 0=G0; mana 0=C:3",
+        ),
+        (
+            "cathodion sacrificed to ashnod's altar while paying",
+            &[ASHNODS_ALTAR, CATHODION, DRAGON],
+            "any; 0B Ashnod's Altar; 0B Cathodion; 0H Rapacious Dragon; 0B Mountain*3; libs Forest*4",
+            "cast 2; mana 0; pickc 1; req; chk mana 0=C:2; mana 3; mana 4; mana 5; finish",
+            "zone 1=G0; zone 2=S; stack=2; mana 0=-",
+        ),
+    ]);
+}
 
 #[test]
 fn chosen_mana_sacrifices_reversal_rechecks_and_exile_redirects() {
