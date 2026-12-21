@@ -279,8 +279,10 @@ fn a_stolen_creature_waits_to_attack_and_goes_home() {
         ),
     );
     board.battlefield[0].controller = PlayerId(0);
-    let opened = admit(&cards, &board);
-    assert!(matches!(opened, Err(BoardAdmissionError::Refused { .. })));
+    assert!(matches!(
+        admit(&cards, &board),
+        Err(BoardAdmissionError::Refused { .. })
+    ));
 }
 
 #[test]
@@ -374,10 +376,8 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
 
     for (back_face, face_down) in [(true, None), (false, Some(BoardFaceDown::Disguise))] {
         let mut board = sound.clone();
-        (
-            board.battlefield[0].back_face,
-            board.battlefield[0].face_down,
-        ) = (back_face, face_down);
+        let at = &mut board.battlefield[0];
+        (at.back_face, at.face_down) = (back_face, face_down);
         let row = (card("0"), BoardRefusalCode::StatusNotAllowed);
         assert_eq!(refused(&board), list(vec![row]));
     }
