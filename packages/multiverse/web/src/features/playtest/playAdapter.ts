@@ -46,8 +46,8 @@ export function printedModes(text: string | null | undefined, ability?: string):
  * Squad, Bargain, Gift, Offspring and Teamwork (CR 702.27a, 702.33, 702.42a,
  * 702.48a, 702.56a, 702.78a, 702.81a, 702.120a, 702.133a, 702.153a, 702.157a,
  * 702.166a, 702.174a, 702.175a, 702.194a). Spree's and Tiered's go with their modes. */
-const COST_KEYWORD = /^((?:Sticker k|K)icker|Multikicker|Buyback|Entwine|Replicate|Conspire|Retrace|Escalate|Jump-start|Casualty|Squad|Bargain|Gift an?|Offspring|Teamwork|[A-Z]\w+ offering)\b/;
-const ADDITIONAL = /^As an additional cost to cast this spell, (?:you may )?/;
+const COST_KEYWORD = /^((?:Sticker k|K)icker|Multikicker|Buyback|Entwine|Replicate|Conspire|Retrace|Escalate|Jump-start|Casualty|Squad|Bargain|Gift an?|Offspring|Teamwork|[A-Z]\w+ offering)\b(?! costs\b| — Whenever\b)/;
+const ADDITIONAL = /^(?:[^—]+ — )?As an additional cost to cast this spell, (?:you may )?/;
 /** The additional costs printed on a face (CR 118.8), as printed, and which
  * may be paid several times. A display hint only: any other is the player's
  * own words. */
@@ -632,7 +632,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const items = modeItems(obj);
     if (obj.x !== undefined || /\bX\b/.test(`${ability ? "" : face.manaCost ?? ""}\n${text}`)) items.push({ id: "x", label: "X", detail: obj.x === undefined ? undefined : String(obj.x),
       input: { placeholder: "Value of X", initial: obj.x === undefined ? "" : String(obj.x), submitLabel: "Set", number: true, clears: true,
-        onSubmit: (value) => { const n = Number(value); if (Number.isInteger(n) && n >= 0) act({ type: "x", id, x: value ? Math.min(n, 1000000) : null }); } } });
+        onSubmit: (value) => {
+          const x = value ? Math.min(Number(value), 1000000) : null;
+          if (x !== (obj.x ?? null) && (x === null || (Number.isInteger(x) && x >= 0))) act({ type: "x", id, x });
+        } } });
     if (ability?.kind !== "triggered") items.push(costItems(obj, ability ? [] : printedCosts(face.text)));
     if (obj.fused || (!ability && halves.length === 2 && halves.some((half) => /^Fuse\b/m.test(half.oracle_text ?? ""))))
       items.push({ id: "fused", label: obj.fused ? `Cast only ${faceOf(s.cards[obj.oracle_id], obj.face).name}` : "Cast both halves", onSelect: () => act({ type: "fused", id, fused: !obj.fused }) });
@@ -648,7 +651,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     return { id: "costs", label: "Extra costs", items: [
       ...[...printed, ...own].map(({ cost, again }, i): PlayMenuItem => {
         const times = paid.filter((c) => c === cost).length;
-        return { id: `cost-${i}`, label: cost, keepOpen: true, detail: times > 1 ? `Paid ×${times}` : times ? "Paid" : undefined,
+        // Taking back a typed cost removes its row, and with it the focus.
+        return { id: `cost-${i}`, label: cost, keepOpen: i < printed.length, detail: times > 1 ? `Paid ×${times}` : times ? "Paid" : undefined,
           onSelect: () => pay((now) => !again && now.includes(cost) ? now.filter((c) => c !== cost) : [...now, cost]) };
       }),
       ...(paid.length ? [{ id: "cost-clear", label: "Clear extra costs", separated: true, onSelect: () => pay(() => []) }] : []),
