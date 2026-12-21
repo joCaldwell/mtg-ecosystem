@@ -68,6 +68,9 @@ fn instance_exists(txn: &RulesTxn, source: ObjectId, ability: EffectiveTriggerAb
 }
 
 fn collect_state_triggers_impl(txn: &mut RulesTxn) -> Result<(), String> {
+    if !txn.card_index.data.state_triggers {
+        return Ok(());
+    }
     let sources = state_trigger_sources(txn);
     for &source in sources.iter() {
         let mut triggered = vec![];
