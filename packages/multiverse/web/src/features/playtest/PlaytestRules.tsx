@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { PlayManaText } from "@multiverse/game-ui";
-import { ApiError, api, errorWords, type PlaytestAction, type PlaytestView, type TokenPrinting } from "../../api/client.ts";
+import { ApiError, api, errorWords, type PlaytestAction, type PlaytestView, type TableObject, type TokenPrinting } from "../../api/client.ts";
 import { useGameServers } from "../../api/useGameServers.ts";
 import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
 import { href } from "../../app/routes.ts";
@@ -20,9 +20,9 @@ type Unavailable = Parameters<typeof admissionMessage>[0] & { state: "unavailabl
 async function deal(deckId: number, seat: number, round: number): Promise<Deal> {
   const { state } = await api.getDeck(deckId);
   let n = 0;
-  const cards = (role: string): DealtCard[] => state.cards.filter((card) => card.role === role && !card.maybe)
+  const cards = (role: TableObject["role"]): DealtCard[] => state.cards.filter((card) => card.role === role && !card.maybe)
     .flatMap((card) => Array.from({ length: card.quantity }, () => ({ handle: `dealt:${seat}:${round}:${n++}`, oracle_id: card.oracle_id, name: card.name })));
-  const library = cards("main");
+  const library = cards("card");
   for (let i = library.length - 1; i > 0; i--) {
     const j = Math.floor(crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32 * (i + 1));
     [library[i], library[j]] = [library[j]!, library[i]!];
