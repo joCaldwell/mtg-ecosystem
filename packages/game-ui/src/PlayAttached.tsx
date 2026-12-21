@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { FloatPanel, float } from './FloatPanel.tsx';
 import { usePlay } from './play-context.ts';
 import { useDismiss } from './play-dismiss.ts';
-import { attachedWords, type PlayAttached } from './play-model.ts';
+import { attachedWords, type PlayAttached } from './play-effect-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayAttached.module.css';
 

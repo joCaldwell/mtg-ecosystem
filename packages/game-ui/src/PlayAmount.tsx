@@ -1,6 +1,6 @@
 import { type KeyboardEvent } from 'react';
 import { usePlay } from './play-context.ts';
-import type { PlayAmountStep } from './play-model.ts';
+import type { PlayAmountStep } from './play-adapter.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayAmount.module.css';
 

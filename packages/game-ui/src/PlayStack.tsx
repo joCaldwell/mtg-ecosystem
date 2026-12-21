@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drag.tsx';
-import { decodeHandles, type PlayCard, type PlayStackTarget, type PlayZone } from './play-model.ts';
+import { decodeHandles } from './play-groups.ts';
+import type { PlayCard, PlayStackTarget, PlayZone } from './play-model.ts';
 import { ART_RETRY_MS, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
 import { PlayImg } from './PlayPanel.tsx';

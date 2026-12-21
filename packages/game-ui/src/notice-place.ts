@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { SLIDE } from './play-drag.tsx';
-import { decodeHandles } from './play-model.ts';
+import { decodeHandles } from './play-groups.ts';
 
 const GAP = 8;
 

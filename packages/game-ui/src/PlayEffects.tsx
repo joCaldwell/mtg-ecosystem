@@ -1,5 +1,5 @@
 import { useMemo, useState, type CSSProperties } from 'react';
-import { groupEffects, markGroups, type PlayEffect } from './play-model.ts';
+import { groupEffects, markGroups, type PlayEffect } from './play-effect-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';

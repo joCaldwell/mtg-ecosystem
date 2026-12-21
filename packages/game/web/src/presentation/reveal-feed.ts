@@ -1,6 +1,6 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import type { LogStep } from './live-log.ts';
-import type { View } from './live-play.ts';
+import type { View } from './live-printings.ts';
 
 type Revealed = Extract<VisibleTableEvent, { kind: 'revealed' }>;
 type VisibleObject = View['objects'][number];

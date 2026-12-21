@@ -1,6 +1,6 @@
 import { counterName } from './counter-name.ts';
 import type { PlayEffect, PlayEffectEnds, PlayEffectMark } from '@multiverse/game-ui';
-import type { View } from './live-play.ts';
+import type { View } from './live-printings.ts';
 
 /** Ongoing effects as core states them (CR 611, 613, 614, 615). */
 export type VisibleEffect = NonNullable<View['effects']>[number];

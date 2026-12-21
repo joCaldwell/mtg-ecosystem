@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, commanderShort, effectBoard, candidateCount, pileCandidates, fitLane, groupCards, guardAdapter, tappedParts, readOnlyAdapter, spokenMana, viewerModel } from "../src/play-model.ts";
+import { commanderShort, spokenMana } from "../src/play-model.ts";
+import { guardAdapter, readOnlyAdapter, viewerModel } from "../src/play-adapter.ts";
+import { effectBoard } from "../src/play-effect-model.ts";
+import { attachmentTree, candidateCount, fitLane, groupCards, pileCandidates, tappedParts } from "../src/play-groups.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 

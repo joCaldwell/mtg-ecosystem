@@ -1,6 +1,8 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import type { BeginDrag, RegisterDrop } from './play-drag.tsx';
-import type { PlayAdapter, PlayCard, PlayEffect, PlayFace, PlayMenuTarget, PlaySettings } from './play-model.ts';
+import type { PlayAdapter, PlayMenuTarget, PlaySettings } from './play-adapter.ts';
+import type { PlayEffect } from './play-effect-model.ts';
+import type { PlayCard, PlayFace } from './play-model.ts';
 
 export interface PlayContextValue {
   readonly adapter: PlayAdapter;

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import type { PlayCard } from '@multiverse/game-ui';
 import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
-import { departedCandidate, departedToken, faceOf, livePlayModel, printedCards, printedSources, textOnlyImages, type CardImages, type TokenNamed } from '../presentation/live-play.ts';
+import { departedCandidate, faceOf } from '../presentation/live-faces.ts';
+import { livePlayModel } from '../presentation/live-play.ts';
+import { departedToken, printedCards, printedSources, textOnlyImages, type CardImages, type TokenNamed } from '../presentation/live-printings.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { galleryDisplay, GameSurface, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
@@ -15,7 +17,9 @@ import { CommandStatus, commandMessage } from '../features/opening/CommandStatus
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
 import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
-import { liveLogPanel, observeLog, oracleCard, ZONE_NAMES, type LiveLog } from '../presentation/live-log.ts';
+import { ZONE_NAMES } from '../presentation/live-log-drafts.ts';
+import { liveLogPanel, oracleCard } from '../presentation/live-log-panel.ts';
+import { observeLog, type LiveLog } from '../presentation/live-log.ts';
 import { dismissReveal, observeReveals, type RevealFeed } from '../presentation/reveal-feed.ts';
 
 /** Connection states worth a line on a table that is already showing. */
