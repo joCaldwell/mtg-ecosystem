@@ -16,6 +16,7 @@ import {
 import { PlaytestBar, RuleMenu, type TableDrawer, type TableSettings } from "./PlaytestBar.tsx";
 import { logCard, PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
+import { PlaytestRules } from "./PlaytestRules.tsx";
 import { ProliferateDialog } from "./ProliferateDialog.tsx";
 import { RollTray, type TableRoll } from "./RollTray.tsx";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
@@ -84,6 +85,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     [drawn, setDrawn] = useState<string[]>([]),
     // The side drawer: notes or the log, or closed.
     [drawer, setDrawer] = useState<TableDrawer | null>(null),
+    // The number each card to fix wears while the rules panel is open.
+    [fixes, setFixes] = useState<ReadonlyMap<string, number>>(new Map()),
     // The Effects line the table lights, and the cards or seat an effect is being added to.
     [lit, setLit] = useState<string | null>(null),
     [effectFor, setEffectFor] = useState<{ cards: readonly string[]; seats: readonly number[] } | null>(null),
@@ -243,16 +246,20 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // A pick ends for good once its source leaves: an undo that brings it back does not resume it.
   useEffect(() => { if (pickState && !picking) setPick(null); }, [pickState, picking]);
   const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A pick's source wears the accent ring while it lasts.
+  // A pick's source wears the accent ring while it lasts, and a card the rules
+  // panel lists its number, apart from the stack it would join.
   const model = useMemo(() => {
     const sources = new Set(!picking ? [] : picking.kind === "control" ? picking.ids : [picking.id]);
-    if (!sources.size) return built;
-    const ring = (x: PlayCard): PlayCard => ({ ...x, ...(sources.has(x.id) ? { current: true } : {}), ...(x.attachments ? { attachments: x.attachments.map(ring) } : {}) });
+    if (!sources.size && !fixes.size) return built;
+    const ring = (x: PlayCard): PlayCard => ({ ...x, ...(sources.has(x.id) ? { current: true } : {}),
+      ...(fixes.has(x.id) ? { stackKey: null, marks: [{ key: "rules", short: String(fixes.get(x.id)), label: "To fix", tone: "bad" as const, choice: true }, ...settings.cardMarks ? x.marks ?? [] : []] }
+        : fixes.size && !settings.cardMarks ? { marks: [] } : {}),
+      ...(x.attachments ? { attachments: x.attachments.map(ring) } : {}) });
     const rows = (field: PlayTableModel["battlefield"]) => field.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(ring) })));
-    return { ...built, battlefield: rows(built.battlefield),
+    return { ...built, battlefield: rows(built.battlefield), hand: { ...built.hand, cards: built.hand.cards.map(ring) },
       ...(built.opponents ? { opponents: built.opponents.map((seat) => seat.battlefield ? { ...seat, battlefield: rows(seat.battlefield) } : seat) } : {}),
       ...(built.stack ? { stack: { ...built.stack, cards: built.stack.cards.map(ring) } } : {}) };
-  }, [built, picking]);
+  }, [built, picking, fixes, settings.cardMarks]);
   // The pointed-at Effects line, its alike effects joined, as the table lights it.
   const litLine = useMemo(() => lit ? effectLine(model.effects ?? [], lit) : null, [model, lit]);
   const card = useMemo(() => cardMaker(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -345,6 +352,21 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const setSelection = (ids: Iterable<string>) => {
     const list = [...ids];
     c.editUi({ selected: list, pinned: list.length === 1 ? list[0] : list.includes(pinned ?? "") ? pinned : null });
+  };
+  const closeDrawer = () => { setDrawer(null); setLit(null); };
+  /** Shows what a row of the rules panel is about: a seat's side, or the card
+   * chosen on the board or hand it is on, or in its pile's Gallery. */
+  const showFix = (at: { card: string } | { seat: number }) => {
+    if ("seat" in at) return showSeat(at.seat)();
+    const obj = f.objects[at.card], zone = (Object.keys(f.zones) as Zone[]).find((z) => f.zones[z].includes(at.card));
+    if (!obj || !zone) return;
+    const seat = zone === "battlefield" ? obj.controller : obj.owner;
+    showSeat(seat)();
+    setSelection([at.card]);
+    if (zone === "graveyard" || zone === "exile" || zone === "library") {
+      setScry(null);
+      setBrowse({ pile: seat && !playsDeck(v, seat) ? `${zone}:${seatId(seat)}` : zone, open: true });
+    }
   };
   /** Card hotkeys act on the card under the pointer, otherwise the selection. */
   const targets = () => {
@@ -547,7 +569,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           revealNotice={revealNotice}
           model={model}
           adapter={play.adapter}
-          settings={settings}
+          settings={fixes.size ? { ...settings, cardMarks: true } : settings}
           selected={selected}
           onSelectionChange={setSelection}
           onHoverChange={(id) => { hovered.current = id; }}
@@ -594,11 +616,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           highlight={drawer === "effects" ? litLine : null}
           drawer={{
             open: drawer !== null,
-            title: drawer === "log" ? "Log" : drawer === "effects" ? "Effects" : "Notes",
+            title: drawer === "log" ? "Log" : drawer === "effects" ? "Effects" : drawer === "rules" ? "Play on with rules" : "Notes",
             fill: true,
             // The bar's Notes, Log and Effects buttons switch and close it.
             bare: true,
-            onClose: () => { setDrawer(null); setLit(null); },
+            onClose: closeDrawer,
             content: drawer === "log" ? <PlaytestLog view={v} />
               : drawer === "effects" ? <PlayEffects effects={model.effects ?? []} active={lit} seats={model.opponents}
                 onHover={(effect) => setLit(effect?.id ?? null)}
@@ -606,6 +628,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
                 // A player attachment's line ends by detaching its card.
                 onRemove={(effect) => act(effect.id === `attached:${effect.source.id}` ? { type: "attach", id: effect.source.id!, host: null }
                   : { type: "effect-remove", ids: [effect.id] })} />
+              : drawer === "rules" ? <PlaytestRules key={game} view={v} busy={busy} act={act} printings={printings} onMarks={setFixes} onShow={showFix} onClose={closeDrawer} />
               : <PlaytestNotes controller={c} deck={deck} objectId={pinned} onDeckReload={onDeckReload} />,
           }}
         />

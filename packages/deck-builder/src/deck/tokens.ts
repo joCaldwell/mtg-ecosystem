@@ -54,10 +54,9 @@ function printing(factsJson: string): TokenPrinting {
   return { oracle_id, name, type_line, oracle_text, power, toughness, colors, keywords, image_normal };
 }
 
-/** A token's facts and cards known to make exactly it, by the same links. */
+/** A token's facts and every card known to make exactly it, by the same links. */
 export type KnownToken = TokenPrinting & { makers: string[] };
-const MAKERS = 20;
-/** The catalog tokens among these oracle ids, at most `MAKERS` makers each;
+/** The catalog tokens among these oracle ids;
  * an id that is no token (a card a copy is of) is left out. */
 export function knownTokens(db: Database, tokens: readonly string[]): { tokens: Record<string, KnownToken> } {
   const ids = [...new Set(tokens)];
@@ -65,7 +64,7 @@ export function knownTokens(db: Database, tokens: readonly string[]): { tokens: 
     throw new ServiceError(`ids takes 1 to ${TOKEN_PRINTINGS_LIMIT} Oracle IDs`);
   const facts = db.prepare(`SELECT oracle_id, facts_json FROM token_catalog WHERE oracle_id IN (${ids.map(() => "?").join(",")})`)
     .all(...ids) as unknown as Array<{ oracle_id: string; facts_json: string }>;
-  const makers = db.prepare("SELECT oracle_id FROM card_token_links WHERE token_oracle_id = ? ORDER BY oracle_id LIMIT ?");
+  const makers = db.prepare("SELECT oracle_id FROM card_token_links WHERE token_oracle_id = ? ORDER BY oracle_id");
   return { tokens: Object.fromEntries(facts.map((row) => [row.oracle_id, { ...printing(row.facts_json),
-    makers: (makers.all(row.oracle_id, MAKERS) as { oracle_id: string }[]).map((maker) => maker.oracle_id) }])) };
+    makers: (makers.all(row.oracle_id) as { oracle_id: string }[]).map((maker) => maker.oracle_id) }])) };
 }

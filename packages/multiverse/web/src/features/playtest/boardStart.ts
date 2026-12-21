@@ -44,6 +44,8 @@ const WASTES = "05d24b0c-904a-46b6-b42a-96a4d91a0dd4";
 /** Handles of the Wastes added to a seat with no library; the board carries
  * the mark, so the game's end can take them out again. */
 export const ADDED_WASTES = "added-wastes:";
+/** The engine's most makers, and keywords, a token may send. */
+const TOKEN_LIST = 16;
 /** The engine's most cards one player owns (`OWNED_LIMIT`). */
 const OWNED_LIMIT = 100;
 
@@ -90,10 +92,10 @@ function tokenFacts(token: KnownToken): Token {
     // CR 205.3m: the one creature type of two words.
     subtypes: subtypes.match(/Time Lord|\S+/g) ?? [],
     colors: [...token.colors] as Token["colors"], power: size(token.power), toughness: size(token.toughness),
-    keywords: token.keywords ?? null,
+    keywords: token.keywords && token.keywords.length <= TOKEN_LIST ? token.keywords : null,
     // The catalog joins two faces as each one's name, then its text.
     text: twoFaced ? token.oracle_text.split("\n//\n")[0]!.split("\n").slice(1).join("\n") : token.oracle_text,
-    makers: token.makers,
+    makers: token.makers.slice(0, TOKEN_LIST),
   };
 }
 /** A copy of a face-down permanent: a nameless 2/2 (CR 707.2, 708.2a). */
@@ -103,7 +105,7 @@ const FACE_DOWN_COPY = "playtest:face-down-copy";
 export const tokenIds = (f: Frame): string[] =>
   [...new Set(f.zones.battlefield.flatMap((id) => f.objects[id]!.token && f.objects[id]!.oracle_id !== FACE_DOWN_COPY ? [f.objects[id]!.oracle_id] : []))].sort();
 
-/** `tokens`: the catalog's facts for `tokenIds`, this board's makers first. */
+/** `tokens`: the catalog's facts for `tokenIds`, their best makers first. */
 export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record<string, KnownToken>>, choices: BoardChoices = NO_CHOICES): BoardStart {
   const seats = engineSeats(f);
   const at = (seat: number) => seats.indexOf(seat);

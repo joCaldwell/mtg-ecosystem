@@ -71,7 +71,6 @@ const lost = (s: Subject, reason: string, back: Fix | null): Answer => ({
 /** The first mark a card can't have, and what clears it. */
 function wrongMark(s: Subject): Answer {
   const { obj, view } = s;
-  if (s.seat !== null) return { reason: `${whose(s)} Ring temptations can't be used here yet.`, fixes: [{ label: "Clear them", act: { type: "temptations", seat: s.seat, delta: -state(s).temptations } }] };
   if (!obj) return remove(s, "It has something the rules don't allow.");
   const f = view.session.frame, card = view.session.cards[obj.oracle_id]!, zone = zoneOf(s), ids = [obj.id];
   const counters = Object.keys(obj.counters);
@@ -81,7 +80,6 @@ function wrongMark(s: Subject): Answer {
     return loose.length ? { reason: "It can't have these counters here.", fixes: [{ label: "Remove counters", act: dropCounters(obj, loose) }] }
       : remove(s, "It has a mark this card can't have.");
   }
-  const bearer = liveSeats(f).find((seat) => playerState(view, seat).ring_bearer === obj.id);
   if (s.choices.faceDown[obj.id]) return askFaceDown(s, "This card can't be face down that way.");
   if (obj.face > 0) return { reason: "It can't be on this face.", fixes: [{ label: "Turn to its front", act: { type: "edit", id: obj.id, face: 0 } }] };
   if ((obj.attached_to || obj.attached_player !== undefined) && !["Aura", "Equipment"].some((type) => hasType(card, type)))
@@ -89,9 +87,18 @@ function wrongMark(s: Subject): Answer {
   if (obj.class_level) return { reason: "It can't have this Class level.", fixes: [{ label: "Clear level", act: { type: "class-level", id: obj.id, level: 1 } }] };
   if (obj.prepared) return { reason: "This card can't be prepared.", fixes: [{ label: "Clear prepared", act: { type: "prepared", ids, prepared: false } }] };
   if (obj.monstrous) return { reason: "This card can't be monstrous.", fixes: [{ label: "Clear monstrous", act: { type: "monstrous", ids, monstrous: false } }] };
-  if (bearer !== undefined) return { reason: "A Ring-bearer can't be used here yet.", fixes: [{ label: "Clear Ring-bearer", act: { type: "ring-bearer", seat: bearer, id: null } }] };
   if (obj.phased_out) return { reason: "It can't be phased out like this.", fixes: [{ label: "Phase in", act: { type: "phasing", ids, phased_out: false } }] };
   return remove(s, "It has a mark this card can't have.");
+}
+/** A Ring-bearer whose controller was never tempted, or has another (CR 701.54a). */
+function ringTrouble({ view, obj }: Subject): Answer | null {
+  const f = view.session.frame, seats = liveSeats(f), chose = obj && seats.find((seat) => playerState(view, seat).ring_bearer === obj.id);
+  if (!obj || chose === undefined || chose === null) return null;
+  const by = obj.controller, who = by ? seatName(view, by) : "You", clear: Fix = { label: "Clear Ring-bearer", act: { type: "ring-bearer", seat: chose, id: null } };
+  const rival = seats.map((seat) => playerState(view, seat).ring_bearer).find((id) => id && id !== obj.id && f.objects[id]?.controller === by);
+  if (rival) return { reason: `${who} can have only one Ring-bearer, and ${publicNames(view)(rival)} is one too.`, fixes: [clear] };
+  return playerState(view, by).temptations ? null : { reason: `It is a Ring-bearer, but the Ring never tempted ${by ? who : "you"}.`, ask: "Choose a fix",
+    fixes: [{ label: "Tempted once", act: { type: "temptations", seat: by, delta: 1 } }, clear] };
 }
 /** Face up in exile: a card turns up as it leaves, so it leaves and comes back in one step. */
 const faceUp = (obj: TableObject): Fix => ({ label: "Turn face up", act: { type: "batch", actions: [
@@ -211,7 +218,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   },
   no_opponent: (s) => ({ reason: "At least one opponent must be in the game.", fixes: [{ label: "Add an opponent", act: { type: "opponents", count: s.view.session.frame.opponents.length + 1 } }] }),
   bad_reference: (s) => s.id ? remove(s, "It points at a player or card that isn't in the game.") : { reason: "Something here points at a player who isn't in the game.", fixes: [] },
-  bad_value: (s) => s.id ? remove(s, "It has a number the rules don't allow.") : lost(s, "Something here has a number the rules don't allow.", null),
+  bad_value: (s) => ringTrouble(s) ?? (s.id ? remove(s, "It has a number the rules don't allow.") : lost(s, "Something here has a number the rules don't allow.", null)),
   would_die: (s, { reason }) => reason === "zero_toughness" ? { reason: "Its toughness is 0, so it would die at once.", fixes: [bury(s)] }
     : { reason: "Its damage would destroy it at once.", fixes: s.obj ? [{ label: "Clear damage", act: { type: "damage", ids: [s.obj.id], delta: -(s.obj.damage ?? 0) } }] : [] },
   loses_now: (s, { reason }) => {
@@ -222,9 +229,17 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     if (reason === "commander_damage" && id) return lost(s, `${has} taken 21 damage from a commander.`, { label: "Set it to 20", act: { type: "commander-damage", seat: s.seat!, id, delta: 20 - n! } });
     return lost(s, `${has} already lost the game.`, null);
   },
-  same_legend: (s, { with: others }) => ({ reason: "A player can keep only one with this name.", ask: "Keep",
-    fixes: [s.id!, ...others].map((id, i, all) => ({ label: `Only the ${["first", "second", "third", "fourth", "fifth"][i] ?? `${i + 1}th`}`,
-      act: { type: "move", ids: all.filter((other) => other !== id), zone: "graveyard" } })) }),
+  same_legend: (s, { with: others }) => {
+    const all = [s.id!, ...others], { objects } = s.view.session.frame, names = all.map((id) => {
+      const o = objects[id];
+      if (!o) return "The card";
+      const n = Object.values(o.counters).reduce((sum, x) => sum + x, 0);
+      return [o.role === "commander" ? "The commander" : o.token ? "The token" : "The card", o.tapped && "tapped", n && `${n} ${n === 1 ? "counter" : "counters"}`].filter(Boolean).join(", ");
+    });
+    return { reason: "A player can keep only one with this name.", ask: "Keep one", fixes: all.map((id, i) => ({
+      label: names.filter((name) => name === names[i]).length > 1 ? `${names[i]} (${names.slice(0, i + 1).filter((name) => name === names[i]).length})` : names[i]!,
+      act: { type: "move", ids: all.filter((other) => other !== id), zone: "graveyard" } })) };
+  },
 };
 
 /** A refusal as a row: which card or player, why, and what settles it. */

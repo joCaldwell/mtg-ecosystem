@@ -1,0 +1,232 @@
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { PlayManaText } from "@multiverse/game-ui";
+import { ApiError, api, errorWords, type PlaytestAction, type PlaytestView, type TokenPrinting } from "../../api/client.ts";
+import { useGameServers } from "../../api/useGameServers.ts";
+import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
+import { href } from "../../app/routes.ts";
+import { Button, ErrorLine, Icon, IconButton, Select } from "../../ui/index.ts";
+import { admissionMessage, OpenGame, openGame } from "../play/index.ts";
+import { crowdedRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
+import { boardStart, liveSeats, NO_CHOICES, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
+import { playerState, seatName } from "./playModel.ts";
+import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
+import { useBoardCheck, useBoardTokens } from "./useBoardCheck.ts";
+import styles from "./PlaytestRules.module.css";
+
+const OPENING_HAND = 7;
+type Unavailable = Parameters<typeof admissionMessage>[0] & { state: "unavailable" };
+
+/** A deck dealt to a seat for this game: shuffled, seven drawn, commanders apart. */
+async function deal(deckId: number, seat: number, round: number): Promise<Deal> {
+  const { state } = await api.getDeck(deckId);
+  let n = 0;
+  const cards = (role: string): DealtCard[] => state.cards.filter((card) => card.role === role && !card.maybe)
+    .flatMap((card) => Array.from({ length: card.quantity }, () => ({ handle: `dealt:${seat}:${round}:${n++}`, oracle_id: card.oracle_id, name: card.name })));
+  const library = cards("main");
+  for (let i = library.length - 1; i > 0; i--) {
+    const j = Math.floor(crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32 * (i + 1));
+    [library[i], library[j]] = [library[j]!, library[i]!];
+  }
+  return { deck: { id: deckId, name: state.deck.name }, commanders: cards("commander"), hand: library.splice(0, OPENING_HAND), library };
+}
+
+/** One thing to settle, and what settles it. */
+function Row({ row, n, disabled, onShow, onFix }: { row: FixRow; n?: number; disabled: boolean; onShow?: () => void; onFix: (fix: Fix) => void }) {
+  const text = <>
+    {n !== undefined && <span className={styles.number}>{n}</span>}
+    <span className={styles.words}><b>{row.title}</b><span>{row.reason}</span></span>
+  </>;
+  return <li className={styles.row}>
+    {onShow ? <button type="button" className={styles.about} onClick={onShow}>{text}</button> : <div className={styles.about}>{text}</div>}
+    {row.fixes.length > 0 && <div className={styles.fix}>
+      {row.ask ? <Select fitLabel aria-label={`${row.title}: ${row.ask}`} placeholder={row.ask} value="" disabled={disabled}
+        options={row.fixes.map((fix, i) => ({ value: String(i), label: fix.label }))} onChange={(i) => onFix(row.fixes[Number(i)]!)} />
+        : <Button size="sm" disabled={disabled} onClick={() => onFix(row.fixes[0]!)}>{row.fixes[0]!.label}</Button>}
+    </div>}
+  </li>;
+}
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
+  return <section className={styles.group} aria-labelledby={id}><h3 id={id}>{title}</h3>{children}</section>;
+}
+
+/** "Play on with rules…": what keeps this table from a rules game, one fix a
+ * row, who plays the opponents, and Start. Fixes are the playtest's own edits;
+ * every other choice is this panel's and goes with it. */
+export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onClose }: {
+  view: PlaytestView;
+  busy: boolean;
+  act: (action: PlaytestAction) => void;
+  /** Each card's own tokens, by the card (`useTokenPrintings`). */
+  printings: ReadonlyMap<string, readonly TokenPrinting[]>;
+  /** The number each card to fix wears on the table. */
+  onMarks: (marks: ReadonlyMap<string, number>) => void;
+  /** Shows a card, or a seat's side. */
+  onShow: (at: { card: string } | { seat: number }) => void;
+  onClose: () => void;
+}) {
+  const s = view.session, f = s.frame;
+  const [held, setHeld] = useState<BoardChoices>(NO_CHOICES);
+  // How many lands were played holds for the turn it was set in.
+  const turn = `${f.turn}:${f.active}`, [landsSet, setLands] = useState<{ turn: string; n: number } | null>(null);
+  const choices = useMemo<BoardChoices>(() => landsSet?.turn === turn ? { ...held, lands: landsSet.n } : held, [held, landsSet, turn]);
+  const lands = choices.lands ?? f.lands_played ?? 0;
+
+  const servers = useGameServers(), online = servers.data?.servers.find((server) => server.status === "online");
+  // The site's own host, else the first of the owner's servers that can play; null when none can.
+  const server = servers.data?.site_host ? undefined : online?.id ?? null;
+  const noServer: Unavailable["reason"] | null = !servers.data || server !== null ? null
+    : servers.data.servers.some((x) => x.status === "update_required") ? "update_required" : servers.data.servers.length ? "server_offline" : "native_unconfigured";
+  const crowded = useMemo(() => crowdedRow(view), [view]);
+  const facts = useBoardTokens(view, printings);
+  const board = useMemo(() => facts.tokens && !crowded ? boardStart(s, facts.tokens, choices) : null, [f, s.cards, facts.tokens, choices, crowded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const check = useBoardCheck(board, servers.data ? server : null, view, choices);
+  const rows = crowded ? [crowded] : check.rows;
+  const checking = !crowded && (check.checking || !board && !facts.failed || !servers.data && !servers.error);
+
+  // Cards to fix are numbered in the list's order, those the table shows.
+  const marks = useMemo(() => {
+    const shown = new Set([...f.zones.battlefield, ...f.zones.hand]), numbers = new Map<string, number>();
+    for (const { card } of rows) if (card && shown.has(card) && !numbers.has(card)) numbers.set(card, numbers.size + 1);
+    return numbers;
+  }, [rows, f.zones]);
+  const mark = useRef(onMarks);
+  mark.current = onMarks;
+  useEffect(() => { mark.current(marks); }, [marks]);
+  useEffect(() => () => mark.current(new Map()), []);
+
+  // A fix pressed once waits for the answer to it.
+  const [pressed, setPressed] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => { if (!checking) setPressed(new Set()); }, [checking]);
+  const fix = (row: FixRow, { act: edit, choose }: Fix) => {
+    setPressed((keys) => new Set([...keys, row.key]));
+    if (choose) setHeld(choose);
+    if (edit) act(edit);
+  };
+
+  // Launching: one request id per board, kept while its outcome is unknown.
+  const modes = useMemo(() => opponentModes(f, choices), [f, choices]);
+  const request = useRef<string | null>(null), mounted = useRef(true);
+  const [launching, setLaunching] = useState(false), [problem, setProblem] = useState<{ text: string; retry: boolean } | null>(null);
+  const [blocked, setBlocked] = useState(false);
+  const launch = JSON.stringify([check.key, modes]);
+  useEffect(() => { request.current = null; setProblem(null); }, [launch]);
+  useEffect(() => {
+    mounted.current = true;
+    void preloadLiveGameModule();
+    return () => { mounted.current = false; };
+  }, []);
+  const games = gameBrowserHost.useSavedGames(), open = games.data ? openGame(games.data.games) : undefined;
+  useEffect(() => { if (!open) setBlocked(false); }, [open]);
+  async function start() {
+    if (launching || !board || server === null) return;
+    request.current ??= crypto.randomUUID();
+    setLaunching(true);
+    setProblem(null);
+    try {
+      const { admission, game, opening } = await api.launchBoard(board, modes, s.deck_id, request.current, server);
+      if (!mounted.current) return;
+      if (game?.state === "active" && admission.state === "supported" && admission.launch_ready) return gameBrowserHost.navigateGame(game.id, opening, game);
+      request.current = null;
+      check.answer(admission);
+      if (game) games.reload();
+    } catch (error) {
+      if (!mounted.current) return;
+      const words = errorWords(error);
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        request.current = null;
+        if (error.status === 409) { setBlocked(true); games.reload(); }
+        setProblem({ text: words, retry: false });
+      } else setProblem({ text: "We couldn't tell whether your game started.", retry: true });
+    } finally {
+      if (mounted.current) setLaunching(false);
+    }
+  }
+
+  // Opponents: the deck a seat plays here, or none.
+  const [picking, setPicking] = useState<number | null>(null), [dealing, setDealing] = useState(false), [dealError, setDealError] = useState<string | null>(null);
+  const rounds = useRef(0);
+  async function dealTo(seat: number, deckId: number) {
+    setDealing(true);
+    setDealError(null);
+    try {
+      const dealt = await deal(deckId, seat, ++rounds.current);
+      if (!mounted.current) return;
+      setHeld((c) => ({ ...c, modes: { ...c.modes, [seat]: "bot" }, deals: { ...c.deals, [seat]: dealt } }));
+      setPicking(null);
+    } catch (error) {
+      if (mounted.current) setDealError(`Couldn't deal that deck. ${errorWords(error)}`);
+    } finally {
+      if (mounted.current) setDealing(false);
+    }
+  }
+  const opponent = (seat: number) => {
+    const own = f.opponents[seat - 1]!.deck, dealt = choices.deals[seat], mode = seatMode(f, seat, choices), life = playerState(view, seat).life;
+    const options = [
+      ...(own ? [{ value: "own", label: own.name }] : dealt ? [{ value: "dealt", label: dealt.deck.name }] : []),
+      { value: "passive", label: "Does nothing" },
+      ...(own ? [] : [{ value: "choose", label: "Choose a deck…" }]),
+    ];
+    return <li key={seat} className={styles.seat}>
+      <span className={styles.words}><b>{seatName(view, seat)}</b><span>{mode === "bot" ? own ? "Bot, plays on from here" : `Bot, keeps its ${life} life and board` : "Never acts"}</span></span>
+      <Select fitLabel className={styles.pick} aria-label={`${seatName(view, seat)} plays`} disabled={launching} options={options}
+        value={mode === "passive" ? "passive" : own ? "own" : "dealt"}
+        onChange={(value) => value === "choose" ? setPicking(seat) : setHeld((c) => ({ ...c, modes: { ...c.modes, [seat]: value === "passive" ? "passive" : "bot" } }))} />
+    </li>;
+  };
+  const mana = liveSeats(f).flatMap((seat) => {
+    const pool = Object.entries(playerState(view, seat).mana ?? {}).filter(([, n]) => n);
+    return pool.length ? [{ seat, text: pool.map(([color, n]) => n! > 5 ? `${n} {${color}}` : `{${color}}`.repeat(n!)).join("") }] : [];
+  });
+  const kept = settled(view, choices);
+  const unavailable = noServer ?? (check.admission?.state === "unavailable" ? check.admission.reason : null);
+  const failed = facts.failed ?? check.failed ?? (servers.error && !servers.data ? "Couldn't load your servers." : null);
+  const retry = () => { if (facts.failed) facts.retry(); else if (check.failed || unavailable) check.retry(); else servers.reload(); };
+  const ready = !checking && !busy && !rows.length && !failed && !unavailable && check.admission?.state === "supported" && check.admission.launch_ready;
+  const active = f.active ? `${seatName(view, f.active)}'s` : "your", conflict = open && (blocked || !rows.length);
+
+  return <div className={styles.panel}>
+    <header className={styles.head}>
+      <h2>Play on with rules</h2>
+      <IconButton label="Close" onClick={onClose}><Icon name="close" size={16} /></IconButton>
+      <p>Starts from {active} {f.phase === "main2" ? "second main phase" : "main phase"}, turn {Math.max(1, f.turn)}.</p>
+    </header>
+    <div className={styles.body}>
+      {rows.length > 0 && <Group title="Fix first"><ol className={styles.list}>
+        {rows.map((row) => <Row key={row.key} row={row} n={row.card ? marks.get(row.card) : undefined} disabled={busy || launching || checking && pressed.has(row.key)}
+          onShow={row.card ? () => onShow({ card: row.card! }) : row.seat !== undefined ? () => onShow({ seat: row.seat! }) : undefined} onFix={(chosen) => fix(row, chosen)} />)}
+      </ol></Group>}
+      {kept.length > 0 && <Group title="For this game only"><ul className={styles.list}>
+        {kept.map(({ id, name, what, undo }) => <li key={`${what} ${id}`} className={styles.seat}>
+          <span className={styles.words}><b>{name}</b><span>{what}</span></span>
+          <Button size="sm" aria-label={`Undo: ${name}, ${what.toLowerCase()}`} disabled={launching} onClick={() => setHeld(undo)}>Undo</Button>
+        </li>)}
+      </ul></Group>}
+      {f.opponents.length > 0 && <Group title="Opponents"><ul className={styles.list}>{liveSeats(f).slice(1).map(opponent)}</ul></Group>}
+      <Group title="This turn">
+        <div className={styles.seat}>
+          <span className={styles.words}><b>{f.active ? `Lands ${seatName(view, f.active)} has played` : "Lands you have played"}</b></span>
+          <Select aria-label="Lands played this turn" disabled={launching} value={String(lands)}
+            options={Array.from({ length: Math.max(5, lands) + 1 }, (_, n) => ({ value: String(n), label: String(n) }))} onChange={(n) => setLands({ turn, n: Number(n) })} />
+        </div>
+        {mana.map(({ seat, text }) => <div key={seat} className={styles.seat}>
+          <span className={styles.words}><b>{seat ? `${seatName(view, seat)}'s floating mana` : "Your floating mana"}</b></span><PlayManaText text={text} />
+        </div>)}
+      </Group>
+    </div>
+    <footer className={styles.foot}>
+      {conflict ? <OpenGame game={open} onChanged={games.reload} /> : <>
+        {problem ? <ErrorLine {...(problem.retry ? { action: { label: "Try again", onAction: () => void start() } } : {})}>{problem.text}</ErrorLine>
+          : failed ? <ErrorLine action={{ label: "Try again", onAction: retry }}>{failed}</ErrorLine>
+          : unavailable ? <ErrorLine action={noServer ? { label: "Manage servers", href: href({ page: "servers", deckId: s.deck_id }) } : { label: "Try again", onAction: retry }}>
+              {admissionMessage({ state: "unavailable", reason: unavailable })}</ErrorLine>
+          : check.admission?.state === "supported" && !check.admission.launch_ready ? <ErrorLine>Live games are unavailable.</ErrorLine> : null}
+        <button type="button" className={styles.go} disabled={!ready || launching} onClick={() => void start()}>
+          {launching ? "Starting…" : rows.length ? `${rows.length} to fix` : !check.admission && checking ? "Checking…" : "Start game"}
+        </button>
+      </>}
+    </footer>
+    {picking !== null && <SeatDeckDialog seatName={seatName(view, picking)} current={{ id: s.deck_id, name: s.deck_name }} chosen={choices.deals[picking]?.deck.id ?? null}
+      busy={dealing} error={dealError} onPlay={(deckId) => void dealTo(picking, deckId)} onClose={() => { setPicking(null); setDealError(null); }} />}
+  </div>;
+}
