@@ -417,14 +417,16 @@ pub enum ResolvedEffectKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spent_by: Option<StackId>,
     },
-    /// CR 611.2c, 400.7: a named card is incarnation-bound. A
-    /// characteristic-defined permission reads the current matching cards.
+    /// CR 611.2c, 400.7: named cards and ability recipients are
+    /// incarnation-bound. A rules change can keep a live filter.
     PlayPermission {
         #[serde(default, skip_serializing_if = "PlayZone::is_exile")]
         zone: PlayZone,
         objects: Vec<ObjectId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<Pred>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost: Option<mtg_contracts::kir::PermissionCost>,
         action: PlayAction,
     },
 }

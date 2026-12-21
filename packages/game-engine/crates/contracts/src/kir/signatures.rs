@@ -809,6 +809,7 @@ pub enum Evaluated<'a> {
     GrantPlay {
         what: &'a SetExpr,
         action: PlayAction,
+        cost: Option<&'a PermissionCost>,
         until: &'a Until,
     },
     Play {
@@ -1120,12 +1121,14 @@ impl Verb {
             Self::GrantPlay {
                 what,
                 action,
+                cost,
                 until,
             } => Some((
                 &GRANT_PLAY,
                 Evaluated::GrantPlay {
                     what,
                     action: *action,
+                    cost: cost.as_ref(),
                     until,
                 },
             )),
