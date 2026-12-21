@@ -101,6 +101,29 @@ impl RulesTxn {
         apply_resolution_hybrid(self, resume, cost, choice)
     }
 
+    /// CR 118.12, 734.1: a started payment the payer may decline can be
+    /// cancelled; a required one cannot.
+    #[inline]
+    pub(super) fn resolution_payment_cancellable(
+        &self,
+        payment: &ResolutionPayment,
+    ) -> Result<bool, String> {
+        resolution_payment_cancellable(self, payment)
+    }
+
+    /// CR 734.1: an abandoned resolution payment reverses its mana
+    /// activations when `undo` asks; `declined` is the payer's choice not to
+    /// pay (CR 118.12), otherwise they could not.
+    #[inline]
+    pub(super) fn abandon_resolution_payment(
+        &mut self,
+        payment: &ResolutionPayment,
+        undo: bool,
+        declined: bool,
+    ) -> Result<(), String> {
+        abandon_resolution_payment(self, payment, undo, declined)
+    }
+
     // A paid mana ability owns its remaining production/damage even if the
     // payer or counter target leaves. Keep completed activations and abandon
     // unpaid windows. Losing the resolving source alone leaves the offer intact.
@@ -268,10 +291,7 @@ fn resolution_payment_step(
             ResolutionPaymentStage::Mana,
         ) => {
             if !txn.can_pay_for(payment.payer, &payment.cost, resolution_use(txn, &payment)?)? {
-                if *undo_mana {
-                    txn.undo_mana_receipts(payment.payer, &payment.receipts)?;
-                }
-                return txn.finish_kernel_payment(payment.resume, None, false);
+                return txn.abandon_resolution_payment(&payment, *undo_mana, false);
             }
             payment.stage = ResolutionPaymentStage::Spend;
         }
@@ -366,6 +386,30 @@ fn validate_resolution_payment(
         return Err("unavailable resolution payment".into());
     }
     Ok(())
+}
+fn resolution_payment_cancellable(
+    txn: &RulesTxn,
+    payment: &ResolutionPayment,
+) -> Result<bool, String> {
+    let Frame::Kernel { task } = txn.saved_frame(payment.resume)? else {
+        return Err("missing kernel payment parent".into());
+    };
+    Ok(payment.stage != ResolutionPaymentStage::Offer
+        && !matches!(
+            txn.node_at(task)?.0,
+            mtg_contracts::kir::Node::IfPays { required: true, .. }
+        ))
+}
+fn abandon_resolution_payment(
+    txn: &mut RulesTxn,
+    payment: &ResolutionPayment,
+    undo: bool,
+    declined: bool,
+) -> Result<(), String> {
+    if undo && txn.is_live(payment.payer) {
+        txn.undo_mana_receipts(payment.payer, &payment.receipts)?;
+    }
+    txn.finish_kernel_payment(payment.resume, None, declined)
 }
 /// The variable a resolution payment's X binds, if the payer chooses one.
 fn payment_x_var(txn: &RulesTxn, resume: FrameLink) -> Result<Option<u32>, String> {
