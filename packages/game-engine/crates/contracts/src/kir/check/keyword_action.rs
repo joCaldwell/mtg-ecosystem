@@ -46,9 +46,6 @@ impl Walk<'_, '_> {
         if self.action.is_some() || !matches!(object, Ref::Controller { .. }) {
             return unaudited("player action participant");
         }
-        if !std::mem::take(&mut self.tempting) && !self.scan {
-            return kind("tempting action without its command-zone grant");
-        }
         // CR 701.54a: one mandatory selection, exactly the controlled
         // creatures. Only the selected incarnation can be designated.
         let Node::Choose {

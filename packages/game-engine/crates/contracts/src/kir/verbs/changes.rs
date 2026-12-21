@@ -130,15 +130,6 @@ pub enum Change {
     },
 }
 
-/// CR 114.2: stable text for a named emblem, in checked ability order.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EmblemText {
-    pub name: String,
-    pub continuous: String,
-    pub triggered: Vec<String>,
-}
-
 /// CR 707.9: what a copy effect changes in the values it copies; the
 /// exception is part of the copiable values (CR 707.9a).
 #[mtg_de::via_value(crate)]

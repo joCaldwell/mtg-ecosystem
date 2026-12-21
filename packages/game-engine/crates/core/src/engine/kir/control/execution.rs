@@ -1125,6 +1125,10 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     Stage::FinishAction { binding },
                 )
             };
+            // CR 701.54a: The Ring comes before the choice of its bearer.
+            if *action == mtg_contracts::kir::KeywordAction::Tempt {
+                txn.grant_ring(player)?;
+            }
             let mut body = task.child(0).with_player(*actor, player)?;
             task.stage = finish;
             body.resume = txn.save_frame(Frame::Kernel {
@@ -1683,10 +1687,6 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         Node::Do(Verb::AddPhases { during, phases }) => {
             let (during, phases) = (*during, phases.clone());
             txn.nested_add_phases(task, during, &phases)?;
-        }
-        Node::Do(verb @ Verb::CreateEmblem { .. }) => {
-            let verb = verb.clone();
-            txn.nested_create_emblems(task, &verb)?;
         }
         Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
         // CR 603.12: the enclosing payment already created this trigger

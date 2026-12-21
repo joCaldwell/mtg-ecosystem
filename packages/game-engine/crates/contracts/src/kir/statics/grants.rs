@@ -146,12 +146,7 @@ pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::Triggere
 /// and is held as a granted one is, with the emblem as its source.
 pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
     held_trigger_supported(a, crate::FunctioningZone::Command)
-        && a.condition.match_if().is_none_or(|gate| {
-            HistoryQuery::compared(gate).is_some_and(|(q, _, _)| *q == HistoryQuery::temptations())
-                && a.condition
-                    .event()
-                    .is_some_and(|event| super::super::check_trigger_gate(event, gate).is_ok())
-        })
+        && a.condition.match_if().is_none()
         && !a.condition.event_alternatives().any(|event| {
             event.casts_source()
                 || event
