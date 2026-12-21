@@ -59,7 +59,7 @@ export interface PlayBadge {
   readonly label: string;
   readonly value?: PlayAmount;
   readonly icon?: PlayIconName;
-  readonly tone?: 'good' | 'bad' | 'loyalty' | 'neutral' | 'accent';
+  readonly tone?: 'good' | 'bad' | 'loyalty' | 'neutral' | 'accent' | 'alert';
   /** Edge in this seat's colour (0 the viewer, 1–5 as PlaySeat.tone), over the tone. */
   readonly seat?: number;
   /** The host accepts +/- changes to this badge. */

@@ -518,6 +518,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                                 },
                                 action: kir::PlayAction::Play,
                                 cost: None,
+                                spend: None,
                                 until: kir::Until::EndOfTurn,
                             }),
                         ]),
