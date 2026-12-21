@@ -171,7 +171,7 @@ pub fn cast_trigger_admitted(a: &crate::TriggeredAbility) -> bool {
         && a.condition.match_if().is_none()
         && !a.condition.once_each_turn()
         && !a.condition.action_once_each_turn()
-        && !a.condition.your_turn()
+        && a.condition.turn().is_none()
         && a.condition.event()
             == Some(&EventPattern::Cast {
                 caster: PlayerExpr::you(Context::Triggered),

@@ -150,9 +150,7 @@ fn collect_target_drafts(
             .filter(|o| o.present_on_battlefield() && txn.is_live(o.controller))
         {
             for (effective, ability) in txn.object_triggered_abilities(object.id)? {
-                if ability.condition.your_turn()
-                    && txn.state.rules.active != Some(object.controller)
-                {
+                if !super::in_turn_window(txn, ability.condition.turn(), object.controller) {
                     continue;
                 }
                 let identity = |r: &Ref| match r {

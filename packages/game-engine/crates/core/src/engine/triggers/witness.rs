@@ -399,8 +399,8 @@ fn collect_pass(
                 if matches
                     && !action_taken
                     && use_key.is_none_or(|key| !txn.state.rules.trigger_uses.contains(&key))
-                    // CR 102.1, 500.1: "during your turn".
-                    && (!definition.condition.your_turn() || txn.state.rules.active == Some(you))
+                    // CR 102.1, 500.1: "during your turn" or an opponent's.
+                    && super::in_turn_window(txn, definition.condition.turn(), you)
                     && match object {
                         Some(object) => matches!(
                             (definition.functioning_zone, object.zone),
