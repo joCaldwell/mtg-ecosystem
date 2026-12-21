@@ -69,6 +69,39 @@
   color: var(--text-soft);
 }
 
+/* Keep the next steps on the same left edge as the commander name.
+   Size the grid to the list pane, which can narrow independently of the window. */
+.content[data-starting] .frame {
+  max-width: calc(var(--deck-start-pair) + 2 * var(--s-3));
+  --card-name-white-space: normal;
+}
+.start {
+  container-type: inline-size;
+  padding-inline: var(--s-3);
+  margin-block-start: var(--s-7);
+}
+.start:first-child { margin-block-start: 0; }
+.start h2 { font-size: var(--text-xl); margin: 0 0 var(--s-5); }
+.actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-4);
+  max-width: calc(2 * var(--deck-start-pair) + var(--s-4));
+}
+.start .actions > * {
+  min-height: var(--tap);
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.actions > * > svg { flex: none; color: var(--text-soft); }
+@container (width < 53rem) {
+  .actions { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: var(--deck-start-pair); }
+}
+@container (width < 24rem) {
+  .actions { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* A fresh deck's way to other players' decks with its commander. */
 .starter { margin-top: var(--s-6); }
 
@@ -79,6 +112,8 @@
   gap: var(--s-6);
   margin-top: var(--s-6);
 }
+
+.content[data-starting] .legend { margin-top: 0; padding-inline: var(--s-3); }
 
 .legendItem {
   display: inline-flex;
