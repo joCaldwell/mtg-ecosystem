@@ -279,6 +279,7 @@
   --deck-reader-column-min: 250px;
   --deck-column-min: var(--deck-reader-column-min);
   --deck-editor-column-min: 300px;
+  --deck-start-pair: 26rem;
   /* Room for "$999.99" right-aligned, and a gap so pips never touch a price. */
   --price-column-min: 7ch;
   --price-gap: var(--s-3);

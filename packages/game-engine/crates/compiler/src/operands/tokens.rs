@@ -107,16 +107,7 @@ pub(crate) fn lower_token_recipe(
         })
         .collect::<Result<Vec<_>, _>>()?
         .concat();
-    let mut printed = PrintedAbilities {
-        keywords,
-        ..PrintedAbilities::default()
-    };
-    // CR 111.4, 702.147a: the token has this trigger intrinsically.
-    if printed.keywords.contains(&KeywordAbility::Decayed) {
-        printed
-            .triggered
-            .push(mtg_contracts::TriggeredAbility::decayed(0));
-    }
+    let mut printed = PrintedAbilities::of_keywords(keywords);
     // CR 113.10a, 605.1a: a quoted ability lowers in the resolving quoted
     // frame, its source the token; a mana ability stays one, and a static
     // lowers as a printed static does (CR 111.4).

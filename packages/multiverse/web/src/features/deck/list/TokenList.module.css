@@ -15,8 +15,9 @@
   break-inside: auto;
 }
 
-/* One quiet line when there is nothing to list. */
+/* Incomplete data is distinct from a deck with no related tokens. */
 .line {
+  margin-top: var(--s-6);
   padding: var(--s-2) var(--s-3);
   color: var(--faint);
   font-size: var(--text-sm);
