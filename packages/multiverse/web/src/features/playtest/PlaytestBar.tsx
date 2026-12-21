@@ -48,7 +48,7 @@ export interface TableBarProps {
   view: PlaytestView;
   /** Set to open the Game menu at a point, as a right-click on the table does. */
   gameMenuAt?: RefObject<((x: number, y: number) => void) | null>;
-  /** How many rows the Effects panel lists. */
+  /** How many effects the Effects panel lists. */
   effects: number;
   commanders: readonly DeckCard[];
   /** The saved deck's revision, against the one the test began with. */

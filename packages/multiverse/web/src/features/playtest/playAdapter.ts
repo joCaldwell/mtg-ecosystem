@@ -27,17 +27,19 @@ export function printedAbilities(text: string | null | undefined): { activated: 
   };
 }
 /** The modes printed under a spell's own "Choose …" line, or under an ability's
- * (`ability`, one of `printedAbilities`): the bulleted lines, or a Spree card's
- * + lines (CR 700.2), and whether one may be chosen again (CR 700.2d). A
- * display hint only: nothing counts them. */
+ * (`ability`, one of `printedAbilities`): the bulleted lines, a Spree card's +
+ * lines or a Season's {P} lines (CR 700.2), and whether one may be chosen
+ * again (CR 700.2d). A display hint only: nothing counts them. */
 export function printedModes(text: string | null | undefined, ability?: string): { modes: string[]; again: boolean } {
   const lines = plainLines(text), { activated, triggered } = printedAbilities(text);
-  const at = lines.findIndex((line, i) => /^[•+] /.test(lines[i + 1] ?? "") && (ability === undefined
-    ? /\bchoose\b|^(Spree|Tiered)\b/i.test(line) && !/^As\b/.test(line) && !activated.includes(line) && !triggered.includes(line)
+  const mode = /^([•+] |(\{P\})+ — )/;
+  // A mode or a Saga's chapter that itself says "choose" is not the spell's line.
+  const at = lines.findIndex((line, i) => mode.test(lines[i + 1] ?? "") && (ability === undefined
+    ? /\bchooses?\b|^(Spree|Tiered)\b/i.test(line) && !mode.test(line) && !/^(As\b|[IVX, ]+ — )/.test(line) && !activated.includes(line) && !triggered.includes(line)
     : line === ability));
   if (at < 0) return { modes: [], again: false };
-  const under = lines.slice(at + 1), end = under.findIndex((line) => !/^[•+] /.test(line));
-  return { modes: (end < 0 ? under : under.slice(0, end)).map((line) => line.slice(2).replace(/\.$/, "")), again: /same mode more than once/.test(lines[at]!) };
+  const under = lines.slice(at + 1), end = under.findIndex((line) => !mode.test(line));
+  return { modes: (end < 0 ? under : under.slice(0, end)).map((line) => line.replace(/^[•+] /, "").replace(/\.$/, "")), again: /same mode more than once/.test(lines[at]!) };
 }
 type ManaColor = PlayManaChoice["mana"][number];
 const MANA: readonly ManaColor[] = ["W", "U", "B", "R", "G", "C"];
@@ -563,14 +565,15 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const { modes, again } = printedModes(faceOf(s.cards[obj.oracle_id], obj.face).oracle_text, obj.ability?.text), chosen = obj.modes ?? [];
     if (!modes.length) return [];
     // As printed, however they were picked (CR 700.2, 608.2c).
-    const choose = (next: string[]) => act({ type: "modes", id: obj.id, modes: next.sort((a, b) => modes.indexOf(a) - modes.indexOf(b)) });
+    const choose = (next: (now: readonly string[]) => string[]) => later((frame) => frame.zones.stack.includes(obj.id)
+      ? { type: "modes", id: obj.id, modes: next(frame.objects[obj.id]!.modes ?? []).sort((a, b) => modes.indexOf(a) - modes.indexOf(b)) } : null);
     return [{ id: "modes", label: "Mode", items: [
       ...modes.map((mode, i): PlayMenuItem => {
         const times = chosen.filter((m) => m === mode).length;
         return { id: `mode-${i}`, label: mode, keepOpen: true, detail: times > 1 ? `Chosen ×${times}` : times ? "Chosen" : undefined,
-          onSelect: () => choose(times && !again ? chosen.filter((m) => m !== mode) : [...chosen, mode]) };
+          onSelect: () => choose((now) => !again && now.includes(mode) ? now.filter((m) => m !== mode) : [...now, mode]) };
       }),
-      ...(chosen.length ? [{ id: "mode-clear", label: "Clear modes", separated: true, onSelect: () => choose([]) }] : []),
+      ...(chosen.length ? [{ id: "mode-clear", label: "Clear modes", separated: true, onSelect: () => choose(() => []) }] : []),
     ] }];
   }
   type Target = NonNullable<Frame["objects"][string]["targets"]>[number];
