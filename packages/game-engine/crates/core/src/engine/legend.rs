@@ -10,6 +10,14 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn legend_groups_on(
+        &self,
+        battlefield: &[&Object],
+    ) -> Result<Vec<Vec<ObjectId>>, String> {
+        legend_groups_on(self, battlefield)
+    }
+
+    #[inline]
     pub(super) fn legend_request(&self) -> Result<Option<Decision<Rules>>, String> {
         legend_request(self)
     }
@@ -30,17 +38,21 @@ impl RulesTxn {
 /// different permanent, so groups that share a permanent merge: the player
 /// keeps one of each merged group and every permanent is in one choice.
 fn legend_groups(txn: &RulesTxn) -> Result<Vec<Vec<ObjectId>>, String> {
-    let no_copies = txn.state.rules.copy_effects().is_empty();
-    let min_token_id = txn.state.rules.min_token_id();
-    let mut seen: Vec<(PlayerId, &str, ObjectId)> = Vec::new();
-    let mut has_duplicate = false;
-    for object in txn
+    let battlefield: Vec<&Object> = txn
         .state
         .rules
         .objects
         .values()
         .filter(|o| o.present_on_battlefield())
-    {
+        .collect();
+    legend_groups_on(txn, &battlefield)
+}
+fn legend_groups_on(txn: &RulesTxn, battlefield: &[&Object]) -> Result<Vec<Vec<ObjectId>>, String> {
+    let no_copies = txn.state.rules.copy_effects().is_empty();
+    let min_token_id = txn.state.rules.min_token_id();
+    let mut seen: Vec<(PlayerId, &str, ObjectId)> = Vec::new();
+    let mut has_duplicate = false;
+    for &object in battlefield {
         // CR 707.9b: a copy exception can remove the supertype.
         let legendary = if no_copies
             && object.face_down.is_none()

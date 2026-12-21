@@ -104,6 +104,11 @@ impl RulesTxn {
     pub(super) fn record_evidence(&mut self, record: EvidenceRecord) -> Result<(), String> {
         record_evidence(self, record)
     }
+
+    #[inline]
+    pub(super) fn record_batch(&mut self, batch: &CommittedBatch) -> Result<(), String> {
+        record_batch(self, batch)
+    }
 }
 
 fn with_trace(prepared: Prepared, mode: TraceMode) -> RulesTxn {
@@ -125,6 +130,66 @@ fn record_event(txn: &mut RulesTxn, event: Event) -> Result<(), String> {
     if reversed {
         txn.cast_reversals = txn.cast_reversals.saturating_add(1);
     }
+    Ok(())
+}
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum EvidenceRecordRef<'a> {
+    Batch { batch: &'a CommittedBatch },
+}
+#[derive(Serialize)]
+struct TraceRecordRef<'a> {
+    sequence: u64,
+    boundary: u64,
+    decisions_seen: u64,
+    concessions_seen: u64,
+    record: EvidenceRecordRef<'a>,
+}
+fn record_batch(txn: &mut RulesTxn, batch: &CommittedBatch) -> Result<(), String> {
+    if !matches!(txn.trace.mode, TraceMode::Off | TraceMode::Compact) {
+        return record_evidence(
+            txn,
+            EvidenceRecord::Batch {
+                batch: Box::new(batch.clone()),
+            },
+        );
+    }
+    let sequence = txn.state.rules.next_event_sequence;
+    txn.rules_mut_preserving_layers().next_event_sequence = sequence
+        .checked_add(1)
+        .ok_or("event sequence resource limit")?;
+    let entry = TraceRecordRef {
+        sequence,
+        boundary: txn.state.rules.rule_steps,
+        decisions_seen: u64::try_from(txn.state.audit.journal.len())
+            .map_err(|_| "trace input count resource limit")?,
+        concessions_seen: u64::try_from(txn.state.audit.external_inputs.len())
+            .map_err(|_| "trace input count resource limit")?,
+        record: EvidenceRecordRef::Batch { batch },
+    };
+    let charge = if txn.trace.mode == TraceMode::Off {
+        stored_history::payload_charge(&entry)
+    } else {
+        let verification = txn
+            .trace
+            .verification
+            .as_mut()
+            .ok_or("trace verification invariant")?;
+        let mut bytes = std::mem::take(&mut verification.sha256).into_bytes();
+        bytes.push(0);
+        let start = bytes.len();
+        serde_json::to_writer(&mut bytes as &mut dyn std::io::Write, &entry)
+            .map_err(|e| e.to_string())?;
+        verification.sha256 = sha256(&bytes);
+        verification.records = txn.state.rules.next_event_sequence;
+        bytes.len() - start
+    };
+    txn.rules_mut_preserving_layers().retained_auxiliary_charge = txn
+        .state
+        .rules
+        .retained_auxiliary_charge
+        .saturating_add(charge);
+    txn.check_history_capacity()?;
     Ok(())
 }
 fn record_evidence(txn: &mut RulesTxn, record: EvidenceRecord) -> Result<(), String> {

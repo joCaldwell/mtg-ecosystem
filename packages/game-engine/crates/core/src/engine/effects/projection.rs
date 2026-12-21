@@ -188,29 +188,59 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
         .map(|tx| tx.entries.iter().map(|d| (tx.id, d.id)).collect::<Vec<_>>())
         .unwrap_or_default();
     for (v, intrinsic) in intrinsic.iter().enumerate() {
+        let k_ro = &txn.state.knowledge.visibility[v];
+        let need_effect_retain = k_ro
+            .effect_handles
+            .iter()
+            .any(|(key, _)| !keys.contains(key) && !intrinsic.contains(key));
+        let need_damage_retain = k_ro
+            .damage_handles
+            .iter()
+            .any(|(key, _)| !damages.contains(key));
+        let need_effect_insert = keys
+            .iter()
+            .chain(intrinsic)
+            .any(|key| !k_ro.effect_handles.iter().any(|(id, _)| id == key));
+        let need_damage_insert = damages
+            .iter()
+            .any(|key| !k_ro.damage_handles.iter().any(|(id, _)| id == key));
+        if !(need_effect_retain || need_damage_retain || need_effect_insert || need_damage_insert) {
+            continue;
+        }
         let k = &mut txn.state.knowledge.visibility[v];
-        k.effect_handles
-            .retain(|(key, _)| keys.contains(key) || intrinsic.contains(key));
-        k.damage_handles.retain(|(key, _)| damages.contains(key));
-        for key in keys.iter().chain(intrinsic) {
-            if !k.effect_handles.iter().any(|(id, _)| id == key) {
-                let handle =
-                    publish::HandleId::new(v as u8, k.next_effect_handle, k.namespace.as_deref());
-                k.next_effect_handle = k
-                    .next_effect_handle
-                    .checked_add(1)
-                    .ok_or("effect handle limit")?;
-                k.effect_handles.push((*key, handle));
+        if need_effect_retain {
+            k.effect_handles
+                .retain(|(key, _)| keys.contains(key) || intrinsic.contains(key));
+        }
+        if need_damage_retain {
+            k.damage_handles.retain(|(key, _)| damages.contains(key));
+        }
+        if need_effect_insert {
+            for key in keys.iter().chain(intrinsic) {
+                if !k.effect_handles.iter().any(|(id, _)| id == key) {
+                    let handle = publish::HandleId::new(
+                        v as u8,
+                        k.next_effect_handle,
+                        k.namespace.as_deref(),
+                    );
+                    k.next_effect_handle = k
+                        .next_effect_handle
+                        .checked_add(1)
+                        .ok_or("effect handle limit")?;
+                    k.effect_handles.push((*key, handle));
+                }
             }
         }
-        for key in &damages {
-            if !k.damage_handles.iter().any(|(id, _)| id == key) {
-                let handle = DamageHandle(k.scoped(format!("v{v}-d{}", k.next_damage_handle)));
-                k.next_damage_handle = k
-                    .next_damage_handle
-                    .checked_add(1)
-                    .ok_or("damage handle limit")?;
-                k.damage_handles.push((*key, handle));
+        if need_damage_insert {
+            for key in &damages {
+                if !k.damage_handles.iter().any(|(id, _)| id == key) {
+                    let handle = DamageHandle(k.scoped(format!("v{v}-d{}", k.next_damage_handle)));
+                    k.next_damage_handle = k
+                        .next_damage_handle
+                        .checked_add(1)
+                        .ok_or("damage handle limit")?;
+                    k.damage_handles.push((*key, handle));
+                }
             }
         }
     }

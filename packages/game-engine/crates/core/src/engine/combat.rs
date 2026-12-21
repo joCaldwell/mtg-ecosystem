@@ -1923,10 +1923,19 @@ fn stabilization_wave_with_legends(
     changed: bool,
     kept: Option<Vec<ObjectId>>,
 ) -> Result<(), String> {
-    let parent = txn.save_frame(resume);
-    let groups = txn.legend_groups()?;
+    let bf_cards = txn.state.rules.battlefield_cards();
+    let mut battlefield: Vec<&Object> = Vec::with_capacity(bf_cards.len());
+    for card in bf_cards {
+        if let Some(o) = txn.state.rules.objects.get(card)
+            && o.present_on_battlefield()
+        {
+            battlefield.push(o);
+        }
+    }
+    let groups = txn.legend_groups_on(&battlefield)?;
     if kept.is_none() && !groups.is_empty() {
-        txn.rules_mut().frame = Frame::LegendRule {
+        let parent = txn.save_frame(resume);
+        txn.rules_mut_preserving_layers().frame = Frame::LegendRule {
             resume: txn.save_frame(Frame::Stabilize {
                 resume: parent,
                 cleanup,
@@ -1948,22 +1957,39 @@ fn stabilization_wave_with_legends(
         && !summary.layer_pt_set
         && !summary.layer_pt_mod
         && txn.state.rules.effects.is_empty();
+    let type_layer_empty = txn.global_types()?.is_empty();
+    let no_copies = txn.state.rules.copy_effects().is_empty();
+    let min_token_id = txn.state.rules.min_token_id();
     let mut checked_deathtouch = Vec::new();
     let mut occurrences = Vec::new();
     let mut planeswalker_moves = Vec::new();
     let mut attachment_candidates = Vec::new();
     let mut annihilation_candidates = Vec::new();
-    for o in txn.state.rules.objects.values() {
-        if !o.present_on_battlefield() {
-            continue;
-        }
+    for o in battlefield {
         if o.deathtouch_damage {
             checked_deathtouch.push(o.id);
         }
         if o.plus_one_counters > Quantity::zero() && !o.counters.is_empty() {
             annihilation_candidates.push(o);
         }
-        let current = txn.structural_characteristics(o.id)?;
+        let fast_def = if type_layer_empty
+            && no_copies
+            && o.face_down.is_none()
+            && o.copy.is_none()
+            && o.id.card.0 < min_token_id
+            && o.id.face == CardFace::Front
+            && o.transforms == 0
+        {
+            txn.card_definition(o.id.card)
+                .ok()
+                .filter(|def| def.room.is_none())
+        } else {
+            None
+        };
+        let current = match fast_def {
+            Some(def) => std::borrow::Cow::Borrowed(&def.characteristics),
+            None => txn.structural_characteristics(o.id)?,
+        };
         let is_enchantment = current.has_type(CardKind::Enchantment);
         let is_creature = current.has_type(CardKind::Creature);
         let is_artifact = current.has_type(CardKind::Artifact);
@@ -1981,14 +2007,17 @@ fn stabilization_wave_with_legends(
                     .toughness
                     .as_ref()
                     .is_some_and(|t| *t > Quantity::zero())
-                && txn.copiable_definition(o.id).is_ok_and(|def| {
-                    !def.static_abilities.iter().any(|a| {
-                        matches!(
-                            a.effect,
-                            mtg_contracts::kir::StaticEffect::DefinePowerToughness { .. }
-                        )
-                    })
-                });
+                && fast_def
+                    .ok_or(())
+                    .or_else(|_| txn.copiable_definition(o.id).map_err(|_| ()))
+                    .is_ok_and(|def| {
+                        !def.static_abilities.iter().any(|a| {
+                            matches!(
+                                a.effect,
+                                mtg_contracts::kir::StaticEffect::DefinePowerToughness { .. }
+                            )
+                        })
+                    });
             if !healthy_fast
                 && let Some(reason) = txn.creature_sba_reason_with_sources(o.id, Some(sources))?
             {
@@ -2064,13 +2093,16 @@ fn stabilization_wave_with_legends(
     }
     // CR 111.7/704.5d-e: the previous movement already collected dies
     // triggers using lookback. Ceasing is its own next SBA wave.
-    occurrences.extend(
-        txn.state
-            .rules
-            .objects
-            .values()
-            .filter_map(|o| txn.cessation(o)),
-    );
+    if !txn.state.rules.tokens.is_empty() {
+        occurrences.extend(
+            txn.state
+                .rules
+                .tokens
+                .keys()
+                .filter_map(|card| txn.state.rules.objects.get(card))
+                .filter_map(|o| txn.cessation(o)),
+        );
+    }
     let mut losses = vec![];
     for p in txn.live_players() {
         // CR 104.3, 101.2: a player who can't lose the game doesn't, by
@@ -2107,29 +2139,24 @@ fn stabilization_wave_with_legends(
     }
     if occurrences.is_empty() && losses.is_empty() {
         txn.consume_checked_deathtouch(&checked_deathtouch)?;
-    }
-    if occurrences.is_empty()
-        && losses.is_empty()
-        && txn.offer_commander_sba(Frame::Stabilize {
-            resume: parent,
-            cleanup,
-            changed,
-        })?
-    {
-        return Ok(());
-    }
-    // CR 603.8: with the state-based actions settled, the game checks its
-    // state triggers before any trigger is put on the stack.
-    if occurrences.is_empty() && losses.is_empty() {
+        if !txn.state.rules.commander_returns.is_empty() {
+            let parent = txn.save_frame(resume.clone());
+            if txn.offer_commander_sba(Frame::Stabilize {
+                resume: parent,
+                cleanup,
+                changed,
+            })? {
+                return Ok(());
+            }
+        }
+        // CR 603.8: with the state-based actions settled, the game checks its
+        // state triggers before any trigger is put on the stack.
         txn.collect_state_triggers()?;
-    }
-    if occurrences.is_empty()
-        && losses.is_empty()
-        && txn.begin_trigger_placement(txn.saved_frame(parent)?.clone(), cleanup, changed)?
-    {
-        return Ok(());
-    }
-    if occurrences.is_empty() && losses.is_empty() {
+        if !txn.state.rules.pending_triggers.is_empty()
+            && txn.begin_trigger_placement(resume.clone(), cleanup, changed)?
+        {
+            return Ok(());
+        }
         debug_assert!(
             txn.state
                 .rules
@@ -2137,14 +2164,15 @@ fn stabilization_wave_with_legends(
                 .values()
                 .all(|o| o.zone != Zone::Battlefield || !o.deathtouch_damage)
         );
-        txn.rules_mut().frame = if cleanup && changed {
-            txn.rules_mut().cleanup_repeat = true;
-            Frame::Priority
+        if cleanup && changed {
+            let rules = txn.rules_mut_preserving_layers();
+            rules.cleanup_repeat = true;
+            rules.frame = Frame::Priority;
         } else {
-            txn.saved_frame(parent)?.clone()
-        };
+            txn.rules_mut_preserving_layers().frame = resume;
+        }
         if cleanup && changed && matches!(txn.state.rules.frame, Frame::Priority) {
-            txn.rules_mut().priority = txn
+            txn.rules_mut_preserving_layers().priority = txn
                 .state
                 .rules
                 .active
@@ -2166,6 +2194,7 @@ fn stabilization_wave_with_legends(
         player: *player,
         reason: *reason,
     }));
+    let parent = txn.save_frame(resume);
     let resume = txn.save_frame(Frame::Stabilize {
         resume: parent,
         cleanup,

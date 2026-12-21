@@ -1197,20 +1197,31 @@ fn copiable_definition(
     object: impl std::borrow::Borrow<ObjectId>,
 ) -> Result<&Definition, String> {
     let id = *object.borrow();
-    if txn
+    let Some(live) = txn
         .state
         .rules
         .objects
         .get(&id.card)
-        .is_some_and(|live| live.id == id)
+        .filter(|live| live.id == id)
+    else {
+        // COR-20 rule 1: an id that names no live object has no copiable values
+        // of its own. A caller reads the moment it means: a proposal's face
+        // (`proposal_definition`), facts kept as it was (`fact_definition`), or
+        // a card's printed face (`face_definition`).
+        return Err(format!("{id:?} names no live object"));
+    };
+    if live.face_down.is_none()
+        && live.copy.is_none()
+        && live.id.face == CardFace::Front
+        && live.transforms == 0
+        && txn.state.rules.copy_effects().is_empty()
     {
-        return copiable_values(txn, CopiableView::Live(id))?.current();
+        let root = definition(txn, id.card)?;
+        if root.room.is_none() {
+            return Ok(root);
+        }
     }
-    // COR-20 rule 1: an id that names no live object has no copiable values
-    // of its own. A caller reads the moment it means: a proposal's face
-    // (`proposal_definition`), facts kept as it was (`fact_definition`), or
-    // a card's printed face (`face_definition`).
-    Err(format!("{id:?} names no live object"))
+    copiable_values(txn, CopiableView::Live(id))?.current()
 }
 /// CR 201.2, 707.2, 613.1a: an object's names are copiable values. Rules
 /// text compares the exact Oracle name: printings with another printed or

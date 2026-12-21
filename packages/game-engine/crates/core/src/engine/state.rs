@@ -147,6 +147,18 @@ impl RulesState {
     pub(in crate::engine) fn static_source_cache(&self) -> &std::sync::OnceLock<Arc<[CardId]>> {
         &self.layers.static_sources
     }
+    pub(in crate::engine) fn battlefield_cards(&self) -> &[CardId] {
+        self.layers
+            .battlefield
+            .get_or_init(|| {
+                self.tables
+                    .objects
+                    .iter()
+                    .filter_map(|(card, o)| (o.zone == Zone::Battlefield).then_some(card))
+                    .collect()
+            })
+            .as_ref()
+    }
     pub(in crate::engine) fn static_summary_cache(&self) -> &std::sync::OnceLock<StaticSummary> {
         &self.layers.static_summary
     }
@@ -230,6 +242,7 @@ pub(in crate::engine) struct StaticSummary {
 /// Equal for every pair, so the cache never distinguishes two states.
 #[derive(Clone, Default)]
 pub struct LayerCache {
+    battlefield: std::sync::OnceLock<Arc<[CardId]>>,
     static_sources: std::sync::OnceLock<Arc<[CardId]>>,
     static_summary: std::sync::OnceLock<StaticSummary>,
     /// CR 603.8: the battlefield objects whose values print a state trigger.

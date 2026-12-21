@@ -262,17 +262,17 @@ pub(super) fn board_interference(
             _ => {}
         }
     }
-    // Read the rules-visible battlefield. In particular a face-down object
+    // Read the rules-visible battlefield once. In particular a face-down object
     // has its copiable face-down definition, including for its controller.
     // One pass collects what the board reads, the next what may change it.
-    let battlefield = || {
-        txn.state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.present_on_battlefield())
-    };
-    for object in battlefield() {
+    let mut battlefield: Vec<(&Object, &Definition)> = Vec::new();
+    for card in txn.state.rules.battlefield_cards() {
+        let Some(object) = txn.state.rules.objects.get(card) else {
+            continue;
+        };
+        if !object.present_on_battlefield() {
+            continue;
+        }
         let definition = txn.copiable_definition(object.id)?;
         board.reads_pt |= definition.mana_abilities.iter().any(mana_reads_pt);
         for effect in txn.static_abilities_in(object, FunctioningZone::Battlefield)? {
@@ -284,11 +284,11 @@ pub(super) fn board_interference(
                 });
             }
         }
+        battlefield.push((object, definition));
     }
     let mut reads_battlefield = false;
     let mut changes_counted_facts = false;
-    for object in battlefield() {
-        let definition = txn.copiable_definition(object.id)?;
+    for (object, definition) in battlefield {
         if definition
             .triggered
             .iter()

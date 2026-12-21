@@ -555,6 +555,10 @@ fn beginning_candidates(
     let summary = txn.static_summary();
     let has_external_play_permissions =
         summary.unresolved || summary.play_permissions || !txn.state.rules.effects.is_empty();
+    let has_granted_abilities =
+        summary.unresolved || summary.grant_ability || !txn.state.rules.effects.is_empty();
+    let has_type_changes =
+        summary.unresolved || summary.layer_type || !txn.state.rules.effects.is_empty();
     let visible = &txn.state.knowledge.visibility[player.0 as usize]
         .handles
         .entries;
@@ -598,10 +602,16 @@ fn beginning_candidates(
                             )
                     }));
             for face in root.faces() {
-                if land_play && txn.playable_land_face(player, id.card, face)? {
+                let face_def = root.face(face);
+                if land_play
+                    && face_def.is_some_and(|f| f.characteristics.has_type(CardKind::Land))
+                    && txn.playable_land_face(player, id.card, face)?
+                {
                     actions.extend(Action::play_land(id, face));
                 }
-                if txn.can_propose_priority_spell(player, id.card, face, false)? {
+                if face_def.is_some_and(|f| f.spell.is_some())
+                    && txn.can_propose_priority_spell(player, id.card, face, false)?
+                {
                     actions.push(Action::cast(id, face));
                 }
                 if check_graveyard_grants {
@@ -623,9 +633,23 @@ fn beginning_candidates(
             }
             // CR 702.37a: a card with morph may also be cast face down.
             if (hand || command || library_top)
+                && root.face_down.is_some()
                 && txn.can_propose_priority_spell(player, id.card, CardFace::Front, true)?
             {
                 actions.push(Action::CastFaceDown { card: id });
+            }
+            // CR 116.2b, 702.143a: the exile-from-hand special action.
+            if hand
+                && root.hand_exile.is_some()
+                && txn
+                    .validate_special_action(
+                        face_down::SpecialActionKind::ExileFromHand,
+                        player,
+                        id,
+                    )
+                    .is_ok()
+            {
+                actions.push(Action::ExileFromHand { card: id });
             }
         }
         // CR 116.2b, 702.37e, 701.40b: the turn-face-up special action, once
@@ -638,17 +662,14 @@ fn beginning_candidates(
                 }
             }
         }
-        // CR 116.2b, 702.143a: the exile-from-hand special action.
-        if priority
-            && hand
-            && txn
-                .validate_special_action(face_down::SpecialActionKind::ExileFromHand, player, id)
-                .is_ok()
-        {
-            actions.push(Action::ExileFromHand { card: id });
-        }
+        let copiable_def =
+            if controlled || (priority && (hand || graveyard) && obj.exiled_face_down.is_none()) {
+                Some(txn.copiable_definition(id)?)
+            } else {
+                None
+            };
         // CR 709.5e, 116.2m: unlock each locked half of a Room.
-        if priority && controlled {
+        if priority && controlled && copiable_def.is_some_and(|d| d.room.is_some()) {
             for half in [
                 mtg_contracts::kir::SplitHalf::Left,
                 mtg_contracts::kir::SplitHalf::Right,
@@ -662,11 +683,23 @@ fn beginning_candidates(
                 }
             }
         }
-        if controlled && txn.validate_mana_activation(player, id).is_ok() {
+        if controlled
+            && (has_granted_abilities
+                || has_type_changes
+                || copiable_def.is_none_or(|d| {
+                    !d.mana_abilities.is_empty() || d.characteristics.has_type(CardKind::Land)
+                }))
+            && txn.validate_mana_activation(player, id).is_ok()
+        {
             actions.push(Action::ActivateMana { object: id });
         }
         if priority && (controlled || hand || graveyard) && obj.exiled_face_down.is_none() {
-            for (index, _) in txn.copiable_definition(id)?.activated.iter().enumerate() {
+            for (index, _) in copiable_def
+                .expect("computed above")
+                .activated
+                .iter()
+                .enumerate()
+            {
                 let ability = ActivatedAbilityIdentity::Printed {
                     index: u32::try_from(index).map_err(|_| "activated ability index limit")?,
                 };
@@ -695,7 +728,7 @@ fn beginning_candidates(
             }
         }
         // CR 113.10a, 602.1: abilities a static grants this permanent.
-        if priority && controlled {
+        if priority && controlled && has_granted_abilities {
             let mut grants = txn.granted_activated_abilities(id)?;
             ability_layers::order_grant_offers(txn, &mut grants, |(grant, _)| {
                 let handle = grant
