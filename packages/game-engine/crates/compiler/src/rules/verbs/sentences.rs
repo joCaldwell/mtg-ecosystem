@@ -419,6 +419,7 @@ fn lower_sentence_steps<'a>(
             at += 1;
             continue;
         }
+        let mut target_x = None;
         if reads(at..at + 1) {
             cx.x = match &result_x {
                 Some((value, original)) => {
@@ -430,6 +431,14 @@ fn lower_sentence_steps<'a>(
                                 && !contains_x(&amount)
                                 && cx.program.targets.len() == targets =>
                         {
+                            Some(amount)
+                        }
+                        Err(_)
+                            if cx.result_from.is_none()
+                                && cx.program.targets.len() == targets
+                                && let Some((named, amount)) = own_target_stat(&cx, s, value) =>
+                        {
+                            target_x = Some((named, targets));
                             Some(amount)
                         }
                         _ => return Err(original.clone()),
@@ -488,6 +497,14 @@ fn lower_sentence_steps<'a>(
         if cx.x.is_some() && !cx.x_consumed {
             return Err(unsupported("bindings", "unconsumed count binding"));
         }
+        // The step announced exactly the target its X was read from.
+        if let (Some((named, slot)), Some((_, original))) = (target_x, &result_x)
+            && (cx.program.targets.len() != slot + 1
+                || referent::resolve(&cx, named).ok()
+                    != u32::try_from(slot).ok().map(|slot| Ref::Target { slot }))
+        {
+            return Err(original.clone());
+        }
         let result_from = cx.result_from;
         push_step_instruction(program, s, instruction, result_from, context)?;
         if let Some((range, _)) = &member_sequence
@@ -516,6 +533,27 @@ fn lower_sentence_steps<'a>(
         at += 1;
     }
     Ok(())
+}
+
+/// CR 601.2c, 608.2h: "put X +1/+1 counters on target creature, where X is
+/// that creature's power": the stat of the target `step` announces itself,
+/// and the mention that must name it once the step has lowered.
+fn own_target_stat<'a>(
+    cx: &StepCx<'_>,
+    step: &ast::Effect,
+    value: &'a ast::Amount,
+) -> Option<(&'a ast::ObjectRef, Amount)> {
+    let (named @ (ast::ObjectRef::It(_) | ast::ObjectRef::That(_)), stat) =
+        crate::operands::measured_attribute(value)?
+    else {
+        return None;
+    };
+    if !crate::step_shape::is_evaluated(step) {
+        return None;
+    }
+    let slot = u32::try_from(cx.program.targets.len()).ok()?;
+    let object = Ref::Target { slot };
+    Some((named, Amount::StatOf { object, stat }))
 }
 
 /// The original's own instruction, set aside while its printed "instead"

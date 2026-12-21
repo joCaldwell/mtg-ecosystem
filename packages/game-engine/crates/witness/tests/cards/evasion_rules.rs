@@ -17,6 +17,9 @@ const PALACE_GUARD: &str = record!("5c92f375-ae6a-4be5-a499-ab87d6bdc49b");
 const MOAT: &str = record!("42208fea-8c24-451f-861d-6d70c0a7a502");
 const SILENT_ARBITER: &str = record!("1cdf30de-d88c-421a-80df-4917bbd2f09e");
 const CRAWLSPACE: &str = record!("2296370c-fe34-4df6-92a5-260f1634bede");
+const CHAMPION_OF_LAMBHOLT: &str = record!("c549b0fd-1e08-4873-952e-a14dc45a0fd2");
+const ANT_MAN: &str = record!("f334087a-deda-4e9e-ab58-68f7e226d7ce");
+const ENCHANTMENTIZE: &str = record!("c1ad6624-ec54-48ce-b874-528a62e593a9");
 const BIDENT: &str = record!("e1afaef7-9fa3-4662-a95f-adfb0da9fd11");
 
 const SOURCES: &[&str] = &[
@@ -71,6 +74,30 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
         refuses(&mut g, &d, &[pair]);
     }
     accepts(&mut g, &d, &[(3, 0), (4, 2), (6, 1), (7, 8)]);
+
+    // Champion of Lambholt (2 power) stops smaller blockers for every creature P0 controls, and
+    // Ant-Man (2 power) greater ones: equal power may block both. Royal Assassin has 1 power.
+    let mut g = setup(
+        &[CHAMPION_OF_LAMBHOLT, ANT_MAN],
+        "any; unstarted; 0B Champion of Lambholt; 0B Ant-Man, Elusive Avenger; 0B Glorious Anthem; 1B Royal Assassin; 1B Grizzly Bears; 1B Colossal Dreadmaw; libs Island*8",
+    );
+    let d = attack(&mut g, &[0, 1]);
+    let off = offered(&g, &d);
+    assert_eq!(
+        (&off[&3], &off[&4], &off[&5]),
+        (&vec![], &vec![0, 1], &vec![0])
+    );
+    refuses(&mut g, &d, &[(3, 1)]);
+    accepts(&mut g, &d, &[(4, 1), (5, 0)]);
+
+    // CR 208.3: a Champion that is no creature has no power to compare, so 0 power may block.
+    let mut g = setup(
+        &[CHAMPION_OF_LAMBHOLT, ENCHANTMENTIZE],
+        "any; 0B Champion of Lambholt; 0B Grizzly Bears; 0H Enchantmentize; 0B Island*4; 1B Darksteel Myr; libs Island*8",
+    );
+    exec(&mut g, "play 2 t=0 pay=3..=6 prio; settle; to Attackers");
+    let d = attack(&mut g, &[1]);
+    accepts(&mut g, &d, &[(7, 1)]);
 
     // Blocker count joint rules (Norwood Riders max 1, Rampaging Ceratops min 3).
     let mut g = setup(

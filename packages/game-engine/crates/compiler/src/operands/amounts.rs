@@ -245,7 +245,12 @@ pub(crate) fn lower_x_binding(
         amount @ ast::Amount::CounterCount(_) => source_counter_amount(amount).map(Some),
         ast::Amount::AttributeExtremum(extremum) => {
             lower_greatest(extremum, context, vars.bind().id(), "bindings", |filter| {
-                lower_filter(filter, context)
+                // CR 109.1, 201.5: an activated ability's "other" is besides
+                // its source.
+                match context {
+                    Context::Activated => super::filters::board_filter(filter, context, false),
+                    _ => lower_filter(filter, context),
+                }
             })
             .map(Some)
         }
