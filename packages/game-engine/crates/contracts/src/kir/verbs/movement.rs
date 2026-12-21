@@ -1,0 +1,183 @@
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceChange {
+    /// CR 701.27, 712.15: expose the other printed face on the same object.
+    OtherPrintedFace,
+    /// CR 708.8: reveal the front face of a face-down permanent.
+    RevealFront,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryPartitionDestination {
+    Bottom,
+    Graveyard,
+}
+
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Destination {
+    Exile {
+        /// CR 122.6, 702.62a: counters the card is exiled with ("exile it
+        /// with three time counters on it").
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCounter>,
+    },
+    /// CR 610.3, 400.7: exile a battlefield object until the invocation's
+    /// source incarnation leaves. Then return the exiled incarnation.
+    #[serde(deserialize_with = "no_operands")]
+    ExileUntilSourceLeaves,
+    /// CR 607.2a: exile linked to the invocation's source, read by its other
+    /// linked abilities. CR 406.3: `face_down` exiles it face down; only
+    /// the players allowed to look at it (an inspection's viewers and a
+    /// [`super::StaticRule::LinkedExileLook`] grant) may look at it.
+    ExileLinkedToSource {
+        #[serde(default, skip_serializing_if = "is_false")]
+        face_down: bool,
+    },
+    /// CR 400.3: an object goes to its owner's hand, library or graveyard.
+    #[serde(deserialize_with = "no_operands")]
+    OwnerHand,
+    #[serde(deserialize_with = "no_operands")]
+    OwnerLibraryTop,
+    #[serde(deserialize_with = "no_operands")]
+    OwnerLibraryBottom,
+    /// CR 401.4: several objects go to the bottom of their owners' libraries
+    /// in a random order.
+    #[serde(deserialize_with = "no_operands")]
+    OwnerLibraryBottomRandom,
+    /// CR 701.24c: put one object into its owner's library and shuffle it,
+    /// even when the object changes destination or is no longer present.
+    #[serde(deserialize_with = "no_operands")]
+    OwnerLibraryShuffled,
+    /// Search only: choose one found card to enter tapped under the
+    /// searcher's control, then put the remainder into the owner's hand.
+    #[serde(deserialize_with = "no_operands")]
+    OneTappedRestOwnerHand,
+    #[serde(deserialize_with = "no_operands")]
+    OwnerGraveyard,
+    Battlefield {
+        controller: PlayerExpr,
+        #[serde(default, skip_serializing_if = "is_false")]
+        tapped: bool,
+        /// CR 122.6, 614.1c: counters the entrant is given as it enters,
+        /// placed with its own entry counters.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCounter>,
+        /// CR 508.4: the entrant enters attacking.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacking: Option<AttackEntry>,
+        /// CR 701.40a, 708.2a: the entrant is manifested, entering face down
+        /// as a 2/2 creature its controller may turn face up for its mana
+        /// cost if it is a creature card (CR 701.40b).
+        #[serde(default, skip_serializing_if = "is_false")]
+        face_down: bool,
+    },
+    /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
+    BattlefieldWithEffects {
+        /// CR 611.2e: fixed changes applied with entry to this incarnation.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<Change>,
+        haste: bool,
+        exile_on_leave: bool,
+    },
+}
+
+/// CR 508.4: what a creature put onto the battlefield attacking attacks.
+/// CR 506.3, 508.4a-b: an entrant that can't attack it (not a creature,
+/// not the attacking player's, outside combat, or a defender gone) enters
+/// but never attacks.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "attack", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AttackEntry {
+    /// Its controller chooses a defending player or a planeswalker one
+    /// controls as it enters. A named player restricts both alternatives
+    /// to that seat (CR 702.116a).
+    Chosen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player: Option<Ref>,
+    },
+    /// The player `player` names ("attacking that player").
+    Player { player: Ref },
+    /// The player or planeswalker `object` was attacking when a cost moved
+    /// it, read from the paid-cost facts (CR 702.49c); none if it was not
+    /// attacking anything (CR 506.4c) or that defender is gone (CR 508.4a,
+    /// 506.3c).
+    SameAs { object: Ref },
+}
+
+impl Destination {
+    /// Counters the moved object enters its new zone with (CR 122.6).
+    pub fn entry_counters(&self) -> &[EntryCounter] {
+        match self {
+            Self::Battlefield { counters, .. } | Self::Exile { counters } => counters,
+            _ => &[],
+        }
+    }
+}
+
+/// CR 701.23: what a search looks for and where the found cards go. An
+/// empty filter is a search "simply for a quantity of cards": the searcher
+/// must find `maximum`, or as many as the library holds (CR 701.23d). With a
+/// stated quality they may find any number up to `maximum` (CR 701.23b). The
+/// found cards move together to `to`; `reveal` shows them first (CR 701.23e).
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SearchSpec {
+    pub filter: Pred,
+    pub maximum: Amount,
+    pub to: Destination,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<SearchGroup>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reveal: bool,
+    /// The searcher's zone the cards come from. Only a library choice is a
+    /// search; a hand or graveyard choice is the instruction's own choice
+    /// at resolution (CR 608.2c-d), which never fails to find.
+    #[serde(default, skip_serializing_if = "SelectionZone::is_library")]
+    pub from: SelectionZone,
+    /// Hand and graveyard only: "may" or "up to", so the chooser may choose
+    /// fewer than `maximum`, including none (CR 608.2d). Otherwise they
+    /// choose as many matching cards as they can up to `maximum`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub optional: bool,
+}
+
+/// Additional criteria for the cards found in one hidden library search
+/// (CR 608.2c, 701.23a–b, 701.23h).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum SearchGroup {
+    /// Each card has a name, and no two found cards share one (CR 201.2b).
+    DifferentNames,
+    /// Each found card fills a different slot with its own printed quality.
+    /// A single card cannot fill two slots. Unfilled slots are permitted.
+    Separate { slots: Vec<Pred> },
+    /// Any two found cards share a land type (CR 205.3i), as in "up to two
+    /// basic land cards that share a land type". One card forms no pair.
+    SharedLandType,
+}
+
+/// The zone of its chooser that a [`SearchSpec`] selects from (CR 400.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectionZone {
+    /// A hidden zone even from its owner (CR 401.2, 701.23).
+    #[default]
+    Library,
+    /// Hidden from every other player (CR 402.3).
+    Hand,
+    /// Public (CR 404.2).
+    Graveyard,
+}
+
+impl SelectionZone {
+    pub fn is_library(&self) -> bool {
+        *self == Self::Library
+    }
+}
