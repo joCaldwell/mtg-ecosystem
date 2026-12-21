@@ -29,7 +29,7 @@
 
 /* The top object, its controller's colour the edge along it: a banner of
    its art with its facts below, else its card with its facts beside it. */
-.top { position: relative; display: flex; align-items: flex-start; gap: .75rem; padding: .125rem .25rem .25rem .6875rem; }
+.top { position: relative; display: flex; align-items: flex-start; gap: .75rem; padding: .375rem .375rem .375rem .6875rem; border-radius: .5rem; background: rgb(255 255 255 / .045); }
 .top[data-banner] { flex-direction: column; align-items: stretch; gap: .375rem; }
 .top > .edge { inset-block: 0; border-radius: 2px; }
 .topCard { position: relative; flex: none; }
@@ -108,6 +108,8 @@
   scrollbar-width: thin;
 }
 .rows[data-compact] { --game-row-h: 1.75rem; }
+/* Each object on its own tile, so one never reads into the next. */
+.rows .row { background: rgb(255 255 255 / .045); }
 .row { position: absolute; inset: 0; display: flex; align-items: center; gap: .5rem; padding-inline: .625rem .5rem; border-radius: inherit; text-align: start; }
 .edge { position: absolute; inset-block: .25rem; inset-inline-start: 0; inline-size: 3px; border-radius: 0 2px 2px 0; background: var(--game-seat); }
 .thumb { flex: none; inline-size: 2.5rem; block-size: 1.75rem; aspect-ratio: auto; border-radius: .25rem; }
