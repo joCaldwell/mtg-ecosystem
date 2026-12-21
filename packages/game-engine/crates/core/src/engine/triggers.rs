@@ -97,14 +97,7 @@ impl PendingTrigger {
         events.iter().any(|event| self.caused_by(&event.occurrence))
     }
     pub(super) fn caused_by(&self, occurrence: &OccurrenceId) -> bool {
-        self.cause() == Some(occurrence)
-    }
-    /// The committed occurrence that caused this trigger, if any.
-    pub(super) fn cause(&self) -> Option<&OccurrenceId> {
-        match &self.event {
-            TriggerOccurrenceId::Batch(id) => Some(id),
-            _ => None,
-        }
+        matches!(&self.event, TriggerOccurrenceId::Batch(id) if id == occurrence)
     }
 }
 

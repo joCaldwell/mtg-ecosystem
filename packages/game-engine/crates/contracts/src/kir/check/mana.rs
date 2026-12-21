@@ -93,19 +93,11 @@ pub fn mana_rider(node: &Node) -> Result<(), KirError> {
     }
 }
 
-/// CR 605.1b, 605.4a: these occurrences happen independently of
-/// activating or resolving a mana ability or adding mana.
-pub(crate) fn stack_mana_trigger(pattern: &EventPattern) -> bool {
-    pattern.alternatives().all(|event| {
-        matches!(
-            event,
-            EventPattern::StepBegins { .. }
-                | EventPattern::Attacks { .. }
-                | EventPattern::AttackDeclaration { .. }
-                | EventPattern::AttacksAlone { .. }
-                | EventPattern::AttacksWithGreaterPower { .. }
-                | EventPattern::AttacksUnblocked { .. }
-        )
+/// CR 605.1b: some alternative observes a mana ability's own tap.
+fn mana_ability_event(pattern: &EventPattern) -> bool {
+    pattern.alternatives().any(|event| match event {
+        EventPattern::Grouped { pattern, .. } => mana_ability_event(pattern),
+        event => event.taps_for_mana(),
     })
 }
 
@@ -191,24 +183,14 @@ impl Walk<'_, '_> {
                 unaudited("mana-production:immediate-body")
             };
         }
-        // CR 605.1b, 605.4a, 605.5a: an untargeted trigger on an event a mana
-        // ability could cause resolves immediately when one did and uses the
-        // stack otherwise, so its body must suit both routes: one fixed
-        // output to its controller. A targeted trigger always uses the stack.
-        if self.env.context == Context::Triggered
-            && self.env.targets.is_empty()
-            && !self.env.event.is_some_and(stack_mana_trigger)
-            && (self.env.event.is_none()
-                || *player != PlayerExpr::you(self.env.context)
-                || rule.is_some()
-                || kept
-                || !matches!(production, ManaProduction::Fixed { .. })
-                || !immediate_trigger_mana_output(player, production))
-        {
-            return unaudited("trigger mana: mana-ability body");
-        }
         if *player != PlayerExpr::you(self.env.context) {
             return unaudited("unbound mana recipient");
+        }
+        // CR 605.1b, 605.5a: only a trigger on a mana ability's activation or
+        // resolution is a mana ability (`taps_for_mana`, above); one on any
+        // other event uses the stack, even when a mana ability caused it.
+        if self.env.context == Context::Triggered && self.env.event.is_none_or(mana_ability_event) {
+            return unaudited("trigger mana origin");
         }
         // CR 106.4, 106.6: kept mana is unrestricted mana; a restricted
         // pool empties as every step ends.

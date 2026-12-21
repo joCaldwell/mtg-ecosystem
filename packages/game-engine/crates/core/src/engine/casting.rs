@@ -2350,7 +2350,7 @@ fn activate_selected_intrinsic_mana(
         ledger: LedgerDelta::default(),
     };
     receipt.retain_production(&row, None)?;
-    let children = txn.take_mana_children(Some(&row.id), &mut receipt)?;
+    let children = txn.take_mana_children(&row.id, &mut receipt)?;
     let resume = txn.save_frame(resume);
     txn.continue_mana_children(
         ManaChildren::new(receipt, Vec::new(), resume, children),

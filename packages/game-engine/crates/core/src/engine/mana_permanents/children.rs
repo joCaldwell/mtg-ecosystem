@@ -1,8 +1,6 @@
-//! CR 605.1b, 605.4a: once the parent mana ability finishes, the mana
-//! triggers its costs or production caused resolve immediately. The same
-//! ability triggered by any other occurrence stays pending and uses the
-//! stack (CR 605.5a). Freeze the APNAP order (CR 101.4) at production,
-//! then use each seat's existing trigger-instance order.
+//! CR 605.1b, 605.4a: once the parent mana ability finishes, its matching
+//! mana triggers resolve immediately. Freeze the APNAP order (CR 101.4)
+//! at production, then use each seat's existing trigger-instance order.
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,7 +34,7 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn take_mana_children(
         &mut self,
-        parent: Option<&OccurrenceId>,
+        parent: &OccurrenceId,
         receipt: &mut ManaActivationReceipt,
     ) -> Result<Vec<PendingTrigger>, String> {
         take_mana_children(self, parent, receipt)
@@ -85,15 +83,12 @@ impl RulesTxn {
 
 fn take_mana_children(
     txn: &mut RulesTxn,
-    parent: Option<&OccurrenceId>,
+    parent: &OccurrenceId,
     receipt: &mut ManaActivationReceipt,
 ) -> Result<Vec<PendingTrigger>, String> {
     let mut children = BTreeSet::new();
     for trigger in &txn.state.rules.pending_triggers {
-        if (parent.is_some_and(|parent| trigger.caused_by(parent))
-            || trigger.caused_by_any(&receipt.cost_events))
-            && txn.mana_child_output(trigger)?.is_some()
-        {
+        if trigger.caused_by(parent) && txn.mana_child_output(trigger)?.is_some() {
             children.insert(trigger.id);
         }
     }
@@ -127,15 +122,15 @@ fn mana_child_output(
     txn: &RulesTxn,
     trigger: &PendingTrigger,
 ) -> Result<Option<(PlayerId, ManaProduction)>, String> {
-    let produced = match &trigger.witness {
-        TriggerEventWitness::ManaProduced { production, .. } => Some(production),
-        _ => None,
+    let TriggerEventWitness::ManaProduced {
+        production: parent, ..
+    } = &trigger.witness
+    else {
+        return Ok(None);
     };
-    txn.trigger_mana_output(trigger.source_key, trigger.ability)?
-        // CR 106.1b: only a production event names the produced types.
-        .filter(|(_, production)| {
-            produced.is_some() || !matches!(production, ManaProduction::EventProducedType {})
-        })
+    let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
+    ability
+        .immediate_mana_output()
         .map(|(who, production)| {
             let recipient = match who {
                 who if who.is_you() => trigger.controller,
@@ -143,15 +138,13 @@ fn mana_child_output(
                     who: Ref::EventPlayer { role },
                 } => trigger
                     .binding
-                    .role_player(role)
+                    .role_player(*role)
                     .ok_or("unbound triggered mana recipient")?,
                 _ => return Err("unaudited triggered mana recipient".into()),
             };
             // CR 106.1b, 605.4a: only the settled parent defines the
             // options. Sibling credits and mana pools are separate.
-            let production = if let (ManaProduction::EventProducedType {}, Some(parent)) =
-                (&production, produced)
-            {
+            let production = if matches!(production, ManaProduction::EventProducedType {}) {
                 let colors: Vec<_> = parent
                     .buckets
                     .iter()
@@ -170,7 +163,7 @@ fn mana_child_output(
                     },
                 }
             } else {
-                production
+                production.clone()
             };
             Ok((recipient, production))
         })
@@ -196,14 +189,14 @@ fn continue_mana_children(
                 return Ok(());
             }
             let units = child_units(txn, recipient, &production, chosen.take())?;
-            // The occurrence that caused the child: the parent's production
-            // or one of its cost events.
-            let parent = trigger
-                .cause()
-                .ok_or("mana child has no causing occurrence")?;
+            let parent = mana
+                .receipt
+                .credits
+                .first()
+                .ok_or("mana child has no parent production")?;
             let cause = BatchCause::TriggeredMana {
                 trigger: trigger.id,
-                parent: parent.clone(),
+                parent: parent.occurrence.clone(),
                 source,
                 controller: trigger.controller,
                 recipient,
@@ -286,13 +279,11 @@ fn mana_child_departed(txn: &RulesTxn, mana: &ManaChildren) -> Result<bool, Stri
     Ok(!txn.is_live(recipient) || !txn.is_live(trigger.controller))
 }
 fn validate_mana_children_choice(txn: &RulesTxn, mana: &ManaChildren) -> Result<(), String> {
-    // The parent's own production, if it added mana, is its first credit;
-    // the rest are the children's.
     let parent = mana
         .receipt
         .credits
         .first()
-        .filter(|credit| credit.child.is_none());
+        .ok_or("missing ancestor production")?;
     txn.validate_mana_condition_receipt(
         mana.receipt.player,
         mana.receipt.source.object,
@@ -307,26 +298,20 @@ fn validate_mana_children_choice(txn: &RulesTxn, mana: &ManaChildren) -> Result<
             .any(|receipt| receipt.player != mana.receipt.player)
         // The choice witness and receipt are two views of the same
         // committed parent, including restrictions and final amounts.
-        // A child was caused by the activation's costs or by the parent's
-        // production; a production witness and the receipt are two views of
-        // the same committed parent, including restrictions and final amounts.
-        || mana.ordered.iter().any(|trigger| match &trigger.witness {
-            TriggerEventWitness::ManaProduced {
-                member,
-                recipient,
-                production,
-            } => !parent.is_some_and(|parent| {
-                trigger.caused_by(&parent.occurrence)
-                    && member.occurrence == parent.occurrence
-                    && *recipient == parent.player
-                    && production.buckets == parent.buckets
-            }),
-            _ => {
-                !trigger.caused_by_any(&mana.receipt.cost_events)
-                    && !parent.is_some_and(|parent| trigger.caused_by(&parent.occurrence))
-            }
+        || mana.ordered.iter().any(|trigger| {
+            !trigger.caused_by(&parent.occurrence)
+                || !matches!(
+                    &trigger.witness,
+                    TriggerEventWitness::ManaProduced {
+                        member,
+                        recipient,
+                        production,
+                    } if member.occurrence == parent.occurrence
+                        && *recipient == parent.player
+                        && production.buckets == parent.buckets
+                )
         })
-        || !mana.receipt.credits[usize::from(parent.is_some())..].iter().all(|credit| {
+        || !mana.receipt.credits[1..].iter().all(|credit| {
             mana.ordered[..mana.next]
                 .iter()
                 .any(|trigger| credit.child == Some(trigger.id))

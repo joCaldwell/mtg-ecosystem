@@ -192,27 +192,6 @@ impl RulesTxn {
         effective_trigger(self, key, ability)
     }
 
-    /// CR 605.1b: the immediate mana output of a trigger with a printed,
-    /// granted or emblem definition. A resolution-created or rules trigger
-    /// has none; the checker keeps mana out of those on events a mana
-    /// ability could cause.
-    pub(in crate::engine) fn trigger_mana_output(
-        &self,
-        key: Option<copiable_identity::ValuesKey>,
-        ability: EffectiveTriggerAbility,
-    ) -> Result<Option<(mtg_contracts::kir::PlayerExpr, ManaProduction)>, String> {
-        if matches!(
-            ability,
-            EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. }
-        ) {
-            return Ok(None);
-        }
-        Ok(self
-            .effective_trigger(key, ability)?
-            .immediate_mana_output()
-            .map(|(who, production)| (who.clone(), production.clone())))
-    }
-
     #[inline]
     pub(crate) fn trigger_payload_charge(&self) -> usize {
         trigger_payload_charge(self)
@@ -2054,7 +2033,7 @@ fn check_trigger_entry(
     let mut instance = entry.trigger_instance().ok_or("missing trigger instance")?;
     instance.controller = controller;
     instance.validate_binding(txn, *enchanted_player)?;
-    if !trigger_routes(txn, entry.source_key, *ability, witness)?.0 {
+    if is_immediate_trigger(txn, entry.source_key, *ability, witness)? {
         return Err("snapshot immediate mana trigger on stack".into());
     }
     validate_trigger_grantor(txn, *ability, grantor.as_deref())?;
@@ -2158,19 +2137,19 @@ fn check_trigger_entry(
     Ok(Some((*trigger_id, checked)))
 }
 
-/// CR 605.1b, 605.4a, 605.5a: whether a trigger may wait (pending or on the
-/// stack) and whether it may resolve immediately. A mana ability's production
-/// causes only immediate children; any other occurrence may cause either,
-/// as the parent receipt's cost events decide.
-fn trigger_routes(
+fn is_immediate_trigger(
     txn: &RulesTxn,
     key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
     witness: &TriggerEventWitness,
-) -> Result<(bool, bool), String> {
-    let immediate = txn.trigger_mana_output(key, ability)?.is_some();
-    let produced = matches!(witness, TriggerEventWitness::ManaProduced { .. });
-    Ok((!(immediate && produced), immediate))
+) -> Result<bool, String> {
+    if !matches!(witness, TriggerEventWitness::ManaProduced { .. }) {
+        return Ok(false);
+    }
+    Ok(txn
+        .effective_trigger(key, ability)?
+        .immediate_mana_output()
+        .is_some())
 }
 
 fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
@@ -2215,10 +2194,9 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             trigger.ability,
         )
         .ok_or("snapshot pending trigger identity invariant")?;
-        let (waits, resolves_now) =
-            trigger_routes(txn, trigger.source_key, trigger.ability, &trigger.witness)?;
         if (!immediate && !txn.is_live(trigger.controller))
-            || !(if immediate { resolves_now } else { waits })
+            || immediate
+                != is_immediate_trigger(txn, trigger.source_key, trigger.ability, &trigger.witness)?
             || trigger.id.0 >= txn.state.rules.next_trigger_id
             || !ids.insert(trigger.id)
         {

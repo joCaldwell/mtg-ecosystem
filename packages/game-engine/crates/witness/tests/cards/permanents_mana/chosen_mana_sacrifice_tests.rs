@@ -11,10 +11,11 @@ const ARTIST: &str = record!("310f141c-7f37-4729-aed6-dd9c09db448d");
 const CATHODION: &str = record!("fcd4f816-2de1-4b30-82fb-cb87f45747ea");
 const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 
-/// CR 605.1b, 605.4a, 605.5a: a mana trigger resolves immediately only when
-/// a mana ability's activation caused it; otherwise it uses the stack.
+/// CR 605.1b, 605.5a: a trigger that adds mana on an event other than a
+/// mana ability's activation uses the stack, even when a mana ability's
+/// cost caused it.
 #[test]
-fn mana_trigger_routes_by_its_cause() {
+fn mana_trigger_on_other_events_uses_the_stack() {
     run_cases(&[
         (
             "destroyed cathodion's trigger waits for the stack",
@@ -24,11 +25,11 @@ fn mana_trigger_routes_by_its_cause() {
             "zone 0=G0; mana 0=C:3",
         ),
         (
-            "cathodion sacrificed to ashnod's altar adds its mana while paying",
+            "cathodion sacrificed to ashnod's altar while paying",
             &[ASHNODS_ALTAR, CATHODION, DRAGON],
-            "any; 0B Ashnod's Altar; 0B Cathodion; 0H Rapacious Dragon; 0B Mountain; libs Forest*4",
-            "cast 2; mana 0; pickc 1; req; chk mana 0=C:5; chk triggers=0; mana 3; finish",
-            "zone 1=G0; zone 2=S; stack=1; triggers=0; mana 0=C:1",
+            "any; 0B Ashnod's Altar; 0B Cathodion; 0H Rapacious Dragon; 0B Mountain*3; libs Forest*4",
+            "cast 2; mana 0; pickc 1; req; chk mana 0=C:2; mana 3; mana 4; mana 5; finish",
+            "zone 1=G0; zone 2=S; stack=2; mana 0=-",
         ),
     ]);
 }
