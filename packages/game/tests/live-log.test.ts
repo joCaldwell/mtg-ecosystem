@@ -515,7 +515,8 @@ test('a mutating spell says what it merged with or that it entered alone, and a 
   const after = (from: View, to: View, ...events: unknown[]) => { const [p, q] = steps(from, to); return lines(observeLog(null, 'match', [p!, { ...q!, events: events as Event[] }])); };
   const lands = (successor: string) => [by('resolution', 's'), ended('s', { destination: field, successor })], went = (to: Zone) => ['alpha', 'bear'].map((oracle_id) => ({ kind: 'moved', from: field, to, previous: 'b', oracle_id }));
   const aimed = [spell('s', 0, { handle: 's', targets: [aim] as never })];
-  assert.deepEqual(after(view({ objects: [host, ...cast], stack: aimed }), view({ objects: [pile] }), ...lands('b')), ['You: [Alpha] resolved · merged with your Bear', '  Targeted your [Bear]']);
+  assert.deepEqual(after(view({ objects: [host, ...cast], stack: aimed }), view({ objects: [pile] }), ...lands('b')), ['You: [Alpha] resolved · merged over your Bear', '  Targeted your [Bear]']);
+  assert.deepEqual(after(view({ objects: [host, ...cast], stack: aimed }), view({ objects: [card('b', 'bear', field, 0, { merged: [...merged].reverse() })] }), ...lands('b')), ['You: [Alpha] resolved · merged under your Bear', '  Targeted your [Bear]']);
   assert.deepEqual(after(view({ objects: cast, stack: aimed }), view({ objects: [card('n', 'alpha', field)] }), ...lands('n')), ['You: [Alpha] resolved · entered as its own creature, its target was gone']);
   assert.deepEqual(after(view({ objects: [pile] }), view(), ...went(hand())), ['You: Returned 2 to hand: [Alpha], [Bear]']);
   assert.deepEqual(after(view({ objects: [pile] }), view(), ...went(yard())), ['You: [Alpha] died', 'You: [Bear] went to the graveyard']);
