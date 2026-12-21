@@ -1,7 +1,7 @@
 //! Advice for a committed payment offer, using only the seat's view and public definitions.
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::{Planner, Source, Work, active_face, definition_faces, object_rows};
+use super::{Planner, Source, Work, active_face, definition_faces, departure_stable, object_rows};
 use crate::query::production::{
     BoardReads, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
     triggers_on_mana_tap,
@@ -599,15 +599,15 @@ fn source<'a>(
     // A departed object can change a count or event this source reads, so
     // only sources whose every mana ability ignores them keep their rows.
     let printed = object_rows(catalog, object).and_then(|rows| rows.mana());
-    let departure_stable = |counters| {
+    let stable = |counters| {
         printed.is_some_and(|abilities| {
-            (abilities.iter()).all(|ability| super::departure_stable(ability, counters))
+            (abilities.iter()).all(|ability| departure_stable(ability, counters))
         })
     };
     let stable_after_departure = !(object.granted_abilities.iter())
         .any(|granted| granted.kind == mtg_view::GrantedAbilityKind::Mana)
-        && departure_stable(false);
-    let stable_after_counters = stable_after_departure && departure_stable(true);
+        && stable(false);
+    let stable_after_counters = stable_after_departure && stable(true);
     let mut rows = Vec::new();
     'options: for (option, offered) in (0u32..).zip(&offer.options) {
         work.charge(1 + offered.outputs.len() + offered.effects.len())?;
