@@ -89,6 +89,7 @@ fn target(domain: TargetDomain, filter: Option<PermanentFilter>) -> TargetSpec {
         domain,
         announcement: Default::default(),
         filter,
+        mode: None,
     }
 }
 

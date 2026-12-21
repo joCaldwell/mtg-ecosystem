@@ -361,6 +361,39 @@ pub(in crate::engine::publish) fn stack_identity<
     Ok((spell, ability, triggered, copy))
 }
 
+/// CR 601.2c, 700.2c-d: the targets of each of `modes` announced modes, as
+/// references to the rows every seat's entry already lists.
+fn mode_targets(
+    txn: &RulesTxn,
+    instance: &StackInstance,
+    modes: usize,
+) -> Result<Vec<Vec<StackTargetRef>>, String> {
+    let mut rows = vec![vec![]; modes];
+    let count = txn.bound_target_count(instance);
+    if modes == 0 || count == 0 {
+        return Ok(rows);
+    }
+    for (spec, route, index) in choices::target_bindings(txn.program_for(instance)?, count)? {
+        let list = match route {
+            TargetRoute::Player => StackTargetList::PlayerTargets,
+            TargetRoute::Entity => StackTargetList::EntityTargets,
+            TargetRoute::Stack => StackTargetList::StackTargets,
+            TargetRoute::StackOrBattlefield if !instance.stack_targets.is_empty() => {
+                StackTargetList::StackTargets
+            }
+            TargetRoute::Object | TargetRoute::StackOrBattlefield => StackTargetList::Targets,
+        };
+        spec.mode
+            .and_then(|mode| rows.get_mut(usize::from(mode)))
+            .ok_or("modal target without its announced mode")?
+            .push(StackTargetRef {
+                list,
+                index: index as u32,
+            });
+    }
+    Ok(rows)
+}
+
 fn project_stack_entry<
     H: for<'a> From<&'a HandleId<b's'>>,
     O: for<'a> From<&'a HandleId<b'o'>>,
@@ -456,6 +489,7 @@ fn project_stack_entry<
         })
         .collect::<Result<Vec<_>, String>>()?;
     let (chosen_modes, chosen_mode_labels) = txn.announced_modes(instance)?.unzip();
+    let mode_targets = mode_targets(txn, instance, chosen_modes.as_ref().map_or(0, Vec::len))?;
     let paid_costs = paid_costs::project(txn, viewer, instance)?;
     let (tax, cost_changes) = instance
         .cost_lock
@@ -493,6 +527,7 @@ fn project_stack_entry<
             .map(|modes| modes.iter().fold(0, |mask, &index| mask | (1 << index))),
         chosen_modes,
         chosen_mode_labels: chosen_mode_labels.unwrap_or_default(),
+        mode_targets,
         selected_additional_costs: decision_context::announced_costs(txn, instance)?,
         x: instance.x.clone(),
         divided: instance.divided.clone(),
