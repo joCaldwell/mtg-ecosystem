@@ -81,6 +81,14 @@ fn continuous_layers_expiry_land_allowance_protection_and_lieutenants() {
             "kind 1=Land; no_pt 1=y; no_kw 1=reach",
         ),
         (
+            "Treasure Nabber keeps the artifact through its controller's next end step",
+            &[record!("20a6d576-a5b2-43b4-8be9-75be001e567d")],
+            "0B Treasure Nabber; 1B Sol Ring; libs Forest*3",
+            "pass; mana 1; settle; chk ctrl 1=0; next_turn; chk ctrl 1=0; next_turn; chk ctrl 1=0; \
+             next_turn; chk ctrl 1=0; next_turn; to End; chk ctrl 1=0; recover; next_turn",
+            "ctrl 1=1",
+        ),
+        (
             "explore grants one extra land play and expires next turn",
             &[EXPLORE],
             "0H Explore; 0H Forest*3; 0B Forest*2; libs Forest*6",
