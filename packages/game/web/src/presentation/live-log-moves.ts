@@ -59,9 +59,10 @@ export function pairMoves(lines: Lines, before: View, view: View, events: readon
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'prepare_copy_created') continue;
     prepareCopies.add(e.object);
-    const permanent = now.get(e.source) ?? was.get(e.source) ?? ended(events, e.source, now);
+    // Name the copy in exile when this viewer sees it, else the permanent.
+    const named = now.get(e.object) ?? now.get(e.source) ?? was.get(e.source) ?? ended(events, e.source, now);
     lines.at = i;
-    lines.add(e.creator, ['Created a prepare copy of ', permanent ? { object: permanent } : 'a permanent'], {}, lines.now);
+    lines.add(e.creator, ['Created a prepare copy of ', named ? { object: named } : 'a permanent'], {}, lines.now);
   }
   lines.at = undefined;
   const arrived = view.objects.filter((o) => {
