@@ -470,7 +470,9 @@ export function useDecisionRow({
   // While a "you may" goes round, what the players before answered reads
   // beside the question, and to those who wait under its source's name.
   // CR 700.2, 707.10: the mode the old target being replaced belongs to, as core words it.
-  const mode = asked && explanation?.slots?.[state.armed ?? tableSlotOrder(asked, state.picks)[0] ?? 0]?.mode;
+  // With every slot filled and none armed, the one filled last keeps its line.
+  const filled = () => Math.max(0, state.picks.findIndex((picks, slot) => String(picks) !== String(state.past.at(-1)?.picks[slot])));
+  const mode = asked && explanation?.slots?.[state.armed ?? tableSlotOrder(asked, state.picks)[0] ?? filled()]?.mode;
   const manyModes = (explanation?.slots?.filter((slot) => slot.mode).length ?? 0) > 1;
   const shownRow = ownRow && mode && !stage.browsed
     ? { ...ownRow, note: mode, steadyNote: manyModes } : ownRow;
