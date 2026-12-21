@@ -1,4 +1,5 @@
 pub mod advance_report;
+mod board;
 pub mod capacities;
 pub mod costs;
 mod counter;
@@ -21,6 +22,7 @@ pub mod match_admission;
 pub mod snapshot_codec;
 pub mod state_digest;
 pub use advance_report::*;
+pub use board::*;
 pub use match_admission::*;
 pub mod commander_policy;
 mod modal;

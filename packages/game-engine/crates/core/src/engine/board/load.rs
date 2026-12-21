@@ -1,0 +1,171 @@
+//! Filling a constructed game with its board's facts. Nothing here is an
+//! event: no entry, cast or control change is recorded, so nothing triggers.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::*;
+
+/// Every seat's upkeeps before the board; CR 702.30a compares only later ones.
+const PAST_UPKEEPS: u64 = 1;
+
+pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
+    let board = &loaded.board;
+    for (seat, facts) in board.players() {
+        load_player(txn, loaded, seat, facts)?;
+    }
+    let rules = txn.rules_mut();
+    rules.active = Some(board.active);
+    rules.turn_owner = board.active;
+    rules.priority = board.active;
+    rules.turn.number = board.turn;
+    rules.turn.lands_played = board.lands_played;
+    rules.monarch = board.monarch;
+    for permanent in &board.battlefield {
+        load_permanent(txn, loaded, permanent)?;
+    }
+    load_default_controllers(txn, loaded)?;
+    for permanent in board.battlefield.iter().filter(|p| p.prepared) {
+        let object = battlefield_object(txn, loaded.card(&permanent.handle)?)?.id;
+        tokens::create_prepare_copy(txn, object)?;
+    }
+    let resume = txn.save_frame(Frame::Priority);
+    txn.rules_mut().frame = Frame::Stabilize {
+        resume,
+        cleanup: false,
+        changed: false,
+    };
+    Ok(())
+}
+
+fn load_player(
+    txn: &mut RulesTxn,
+    loaded: &LoadedBoard,
+    seat: PlayerId,
+    facts: &BoardPlayer,
+) -> Result<(), String> {
+    let some = |amount: &Quantity| *amount > Quantity::zero();
+    let rules = txn.rules_mut();
+    let player = &mut rules.players[usize::from(seat.0)];
+    player.life = facts.life.clone();
+    player.poison_counters = facts.poison.clone();
+    player.energy_counters = facts.energy.clone();
+    player.upkeeps = PAST_UPKEEPS;
+    player.mana = facts.mana.clone();
+    player.mana.retain(|_, amount| some(amount));
+    if facts.citys_blessing {
+        rules.citys_blessing.insert(seat);
+    }
+    for commander in &facts.commanders {
+        let history = rules
+            .commanders
+            .records
+            .get_mut(&loaded.card(&commander.card)?)
+            .ok_or("board commander has no history")?;
+        if some(&commander.casts) {
+            history.command_casts.insert(seat, commander.casts.clone());
+        }
+        history.combat_damage = commander.damage.clone();
+        history.combat_damage.retain(|_, amount| some(amount));
+    }
+    // CR 613.7e: a card whose static works in its graveyard has a timestamp.
+    for card in &facts.graveyard {
+        let card = loaded.card(&card.handle)?;
+        if object_mut(txn, card)?.keyword_timestamp.is_some() {
+            let time = txn.allocate_timestamp(None)?;
+            object_mut(txn, card)?.keyword_timestamp = Some(time);
+        }
+    }
+    for card in &facts.exile {
+        load_counters(txn, loaded.card(&card.handle)?, &card.counters)?;
+    }
+    Ok(())
+}
+
+fn load_permanent(
+    txn: &mut RulesTxn,
+    loaded: &LoadedBoard,
+    facts: &BoardPermanent,
+) -> Result<(), String> {
+    let card = loaded.card(&facts.handle)?;
+    let host = match &facts.attached_to {
+        None => None,
+        Some(BoardHost::Player(player)) => Some(AttachmentHost::Player { player: *player }),
+        Some(BoardHost::Permanent(host)) => Some(AttachmentHost::Object(
+            battlefield_object(txn, loaded.card(host)?)?.id,
+        )),
+    };
+    let time = txn.allocate_timestamp(None)?;
+    let object = object_mut(txn, card)?;
+    // CR 613.7e: with no record of when it was attached, an attachment
+    // keeps its own permanent's time.
+    object.keyword_timestamp = Some(time);
+    object.attached_to = host;
+    object.attachment_timestamp = host.map(|_| time);
+    if facts.entered_this_turn {
+        object.battlefield_entry_turn = Some(loaded.board.turn);
+        object.battlefield_entry_timestamp = Some(time);
+    }
+    // CR 302.6, 702.30a: held through its controller's last upkeep, or not.
+    object.attack_ready = facts.ready;
+    object.control_upkeeps = Some(PAST_UPKEEPS - u64::from(facts.ready));
+    object.tapped = facts.tapped;
+    object.marked_damage = facts.damage.clone();
+    let mut goaders = facts.goaded_by.clone();
+    goaders.sort_unstable();
+    let mut unlocked: Vec<_> = facts.unlocked.iter().map(|&half| half.into()).collect();
+    unlocked.sort_unstable();
+    object.designations = ObjectDesignations {
+        // CR 716.2d: level one is the absence of a level.
+        class_level: facts.class_level.filter(|level| *level > 1),
+        monstrous: facts.monstrous == Some(true),
+        prepared: facts.prepared,
+        ring_bearer: false,
+        goaders,
+        unlocked,
+    };
+    // The board gives the loyalty it has, not the printed one.
+    object.loyalty_counters = Quantity::zero();
+    load_counters(txn, card, &facts.counters)
+}
+
+/// CR 613.7c: each kind of counter has its own timestamp.
+fn load_counters(
+    txn: &mut RulesTxn,
+    card: CardId,
+    counters: &[(String, Quantity)],
+) -> Result<(), String> {
+    for (name, amount) in counters {
+        let kind = counter_kind(name).ok_or("board counter has no kind")?;
+        let time = txn.allocate_timestamp(None)?;
+        object_mut(txn, card)?.add_counters(&kind, amount, time);
+    }
+    Ok(())
+}
+
+/// A permanent its owner lost to an effect still on the board goes back when
+/// that effect ends (CR 613.1b); one no effect here explains stays.
+fn load_default_controllers(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
+    for permanent in &loaded.board.battlefield {
+        if permanent.owner == permanent.controller {
+            continue;
+        }
+        let card = loaded.card(&permanent.handle)?;
+        let object = object_mut(txn, card)?;
+        object.default_controller = permanent.owner;
+        let id = object.id;
+        if txn.derived_controllers()?.get(&id) != Some(&permanent.controller) {
+            object_mut(txn, card)?.default_controller = permanent.controller;
+        }
+    }
+    Ok(())
+}
+
+fn object_mut(txn: &mut RulesTxn, card: CardId) -> Result<&mut Object, String> {
+    let object = txn.rules_mut().objects.get_mut(&card);
+    object.ok_or_else(|| "board card has no object".into())
+}
+
+fn battlefield_object(txn: &RulesTxn, card: CardId) -> Result<&Object, String> {
+    let object = txn.state.rules.objects.get(&card);
+    object
+        .filter(|object| object.zone == Zone::Battlefield)
+        .ok_or_else(|| "board permanent is not on the battlefield".into())
+}
