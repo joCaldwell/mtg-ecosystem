@@ -66,9 +66,11 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
     // A step can resize a hand with no beat of its own (a cast from a hidden hand).
     let all: StackBeat[] = [...state.queue];
     if (!snap) trail.slice(from + 1).forEach((step, i) => {
-      const prev = trail[from + i]!, before = stackAt(prev), after = stackAt(step);
-      all = enqueue(all, prev.observation.view, step.observation.view, before && after && (step.events?.length ?? 0) + (step.observation.view.passed?.length ?? 0) > 0
-        ? stepBeats(step.cursor, { view: prev.observation.view, stack: before }, { view: step.observation.view, stack: after }, step.events ?? [])
+      const prev = trail[from + i]!, was = { view: prev.observation.view }, is = { view: step.observation.view };
+      const news = (step.events?.length ?? 0) + (is.view.passed?.length ?? 0) > 0;
+      const before = news ? stackAt(prev) : null, after = before && stackAt(step);
+      all = enqueue(all, was.view, is.view, before && after
+        ? stepBeats(step.cursor, { ...was, stack: before }, { ...is, stack: after }, step.events ?? [])
           .map((b) => played ? { ...b, lands: b.lands.filter((l) => l.kind !== 'appear' || l.previous !== played) } : b) : []);
     });
     const queued = all.slice(0, state.queue.length), beats = all.slice(state.queue.length);
