@@ -323,7 +323,10 @@ export function players(lines: Lines, before: View, view: View, events: readonly
     if (player.citys_blessing && !prior.citys_blessing) lines.add(id, ["Got the city's blessing"]);
     // A player's emblems come in creation order and go only when they leave the game (CR 800.4a).
     const emblems = ({ emblems = [] }: View) => emblems.filter((e) => e.owner === id);
-    for (const { creator } of emblems(view).slice(emblems(before).length)) lines.add(id, ['Got an emblem from ', { oracle_id: creator }]);
+    for (const { creator, name } of emblems(view).slice(emblems(before).length)) {
+      // Only The Ring has no creator: the rules make it (CR 701.54c).
+      lines.add(id, creator ? ['Got an emblem from ', { oracle_id: creator }] : [`Got an emblem named ${name}`]);
+    }
     const left = events.findIndex((e) => e.kind === 'player_left' && e.player === id), gone = events[left];
     const removed = gone?.kind === 'player_left' && gone.permanents ? `\u00a0· ${gone.permanents} permanent${gone.permanents === 1 ? '' : 's'} removed` : '';
     lines.at = left < 0 ? undefined : left;
