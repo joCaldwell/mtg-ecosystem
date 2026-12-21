@@ -4,7 +4,7 @@ import type { LibraryAction } from "./LibraryPanel.tsx";
 import { damageBadge } from "@multiverse/game-ui/badges";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
-  COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, commanderTax, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, opponentsOf,
+  COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, commanderIn, commanderTax, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, opponentsOf,
   playerState, publicNames, seatId, seatName, seatOf, shownFaces,
   type CounterKind, type PlayerCounterKey,
 } from "./playModel.ts";
@@ -145,10 +145,12 @@ export interface TableHost {
   putBack?(ids: readonly string[]): void;
   /** Opens the mana chooser on a permanent. */
   addMana?(id: string): void;
+  /** Asks whether a permanent merges over or under another. */
+  askMerge?(id: string, into: string): void;
 }
 
 /** A pick on the table, started from a menu. */
-export type PlaytestPick = { readonly kind: "targets" | "attach"; readonly id: string } | { readonly kind: "control"; readonly ids: readonly string[] };
+export type PlaytestPick = { readonly kind: "targets" | "attach" | "merge"; readonly id: string } | { readonly kind: "control"; readonly ids: readonly string[] };
 
 /** A pick whose source is still where it started: a stack object's targets
  * while it is on the stack, the rest while a source is on the battlefield. */
@@ -157,6 +159,22 @@ export function livePick(view: PlaytestView, pick: PlaytestPick | null | undefin
   if (!pick) return null;
   if (pick.kind === "control") return pick.ids.some((id) => zones.battlefield.includes(id)) ? pick : null;
   return (pick.kind === "targets" ? zones.stack : zones.battlefield).includes(pick.id) ? pick : null;
+}
+
+type Session = PlaytestView["session"];
+function cardKind(s: Session, id: string): CardKind {
+  const obj = s.frame.objects[id], type = faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "";
+  return /\bLand\b/.test(type) ? "land" : /\b(Instant|Sorcery)\b/.test(type) ? "spell" : "permanent";
+}
+/** Where a stack object goes as it resolves (deck-builder `resolvesTo`): an
+ * ability is only gone; the face a spell shows sends an Adventure into exile
+ * (CR 716.3d), any other instant or sorcery into its owner's graveyard (CR
+ * 608.2n), the rest onto the battlefield (CR 608.3). */
+export function resolvesInto(s: Session, id: string): "graveyard" | "exile" | "battlefield" {
+  const obj = s.frame.objects[id];
+  if (obj.ability) return "graveyard";
+  return cardKind(s, id) !== "spell" ? "battlefield"
+    : /\bAdventure\b/.test(faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "") ? "exile" : "graveyard";
 }
 
 /** `shown` is the seat whose board the table shows (0, yours): its seat menu
@@ -174,16 +192,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   const exists = (id: string) => !!f.objects[id];
   // Names other players may see: face-down permanents are numbered, not named.
   const name = publicNames(view);
-  const kindOf = (id: string): CardKind => {
-    const obj = f.objects[id], type = faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "";
-    return /\bLand\b/.test(type) ? "land" : /\b(Instant|Sorcery)\b/.test(type) ? "spell" : "permanent";
-  };
-  /** Where the face a spell shows sends it as it resolves (deck-builder
-   * `resolvesTo`): an Adventure into exile (CR 716.3d), any other instant or
-   * sorcery into its owner's graveyard (CR 608.2n), the rest onto the
-   * battlefield (CR 608.3). */
-  const resolvesInto = (id: string) => kindOf(id) !== "spell" ? "battlefield"
-    : /\bAdventure\b/.test(faceOf(s.cards[f.objects[id].oracle_id], f.objects[id].face).type_line ?? "") ? "exile" : "graveyard";
+  const kindOf = (id: string) => cardKind(s, id);
   const order = TABLE_ZONES.flatMap((zone) => f.zones[zone]);
   const inTableOrder = (ids: readonly string[]) => ids.filter(exists).sort((a, b) => order.indexOf(a) - order.indexOf(b));
   const companion = hasCompanion(view, side);
@@ -278,7 +287,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
    * ability is only gone. */
   function resolve(ids: readonly string[]) {
     routed(ids, (id) => zoneOf(id) !== "stack" ? null
-      : { zone: f.objects[id].ability ? "graveyard" : resolvesInto(id), intent: "resolve" });
+      : { zone: resolvesInto(s, id), intent: "resolve" });
   }
   /** What a drag means: a permanent spell off the stack onto the
    * battlefield is a resolve (one dragged to the graveyard may have been
@@ -424,7 +433,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (zone === "hand") (ids.every((id) => /\bForetell\b/.test(printedText(id))) ? items : more).push({ id: "foretell", label: "Foretell",
         onSelect: () => moveTo(ids, "exile", undefined, undefined, "foretell") });
     }
-    const into = new Set(zone === "stack" ? ids.map(resolvesInto) : []);
+    const into = new Set(zone === "stack" ? ids.map((id) => resolvesInto(s, id)) : []);
     if (zone === "stack") items.push({ id: "resolve", label: into.size === 1 ? `Resolve to ${[...into][0]}` : "Resolve",
       onSelect: () => resolve(ids) });
     if (zone === "stack") items.push({ id: "counter", label: "Counter to graveyard", onSelect: () => moveTo(ids, "graveyard") });
@@ -529,12 +538,15 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     }
     if (onField && single) {
       if (host.pick) items.push({ id: "attach", label: "Attach to…", onSelect: () => host.pick!({ kind: "attach", id: single.id }) });
+      if (host.pick && host.askMerge) items.push({ id: "merge", label: "Merge with…", onSelect: () => host.pick!({ kind: "merge", id: single.id }) });
+      if (single.covered) items.push({ id: "split", label: "Split pile", onSelect: () => act({ type: "split", id: single.id }) });
       if (single.attached_to || single.attached_player !== undefined)
         items.push({ id: "detach", label: "Detach", onSelect: () => act({ type: "attach", id: single.id, host: null }) });
     }
-    if (single?.role === "commander") items.push({ id: "tax", label: "Commander tax", detail: `+${commanderTax(single)}`, items: [
-      { id: "tax-add", label: "Add a cast", keepOpen: true, onSelect: () => taxStep(single.id, 1) },
-      { id: "tax-remove", label: "Remove a cast", keepOpen: true, disabled: single.cast_count === 0, onSelect: () => taxStep(single.id, -1) },
+    const commander = single && commanderIn(f, single);
+    if (commander) items.push({ id: "tax", label: "Commander tax", detail: `+${commanderTax(commander)}`, items: [
+      { id: "tax-add", label: "Add a cast", keepOpen: true, onSelect: () => taxStep(commander.id, 1) },
+      { id: "tax-remove", label: "Remove a cast", keepOpen: true, disabled: commander.cast_count === 0, onSelect: () => taxStep(commander.id, -1) },
     ] });
     if (!zones.has("exile") && !objs.some((o) => o.token || o.ability))
       items.push({ id: "exile-down", label: "Exile face down", onSelect: () => moveTo(ids, "exile", undefined, undefined, undefined, true) });
@@ -671,13 +683,14 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     return handle !== picking && (zone === "battlefield" || zone === "stack" || zone === "graveyard" || (zone === "exile" && !f.objects[handle]!.face_down))
       ? { id: handle } : null;
   };
-  /** A table handle as a place that changes something for an attach or
+  /** A table handle as a place that changes something for an attach, merge or
    * control pick: not where the source already is, and no host that hangs
    * from the source (a cycle). */
   const placeOf = (handle: string): Target | null => {
     if (!pick || pick.kind === "targets") return null;
     const seat = seatOf(handle);
     if (pick.kind === "control") return seat !== null && inGame(seat) && pick.ids.some((id) => onBattlefield(id) && f.objects[id].controller !== seat) ? { seat } : null;
+    if (pick.kind === "merge") return handle !== pick.id && zoneOf(handle) === "battlefield" ? { id: handle } : null;
     const source = f.objects[pick.id]!;
     if (seat !== null) return inGame(seat) && source.attached_player !== seat ? { seat } : null;
     if (zoneOf(handle) !== "battlefield" || handle === source.attached_to) return null;
@@ -694,7 +707,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     },
     openDoor(id, half) { act({ type: "door", id, half: half ? "right" : "left", locked: false }); },
     candidate(handle) {
-      if (pick && pick.kind !== "targets") return placeOf(handle) ? { label: pick.kind === "attach" ? "Attach" : "Give control", picked: false } : null;
+      if (pick && pick.kind !== "targets") return placeOf(handle) ? { label: { attach: "Attach", merge: "Merge", control: "Give control" }[pick.kind], picked: false } : null;
       const t = picking ? targetOf(handle) : null;
       if (!t) return null;
       const picked = (f.objects[picking!].targets ?? []).some((x) => same(x, t));
@@ -706,6 +719,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         if (!place) return;
         host.pick!(null);
         if (pick.kind === "control") { if ("seat" in place) giveControl(pick.ids, place.seat); }
+        else if (pick.kind === "merge") { if ("id" in place) host.askMerge?.(pick.id, place.id); }
         else act("seat" in place ? { type: "attach", id: pick.id, host: null, player: place.seat } : { type: "attach", id: pick.id, host: place.id });
         return;
       }

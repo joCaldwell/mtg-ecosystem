@@ -12,6 +12,19 @@ pub enum PlayAction {
     Cast,
 }
 
+/// CR 609.4b, 118.14: how freely mana pays for a spell cast this way.
+/// Wider spending sorts later.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SpendAs {
+    /// "As though it were mana of any color": {C} still needs colorless.
+    AnyColor,
+    /// "Mana of any type can be spent": {C} too (CR 106.1b).
+    AnyType,
+}
+
 /// CR 118.9: the mana a permission's alternative cost pays instead of the
 /// card's mana cost.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

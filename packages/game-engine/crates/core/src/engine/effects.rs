@@ -488,6 +488,8 @@ pub enum ResolvedEffectKind {
         filter: Option<Pred>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cost: Option<mtg_contracts::kir::PermissionCost>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spend: Option<mtg_contracts::kir::SpendAs>,
         action: PlayAction,
     },
 }

@@ -41,7 +41,7 @@ test("a stack with some cards tapped stays one slot, its tapped and untapped par
   assert.equal(tappedParts(bear), null);
   assert.equal(tappedParts(groupCards([forest("f", true), forest("g", true)])[0]), null);
   // The slot is a tapped card wide, with a stack's edges and room for the tapped part's badges.
-  assert.deepEqual(fitLane(cards), { slots: 2, tapped: 1, tucked: 0, attached: 0, stacked: 1, split: 1, afterTapped: 0 });
+  assert.deepEqual(fitLane(cards), { slots: 2, tapped: 1, tucked: 0, attached: 0, stacked: 1, split: 1, afterTapped: 0, covered: 0 });
 });
 
 const zone = (id, cards = []) => ({ id, label: id, cards });
@@ -60,6 +60,7 @@ const hostAdapter = (calls) => ({
 test("a seat the viewer may not act for shows read-only: public faces, no drag, drop, menu or edit", () => {
   const secret = { name: "Secret Commander" };
   const hidden = { id: "fd", face: { name: "Face-down 1" }, faceDown: true, hiddenFace: secret,
+    covered: [{ face: { name: "Face-down card" }, faceDown: true, hiddenFace: secret, tag: "Secret Commander" }],
     attachments: [{ id: "aura", face: { name: "Aura" }, faceDown: true, hiddenFace: secret }] };
   const seat = { id: "opponent:1", name: "Opponent 1", life: 40, counters: [], damage: [], designations: [],
     cards: [hidden], battlefield: [[{ id: "creatures", label: "Creatures", cards: [hidden] }]] };

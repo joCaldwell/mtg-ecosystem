@@ -190,7 +190,7 @@ fn exile_object(
             }
             player
         } else {
-            library_owner(cx, owner)?
+            library_owner(cx, what, owner)?
         };
         let amount = pilot_amount(cx, count)?;
         return Ok(cx.act(Verb::ExileLibraryTop {
@@ -383,9 +383,11 @@ fn library_prefix(
     }
 }
 
-/// CR 401.1: whose library a printed owner names.
+/// CR 401.1, 608.2c: whose library a printed owner names. "That player's"
+/// and "their" are the player the block account resolved for `what`.
 fn library_owner(
     cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
     owner: Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
 ) -> Result<PlayerExpr, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
@@ -394,6 +396,11 @@ fn library_owner(
         Some(Owner::EachPlayer | Owner::AllPlayers) => Ok(PlayerExpr::EachPlayer),
         Some(Owner::EachOpponent | Owner::AllOpponents) => Ok(PlayerExpr::opponents(cx.context)),
         Some(Owner::PlayerRef(player)) => pilot_player(cx, player),
+        Some(Owner::ThatPlayer | Owner::Their)
+            if let Some(player) = crate::references::library_owner(what) =>
+        {
+            referent::answer(cx, &player)
+        }
         other => Err(operand(
             "exile_library_owner",
             other.map_or_else(|| "none".into(), variant),

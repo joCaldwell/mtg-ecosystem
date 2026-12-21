@@ -167,7 +167,12 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
   if (row?.spell && row.targets.length && departed.destination?.zone === 'battlefield') {
     const merged = before.objects.some((o) => o.handle === departed.successor);
     const alone = row.targets.every((t) => t.legal === false || !before.objects.some((o) => o.handle === t.current));
-    if (merged) return { ...line, details: trimmed, digest: ['merged with ', ...aims] };
+    if (merged) {
+      // The merged creature lists its cards topmost first; two alike on top and bottom don't say which way it went.
+      const pile = view.objects.find((o) => o.handle === departed.successor)?.merged ?? [], own = before.objects.find((o) => o.handle === row.spell)?.oracle_id;
+      const over = !!own && pile[0]?.oracle_id === own, below = !!own && pile.at(-1)?.oracle_id === own;
+      return { ...line, details: trimmed, digest: [`merged ${over === below ? 'with' : over ? 'over' : 'under'} `, ...aims] };
+    }
     if (alone) return { ...line, details: aimed.length ? trimmed : trimmed.filter((e) => e.key !== `${line.key}.t`), digest: [`entered as its own creature, its target was ${aimed.length ? 'illegal' : 'gone'}`] };
   }
   return { ...line, details: trimmed, digest: digest.length ? digest : aims.length ? ['targeted ', ...aims] : [`chose ${modes.join(', ')}`] };

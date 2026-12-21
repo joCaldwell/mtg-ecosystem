@@ -240,6 +240,15 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn mana_owed(
+        &self,
+        entry: &StackInstance,
+        cast: &Casting,
+    ) -> Result<ManaCost, String> {
+        mana_owed(self, entry, cast)
+    }
+
+    #[inline]
     pub(super) fn mana_due(
         &self,
         entry: &StackInstance,
@@ -582,7 +591,14 @@ fn tap_payment_candidates(
 ) -> Result<Vec<(ObjectId, Vec<mtg_view::TapPay>)>, String> {
     tap_candidates_for(txn, entry.controller, spell_tap_keywords(txn, entry)?)
 }
+/// CR 609.4b: what mana still has to pay, as its permission lets mana pay it.
 fn mana_due(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<ManaCost, String> {
+    let owed = mana_owed(txn, entry, cast)?;
+    let spend = txn.permission_spend(entry.play_permission.as_ref());
+    Ok(mtg_contracts::mana_spend::payable(&owed, spend))
+}
+/// CR 702.51a, 702.66a, 702.126a: the symbols left after delve and taps.
+fn mana_owed(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<ManaCost, String> {
     let mut cost = entry.total_cost.clone();
     if let Some(selected) = &cast.delve {
         let eligible = txn.delve_candidates(entry)?;
@@ -623,8 +639,13 @@ fn delve_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decision<Rule
         return Ok(None);
     }
     let max = (candidates.len() as u32).min(entry.total_cost.generic.to_u32().unwrap_or(u32::MAX));
-    let mut colored = entry.total_cost.clone();
-    colored.generic = Quantity::zero();
+    // CR 609.4b, 702.66a: delve pays only generic mana the spell owes, while
+    // the mana still missing depends on how freely the pool may be spent.
+    let mut colored = mtg_contracts::mana_spend::payable(
+        &entry.total_cost,
+        txn.permission_spend(entry.play_permission.as_ref()),
+    );
+    let mut deficit = std::mem::take(&mut colored.generic);
     let pool = txn.mana_payment_pool(entry.controller, txn.announced_mana_use(entry)?)?;
     let surplus = match RulesTxn::deduct_payment_cost(pool.available(), &colored) {
         Ok(pool) => pool.into_values().fold(Quantity::zero(), |mut sum, n| {
@@ -634,7 +655,6 @@ fn delve_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decision<Rule
         Err(PaymentError::InsufficientMana) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let mut deficit = entry.total_cost.generic.clone();
     deficit.subtract(&surplus);
     let deficit = deficit.max(Quantity::zero());
     if deficit > Quantity::from(i64::from(max)) {

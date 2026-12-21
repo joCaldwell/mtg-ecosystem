@@ -219,3 +219,14 @@ fn modal_trigger_modes_target_different_players() {
     let g = lich("concede 2; concede 3; ");
     assert_eq!(masks(&g.next_test_decision()), [0b001, 0b010, 0b100]);
 }
+
+#[test]
+fn grenzo_casts_the_damaged_players_card() {
+    // CR 603.3c: with no creature to goad, the trigger takes its other mode.
+    mtg_witness::run(
+        &[record!("80788290-1569-4c7f-b263-b4da7b31a9d1")],
+        "0B Grenzo, Havoc Raiser; 0B Mountain*2; 1L Grizzly Bears; libs Island*4",
+        "atk 0->1; blk -; to PostcombatMain; restore; cast 3; pay 1,2; settle; recover",
+        "zone 3=B; ctrl 3=0",
+    );
+}
