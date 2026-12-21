@@ -190,11 +190,14 @@ export function candidateOption(
   const oracle = label?.departed_oracle_id ?? label?.departed_creator_oracle_id ?? (label?.hit ? null : source?.oracle_id);
   const permission = label?.permission_oracle_id;
   const grantor = permission && permission !== source?.oracle_id ? labels.find((l) => l.oracle_id === permission)?.name : null;
+  // A borrowed ability names the card it is printed on (CR 607.2a).
+  const grant = c?.candidate === 'action' && c.action.action === 'activate_ability' && c.action.ability.ability === 'granted' ? c.action.ability.grant : null;
+  const lender = grant?.grant === 'borrowed' ? nameOf(grant.member) : grantor;
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
   const saw = [bearer && bearer !== name ? `on ${bearer}` : null, triggerSaw(label, nameOf)].filter(Boolean).join(' ');
   const detail = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
   return {
-    id: String(index), label: name + ordinal + (grantor ? ` (${grantor})` : '') + mana + terms, detail,
+    id: String(index), label: name + ordinal + (lender ? ` (${lender})` : '') + mana + terms, detail,
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
     ...(c?.candidate === 'color' ? { color: c.color } : {}),
   };
