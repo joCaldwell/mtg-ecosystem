@@ -8,6 +8,12 @@ export function seatHandle(player: number): string {
   return `seat:${player}`;
 }
 
+/** CR 113.7a, 708.2: an anonymous intrinsic trigger keeps its public line
+ * even when its source turns up or leaves. */
+export function anonymousTrigger(trigger: View['stack'][number]['triggered']): string | null {
+  return trigger?.ability.origin === 'intrinsic' && trigger.oracle_id == null ? trigger.text ?? null : null;
+}
+
 /** The permitted view a live table renders. */
 export type View = Observation['view'];
 export type VisibleObject = View['objects'][number];

@@ -259,6 +259,8 @@ pub(crate) fn lower_filter_for(
         atoms.push(match status.as_str() {
             "tapped" => Atom::Tapped,
             "untapped" => Atom::Untapped,
+            "face-up" => Atom::FaceUp,
+            "face-down" => Atom::FaceDown,
             "attacking" => Atom::Attacking { defender: None },
             "unblocked" => Atom::Unblocked,
             "modified" => Atom::Modified,

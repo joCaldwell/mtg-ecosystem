@@ -2,7 +2,7 @@ import type { PaidAction } from '@multiverse/game-server-sdk';
 import { commanderTaxMark } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayFace, PlayStackInfo, PlayStackTarget, PlayZone } from '@multiverse/game-ui';
 import { COLOR_WORDS, faceOf } from './live-faces.ts';
-import { artOf, departedToken, namedApart, seatHandle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
+import { anonymousTrigger, artOf, departedToken, namedApart, seatHandle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
 
 type CostChoiceAction = NonNullable<NonNullable<View['stack'][number]['bound']>['action']>;
 
@@ -91,7 +91,7 @@ const modeLine = (label: string) => `Mode: ${label.replace(/\.$/, '')}`;
 function triggerLabel(entry: View['stack'][number]) {
   const ability = entry.triggered?.ability;
   if (ability?.origin === 'emblem') return `Emblem — ${ability.label}`;
-  return ability?.origin === 'rule' ? ability.label : null;
+  return ability?.origin === 'rule' ? ability.label : anonymousTrigger(entry.triggered);
 }
 
 /** Group repeated payments by their public name at payment, including departed tokens. */
@@ -272,6 +272,7 @@ function announcing(entry: View['stack'][number]): string | undefined {
  * (`namedApart`), its printed card by Oracle identity (all names of a several-faced card, with no text, since which
  * face it had is unknown), or a token by the name and creator the entry kept. */
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
+  if (anonymousTrigger(entry.triggered)) return null;
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const object = handle ? byHandle.get(handle) : undefined;

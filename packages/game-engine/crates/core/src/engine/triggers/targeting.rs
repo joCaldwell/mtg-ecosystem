@@ -387,7 +387,10 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
         }
         txn.validate_trigger_witness(
             draft.source.object,
-            txn.fact_key(&draft.source)?,
+            match draft.ability {
+                EffectiveTriggerAbility::FaceDown { .. } => None,
+                _ => txn.fact_key(&draft.source)?,
+            },
             draft.ability,
             draft.controller.into(),
             None,

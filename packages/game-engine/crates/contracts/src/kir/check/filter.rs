@@ -56,7 +56,7 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
         Atom::Token | Atom::NotToken => battlefield,
         // CR 110.5: a permanent's tapped status, read live as the cost is
         // paid and kept in its last known information.
-        Atom::Tapped | Atom::Untapped => battlefield,
+        Atom::Tapped | Atom::Untapped | Atom::FaceUp | Atom::FaceDown => battlefield,
         // CR 506.4, 509.1h: a permanent's combat status, read live as the
         // cost is paid (CR 702.49a). The paid record reads no defender test.
         Atom::Attacking { defender: None } | Atom::Unblocked => battlefield,
@@ -175,6 +175,8 @@ impl Walk<'_, '_> {
                 | Atom::Designated { .. }
                 | Atom::Tapped
                 | Atom::Untapped
+                | Atom::FaceUp
+                | Atom::FaceDown
                 | Atom::Attacking { .. }
                 | Atom::Unblocked
                 | Atom::Blocking
@@ -386,7 +388,7 @@ impl Walk<'_, '_> {
                 }
                 Atom::Designated { .. }
                 | Atom::Tapped
-                | Atom::Untapped
+                | Atom::Untapped | Atom::FaceUp | Atom::FaceDown
                 | Atom::Attacking { .. }
                 | Atom::Unblocked
                 | Atom::Blocking
@@ -417,7 +419,7 @@ impl Walk<'_, '_> {
                 | Atom::ChosenValue { .. }
                 | Atom::Designated { .. }
                 | Atom::Tapped
-                | Atom::Untapped
+                | Atom::Untapped | Atom::FaceUp | Atom::FaceDown
                 | Atom::Attacking { .. }
                 | Atom::Unblocked
                 // CR 111.6: tokenhood is identity. Graveyard card sets

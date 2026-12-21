@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { PlayCard } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionRequest } from '../../decisions/controls.ts';
 import type { AutopilotAsk, AutopilotResult, PassStops, Pilot, PilotStatus } from '../../decisions/payment.ts';
-import { addYield, autoPassStep, dropRule, hostPassStops, hostYield, putRule, type PassRule, type PriorityStops, type PriorityYield, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { addYield, autoPassStep, dropRule, hostPassStops, hostYield, putRule, type HeldPasses, type PassRule, type PriorityStops, type PriorityYield, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { emptyTableDraft, offeredPass, tableAnswer, type TableDraft } from '../../decisions/table-choice.ts';
 import type { CommandSnapshot } from '../../session/command.ts';
 import { passLabel } from '../../presentation/your-move.ts';
@@ -21,6 +21,9 @@ export interface LiveAutopilotInput {
   readonly stops: PriorityStops;
   readonly rules: TableRules;
   readonly onRulesChange?: ((rules: TableRules) => void) | undefined;
+  /** The passes held when the page last showed this game, and each change to them. */
+  readonly held?: HeldPasses | null | undefined;
+  readonly onHeldChange?: ((held: HeldPasses) => void) | undefined;
   readonly manaWarning: boolean;
   readonly pilot?: Pilot | undefined;
   readonly printed: ReadonlyMap<string, PrintedSource>;
@@ -41,16 +44,17 @@ export interface LiveAutopilotInput {
  * host's per-seat status, warns on floating mana, and asks the host to
  * answer only the decision token that status judged. */
 export function useLiveAutopilot({
-  view, request, asked, current, command, stops, rules, onRulesChange, manaWarning, pilot, printed, cardAt,
+  view, request, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
   requestKey, passKey, inFlight, move, send, respond, sendingPass, onPassed,
 }: LiveAutopilotInput) {
-  const [yields, setYields] = useState<readonly PriorityYield[]>([]);
+  const [yields, setYields] = useState<readonly PriorityYield[]>(held?.yields ?? []);
   const ruleList = useMemo(() => [...rules.game, ...rules.every], [rules]);
   // Full control: Ctrl held, or chosen for this turn. A decision met under
   // it stays the player's once Ctrl is let go: the host holds back the
   // decision open when stops arrive, and the client never asks for it.
   const ctrl = useCtrlHeld();
-  const [fullTurn, setFullTurn] = useState<number | null>(null);
+  const [fullTurn, setFullTurn] = useState<number | null>(held?.fullTurn ?? null);
+  useEffect(() => { onHeldChange?.({ yields, fullTurn }); }, [yields, fullTurn, onHeldChange]);
   const full = ctrl || fullTurn === view.turn.number;
   const hostStops = hostPassStops(stops, yields, ruleList, full, rules.mutes);
   const hostKey = pilot ? JSON.stringify(hostStops) : '';
@@ -74,7 +78,10 @@ export function useLiveAutopilot({
     window.setTimeout(() => setResend((n) => n + 1), 2000);
   };
   const exchanges = useRef<{ tail: Promise<unknown>; seq: number; read: AbortController | null; sent: Map<string, number> }>(
-    { tail: Promise.resolve(), seq: 0, read: null, sent: new Map() });
+    { tail: Promise.resolve(), seq: 0, read: null, sent: new Map((held?.yields ?? []).map((y) => [canonical(hostYield(y)), 0])) });
+  // Yields kept from before a reload may have ended since, in another tab:
+  // the host's first status says which hold, before any stops are sent.
+  const [unchecked, setUnchecked] = useState(!!pilot && !!held?.yields.length);
   const exchange = (ask: AutopilotAsk): Promise<AutopilotResult | null> => {
     if (!pilot) return Promise.resolve(null);
     const q = exchanges.current, seq = ++q.seq, control = new AbortController();
@@ -84,6 +91,10 @@ export function useLiveAutopilot({
     const run = q.tail.then(() => control.signal.aborted ? null : pilot(ask, control.signal)).catch(() => null);
     q.tail = run;
     return run.then((result) => {
+      if (!control.signal.aborted) {
+        if (unchecked && !result) setYields([]);
+        setUnchecked(false);
+      }
       if (result?.status) {
         const status = result.status, held = new Set(status.yields.map(canonical));
         setPilotNow((was) => was && was.seq > seq ? was : { seq, status });
@@ -230,7 +241,7 @@ export function useLiveAutopilot({
   const canYield = passIndex !== null && !passing;
 
   return {
-    yields, setYields, ruleList, full, fullTurn, setFullTurn, hostStops, hostKey, hostSent, resend, stopsFailed, exchange,
+    yields, setYields, ruleList, full, fullTurn, setFullTurn, unchecked, hostStops, hostKey, hostSent, resend, stopsFailed, exchange,
     pilotStatus, verdict, askState, passIndex, step, forcing, passing, skipping,
     topEntry, topId, topCard, topSource, passes, stackIds, stackKeys, ruleName,
     warn, dialog, keepMana, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, takeYield, offers, canYield,
@@ -243,8 +254,8 @@ export type LiveAutopilot = ReturnType<typeof useLiveAutopilot>;
 /** Pushes updated stops to the host once any auto-pay run ends. */
 export function useSyncHostStops(pilot: Pilot | undefined, autopilot: LiveAutopilot, running: boolean) {
   useEffect(() => {
-    if (!pilot || running || autopilot.hostSent.current === autopilot.hostKey) return;
+    if (!pilot || running || autopilot.unchecked || autopilot.hostSent.current === autopilot.hostKey) return;
     autopilot.hostSent.current = autopilot.hostKey;
     void autopilot.exchange({ stops: autopilot.hostStops }).then((result) => { if (!result) autopilot.stopsFailed(autopilot.hostKey); });
-  }, [autopilot.hostKey, running, autopilot.resend]);
+  }, [autopilot.hostKey, running, autopilot.unchecked, autopilot.resend]);
 }

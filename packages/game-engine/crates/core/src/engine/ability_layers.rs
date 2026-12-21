@@ -572,7 +572,7 @@ fn player_expr_reads_board(expr: &mtg_contracts::kir::PlayerExpr) -> bool {
 pub(in crate::engine) fn pred_reads_board(pred: &mtg_contracts::kir::Pred) -> bool {
     use mtg_contracts::kir::{Atom, Ref};
     pred.0.iter().any(|atom| match atom {
-        Atom::SharesValue { .. } | Atom::History { .. } => true,
+        Atom::FaceUp | Atom::FaceDown | Atom::SharesValue { .. } | Atom::History { .. } => true,
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => value.as_fixed().is_none(),
@@ -1011,6 +1011,7 @@ fn object_triggered_abilities(
                     _ => None,
                 },
             );
+        let face_down = FaceDown::ability_origin(txn, txn.current(object)?)?;
         for (index, ability) in definition.triggered.iter().enumerate() {
             let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
             if let Some(word) = anchor.and_then(|choice| choice.linked_word(index))
@@ -1018,7 +1019,11 @@ fn object_triggered_abilities(
             {
                 continue;
             }
-            abilities.push((EffectiveTriggerAbility::Intrinsic { index }, ability));
+            let identity = match face_down {
+                Some(origin) => EffectiveTriggerAbility::FaceDown { origin, index },
+                None => EffectiveTriggerAbility::Intrinsic { index },
+            };
+            abilities.push((identity, ability));
         }
     }
     // CR 707.9a, 613.1a: copied abilities exist independently of layer-6 grants.

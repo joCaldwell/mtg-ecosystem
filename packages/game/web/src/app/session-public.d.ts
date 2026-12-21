@@ -9,6 +9,8 @@ export interface GameSessionProps {
   /** The host's word for a paused or finished game ("Paused", "Seat 4 wins");
    * disables command controls and shows in the table's bar. */
   readonly stopped?: string | undefined;
+  /** The game will not run again: the session stops reading it once it no longer answers. */
+  readonly over?: boolean;
   /** Host transport for the app-selected same-origin game proxy. */
   readonly requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   /** Same-origin card image route, such as `/api/card-images`; every zone,

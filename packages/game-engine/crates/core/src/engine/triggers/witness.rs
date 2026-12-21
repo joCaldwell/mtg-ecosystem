@@ -1217,6 +1217,7 @@ fn additional_triggers<'a>(
         || !matches!(
             ability,
             EffectiveTriggerAbility::Gained { .. }
+                | EffectiveTriggerAbility::FaceDown { .. }
                 | EffectiveTriggerAbility::Intrinsic { .. }
                 | EffectiveTriggerAbility::Granted { .. }
         )

@@ -157,6 +157,9 @@ impl ObjectFacts for DerivedObject<'_> {
                 .map_or(Tri::Unknown, |d| d.has(designation).into()),
         }
     }
+    fn face_down(&self) -> Tri {
+        self.object.face_down.is_some().into()
+    }
     fn tapped(&self) -> Tri {
         self.object.tapped.into()
     }
@@ -284,6 +287,9 @@ impl ObjectFacts for BeforeFacts<'_> {
     }
     fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
         self.fact.effective_designations.has(designation).into()
+    }
+    fn face_down(&self) -> Tri {
+        self.fact.face_down.is_some().into()
     }
     fn tapped(&self) -> Tri {
         self.fact.tapped.into()

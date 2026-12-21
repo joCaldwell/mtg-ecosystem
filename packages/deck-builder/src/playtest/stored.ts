@@ -40,6 +40,8 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       // face down in exile is foretold (CR 702.143a).
       (o.face_down && !onField && !f.zones.exile.includes(id)) ||
       (o.foretold !== undefined && (!o.face_down || !f.zones.exile.includes(id))) ||
+      // Only a card face up in exile is on an adventure (CR 716.3d).
+      (o.on_adventure && (o.face_down || !f.zones.exile.includes(id))) ||
       // Only a permanent phases out (CR 702.26b).
       (o.phased_out && !onField) ||
       ((o.entered !== undefined || o.control_changed !== undefined || o.timestamp !== undefined) && !onField) ||

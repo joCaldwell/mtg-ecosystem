@@ -359,6 +359,10 @@ fn modal_declaration<'txn>(
         StackKind::Spell => definition.modal_spell.as_ref(),
         StackKind::Activated { .. } => txn.entry_activated(entry)?.modal.as_ref(),
         StackKind::Triggered {
+            ability: EffectiveTriggerAbility::FaceDown { origin, index },
+            ..
+        } => origin.trigger(txn, *index)?.modal.as_ref(),
+        StackKind::Triggered {
             ability: EffectiveTriggerAbility::Intrinsic { index },
             ..
         } => definition
