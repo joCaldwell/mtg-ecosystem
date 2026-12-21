@@ -503,6 +503,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                                     filter: kir::Pred(vec![]),
                                 },
                                 action: kir::PlayAction::Play,
+                                cost: None,
                                 until: kir::Until::EndOfTurn,
                             }),
                         ]),

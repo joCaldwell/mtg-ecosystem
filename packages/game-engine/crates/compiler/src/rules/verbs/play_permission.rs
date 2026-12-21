@@ -114,6 +114,7 @@ pub(super) fn lower(
     Ok(cx.act(Verb::GrantPlay {
         what: set,
         action,
+        cost: None,
         until,
     }))
 }
@@ -185,6 +186,7 @@ fn from_graveyard(
     Ok(cx.act(Verb::GrantPlay {
         what,
         action,
+        cost: None,
         until,
     }))
 }

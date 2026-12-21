@@ -299,11 +299,7 @@ pub(super) fn granted_graveyard_flashback(
             affects: Scope::matching(static_filter(&filter)?),
             action: kir::PlayAction::Cast,
             use_limit: None,
-            cost: Some(kir::PermissionCost {
-                alternative: Some(kir::PermissionMana::OwnManaCost),
-                terms: vec![],
-                exile_on_leave: true,
-            }),
+            cost: Some(kir::PermissionCost::granted_flashback()),
         },
         x.condition.as_deref().map(condition).transpose()?,
     )))

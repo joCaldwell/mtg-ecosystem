@@ -174,6 +174,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
         }
       }
       if (key === "riders" || key === "token" || key === "regenerationForbidden" || key === "keptUntil" ||
+          (key === "costDefinition" && name === "GainedAbilityKeyword") ||
           (key === "abilities" && name.startsWith("TokenSpec"))) {
         const write = `walk.member(path, ${JSON.stringify(key)}, PrintedCarrier::Field);`;
         result.push(present ? `if ${present} { ${write} }` : write);
