@@ -1264,26 +1264,48 @@ fn apply_occurrence_leaf(
             if next.step == TurnStep::Upkeep && next.step != _txn.state.rules.turn.step {
                 _txn.rules_mut().players[owner.0 as usize].upkeeps += 1;
             }
-            let previous = std::mem::replace(&mut _txn.rules_mut().turn, next.clone());
+            let previous =
+                (*std::mem::replace(&mut _txn.rules_mut().turn, Shared::new(next.clone()))).clone();
             let previous_owner = std::mem::replace(&mut _txn.rules_mut().turn_owner, *owner);
             _txn.rules_mut().active = _txn.is_live(*owner).then_some(*owner);
             if next.step != previous.step || next.number != previous.number {
                 expired_effects.extend(_txn.expire_at_step_start(&previous, previous_owner));
             }
             if next.number != previous.number {
-                _txn.rules_mut().mana_ability_uses.clear();
-                _txn.rules_mut().activation_uses.clear();
-                _txn.rules_mut().trigger_uses.clear();
-                _txn.rules_mut().action_uses.clear();
+                if !_txn.state.rules.mana_ability_uses.is_empty() {
+                    _txn.rules_mut().mana_ability_uses.clear();
+                }
+                if !_txn.state.rules.activation_uses.is_empty() {
+                    _txn.rules_mut().activation_uses.clear();
+                }
+                if !_txn.state.rules.trigger_uses.is_empty() {
+                    _txn.rules_mut().trigger_uses.clear();
+                }
+                if !_txn.state.rules.action_uses.is_empty() {
+                    _txn.rules_mut().action_uses.clear();
+                }
                 _txn.rules_mut().history.rotate(next.number);
                 _txn.retire_random_outcomes(next.number);
                 _txn.retire_votes(next.number);
-                _txn.rules_mut().play_permission_uses = std::array::from_fn(|_| vec![]);
+                if _txn
+                    .state
+                    .rules
+                    .play_permission_uses
+                    .iter()
+                    .any(|uses| !uses.is_empty())
+                {
+                    _txn.rules_mut().play_permission_uses = std::array::from_fn(|_| vec![]);
+                }
                 let active = _txn.state.rules.active;
-                for o in _txn.rules_mut().objects.values_mut() {
-                    if o.zone == Zone::Battlefield && Some(o.controller) == active {
-                        o.attack_ready = true;
-                    }
+                if active.is_some() {
+                    _txn.rules_mut().objects.mutate_where(
+                        |o| {
+                            o.zone == Zone::Battlefield
+                                && Some(o.controller) == active
+                                && !o.attack_ready
+                        },
+                        |o| o.attack_ready = true,
+                    );
                 }
             }
             let phased_in = if next.step == TurnStep::Untap {

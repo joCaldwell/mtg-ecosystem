@@ -360,7 +360,7 @@ fn proceed(txn: &RulesTxn, next: &mut TurnState) -> Result<(), String> {
 }
 fn next_turn_state(txn: &RulesTxn) -> Result<(TurnState, PlayerId), String> {
     let rules = &txn.state.rules;
-    let mut next = rules.turn.clone();
+    let mut next = (*rules.turn).clone();
     proceed(txn, &mut next)?;
     // CR 614.10, 500.11: a skipped draw step is proceeded past as though it
     // didn't exist, so nothing of it begins.

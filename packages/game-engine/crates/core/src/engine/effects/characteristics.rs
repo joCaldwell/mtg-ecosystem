@@ -646,7 +646,10 @@ fn derived_characteristics_with_sources(
         c.toughness = None;
     }
     txn.characteristic_power_toughness(object, &mut c)?;
-    if c.has_type(CardKind::Creature) {
+    let summary = txn.static_summary();
+    let has_effects = !txn.state.rules.effects.is_empty();
+    let is_creature = c.has_type(CardKind::Creature);
+    if is_creature && (summary.unresolved || summary.layer_pt_set || has_effects) {
         let statics = txn.static_changes_by_source(object, Layer::PowerToughnessSet, sources)?;
         // CR 613.4b: a setter can leave either characteristic alone.
         // A setter is fixed or reads its recipient's mana value (CR
@@ -689,26 +692,43 @@ fn derived_characteristics_with_sources(
         }
     }
     // CR 122.1a / 613.4c: counters and additive effects share layer 7c.
-    if let Ok(o) = txn.current(object) {
-        let minus = o.counter_count(&mtg_contracts::kir::CounterKind::MinusOneMinusOne);
-        if let Some(p) = c.power.as_mut() {
-            p.add(&o.plus_one_counters);
-            p.subtract(&minus);
-        }
-        if let Some(t) = c.toughness.as_mut() {
-            t.add(&o.plus_one_counters);
-            t.subtract(&minus);
+    if let Some(o) = txn.current_opt(object) {
+        let has_plus = !o.plus_one_counters.is_zero();
+        let minus = if o.counters.is_empty() {
+            None
+        } else {
+            let count = o.counter_count(&mtg_contracts::kir::CounterKind::MinusOneMinusOne);
+            (!count.is_zero()).then_some(count)
+        };
+        if has_plus || minus.is_some() {
+            if let Some(p) = c.power.as_mut() {
+                if has_plus {
+                    p.add(&o.plus_one_counters);
+                }
+                if let Some(m) = &minus {
+                    p.subtract(m);
+                }
+            }
+            if let Some(t) = c.toughness.as_mut() {
+                if has_plus {
+                    t.add(&o.plus_one_counters);
+                }
+                if let Some(m) = &minus {
+                    t.subtract(m);
+                }
+            }
         }
     }
     // CR 208.3, 613.4c: a static P/T modification applies to an object
     // only while it is a creature. A creature that stops being one but
     // keeps its abilities (a type change without CR 305.7's ability loss)
     // still generates the change, which then applies to nothing.
-    let modifications = if c.has_type(CardKind::Creature) {
-        txn.static_changes_by_source(object, Layer::PowerToughnessModify, sources)?
-    } else {
-        Vec::new()
-    };
+    let modifications =
+        if is_creature && (summary.unresolved || summary.layer_pt_mod || has_effects) {
+            txn.static_changes_by_source(object, Layer::PowerToughnessModify, sources)?
+        } else {
+            Vec::new()
+        };
     for (_, source, change, member) in modifications {
         if let Change::PowerToughness { power, toughness } = change {
             // CR 608.2h, 611.3a, 613.4c: a counted modification ("+1/+1

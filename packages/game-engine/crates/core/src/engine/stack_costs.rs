@@ -704,7 +704,7 @@ fn announce_ability(
         stack_id: id,
         original_object: object,
         graveyard_slot: None,
-        prior_passes: txn.state.rules.passes.clone(),
+        prior_passes: txn.state.rules.passes.to_vec(),
         mana_activations: vec![],
         undo_mana: false,
         revealed_hand_consumed: false,
