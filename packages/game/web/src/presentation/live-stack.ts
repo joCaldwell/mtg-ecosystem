@@ -1,9 +1,8 @@
 import type { PaidAction } from '@multiverse/game-server-sdk';
 import { commanderTaxMark } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayFace, PlayStackInfo, PlayStackTarget, PlayZone } from '@multiverse/game-ui';
-import { counterName } from './counter-name.ts';
 import { COLOR_WORDS, faceOf } from './live-faces.ts';
-import { artOf, departedToken, namedApart, seatHandle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
+import { anonymousTrigger, artOf, departedToken, namedApart, seatHandle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
 
 type CostChoiceAction = NonNullable<NonNullable<View['stack'][number]['bound']>['action']>;
 
@@ -92,7 +91,7 @@ const modeLine = (label: string) => `Mode: ${label.replace(/\.$/, '')}`;
 function triggerLabel(entry: View['stack'][number]) {
   const ability = entry.triggered?.ability;
   if (ability?.origin === 'emblem') return `Emblem — ${ability.label}`;
-  return ability?.origin === 'rule' ? ability.label : null;
+  return ability?.origin === 'rule' ? ability.label : anonymousTrigger(entry.triggered);
 }
 
 /** Group repeated payments by their public name at payment, including departed tokens. */
@@ -131,7 +130,7 @@ function paidLines(paid: View['stack'][number]['paid_costs'], source: string | n
   }
   const lines = [...groups.values()].map((g) => paidLine(g.verb, g.names, g.hidden ? 'hidden card' : 'unnamed permanent', g.after));
   for (const row of paid.counters ?? []) {
-    const n = `${row.count} ${row.on === 'payer' ? row.counter : counterName(row.counter)} counter${row.count === '1' ? '' : 's'}`;
+    const n = `${row.count} ${row.counter} counter${row.count === '1' ? '' : 's'}`;
     const removed = row.on === 'payer' || row.removed;
     const on = row.on === 'object' ? ` ${removed ? 'from' : 'on'} ${row.name ?? 'a permanent'}` : '';
     lines.push(`${removed ? 'Removed' : 'Put'} ${n}${on}`);
@@ -156,9 +155,9 @@ function boundLine(action: CostChoiceAction | null | undefined, names: string): 
   }
   const counters = (amount: string, name: string) => `${amount} ${name}counter${amount === '1' ? '' : 's'}`;
   if ('exile' in action) return `Exiled ${names} from ${action.exile.from}`;
-  if ('place_counters' in action) return `Put ${counters(action.place_counters.amount, `${counterName(action.place_counters.counter)} `)} on ${names}`;
+  if ('place_counters' in action) return `Put ${counters(action.place_counters.amount, `${action.place_counters.counter} `)} on ${names}`;
   const { amount, counter } = action.remove_counters;
-  return `Removed ${counters(amount, counter ? `${counterName(counter)} ` : '')} from ${names}`;
+  return `Removed ${counters(amount, counter ? `${counter} ` : '')} from ${names}`;
 }
 
 /** "{1}{G}", as the decision bar writes an offer's mana (decisions/payment.ts
@@ -167,26 +166,13 @@ function manaText(cost: { readonly generic: string; readonly colored: readonly s
   return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
 }
 
-const eventRole = {
-  caster: 'Caster', activating_player: 'Activating player', damaged_player: 'Damaged player',
-  drawing_player: 'Drawing player', defending_player: 'Defending player', attacking_player: 'Attacking player',
-  attacking_opponent: 'Attacking player', active_player: 'Active player', targeting_player: 'Targeting player',
-  controller_of_event_object: 'Its controller',
-};
-type EventObjectRole = Extract<NonNullable<View['stack'][number]['event_reads']>[number], { kind: 'object' }>['role'];
-const eventObjectRole: Record<EventObjectRole, string> = {
-  entered: 'Entered', died: 'Died', dealt_damage: 'Dealt damage', damaged: 'Damaged', cast_spell: 'Cast',
-  attacked: 'Attacked', sacrificed: 'Sacrificed', left_battlefield: 'Left the battlefield', mana_producer: 'Tapped for mana',
-  ability_source: 'Ability source', combat_counterpart: 'Fought or blocked', chosen: 'Chosen', zone_change_successor: 'Became',
-};
-
 /** CR 603.2, 603.3b: what a trigger's event named, as core permits this seat. */
 function eventLines(entry: View['stack'][number], objectName: (handle: string) => string | null,
   spell: (stack: string) => string | null, name: (seat: number) => string): string[] {
   return (entry.event_reads ?? []).map((read) => {
     switch (read.kind) {
-      case 'object': return `${eventObjectRole[read.role]}: ${read.gone ? 'a card that left its zone' : objectName(read.object) ?? 'a card'}`;
-      case 'player': return `${eventRole[read.role]}: ${name(read.player)}`;
+      case 'object': return `${read.label}: ${read.gone ? 'a card that left its zone' : objectName(read.object) ?? 'a card'}`;
+      case 'player': return `${read.label}: ${name(read.player)}`;
       case 'amount': return `Amount: ${read.amount}`;
       case 'stack': return `Spell: ${read.gone ? 'a spell that left the stack' : spell(read.stack) ?? 'a spell'}`;
       default: return read satisfies never;
@@ -286,6 +272,7 @@ function announcing(entry: View['stack'][number]): string | undefined {
  * (`namedApart`), its printed card by Oracle identity (all names of a several-faced card, with no text, since which
  * face it had is unknown), or a token by the name and creator the entry kept. */
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
+  if (anonymousTrigger(entry.triggered)) return null;
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const object = handle ? byHandle.get(handle) : undefined;

@@ -60,7 +60,7 @@ fn rooms() {
     for (seat, events) in seats.iter().enumerate() {
         let room = g.handle_for(PlayerId(seat as u8), g.obj(0)).unwrap();
         assert!(events.iter().any(|e| matches!(e, VisibleTableEvent::ObjectDesignated {
-            player: PlayerId(0), object, designation: kir::ObjectDesignation::Unlocked { half: kir::SplitHalf::Right }
+            player: PlayerId(0), object, designation: VisibleObjectDesignation::Unlocked { half: DoorHalf::Right }
         } if *object == room)));
     }
     exec(&mut g, "chk stack=0; recover; to End; settle");
@@ -132,7 +132,8 @@ fn split_halves_characteristics_privacy_and_departed_queries() {
         assert!(
             both.printed_mana_value() == 5.into()
                 && both.colors == [Color::R, Color::G]
-                && g.color_layer(hand).unwrap().as_ref() == both
+                && g.color_layer(hand).unwrap().as_ref().mana_cost == both.mana_cost
+                && g.color_layer(hand).unwrap().as_ref().colors == both.colors
         );
 
         let h = row.handle.clone();
@@ -166,7 +167,7 @@ fn split_halves_characteristics_privacy_and_departed_queries() {
             .unwrap();
         let half = sr.characteristics.as_ref().unwrap();
         assert!(
-            sr.faces.as_ref().unwrap().active_face == Some(face)
+            sr.faces.as_ref().unwrap().active_face == Some(ViewCardFace::from(face))
                 && half.colors == [color]
                 && half.printed_mana_value() == mv.into()
                 && sv.view.stack[0].mana_value == Some(mv.into())

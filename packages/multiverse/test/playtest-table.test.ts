@@ -19,6 +19,7 @@ const cards: Record<string, TableCard> = {
   dual: { oracle_id: "dual", name: "Test Dual", type_line: "Land", oracle_text: "({T}: Add {U} or {B}.)", faces: [] },
   rock: { oracle_id: "rock", name: "Test Rock", type_line: "Artifact", oracle_text: "{T}: Add {C}{C}.", faces: [] },
   sage: { oracle_id: "sage", name: "Test Sage", type_line: "Artifact", oracle_text: "{1}, {T}: Add two mana in any combination of colors.", faces: [] },
+  adventurer: { oracle_id: "adventurer", name: "Giant // Stomp", faces: [{ name: "Giant", type_line: "Creature" }, { name: "Stomp", type_line: "Instant — Adventure" }] },
   room: { oracle_id: "room", name: "Hall // Yard", faces: [{ name: "Hall", type_line: "Enchantment — Room", mana_cost: "{1}{R}" }, { name: "Yard", type_line: "Enchantment — Room", mana_cost: "{4}{R}" }] },
 };
 
@@ -180,6 +181,12 @@ test("any hand card can be exiled face down with or without a Foretell mark", ()
   // Foretold this turn, it is cast from the next (CR 702.143a): the mark is not lit yet.
   assert.deepEqual([x.faceDown, x.face.name, x.hiddenFace?.name, x.marks?.map((m) => [m.short, m.tone])],
     [true, "Face-down card", "Test Instant", [["Foretold", "neutral"]]]);
+});
+
+test("an Adventure on the stack offers to resolve to exile", () => {
+  const { play, sent } = recorder(table([object("a", "adventurer", { face: 1 })], { stack: ["a"] }));
+  play.adapter.menu({ id: "a", ids: ["a"], group: ["a"], zone: "stack" }).find((item) => item.label === "Resolve to exile")!.onSelect!();
+  assert.deepEqual(sent, [{ type: "move", ids: ["a"], zone: "exile", intent: "resolve" }]);
 });
 
 test("double-click and Play/Cast carry the intent: lands are played, spells go to the stack and resolve to the graveyard", () => {

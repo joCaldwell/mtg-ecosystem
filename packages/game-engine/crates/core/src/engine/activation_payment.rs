@@ -1033,8 +1033,8 @@ fn complete_stack_payment(
             .map(|&(object, _)| object)
             .collect::<BTreeSet<_>>()
     };
-    let convokers = tapped_via(mtg_contracts::kir::TapKeyword::Convoke);
-    let improvisers = tapped_via(mtg_contracts::kir::TapKeyword::Improvise);
+    let convokers = tapped_via(mtg_view::TapPayKind::Convoke);
+    let improvisers = tapped_via(mtg_view::TapPayKind::Improvise);
     let before = (!convokers.is_empty()
         || !improvisers.is_empty()
         || payment.terms.iter().any(|bound| {

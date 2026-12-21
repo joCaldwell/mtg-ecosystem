@@ -51,7 +51,7 @@ pub struct VisibleChoosing<O = ObjectHandle> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<(PlayerId, bool)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fate: Option<PickFate>,
+    pub fate: Option<VisiblePickFate>,
     /// CR 601.2g-h, 602.2b, 605.3a, 118.12: the chooser is paying a cost.
     /// Public and the same for every seat; it names no pick or payment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

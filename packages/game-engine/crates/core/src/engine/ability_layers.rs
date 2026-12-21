@@ -572,7 +572,7 @@ fn player_expr_reads_board(expr: &mtg_contracts::kir::PlayerExpr) -> bool {
 pub(in crate::engine) fn pred_reads_board(pred: &mtg_contracts::kir::Pred) -> bool {
     use mtg_contracts::kir::{Atom, Ref};
     pred.0.iter().any(|atom| match atom {
-        Atom::SharesValue { .. } | Atom::History { .. } => true,
+        Atom::FaceUp | Atom::FaceDown | Atom::SharesValue { .. } | Atom::History { .. } => true,
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => value.as_fixed().is_none(),
@@ -1011,6 +1011,7 @@ fn object_triggered_abilities(
                     _ => None,
                 },
             );
+        let face_down = FaceDown::ability_origin(txn, txn.current(object)?)?;
         for (index, ability) in definition.triggered.iter().enumerate() {
             let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
             if let Some(word) = anchor.and_then(|choice| choice.linked_word(index))
@@ -1018,7 +1019,11 @@ fn object_triggered_abilities(
             {
                 continue;
             }
-            abilities.push((EffectiveTriggerAbility::Intrinsic { index }, ability));
+            let identity = match face_down {
+                Some(origin) => EffectiveTriggerAbility::FaceDown { origin, index },
+                None => EffectiveTriggerAbility::Intrinsic { index },
+            };
+            abilities.push((identity, ability));
         }
     }
     // CR 707.9a, 613.1a: copied abilities exist independently of layer-6 grants.
@@ -1241,52 +1246,13 @@ fn granted_abilities<'a>(
     Ok(granted)
 }
 
-/// CR 113.7a, 113.10a: the quoted ability `grant` names in the face
-/// `definition` it reads: a static's change, or the change of a resolving
-/// grant step (`Definition::grant_steps`). It is read from the grant
-/// itself, so it exists after the grantor, effect or recipient is gone.
-pub(in crate::engine) fn granted_ability<O, E>(
-    definition: &Definition,
-    grant: GrantedAbilityId<O, E>,
-) -> Result<&GrantedAbility, String> {
-    let change = match grant {
-        GrantedAbilityId::Static {
-            static_ability,
-            change,
-            ..
-        } => match &definition
-            .static_abilities
-            .get(static_ability as usize)
-            .ok_or("missing granting static")?
-            .effect
-        {
-            mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
-                changes.get(change as usize)
-            }
-            _ => None,
-        },
-        GrantedAbilityId::Effect { step, change, .. } => {
-            match definition.grant_steps().get(step as usize) {
-                Some((_, mtg_contracts::kir::Verb::Continuous { changes, .. })) => {
-                    changes.get(change as usize)
-                }
-                _ => return Err("missing resolving grant step".into()),
-            }
-        }
-    };
-    match change {
-        Some(Change::GrantAbility { ability }) => Ok(ability),
-        _ => Err("grant names no granted ability".into()),
-    }
-}
-
 /// CR 113.7a, 113.10a: the activated ability `grant` names in the face
-/// `definition` (`granted_ability`).
+/// `definition` (`crate::query::granted_ability`).
 pub(in crate::engine) fn granted_activated(
     definition: &Definition,
     grant: GrantKey,
 ) -> Result<&ActivatedAbility, String> {
-    match granted_ability(definition, grant)? {
+    match crate::query::granted_ability(definition, &grant)? {
         GrantedAbility::Activated(ability) => Ok(ability),
         _ => Err("grant names no activated ability".into()),
     }
@@ -1345,7 +1311,7 @@ pub fn granted_triggered<O, E>(
         {
             return Ok(ability);
         }
-        return match granted_ability(definition, grant)? {
+        return match crate::query::granted_ability(definition, &grant)? {
             GrantedAbility::Triggered(ability) => Ok(ability),
             _ => Err("grant names no triggered ability".into()),
         };
@@ -1517,7 +1483,7 @@ fn ability_rows<'a>(
                 let face = txn.face_definition(effect.origin.face_key())?;
                 rows.push((
                     order,
-                    AbilityRow::GrantAbility(grant, granted_ability(face, grant)?),
+                    AbilityRow::GrantAbility(grant, crate::query::granted_ability(face, &grant)?),
                 ));
             }
             _ => {}

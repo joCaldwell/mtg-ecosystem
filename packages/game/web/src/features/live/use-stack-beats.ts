@@ -1,4 +1,3 @@
-import { counterName } from '../../presentation/counter-name.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { decodeHandles, departPeek, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
 import type { TrailStep } from '../../session/read-state.ts';
@@ -372,7 +371,7 @@ class Effects {
           break;
         }
         case 'counter': {
-          const signed = `${landing.delta > 0 ? '+' : '−'}${Math.abs(landing.delta)} ${counterName(landing.counter)}`;
+          const signed = `${landing.delta > 0 ? '+' : '−'}${Math.abs(landing.delta)} ${landing.counter}`;
           if (landing.player !== null) { if (landing.delta) say(landing.player, signed); break; }
           const badges = landing.object ? boardElement(root, landing.object)?.closest('[data-play-slot]')?.querySelector('[data-play-badges]') : null;
           if (badges && !reduced) this.play(badges, [{ transform: 'scale(1.5)' }, { transform: 'none' }], { duration: 300, easing: 'ease-out' });

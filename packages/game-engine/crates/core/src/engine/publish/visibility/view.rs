@@ -156,12 +156,22 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         status: p.status,
         life: p.life.clone(),
         mana: p.mana.clone(),
-        restricted_mana: p.restricted_mana.clone(),
+        restricted_mana: p
+            .restricted_mana
+            .iter()
+            .map(|u| effects::display::format_restricted_mana(u, viewer, player))
+            .collect(),
         emptying_mana: p.emptying_pool(txn.state.rules.turn.step),
         hand_count: checked_count(hand_count)?,
         library_count: checked_count(library_count)?,
-        restrictions: txn.player_restrictions_with_sources(player, sources)?,
-        keywords: txn.player_keywords(player, sources)?,
+        cant_lose_life: txn
+            .player_restrictions_with_sources(player, sources)?
+            .contains(&mtg_contracts::kir::PlayerAction::LoseLife),
+        keywords: txn
+            .player_keywords(player, sources)?
+            .into_iter()
+            .map(mtg_view::keyword_wire)
+            .collect(),
     })
 }
 
@@ -203,7 +213,7 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
         Some(VisibleChoosing {
             chooser,
             member,
-            fate: (!picks.is_empty()).then_some(choice.fate),
+            fate: (!picks.is_empty()).then_some(choice.fate.into()),
             answers: choice.answers,
             picks,
             paying,
@@ -372,6 +382,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         handle: _,
         faces: _,
         face_down: _,
+        face_down_abilities: _,
         exile_permission: _,
         phased_out: _,
         entry_selection: _,

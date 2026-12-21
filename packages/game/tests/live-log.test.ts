@@ -9,6 +9,7 @@ import { decisionBudget, enqueue, heldSeat, overdue, owedBy, stepBeats, withArri
 import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
 import { observeLog, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
+import { keepLog, takeLog } from '../web/src/session/effects/kept-table.ts';
 import opening from './current-opening.ts';
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 
@@ -63,6 +64,19 @@ function lines(log: LiveLog, v: View = log.view!): string[] {
   return liveLogPanel(log, v, metadata).turns.flatMap((row) => row.turns ?? [row]).flatMap((turn) => turn.runs().flatMap((run) =>
     run.lines.flatMap((line) => [`${run.seat ? run.name : 'You'}: ${line.parts.map(text).join('')}${line.digest ? ` · ${line.digest}` : ''}`, ...(line.details ?? []).map((d) => `  ${d.parts.map(text).join('')}`)])));
 }
+
+test('a reload keeps the lines this tab read, and the log goes on', () => {
+  const kept = new Map<string, string>(), was = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) } });
+  try {
+    const held = view({ objects: [card('h', 'land', hand())] }), played = view({ lands: 1, objects: [card('l', 'land', field)] });
+    const before = read(held, played);
+    keepLog(before);
+    const after = observeLog(takeLog('match'), 'match', steps(played, view({ lands: 1, objects: [card('l', 'land', field)], players: [seat(0, { life: '38' }), seat(1)] })));
+    assert.ok(lines(before).length);
+    assert.deepEqual(lines(after), [...lines(before), 'You: Lost 2 life (38)']);
+  } finally { if (was) Object.defineProperty(globalThis, 'sessionStorage', was); else Reflect.deleteProperty(globalThis, 'sessionStorage'); }
+});
 
 test('public ballots are visible on resume and logged once as a vote progresses', () => {
   const vote = { id: 0, turn: 3, source: { kind: 'spell' as const, oracle_id: 'bolt' }, options: ['death', 'torture'] };
@@ -324,8 +338,8 @@ test('a resolution opens to what it caused, its owner named, across a pause; one
   assert.deepEqual(lines(observeLog(null, 'match', [d!, { ...e!, events: [begun] }, last])), ['You: [Zap] resolved · no visible change']);
   assert.deepEqual(lines(observeLog(null, 'match', [d!, { cursor: e!.cursor, observation: e!.observation }, last])), ['You: [Zap] resolved']);
   // What it gives players, and for how long, comes from the effects it made.
-  const rule = (effect: object) => ({ ...effect, handle: JSON.stringify(effect), players: [0], origin: { source: { announced: 's', current: null }, oracle_id: 'bolt', controller: 0 }, duration: { duration: 'until_turn_of', player: 0 } });
-  const [given] = steps(view({ objects: left, effects: [rule({ effect: 'player_restriction', action: 'lose_life' }), rule({ effect: 'player_keywords', keywords: ['hexproof'] })] as unknown as NonNullable<View['effects']> }));
+  const rule = (does: string) => ({ kind: 'player_rule', handle: does, text: does, players: [0], origin: { source: { announced: 's', current: null }, oracle_id: 'bolt', controller: 0 }, duration: { duration: 'until_turn_of', player: 0 }, mark: { icon: 'shield', tone: 'good' }, player_rule: { does } });
+  const [given] = steps(view({ objects: left, effects: [rule('can’t lose life'), rule('have hexproof')] as unknown as NonNullable<View['effects']> }));
   assert.deepEqual(lines(observeLog(null, 'match', [d!, { ...e!, events: [begun] }, { ...given!, cursor: last.cursor, events: last.events }])), ['You: [Zap] resolved · you can’t lose life and have hexproof until your next turn']);
   // A permanent that enters is a change, and a spell pushed in an earlier view keeps its own line.
   const [paying, cast, entered] = steps(view({ ...zap, stack: [spell('s', 0, { handle: 'k', cast_complete: false })] }), view(zap), view({ objects: [card('g', 'bolt', field)] }));
@@ -405,15 +419,15 @@ test('one resolution reads its replaced exiles as one line, its permanent and pl
   const moved = (previous: string, successor: string) => ({ kind: 'moved' as const, from: field, to: exile, previous, successor, replaced: { proposed: yard(1), by: [{ reason: 'effect' as const, source: 'r' }] } });
   const [first, second] = steps(a, b);
   const log = observeLog(null, 'match', [first!, { ...second!, events: [moved('b1', 'e1'), moved('b2', 'e2'), moved('a1', 'e3'),
-    { kind: 'counters_changed', counter: { counter: 'plus_one_plus_one' }, holder: { entity: 'object', object: 'x' }, previous: '0', current: '2' },
-    { kind: 'counters_changed', counter: { counter: 'named', name: 'energy' }, holder: { entity: 'player', player: 0 }, previous: '0', current: '3' },
+    { kind: 'counters_changed', counter: '+1/+1', holder: { entity: 'object', object: 'x' }, previous: '0', current: '2' },
+    { kind: 'counters_changed', counter: 'energy', holder: { entity: 'player', player: 0 }, previous: '0', current: '3' },
     { kind: 'departed', handle: 'k', outcome: { result: 'resolved' }, destination: yard() }] }]);
   assert.deepEqual(lines(log), ['Seat 2: [Bear] ×2, [Alpha] were exiled instead of going to the graveyard ([Relic])', 'You: Put [Relic] onto the battlefield',
     'You: [Bravo] got 2 +1/+1 counters', 'You: Chose Khans for [Relic]', 'You: Got 3 energy counters', 'You: [Zap] resolved']);
 });
 test('a resolution that gives counters twice sums what each card and player got in all', () => {
   const objects = [card('b1', 'bear', field, 1), card('e1', 'elf', field, 1)], stacked = { objects: [...objects, card('s', 'bolt', stack)], stack: [spell('s', 0, { handle: 'k' })] };
-  const got = (holder: object): Event => ({ kind: 'counters_changed', counter: { counter: 'named', name: 'poison' }, holder, previous: '0', current: '1' }) as Event;
+  const got = (holder: object): Event => ({ kind: 'counters_changed', counter: 'poison', holder, previous: '0', current: '1' }) as Event;
   const on = (object: string) => got({ entity: 'object', object }), seat2 = got({ entity: 'player', player: 1 });
   const [a, b, c] = steps(view(stacked), view(stacked), view({ objects: [...objects, card('g', 'bolt', yard())] }));
   assert.equal(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), on('b1'), on('e1'), seat2] }, { ...c!, events: [by('resolution'), on('b1'), seat2, ended()] }]))[0],
@@ -550,7 +564,7 @@ test('prevented combat hits fold into one line holding each hit', () => {
 test('a creature growing a counter at a time folds whatever its size; another copy of it keeps its own line', () => {
   const size = (n: number) => ({ token: { creator_oracle_id: 'relic', name: 'Gem', keywords: [] }, characteristics: { kind: 'creature', power: n, toughness: n } }) as unknown as Partial<VisibleObject>;
   const views = [1, 2, 3, 4, 5].map((n) => view({ objects: [card('t', '', field, 0, size(Math.min(n, 4))), card('u', '', field, 0, size(n < 5 ? 3 : 4))] }));
-  const got = (object: string) => [{ kind: 'counters_changed' as const, counter: { counter: 'plus_one_plus_one' as const }, holder: { entity: 'object' as const, object }, previous: '0', current: '1' }];
+  const got = (object: string) => [{ kind: 'counters_changed' as const, counter: '+1/+1', holder: { entity: 'object' as const, object }, previous: '0', current: '1' }];
   const log = observeLog(null, 'match', steps(...views).map((s, i) => ({ ...s, events: i ? got(i < 4 ? 't' : 'u') : [] })));
   const folded = (l: LiveLog) => foldLines(liveLogPanel(l, l.view!, metadata).turns.flatMap((r) => r.turns ?? [r]).at(-1)!.runs()[0]!.lines).map((line) => line.parts.map(text).join(''));
   assert.deepEqual(folded(log), ['[Gem] got 1 +1/+1 counter (×3)', '[Gem] got 1 +1/+1 counter']);

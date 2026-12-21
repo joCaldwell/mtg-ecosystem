@@ -1,9 +1,9 @@
 //! Immediate tasks for the deciding seat. Only the projected shape can authorize an answer.
 use super::*;
 use mtg_contracts::kir::{
-    Atom, ChoiceBy, ChoiceDomain, CounterKind, Destination, LibraryPartitionDestination, Node,
-    Pred, SetExpr, ValueKind, Verb,
+    Atom, ChoiceBy, ChoiceDomain, CounterKind, Destination, Node, Pred, SetExpr, Verb,
 };
+use mtg_view::{ChooseValueKind, LibraryPartitionEnd};
 mod decline;
 mod events;
 mod menu;
@@ -26,12 +26,14 @@ pub enum PickRoute<'a> {
 }
 
 impl RulesTxn {
+    #[cfg(feature = "testkit")]
     #[inline]
     pub(crate) fn pick_route<S: Space>(&self, reason: &Reason<S>) -> Option<PickRoute<'_>> {
         pick_route_impl(self, reason)
     }
 }
 
+#[cfg(feature = "testkit")]
 fn pick_route_impl<'txn, S: Space>(
     txn: &'txn RulesTxn,
     reason: &Reason<S>,
@@ -272,6 +274,7 @@ fn target_name(spec: &TargetSpec) -> String {
 fn slot_labels(
     txn: &RulesTxn,
     d: &Decision<Viewer>,
+    rules: Option<&Decision<Rules>>,
     slots: &[Slot],
     labels: &[CandidateLabel],
 ) -> Vec<SlotLabel> {
@@ -280,8 +283,8 @@ fn slot_labels(
         let subject = slot.subject.map(|index| &labels[index as usize].text);
         let name = match slot.role {
             SlotRole::Target { spec } => {
-                let role = match &d.reason {
-                    Reason::Targets { specs } => {
+                let role = match rules.map(|r| &r.reason) {
+                    Some(Reason::Targets { specs }) => {
                         specs.iter().find(|s| s.slot == spec).map(target_name)
                     }
                     _ => None,
@@ -541,6 +544,7 @@ fn needs_commit(shape: &Shape, pairing: bool, library: bool) -> bool {
 pub(super) fn describe(
     txn: &RulesTxn,
     d: &Decision<Viewer>,
+    rules: Option<&Decision<Rules>>,
     ctx: &mut DecisionContext,
 ) -> Result<(), QueryRejection> {
     use Reason::*;
@@ -574,7 +578,7 @@ pub(super) fn describe(
     let pile_choice = matches!(
         d.reason,
         ChooseValue {
-            kind: ValueKind::Instruction
+            kind: ChooseValueKind::Instruction
         }
     ) && node.is_some_and(|n| n.pile_pair().is_some());
     let mut commit = None;
@@ -767,11 +771,11 @@ pub(super) fn describe(
         LibraryPartition { destination } => {
             empty = Some("Keep all");
             match destination {
-                LibraryPartitionDestination::Bottom => {
+                LibraryPartitionEnd::Bottom => {
                     commit = Some("Bottom");
                     ("Library", "Pick cards to put on the bottom".into())
                 }
-                LibraryPartitionDestination::Graveyard => {
+                LibraryPartitionEnd::Graveyard => {
                     commit = Some("To graveyard");
                     ("Library", "Pick cards for the graveyard".into())
                 }
@@ -812,7 +816,11 @@ pub(super) fn describe(
             ctx.detail = caption.map(Into::into);
             ("Library", "Which land enters tapped?".into())
         }
-        Targets { specs } => {
+        Targets { .. } => {
+            let specs: &[TargetSpec] = match rules.map(|r| &r.reason) {
+                Some(Reason::Targets { specs }) => specs,
+                _ => &[],
+            };
             empty = Some("No targets");
             commit = Some("Set targets");
             verb = Some("Target");
@@ -939,7 +947,7 @@ pub(super) fn describe(
             };
             let what = match slot {
                 Some(kind) => {
-                    let name = kind.name().to_lowercase();
+                    let name = kind.to_lowercase();
                     let article = if name.starts_with(['a', 'e']) {
                         "an"
                     } else {
@@ -963,27 +971,27 @@ pub(super) fn describe(
             ("Selection", prompt.into())
         }
         ChooseValue { kind } => {
-            if matches!(kind, ValueKind::Vote) {
+            if matches!(kind, ChooseValueKind::Vote) {
                 for label in &mut ctx.candidates {
                     label.text = title(&label.text);
                 }
             }
             let prompt = match kind {
-                ValueKind::CounterKind => "Choose a counter kind",
-                ValueKind::CreatureType => "Choose a creature type",
-                ValueKind::CardType => "Choose a card type",
-                ValueKind::Colors if n > 1 => {
+                ChooseValueKind::CounterKind => "Choose a counter kind",
+                ChooseValueKind::CreatureType => "Choose a creature type",
+                ChooseValueKind::CardType => "Choose a card type",
+                ChooseValueKind::Colors if n > 1 => {
                     commit = Some("Set colours");
                     "Choose colours"
                 }
-                ValueKind::Colors => "Choose a colour",
-                ValueKind::Instruction if pile_choice => {
+                ChooseValueKind::Colors => "Choose a colour",
+                ChooseValueKind::Instruction if pile_choice => {
                     commit = Some("Put in hand");
                     ctx.detail = Some("The other pile goes to the graveyard.".into());
                     "Choose the pile that goes to hand"
                 }
-                ValueKind::Instruction => "Choose an outcome",
-                ValueKind::Vote => "Vote for an outcome",
+                ChooseValueKind::Instruction => "Choose an outcome",
+                ChooseValueKind::Vote => "Vote for an outcome",
             };
             ("Choice", prompt.into())
         }
@@ -1064,7 +1072,11 @@ pub(super) fn describe(
         }
         CounterRemovalCost { counter, .. } => {
             commit = Some("Set amount");
-            ("Cost", format!("Remove {} counters", counter_name(counter)))
+            let label = match rules.map(|r| &r.reason) {
+                Some(Reason::CounterRemovalCost { counter, .. }) => counter_name(counter),
+                _ => counter.clone(),
+            };
+            ("Cost", format!("Remove {label} counters"))
         }
         ChosenObjectCost { action } => {
             verb = match action {
@@ -1072,7 +1084,12 @@ pub(super) fn describe(
                 CostChoiceAction::Exile { .. } => Some("Exile"),
                 _ => None,
             };
-            let (prompt, action, none) = offers::chosen(txn, action);
+            let (prompt, action, none) = match rules.map(|r| &r.reason) {
+                Some(Reason::ChosenObjectCost { action }) => {
+                    offers::chosen(txn, action, counter_name)
+                }
+                _ => offers::chosen(txn, action, |s| s.clone()),
+            };
             commit = Some(action);
             empty = none;
             ("Cost", prompt)
@@ -1254,7 +1271,7 @@ pub(super) fn describe(
     if !shown && !slots.iter().any(|s| s.role == SlotRole::AttackWith) {
         return Ok(());
     }
-    let labels = slot_labels(txn, d, slots, &ctx.candidates);
+    let labels = slot_labels(txn, d, rules, slots, &ctx.candidates);
     if shown || labels.iter().any(|label| label.requirement.is_some()) {
         ctx.slots = labels;
         if retarget {

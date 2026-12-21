@@ -2,6 +2,7 @@ use super::*;
 
 mod abilities;
 mod decisions;
+mod display;
 mod events;
 mod handles;
 mod objects;
@@ -13,6 +14,7 @@ mod view;
 
 pub use abilities::*;
 pub use decisions::*;
+pub use display::*;
 pub use events::*;
 pub(crate) use handles::quantity_is_zero;
 pub use handles::{DecisionToken, ObjectHandle, PlayerId, StackHandle, TriggerHandle};

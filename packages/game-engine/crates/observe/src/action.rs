@@ -41,7 +41,7 @@ pub(crate) fn paged_creature_types(d: &Decision<Viewer>) -> bool {
         && matches!(
             d.reason,
             Reason::ChooseValue {
-                kind: mtg_contracts::kir::ValueKind::CreatureType
+                kind: mtg_view::ChooseValueKind::CreatureType,
             } | Reason::Replacement { .. }
         )
         && matches!(&d.shape, Shape::Pick { slots, rules }

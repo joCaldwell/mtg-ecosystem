@@ -3,7 +3,7 @@ import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableAction, TableActions, Tab
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label } from '../../decisions/controls.ts';
 import { libraryLayout } from '../../decisions/library-view.ts';
 import { poolText, type Advise, type Pilot } from '../../decisions/payment.ts';
-import type { PriorityStops } from '../../decisions/priority-stops.ts';
+import type { HeldPasses, PriorityStops } from '../../decisions/priority-stops.ts';
 import { chooseTablePick, onTableHandles, modeSlotNames, openingTableDraft, seatHandle, tableAnswer, tableDraftComplete, tablePick, targetSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { dropTablePairs, tablePairing } from '../../decisions/table-pairing.ts';
 import type { QueuedCoin } from '../../presentation/coin-feed.ts';
@@ -55,7 +55,7 @@ const NO_TRAIL: readonly TrailStep[] = [];
  * yields the bar edits. Shapes the table cannot
  * answer by clicking (amounts, splits, sections) are forms in the bar.
  * Nothing here decides legality. */
-export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, rules = NO_RULES, onRulesChange,
+export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, rules = NO_RULES, onRulesChange, held, onHeldChange,
   manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, tokenSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, ended = false, winner, beats, departed }: {
   readonly model: LiveTableModel;
   readonly view: View;
@@ -77,6 +77,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** Always pass rules: every game's and this game's, kept by the host. */
   readonly rules?: TableRules;
   readonly onRulesChange?: ((rules: TableRules) => void) | undefined;
+  /** The passes this tab held here before a reload, and each change to them. */
+  readonly held?: HeldPasses | null | undefined;
+  readonly onHeldChange?: ((held: HeldPasses) => void) | undefined;
   /** A short tone when it becomes the viewer's move; the host keeps the choice. */
   readonly manaWarning: boolean;
   readonly onManaWarningChange: (on: boolean) => void;
@@ -303,7 +306,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     || chooseTablePick(asked, state.picks, options, targetSlots(asked, explanation) ? state.armed : null) !== null;
 
   const autopilot = useLiveAutopilot({
-    view, request, asked, current, command, stops, rules, onRulesChange, manaWarning, pilot, printed, cardAt,
+    view, request, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
     requestKey, passKey, inFlight, move, send, respond, sendingPass,
     onPassed: (token) => setMoved({ token, to: 'pass', id: '' }),
   });
@@ -330,7 +333,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, replacing: asked?.reason.reason === 'replacement',
     outcomes: !!asked?.candidates.some((c) => c.candidate === 'replacement' && c.choice.kind === 'destroy'), picks: state.picks,
     stack: model.stack?.cards ?? NO_CARDS, cardAt, printed, player: model.player.name,
-    effectOracle: (effect) => view.effects?.flatMap((e) => e.handle === effect && e.effect !== 'delayed_trigger' ? [e.origin.oracle_id] : [])[0], title: explanation?.prompt ?? '',
+    effectOracle: (effect) => view.effects?.flatMap((e) => e.handle === effect && e.kind !== 'delayed_trigger' ? [e.origin.oracle_id] : [])[0], title: explanation?.prompt ?? '',
     source: explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null,
     onTake: take });
 

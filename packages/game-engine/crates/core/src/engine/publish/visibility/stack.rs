@@ -81,6 +81,7 @@ fn visible_pending_trigger(
     };
     let oracle_id = trigger
         .source
+        .filter(|_| !matches!(trigger.ability, EffectiveTriggerAbility::FaceDown { .. }))
         .map(|source| txn.visible_ability_oracle_id(source))
         .transpose()?;
     let source_name = match (oracle_id, trigger.source) {
@@ -153,7 +154,10 @@ fn visible_trigger_ability<
         EffectiveTriggerAbility::Gained { gained: origin } => VisibleTriggerAbility::Gained {
             ability: origin.visible(txn)?,
         },
-        EffectiveTriggerAbility::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
+        EffectiveTriggerAbility::FaceDown { index, .. }
+        | EffectiveTriggerAbility::Intrinsic { index } => {
+            VisibleTriggerAbility::Intrinsic { index }
+        }
         // CR 113.7a: the grantor as announced when it triggered; it may
         // have left since.
         // CR 113.7a: an effect's grant also names the installer each seat
@@ -225,6 +229,17 @@ pub(in crate::engine) fn stack_ability_source(
         return Ok(AbilitySource::default());
     };
     let oracle_id = match instance.kind {
+        // The announced object handle identifies the source even after CR 708.9.
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::FaceDown { .. },
+            ..
+        } => {
+            return Ok(AbilitySource {
+                oracle_id: None,
+                name: None,
+                creator_oracle_id: None,
+            });
+        }
         // CR 113.7a, 707.9a: a printed ability names the card whose values
         // it was activated from, which a copy exception's ability is
         // printed on.
@@ -502,7 +517,7 @@ fn project_stack_entry<
                 .map(|row| VisibleCostChange {
                     source: row.handles[viewer.0 as usize].as_ref().map(O::from),
                     gone: txn.current(row.source).is_err(),
-                    change: row.change.clone(),
+                    label: mtg_view::spell_cost_change_label(&row.change),
                 })
                 .collect();
             (tax, rows)

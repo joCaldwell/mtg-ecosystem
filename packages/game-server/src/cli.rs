@@ -121,7 +121,7 @@ async fn serve(
     for (item, (process, config)) in registered.into_iter().zip(processes) {
         let manifest = crate::protocol::PublicManifest::new(
             item.match_id.clone(),
-            item.catalog,
+            &item.catalog,
             &item.config,
         )?;
         let (broker, task) = crate::broker::Broker::start_recovering(process, config);
@@ -131,6 +131,7 @@ async fn serve(
                 .ok_or("missing capability verifier")?
                 .clone(),
             manifest,
+            item.catalog,
             broker,
         )?);
     }
