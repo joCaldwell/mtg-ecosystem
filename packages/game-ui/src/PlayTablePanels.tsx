@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode, RefObject } from 'react';
-import type { PlayAdapter, PlayMenuItem, PlayMenuTarget, PlaySettings } from './play-adapter.ts';
+import type { PlayAdapter, PlayMenuItem, PlayMenuTarget } from './play-adapter.ts';
 import type { PlayTipAt } from './play-context.ts';
 import type { PlayEffect } from './play-effect-model.ts';
 import type { PlayCard, PlayDrawer, PlayTableModel, PlayZone } from './play-model.ts';
@@ -83,7 +83,7 @@ export function PlayTableDrawer({ root, asideRef, aside, opened, listed, listId,
   </>;
 }
 
-export function PlayTablePopups({ tip, tipEffects, tipRef, tipBox, live, dock, overlayPlacement, onOverlayDismiss, dragging, menu, menuLabel, menuItems, pendingCounters, openCounters, refocus, setMenu, counters, counterCard, setCounters, adapter, settings, model, alternate, hold, setFrameHeight }: {
+export function PlayTablePopups({ tip, tipEffects, tipRef, tipBox, live, dock, overlayPlacement, onOverlayDismiss, dragging, menu, menuLabel, menuItems, pendingCounters, openCounters, refocus, setMenu, counters, counterCard, setCounters, adapter, model, alternate, hold, setFrameHeight }: {
   tip: { at: PlayTipAt; element: HTMLElement } | null;
   tipEffects: readonly PlayEffect[] | null;
   tipRef: RefObject<HTMLDivElement | null>;
@@ -104,7 +104,6 @@ export function PlayTablePopups({ tip, tipEffects, tipRef, tipBox, live, dock, o
   counterCard: PlayCard | undefined;
   setCounters: (counters: { id: string; ids: readonly string[]; element: HTMLElement } | null) => void;
   adapter: PlayAdapter;
-  settings: PlaySettings;
   model: PlayTableModel;
   alternate: boolean;
   hold: (held: boolean) => void;
@@ -113,7 +112,7 @@ export function PlayTablePopups({ tip, tipEffects, tipRef, tipBox, live, dock, o
   return <>
     {tip && tipEffects && <div ref={tipRef} className={styles.tip} style={tipBox ?? { opacity: 0 }}><PlayEffectTip effects={tipEffects} cards={'cards' in tip.at ? tip.at.cards : []} /></div>}
     {live && dock && (overlayPlacement !== 'card' || !onOverlayDismiss) && !dragging && !menu && !counters && <PlayPreview key={live.id} card={live} dock={dock} alternate={alternate}
-      textOnly={settings.textCards} effects={model.effects} offers={adapter.candidate?.(live.id)?.offers} onHold={hold}
+      effects={model.effects} offers={adapter.candidate?.(live.id)?.offers} onHold={hold}
       onMeasure={(height) => setFrameHeight((prev) => prev?.id === live.id && prev.height === height ? prev : { id: live.id, height })} />}
     {menu && menuItems.length > 0 && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
       items={withPanels(menuItems, () => { pendingCounters.current = menu.target; })}
