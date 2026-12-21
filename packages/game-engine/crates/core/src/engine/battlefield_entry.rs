@@ -769,20 +769,14 @@ fn own_entry_statics(
     }
     // CR 614.12: the choice belongs to this incoming incarnation. Any
     // unanswered request suspends the entire entry transaction.
-    if let Some(choice) = definition.static_abilities.iter().find_map(|ability| {
-        if let StaticEffect::ChooseOnEntry { choice } = &ability.effect {
-            Some(choice.clone())
-        } else {
-            None
-        }
-    }) {
+    if let Some(choice) = definition.entry_choice() {
         let shown = txn.current(previous).ok().filter(|object| {
                 object.face_down.is_none()
                     && (!matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
                         || matches!(object.zone, Zone::Hand { owner } if owner == entrant.controller))
             }).map(|object| object.id);
         entrant.entry_selection =
-            Some(txn.entry_value(previous, entrant.controller, shown, choice)?);
+            Some(txn.entry_value(previous, entrant.controller, shown, choice.clone())?);
     }
     // CR 122.6, 614.1c, 715.3a: these counters are part of the entry,
     // one contained placement per kind.

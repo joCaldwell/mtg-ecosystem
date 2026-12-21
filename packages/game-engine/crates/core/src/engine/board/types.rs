@@ -2,7 +2,7 @@
 //! refuse one. The whole shape is here, including what no loader takes yet.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::engine::*;
-use mtg_contracts::kir::SplitHalf;
+use mtg_contracts::kir::{CreatureType, EntryChoiceSpec, SplitHalf};
 use schemars::JsonSchema;
 
 /// The client's own id for a card or permanent; a refusal repeats it.
@@ -33,6 +33,7 @@ pub struct BoardStart {
 #[serde(rename_all = "snake_case")]
 pub enum BoardSeat {
     Playing(Box<BoardPlayer>),
+    /// Starts as a player who has left the game (CR 800.4a).
     Unused,
 }
 
@@ -117,6 +118,11 @@ pub struct BoardPermanent {
     pub face_down: Option<BoardFaceDown>,
     pub phased_out: bool,
     pub ring_bearer: bool,
+    /// CR 614.12a: what was chosen as it entered, from the answers a
+    /// [`ChoiceAsk`] lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<mtg_view::VisibleEntrySelection>")]
+    pub remembered: Option<EntrySelection>,
     pub unexplained: Vec<UnexplainedFact>,
 }
 
@@ -202,6 +208,55 @@ pub enum UnexplainedFact {
     MergedCards,
 }
 
+/// What a permanent's controller chose as it entered, with every legal
+/// answer. A game offers the same ones when it enters.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "choose", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ChoiceAsk {
+    Color {
+        options: Vec<Color>,
+    },
+    CreatureType {
+        options: Vec<CreatureType>,
+    },
+    /// CR 614.12c: the printed anchor words, in print order.
+    Word {
+        options: Vec<String>,
+    },
+}
+
+impl ChoiceAsk {
+    /// `None`: a player, whom only a running game can list.
+    pub(in crate::engine) fn of(spec: &EntryChoiceSpec) -> Option<Self> {
+        Some(match spec {
+            EntryChoiceSpec::Color { .. } => Self::Color {
+                options: [Color::W, Color::U, Color::B, Color::R, Color::G]
+                    .into_iter()
+                    .filter(|&color| spec.admits_color(color))
+                    .collect(),
+            },
+            EntryChoiceSpec::CreatureType => Self::CreatureType {
+                options: CreatureType::all().collect(),
+            },
+            EntryChoiceSpec::Anchor { options } => Self::Word {
+                options: options.iter().map(|option| option.word.clone()).collect(),
+            },
+            EntryChoiceSpec::Player { .. } => return None,
+        })
+    }
+
+    pub(super) fn admits(&self, answer: &EntrySelection) -> bool {
+        match (self, answer) {
+            (Self::Color { options }, EntrySelection::Color { color }) => options.contains(color),
+            (Self::CreatureType { options }, EntrySelection::CreatureType { kind }) => {
+                options.contains(kind)
+            }
+            (Self::Word { options }, EntrySelection::Anchor { word }) => options.contains(word),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardRefusal {
@@ -242,7 +297,11 @@ pub enum BoardRefusalCode {
     /// Exiled face down, or an Adventure card without its status.
     ExileStatusUnknown,
     FaceDownKindUnknown,
-    RemembersChoice,
+    /// CR 607.2d: no legal choice was given for it. `ask` is `None` when no
+    /// answer can load, such as a chosen player.
+    RemembersChoice {
+        ask: Option<ChoiceAsk>,
+    },
     RemembersPaidCost,
     RemembersExiledCard,
     RemembersX,
@@ -252,7 +311,7 @@ pub enum BoardRefusalCode {
     TokenNotLoaded,
     TokenSizeUnknown,
     TooManyTokens,
-    SeatUnused,
+    /// CR 104.2a: fewer than two seats play.
     NoOpponent,
     /// A seat or handle that names nothing on this board.
     BadReference,

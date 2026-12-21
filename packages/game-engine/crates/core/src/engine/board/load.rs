@@ -9,8 +9,11 @@ const PAST_UPKEEPS: u64 = 1;
 
 pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
     let board = &loaded.board;
-    for (seat, facts) in board.players() {
-        load_player(txn, loaded, seat, facts)?;
+    for seat in (0..4).map(PlayerId) {
+        match board.player(seat) {
+            Some(facts) => load_player(txn, loaded, seat, facts)?,
+            None => leave_unused(txn, seat),
+        }
     }
     let rules = txn.rules_mut();
     rules.active = Some(board.active);
@@ -43,6 +46,14 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
         changed: false,
     };
     Ok(())
+}
+
+/// CR 800.4a, 800.4k: an unused seat left before the game began, so its
+/// departure is no event of this one.
+fn leave_unused(txn: &mut RulesTxn, seat: PlayerId) {
+    let player = &mut txn.rules_mut().players[usize::from(seat.0)];
+    player.status = PlayerStatus::Left;
+    player.last_known = Some(PlayerLastKnown::without_cards(player));
 }
 
 fn load_player(
@@ -184,6 +195,7 @@ fn load_permanent(
     object.attack_ready = facts.ready;
     object.control_upkeeps = Some(PAST_UPKEEPS - u64::from(facts.ready));
     object.tapped = facts.tapped;
+    object.entry_selection = facts.remembered.clone();
     object.marked_damage = facts.damage.clone();
     let mut goaders = facts.goaded_by.clone();
     goaders.sort_unstable();
