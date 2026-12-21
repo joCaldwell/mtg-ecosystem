@@ -182,8 +182,8 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   const [said, setSaid] = useState('');
   const refocus = useRef<string | null>(null);
 
-  // Opening puts focus on the first card, so the keys work at once.
-  useEffect(() => { box.current?.querySelector<HTMLElement>('[data-face]')?.focus({ preventScroll: true }); }, []);
+  // Opening puts focus on the first card, one it may take if any, so the keys work at once.
+  useEffect(() => { (box.current?.querySelector<HTMLElement>('[data-stage-card]:not([data-off]) [data-face]') ?? box.current?.querySelector<HTMLElement>('[data-face]'))?.focus({ preventScroll: true }); }, []);
   // Before paint, and before the slides below read where cards stand. A drag
   // changes no words.
   const squeeze = useRef<Squeeze | null>(null), pickEm = useRef(0);
