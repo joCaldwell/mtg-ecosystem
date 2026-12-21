@@ -417,7 +417,6 @@ test("an Adventure resolves into exile as its creature, on an adventure until it
   t.act({ type: "move", ids: [giant], zone: "exile" });
   assert.equal(reload(t).frame.objects[giant]!.on_adventure, undefined, "put into exile, it is on no adventure");
 });
-
 test("a token copy enters untapped with no counters, damage or block (CR 707.2)", () => {
   const t = table(["id-squadron-hawk"], 1);
   const [ring, hawk] = field(t, "id-solring", "id-squadron-hawk");
