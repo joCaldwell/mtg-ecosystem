@@ -62,9 +62,9 @@ pub fn payment_advice_with_limit(
     advice(catalog, observation, limit)
 }
 
-fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<PaymentAdvice> {
+fn advice(catalog: &Catalog, observation: &Observation, steps: usize) -> Option<PaymentAdvice> {
     let mut work = Work {
-        remaining: Some(limit),
+        remaining: Some(steps),
     };
     let view = &observation.view;
     let decision = observation.decision.as_ref()?;
