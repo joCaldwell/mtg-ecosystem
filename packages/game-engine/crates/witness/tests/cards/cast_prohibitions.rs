@@ -22,12 +22,9 @@ const INFERNO: &str = record!("f5f0deb0-070a-45b6-9b81-0bc8143f3040");
 const MOX_OPAL: &str = record!("de2440de-e948-4811-903c-0bbe376ff64d");
 
 fn restricted_to(g: &Game, spells: Pred) -> Vec<bool> {
-    g.observe_seat(0)
-        .view
-        .players
-        .iter()
-        .map(|p| {
-            p.restrictions
+    (0..4)
+        .map(|s| {
+            g.player_restrictions(PlayerId(s))
                 == [PlayerAction::Cast {
                     spells: spells.clone(),
                 }]

@@ -508,7 +508,7 @@ impl RulesTxn {
     /// to take the action. `sources` limits the statics read as in the
     /// other `*_with_sources` queries.
     #[inline]
-    pub(in crate::engine) fn player_restrictions_with_sources(
+    pub(crate) fn player_restrictions_with_sources(
         &self,
         player: PlayerId,
         sources: Option<&[CardId]>,

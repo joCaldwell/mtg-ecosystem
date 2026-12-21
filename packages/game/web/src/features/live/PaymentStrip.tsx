@@ -43,10 +43,9 @@ interface StackCostProps extends CostProps {
 /** CR 601.2f, 602.2b: a locked change keeps its full amount even when
  * the final cost hits a floor. Only spells have printed mana symbols. */
 function StackPaymentCost({ entry, view, cardAt, makers, ...cost }: StackCostProps) {
-  const changes = entry?.cost_changes?.map(({ source, gone, change }) => {
-    const amount = 'reduce' in change ? `−${costText(change.reduce.mana)}` : `+${costText(change.increase.mana)}`;
+  const changes = entry?.cost_changes?.map(({ source, gone, label }) => {
     const name = source ? makers?.get(source) ?? (gone ? undefined : cardAt(source)?.face.name) : undefined;
-    return `${amount} from ${name ?? (gone ? 'former source' : 'source')}`;
+    return `${label} from ${name ?? (gone ? 'former source' : 'source')}`;
   }) ?? [];
   const spell = entry?.spell ? entry : undefined;
   return <PaymentCost {...cost} spell={spell} changes={changes} tax={BigInt(entry?.tax ?? 0)}

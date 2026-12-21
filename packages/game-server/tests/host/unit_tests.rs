@@ -528,7 +528,8 @@ mod broker {
         let host = Host::new(vec![
             HostedMatch::new(
                 credentials,
-                PublicManifest::new("a1".into(), catalog.clone(), &config).unwrap(),
+                PublicManifest::new("a1".into(), &catalog, &config).unwrap(),
+                catalog.clone(),
                 broker.clone(),
             )
             .unwrap(),
@@ -2258,7 +2259,7 @@ mod worker {
                         && o.zone == mtg_core::Zone::Battlefield
                         && o.characteristics
                             .as_ref()
-                            .is_some_and(|c| c.kind == mtg_contracts::CardKind::Land)
+                            .is_some_and(|c| c.has_type(mtg_contracts::CardKind::Land))
                 })
         );
         // Automated answers are ordinary durable records.

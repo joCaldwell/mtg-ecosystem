@@ -55,8 +55,10 @@ fn root(i: u16, mulls: [u8; 4], own_turn: usize) -> Game {
                     }
                 }
                 let is_l = |o: &&VisibleObject| {
-                    let k = o.characteristics.as_ref().map(|c| c.kind);
-                    o.zone == Zone::Hand { owner: p } && k == Some(CardKind::Land)
+                    o.zone == Zone::Hand { owner: p }
+                        && o.characteristics
+                            .as_ref()
+                            .is_some_and(|c| c.has_type(CardKind::Land))
                 };
                 let land = (m0 && v.turn.lands_played == 0).then(|| v.objects.iter().find(is_l));
                 if let Some(Some(l)) = land {

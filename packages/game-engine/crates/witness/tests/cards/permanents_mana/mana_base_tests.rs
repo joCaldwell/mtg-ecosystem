@@ -169,18 +169,21 @@ fn mana_base_sources_reversals_and_restricted_mana() {
     else {
         panic!()
     };
-    let unit = pool
+    let (bucket, unit) = pool
         .restricted
         .iter()
-        .find(|u| u.color == Color::C)
-        .unwrap()
-        .clone();
+        .enumerate()
+        .find(|(_, u)| u.color == Color::C)
+        .unwrap();
     g.reply(
         &d,
         Answer::Pay {
             pay: PayAnswer::SpendRestricted {
                 unrestricted: BTreeMap::new(),
-                restricted: vec![unit],
+                restricted: vec![RestrictedSpend {
+                    bucket: bucket as u32,
+                    amount: unit.amount.clone(),
+                }],
             },
         },
     );

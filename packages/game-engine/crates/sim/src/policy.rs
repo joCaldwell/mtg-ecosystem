@@ -540,7 +540,7 @@ impl Strategy<'_> {
             )?,
             (
                 Reason::ChooseValue {
-                    kind: mtg_contracts::kir::ValueKind::CreatureType,
+                    kind: mtg_core::ChooseValueKind::CreatureType,
                 },
                 Shape::Pick { slots, .. },
             ) => {
@@ -553,7 +553,7 @@ impl Strategy<'_> {
             // linked colour choice is.
             (
                 Reason::ChooseValue {
-                    kind: mtg_contracts::kir::ValueKind::Colors,
+                    kind: mtg_core::ChooseValueKind::Colors,
                 },
                 Shape::Pick { slots, .. },
             ) => {
@@ -571,10 +571,10 @@ impl Strategy<'_> {
             (
                 Reason::ChooseValue {
                     kind:
-                        mtg_contracts::kir::ValueKind::CounterKind
-                        | mtg_contracts::kir::ValueKind::CardType
-                        | mtg_contracts::kir::ValueKind::Instruction
-                        | mtg_contracts::kir::ValueKind::Vote,
+                        mtg_core::ChooseValueKind::CounterKind
+                        | mtg_core::ChooseValueKind::CardType
+                        | mtg_core::ChooseValueKind::Instruction
+                        | mtg_core::ChooseValueKind::Vote,
                 },
                 Shape::Pick { .. },
             ) => d.pick_one(d.candidates.first().ok_or("no value offered")?)?,
@@ -836,7 +836,7 @@ impl Strategy<'_> {
                 },
             ) => crate::mana_spend::pool_spend_answer(cost, pool)
                 .ok_or("cannot spend announced cost")?,
-            (Reason::Targets { specs }, Shape::Pick { slots, rules }) => {
+            (Reason::Targets { .. }, Shape::Pick { slots, rules }) => {
                 let (definition, program) =
                     self.target_program(o).ok_or("missing target program")?;
                 let mut picks = Vec::<Vec<u32>>::new();
@@ -846,7 +846,8 @@ impl Strategy<'_> {
                     let mtg_core::SlotRole::Target { spec } = slot.role else {
                         return Err("target slot without a spec".into());
                     };
-                    let spec = specs
+                    let spec = program
+                        .targets
                         .iter()
                         .find(|s| s.slot == spec)
                         .ok_or("missing target spec")?;
@@ -1100,14 +1101,11 @@ impl Strategy<'_> {
                             .find(|o| &o.handle == blocker_handle)
                             .ok_or("missing public blocker")?;
                         let bd = definition(self.catalog, blocker.values_oracle_id()).ok();
-                        let bd_keywords = blocker.keywords.as_slice();
                         let toughness = blocker
                             .characteristics
                             .as_ref()
-                            .or_else(|| bd.map(|d| &d.characteristics))
-                            .ok_or("missing public blocker characteristics")?
-                            .toughness
-                            .as_ref()
+                            .and_then(|c| c.toughness.as_ref())
+                            .or_else(|| bd.and_then(|d| d.characteristics.toughness.as_ref()))
                             .ok_or("missing blocker toughness")?;
                         for attacker in attackers {
                             if blocked.contains(attacker) {
@@ -1119,24 +1117,23 @@ impl Strategy<'_> {
                                 .find(|o| &o.handle == attacker)
                                 .ok_or("missing public attacker")?;
                             let ad = definition(self.catalog, a.values_oracle_id()).ok();
-                            let ad_keywords = a.keywords.as_slice();
                             let power = a
                                 .characteristics
                                 .as_ref()
-                                .or_else(|| ad.map(|d| &d.characteristics))
-                                .ok_or("missing public attacker characteristics")?
-                                .power
-                                .clone()
+                                .and_then(|c| c.power.clone())
+                                .or_else(|| ad.and_then(|d| d.characteristics.power.clone()))
                                 .unwrap_or_default()
                                 .max(Quantity::zero());
                             let mut marked = blocker.marked_damage.clone();
                             marked.add(&power);
                             let survives = marked < *toughness
                                 && (power == Quantity::zero()
-                                    || !ad_keywords
-                                        .contains(&mtg_contracts::KeywordAbility::Deathtouch));
+                                    || !a.has_keyword_ability(
+                                        mtg_contracts::KeywordAbility::Deathtouch,
+                                    ));
                             if survives
-                                || bd_keywords.contains(&mtg_contracts::KeywordAbility::Deathtouch)
+                                || blocker
+                                    .has_keyword_ability(mtg_contracts::KeywordAbility::Deathtouch)
                             {
                                 blocks.push((blocker_handle.clone(), attacker.clone()));
                                 blocked.push(attacker.clone());
@@ -1252,6 +1249,7 @@ impl Strategy<'_> {
                             .iter()
                             .find(|o| &o.handle == card)
                             .and_then(|o| o.faces.as_ref()?.active_face)
+                            .map(mtg_contracts::CardFace::from)
                             .unwrap_or(mtg_contracts::CardFace::Front);
                         game.is_some_and(|game| {
                             game.cast_cost_reduced_by_targets(v.viewer, card, face)

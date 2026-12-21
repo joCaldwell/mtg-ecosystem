@@ -15,7 +15,7 @@ pub struct ObjectDesignations {
     pub goaders: Vec<PlayerId>,
     /// CR 709.5c: the Room's unlocked doors, sorted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unlocked: Vec<mtg_contracts::kir::SplitHalf>,
+    pub unlocked: Vec<DoorHalf>,
 }
 
 impl ObjectDesignations {
@@ -43,7 +43,7 @@ impl ObjectDesignations {
             Prepared => self.prepared,
             RingBearer => self.ring_bearer,
             Goaded => !self.goaders.is_empty(),
-            Unlocked { half } => self.unlocked.contains(&half),
+            Unlocked { half } => self.unlocked.contains(&DoorHalf::from(half)),
         }
     }
     pub fn valid(&self, zone: Zone, seats: usize) -> bool {
@@ -59,22 +59,23 @@ impl ObjectDesignations {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCounter {
-    pub kind: mtg_contracts::kir::CounterKind,
+    pub kind: String,
     pub count: Quantity,
 }
 
-/// A CR 614.1c choice attached to one public battlefield incarnation.
+/// A CR 614.1c choice attached to one public battlefield incarnation (display form).
 #[mtg_de::via_value]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(tag = "chosen", rename_all = "snake_case", deny_unknown_fields)]
-pub enum EntrySelection {
+#[schemars(rename = "EntrySelection")]
+pub enum VisibleEntrySelection {
     Color {
-        color: mtg_contracts::Color,
+        color: Color,
     },
     CreatureType {
-        kind: mtg_contracts::kir::CreatureType,
+        kind: String,
     },
     Player {
         player: PlayerId,
@@ -85,22 +86,11 @@ pub enum EntrySelection {
     },
 }
 
-impl EntrySelection {
-    pub fn color(&self) -> Option<mtg_contracts::Color> {
-        match *self {
-            Self::Color { color } => Some(color),
-            _ => None,
-        }
-    }
-
-    /// CR 607.2d: the linked creature-type answer, as the value
-    /// [`mtg_contracts::kir::Pred::with_source_choice`] reads in.
-    pub fn chosen_type(&self) -> Option<mtg_contracts::kir::ChosenValue> {
-        match *self {
-            Self::CreatureType { kind } => {
-                Some(mtg_contracts::kir::ChosenValue::CreatureType { kind })
-            }
-            _ => None,
+impl VisibleEntrySelection {
+    pub fn color(&self) -> Option<Color> {
+        match self {
+            Self::Color { color } => Some(*color),
+            Self::CreatureType { .. } | Self::Player { .. } | Self::Anchor { .. } => None,
         }
     }
 }
@@ -110,13 +100,13 @@ impl EntrySelection {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleFaces {
-    pub layout: FaceLayout,
+    pub layout: ViewFaceLayout,
     pub front_name: String,
     /// The back face, inset Adventure or right split half (CR 709.3, 716.2).
     pub back_name: String,
     /// The selected face. A split card off the stack has both printed
     /// names and no single active half (CR 709.3b–4, 712.6, 716.3b).
-    pub active_face: Option<CardFace>,
+    pub active_face: Option<ViewCardFace>,
 }
 
 /// CR 702.143a, 716.3d: the designation an exiled card carries and the
@@ -125,7 +115,7 @@ pub struct VisibleFaces {
 #[serde(deny_unknown_fields)]
 pub struct VisibleExilePermission {
     pub player: PlayerId,
-    pub designation: mtg_contracts::ExileDesignation,
+    pub designation: VisibleExileDesignation,
     /// CR 702.143a: playable only on a turn after this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_turn: Option<u64>,
@@ -135,17 +125,17 @@ pub struct VisibleExilePermission {
 #[serde(deny_unknown_fields)]
 pub struct VisibleKeywordChanges {
     /// CR 613.1f, 707.2: current keywords absent from copiable values, sorted.
-    pub gained: Vec<KeywordAbility>,
+    pub gained: Vec<String>,
     /// CR 613.1f, 707.2: copiable keywords absent from current values, sorted.
-    pub lost: Vec<KeywordAbility>,
+    pub lost: Vec<String>,
     /// CR 702.16a, 613.1f, 707.2: current protection qualities absent from
-    /// copiable values. Face-down permanents have none.
+    /// copiable values (display text). Face-down permanents have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub gained_qualities: Vec<mtg_contracts::kir::Pred>,
+    pub gained_qualities: Vec<String>,
     /// CR 702.16a, 613.1f, 707.2: copiable protection qualities absent from
-    /// current values.
+    /// current values (display text).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub lost_qualities: Vec<mtg_contracts::kir::Pred>,
+    pub lost_qualities: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -166,7 +156,7 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub phased_out: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entry_selection: Option<EntrySelection>,
+    pub entry_selection: Option<VisibleEntrySelection>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub entered_this_turn: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -178,10 +168,10 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<H>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<KeywordAbility>,
-    /// CR 702.16a: non-color protection abilities on face-up battlefield objects.
+    pub keywords: Vec<String>,
+    /// CR 702.16a: non-color protection abilities on face-up battlefield objects (display text).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub protection_qualities: Vec<mtg_contracts::kir::Pred>,
+    pub protection_qualities: Vec<String>,
     /// CR 613.1f, 707.2: net keyword changes on a battlefield permanent.
     /// Absent when unchanged or in another zone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -205,17 +195,17 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     /// CR 707.9b: how the copy exceptions change the printed card
     /// `copied_oracle_id` names: card types added, supertypes removed and
     /// keywords added. Shown with `copied_oracle_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_exceptions: Option<VisibleCopyExceptions>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub copy_exceptions: Vec<mtg_contracts::kir::CopyException>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub restrictions: Vec<CreatureRestriction>,
+    pub restrictions: Vec<VisibleCreatureRestriction>,
     /// CR 602.5, 605.1a: the activated abilities of this battlefield
     /// permanent that a rule forbids activating now, for every player who
     /// could activate them. Absent means the server proved that no such rule
     /// applies, not that it was not computed. An object that is not
     /// published (or is off the battlefield) carries no proof either way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activation_ban: Option<mtg_contracts::kir::ActivationBan>,
+    pub activation_ban: Option<VisibleActivationBan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<VisibleToken>,
     #[serde(default, skip_serializing_if = "quantity_is_zero")]
@@ -229,7 +219,7 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub counters: Vec<VisibleCounter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub characteristics: Option<Characteristics>,
+    pub characteristics: Option<VisibleCharacteristics>,
     /// CR 201.2: the object's names, published with its identity. Empty for
     /// a face-down object or a card exiled face down, which
     /// have no name (CR 708.2a, 406.3a); absent when unpublished.
@@ -262,6 +252,11 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
 }
 
 impl<H, E> VisibleObject<H, E> {
+    pub fn has_keyword_ability(&self, keyword: mtg_contracts::KeywordAbility) -> bool {
+        let wire = keyword_wire(keyword);
+        self.keywords.iter().any(|k| k == &wire)
+    }
+
     pub fn can_remove_counters(&self, cost: &mtg_contracts::RemoveCounterCost) -> bool {
         self.counter_count(&cost.kind) >= *cost.amount.minimum()
     }
@@ -272,11 +267,13 @@ impl<H, E> VisibleObject<H, E> {
         match kind {
             CounterKind::PlusOnePlusOne => self.plus_one_counters.clone(),
             CounterKind::Loyalty => self.loyalty_counters.clone(),
-            _ => self
-                .counters
-                .iter()
-                .find(|c| &c.kind == kind)
-                .map_or_else(Quantity::zero, |c| c.count.clone()),
+            _ => {
+                let label = counter_kind_label(kind);
+                self.counters
+                    .iter()
+                    .find(|c| c.kind == label)
+                    .map_or_else(Quantity::zero, |c| c.count.clone())
+            }
         }
     }
 
@@ -404,7 +401,7 @@ pub struct VisibleEmblem {
 #[serde(deny_unknown_fields)]
 pub struct VisibleToken {
     pub name: String,
-    pub keywords: Vec<KeywordAbility>,
+    pub keywords: Vec<String>,
     /// CR 111.3, 605.4a, 613.1f: a face-up battlefield token without a
     /// copied card identity has active recipe text with no static abilities,
     /// triggers on tapping for mana, or mana abilities that read power or
@@ -416,8 +413,7 @@ pub struct VisibleToken {
     /// costs and output. Omitted means unproved. Read the object row
     /// for usability and the token identity for display.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "mtg_contracts::PredefinedToken")]
-    pub mana_template: Option<mtg_contracts::PredefinedToken>,
+    pub mana_template: Option<VisibleManaTemplate>,
     /// The printed card whose Related Card Objects list this recipe token
     /// (Scryfall `all_parts`, https://scryfall.com/docs/api/cards#related-card-objects),
     /// so a client can show that token printing. Omitted for a copy of a card
@@ -458,8 +454,8 @@ pub enum GainedAbilityLocation {
 #[schemars(rename = "VisibleGainedAbility")]
 pub struct VisibleGainedAbility {
     pub oracle_id: String,
-    #[serde(default, skip_serializing_if = "CardFace::is_front")]
-    pub face: CardFace,
+    #[serde(default, skip_serializing_if = "ViewCardFace::is_front")]
+    pub face: ViewCardFace,
     pub location: GainedAbilityLocation,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,

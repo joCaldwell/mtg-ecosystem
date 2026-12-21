@@ -304,12 +304,15 @@ fn resolution_payment_step(
         }
         (Answer::Pay { pay }, ResolutionPaymentStage::Spend) => {
             let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
+            let use_on = resolution_use(txn, &payment)?;
+            let restricted =
+                txn.resolve_restricted_spend(payment.payer, use_on.clone(), restricted)?;
             txn.validate_spending(
                 payment.payer,
                 &payment.cost,
-                resolution_use(txn, &payment)?,
+                use_on,
                 unrestricted,
-                restricted,
+                &restricted,
             )?;
             let (_, source_block, _) = txn.kernel_mana_requirement(payment.resume)?;
             let batch = txn.settle_resolution_cost(
@@ -319,7 +322,7 @@ fn resolution_payment_step(
                     player: payment.payer,
                     cost: payment.cost,
                     spending: unrestricted.clone(),
-                    restricted: restricted.to_vec(),
+                    restricted,
                 },
             )?;
             return txn.finish_kernel_payment(payment.resume, Some((&batch, payment.x)), true);

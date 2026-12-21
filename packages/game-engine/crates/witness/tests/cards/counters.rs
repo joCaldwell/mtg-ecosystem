@@ -36,7 +36,7 @@ fn black_suns_zenith_puts_x_minus_one_counters_on_each_creature() {
     assert!(g.observe_seat(0).view.objects.iter().any(|v| {
         v.counters
             == vec![VisibleCounter {
-                kind: CounterKind::MinusOneMinusOne,
+                kind: "-1/-1".into(),
                 count: 2.into(),
             }]
     }));

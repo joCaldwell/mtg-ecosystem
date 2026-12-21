@@ -72,7 +72,7 @@ impl RulesTxn {
     #[inline]
     pub(super) fn project_effect<
         H: for<'a> From<&'a publish::HandleId<b'e'>>,
-        O: for<'a> From<&'a publish::StoredObjectHandle>,
+        O: Clone + PartialEq + for<'a> From<&'a publish::StoredObjectHandle>,
     >(
         &self,
         viewer: PlayerId,
@@ -91,7 +91,7 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn visible_effects_from<
         H: for<'a> From<&'a publish::HandleId<b'e'>>,
-        O: for<'a> From<&'a publish::StoredObjectHandle>,
+        O: Clone + PartialEq + for<'a> From<&'a publish::StoredObjectHandle>,
     >(
         &self,
         viewer: PlayerId,
@@ -338,11 +338,11 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
         EffectKey::Delayed { .. } => return Err("a delayed trigger has no effect origin".into()),
     };
     Ok(VisibleEffectSource {
-        source: VisibleTarget {
+        source: Some(VisibleTarget {
             legal: None,
             announced,
             current: txn.object_handle_id(viewer, source).map(O::from).ok(),
-        },
+        }),
         // CR 708.2a, 708.5, 708.9: otherwise the stack view's answer for the
         // source. A face-down source names no card until it is turned face up
         // or leaves the battlefield.
@@ -376,7 +376,7 @@ fn visible_effect(
 
 fn project_effect<
     H: for<'a> From<&'a publish::HandleId<b'e'>>,
-    O: for<'a> From<&'a publish::StoredObjectHandle>,
+    O: Clone + PartialEq + for<'a> From<&'a publish::StoredObjectHandle>,
 >(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -384,79 +384,59 @@ fn project_effect<
 ) -> Result<VisibleEffect<H, O>, String> {
     let handle = H::from(txn.effect_handle_id(viewer, key)?);
     if let EffectKey::Delayed { creator, cursor } = *key {
-        let (controller, source, event, turn, members) =
+        let (controller, source, event, _turn, members) =
             txn.delayed_trigger_row(ResolutionTriggerKey { creator, cursor })?;
-        // CR 603.7c: the objects it will act on, as the seat's handles; one
-        // the seat has no handle for is left out.
-        let targets = members
+        let visible_members: Vec<(ObjectId, O)> = members
             .into_iter()
-            .filter_map(|member| txn.object_handle_id(viewer, member).ok())
-            .map(|id| VisibleTarget {
-                legal: None,
-                announced: O::from(id),
-                current: Some(O::from(id)),
+            .filter_map(|member| {
+                txn.object_handle_id(viewer, member)
+                    .ok()
+                    .map(|id| (member, O::from(id)))
             })
             .collect();
-        return Ok(VisibleEffect::DelayedTrigger {
+        let source_handle = source.and_then(|s| txn.object_handle_id(viewer, s).map(O::from).ok());
+        let oracle_id = source
+            .map(|s| txn.visible_ability_oracle_id(s).map(str::to_owned))
+            .transpose()?;
+        let text = txn
+            .trigger_source_label(
+                None,
+                EffectiveTriggerAbility::Followup { creator, cursor },
+                false,
+            )
+            .map(Into::into);
+        return Ok(display::build_delayed_effect(
+            txn,
+            viewer,
             handle,
             controller,
-            // CR 708.2a, 708.9: the stack row's answer for the source, its
-            // current handle only; a moved or emblem source shows none.
-            source: source
-                .and_then(|source| txn.object_handle_id(viewer, source).map(O::from).ok()),
-            oracle_id: source
-                .map(|source| txn.visible_ability_oracle_id(source).map(str::to_owned))
-                .transpose()?,
-            text: txn
-                .trigger_source_label(
-                    None,
-                    EffectiveTriggerAbility::Followup { creator, cursor },
-                    false,
-                )
-                .map(Into::into),
-            event: event.clone(),
-            turn,
-            targets,
-        });
+            source,
+            source_handle,
+            oracle_id,
+            text,
+            event,
+            &visible_members,
+        ));
     }
     let origin = txn.effect_origin_view(viewer, key)?;
     let EffectKey::Resolved { id } = key else {
         return Err("intrinsic prevention is visible on the damage occurrence".into());
     };
     let (e, pending) = txn.effect_row(*id).ok_or("missing effect row")?;
-    let duration = {
-        let turn = e.duration.turn;
-        let player = e.origin.controller;
-        match &e.duration.until {
-            Until::EndOfTurn => VisibleDuration::EndOfTurn { turn },
-            Until::EndOfCombat => VisibleDuration::EndOfCombat { turn },
-            Until::ControllerNextTurn => VisibleDuration::UntilTurnOf { player },
-            Until::EndOfControllerNextTurn => VisibleDuration::ThroughTurnOf { player, turn },
-            Until::ControllerNextStep { step } => VisibleDuration::UntilStepOf {
-                player,
-                step: *step,
-            },
-            Until::AsLongAs { cond } => VisibleDuration::AsLongAs {
-                cond: cond.clone(),
-                pending,
-            },
-            Until::Indefinite => VisibleDuration::Indefinite {},
+    let source_obj = txn.current(e.origin.source).ok().map(|o| o.id);
+    let target_view = |object: ObjectId| -> Result<(Option<ObjectId>, O), String> {
+        match txn.object_handle_id(viewer, object) {
+            Ok(id) => Ok((Some(object), O::from(id))),
+            Err(_) => {
+                let announced = e
+                    .target_handles
+                    .get(viewer.0 as usize)
+                    .ok_or("missing historical effect target")?;
+                Ok((None, O::from(announced)))
+            }
         }
     };
-    let target_view = |object| -> Result<VisibleTarget<O>, String> {
-        Ok(VisibleTarget {
-            legal: None,
-            announced: e
-                .target_handles
-                .get(viewer.0 as usize)
-                .ok_or("missing historical effect target")?
-                .into(),
-            current: txn.object_handle_id(viewer, object).map(O::from).ok(),
-        })
-    };
-    // Each member's view with its index in `targets`, so per-member data
-    // follows the member into this seat's order.
-    let set_views = |targets: &[ObjectId]| -> Result<Vec<(usize, VisibleTarget<O>)>, String> {
+    let set_views = |targets: &[ObjectId]| -> Result<Vec<(usize, Option<ObjectId>, O)>, String> {
         let mut members = targets
             .iter()
             .enumerate()
@@ -468,11 +448,6 @@ fn project_effect<
                 Ok((i, announced, object))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        // CR 115.1d, 608.2b: the direct executor visits announced members
-        // in order and drops illegal targets in place, whether from several
-        // slots or a variable occurrence's one. An unordered capture has no
-        // such order. Its historical handle keeps each member in place for
-        // this seat even after its current incarnation leaves.
         let announced_set = |node: &Node| {
             let node = match node {
                 Node::Choose {
@@ -505,251 +480,25 @@ fn project_effect<
         }
         Ok(members
             .into_iter()
-            .map(|(i, announced, object)| {
-                (
-                    i,
-                    VisibleTarget {
-                        legal: None,
-                        announced: announced.into(),
-                        current: txn.object_handle_id(viewer, object).map(O::from).ok(),
-                    },
-                )
-            })
+            .map(
+                |(i, announced, object)| match txn.object_handle_id(viewer, object) {
+                    Ok(id) => (i, Some(object), O::from(id)),
+                    Err(_) => (i, None, O::from(announced)),
+                },
+            )
             .collect())
     };
-    Ok(match &e.kind {
-        ResolvedEffectKind::Continuous {
-            targets, changes, ..
-        } => {
-            let (order, targets): (Vec<usize>, Vec<_>) = set_views(targets)?.into_iter().unzip();
-            // CR 611.2c: one delta per member, in this seat's member order.
-            let changes = changes
-                .iter()
-                .map(|change| match change {
-                    ResolvedChange::PowerToughness { deltas } => {
-                        Ok(ResolvedChange::PowerToughness {
-                            deltas: order
-                                .iter()
-                                .map(|&i| deltas.get(i).cloned().ok_or("missing member delta"))
-                                .collect::<Result<_, _>>()?,
-                        })
-                    }
-                    change => Ok(change.clone()),
-                })
-                .collect::<Result<_, String>>()?;
-            VisibleEffect::Continuous {
-                handle,
-                origin,
-                targets,
-                changes,
-                duration,
-            }
-        }
-        ResolvedEffectKind::CombatProhibition {
-            affects,
-            restriction,
-        } => {
-            use CombatProhibitionScope as S;
-            VisibleEffect::CombatProhibition {
-                handle,
-                origin,
-                affects: match affects {
-                    S::Target { target } => S::Target {
-                        target: target_view(*target)?,
-                    },
-                    S::Matching { filter } => S::Matching {
-                        filter: filter.clone(),
-                    },
-                },
-                restriction: *restriction,
-                duration,
-            }
-        }
-        ResolvedEffectKind::MoveReplacement {
-            affects,
-            from,
-            to,
-            instead,
-        } => VisibleEffect::MoveReplacement {
-            handle,
-            origin,
-            affects: match affects {
-                MoveSubject::Target { target } => MoveSubject::Target {
-                    target: set_views(std::slice::from_ref(target))?
-                        .pop()
-                        .ok_or("missing move replacement target")?
-                        .1,
-                },
-                MoveSubject::Matching { filter } => MoveSubject::Matching {
-                    filter: filter.clone(),
-                },
-                MoveSubject::Captured { objects, filter } => MoveSubject::Captured {
-                    objects: set_views(objects)?.into_iter().map(|(_, v)| v).collect(),
-                    filter: filter.clone(),
-                },
-            },
-            from: from.clone(),
-            to: to.clone(),
-            instead: instead.clone(),
-            duration,
-        },
-        ResolvedEffectKind::RegenerationShield { target } => VisibleEffect::RegenerationShield {
-            handle,
-            origin,
-            target: target_view(*target)?,
-            duration,
-        },
-        ResolvedEffectKind::ActivationProhibition { target, abilities } => {
-            VisibleEffect::ActivationProhibition {
-                handle,
-                origin,
-                target: target_view(*target)?,
-                abilities: *abilities,
-                duration,
-            }
-        }
-        ResolvedEffectKind::UntapSkip { target, next } => VisibleEffect::UntapSkip {
-            handle,
-            origin,
-            target: target_view(*target)?,
-            next: *next,
-            duration,
-        },
-        ResolvedEffectKind::Copy { target, values } => VisibleEffect::Copy {
-            handle,
-            origin,
-            target: target_view(*target)?,
-            copied_oracle_id: txn.copied_name(viewer, *target, values)?,
-            duration,
-        },
-
-        ResolvedEffectKind::PreventDamage {
-            kind,
-            to,
-            by,
-            remaining,
-            after,
-        } => VisibleEffect::PreventDamage {
-            after: after.clone(),
-            handle,
-            origin,
-            kind: *kind,
-            to_player: match to.as_deref() {
-                Some([TargetEntity::Player { player }]) => Some(*player),
-                _ => None,
-            },
-            to_players: to
-                .as_ref()
-                .filter(|targets| targets.len() != 1)
-                .map(|targets| {
-                    targets
-                        .iter()
-                        .filter_map(|target| match target {
-                            TargetEntity::Player { player } => Some(*player),
-                            _ => None,
-                        })
-                        .collect()
-                }),
-            to_object: match to.as_deref() {
-                Some([TargetEntity::Object { object }]) => Some(target_view(*object)?),
-                _ => None,
-            },
-            by_object: match by {
-                Some(damage_rules::PreventedSources::One { object }) => Some(target_view(*object)?),
-                _ => None,
-            },
-            by_filter: match by {
-                Some(damage_rules::PreventedSources::Matching { filter }) => Some(filter.clone()),
-                _ => None,
-            },
-            remaining: remaining.clone(),
-            duration,
-        },
-        ResolvedEffectKind::AdditionalLandPlays { count } => VisibleEffect::AdditionalLandPlays {
-            handle,
-            origin,
-            count: count.clone(),
-            duration,
-        },
-        ResolvedEffectKind::PlayerKeywords { players, keywords } => VisibleEffect::PlayerKeywords {
-            handle,
-            origin,
-            players: players.clone(),
-            keywords: keywords.clone(),
-            duration,
-        },
-        ResolvedEffectKind::MaximumHandSize { players, change } => VisibleEffect::MaximumHandSize {
-            handle,
-            origin,
-            players: players.clone(),
-            change: change.clone(),
-            duration,
-        },
-        ResolvedEffectKind::PlayerRestriction { players, action } => {
-            VisibleEffect::PlayerRestriction {
-                handle,
-                origin,
-                players: players.clone(),
-                action: action.clone(),
-                duration,
-            }
-        }
-        ResolvedEffectKind::SpellRule {
-            caster,
-            spells,
-            from,
-            next,
-            gives,
-            ..
-        } => VisibleEffect::SpellRule {
-            handle,
-            origin,
-            caster: *caster,
-            spells: (!spells.is_empty()).then(|| spells.clone()),
-            from: *from,
-            next: *next,
-            gives: match gives {
-                SpellGift::Trigger { step } => mtg_contracts::kir::SpellRuleGift::Trigger {
-                    ability: ability_layers::spell_rule_trigger(
-                        txn.face_definition(e.origin.face_key())?,
-                        *step,
-                    )?
-                    .clone(),
-                },
-                SpellGift::CantBeCountered => mtg_contracts::kir::SpellRuleGift::CantBeCountered,
-                SpellGift::TapPayment { keyword } => {
-                    mtg_contracts::kir::SpellRuleGift::TapPayment { keyword: *keyword }
-                }
-            },
-            duration,
-        },
-        ResolvedEffectKind::DamageCantBePrevented { kind } => {
-            VisibleEffect::DamageCantBePrevented {
-                handle,
-                origin,
-                kind: *kind,
-                duration,
-            }
-        }
-        ResolvedEffectKind::PlayPermission {
-            zone,
-            objects,
-            filter,
-            action,
-            ..
-        } => VisibleEffect::PlayPermission {
-            handle,
-            origin,
-            targets: set_views(objects)?
-                .into_iter()
-                .map(|(_, view)| view)
-                .collect(),
-            zone: *zone,
-            filter: filter.clone(),
-            action: *action,
-            duration,
-        },
-    })
+    display::build_resolved_effect(
+        txn,
+        viewer,
+        handle,
+        origin,
+        source_obj,
+        e,
+        pending,
+        &target_view,
+        &set_views,
+    )
 }
 
 #[cfg(feature = "testkit")]
@@ -759,7 +508,7 @@ fn visible_effects(txn: &RulesTxn, viewer: PlayerId) -> Result<Vec<VisibleEffect
 
 fn visible_effects_from<
     H: for<'a> From<&'a publish::HandleId<b'e'>>,
-    O: for<'a> From<&'a publish::StoredObjectHandle>,
+    O: Clone + PartialEq + for<'a> From<&'a publish::StoredObjectHandle>,
 >(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -873,7 +622,7 @@ fn visible_damage_effect_candidate(
             })
             .ok_or("missing damage handle")?,
         kind,
-        effect_source: origin.source,
+        effect_source: origin.source.ok_or("missing effect source")?,
         effect_controller: origin.controller,
         damage_source: VisibleTarget {
             legal: None,
