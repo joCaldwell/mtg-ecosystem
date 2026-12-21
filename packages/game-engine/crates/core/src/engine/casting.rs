@@ -824,7 +824,7 @@ fn priority_spell_with_grant(
 /// CR 601.2f, 601.3e: `object` cast by `player` as `face`, read with the
 /// values it would have on the stack, which a cast prohibition and the
 /// proposal checks see.
-fn proposal_values<'a>(
+pub(super) fn proposal_values<'a>(
     txn: &RulesTxn,
     object: &Object,
     face: CardFace,
