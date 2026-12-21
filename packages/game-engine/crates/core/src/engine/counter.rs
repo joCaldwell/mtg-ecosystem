@@ -206,7 +206,8 @@ fn validate_counter_outcome(
                     .kind
                     .event_binding()
                     .ok()?
-                    .captured_object_at_match(*role),
+                    .captured_object_at_match(*role)
+                    .ok()?,
                 _ => None,
             };
             // CR 122.5, 608.2d: a fixed move has its one bound recipient.

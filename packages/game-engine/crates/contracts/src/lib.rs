@@ -88,7 +88,7 @@ pub use remembered::RememberedFact;
 pub(crate) use spell::modal_programs;
 pub use spell::{
     BUYBACK_COST, ConditionalModeCount, DASH_COST, DISTURB_COST, ESCAPE_COST, EVOKE_COST,
-    EscapeCost, KICKER_COST, ModalCountCondition, ModalSpell, ModeCost, OVERLOAD_COST,
+    EscapeCost, KICKER_COST, MUTATE_COST, ModalCountCondition, ModalSpell, ModeCost, OVERLOAD_COST,
     OptionalCostDeclaration, PRINTED_ALTERNATIVE_COST, PermanentCompletion, SPECTACLE_COST,
     SQUAD_COST, SpellProgram, SpellResolution, SpellTiming,
 };

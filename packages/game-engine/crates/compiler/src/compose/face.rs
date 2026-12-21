@@ -217,13 +217,19 @@ pub(super) fn compose_face(
             "keyword:mode-cost:missing-modal-spell",
         ));
     }
-    if definition
+    match definition
         .alternative_cost
         .as_ref()
-        .is_some_and(|cost| cost.identity == mtg_contracts::OVERLOAD_COST)
+        .map(|cost| cost.identity.as_str())
     {
-        definition.alternative_spell =
-            Some(alternate_spell::replace_target_with_each(&definition)?);
+        Some(mtg_contracts::OVERLOAD_COST) => {
+            definition.alternative_spell =
+                Some(alternate_spell::replace_target_with_each(&definition)?);
+        }
+        Some(mtg_contracts::MUTATE_COST) => {
+            definition.alternative_spell = definition.spell.as_ref().map(SpellProgram::mutating);
+        }
+        _ => {}
     }
     // Checked once every block lowered, so a block that fails keeps its own
     // first blocker.

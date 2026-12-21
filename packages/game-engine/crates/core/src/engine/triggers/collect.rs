@@ -153,16 +153,21 @@ fn tap_observed(txn: &RulesTxn) -> Result<bool, String> {
         if !object.present_on_battlefield() && !matches!(object.zone, Zone::Graveyard { .. }) {
             continue;
         }
-        for (_, ability) in txn.object_triggered_abilities(object.id)? {
-            if ability.condition.event_alternatives().any(|pattern| {
-                matches!(
-                    pattern,
-                    EventPattern::BecomesTapped {
-                        activator: None,
-                        ..
-                    }
-                )
-            }) {
+        for held in txn.object_triggered_abilities(object.id)? {
+            if held
+                .definition
+                .condition
+                .event_alternatives()
+                .any(|pattern| {
+                    matches!(
+                        pattern,
+                        EventPattern::BecomesTapped {
+                            activator: None,
+                            ..
+                        }
+                    )
+                })
+            {
                 return Ok(true);
             }
         }
@@ -181,8 +186,8 @@ fn source_status_witness(
         && txn
             .object_triggered_abilities(object)?
             .into_iter()
-            .any(|(_, ability)| {
-                ability
+            .any(|held| {
+                held.definition
                     .condition
                     .event_alternatives()
                     .any(|pattern| matches!(pattern, EventPattern::BecomesStatus {status:expected,..} if *expected==status))
@@ -199,6 +204,7 @@ fn actual_witness(actual: &Actual) -> Option<TriggerEventWitness> {
             member: actual.id.clone(),
             change: change.clone(),
             card: None,
+            part: None,
         }),
         Some(Facet::LeftGame {
             object,
@@ -469,6 +475,11 @@ fn collect_triggers(
                 .source_status_witness(mtg_contracts::kir::ObjectStatus::FaceUp, *object)?
                 .into_iter()
                 .collect(),
+            // CR 702.140d: every component's ability triggers.
+            ProposedEvent::Mutate { object, .. } => txn
+                .source_status_witness(mtg_contracts::kir::ObjectStatus::Mutated, *object)?
+                .into_iter()
+                .collect(),
             // CR 603.10: read the grant after the new level takes effect.
             ProposedEvent::SetClassLevel { object, level } => txn
                 .source_status_witness(
@@ -584,7 +595,13 @@ fn collect_triggers(
         }
         // Creation, entry and movement match their facets, never the
         // outcome or batch cause.
-        witnesses.extend(members.iter().filter_map(RulesTxn::actual_witness));
+        // CR 731.3: a merged permanent leaves once, and each of its cards is
+        // put into a graveyard.
+        for whole in members.iter().filter_map(RulesTxn::actual_witness) {
+            let parts = whole.parts();
+            witnesses.push(whole);
+            witnesses.extend(parts.into_iter().filter(|w| w.involves_graveyard()));
+        }
         // CR 709.5h: a Room entering with a door unlocked unlocks it then;
         // phasing in is no move and unlocks nothing.
         for member in members {
@@ -955,7 +972,10 @@ fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Resu
             };
             let binding = txn.followup_event_binding(&witness)?;
             txn.enqueue_trigger(
-                EffectiveTriggerAbility::Intrinsic { index: ability },
+                (
+                    EffectiveTriggerAbility::Intrinsic { index: ability },
+                    Some(key),
+                ),
                 cast.caster.into(),
                 Some(facts),
                 None,

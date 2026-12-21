@@ -1007,8 +1007,9 @@ fn validate_battlefield_result(
                 for object in &result.objects {
                     if !earlier.is_some_and(|prior| {
                         prior.objects.iter().any(|member| {
-                            member.destination == Some(Zone::Exile)
-                                && member.successor == Some(object.prior)
+                            member.arrivals().any(|part| {
+                                part.destination == Zone::Exile && part.successor == object.prior
+                            })
                         })
                     }) {
                         return Err("return outside its exiled result".into());
@@ -1016,9 +1017,19 @@ fn validate_battlefield_result(
                 }
             }
             SetExpr::One {
-                object: Ref::Target { .. } | Ref::Source | Ref::EventObject { .. },
+                object: object @ (Ref::Target { .. } | Ref::Source | Ref::EventObject { .. }),
             } => {
-                if count > 1 {
+                // CR 731.3c: an event may name a merged permanent's cards.
+                let named = match object {
+                    Ref::EventObject { role } => txn
+                        .entry(txn.kernel_root()?.stack_id)?
+                        .kind
+                        .event_binding()?
+                        .captured_objects_at_match(*role)
+                        .len(),
+                    _ => 1,
+                };
+                if count > named.max(1) {
                     return Err("multiple arrivals for one move".into());
                 }
             }
@@ -1271,6 +1282,11 @@ fn validate_result(
                     (false, None) => false,
                     _ => true,
                 }
+                || object.components.iter().any(|part| {
+                    part.successor.card != part.previous.card
+                        || part.previous.incarnation.checked_add(1)
+                            != Some(part.successor.incarnation)
+                })
                 || !rules.cards.contains_key(&object.prior.card)
         })
     {

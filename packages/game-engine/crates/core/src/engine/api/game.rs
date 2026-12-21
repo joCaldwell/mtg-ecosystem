@@ -194,6 +194,7 @@ impl RulesTxn {
                         face_down: None,
                         copy: None,
                         copy_ends: None,
+                        merged: Vec::new(),
                         marked_damage: Quantity::zero(),
                         deathtouch_damage: false,
                         exile_on_leave: false,

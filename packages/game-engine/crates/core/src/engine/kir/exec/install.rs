@@ -195,7 +195,7 @@ fn installed_rule_kinds(
                     .entry(frame.stack_id)?
                     .kind
                     .event_binding()?
-                    .live_object(txn, *role)
+                    .live_object(txn, *role)?
                     .into_iter()
                     .collect(),
                 _ => return Err("unaudited untap skip scope".into()),

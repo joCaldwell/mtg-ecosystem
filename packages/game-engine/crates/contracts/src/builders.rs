@@ -270,6 +270,39 @@ impl SpellProgram {
     pub fn permanent(timing: SpellTiming) -> Self {
         Self::instructions(timing).with_resolution(SpellResolution::Permanent)
     }
+    /// CR 702.140a: this creature spell cast for its mutate cost, targeting a
+    /// non-Human creature with the same owner as the spell.
+    pub fn mutating(&self) -> Self {
+        self.clone()
+            .with_resolution(SpellResolution::Merge)
+            .with_targets([TargetSpec {
+                slot: 0,
+                mode: None,
+                selection_id: MUTATE_COST.into(),
+                chooser: Chooser::Controller,
+                stage: EvaluationStage::Announcement,
+                domain: TargetDomain::BattlefieldPermanent,
+                announcement: TargetAnnouncement::default(),
+                filter: Some(PermanentFilter {
+                    types: vec![CardKind::Creature],
+                    non_types: vec![],
+                    non_colors: vec![],
+                    opponent: false,
+                    tapped: false,
+                    power: None,
+                    predicate: Some(kir::Pred(vec![
+                        kir::Atom::NotSubtype {
+                            subtype: "Human".into(),
+                        },
+                        kir::Atom::OwnedBy {
+                            player: kir::PlayerExpr::OwnerOf {
+                                object: kir::Ref::Source,
+                            },
+                        },
+                    ])),
+                }),
+            }])
+    }
     pub fn with_resolution(mut self, resolution: SpellResolution) -> Self {
         self.resolution = resolution;
         self
