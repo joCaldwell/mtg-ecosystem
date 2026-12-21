@@ -38,10 +38,9 @@ const ast = ts.createSourceFile('controls.ts', controls, ts.ScriptTarget.Latest,
 function variants(definitions, name, tag) {
   return definitions[name].oneOf.map(row=>row.properties[tag].const).sort();
 }
-const {definitions: visible}=schema.resume;
-const {definitions: command}=schema.command;
-const shapes=variants(visible,'Shape','shape');
-const answers=variants(command,'Answer','answer');
+const defs = schema.$defs;
+const shapes = variants(defs, 'Shape', 'shape');
+const answers = variants(defs, 'Answer', 'answer');
 for (const fn of ['decisionSurface', 'answerFor']) {
   const declaration = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === fn);
   const dispatch = declaration?.body.statements.find((node) => ts.isSwitchStatement(node));

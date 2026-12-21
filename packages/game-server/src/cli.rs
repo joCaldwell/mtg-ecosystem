@@ -31,24 +31,7 @@ fn read_private<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String
 fn schema() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "{}",
-        serde_json::to_string_pretty(&serde_json::json!({
-            "protocol_version": crate::protocol::PROTOCOL_VERSION,
-            "routes": crate::protocol::ROUTES,
-            "command": crate::protocol::command_schema(),
-            "stream": crate::protocol::stream_schema(),
-            "submission": crate::protocol::submission_schema(),
-            "execution": crate::protocol::execution_schema(),
-            "manifest": crate::protocol::manifest_schema(),
-            "resume": crate::protocol::resume_schema(),
-            "draft_check_request": crate::protocol::draft_check_request_schema(),
-            "draft_check": crate::protocol::draft_check_schema(),
-            "payment_advice_request": crate::protocol::payment_advice_request_schema(),
-            "payment_advice": crate::protocol::payment_advice_schema(),
-            "autopilot_request": crate::protocol::autopilot_request_schema(),
-            "autopilot": crate::protocol::autopilot_schema(),
-            "presentation_descriptor": crate::protocol::presentation_descriptor_schema(),
-            "client_config": crate::protocol::client_config_schema(),
-        }))?
+        serde_json::to_string_pretty(&crate::protocol::protocol_schema())?
     );
     Ok(())
 }

@@ -8,6 +8,7 @@ import ts from 'typescript';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { checkSdkQualification } from './check-sdk-qualification.mjs';
+import { protocolRootSchema } from '../../game-server/sdk/scripts/protocol-schema.mjs';
 
 const sdkBuildScript = fileURLToPath(new URL('../../game-server/sdk/scripts/build.mjs', import.meta.url));
 if (spawnSync(process.execPath, [sdkBuildScript], { stdio: ['ignore', 'ignore', 'inherit'] }).status !== 0) process.exit(1);
@@ -36,7 +37,7 @@ for (const [name, maximum] of [['uint8', 255], ['uint32', 4_294_967_295], ['uint
   ajv.addFormat(name, { type: 'number', validate: number => Number.isSafeInteger(number) && number >= 0 && number <= maximum });
 }
 if (!ajv.validate(presentationSchema, presentation)) throw new Error('Producer presentation schema rejected fixture');
-if (!ajv.validate(protocol.resume, opening.resume)) throw new Error('Native resume schema rejected fixture');
+if (!ajv.validate(protocolRootSchema(protocol, 'resume'), opening.resume)) throw new Error('Native resume schema rejected fixture');
 if (opening.resume.catalog_sha256 !== presentation.catalog_sha256 || presentation.catalog_sha256 !== pins.catalog_sha256) throw new Error('Fixture catalog binding mismatch');
 if (opening.resume.viewer !== 0 || opening.resume.state.status !== 'available' || opening.resume.state.observation.view.viewer !== opening.resume.viewer) throw new Error('Expected source-qualified seat-zero observation');
 const declaration = await compile(presentationSchema, 'PresentationArtifact', {

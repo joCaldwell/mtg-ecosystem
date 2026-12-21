@@ -2,7 +2,7 @@
 // what changed since its previous view, plus the full view's digest
 // (game-server/src/protocol.rs `Publication::ViewChanged`). These rebuild
 // the full view and check it; a mismatch means "read a full view".
-import type { Observation, StreamEntry, StreamPage, ViewChanges, VisibleObject, VisibleTableEvent } from '../generated/stream.js';
+import type { Observation, StreamEntry, StreamPage, ViewChanges, VisibleObject, VisibleTableEvent } from '../generated/protocol-types.js';
 import { ProtocolError } from './validation.ts';
 
 /** The consumer's view does not lead to the host's: read a full view (resume). */
