@@ -120,7 +120,7 @@ fn load_player(
     Ok(())
 }
 
-/// CR 708.2, 712.8: which face of its card a permanent shows.
+/// CR 702.146b, 708.2, 712.10: which face of its card a permanent shows.
 fn load_face(txn: &mut RulesTxn, card: CardId, facts: &BoardPermanent) -> Result<(), String> {
     let back_up = facts.back_face && enters_back_up(txn.physical_definition(card)?);
     let object = object_mut(txn, card)?;
