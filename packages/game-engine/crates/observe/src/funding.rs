@@ -41,7 +41,7 @@ pub fn intrinsic_supply(
             || !ch.has_type(CardKind::Land)
             || ch.has_type(CardKind::Creature)
                 && !object.attack_ready
-                && !object.keywords.contains(&KeywordAbility::Haste)
+                && !object.has_keyword_ability(KeywordAbility::Haste)
         {
             continue;
         }

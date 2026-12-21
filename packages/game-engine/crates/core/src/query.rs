@@ -13,7 +13,10 @@
 //! yields [`Tri::Unknown`], never a guess, and nothing here reaches rules
 //! state. Target legality additionally needs hexproof, shroud, protection, a
 //! required filter and per-ability restrictions, which stay with the core.
+mod granted;
 pub(crate) mod production;
+pub(crate) use granted::ability_at;
+pub use granted::{GrantedRef, granted_ability};
 
 use crate::{PermittedView, PlayerId, PlayerStatus, VisibleObject, Zone};
 use mtg_contracts::kir::{
@@ -894,15 +897,16 @@ pub fn stack_object_matches_predicate(
 /// use [`in_view`] to supply them.
 impl ObjectFacts for VisibleObject {
     fn counters(&self, kind: Option<&CounterKind>) -> Option<Quantity> {
-        (self.zone == Zone::Battlefield).then(|| {
-            counter_balance(
-                kind,
-                &self.plus_one_counters,
-                &self.loyalty_counters,
-                self.counters
-                    .iter()
-                    .map(|stack| (&stack.kind, &stack.count)),
-            )
+        (self.zone == Zone::Battlefield).then(|| match kind {
+            Some(kind) => self.counter_count(kind),
+            None => {
+                let mut total = self.plus_one_counters.clone();
+                total.add(&self.loyalty_counters);
+                for stack in &self.counters {
+                    total.add(&stack.count);
+                }
+                total
+            }
         })
     }
 
@@ -938,21 +942,30 @@ impl ObjectFacts for VisibleObject {
     // A permitted view publishes a derived record. The copiable facts queried
     // from it are the mana value and the types of cards off the battlefield.
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
-        self.characteristics.as_ref().map(Cow::Borrowed)
+        self.characteristics
+            .as_ref()
+            .map(|c| Cow::Owned(c.to_characteristics()))
     }
     fn structural(&self) -> Option<Cow<'_, Characteristics>> {
-        self.characteristics.as_ref().map(Cow::Borrowed)
+        self.characteristics
+            .as_ref()
+            .map(|c| Cow::Owned(c.to_characteristics()))
     }
     fn current(&self) -> Option<Cow<'_, Characteristics>> {
-        self.characteristics.as_ref().map(Cow::Borrowed)
+        self.characteristics
+            .as_ref()
+            .map(|c| Cow::Owned(c.to_characteristics()))
     }
     fn derived(&self) -> Option<Cow<'_, Characteristics>> {
-        self.characteristics.as_ref().map(Cow::Borrowed)
+        self.characteristics
+            .as_ref()
+            .map(|c| Cow::Owned(c.to_characteristics()))
     }
     // Publication lists all keywords on phased-in creatures and the three
     // protection/targetability keywords on other visible permanents.
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
-        if self.keywords.contains(&keyword) {
+        let wire = mtg_view::keyword_wire(keyword);
+        if self.keywords.contains(&wire) {
             return Tri::Yes;
         }
         let published = present(self)

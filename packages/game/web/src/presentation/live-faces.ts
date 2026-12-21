@@ -1,6 +1,5 @@
 import { counterBadge, EXILED_FACE_DOWN, facePair } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayDoor, PlayFace } from '@multiverse/game-ui';
-import { counterName } from './counter-name.ts';
 import { protectionText } from './live-effects.ts';
 import { departedToken, printedFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleObject } from './live-printings.ts';
 
@@ -21,9 +20,6 @@ export const cardTypes = (c: NonNullable<VisibleObject['characteristics']>) =>
   [c.kind, ...(c.additional_types ?? [])].sort((a, b) => TYPE_ORDER.indexOf(a) - TYPE_ORDER.indexOf(b));
 
 export const COLOR_WORDS: Record<string, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
-const RESTRICTION_WORDS: Record<string, string> = {
-  cant_attack: "Can't attack", cant_block: "Can't block", cant_be_blocked: "Can't be blocked", cant_attack_or_block: "Can't attack or block",
-};
 
 /** Core's lines for the abilities an object was granted (CR 113.10a); null
  * while any lacks one. Identical lines (two grantors of one name) show once, counted. */
@@ -41,13 +37,13 @@ export function objectState(object: VisibleObject, name: (player: number) => str
   const gained = keywordText([...object.keyword_changes?.gained ?? [], ...(qualities.length ? [protectionText(qualities)] : [])]);
   // Core's granting lines; a count by kind while any lacks one.
   const lines = grantLines(object), granted = new Map<string, number>();
-  if (!lines) for (const grant of object.granted_abilities ?? []) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
+  if (!lines) for (const grant of object.granted_abilities ?? []) granted.set(grant.kind, (granted.get(grant.kind) ?? 0) + 1);
   const choice = object.entry_selection;
   return [
     gained ? `Gained: ${gained}` : null,
     ...(lines ?? []),
     granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
-    ...(object.restrictions ?? []).map((restriction) => RESTRICTION_WORDS[restriction] ?? words(restriction)),
+    ...(object.restrictions ?? []).map((restriction) => restriction.label),
     object.activation_ban === 'all' ? "Its activated abilities can't be activated"
       : object.activation_ban === 'non_mana' ? "Its non-mana activated abilities can't be activated" : null,
     !choice ? null : choice.chosen === 'color' ? `Chosen color: ${COLOR_WORDS[choice.color] ?? choice.color}`
@@ -61,19 +57,18 @@ export function objectState(object: VisibleObject, name: (player: number) => str
  * `counters`. A planeswalker's loyalty badge is its current loyalty (CR 306.5b). */
 export function counters(object: VisibleObject): PlayBadge[] {
   const own = [
-    { kind: { counter: 'plus_one_plus_one' as const }, count: object.plus_one_counters ?? '0' },
-    { kind: { counter: 'loyalty' as const }, count: object.loyalty_counters ?? '0' },
+    { kind: '+1/+1', count: object.plus_one_counters ?? '0' },
+    { kind: 'loyalty', count: object.loyalty_counters ?? '0' },
   ];
-  const dedicated = (counter: string) => own.some((o) => o.kind.counter === counter);
-  return [...own, ...(object.counters ?? []).filter((counter) => !dedicated(counter.kind.counter))].filter((counter) => counter.count !== '0').map((counter) => {
+  const dedicated = (counter: string) => own.some((o) => o.kind === counter);
+  return [...own, ...(object.counters ?? []).filter((counter) => !dedicated(counter.kind))].filter((counter) => counter.count !== '0').map((counter) => {
     const kind = counter.kind;
-    if (kind.counter === 'plus_one_plus_one') return counterBadge('p1p1', '+1/+1', counter.count);
-    if (kind.counter === 'minus_one_minus_one') return counterBadge('m1m1', '−1/−1', counter.count);
-    if (kind.counter === 'loyalty') return counterBadge('loyalty', 'Loyalty', counter.count);
-    if (kind.counter === 'shield') return counterBadge('shield', 'Shield', counter.count);
-    const name = counterName(kind);
-    const label = name[0]!.toUpperCase() + name.slice(1);
-    return counterBadge(kind.counter === 'named' ? kind.name : JSON.stringify(kind), label, counter.count);
+    if (kind === '+1/+1') return counterBadge('p1p1', '+1/+1', counter.count);
+    if (kind === '-1/-1') return counterBadge('m1m1', '−1/−1', counter.count);
+    if (kind === 'loyalty') return counterBadge('loyalty', 'Loyalty', counter.count);
+    if (kind === 'shield') return counterBadge('shield', 'Shield', counter.count);
+    const label = kind[0]!.toUpperCase() + kind.slice(1);
+    return counterBadge(kind, label, counter.count);
   });
 }
 
@@ -153,7 +148,7 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
     : card?.faces.length === 1 ? card.faces[0] : named?.length === 1 ? named[0] : undefined;
   // CR 707.9b: colours a copy exception sets (eternalize, embalm) are not
   // the printing's: the face carries them as an indicator, as they are now.
-  const set = object.copy_exceptions?.flatMap((e) => e.exception === 'colors' ? [e.colors] : [])[0];
+  const set = object.copy_exceptions?.recolored?.length ? object.copy_exceptions.recolored : undefined;
   const recolored = set ? c?.colors ?? set : [];
   const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
     // The host's token name is not the copied face's once it turns over or copies something else.
@@ -161,8 +156,8 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
     image: f.image_url ? images(f.image_url, object.zone.zone) : null,
     // CR 707.9b: the face a copy shows is worded from its published
     // characteristics once exceptions change them, mana cost included.
-    manaCost: object.copy_exceptions?.some((e) => e.exception === 'no_mana_cost') ? null : f.mana_cost ?? null,
-    typeLine: own && typeLine && object.copy_exceptions?.length ? typeLine
+    manaCost: object.copy_exceptions?.no_mana_cost ? null : f.mana_cost ?? null,
+    typeLine: own && typeLine && object.copy_exceptions ? typeLine
       : f.type_line ? exceptedTypeLine(f.type_line, object.copy_exceptions) : own ? typeLine : null,
     text: f.oracle_text != null ? exceptedText(f.oracle_text, object.copy_exceptions) : null,
     stats: own ? stats : null,
@@ -204,15 +199,15 @@ const spelled = (word: string) => word[0]!.toUpperCase() + word.slice(1).replace
  * supertypes removed, card types added before the others, subtypes added
  * after them. */
 function exceptedTypeLine(line: string, exceptions: CopyExceptions): string {
+  if (!exceptions) return line;
   const [types = '', ...rest] = line.split(' — ');
   let words = types.split(' ');
   const subtypes = rest.join(' — ').split(' ').filter(Boolean);
-  for (const e of exceptions ?? []) {
-    if (e.exception === 'subtypes') subtypes.push(...e.add.filter((s) => !subtypes.includes(s)));
-    if (e.exception !== 'types') continue;
-    const removed = new Set((e.remove_supertypes ?? []).map(spelled));
-    words = words.filter((w) => !removed.has(w));
-    const added = (e.add ?? []).map(spelled).filter((w) => !words.includes(w));
+  for (const s of exceptions.added_subtypes ?? []) if (!subtypes.includes(s)) subtypes.push(s);
+  const removed = new Set((exceptions.removed_supertypes ?? []).map(spelled));
+  words = words.filter((w) => !removed.has(w));
+  const added = (exceptions.added_types ?? []).map(spelled).filter((w) => !words.includes(w));
+  if (added.length) {
     const at = words.findIndex((w) => !SUPERTYPES.has(w) && w !== 'Kindred');
     words.splice(at < 0 ? words.length : at, 0, ...added);
   }
@@ -221,6 +216,6 @@ function exceptedTypeLine(line: string, exceptions: CopyExceptions): string {
 
 /** CR 707.9a: the copied card's text and the keywords its exceptions add. */
 function exceptedText(text: string, exceptions: CopyExceptions): string {
-  const added = (exceptions ?? []).flatMap((e) => e.exception === 'keywords' ? e.keywords.map(spelled) : []);
+  const added = (exceptions?.added_keywords ?? []).map(spelled);
   return added.length ? [text, ...added].filter(Boolean).join('\n') : text;
 }

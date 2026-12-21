@@ -3,17 +3,16 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{Planner, Source, Work, active_face, departure_stable, object_rows};
 use crate::query::production::{
-    BoardReads, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
-    triggers_on_mana_tap,
+    BoardReads, damage_moves_counters, mana_reads_pt, static_interference, triggers_on_mana_tap,
 };
-use mtg_contracts::kir::{Change, GrantedAbility, PlayerAction, StaticEffect};
+use mtg_contracts::kir::{Change, GrantedAbility, StaticEffect};
 use mtg_contracts::{
     CardKind, Catalog, Color, CostTerm, Definition, FunctioningZone, ManaProduction, Quantity,
 };
 use mtg_view::{
     Action, Answer, Candidate, ManaEffect, ManaSource, ObjectHandle, Observation, PayAnswer,
     PayStep, PaymentAnchor, PermittedView, Reason, Shape, TapPick, TapSymbol, VisibleAbility,
-    VisibleEffect, VisibleObject, VisibleStackEntry, Zone,
+    VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -190,7 +189,7 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
                 taps: true,
                 sacrifices: false,
                 scoped: true,
-                payer: Some((payer.candidate, pay.via)),
+                payer: Some((payer.candidate, pay.via.into())),
                 stable_after_departure: true,
                 tap_other: None,
                 amount: 1.into(),
@@ -448,7 +447,7 @@ fn source<'a>(
     // only sources whose every mana ability ignores them keep their rows.
     let printed = object_rows(catalog, object).and_then(|rows| rows.mana());
     let stable_after_departure = !(object.granted_abilities.iter())
-        .any(|granted| matches!(granted.ability, GrantedAbility::Mana(_)))
+        .any(|granted| granted.kind == mtg_view::GrantedAbilityKind::Mana)
         && printed.is_some_and(|abilities| abilities.iter().all(departure_stable));
     let mut rows = Vec::new();
     'options: for (option, offered) in (0u32..).zip(&offer.options) {
@@ -564,62 +563,15 @@ fn stable_production(
         }
         for grant in &object.granted_abilities {
             work.charge(1)?;
-            match &grant.ability {
-                GrantedAbility::Triggered(ability)
-                    if triggers_on_mana_tap(ability, |steps| work.charge(steps))? =>
-                {
-                    return Some(false);
-                }
-                GrantedAbility::Triggered(_)
-                | GrantedAbility::Mana(_)
-                | GrantedAbility::Activated(_) => {}
+            if grant.mana_tap_trigger {
+                return Some(false);
             }
         }
     }
     for effect in &view.effects {
         work.charge(1)?;
-        match effect {
-            // The offered options already read the current characteristics.
-            VisibleEffect::Continuous { .. } | VisibleEffect::Copy { .. } => {}
-            // CR 602.5, 109.2: a resolved player rule that bans activating
-            // abilities of described permanents reads them live, as each
-            // activation begins; its ban is published on each source
-            // (`activation_ban`) and holds while the description reads only
-            // what a tap can't change.
-            VisibleEffect::PlayerRestriction {
-                action:
-                    PlayerAction::Activate {
-                        sources: Some(filter),
-                        ..
-                    },
-                ..
-            } => {
-                work.charge(filter.0.len())?;
-                if !tap_stable(filter, board.counters_move) {
-                    return Some(false);
-                }
-            }
-            // CR 101.2, 119.8: any other resolved player rule reads no
-            // object state a tap changes; each life payment it forbids is
-            // already unoffered. A resolved activation ban is fixed to one
-            // incarnation and published on it (`activation_ban`). A spell
-            // grant reads each spell as it is cast, not a tapped object. An
-            // untap skip is read only at the untap step (CR 502.3).
-            VisibleEffect::RegenerationShield { .. }
-            | VisibleEffect::UntapSkip { .. }
-            | VisibleEffect::SpellRule { .. }
-            | VisibleEffect::ActivationProhibition { .. }
-            | VisibleEffect::MoveReplacement { .. }
-            | VisibleEffect::CombatProhibition { .. }
-            | VisibleEffect::PreventDamage { .. }
-            | VisibleEffect::AdditionalLandPlays { .. }
-            | VisibleEffect::PlayPermission { .. }
-            | VisibleEffect::PlayerRestriction { .. }
-            | VisibleEffect::PlayerKeywords { .. }
-            | VisibleEffect::MaximumHandSize { .. }
-            | VisibleEffect::DamageCantBePrevented { .. } => {}
-            // CR 603.7: a waiting delayed trigger changes nothing until its event.
-            VisibleEffect::DelayedTrigger { .. } => {}
+        if effect.tap_unstable_ban {
+            return Some(false);
         }
     }
     Some(true)
@@ -647,16 +599,17 @@ fn board_reads(catalog: &Catalog, view: &PermittedView, work: &mut Work) -> Opti
                 }
             }
         }
-        board.reads_pt |= object.granted_abilities.iter().any(
-            |grant| matches!(&grant.ability, GrantedAbility::Mana(mana) if mana_reads_pt(mana)),
-        );
+        board.reads_pt |= object
+            .granted_abilities
+            .iter()
+            .any(|grant| grant.mana_reads_pt);
     }
     // CR 615.5: the view doesn't say whether a shield's follow-up puts
     // counters, so any shield may.
     board.counters_move |= view
         .effects
         .iter()
-        .any(|effect| matches!(effect, VisibleEffect::PreventDamage { .. }));
+        .any(|effect| effect.kind == VisibleEffectKind::PreventDamage);
     Some(board)
 }
 

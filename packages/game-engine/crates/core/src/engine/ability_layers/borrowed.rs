@@ -6,62 +6,6 @@
 use super::*;
 use mtg_contracts::{FaceLayout, kir::SetExpr};
 use mtg_view::BorrowedPosition;
-use std::sync::LazyLock;
-
-/// A granted ability where it is defined: quoted by its grant, or printed on
-/// (or intrinsic to, CR 305.6) the card it is borrowed from.
-#[derive(Clone, Copy, Debug)]
-pub enum GrantedRef<'a> {
-    Mana(&'a ManaAbility),
-    Activated(&'a ActivatedAbility),
-    Triggered(&'a mtg_contracts::TriggeredAbility),
-}
-
-impl<'a> From<&'a GrantedAbility> for GrantedRef<'a> {
-    fn from(ability: &'a GrantedAbility) -> Self {
-        match ability {
-            GrantedAbility::Mana(a) => Self::Mana(a),
-            GrantedAbility::Activated(a) => Self::Activated(a),
-            GrantedAbility::Triggered(a) => Self::Triggered(a),
-        }
-    }
-}
-
-impl GrantedRef<'_> {
-    pub(in crate::engine) fn to_owned(self) -> GrantedAbility {
-        match self {
-            Self::Mana(a) => GrantedAbility::Mana(a.clone()),
-            Self::Activated(a) => GrantedAbility::Activated(a.clone()),
-            Self::Triggered(a) => GrantedAbility::Triggered(a.clone()),
-        }
-    }
-}
-
-/// CR 305.6: "{T}: Add [mana symbol]", by color.
-static INTRINSIC: LazyLock<BTreeMap<Color, ManaAbility>> = LazyLock::new(|| {
-    [Color::W, Color::U, Color::B, Color::R, Color::G]
-        .map(|color| (color, ManaAbility::intrinsic(color)))
-        .into()
-});
-
-/// The ability at `position` of a card whose face is `definition`.
-pub(super) fn ability_at(
-    definition: &Definition,
-    position: BorrowedPosition,
-) -> Result<GrantedRef<'_>, String> {
-    match position {
-        BorrowedPosition::Activated { index } => definition
-            .activated
-            .get(index as usize)
-            .map(GrantedRef::Activated),
-        BorrowedPosition::Mana { index } => definition
-            .mana_abilities
-            .get(index as usize)
-            .map(GrantedRef::Mana),
-        BorrowedPosition::Intrinsic { color } => INTRINSIC.get(&color).map(GrantedRef::Mana),
-    }
-    .ok_or_else(|| "missing borrowed ability".into())
-}
 
 /// CR 607.2a, 607.3: every activated ability the static `key` gives through
 /// its `change`th change, read from the cards `of` names now. An ability
@@ -122,7 +66,7 @@ pub(super) fn abilities_of<'a>(
                 member,
                 position,
             };
-            abilities.push((grant, ability_at(face, position)?));
+            abilities.push((grant, crate::query::ability_at(face, position)?));
         }
     }
     Ok(abilities)

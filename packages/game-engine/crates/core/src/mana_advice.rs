@@ -2,19 +2,18 @@
 //! hidden hands, library order, receipts or query recovery data are consulted.
 use crate::query;
 use mtg_contracts::kir::{
-    Amount, Atom, Change, ChangeOp, Layer, PlayerAction, Pred, Ref, Scope, SetExpr, SubtypeFamily,
-    ZoneExpr,
+    Amount, Atom, Change, ChangeOp, Layer, Pred, Ref, Scope, SetExpr, SubtypeFamily, ZoneExpr,
 };
 use mtg_contracts::mana_spend::spend;
 use mtg_contracts::predefined_tokens::PrintedAbilities;
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, Color, CostTerm, Definition, FaceLayout, FunctioningZone,
-    KeywordAbility, ManaAbility, ManaCost, ManaLandController, ManaProduction,
-    ManaReplacementCondition, ObjectCost, Quantity, StaticEffect, basic_land_color,
+    ManaAbility, ManaCost, ManaLandController, ManaProduction, ManaReplacementCondition,
+    ObjectCost, Quantity, StaticEffect, basic_land_color,
 };
 use mtg_view::{
-    GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId, ResolvedChange,
-    TapPick, TapSymbol, VisibleEffect, VisibleObject, Zone,
+    GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId, TapPick,
+    TapSymbol, VisibleEffectKind, VisibleObject, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,15 +36,32 @@ impl Work {
     }
 }
 
+/// CR 113.10a, 613.1f: look up a visible granted ability's KIR payload from
+/// the public catalog using its grantor oracle ID and face.
+pub fn granted_ability<'a>(
+    catalog: &'a Catalog,
+    granted: &'a mtg_view::VisibleGrantedAbility,
+) -> Option<query::GrantedRef<'a>> {
+    let oracle_id = granted.grantor_oracle_id.as_deref()?;
+    let root = catalog.definition_by_oracle_id(oracle_id)?;
+    let face = root.face(granted.grantor_face.into())?;
+    query::granted_ability(face, &granted.id).ok()
+}
+
 /// CR 113.10a, 613.1f: each mana ability statics grant `o`, with its grant.
-pub fn granted_mana(o: &VisibleObject) -> impl Iterator<Item = (&GrantedAbilityId, &ManaAbility)> {
-    o.granted_abilities
-        .iter()
-        .filter_map(|granted| match &granted.ability {
-            mtg_contracts::kir::GrantedAbility::Mana(ability) => Some((&granted.id, ability)),
-            mtg_contracts::kir::GrantedAbility::Activated(_)
-            | mtg_contracts::kir::GrantedAbility::Triggered(_) => None,
-        })
+pub fn granted_mana<'a>(
+    catalog: &'a Catalog,
+    o: &'a VisibleObject,
+) -> impl Iterator<Item = (&'a GrantedAbilityId, &'a ManaAbility)> {
+    o.granted_abilities.iter().filter_map(|granted| {
+        if granted.kind != mtg_view::GrantedAbilityKind::Mana {
+            return None;
+        }
+        match granted_ability(catalog, granted)? {
+            query::GrantedRef::Mana(ability) => Some((&granted.id, ability)),
+            _ => None,
+        }
+    })
 }
 
 #[derive(Clone)]
@@ -440,7 +456,10 @@ impl Planner<'_> {
                 };
                 self.taps.push(TapPick {
                     candidate,
-                    pay: Some(mtg_view::TapPay { via, symbol }),
+                    pay: Some(mtg_view::TapPay {
+                        via: via.into(),
+                        symbol,
+                    }),
                 });
                 continue;
             }
@@ -488,7 +507,7 @@ pub fn available_tap(object: &VisibleObject) -> bool {
             .as_ref()
             .is_some_and(|c| c.has_type(CardKind::Creature))
             || object.attack_ready
-            || object.keywords.contains(&KeywordAbility::Haste))
+            || object.keywords.iter().any(|k| k == "haste"))
 }
 
 fn usable_printed(ability: &ManaAbility, object: &VisibleObject, life: &Quantity) -> bool {
@@ -855,18 +874,9 @@ fn possible_ability_loss<'a>(
             .filter(|object| object.zone == Zone::Battlefield && !object.phased_out)
     };
     for effect in &view.effects {
-        if let VisibleEffect::Continuous {
-            targets, changes, ..
-        } = effect
-            && changes
-                .iter()
-                .any(|change| matches!(change, ResolvedChange::RemoveAllAbilities { .. }))
-        {
-            loss.all.extend(
-                targets
-                    .iter()
-                    .filter_map(|target| target.current.as_ref().map(|handle| handle.0.as_str())),
-            );
+        if effect.removes_all_abilities {
+            loss.all
+                .extend(effect.cards.iter().map(|handle| handle.0.as_str()));
         }
     }
     let mut unknown_scanned_controllers = [false; 4];
@@ -1002,7 +1012,9 @@ fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<Objec
     }
     if let Some(token) = &object.token {
         if let Some(template) = token.mana_template {
-            return Some(ObjectRows::Template(template.printed_abilities()));
+            return Some(ObjectRows::Template(
+                template.to_predefined().printed_abilities(),
+            ));
         }
         object.copied_oracle_id.as_ref()?;
     }
@@ -1010,12 +1022,12 @@ fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<Objec
     match (&object.faces, &root.back_face) {
         (None, None) if root.layout == FaceLayout::Single => Some(ObjectRows::Active(root)),
         (Some(faces), Some(back))
-            if root.layout == faces.layout
+            if root.layout == FaceLayout::from(faces.layout)
                 && root.name == faces.front_name
                 && back.name == faces.back_name =>
         {
             match faces.active_face {
-                Some(face) => root.face(face).map(ObjectRows::Active),
+                Some(face) => root.face(face.into()).map(ObjectRows::Active),
                 None => Some(ObjectRows::Both(root, back)),
             }
         }
@@ -1045,24 +1057,25 @@ fn could_produce_table(
         let Some(rows) = object_rows(catalog, o) else {
             continue;
         };
-        let Some(c) = o
-            .characteristics
-            .as_ref()
-            .or(rows.active().map(|d| &d.characteristics))
-        else {
-            continue;
+        let (land, subtypes) = match (&o.characteristics, rows.active()) {
+            (Some(c), _) => (c.has_type(CardKind::Land), c.subtypes.as_slice()),
+            (None, Some(d)) => (
+                d.characteristics.has_type(CardKind::Land),
+                d.characteristics.subtypes.as_slice(),
+            ),
+            (None, None) => continue,
         };
-        if o.zone != Zone::Battlefield || o.phased_out || !c.has_type(CardKind::Land) {
+        if o.zone != Zone::Battlefield || o.phased_out || !land {
             continue;
         }
-        let intrinsic = loss.intrinsic_is_proved(o).then_some(&c.subtypes);
+        let intrinsic = loss.intrinsic_is_proved(o).then_some(subtypes);
         let mut types: BTreeSet<Color> = intrinsic
             .iter()
             .flat_map(|subtypes| subtypes.iter())
             .filter_map(|s| basic_land_color(s))
             .collect();
         // CR 106.7, 113.10a: granted abilities are abilities the land has.
-        let granted = granted_mana(o).map(|(_, a)| a);
+        let granted = granted_mana(catalog, o).map(|(_, a)| a);
         for ability in printed_mana(o, Some(rows), &loss).iter().chain(granted) {
             if let Some(colors) = ability.production.counter_removal_colors() {
                 // CR 106.7: the hypothetical type ignores the chosen cost.
@@ -1167,7 +1180,7 @@ pub fn plan_for_payment(
     view: &PermittedView,
     cost: &ManaCost,
     exclude: Option<&ObjectHandle>,
-    eligible: &[mtg_contracts::RestrictedMana],
+    eligible: &[mtg_view::VisibleRestrictedMana],
 ) -> Option<std::collections::VecDeque<PlannedMana>> {
     plan_with_reservations(catalog, view, cost, exclude, eligible, &[])
 }
@@ -1177,7 +1190,7 @@ pub fn plan_with_reservations(
     view: &PermittedView,
     cost: &ManaCost,
     exclude: Option<&ObjectHandle>,
-    eligible: &[mtg_contracts::RestrictedMana],
+    eligible: &[mtg_view::VisibleRestrictedMana],
     reserved: &[&ObjectHandle],
 ) -> Option<std::collections::VecDeque<PlannedMana>> {
     plan_quotes(
@@ -1206,7 +1219,7 @@ pub fn plan_quotes(
     catalog: &Catalog,
     view: &PermittedView,
     exclude: Option<&ObjectHandle>,
-    eligible: &[mtg_contracts::RestrictedMana],
+    eligible: &[mtg_view::VisibleRestrictedMana],
     quotes: &[FundingQuote<'_>],
     allow_sacrifice: bool,
 ) -> Option<std::collections::VecDeque<PlannedMana>> {
@@ -1230,7 +1243,7 @@ fn stable_departures(catalog: &Catalog, view: &PermittedView) -> bool {
     !view
         .effects
         .iter()
-        .any(|effect| matches!(effect, VisibleEffect::Continuous { .. }))
+        .any(|effect| effect.kind == VisibleEffectKind::Continuous)
         && view
             .objects
             .iter()
@@ -1322,7 +1335,7 @@ fn plan_quote(
     catalog: &Catalog,
     view: &PermittedView,
     exclude: Option<&ObjectHandle>,
-    eligible: &[mtg_contracts::RestrictedMana],
+    eligible: &[mtg_view::VisibleRestrictedMana],
     quote: &FundingQuote<'_>,
     allow_sacrifice: bool,
 ) -> Option<std::collections::VecDeque<PlannedMana>> {
@@ -1366,17 +1379,21 @@ fn plan_quote(
             continue;
         }
         let d = rows.and_then(ObjectRows::active);
-        let Some(c) = o.characteristics.as_ref().or(d.map(|d| &d.characteristics)) else {
-            continue;
+        let (land, subtypes) = match (&o.characteristics, d) {
+            (Some(c), _) => (c.has_type(CardKind::Land), c.subtypes.as_slice()),
+            (None, Some(d)) => (
+                d.characteristics.has_type(CardKind::Land),
+                d.characteristics.subtypes.as_slice(),
+            ),
+            (None, None) => continue,
         };
-        let land = c.has_type(CardKind::Land);
         // CR 119.4, 119.8: the life the viewer can pay. One who can't lose
         // life pays only 0, and the view proves that rule's absence.
         let life = view
             .players
             .iter()
             .find(|p| p.player == view.viewer)
-            .filter(|p| !p.restrictions.contains(&PlayerAction::LoseLife))
+            .filter(|p| !p.cant_lose_life)
             .map(|p| p.life.clone())
             .unwrap_or_default();
         let printed = printed_mana(o, rows, &loss)
@@ -1390,8 +1407,8 @@ fn plan_quote(
                     a,
                 )
             });
-        let granted =
-            granted_mana(o).map(|(id, a)| (ManaAbilityIdentity::Granted { grant: id.clone() }, a));
+        let granted = granted_mana(catalog, o)
+            .map(|(id, a)| (ManaAbilityIdentity::Granted { grant: id.clone() }, a));
         for (identity, ability) in printed.chain(granted) {
             let sacrifices = ability
                 .costs
@@ -1401,7 +1418,7 @@ fn plan_quote(
                     && matches!(identity, ManaAbilityIdentity::Printed { .. })
                     && !o.face_down
                     && o.faces.as_ref().is_none_or(|faces| {
-                        faces.active_face == Some(mtg_contracts::CardFace::Front)
+                        faces.active_face == Some(mtg_view::ViewCardFace::Front)
                     })
                     && plain_source_sacrifice(ability))
             {
@@ -1496,8 +1513,7 @@ fn plan_quote(
             }
         }
         if land && d.is_some() && available_tap(o) && loss.intrinsic_is_proved(o) {
-            for color in c
-                .subtypes
+            for color in subtypes
                 .iter()
                 .filter_map(|subtype| basic_land_color(subtype))
             {
@@ -1612,9 +1628,8 @@ pub fn first_announcement<T>(
             .filter(|c| **c == HybridPayment::PayTwoLife)
             .count();
         // CR 119.8: no life payment other than 0 while the payer can't lose life.
-        let payable = life == 0
-            || (payer.life >= Quantity::from(2 * life as i64)
-                && !payer.restrictions.contains(&PlayerAction::LoseLife));
+        let payable =
+            life == 0 || (payer.life >= Quantity::from(2 * life as i64) && !payer.cant_lose_life);
         if payable && let Some(found) = fund(&choices) {
             return Some((choices, found));
         }

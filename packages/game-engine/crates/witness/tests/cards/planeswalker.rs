@@ -53,11 +53,13 @@ fn planeswalker_loyalty_limits_legend_rule_and_proliferate() {
     crate::proliferate(&mut g, 0, &[(jace, true)], None);
     exec(&mut g, "settle");
     assert_eq!(jace_loyalty(&g, 0), 4.into());
-    assert!(g.observe_seat(0).view.objects.iter().all(|o| {
-        o.counters
+    assert!(
+        g.observe_seat(0)
+            .view
+            .objects
             .iter()
-            .all(|c| c.kind != mtg_contracts::kir::CounterKind::Loyalty)
-    }));
+            .all(|o| { o.counters.iter().all(|c| c.kind != "loyalty") })
+    );
 }
 
 /// CR 120.3c, 506.4c, 508.1b, 702.19b, 704.5i: unblocked combat damage removes loyalty and kills

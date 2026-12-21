@@ -96,12 +96,14 @@ fn attacked_target(
             .current
             .as_ref()?,
         kir::Ref::EventObject { role } => {
+            let expected_role = mtg_core::event_object_role_display(*role).0;
             let mut objects = entry.event_reads.iter().filter_map(|read| match read {
                 mtg_core::TriggerEventRead::Object {
                     role: read_role,
                     object,
                     gone: false,
-                } if read_role == role => Some(object),
+                    ..
+                } if read_role.as_str() == expected_role => Some(object),
                 _ => None,
             });
             let (Some(one), None) = (objects.next(), objects.next()) else {
@@ -405,7 +407,7 @@ impl Strategy<'_> {
         let face = |o: &VisibleObject| {
             let d = definition(self.catalog, o.values_oracle_id()).ok()?;
             match &o.faces {
-                Some(faces) => d.face(faces.active_face?),
+                Some(faces) => d.face(faces.active_face?.into()),
                 None => Some(d),
             }
         };
@@ -426,7 +428,8 @@ impl Strategy<'_> {
                     // even if a resolving spell has since left the stack.
                     let live =
                         recipient.and_then(|o| o.granted_abilities.iter().find(|a| a.id == *grant));
-                    if let Some(kir::GrantedAbility::Triggered(a)) = live.map(|g| &g.ability)
+                    if let Some(mtg_core::query::GrantedRef::Triggered(a)) =
+                        live.and_then(|g| super::mana_policy::granted_ability(self.catalog, g))
                         && let Some(d) = source
                     {
                         return Some((d, &a.program));
@@ -576,8 +579,8 @@ impl Strategy<'_> {
         }
     }
     fn targetable(&self, v: &PermittedView, o: &VisibleObject) -> bool {
-        !o.keywords.contains(&KeywordAbility::Shroud)
-            && (o.controller == v.viewer || !o.keywords.contains(&KeywordAbility::Hexproof))
+        !o.has_keyword_ability(KeywordAbility::Shroud)
+            && (o.controller == v.viewer || !o.has_keyword_ability(KeywordAbility::Hexproof))
     }
     fn value(&self, o: &VisibleObject) -> Quantity {
         let Some(c) = &o.characteristics else {
@@ -742,7 +745,7 @@ impl Strategy<'_> {
             candidates.is_none_or(|cs| cs.contains(&o.handle))
                 && (!needs_untapped || !o.tapped)
                 && (!indestructible_useless
-                    || !o.keywords.contains(&KeywordAbility::Indestructible))
+                    || !o.has_keyword_ability(KeywordAbility::Indestructible))
                 && self.object_matches(v, o, t, candidates.is_some())
                 && (o.controller == v.viewer) == own
         })
@@ -794,21 +797,29 @@ impl Strategy<'_> {
         if !tapped_destroy_program(source, incoming) {
             return None;
         }
-        incoming.instructions.iter().filter_map(|i| {
-            let (target_slot, ..) = i.target_destroy()?;
-            let target_slot = &target_slot;
-            let handle = threat.targets.get(*target_slot as usize)?.current.as_ref()?;
-            let spec = incoming.targets.get(*target_slot as usize)?;
-            let filter = spec.filter.as_ref()?;
-            v.objects.iter().find(|o| {
-                &o.handle == handle
+        incoming
+            .instructions
+            .iter()
+            .filter_map(|i| {
+                let (target_slot, ..) = i.target_destroy()?;
+                let target_slot = &target_slot;
+                let handle = threat
+                    .targets
+                    .get(*target_slot as usize)?
+                    .current
+                    .as_ref()?;
+                let spec = incoming.targets.get(*target_slot as usize)?;
+                let filter = spec.filter.as_ref()?;
+                v.objects.iter().find(|o| {
+                    &o.handle == handle
                     && o.controller == v.viewer && o.tapped
                     && candidates.is_none_or(|cs| cs.contains(handle))
                     && self.object_matches(v, o, t, candidates.is_some())
                     // The incoming spell must still be a threat for its own
                     // caster. Hexproof can already protect our permanent.
-                    && !o.keywords.contains(&KeywordAbility::Shroud)
-                    && (o.controller == threat.controller || !o.keywords.contains(&KeywordAbility::Hexproof))
+                    && !o.has_keyword_ability(KeywordAbility::Shroud)
+                    && (o.controller == threat.controller
+                        || !o.has_keyword_ability(KeywordAbility::Hexproof))
                     // The incoming filter is relative to its own controller.
                     && query::matches_permanent_filter(
                         &query::in_view(v, o),
@@ -816,8 +827,10 @@ impl Strategy<'_> {
                         filter,
                     )
                     .is_yes()
+                })
             })
-        }).max_by_key(|o| (self.value(o), o.handle.0.as_str())).map(|o| o.handle.clone())
+            .max_by_key(|o| (self.value(o), o.handle.0.as_str()))
+            .map(|o| o.handle.clone())
     }
     pub(super) fn player_target(
         &self,
@@ -891,13 +904,16 @@ impl Strategy<'_> {
                                     .iter()
                                     .find(|o| Some(&o.handle) == s.spell.as_ref())
                                     .and_then(|o| o.characteristics.as_ref())
-                                    .unwrap_or(&d.characteristics);
+                                    .map(|c| std::borrow::Cow::Owned(c.to_characteristics()))
+                                    .unwrap_or_else(|| {
+                                        std::borrow::Cow::Borrowed(&d.characteristics)
+                                    });
                                 let mana_value = s
                                     .mana_value
                                     .clone()
                                     .unwrap_or_else(|| d.characteristics.printed_mana_value());
                                 query::stack_object_matches_predicate(
-                                    Some((characteristics, &mana_value)),
+                                    Some((characteristics.as_ref(), &mana_value)),
                                     s.controller,
                                     v.viewer,
                                     predicate,
@@ -1481,7 +1497,9 @@ impl Strategy<'_> {
                     .map(|d| {
                         d.mana_abilities
                             .iter()
-                            .chain(super::mana_policy::granted_mana(o).map(|(_, a)| a))
+                            .chain(
+                                super::mana_policy::granted_mana(self.catalog, o).map(|(_, a)| a),
+                            )
                             .map(|a| {
                                 match super::mana_policy::active_production(
                                     v,
@@ -1991,8 +2009,9 @@ impl Strategy<'_> {
             if *card != object.handle {
                 continue;
             }
-            let definition = root.face(*face)?;
-            let attempt = PaymentAction::Cast(definition.oracle_id.clone(), object.zone, *face);
+            let face = CardFace::from(*face);
+            let definition = root.face(face)?;
+            let attempt = PaymentAction::Cast(definition.oracle_id.clone(), object.zone, face);
             if definition.announces_x()
                 || !definition.characteristics.hybrid_mana.is_empty()
                 || !self.definition_ready(view, definition)
@@ -2000,7 +2019,7 @@ impl Strategy<'_> {
             {
                 continue;
             }
-            let Ok(cost) = game.quote_granted_cast_cost(view.viewer, card, *face, source.as_ref())
+            let Ok(cost) = game.quote_granted_cast_cost(view.viewer, card, face, source.as_ref())
             else {
                 continue;
             };
@@ -2008,7 +2027,7 @@ impl Strategy<'_> {
                 .casting_mana_plan(view, definition, Some(card), cost.clone(), None)
                 .or_else(|| {
                     // CR 601.2c, 601.2f: a bound, not the locked total.
-                    game.cast_cost_reduced_by_targets(view.viewer, card, *face)
+                    game.cast_cost_reduced_by_targets(view.viewer, card, face)
                         .unwrap_or(false)
                         .then(|| (vec![], std::collections::VecDeque::new()))
                 })
@@ -2543,7 +2562,7 @@ impl Strategy<'_> {
                 let Some(vehicle) = v.objects.iter().find(|o| o.handle == *object) else {
                     return false;
                 };
-                if (!vehicle.attack_ready && !vehicle.keywords.contains(&KeywordAbility::Haste))
+                if (!vehicle.attack_ready && !vehicle.has_keyword_ability(KeywordAbility::Haste))
                     || vehicle.tapped
                     || vehicle.phased_out
                     || vehicle
@@ -2553,11 +2572,12 @@ impl Strategy<'_> {
                 {
                     return false;
                 }
-                let active_face = vehicle
+                let active_face: CardFace = vehicle
                     .faces
                     .as_ref()
                     .and_then(|faces| faces.active_face)
-                    .unwrap_or_default();
+                    .unwrap_or_default()
+                    .into();
                 definition(self.catalog, vehicle.values_oracle_id())
                     .ok()
                     .and_then(|d| d.face(active_face))
@@ -2622,13 +2642,9 @@ impl Strategy<'_> {
             .effects
             .iter()
             .fold(Quantity::from(1), |mut allowance, effect| {
-                if let mtg_core::VisibleEffect::AdditionalLandPlays {
-                    origin,
-                    count,
-                    duration: mtg_core::VisibleDuration::EndOfTurn { turn },
-                    ..
-                } = effect
-                    && origin.controller == v.viewer
+                if let (Some(count), mtg_core::VisibleDuration::EndOfTurn { turn }) =
+                    (&effect.additional_land_plays, &effect.duration)
+                    && effect.origin.controller == v.viewer
                     && *turn == v.turn.number
                 {
                     allowance.add(count);

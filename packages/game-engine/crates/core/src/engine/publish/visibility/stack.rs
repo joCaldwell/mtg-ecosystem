@@ -502,7 +502,7 @@ fn project_stack_entry<
                 .map(|row| VisibleCostChange {
                     source: row.handles[viewer.0 as usize].as_ref().map(O::from),
                     gone: txn.current(row.source).is_err(),
-                    change: row.change.clone(),
+                    label: mtg_view::spell_cost_change_label(&row.change),
                 })
                 .collect();
             (tax, rows)

@@ -38,22 +38,16 @@ fn checked(g: &Game) {
     for seat in 0..4 {
         let mut shown = vec![];
         for e in g.visible_effects(PlayerId(seat)).unwrap() {
-            if let VisibleEffect::Continuous {
-                targets, changes, ..
-            } = e
-            {
-                for change in changes {
-                    if let ResolvedChange::PowerToughness { deltas } = change {
-                        shown.extend(targets.iter().zip(deltas).map(|(target, delta)| {
-                            let handle = target.current.as_ref().unwrap();
-                            (g.resolve_handle(PlayerId(seat), handle).unwrap(), delta)
-                        }));
-                    }
+            if e.kind == VisibleEffectKind::Continuous {
+                assert!(!e.text.is_empty(), "seat {seat}");
+                for handle in &e.cards {
+                    shown.push(g.resolve_handle(PlayerId(seat), handle).unwrap());
                 }
             }
         }
-        shown.sort_by_key(|(object, _)| *object);
-        assert_eq!(shown, held, "seat {seat}");
+        shown.sort();
+        let want: Vec<_> = held.iter().map(|(object, _)| *object).collect();
+        assert_eq!(shown, want, "seat {seat}");
     }
 }
 

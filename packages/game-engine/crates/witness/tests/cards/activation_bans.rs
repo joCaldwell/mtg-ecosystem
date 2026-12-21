@@ -1,5 +1,5 @@
 //! CR 101.2, 602.5, 605.1a, 606.3: static activation bans across priority, payment advice, planner, loyalty, and aura host.
-use mtg_contracts::kir::{ActivationBan, Tiers};
+use mtg_contracts::kir::Tiers;
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice, plan_for};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
@@ -74,7 +74,7 @@ fn static_activation_bans_cover_priority_advice_planner_loyalty_and_aura_hosts()
                 visible(&o, "Sol Ring")[0].activation_ban,
                 visible(&o, "Forest")[0].activation_ban
             ),
-            (rod.then_some(ActivationBan::All), None)
+            (rod.then_some(VisibleActivationBan::All), None)
         );
         if rod {
             assert!(
@@ -137,7 +137,7 @@ fn static_activation_bans_cover_priority_advice_planner_loyalty_and_aura_hosts()
         for name in ["Llanowar Elves", "Kamahl, Pit Fighter", "Sol Ring"] {
             assert_eq!(
                 visible(&o, name)[0].activation_ban,
-                matrix.then_some(ActivationBan::NonMana)
+                matrix.then_some(VisibleActivationBan::NonMana)
             );
         }
         let mut plan = planned(&g, 2, vec![Color::G]).unwrap();
@@ -169,7 +169,7 @@ fn static_activation_bans_cover_priority_advice_planner_loyalty_and_aura_hosts()
         for name in ["Jace Beleren", "Sol Ring", "Llanowar Elves"] {
             assert_eq!(
                 visible(&o, name)[0].activation_ban,
-                conq.then_some(ActivationBan::All)
+                conq.then_some(VisibleActivationBan::All)
             );
         }
         assert_eq!(planned(&g, 1, vec![]).is_some(), !conq);
@@ -196,7 +196,7 @@ fn static_activation_bans_cover_priority_advice_planner_loyalty_and_aura_hosts()
         .collect();
     bans.sort();
     assert!(
-        bans == [None, Some(ActivationBan::All)]
+        bans == [None, Some(VisibleActivationBan::All)]
             && planned(&g, 0, vec![Color::G]) == Some(vec!["Llanowar Elves".into()])
             && planned(&g, 0, vec![Color::G, Color::G]).is_none()
     );

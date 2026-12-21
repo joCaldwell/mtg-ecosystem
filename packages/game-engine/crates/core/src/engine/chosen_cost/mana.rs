@@ -217,13 +217,13 @@ pub(super) fn board_interference(
     proof: bool,
     counters_move: bool,
 ) -> Result<Option<BoardReads>, String> {
+    use crate::engine::ResolvedChange;
     use crate::query::production::{damage_moves_counters, mana_reads_pt, static_interference};
     use effects::ResolvedEffectKind;
     use mtg_contracts::{
         ManaReplacementCondition,
         kir::{Change, GrantedAbility, StaticEffect, Until},
     };
-    use mtg_view::ResolvedChange;
 
     let mut board = BoardReads {
         counters_move,

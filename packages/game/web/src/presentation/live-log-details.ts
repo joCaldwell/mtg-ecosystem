@@ -171,7 +171,7 @@ function rules(before: View, view: View, row: StackRow): LogPart[][] {
   const players = view.players.flatMap((p) => p.status === 'left' ? [] : [p.player]), nothing = () => null;
   const names: EffectNames = { viewer: view.viewer, turn: view.turn.number, active: view.active, players, object: nothing, zone: nothing, oracle: nothing,
     player: (p) => (p === view.viewer ? 'You' : seatWords(view, p)), source: () => ({ name: '' }) };
-  const fresh = (view.effects ?? []).filter((e) => e.effect !== 'delayed_trigger' && e.origin.source.announced === own && !had.has(e.handle));
+  const fresh = (view.effects ?? []).filter((e) => e.kind !== 'delayed_trigger' && e.origin.source?.announced === own && !had.has(e.handle));
   return playerRules(fresh, names).map(({ players: whom, every, does, lasts }) => [
     ...(every ? ['Players'] : whom.flatMap((p, i): LogPart[] => [...(i ? [i === whom.length - 1 ? ' and ' : ', '] : []), p === view.viewer ? names.player(p) : { word: names.player(p), player: p }])),
     ` ${does} ${lasts}`]);

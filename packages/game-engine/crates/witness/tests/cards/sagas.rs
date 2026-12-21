@@ -50,7 +50,7 @@ fn saga_entry_precombat_proliferate_and_sacrifice() {
     assert!(
         vis.counters
             .iter()
-            .any(|c| c.kind == CounterKind::Lore && c.count == 1.into())
+            .any(|c| c.kind == "lore" && c.count == 1.into())
     );
     assert_recoverable_pending(&g);
 

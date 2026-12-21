@@ -1,6 +1,6 @@
 //! CR 110.4, 205.2a, 205.3, 301.7, 608.2c–d, 701.21a: resolution value choices (permanent type & card type).
 use super::next_choice;
-use mtg_contracts::kir::{CardTypeName, ValueKind};
+use mtg_contracts::kir::CardTypeName;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record as r7, setup};
 
@@ -14,7 +14,7 @@ fn pick_type(g: &mut Game, d: &Decision<Rules>, want_all: &[CardTypeName], kind:
         (
             PlayerId(0),
             &Reason::ChooseValue {
-                kind: ValueKind::CardType
+                kind: ChooseValueKind::CardType
             }
         )
     );

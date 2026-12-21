@@ -301,20 +301,33 @@ impl<O, E> GrantedAbilityId<O, E> {
 }
 
 /// One ability a battlefield static or a resolved effect grants an object
-/// (CR 113.10a, 613.1f): its grant and the ability itself. The ability is
-/// published because a grantor need not have a catalog Oracle ID: a token
-/// copy (CR 111.1, 707.2) publishes none.
+/// (CR 113.10a, 613.1f): its grant identity, display kind, line text, and
+/// minimal planner flags.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
 #[schemars(rename = "VisibleGrantedAbility")]
 pub struct VisibleGrantedAbility<O = ObjectHandle, E = EffectHandle> {
     pub id: GrantedAbilityId<O, E>,
-    pub ability: mtg_contracts::kir::GrantedAbility,
+    pub kind: GrantedAbilityKind,
     /// CR 113.10a: the granting line, named by its grantor, as the decision
     /// labels show it. Absent when the grantor has no printed line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// Printed card whose static or grant step defines this ability, or the
+    /// card a borrowed one is printed on (used by `mana_advice` to look up
+    /// the granted mana ability in the catalog).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grantor_oracle_id: Option<String>,
+    /// Face of `grantor_oracle_id` defining the grant (omitted for front face).
+    #[serde(default, skip_serializing_if = "ViewCardFace::is_front")]
+    pub grantor_face: ViewCardFace,
+    /// Granted mana ability reads power or toughness (used by `mana_advice`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mana_reads_pt: bool,
+    /// Granted triggered ability watches a mana tap (used by `mana_advice`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mana_tap_trigger: bool,
 }
 
 impl<O, E> VisibleGrantedAbility<O, E> {
@@ -325,8 +338,12 @@ impl<O, E> VisibleGrantedAbility<O, E> {
     ) -> VisibleGrantedAbility<T, F> {
         VisibleGrantedAbility {
             id: self.id.map_handles(convert, effect),
-            ability: self.ability,
+            kind: self.kind,
             text: self.text,
+            grantor_oracle_id: self.grantor_oracle_id,
+            grantor_face: self.grantor_face,
+            mana_reads_pt: self.mana_reads_pt,
+            mana_tap_trigger: self.mana_tap_trigger,
         }
     }
     pub fn map_handles_ref<T, F>(
@@ -336,8 +353,12 @@ impl<O, E> VisibleGrantedAbility<O, E> {
     ) -> VisibleGrantedAbility<T, F> {
         VisibleGrantedAbility {
             id: self.id.map_handles_ref(convert, effect),
-            ability: self.ability.clone(),
+            kind: self.kind,
             text: self.text.clone(),
+            grantor_oracle_id: self.grantor_oracle_id.clone(),
+            grantor_face: self.grantor_face,
+            mana_reads_pt: self.mana_reads_pt,
+            mana_tap_trigger: self.mana_tap_trigger,
         }
     }
 }
