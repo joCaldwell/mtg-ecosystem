@@ -318,9 +318,16 @@ fn mana_only_activation(
 ) -> Option<bool> {
     let index = ability.ability.printed_index()?;
     let (_, source) = *objects.get(&ability.source.current.as_ref()?.0)?;
-    let activated = active_face(catalog, source)?
-        .activated
-        .get(index as usize)?;
+    // CR 607.2a, 707.9a: a borrowed or copy-gained ability is printed on the
+    // card the item names; one with two faces leaves the face unsaid.
+    let definition = if ability.oracle_id == source.values_oracle_id() {
+        active_face(catalog, source)?
+    } else {
+        catalog
+            .definition_by_oracle_id(&ability.oracle_id)
+            .filter(|card| card.back_face.is_none())?
+    };
+    let activated = definition.activated.get(index as usize)?;
     work.charge(1 + activated.cost.0.len())?;
     Some(
         activated.modal.is_none()

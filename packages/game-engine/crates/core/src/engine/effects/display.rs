@@ -2157,9 +2157,9 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
 }
 
 pub(in crate::engine) fn granted_ability_meta(
-    ability: &mtg_contracts::kir::GrantedAbility,
+    ability: crate::query::GrantedRef<'_>,
 ) -> (mtg_view::GrantedAbilityKind, bool, bool) {
-    use mtg_contracts::kir::GrantedAbility as G;
+    use crate::query::GrantedRef as G;
     match ability {
         G::Mana(m) => (
             mtg_view::GrantedAbilityKind::Mana,

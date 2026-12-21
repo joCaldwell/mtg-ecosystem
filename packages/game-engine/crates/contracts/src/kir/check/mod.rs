@@ -50,7 +50,7 @@ pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider}
 use queries::scan_env;
 pub use queries::{
     bound_reads, member_amount, node_capabilities, reads_capture, references_moved_object,
-    step_reads, target_slots, visit_verbs,
+    step_reads, target_slots, uses_links, visit_verbs,
 };
 pub(crate) use queries::{requires_target, target_free_condition};
 pub use reads::{CostRead, EventReads, cost_reads, event_reads, reads_event_subject};
@@ -235,6 +235,9 @@ struct Walk<'a, 'e> {
     captured_facts: Option<bool>,
     /// Scan only: a body read [`SetExpr::Captured`] or [`Ref::Captured`].
     reads_capture: bool,
+    /// Scan only: a body read a card linked to its source, or a value its
+    /// source's other abilities chose or recorded ([`uses_links`]).
+    reads_links: bool,
     /// CR 110.2a: the member variable of the enclosing owner return.
     returned_member: Option<u32>,
     /// CR 603.7, 603.12: a delayed or reflexive program, whose stack entry
@@ -498,6 +501,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             required_target: None,
             capture: false,
             reads_capture: false,
+            reads_links: false,
             returned_member: None,
             captured_facts: None,
             nested_trigger: false,
