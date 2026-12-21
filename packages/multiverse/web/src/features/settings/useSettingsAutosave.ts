@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { errorWords } from "../../api/client.ts";
+import { navigate } from "../../app/routes.ts";
 import { useToast } from "../../ui/index.ts";
+
+/** The section to reopen if the field's inline error is hidden. */
+export const HiddenSettingsSection = createContext<string | null>(null);
 
 const EDIT_DELAY = 700;
 const identity = <T>(value: T) => value;
@@ -13,10 +17,20 @@ export function useSettingsAutosave<T>({ saved, write, label, normalize = identi
   normalize?: (value: T) => T | undefined;
   equal?: (left: T, right: T) => boolean;
 }) {
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
+  const hiddenSection = useContext(HiddenSettingsSection);
   const [draft, setDraft] = useState<{ value: T } | null>(null);
   const [confirmed, setConfirmed] = useState<{ before: T; value: T } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!error || !hiddenSection) return;
+    const id = toast(error, {
+      tone: "error",
+      action: { label: "Review", onAction: () => navigate({ page: "settings" }, { hash: hiddenSection }) },
+    });
+    return () => dismiss(id);
+  }, [error, hiddenSection, toast, dismiss]);
+
   const current = confirmed && equal(confirmed.before, saved) ? confirmed.value : saved;
   const latest = useRef({ saved, current, write, label, normalize, equal });
   useLayoutEffect(() => {

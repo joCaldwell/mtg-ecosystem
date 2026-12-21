@@ -209,11 +209,16 @@ impl PodRules {
             None => Ok(()),
         }
     }
-    fn check_catalog(&self, catalog: &Catalog, config: &MatchConfig) -> Result<(), String> {
+    fn check_catalog(
+        &self,
+        catalog: &Catalog,
+        config: &MatchConfig,
+    ) -> Result<Option<String>, String> {
         match self {
             Self::Profile(profile) => {
                 catalog.validate()?;
-                if digest(catalog)? != profile.catalog_sha256 {
+                let catalog_digest = digest(catalog)?;
+                if catalog_digest != profile.catalog_sha256 {
                     return Err(format!(
                         "catalog differs from reviewed {} pool: expected {} definitions, received {}",
                         profile.name,
@@ -222,6 +227,7 @@ impl PodRules {
                         catalog.definitions.len(),
                     ));
                 }
+                Ok(Some(catalog_digest))
             }
             Self::Dynamic(_) => {
                 // Attached: the presentation reads each card's pinned source.
@@ -240,23 +246,31 @@ impl PodRules {
                 if decks != pool || pool.len() != catalog.definitions.len() {
                     return Err("catalog is not the projection of the pod's decks".into());
                 }
+                Ok(None)
             }
         }
-        Ok(())
     }
 }
 pub fn validate_pod(
     catalog: &Catalog,
     config: &MatchConfig,
 ) -> Result<ValidatedPod, MatchAdmissionError> {
+    validate_pod_with_digest(catalog, config).map(|(pod, _)| pod)
+}
+
+pub(super) fn validate_pod_with_digest(
+    catalog: &Catalog,
+    config: &MatchConfig,
+) -> Result<(ValidatedPod, Option<String>), MatchAdmissionError> {
     let rules = PodRules::of(&config.profile)?;
     if config.starting_player.0 >= 4 {
         return Err(MatchAdmissionError::InvalidStartingPlayer);
     }
-    rules
+    let verified_digest = rules
         .check_catalog(catalog, config)
         .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
-    validate_pod_decks(rules, catalog, config)
+    let pod = validate_pod_decks(rules, catalog, config)?;
+    Ok((pod, verified_digest))
 }
 
 /// Validates a pod config against the canonical embedded profile's

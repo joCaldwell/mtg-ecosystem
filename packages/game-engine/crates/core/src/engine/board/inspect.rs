@@ -384,7 +384,7 @@ pub(super) fn opening(prepared: &Prepared) -> Result<Vec<BoardRefusal>, String> 
     let Some(PreparedMatch::Board(loaded)) = &prepared.match_source else {
         return Err("not a game from a board".into());
     };
-    let txn = RulesTxn::build(prepared.clone())?;
+    let txn = RulesTxn::build(std::sync::Arc::new(prepared.clone()))?;
     let handles: BTreeMap<_, _> = loaded.cards.iter().map(|(h, card)| (*card, h)).collect();
     let handle = |object: ObjectId| match handles.get(&object.card) {
         Some(handle) => Ok((*handle).clone()),

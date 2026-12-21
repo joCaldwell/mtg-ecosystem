@@ -183,8 +183,8 @@ function onLinkClick(e: MouseEvent): void {
   // Same-origin documents and downloads outside the route table retain their
   // native behavior too (including server redirects and 404 responses).
   if (a.relList.contains("external") || parseRoute(url.pathname, url.search).page === "missing") return;
-  // A link to a spot on this same page is the browser's to scroll to.
-  if (url.pathname === location.pathname && url.search === location.search && url.hash) return;
+  // Settings hashes select panels. Other same-page anchors scroll natively.
+  if (url.pathname === location.pathname && url.search === location.search && url.hash && url.pathname !== href({ page: "settings" })) return;
   e.preventDefault();
   go(url.pathname + url.search + url.hash);
 }

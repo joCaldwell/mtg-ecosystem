@@ -146,6 +146,9 @@ try {
     await other.getByRole('log').getByText('Welcome!', { exact: true }).waitFor();
     await other.getByRole('tab', { name: 'Activity' }).click();
     assert.equal(await other.getByRole('log').count(), 0);
+    await other.goto('/playgroups/999999');
+    await other.getByRole('link', { name: 'Your playgroups' }).click();
+    await other.getByRole('log').getByText('Welcome!', { exact: true }).waitFor();
     await other.goto(`/play?deck=${deck.id}`); await heading(other, 'New game');
     await other.getByText('Deck unavailable', { exact: true }).waitFor();
     assert.equal((await other.locator('main').innerText()).includes(deck.name), false);
