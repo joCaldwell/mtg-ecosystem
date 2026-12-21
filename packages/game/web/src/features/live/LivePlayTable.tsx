@@ -348,7 +348,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const pickBoards = current && pick && asked?.reason.reason !== 'priority'
     ? new Set(pick.options.map((option) => (option.handle ? opponentCards.get(option.handle) : undefined) ?? null)) : null;
   const pickBoard = pickBoards?.size === 1 ? [...pickBoards][0] : null;
-  useDecisionBoard(identity, form.splitBoard, pickBoard, !current && request?.player !== view.viewer, boardFocus);
+  // A payment, or a pick among the viewer's own permanents, shows the viewer's board.
+  const ownField = useMemo(() => new Set(view.objects.flatMap((o) => o.zone.zone === 'battlefield' && o.controller === view.viewer ? [o.handle] : [])), [view]);
+  const ownBoard = !model.player.out && (!!payment.payment || current && asked?.shape.shape === 'pay' || !!pickBoards && pick!.options.some((o) => o.handle)
+    && pick!.options.every((o) => !o.handle || ownField.has(o.handle)));
+  useDecisionBoard(identity, form.splitBoard, pickBoard, ownBoard, !current && request?.player !== view.viewer, boardFocus);
 
   // A Space pressed while catching up, for that decision's key; `unseen`
   // when its bar had not shown yet.

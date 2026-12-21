@@ -108,6 +108,8 @@ export function useLiveTableView({
       source: { card: flipCard?.id ?? null, name: flipCard?.face.name ?? flipPrinted?.name ?? null,
         image: decisionImage(flipCard, flipPrinted) } },
     early: coinPromptInterrupts(coin.prompt, current && request?.player === view.viewer ? request.token : null, passing),
+    // A choice among cards or a payment: the notice never stands in its way.
+    clear: current && !passing && (!!pairing || !!payment.payment || asked?.shape.shape === 'pay' || asked?.reason.reason !== 'priority' && !!pick?.options.some((o) => o.handle)),
     onDone: onCoinDone,
   } : null;
   const revealNotice = reveal && onRevealDone ? { reveal: { ...reveal, seat: seatHandle(reveal.player), player: seatName(reveal.player) }, onDone: onRevealDone } : null;

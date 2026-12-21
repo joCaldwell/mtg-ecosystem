@@ -158,4 +158,18 @@ test('a published lost call queues beside its source or under the seat strip', a
   await expect(toss).toBeVisible();
   await page.getByRole('button', { name: 'Clear dice' }).click();
   await expect(toss).toHaveCount(0);
+
+  // A payment that comes with a flip shows the viewer's board at once, with no
+  // notice over it; once paid, the board viewed before comes back.
+  await expect(seat).toHaveAttribute('aria-pressed', 'true');
+  publish([1, 2, 3, 5], (next) => {
+    next.decision = { player: 0, token: 'v0-d2', reason: { reason: 'spend_mana', source: null }, candidates: [],
+      shape: { shape: 'pay', cost: { generic: '1', colored: [] }, pool: { unrestricted: { C: '1' } }, step: { step: 'spend', forced: null } } };
+    next.decision_context = { name: 'Payment', prompt: 'Pay {1}', submit: 'Pay', candidates: [] };
+  });
+  await expect(seat).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt, Seat 2, Tails, called heads, Lost' })).toHaveCount(1);
+  await expect(panel).toHaveCount(0, { timeout: 1000 });
+  publish([1, 2, 3, 5]);
+  await expect(seat).toHaveAttribute('aria-pressed', 'true');
 });

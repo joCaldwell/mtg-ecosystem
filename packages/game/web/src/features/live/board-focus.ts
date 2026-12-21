@@ -38,7 +38,19 @@ export function useBoardFocus(at: FeltAt) {
   const [pick, setPick] = useState<FeltPick | null>(null);
   const setFocus = useCallback((seat: string | null) => setPick({ key: now.current, seat }), []);
   const release = useCallback((seat: string) => setPick((was) => was?.seat === seat ? null : was), []);
-  return { focus: shownBoard(pick, at), setFocus, release };
+  const focus = shownBoard(pick, at);
+  const shown = useRef(focus);
+  shown.current = focus;
+  // Shows the viewer's board; the call it returns puts back the board it
+  // replaced, unless another was picked since or the turn moved on.
+  const borrow = useCallback(() => {
+    const back = shown.current;
+    if (back === null) return () => {};
+    const mine = { key: now.current, seat: null };
+    setPick(mine);
+    return () => setPick((was) => was === mine ? { key: mine.key, seat: back } : was);
+  }, []);
+  return { focus, setFocus, release, borrow };
 }
 
 type BoardFocus = ReturnType<typeof useBoardFocus>;
@@ -47,8 +59,18 @@ type BoardFocus = ReturnType<typeof useBoardFocus>;
  * decision: `split` for card amounts (undefined when mixed or none, null for
  * the viewer's own), `pick` for candidates on one other seat's board. A pick's
  * board goes back once the decision moves on (`settled`: another seat
- * decides), unless the viewer looked elsewhere. */
-export function useDecisionBoard(identity: string, split: string | null | undefined, pick: string | null | undefined, settled: boolean, { setFocus, release }: BoardFocus) {
+ * decides), unless the viewer looked elsewhere. While `own` (a payment, or a
+ * pick among the viewer's permanents) the viewer's board shows, and the board
+ * viewed before comes back after. */
+export function useDecisionBoard(identity: string, split: string | null | undefined, pick: string | null | undefined, own: boolean, settled: boolean, { setFocus, release, borrow }: BoardFocus) {
+  const ownBack = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (own) ownBack.current ??= borrow();
+    else if (ownBack.current) {
+      ownBack.current();
+      ownBack.current = null;
+    }
+  }, [own, borrow]);
   const splitShown = useRef('');
   useEffect(() => {
     if (split === undefined || splitShown.current === identity) return;
