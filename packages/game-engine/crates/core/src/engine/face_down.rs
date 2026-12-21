@@ -191,34 +191,49 @@ impl FaceDown {
     }
 
     /// CR 707.2-3: follow token copies through their saved original values.
-    pub(super) fn ability_origin(txn: &RulesTxn, live: &Object) -> Option<Self> {
+    pub(super) fn ability_origin(txn: &RulesTxn, live: &Object) -> Result<Option<Self>, String> {
         let mut card = live.id.card;
         let mut down = live.face_down;
         let mut copy = txn.effective_copy(live);
         for _ in 0..=txn.state.rules.tokens.len() {
             if let Some(origin) = Self::values(down, copy) {
-                return Some(origin);
+                return Ok(Some(origin));
             }
             if let Some(CopiedValues::Card { key, .. }) = copy {
                 card = key.card();
             }
-            let tokens::TokenTemplate::TokenCopy {
-                original,
-                original_face_down,
-                original_copy,
-                ..
-            } = &txn.state.rules.tokens.get(&card)?.spec
-            else {
-                return None;
+            let Some(token) = txn.state.rules.tokens.get(&card) else {
+                return Ok(None);
             };
-            if original.card >= card {
-                return None;
+            let previous = match &token.spec {
+                tokens::TokenTemplate::TokenCopy {
+                    original,
+                    original_face_down,
+                    original_copy,
+                    ..
+                } => {
+                    down = *original_face_down;
+                    copy = original_copy.as_ref();
+                    original.card
+                }
+                // CR 707.10: the copy is face up but has the spell's copiable values.
+                tokens::TokenTemplate::SpellCopy {
+                    original,
+                    original_face_down,
+                    ..
+                } => {
+                    down = Self::cast(txn, original.card, *original_face_down)?;
+                    copy = None;
+                    original.card
+                }
+                _ => return Ok(None),
+            };
+            if previous >= card {
+                return Err("unordered token copy provenance".into());
             }
-            down = *original_face_down;
-            copy = original_copy.as_ref();
-            card = original.card;
+            card = previous;
         }
-        None
+        Err("cyclic token copy provenance".into())
     }
 
     /// CR 708.4: proposals, quotes and the stack all use the printed permission.

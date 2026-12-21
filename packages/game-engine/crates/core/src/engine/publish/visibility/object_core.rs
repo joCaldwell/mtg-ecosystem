@@ -293,7 +293,7 @@ fn object_core(
     // CR 613.1f, 708.2: use the same ordered, ability-loss filtered
     // identities as target collection, even on a face-up copy.
     let face_down_abilities = if (object.zone == Zone::Battlefield || object.zone == Zone::Stack)
-        && FaceDown::ability_origin(txn, object).is_some()
+        && FaceDown::ability_origin(txn, object)?.is_some()
     {
         txn.object_triggered_abilities(object.id)?
             .into_iter()

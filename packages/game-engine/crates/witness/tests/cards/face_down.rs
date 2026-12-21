@@ -215,14 +215,29 @@ fn manifest_manifest_dread_and_hideaway() {
         "choice; chk reason=1:OptionalEffect; opt n; settle; chk zone 6=G1; chk zone 1=B; face_up_cost 1; pay 4,5; chk face_down 1=n",
     );
 
-    // CR 702.168: {3} to cast, {G} to turn up, then search.
-    let mut g = setup(
-        &[GARDENER],
-        "any; empty; 0H Nervous Gardener; 0B Forest*4; 0L Island",
-    );
+    // CR 702.168, 707.10: {3} to cast, {G} to turn up, then search.
+    // The face-up spell copy keeps its ward when the original turns up.
+    let mut g = mtg_witness::board_defs([
+        mtg_witness::lower(GARDENER),
+        super::entry_x::permanent_spell_copier(),
+    ])
+    .hand(0, "Nervous Gardener")
+    .hand(0, "Synthetic Permanent Spell Copier")
+    .battlefield_n(0, "Forest", 4)
+    .battlefield_n(0, "Island", 2)
+    .libraries("Island", 1)
+    .seed([1; 32])
+    .start();
     exec(
         &mut g,
-        "cast_down 0; req; chk cost=3; pay 1..=3; settle; face_up 0; pay 4; choice; pickc 5; settle; chk zone 5=H0; chk face_down 0=n",
+        "cast_down 0; req; chk cost=3; pay 2..=4; cast 1; t s0; pay 6,7; settle; face_up 0; pay 5; choice; pickc 8; settle; chk zone 8=H0; chk face_down 0=n",
+    );
+    assert!(
+        g.observe_seat(1)
+            .view
+            .objects
+            .iter()
+            .any(|o| o.token.is_some() && !o.face_down && o.face_down_abilities.len() == 1)
     );
 
     // CR 611.2c: only the face-up nontoken creature gains the dies trigger.

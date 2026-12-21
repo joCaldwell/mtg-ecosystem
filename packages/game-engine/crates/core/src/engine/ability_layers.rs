@@ -1011,7 +1011,7 @@ fn object_triggered_abilities(
                     _ => None,
                 },
             );
-        let face_down = FaceDown::ability_origin(txn, txn.current(object)?);
+        let face_down = FaceDown::ability_origin(txn, txn.current(object)?)?;
         for (index, ability) in definition.triggered.iter().enumerate() {
             let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
             if let Some(word) = anchor.and_then(|choice| choice.linked_word(index))
