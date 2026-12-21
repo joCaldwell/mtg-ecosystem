@@ -92,11 +92,11 @@ function playFace(card: TableCard, face: number): PlayFace {
 }
 /** Every printed face of a card; a one-faced card has just the card. */
 const playFaces = (card: TableCard): PlayFace[] => (card.faces.length ? card.faces : [card]).map((_, i) => playFace(card, i));
-/** The face an object shows and the one its preview turns to: both halves of
- * a fused spell (CR 702.102b). */
+/** The face an object shows and the one its preview turns to: a fused spell
+ * shows both halves (CR 702.102b) and has none left to turn to. */
 export function shownFaces(card: TableCard, obj: Pick<TableObject, "face" | "fused">): ReturnType<typeof facePair> {
   const faces = playFaces(card), pair = facePair(faces, obj.face);
-  return obj.fused ? { ...pair, face: { ...pair.face, ...fusedHalves(faces) } } : pair;
+  return obj.fused ? { face: { ...pair.face, ...fusedHalves(faces) }, otherFace: null } : pair;
 }
 /** Repeated lines once each, counted: "Multikicker {1} ×2". */
 export const counted = (lines: readonly string[]): string[] => [...new Set(lines)].map((line) => {
@@ -260,6 +260,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const lines = zone !== "stack" ? [] : [...(obj.ability?.copy || obj.copy ? ["Copy"] : []), ...(obj.modes ?? []).map((mode) => `Mode: ${mode}`),
       ...(obj.x === undefined ? [] : [`X = ${obj.x}`]), ...counted(obj.costs ?? [])];
     const facts = [
+      obj.fused ? "Both halves cast" : null,
       ...lines,
       // Shown, never enforced (CR 302.6).
       entered ? "Entered this turn" : null,
