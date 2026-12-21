@@ -643,10 +643,7 @@ impl TriggeredAbility {
     /// Whether an occurrence's trigger resolves immediately depends on what
     /// caused it (CR 605.4a, 605.5a); an event no mana ability causes never does.
     pub fn immediate_mana_output(&self) -> Option<(&PlayerExpr, &ManaProduction)> {
-        if self
-            .condition
-            .event()
-            .is_none_or(kir::stack_mana_trigger)
+        if self.condition.event().is_none_or(kir::stack_mana_trigger)
             || self.condition.intervening_if().is_some()
             || self.modal.is_some()
             || !self.program.targets.is_empty()

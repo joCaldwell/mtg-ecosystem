@@ -198,7 +198,9 @@ fn continue_mana_children(
             let units = child_units(txn, recipient, &production, chosen.take())?;
             // The occurrence that caused the child: the parent's production
             // or one of its cost events.
-            let parent = trigger.cause().ok_or("mana child has no causing occurrence")?;
+            let parent = trigger
+                .cause()
+                .ok_or("mana child has no causing occurrence")?;
             let cause = BatchCause::TriggeredMana {
                 trigger: trigger.id,
                 parent: parent.clone(),
