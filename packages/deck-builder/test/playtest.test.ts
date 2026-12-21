@@ -840,10 +840,14 @@ test("a permanent is held since its controller's last turn began only once that 
   const held = () => heldSinceTurnBegan(reload(t).frame, hawk!), seen = [held()];
   for (const action of [{ type: "next-turn" }, { type: "control", ids: [hawk!], seat: 1 }, { type: "next-turn" }, { type: "out", seat: 1 }, { type: "undo" }, { type: "redo" }, { type: "next-turn" }] as PlaytestAction[]) seen.push((t.act(action), held()));
   assert.deepEqual(seen, [false, true, false, true, false, true, false, true]);
+  // Kept during seat 1's first turn; later, seat 2 is removed during its own.
+  const u = table([], 2), llanowar = { type: "token", oracle_id: "id-llanowar", for: 1 } as const, newest = () => heldSinceTurnBegan(u.view.session.frame, ids(u).battlefield.at(-1)!);
+  const [early, late] = ([[{ type: "seat-deck", seat: 1, deck_id: u.deck }, { type: "seat-deck", seat: 2, deck_id: u.deck }, { type: "new-game" }, { type: "next-turn" }, llanowar, { type: "keep" }], [{ type: "next-turn" }, llanowar, { type: "opponents", count: 1 }, { type: "next-turn" }]] as PlaytestAction[][]).map((actions) => (actions.forEach(u.act), newest()));
+  assert.deepEqual([early, late], [false, true]);
 });
 test("an emblem for any seat saves as a table that loads again", () => {
-  const t = table([], 1), facts = { kind: "emblem", oracle_id: "emblem", name: "Emblem" };
-  t.db.prepare("INSERT INTO token_catalog (oracle_id, facts_json) VALUES ('emblem', ?)").run(JSON.stringify(facts));
+  const t = table([], 1);
+  t.db.prepare("INSERT INTO token_catalog (oracle_id, facts_json) VALUES ('emblem', ?)").run(JSON.stringify({ kind: "emblem", oracle_id: "emblem", name: "Emblem" }));
   for (const seat of [0, 1]) t.act({ type: "token", oracle_id: "emblem", for: seat });
   assert.equal(reload(t).frame.zones.command.length, 3);
 });

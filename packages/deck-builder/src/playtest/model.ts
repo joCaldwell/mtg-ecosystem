@@ -1542,9 +1542,10 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       // A removed seat's effects and the marks naming it go with it.
       if (f.effects) f.effects = f.effects.filter((e) => e.controller <= action.count);
       pruneEffects(f, (e) => { e.seats = e.seats.filter((s) => s <= action.count); });
-      // A removed seat's turn passes back to you.
+      // A removed seat's turn passes back to you, as your next one.
       if (f.active > action.count) {
         f.active = 0;
+        if (f.turn) f.turn++;
         delete f.lands_played;
       }
       for (let seat = had + 1; seat <= action.count; seat++) f.opponents.push(makeOpponent(seat));
@@ -1847,7 +1848,13 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       move(f, opening.bottom, "library");
       opening.bottom = [];
       opening.stage = "playing";
-      if (!seat && f.turn === 0) f.turn = 1;
+      if (!seat && f.turn === 0) {
+        f.turn = 1;
+        // Kept during another seat's first turn, the marks other seats' turns
+        // have left move to turn 1 with the count.
+        if (f.active) for (const { entered, control_changed, foretold } of Object.values(f.objects))
+          for (const mark of [entered, control_changed, foretold]) if (mark?.seat) mark.turn = 1;
+      }
       break;
     }
     case "mode":
