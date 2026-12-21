@@ -1,0 +1,352 @@
+//! Viewer-independent object projection core and ability source metadata.
+use super::*;
+
+pub(super) type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>>;
+#[derive(Clone)]
+pub(super) struct ObjectCore {
+    pub(super) faces: Option<VisibleFaces>,
+    pub(super) keywords: Vec<KeywordAbility>,
+    pub(super) protection_qualities: Vec<mtg_contracts::kir::Pred>,
+    pub(super) keyword_changes: Option<mtg_view::VisibleKeywordChanges>,
+    pub(super) granted: Vec<(
+        ability_layers::GrantKey,
+        mtg_contracts::kir::GrantedAbility,
+        Option<String>,
+    )>,
+    pub(super) statics: Vec<mtg_view::VisibleStatic>,
+    pub(super) restrictions: Vec<CreatureRestriction>,
+    pub(super) activation_ban: Option<mtg_contracts::kir::ActivationBan>,
+    pub(super) token: Option<VisibleToken>,
+    pub(super) copied_oracle_id: Option<String>,
+    pub(super) copy_exceptions: Vec<mtg_contracts::kir::CopyException>,
+    pub(super) gained: Vec<mtg_view::VisibleGainedAbility>,
+    pub(super) mana_ability_used: Option<bool>,
+    pub(super) characteristics: Characteristics,
+    pub(super) names: Vec<String>,
+    pub(super) designations: mtg_view::ObjectDesignations,
+}
+
+impl RulesTxn {
+    #[inline]
+    pub(in crate::engine) fn visible_ability_oracle_id(
+        &self,
+        object: ObjectId,
+    ) -> Result<&str, String> {
+        visible_ability_oracle_id(self, object)
+    }
+
+    /// CR 111.4: the name of a token source whose published `oracle_id` is
+    /// empty, read from its effective definition or, once it has left, from
+    /// the last-known facts its ability kept (CR 113.7a, 608.2h). Publish it
+    /// only beside that id, to the same viewers.
+    #[inline]
+    pub(in crate::engine) fn visible_ability_source_name(
+        &self,
+        oracle_id: &str,
+        object: ObjectId,
+        kept: Option<&ObjectBefore>,
+    ) -> Result<Option<&str>, String> {
+        visible_ability_source_name(self, oracle_id, object, kept)
+    }
+
+    #[inline]
+    pub(super) fn visible_faces(&self, object: &Object) -> Result<Option<VisibleFaces>, String> {
+        visible_faces(self, object)
+    }
+
+    // Rows of a visible object that no viewer's handles enter, in the
+    // projection's evaluation order. Rules-only: publication changes player
+    // knowledge between viewers, never an input of these derivations.
+    #[inline]
+    pub(super) fn object_core(
+        &self,
+        object: &Object,
+        index: Option<&ProjectionIndex>,
+    ) -> Result<ObjectCore, String> {
+        object_core(self, object, index)
+    }
+}
+
+fn visible_ability_oracle_id(txn: &RulesTxn, object: ObjectId) -> Result<&str, String> {
+    // CR 708.2a, 708.5: a present source shows its copiable values, so a
+    // face-down one names no card and its card is not read. A source that
+    // has left names its card, whichever face it had: CR 708.9 revealed a
+    // face-down permanent as it left, and a face-down spell, which has no
+    // abilities (CR 708.2), is never an ability's source.
+    let effective = if txn.current(object).is_ok() {
+        txn.copiable_definition(object)?
+    } else {
+        // CAP-73 1b: reads the kept key the caller's saved ability holds.
+        txn.physical_definition(object.card)?
+    };
+    if !effective.oracle_id.starts_with("token:") {
+        return Ok(&effective.oracle_id);
+    }
+    // CR 707.2, 707.10a: a copy, on the stack, on the battlefield or ceased
+    // to exist, names the card its values came from as it was made; a
+    // face-down one, or a copy of a face-down original, names none (CR 708.2).
+    let copied = match txn.state.rules.tokens.get(&object.card) {
+        _ if txn.is_face_down(object) => None,
+        token => token.and_then(|token| token.spec.copied_oracle_id()),
+    };
+    if let Some(copied) = copied {
+        return Ok(copied);
+    }
+    let original = txn.physical_definition(object.card)?;
+    Ok(if original.oracle_id.starts_with("token:") {
+        ""
+    } else {
+        &original.oracle_id
+    })
+}
+fn visible_ability_source_name<'txn>(
+    txn: &'txn RulesTxn,
+    oracle_id: &str,
+    object: ObjectId,
+    kept: Option<&ObjectBefore>,
+) -> Result<Option<&'txn str>, String> {
+    if !oracle_id.is_empty() {
+        return Ok(None);
+    }
+    // CR 708.2: face-down values are no token's, live or last known, so a
+    // face-down token names nothing here.
+    let effective = match kept {
+        _ if txn.current(object).is_ok() => txn.copiable_definition(object)?,
+        Some(facts) => txn.fact_definition(facts)?,
+        None => return Ok(None),
+    };
+    let token = effective.oracle_id.starts_with("token:") && !effective.name.is_empty();
+    Ok(token.then_some(effective.name.as_str()))
+}
+
+pub(super) fn cached_object_core(
+    txn: &RulesTxn,
+    object: &Object,
+    index: Option<&ProjectionIndex>,
+    cores: Option<&ObjectCores>,
+) -> Result<Arc<ObjectCore>, String> {
+    match cores {
+        Some(cores) => {
+            let mut cores = cores.borrow_mut();
+            if let Some(core) = cores.get(&object.id) {
+                Ok(Arc::clone(core))
+            } else {
+                let core = Arc::new(txn.object_core(object, index)?);
+                Arc::make_mut(&mut cores).insert(object.id, Arc::clone(&core));
+                Ok(core)
+            }
+        }
+        None => Ok(Arc::new(txn.object_core(object, index)?)),
+    }
+}
+
+pub(super) fn visible_exile_permission(
+    object: &Object,
+) -> Option<mtg_view::VisibleExilePermission> {
+    object
+        .exile_permission
+        .map(|grant| mtg_view::VisibleExilePermission {
+            player: grant.player,
+            designation: grant.designation,
+            after_turn: grant.after_turn,
+        })
+}
+fn visible_faces(txn: &RulesTxn, object: &Object) -> Result<Option<VisibleFaces>, String> {
+    // CR 707.8: an entry copy has one face, which `names` and
+    // `copied_oracle_id` identify; the physical card's faces stay its own.
+    let definition = txn.physical_definition(object.id.card)?;
+    Ok(definition.back_face.as_ref().map(|back| VisibleFaces {
+        layout: definition.layout,
+        front_name: definition.name.clone(),
+        back_name: back.name.clone(),
+        active_face: (definition.layout != FaceLayout::Split || object.zone == Zone::Stack)
+            .then(|| object.face()),
+    }))
+}
+/// CR 613.1f, 707.2: compare membership without disturbing the layer order.
+fn keyword_difference(left: &[KeywordAbility], right: &[KeywordAbility]) -> Vec<KeywordAbility> {
+    let mut difference: Vec<_> = left
+        .iter()
+        .copied()
+        .filter(|k| !right.contains(k))
+        .collect();
+    difference.sort_unstable();
+    difference.dedup();
+    difference
+}
+
+/// CR 702.16a, 613.1f, 707.2: `left`'s qualities absent from `right`, in
+/// `left`'s order.
+fn quality_difference(left: &[Pred], right: &[Pred]) -> Vec<Pred> {
+    let mut difference: Vec<Pred> = vec![];
+    for quality in left {
+        if !right.contains(quality) && !difference.contains(quality) {
+            difference.push(quality.clone());
+        }
+    }
+    difference
+}
+
+fn object_core(
+    txn: &RulesTxn,
+    object: &Object,
+    index: Option<&ProjectionIndex>,
+) -> Result<ObjectCore, String> {
+    let static_sources = index.map(|index| index.static_sources.as_slice());
+    let definition = txn.copiable_definition(object.id)?;
+    // CR 702.26b, 708.2, 613.1f: the same active printed text feeds
+    // static rows and the public token proofs for every viewer.
+    let printed_active = object.present_on_battlefield()
+        && object.face_down.is_none()
+        && !txn.printed_abilities_lost_with_sources(object.id, static_sources)?;
+    let token = if let Some(token) = txn
+        .state
+        .rules
+        .tokens
+        .get(&object.id.card)
+        .filter(|t| t.is_token(object))
+    {
+        let printed_recipe = match &token.spec {
+            tokens::TokenTemplate::Recipe(recipe)
+                if printed_active && recipe.abilities.matches(definition) =>
+            {
+                Some(recipe)
+            }
+            _ => None,
+        };
+        Some(VisibleToken {
+            name: token.generated_definition()?.name.clone(),
+            keywords: token.generated_definition()?.keywords.clone(),
+            quiet: printed_recipe.is_some_and(|recipe| {
+                recipe.abilities.static_abilities.is_empty()
+                    && recipe.abilities.triggered.is_empty()
+            }),
+            mana_template: printed_recipe
+                .filter(|recipe| !recipe.abilities.mana_abilities.is_empty())
+                .and_then(mtg_contracts::PredefinedToken::of),
+            // CR 708.2: a face-down token shows no printing.
+            creator_oracle_id: if object.face_down.is_some() {
+                None
+            } else {
+                txn.token_creator_oracle_id(token)?
+            },
+        })
+    } else {
+        None
+    };
+    // CR 707.2, 707.3, 613.2a: the printed card a copy's values came from:
+    // what a copy effect it has now reads, or a token or spell copy's saved
+    // card.
+    let copied_oracle_id = if txn.effective_copy(object).is_some() {
+        txn.copied_oracle_id(&txn.copiable_values(CopiableView::Live(object.id))?)?
+    } else {
+        txn.state
+            .rules
+            .tokens
+            .get(&object.id.card)
+            .and_then(|copy| copy.spec.copied_oracle_id().map(str::to_owned))
+    };
+    // CR 707.9: a copy effect's exceptions, or a token copy's inherited
+    // and own ones.
+    let copy_exceptions = match txn.effective_copy(object) {
+        Some(copy) => copy.changes().to_vec(),
+        None => match txn.state.rules.tokens.get(&object.id.card) {
+            Some(token) => tokens::token_copy_exceptions(txn, object.id.card, token)?,
+            None => vec![],
+        },
+    };
+    // CR 708.2a, 707.9a: both reads use the face-down values or the
+    // copied face with its exceptions, even for a viewer who knows the card.
+    let (keywords, protection_qualities, keyword_changes) = if object.zone == Zone::Battlefield {
+        let held = attachments::current_abilities(txn, object.id, static_sources)?;
+        let current = held.keywords;
+        let copiable = txn.copiable_keywords(object.id)?;
+        // CR 702.16a, 708.2: a face-down permanent shows no quality.
+        let qualities = if object.face_down.is_some() {
+            vec![]
+        } else {
+            held.qualities
+        };
+        let printed: &[_] = match object.face_down {
+            Some(_) => &[],
+            None => &txn.copiable_definition(object.id)?.protection_qualities,
+        };
+        let changes = mtg_view::VisibleKeywordChanges {
+            gained: keyword_difference(&current, &copiable),
+            lost: keyword_difference(&copiable, &current),
+            gained_qualities: quality_difference(&qualities, printed),
+            lost_qualities: quality_difference(printed, &qualities),
+        };
+        let changed = !(changes.gained.is_empty()
+            && changes.lost.is_empty()
+            && changes.gained_qualities.is_empty()
+            && changes.lost_qualities.is_empty());
+        (current, qualities, changed.then_some(changes))
+    } else {
+        (vec![], vec![], None)
+    };
+    Ok(ObjectCore {
+        copy_exceptions,
+        names: txn
+            .object_names(object)?
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        faces: txn.visible_faces(object)?,
+        keywords,
+        protection_qualities,
+        keyword_changes,
+        restrictions: if object.present_on_battlefield() {
+            let current: Vec<_> = txn
+                .creature_restrictions_with_sources(object.id, static_sources)?
+                .collect();
+            [
+                CreatureRestriction::CantAttack,
+                CreatureRestriction::CantBeBlocked,
+                CreatureRestriction::CantAttackOrBlock,
+                CreatureRestriction::CantBlock,
+            ]
+            .into_iter()
+            .filter(|r| current.contains(r))
+            .collect()
+        } else {
+            vec![]
+        },
+        // CR 602.5, 109.2: battlefield permanents only; the reader returns
+        // none elsewhere.
+        activation_ban: txn.activation_ban_with_sources(object.id, static_sources)?,
+        token,
+        copied_oracle_id,
+        // CR 707.9a: abilities copy exceptions added, by their printed card.
+        gained: txn
+            .gained_abilities(object)
+            .iter()
+            .map(|ability| {
+                Ok(mtg_view::VisibleGainedAbility {
+                    oracle_id: txn.key_oracle_id(ability.key)?.unwrap_or_default(),
+                    face: ability.key.face(),
+                    index: ability.index,
+                })
+            })
+            .collect::<Result<_, String>>()?,
+        granted: txn
+            .granted_abilities(object.id, static_sources)?
+            .into_iter()
+            .map(|(grant, ability)| {
+                let own = ability_layers::grant_source(txn, grant) == Some(object.id);
+                (grant, ability.clone(), txn.granted_line(grant, None, own))
+            })
+            .collect(),
+        statics: if printed_active {
+            static_rows::project(txn, object, definition)?
+        } else {
+            vec![]
+        },
+        mana_ability_used: definition
+            .mana_abilities
+            .first()
+            .and_then(|a| a.restriction.map(|_| txn.mana_ability_used(object.id))),
+        characteristics: txn.characteristics_with_sources(object.id, static_sources)?,
+        designations: txn.object_designations_with_sources(object, static_sources)?,
+    })
+}
