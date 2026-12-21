@@ -6946,6 +6946,13 @@
             "null"
           ]
         },
+        "mode": {
+          "description": "CR 700.2, 707.10: the printed line of the chosen mode `original` is a\ntarget of; absent when nothing modal is being retargeted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "name": {
           "type": "string"
         },
@@ -8284,6 +8291,13 @@
         },
         "source_name": {
           "description": "CR 111.4: a token source's name, only when `oracle_id` names no\nprinted card; kept once the token has left. A face-down source has\nnone (CR 708.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_oracle_id": {
+          "description": "CR 113.7a, 113.10, 608.2h: the card the source was last known as,\nonly when the ability is printed on another card, `oracle_id`. Absent\nfor a face-down source (CR 708.2) and a token that copies no card.",
           "type": [
             "string",
             "null"

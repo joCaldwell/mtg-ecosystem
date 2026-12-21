@@ -1154,6 +1154,7 @@ fn steps(node: &Node) -> Vec<&Node> {
 /// CR 608.2c-d: the words of an optional effect. Two steps that both have
 /// words are named together; more than two only say that declining skips them
 /// all. A step another player performs is never named as the chooser's.
+/// CR 701.23: the shuffle that ends a search is part of it.
 fn step_words(node: &Node) -> Option<StepWords> {
     let (prompt, yes, no) = optional_step(node).and_then(action_words)?;
     let alone = |no, several| {
@@ -1172,7 +1173,11 @@ fn step_words(node: &Node) -> Option<StepWords> {
     else {
         return alone(no, false);
     };
-    let steps = steps(body);
+    let mut steps = steps(body);
+    steps.dedup_by(|next, prior| {
+        matches!(prior.verb(), Some(Verb::Search { .. }))
+            && matches!(next.verb(), Some(Verb::Shuffle { .. }))
+    });
     let words: Vec<_> = steps.iter().filter_map(|step| action_words(step)).collect();
     match words.as_slice() {
         [_, _, _, ..] => alone("Skip all", true),
@@ -1181,11 +1186,11 @@ fn step_words(node: &Node) -> Option<StepWords> {
             let own = |step: &&Node| {
                 performed_by(chooser, step) && !matches!(step.verb(), Some(Verb::LoseLife { .. }))
             };
-            if yes == *and || !steps.iter().all(own) {
+            if !steps.iter().all(own) {
                 return alone("Skip both", true);
             }
             Some(StepWords {
-                prompt: joined(prompt.trim_end_matches('?'), then),
+                prompt: joined(prompt.trim_end_matches('?'), then.trim_end_matches('?')) + "?",
                 yes: joined(yes, and),
                 no: "Skip both",
                 several: true,
@@ -1195,7 +1200,11 @@ fn step_words(node: &Node) -> Option<StepWords> {
     }
 }
 
+/// "Draw a card and proliferate"; two steps with the same words say them once.
 fn joined(first: &str, then: &str) -> String {
+    if first == then {
+        return first.into();
+    }
     let (initial, rest) = then.split_at(1);
     format!("{first} and {}{rest}", initial.to_lowercase())
 }

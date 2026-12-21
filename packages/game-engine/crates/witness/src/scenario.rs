@@ -1125,6 +1125,11 @@ fn check_one(g: &Game, raw: &str) {
         "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
         "progress" => assert_eq!(serde_json::to_string(&context().progress).unwrap(), rhs),
+        "slot_modes" => {
+            let slots = context().slots;
+            let modes = slots.iter().map(|s| s.mode.as_deref().unwrap_or("-"));
+            assert_eq!(modes.collect::<Vec<_>>().join("|"), rhs, "{raw}");
+        }
         "title" => assert_eq!(context().name, rhs, "{raw}"),
         "choosing" => {
             let got = g.observe_seat(parse_u8(arg)).view.choosing.map(|c| {
@@ -1193,6 +1198,15 @@ fn check_one(g: &Game, raw: &str) {
                 _ => rules.stack.iter().filter(triggered).count() + rules.pending_triggers.len(),
             };
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
+        }
+        // `ability V=<card>/<source|->`: the top entry's ability as seat V sees it: the
+        // card that prints it, and its source when that is another card (CR 113.7a).
+        "ability" => {
+            let mut stack = g.observe_seat(parse_u8(arg)).view.stack;
+            let row = stack.pop().unwrap().ability.unwrap();
+            let (card, source) = rhs.split_once('/').expect("card/source");
+            assert_eq!(Some(&*row.oracle_id), permission(card), "{raw}");
+            assert_eq!(row.source_oracle_id.as_deref(), permission(source), "{raw}");
         }
         // `reads V=<role:c|role:pS|stack:c|amount:N|…:!,…|->`: seat V's event reads of
         // the top stack entry (CR 603.3b); `!` marks a read that is gone.
@@ -1481,16 +1495,10 @@ fn check_one(g: &Game, raw: &str) {
             let entry = view.stack.last().expect("empty stack");
             if key == "stack_cast" {
                 let (route, name) = rhs.split_once('@').unwrap();
-                assert_eq!(
-                    if entry.flashback { "flashback" } else { "-" },
-                    route,
-                    "{raw}"
-                );
-                assert_eq!(
-                    entry.permission_oracle_id.as_deref(),
-                    permission(name),
-                    "{raw}"
-                );
+                let cast = ["-", "flashback"][entry.flashback as usize];
+                assert_eq!(cast, route, "{raw}");
+                let by = entry.permission_oracle_id.as_deref();
+                assert_eq!(by, permission(name), "{raw}");
             } else {
                 let chosen = entry.selected_additional_costs.as_deref().unwrap();
                 assert_eq!(
@@ -1531,9 +1539,7 @@ fn check_one(g: &Game, raw: &str) {
                 panic!("{raw}: expected Shape::Pick, got {:?}", d.shape);
             };
             let idx = parse_u32(arg) as usize;
-            let (min_s, max_s) = rhs
-                .split_once("..")
-                .unwrap_or_else(|| panic!("bad offer_slot range {rhs:?}"));
+            let (min_s, max_s) = rhs.split_once("..").expect("min..max");
             assert_eq!(
                 (slots[idx].min, slots[idx].max),
                 (parse_u32(min_s), parse_u32(max_s)),
@@ -1542,10 +1548,7 @@ fn check_one(g: &Game, raw: &str) {
         }
         "has_offer" | "no_offer" => {
             let d = g.next_test_decision();
-            let cand = parse_target_candidates(g, rhs)
-                .into_iter()
-                .next()
-                .unwrap_or_else(|| panic!("empty candidate in {raw:?}"));
+            let cand = parse_target_candidates(g, rhs).remove(0);
             let present = d.index(&cand).is_some();
             assert_eq!(present, key == "has_offer", "{raw}: {d:?}");
         }
@@ -1576,9 +1579,7 @@ fn check_one(g: &Game, raw: &str) {
             let got = g.state.rules.match_state.as_ref().unwrap().library_shuffles[seat];
             assert_eq!(got, u64::from(parse_u32(rhs)), "{raw}");
         }
-        "live" => {
-            assert_eq!(g.is_live(PlayerId(parse_u8(arg))), parse_bool(rhs), "{raw}");
-        }
+        "live" => assert_eq!(g.is_live(PlayerId(parse_u8(arg))), parse_bool(rhs), "{raw}"),
         "step" => assert_eq!(g.state.rules.turn.step, parse_step(rhs), "{raw}"),
         "turn" => {
             let expected = u64::from(parse_u32(rhs));
