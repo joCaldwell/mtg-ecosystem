@@ -7,24 +7,27 @@ pub(super) fn spell_cost(x: &ast::StaticEffectCostModification) -> Result<Static
         ast::CostModificationScope::Activate(scope_data) => return activation_cost(x, scope_data),
         _ => return Err(gap("cost-modification:activation")),
     };
-    if scope_data.from.is_some()
-        || scope_data.not_from.is_some()
-        || scope_data.occurrence.is_some()
-        || x.minimum_total_mana.is_some()
-        || x.maximum_reduction.is_some()
-        || x.colored_only.is_some()
-        || x.only_color.is_some()
-    {
+    if x.minimum_total_mana.is_some() || x.maximum_reduction.is_some() || x.only_color.is_some() {
         return Err(gap("cost-modification:qualifier"));
     }
     let affects = scope(&scope_data.spells, true)?;
-    let (change, multiplier) = match (x.bindings.as_deref(), x.multiplier.as_deref()) {
+    let (mut change, multiplier) = match (x.bindings.as_deref(), x.multiplier.as_deref()) {
         (None, Some(ast::Amount::TargetCount(count))) => (
             cost_change(&x.change)?,
             Some(spell_targets(count, &affects)?),
         ),
         (bindings, multiplier) => bound_cost_change(&x.change, bindings, multiplier)?,
     };
+    // CR 118.7b-c, 601.2f: "This effect reduces only the amount of colored
+    // mana you pay."
+    if x.colored_only.is_some() {
+        match &mut change {
+            SpellCostChange::Reduce { colored_only, .. } => *colored_only = true,
+            SpellCostChange::Increase { .. } => {
+                return Err(gap("cost-modification:colored-only"));
+            }
+        }
+    }
     let zone = if affects == Scope::Source {
         FunctioningZone::Stack
     } else {
@@ -36,6 +39,12 @@ pub(super) fn spell_cost(x: &ast::StaticEffectCostModification) -> Result<Static
         .map(player)
         .transpose()?
         .unwrap_or(PlayerExpr::EachPlayer);
+    let cast_from = cast_origin(scope_data)?;
+    let cast_if = scope_data
+        .occurrence
+        .as_deref()
+        .map(|occurrence| cast_ordinal(occurrence, &affects, &caster))
+        .transpose()?;
     Ok(rule(
         zone,
         StaticRule::SpellCost {
@@ -44,9 +53,81 @@ pub(super) fn spell_cost(x: &ast::StaticEffectCostModification) -> Result<Static
             change,
             multiplier,
             targets: None,
+            cast_from,
+            cast_if,
         },
         x.condition.as_deref().map(condition).transpose()?,
     ))
+}
+
+/// CR 601.2a: "[spells] you cast from [zone]" and "from anywhere other
+/// than [zone]": the zone the cast began in, "your" zones the static
+/// controller's.
+fn cast_origin(scope: &ast::CostModificationScopeCast) -> Result<Option<kir::CastOrigin>, Failure> {
+    let reject = || gap("cost-modification:from");
+    let origin = |zone: &ast::ZoneRef| crate::rules::triggers::cast_origin(zone).ok_or_else(reject);
+    match (scope.from.as_deref(), scope.not_from.as_deref()) {
+        (None, None) => Ok(None),
+        (Some(ast::CostModificationScopeCastFrom::ZoneRef(from)), None) => {
+            let ast::CostModificationScopeCastFromZoneRef {
+                zone,
+                position,
+                depth,
+                owner,
+            } = from.as_ref();
+            let zone = origin(&ast::ZoneRef {
+                zone: *zone,
+                position: *position,
+                depth: *depth,
+                owner: owner.clone(),
+            })?;
+            Ok(Some(kir::CastOrigin::From { zone }))
+        }
+        (None, Some(not_from)) => Ok(Some(kir::CastOrigin::NotFrom {
+            zone: origin(not_from)?,
+        })),
+        _ => Err(reject()),
+    }
+}
+
+/// CR 601.2f: "the Nth [spell] you cast each turn": the caster's casts
+/// this turn the scope matches number N-1, read as a trigger ordinal is.
+/// The cast being determined is recorded only once it is paid for.
+fn cast_ordinal(
+    occurrence: &ast::CostModificationOccurrence,
+    affects: &Scope,
+    caster: &PlayerExpr,
+) -> Result<Cond, Failure> {
+    let reject = || gap("cost-modification:occurrence");
+    let ast::CostModificationOccurrence::Ordinal(ordinal) = occurrence else {
+        return Err(reject());
+    };
+    let ast::CostModificationOccurrenceOrdinal {
+        ordinal,
+        period: ast::LitTurn::Turn,
+    } = ordinal.as_ref();
+    let earlier = ordinal
+        .checked_sub(1)
+        .filter(|n| (0..=3).contains(n))
+        .ok_or_else(reject)?;
+    let Scope::Matching { filter, .. } = affects else {
+        return Err(reject());
+    };
+    if *caster != PlayerExpr::static_controller() {
+        return Err(gap("cost-modification:occurrence:caster"));
+    }
+    let query = kir::HistoryQuery::casts(
+        kir::HistoryWindow::Turn,
+        kir::HistoryPlayer::Controller,
+        kir::HistoryCast {
+            spell: filter.clone(),
+            ..kir::HistoryCast::default()
+        },
+    );
+    if !query.static_read() {
+        return Err(gap("cost-modification:occurrence:filter"));
+    }
+    Ok(query.compare(kir::Cmp::Exactly, earlier.into()))
 }
 
 /// CR 601.2c, 601.2f, 602.2b: "if it targets [an object]": the spell or
@@ -141,7 +222,11 @@ fn activation_cost(
                 affects,
                 abilities,
                 activator,
-                change: SpellCostChange::Reduce { mana, floor },
+                change: SpellCostChange::Reduce {
+                    mana,
+                    floor,
+                    colored_only: false,
+                },
                 keyword,
                 targets,
             },
@@ -288,9 +373,11 @@ fn bound_cost_change(
                 ast::CostModificationChangeDirection::Increase => {
                     SpellCostChange::Increase { mana }
                 }
-                ast::CostModificationChangeDirection::Reduce => {
-                    SpellCostChange::Reduce { mana, floor: false }
-                }
+                ast::CostModificationChangeDirection::Reduce => SpellCostChange::Reduce {
+                    mana,
+                    floor: false,
+                    colored_only: false,
+                },
             };
             Ok((change, Some(cost_amount(&binding.value)?)))
         }
@@ -346,8 +433,10 @@ fn cost_change(change: &ast::CostModificationChange) -> Result<SpellCostChange, 
     let mana = mana_cost(&text).map_err(|_| gap("cost-modification:symbols"))?;
     Ok(match change.direction {
         ast::CostModificationChangeDirection::Increase => SpellCostChange::Increase { mana },
-        ast::CostModificationChangeDirection::Reduce => {
-            SpellCostChange::Reduce { mana, floor: false }
-        }
+        ast::CostModificationChangeDirection::Reduce => SpellCostChange::Reduce {
+            mana,
+            floor: false,
+            colored_only: false,
+        },
     })
 }
