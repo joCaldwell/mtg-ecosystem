@@ -217,8 +217,15 @@ pub struct GrantorRecord {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolutionChoice {
-    CopyTargets { progress: spell_copy::CopyProgress },
-    Retarget { affected: StackId },
+    CopyTargets {
+        progress: spell_copy::CopyProgress,
+    },
+    Retarget {
+        affected: StackId,
+    },
+    /// CR 702.140c: whether the resolving spell merges over or under its
+    /// target.
+    MergePlace,
 }
 impl RulesTxn {
     #[inline]
@@ -744,6 +751,10 @@ fn actions_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             frame,
             choice: ResolutionChoice::Retarget { affected },
         } => txn.retarget_request(frame, *affected),
+        Frame::ResolutionChoice {
+            frame,
+            choice: ResolutionChoice::MergePlace,
+        } => txn.merge_place_request(frame),
         _ => Ok(None),
     }
 }
@@ -780,6 +791,10 @@ fn actions_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
             frame,
             choice: ResolutionChoice::Retarget { affected },
         } => return txn.retarget_step(frame, affected),
+        Frame::ResolutionChoice {
+            frame,
+            choice: ResolutionChoice::MergePlace,
+        } => return txn.merge_place_step(frame),
         _ => return Err("action frame invariant".into()),
     }
     Ok(())
@@ -1032,6 +1047,13 @@ fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
     } = &txn.state.rules.frame
     {
         txn.retarget_request(frame, *affected)?;
+    }
+    if let Frame::ResolutionChoice {
+        frame,
+        choice: ResolutionChoice::MergePlace,
+    } = &txn.state.rules.frame
+    {
+        txn.merge_place_request(frame)?;
     }
     Ok(())
 }

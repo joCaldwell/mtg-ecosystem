@@ -1150,7 +1150,7 @@ fn valid_entry_effect(
         && confirmed_arrival(txn, effect, verb, targets)
         && characteristics::entry_kind(changes, *id).as_ref() == Ok(&effect.kind)
         && txn.state.rules.objects.get(&id.card).map_or_else(
-            || !txn.is_live(txn.state.rules.cards[&id.card].owner),
+            || txn.is_rowless(*id),
             |o| {
                 o.id.incarnation > id.incarnation
                     || (o.id == *id
@@ -1203,10 +1203,7 @@ fn valid_continuous_capture(
         && txn.valid_set_effect_targets(effect, targets)
         && targets.iter().all(|id| {
             txn.state.rules.objects.get(&id.card).map_or_else(
-                || {
-                    txn.state.rules.tokens.contains_key(&id.card)
-                        || !txn.is_live(txn.state.rules.cards[&id.card].owner)
-                },
+                || txn.is_rowless(*id),
                 |current| {
                     id.incarnation < current.id.incarnation
                         || (current.id == *id

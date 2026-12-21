@@ -382,7 +382,9 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
         return view(
             txn.copiable_values(CopiableView::Live(original))?,
             live.face_down,
-            txn.effective_copy(live).cloned(),
+            txn.effective_copy(live)
+                .map(|copy| txn.frozen_copy(CopiableView::Live(original), copy))
+                .transpose()?,
         );
     }
     // CR 608.2h, 603.10a: the resolving source's kept facts, or any other
@@ -404,18 +406,18 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
             .ok_or("token copy original has no last known battlefield facts")?;
         (last.transforms, last.face_down, last.copy.clone())
     };
-    view(
-        txn.copiable_values(CopiableView::Fact {
-            source: original,
-            transforms,
-            face_down,
-            copy: copy.as_ref(),
-            // CR 709.5b: a token copy of a Room has both doors.
-            lock: None,
-        })?,
+    let values = CopiableView::Fact {
+        source: original,
+        transforms,
         face_down,
-        copy.clone(),
-    )
+        copy: copy.as_ref(),
+        // CR 709.5b: a token copy of a Room has both doors.
+        lock: None,
+    };
+    let kept = (copy.as_ref())
+        .map(|copy| txn.frozen_copy(values, copy))
+        .transpose()?;
+    view(txn.copiable_values(values)?, face_down, kept)
 }
 
 /// What a token copy of an original takes (CR 707.2, 707.8a, 707.9): the
@@ -651,8 +653,9 @@ fn allocated_capacity_count(txn: &RulesTxn) -> usize {
         txn.state
             .rules
             .objects
-            .keys()
-            .filter(|id| txn.state.rules.tokens.contains_key(id))
+            .values()
+            .flat_map(Object::components)
+            .filter(|id| txn.state.rules.tokens.contains_key(&id.card))
             .count()
     }
 }

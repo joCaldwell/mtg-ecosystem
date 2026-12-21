@@ -1161,7 +1161,10 @@ fn possible_ability_loss<'a>(
         // Without a face proof, keep every checked possibility.
         let roots = if rows.is_some() {
             &[][..]
-        } else if let Some(root) = catalog.definition_by_oracle_id(holder.values_oracle_id()) {
+        } else if let Some(root) = catalog
+            .definition_by_oracle_id(holder.values_oracle_id())
+            .filter(|_| holder.merged.is_empty())
+        {
             std::slice::from_ref(root)
         } else {
             let seat = usize::from(holder.controller.0);
@@ -1283,7 +1286,8 @@ fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a D
 }
 
 fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<ObjectRows<'a>> {
-    if object.face_down {
+    // CR 702.140e: no one card prints a merged permanent's abilities.
+    if object.face_down || !object.merged.is_empty() {
         return None;
     }
     if let Some(token) = &object.token {

@@ -20,6 +20,10 @@ pub enum SpellTiming {
 pub enum SpellResolution {
     Instructions,
     Permanent,
+    /// CR 702.140c, 731.2: the spell merges with its target. A mutating
+    /// spell whose target became illegal resolves as [`Self::Permanent`]
+    /// (CR 702.140b, 608.3b).
+    Merge,
 }
 
 /// CR 702.27a: the optional mana cost that changes successful spell completion.
@@ -36,6 +40,9 @@ pub const EVOKE_COST: &str = "evoke";
 pub const DASH_COST: &str = "dash";
 /// CR 702.96a: the alternative cost that changes "target" to "each".
 pub const OVERLOAD_COST: &str = "overload";
+/// CR 702.140a: the alternative cost that makes a creature spell a mutating
+/// creature spell, targeting a non-Human creature with the spell's owner.
+pub const MUTATE_COST: &str = "mutate";
 /// CR 702.137a: the alternative cost offered after an opponent lost life.
 pub const SPECTACLE_COST: &str = "spectacle";
 /// CR 702.146a: the cost to cast a transforming card's back face from its owner's graveyard.

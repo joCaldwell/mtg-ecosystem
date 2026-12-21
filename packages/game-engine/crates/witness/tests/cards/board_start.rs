@@ -450,6 +450,9 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
         };
     }
     board.battlefield[3].prepared = true;
+    // CR 731.2: never loaded as its top card alone.
+    let merged = UnexplainedFact::MergedCards;
+    board.battlefield[3].unexplained.push(merged);
     assert_eq!(
         refused(&board),
         list(vec![
@@ -468,6 +471,7 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
             (card("0"), BoardRefusalCode::StatusNotAllowed),
             (card("1"), BoardRefusalCode::RemembersChoice),
             (card("2"), BoardRefusalCode::RemembersExiledCard),
+            (card("3"), BoardRefusalCode::Unexplained { fact: merged }),
             (card("3"), BoardRefusalCode::StatusNotAllowed),
             (card("token 0"), BoardRefusalCode::TokenNotLoaded),
             (card("token 1"), BoardRefusalCode::TokenSizeUnknown),

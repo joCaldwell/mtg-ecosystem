@@ -346,7 +346,12 @@ fn required_alternative_cost<'a>(
     let alternative = txn.offered_alternative_cost(entry)?;
     if let Some(alternative) = alternative
         && txn
-            .spell_proposal_obstacle(base, entry.controller, &definition.characteristics)?
+            .spell_proposal_obstacle(
+                base,
+                entry.controller,
+                &definition.characteristics,
+                entry.source_id()?,
+            )?
             .is_some()
     {
         return Ok(Some(&alternative.identity));

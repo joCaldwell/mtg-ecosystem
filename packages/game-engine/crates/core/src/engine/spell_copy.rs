@@ -820,6 +820,7 @@ pub(super) fn original_targets(
     choice: &ResolutionChoice,
 ) -> Result<Vec<Candidate<Rules>>, String> {
     let targets = match choice {
+        ResolutionChoice::MergePlace => vec![],
         ResolutionChoice::Retarget { affected } => {
             let entry = txn.entry(*affected)?;
             freeze_target_tuple(entry, txn.program_for(entry)?)?
