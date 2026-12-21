@@ -284,6 +284,8 @@ fn collect_pass(
                     _ if object.present_on_battlefield() || Some(object.id) == cast_source => {
                         if !may_have_granted_triggers
                             && object.zone != Zone::Stack
+                            // CR 707.9a: a copy can trigger even when its base face cannot.
+                            && observers.gained_abilities(object).is_empty()
                             && observers
                                 .copiable_definition(object.id)?
                                 .triggered

@@ -840,7 +840,8 @@ fn plain_mana_source(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     Ok(!txn.is_permanent_mana(object)?
         && !txn.characteristics(object)?.has_type(CardKind::Creature)
         && definition.activated.is_empty()
-        && definition.triggered.is_empty())
+        && definition.triggered.is_empty()
+        && txn.gained_abilities(txn.current(object)?).is_empty())
 }
 fn hybrid_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;
