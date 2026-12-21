@@ -586,6 +586,8 @@ pub enum Capability {
     InterveningIfV1,
     /// CR 603.2: an admitted event pattern outside the reviewed event rows.
     EventTriggerV1,
+    /// CR 603.8: a state trigger.
+    StateTriggerV1,
     /// CR 603.2: a turn ordinal or "triggers only once each turn", read from
     /// the public per-turn ledger.
     TriggerTurnHistoryV1,
@@ -2078,7 +2080,7 @@ impl ActivatedAbility {
         modal_programs(&self.program, self.modal.as_ref())
     }
 }
-/// CR 603.2: an ordinary triggered ability's event, and the intervening
+/// CR 603.2, 603.8: an ordinary triggered ability's event, and the intervening
 /// "if" it checks when the event occurs and again as it resolves (CR 603.4).
 /// [`kir::check_event`] admits the pattern and [`kir::check_cond`] at the
 /// trigger site the condition.
@@ -2109,13 +2111,22 @@ pub enum TriggerCondition {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         your_turn: bool,
     },
+    /// CR 603.8: a state trigger. It triggers whenever the game state
+    /// matches `condition`, read at [`kir::CondSite::Rule`] for the source,
+    /// and not again while an instance of it from the same source
+    /// incarnation is pending or on the stack.
+    State { condition: kir::Cond },
 }
 impl TriggerCondition {
     /// An event with no intervening condition.
     pub fn on(pattern: kir::EventPattern) -> Self {
+        Self::on_if(pattern, None)
+    }
+    /// CR 603.4: an event with an optional intervening "if".
+    pub fn on_if(pattern: kir::EventPattern, intervening_if: Option<kir::Cond>) -> Self {
         Self::Event {
             pattern,
-            intervening_if: None,
+            intervening_if,
             match_if: None,
             once_each_turn: false,
             action_once_each_turn: false,
@@ -2123,40 +2134,54 @@ impl TriggerCondition {
         }
     }
     pub fn your_turn(&self) -> bool {
-        match self {
-            Self::Event { your_turn, .. } => *your_turn,
-        }
+        matches!(self, Self::Event { your_turn: true, .. })
     }
     pub fn once_each_turn(&self) -> bool {
-        match self {
-            Self::Event { once_each_turn, .. } => *once_each_turn,
-        }
+        matches!(
+            self,
+            Self::Event {
+                once_each_turn: true,
+                ..
+            }
+        )
     }
     pub fn action_once_each_turn(&self) -> bool {
-        match self {
+        matches!(
+            self,
             Self::Event {
-                action_once_each_turn,
+                action_once_each_turn: true,
                 ..
-            } => *action_once_each_turn,
+            }
+        )
+    }
+    /// CR 603.2: the triggering event; `None` for a state trigger (CR 603.8).
+    pub fn event(&self) -> Option<&kir::EventPattern> {
+        match self {
+            Self::Event { pattern, .. } => Some(pattern),
+            Self::State { .. } => None,
         }
     }
-    pub fn pattern(&self) -> &kir::EventPattern {
+    /// CR 603.8: the state a state trigger watches.
+    pub fn state(&self) -> Option<&kir::Cond> {
         match self {
-            Self::Event { pattern, .. } => pattern,
+            Self::Event { .. } => None,
+            Self::State { condition } => Some(condition),
         }
     }
     /// CR 506.1: the ability triggers only during a combat phase.
     pub fn only_in_combat(&self) -> bool {
-        self.pattern().only_in_combat()
+        self.event().is_some_and(kir::EventPattern::only_in_combat)
     }
     pub fn intervening_if(&self) -> Option<&kir::Cond> {
         match self {
             Self::Event { intervening_if, .. } => intervening_if.as_ref(),
+            Self::State { .. } => None,
         }
     }
     pub fn match_if(&self) -> Option<&kir::Cond> {
         match self {
             Self::Event { match_if, .. } => match_if.as_ref(),
+            Self::State { .. } => None,
         }
     }
     /// The one condition read as the event occurs: the occurrence's own
@@ -2167,7 +2192,7 @@ impl TriggerCondition {
     }
     /// Stable reporting vocabulary, independent of the serde representation.
     pub fn reporting_key(&self) -> &'static str {
-        self.pattern().reporting_key()
+        self.event().map_or("state", kir::EventPattern::reporting_key)
     }
 }
 /// Exact step predicates; delayed and conditional boundaries are excluded.
@@ -2234,7 +2259,10 @@ impl TriggeredAbility {
     /// CR 605.1b: an untargeted trigger of a mana ability that could add mana
     /// is itself a mana ability. The admitted immediate program is one output.
     pub fn immediate_mana_output(&self) -> Option<(&PlayerExpr, &ManaProduction)> {
-        if !self.condition.pattern().taps_for_mana()
+        if !self
+            .condition
+            .event()
+            .is_some_and(kir::EventPattern::taps_for_mana)
             || self.condition.intervening_if().is_some()
             || self.modal.is_some()
             || !self.program.targets.is_empty()
@@ -2842,7 +2870,9 @@ impl Definition {
     /// contains `{X}`. Only printed triggers are checked against this
     /// definition (CR 107.3j).
     pub(crate) fn trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
-        let pattern = ability.condition.pattern();
+        let Some(pattern) = ability.condition.event() else {
+            return false;
+        };
         self.entry_trigger_reads_x(ability)
             || (self.cost_announces_x()
                 && ability.functioning_zone == FunctioningZone::Stack
@@ -2856,7 +2886,7 @@ impl Definition {
     pub fn entry_trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
         self.cost_announces_x()
             && ability.functioning_zone == FunctioningZone::Battlefield
-            && *ability.condition.pattern() == kir::EventPattern::self_enters()
+            && ability.condition.event() == Some(&kir::EventPattern::self_enters())
     }
 
     pub fn can_cast_from_graveyard(&self) -> bool {
@@ -3462,7 +3492,10 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
     let creature = Atom::Type {
         kind: CardKind::Creature,
     };
-    let pattern = ability.condition.pattern();
+    // CR 603.8: a state trigger reads its state, not an event row.
+    let Some(pattern) = ability.condition.event() else {
+        return vec![Capability::StateTriggerV1];
+    };
     let mut caps = vec![];
     if ability.condition.intervening_if().is_some() {
         caps.push(Capability::InterveningIfV1);

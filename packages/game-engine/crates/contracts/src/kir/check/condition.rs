@@ -98,7 +98,7 @@ impl Walk<'_, '_> {
                     && self
                         .env
                         .event
-                        .is_some_and(|event| matches!(event.pattern(), EventPattern::Cast { .. })))
+                        .is_some_and(|event| matches!(event, EventPattern::Cast { .. })))
         {
             return scope("history player role outside its context");
         }
@@ -113,7 +113,7 @@ impl Walk<'_, '_> {
                 if !self
                     .env
                     .event
-                    .is_some_and(|event| matches!(event.pattern(), EventPattern::Cast { .. })) =>
+                    .is_some_and(|event| matches!(event, EventPattern::Cast { .. })) =>
             {
                 scope("history prefix requires a cast event")
             }
@@ -121,7 +121,7 @@ impl Walk<'_, '_> {
                 if self.env.context != Context::Spell
                     && !(query.paid_identity().is_some()
                         && self.env.event.is_some_and(|event| {
-                            *event.pattern() == EventPattern::self_enters()
+                            *event == EventPattern::self_enters()
                         })) =>
             {
                 scope("committed cast history requires a spell invocation")
@@ -152,7 +152,7 @@ impl Walk<'_, '_> {
                     && self
                         .env
                         .event
-                        .is_some_and(|event| *event.pattern() == EventPattern::self_enters())
+                        .is_some_and(|event| *event == EventPattern::self_enters())
                     && HistoryQuery::compared(condition)
                         .is_some_and(|(query, cmp, value)| query.entry_mana_test(cmp, value)) =>
             {
@@ -163,8 +163,8 @@ impl Walk<'_, '_> {
             Cond::Compare { .. }
                 if self.env.context == Context::Triggered
                     && self.env.event.is_some_and(|event| {
-                        matches!(event.pattern(), EventPattern::Cast { .. })
-                            && !event.pattern().casts_source()
+                        matches!(event, EventPattern::Cast { .. })
+                            && !event.casts_source()
                     })
                     && HistoryQuery::compared(condition)
                         .is_some_and(|(query, _, _)| query.event_mana_test()) =>

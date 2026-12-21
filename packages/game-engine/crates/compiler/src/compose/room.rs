@@ -13,12 +13,7 @@ use super::*;
 pub(super) fn admitted(halves: [&Definition; 2]) -> Result<(), Failure> {
     for half in halves {
         let triggers = half.triggered.iter().any(|ability| {
-            let TriggerCondition::Event {
-                once_each_turn,
-                action_once_each_turn,
-                ..
-            } = &ability.condition;
-            *once_each_turn || *action_once_each_turn
+            ability.condition.once_each_turn() || ability.condition.action_once_each_turn()
         });
         let activations = half.activated.iter().any(|ability| {
             ability

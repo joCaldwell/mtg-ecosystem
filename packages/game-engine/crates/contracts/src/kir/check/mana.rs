@@ -187,7 +187,7 @@ impl Walk<'_, '_> {
         if self
             .env
             .event
-            .is_some_and(|event| event.pattern().taps_for_mana())
+            .is_some_and(|event| event.taps_for_mana())
         {
             return if rule.is_none() && !kept && immediate_trigger_mana_output(player, production) {
                 Ok(())
@@ -202,7 +202,7 @@ impl Walk<'_, '_> {
             && !self
                 .env
                 .event
-                .is_some_and(|event| stack_mana_trigger(event.pattern()))
+                .is_some_and(|event| stack_mana_trigger(event))
         {
             return unaudited("trigger mana origin");
         }

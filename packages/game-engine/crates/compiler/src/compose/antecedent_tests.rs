@@ -45,7 +45,7 @@ fn heroic_modal_graveyard_and_ambiguous_antecedents() {
         )
     });
     let ab = res.unwrap();
-    assert!(dbg(ab.condition.pattern()).contains("targets_source: true"));
+    assert!(dbg(ab.condition.event()).contains("targets_source: true"));
     assert!(dbg(&trace).contains("word: \"it\", resolved: Source"));
     assert!(dbg(&ab.program.instructions[0]).contains("PlusOnePlusOne"));
 

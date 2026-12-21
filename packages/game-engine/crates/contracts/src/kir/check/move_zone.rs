@@ -45,7 +45,7 @@ impl VerbDesc for MoveZone {
                 } else if walk.env.context != Context::Triggered
                     || !walk.env.event.is_some_and(|event| {
                         event
-                            .pattern()
+                            
                             .supplies_object(EventObjectRole::ZoneChangeSuccessor)
                     })
                 {
@@ -95,7 +95,7 @@ impl VerbDesc for MoveZone {
             Verb::ReturnFromLinkedExile
                 if walk.env.context == Context::Triggered
                     && walk.env.event.is_some_and(|event| {
-                        matches!(event.pattern(),
+                        matches!(event,
                     EventPattern::LeavesBattlefield { object, without_dying: false, to }
                         if *object == Pred::source() && to.is_none())
                     }) =>
@@ -440,7 +440,7 @@ impl Walk<'_, '_> {
             ) if self.env.context == Context::Triggered
                 && self.env.event.is_some_and(|event| {
                     event
-                        .pattern()
+                        
                         .alternatives()
                         .all(|event| matches!(event, EventPattern::Dies { .. }))
                 }) =>
@@ -533,7 +533,7 @@ impl Walk<'_, '_> {
             ) if self
                 .env
                 .event
-                .is_some_and(|event| event.pattern().supplies_battlefield_object(*role)) =>
+                .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
             {
                 Ok(Tiers::EXECUTES)
             }
@@ -594,13 +594,13 @@ impl Walk<'_, '_> {
                 },
                 Destination::Battlefield { controller, .. },
             ) if self.env.event.is_some_and(|event| {
-                event.pattern().alternatives().all(|event| {
+                event.alternatives().all(|event| {
                     matches!(
                         event,
                         EventPattern::Dies { .. } | EventPattern::LeavesBattlefield { .. }
                     )
                 }) && event
-                    .pattern()
+                    
                     .supplies_object(EventObjectRole::ZoneChangeSuccessor)
             }) && (*controller == PlayerExpr::you(self.env.context)
                 || *controller == PlayerExpr::OwnerOf { object: *object }) =>
@@ -863,9 +863,9 @@ impl Walk<'_, '_> {
                 && self.env.event.is_some_and(|e| {
                     // CR 610.3b, 715.2b: a counter threshold on the source
                     // also identifies the battlefield incarnation to watch.
-                    *e.pattern() == EventPattern::self_enters()
+                    *e == EventPattern::self_enters()
                         || (*to == Destination::ExileUntilSourceLeaves
-                            && matches!(e.pattern(), EventPattern::CounterThreshold { object, .. }
+                            && matches!(e, EventPattern::CounterThreshold { object, .. }
                                 if *object == Pred::source()))
                 }) =>
             {

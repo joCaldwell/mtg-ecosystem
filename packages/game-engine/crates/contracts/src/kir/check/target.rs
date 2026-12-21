@@ -38,7 +38,7 @@ pub(super) fn target_bound(value: &Amount, reads: BoundReads) -> bool {
 /// What the ability that announces a target supplies to its description.
 #[derive(Clone, Copy, Default)]
 pub(in crate::kir) struct TargetSite<'a> {
-    pub event: Option<&'a TriggerCondition>,
+    pub event: Option<&'a EventPattern>,
     /// The occurrence picks one target for each player of a set.
     pub per_player: bool,
     /// CR 607.2d: the source's "as this enters, choose a creature type"
@@ -53,7 +53,7 @@ impl TargetSite<'_> {
         // value; the other events that name a spell do not.
         let cast_spell = self.event.is_some_and(|event| {
             event
-                .pattern()
+                
                 .alternatives()
                 .all(|e| matches!(e, EventPattern::Cast { .. } | EventPattern::Copy { .. }))
         });
@@ -92,7 +92,7 @@ pub(in crate::kir) fn audit_target_predicate(
         } if graveyard
             && site
                 .event
-                .is_some_and(|e| e.pattern().supplies_object(EventObjectRole::Died)) =>
+                .is_some_and(|e| e.supplies_object(EventObjectRole::Died)) =>
         {
             Ok(())
         }
@@ -148,7 +148,7 @@ pub fn target_filter_keyword(keyword: KeywordAbility) -> bool {
 pub(super) fn battlefield_target_atom(
     atom: &Atom,
     top: bool,
-    event: Option<&TriggerCondition>,
+    event: Option<&EventPattern>,
 ) -> Result<(), KirError> {
     match atom {
         atom if atom.unreadable_attack() => kind("unreadable attack defender test"),

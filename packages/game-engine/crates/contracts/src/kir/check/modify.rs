@@ -593,7 +593,7 @@ impl Walk<'_, '_> {
         ) && self
             .env
             .event
-            .is_some_and(|event| event.pattern().supplies_battlefield_object(role))
+            .is_some_and(|event| event.supplies_battlefield_object(role))
         {
             Ok(Tiers::EXECUTES)
         } else {
@@ -1133,7 +1133,7 @@ impl Walk<'_, '_> {
                 || self
                     .env
                     .event
-                    .is_some_and(|event| event.pattern().supplies_battlefield_object(*role)) =>
+                    .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
             {
                 Ok(())
             }
@@ -1465,7 +1465,7 @@ impl Walk<'_, '_> {
             } if self
                 .env
                 .event
-                .is_some_and(|event| event.pattern().supplies_battlefield_object(*role)) =>
+                .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
             {
                 Ok(())
             }

@@ -59,7 +59,7 @@ impl Walk<'_, '_> {
     fn delayed_event(
         &mut self,
         event: &DelayedEvent,
-    ) -> Result<Option<TriggerCondition>, KirError> {
+    ) -> Result<Option<EventPattern>, KirError> {
         if let Some(slot) = event.watched_target() {
             // CR 601.2c, 603.7c: the enclosing program supplies the
             // announced permanent; the event tests its identity only.
@@ -73,7 +73,7 @@ impl Walk<'_, '_> {
             {
                 return unaudited("delayed watch needs a permanent target");
             }
-            return Ok(Some(TriggerCondition::on(event.pattern.clone())));
+            return Ok(Some(event.pattern.clone()));
         }
         if event.this_turn {
             let mut pattern = event.pattern.clone();
@@ -100,7 +100,7 @@ impl Walk<'_, '_> {
                 return unaudited("delayed cast source");
             }
             check_event(&pattern, false, false)?;
-            return Ok(Some(TriggerCondition::on(pattern)));
+            return Ok(Some(pattern));
         }
         let EventPattern::StepBegins { step, active } = &event.pattern else {
             return unaudited("delayed trigger pattern");
@@ -242,7 +242,7 @@ impl Walk<'_, '_> {
         // and zone. The delayed body reads only the captured set.
         let supplies = |battlefield: bool| {
             self.env.event.is_some_and(|condition| {
-                let pattern = condition.pattern();
+                let pattern = condition;
                 if battlefield {
                     pattern.supplies_battlefield_object(role)
                 } else {
@@ -327,7 +327,7 @@ impl Walk<'_, '_> {
         &mut self,
         event: &DelayedEvent,
         capture_from: Option<u32>,
-        condition: Option<&TriggerCondition>,
+        condition: Option<&EventPattern>,
         program: &SpellProgram,
         child: &Node,
     ) -> Result<(), KirError> {
@@ -382,12 +382,11 @@ impl Walk<'_, '_> {
                 None,
                 Node::Do(Verb::AddMana { player, .. } | Verb::PartitionLibraryTop { player, .. }),
             ) if *player == PlayerExpr::you(Context::Triggered) && !event.this_turn => {
-                let step = TriggerCondition::on(event.pattern.clone());
                 self.resolution_trigger_children(
                     program,
                     &[child],
                     Captured::Nothing,
-                    Some(&step),
+                    Some(&event.pattern),
                 )?;
             }
             // CR 400.7e, 603.7c: the watched death supplies the
@@ -515,11 +514,11 @@ impl Walk<'_, '_> {
         program: &SpellProgram,
         children: &[&Node],
         capture: Captured,
-        event: Option<&TriggerCondition>,
+        event: Option<&EventPattern>,
     ) -> Result<(), KirError> {
         crate::kir::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
         let env = Env {
-            in_combat: event.is_some_and(TriggerCondition::only_in_combat),
+            in_combat: event.is_some_and(EventPattern::only_in_combat),
             linked_costs: self.env.linked_costs,
             linked_type: false,
             aura: false,

@@ -274,7 +274,7 @@ impl VerbDesc for Counters {
                         && walk
                             .env
                             .event
-                            .is_some_and(|event| event.pattern().supplies_battlefield_object(*role))
+                            .is_some_and(|event| event.supplies_battlefield_object(*role))
                 }
                 _ => false,
             } && match from {
@@ -415,7 +415,7 @@ impl Walk<'_, '_> {
             Context::Triggered => self
                 .env
                 .event
-                .is_some_and(|event| *event.pattern() == EventPattern::self_enters()),
+                .is_some_and(|event| *event == EventPattern::self_enters()),
             Context::Activated => false,
         };
         if self.scan || own && !self.nested_trigger {

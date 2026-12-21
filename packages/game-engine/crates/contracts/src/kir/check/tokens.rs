@@ -344,7 +344,7 @@ impl Walk<'_, '_> {
                 if self.env.context == Context::Triggered
                     && self.env.source_zone == FunctioningZone::Battlefield
                     && self.env.event.is_some_and(|event| {
-                        event.pattern().supplies_battlefield_object(*role)
+                        event.supplies_battlefield_object(*role)
                     }) =>
             {
                 copy_original(OriginalDomain::Reference)

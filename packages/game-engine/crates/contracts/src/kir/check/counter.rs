@@ -139,7 +139,7 @@ impl Walk<'_, '_> {
                     && self
                         .env
                         .event
-                        .is_some_and(|event| event.pattern().casts_source()) =>
+                        .is_some_and(|event| event.casts_source()) =>
             {
                 Ok(())
             }

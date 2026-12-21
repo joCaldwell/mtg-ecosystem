@@ -990,8 +990,8 @@ fn trigger_dispatch_subjects_intervening_and_rejections() {
     let cut = fx!("76b003e0-15af-4f22-bdf2-1ade5430964a");
     let trap = fx!("5b0a4530-6e19-41a2-9ea6-e4c8cf85b6c4");
 
-    assert!(*cond(MARSH).pattern() == EventPattern::self_enters());
-    assert!(*cond(aura).pattern() == EventPattern::self_dies());
+    assert!(cond(MARSH).event() == Some(&EventPattern::self_enters()));
+    assert!(cond(aura).event() == Some(&EventPattern::self_dies()));
     for (raw, needle) in [
         (fx!("65986c1b-8e51-4604-b685-d82fa7d1263a"), "AttachedTo"),
         (ATT, "IsNot { object: Source }"),
@@ -1008,13 +1008,13 @@ fn trigger_dispatch_subjects_intervening_and_rejections() {
         (cut, "AnyOf"),
     ] {
         let c = cond(raw);
-        assert!(dbg(c.pattern()).contains(needle) && c.intervening_if().is_none());
+        assert!(dbg(c.event()).contains(needle) && c.intervening_if().is_none());
     }
     assert!(
         dbg(cond(fx!("322f44f0-e6da-4ee0-b474-e7d5e9a461c5"))).contains("once_each_turn: true")
     );
     assert!(
-        dbg(cond(fx!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2")).pattern()).contains("by: Source")
+        dbg(cond(fx!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2")).event()).contains("by: Source")
     );
     assert!(matches!(
         cond(elder).intervening_if(),

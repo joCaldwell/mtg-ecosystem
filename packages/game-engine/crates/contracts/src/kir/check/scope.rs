@@ -9,8 +9,8 @@ pub(super) enum AbsentRead {
     Players(PlayerExpr),
 }
 
-pub(super) fn event_supplies(event: &TriggerCondition, role: EventPlayerRole) -> bool {
-    event.pattern().supplies_player(role)
+pub(super) fn event_supplies(event: &EventPattern, role: EventPlayerRole) -> bool {
+    event.supplies_player(role)
 }
 
 /// Whether `id` is a player variable in `bound`, innermost binding first.
@@ -248,7 +248,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 else {
                     return scope("event amount outside a triggered ability");
                 };
-                if !event.pattern().supplies_amount(EventAmountRole::Occurrence) {
+                if !event.supplies_amount(EventAmountRole::Occurrence) {
                     return scope("event carries no amount");
                 }
                 RefKind::Number
@@ -324,7 +324,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     && self
                         .env
                         .event
-                        .is_some_and(|event| event.pattern().host_departs()) =>
+                        .is_some_and(|event| event.host_departs()) =>
             {
                 RefKind::Object
             }
@@ -335,7 +335,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if self.env.event.is_none() || self.env.context != Context::Triggered {
                     return scope("event object outside a triggered ability");
                 }
-                let event = self.env.event.unwrap().pattern();
+                let event = self.env.event.unwrap();
                 if !event.supplies_object(*role) {
                     return scope(format!("event does not bind object {role:?}"));
                 }
@@ -371,7 +371,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         self.env.context == Context::Triggered
             && self.env.event.is_some_and(|event| {
                 event
-                    .pattern()
+                    
                     .alternatives()
                     .all(|branch| matches!(branch, EventPattern::BecomesTarget { .. }))
             })
@@ -380,7 +380,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     pub(super) fn cast_stack_event(&self) -> bool {
         self.env.context == Context::Triggered
             && self.env.event.is_some_and(|event| {
-                event.pattern().alternatives().all(|branch| {
+                event.alternatives().all(|branch| {
                     matches!(
                         branch,
                         EventPattern::Cast { .. } | EventPattern::ManaSpent { .. }

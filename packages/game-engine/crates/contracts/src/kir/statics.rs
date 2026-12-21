@@ -620,15 +620,15 @@ pub fn cast_trigger_admitted(a: &crate::TriggeredAbility) -> bool {
         && !a.condition.once_each_turn()
         && !a.condition.action_once_each_turn()
         && !a.condition.your_turn()
-        && *a.condition.pattern()
-            == EventPattern::Cast {
+        && a.condition.event()
+            == Some(&EventPattern::Cast {
                 caster: PlayerExpr::you(Context::Triggered),
                 spell: Pred::source(),
                 targets_source: false,
                 target: Pred::default(),
                 from: None,
                 not_from: None,
-            }
+            })
         && !granted_program_creates_trigger(&a.program)
         // A quote a resolving step of the trigger grants is read from the
         // face (`Definition::grant_steps`), which this gift is not.
@@ -2485,7 +2485,7 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
 /// program creates in a shape [`granted_creator_refused`] names
 /// (CR 603.7, 603.12) are not granted.
 pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::TriggeredAbility) -> bool {
-    condition.is_none_or(|_| !a.condition.pattern().looks_back())
+    condition.is_none_or(|_| !a.condition.event().is_some_and(EventPattern::looks_back))
         && held_trigger_supported(a, crate::FunctioningZone::Battlefield)
 }
 
@@ -2495,9 +2495,12 @@ pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
     held_trigger_supported(a, crate::FunctioningZone::Command)
         && a.condition.match_if().is_none_or(|gate| {
             HistoryQuery::compared(gate).is_some_and(|(q, _, _)| *q == HistoryQuery::temptations())
-                && super::check_trigger_gate(a.condition.pattern(), gate).is_ok()
+                && a
+                    .condition
+                    .event()
+                    .is_some_and(|event| super::check_trigger_gate(event, gate).is_ok())
         })
-        && !a.condition.pattern().alternatives().any(|event| {
+        && !a.condition.event().into_iter().flat_map(EventPattern::alternatives).any(|event| {
             event.casts_source()
                 || event.object().is_some_and(super::check::names_object)
                 || matches!(
@@ -2620,13 +2623,17 @@ pub(super) fn held_trigger_supported(
     a: &crate::TriggeredAbility,
     zone: crate::FunctioningZone,
 ) -> bool {
+    // CR 603.8: a state trigger is only ever printed.
+    let Some(event) = a.condition.event() else {
+        return false;
+    };
     a.functioning_zone == zone
         && (!granted_program_creates_trigger(&a.program)
             || (zone == crate::FunctioningZone::Battlefield
                 && !granted_creator_refused(&a.program))
             || (zone == crate::FunctioningZone::Command && matches!(a.program.instructions.as_slice(),
                 [crate::Instruction::Kernel { node:Node::Delayed {capture_event_object:Some(EventObjectRole::CombatCounterpart), capture_from:None, ..}, .. }])
-                && a.condition.pattern().supplies_battlefield_object(EventObjectRole::CombatCounterpart)))
+                && event.supplies_battlefield_object(EventObjectRole::CombatCounterpart)))
         && a.chapter.is_none()
         && a.modal.is_none()
         && (zone == crate::FunctioningZone::Exile || a.condition.intervening_if().is_none())
@@ -2635,10 +2642,8 @@ pub(super) fn held_trigger_supported(
         && !a.condition.your_turn()
         // CR 113.7a, 303.4: the source is the holder, never an Aura, so the
         // event must check as a non-attachment source's would.
-        && super::events::check_event(a.condition.pattern(), false, false).is_ok()
-        && !a
-            .condition
-            .pattern()
+        && super::events::check_event(event, false, false).is_ok()
+        && !event
             .alternatives()
             .any(|event| matches!(event, super::EventPattern::ManaSpent { .. }))
 }

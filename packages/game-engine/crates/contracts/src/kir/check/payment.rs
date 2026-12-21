@@ -206,10 +206,10 @@ impl Walk<'_, '_> {
                                 filter,
                                 ..
                             }),
-                    } => Some(TriggerCondition::on(EventPattern::Sacrifices {
+                    } => Some(EventPattern::Sacrifices {
                         player: payer.clone(),
                         object: filter.clone(),
-                    })),
+                    }),
                     _ => None,
                 };
                 self.resolution_trigger_children(
