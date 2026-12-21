@@ -13,6 +13,7 @@ import { ProfileCard } from "./ProfileCard.tsx";
 import { PriceSourceCard } from "./PriceSourceCard.tsx";
 import { BudgetsCard } from "./BudgetsCard.tsx";
 import { CardDataCard } from "./CardDataCard.tsx";
+import { HiddenSettingsSection } from "./useSettingsAutosave.ts";
 import styles from "./SettingsPage.module.css";
 
 interface Section { id: string; label: string; icon: IconName; content: ReactNode }
@@ -61,7 +62,11 @@ export function SettingsPage() {
       </nav>
       {/* Keep drafts, pending saves and one-time credentials while switching sections. */}
       <div className={styles.panel}>
-        {sections.map(section => <div key={section.id} hidden={section !== active}>{section.content}</div>)}
+        {sections.map(section => <div key={section.id} hidden={section !== active}>
+          <HiddenSettingsSection.Provider value={section === active ? null : section.id}>
+            {section.content}
+          </HiddenSettingsSection.Provider>
+        </div>)}
       </div>
     </div>}
   </Page>;

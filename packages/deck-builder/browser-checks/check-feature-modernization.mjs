@@ -68,6 +68,23 @@ try {
     await notice.waitFor();
     assert.equal((await (await context.request.get("/api/settings")).json()).budgets.global, 4321);
     await notice.waitFor({ state: "hidden", timeout: 3500 });
+
+    // A save triggered by leaving the field can fail after its section is hidden.
+    const failure = Promise.withResolvers();
+    await page.route("**/api/settings", async route => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await failure.promise;
+      await route.fulfill({ status: 500 });
+    }, { times: 1 });
+    await global.fill("3456");
+    await page.getByRole("link", { name: "Prices", exact: true }).click();
+    await form.waitFor({ state: "hidden" });
+    failure.resolve();
+    await page.getByRole("alert").getByRole("button", { name: "Review" }).click();
+    assert.equal(await global.inputValue(), "3456");
+    await form.getByRole("button", { name: "Try again" }).click();
+    await notice.waitFor();
+    assert.equal((await (await context.request.get("/api/settings")).json()).budgets.global, 3456);
   });
 
   await check("IME-confirming Enter never saves slot or tag drafts, including Safari keyCode 229", async () => {
