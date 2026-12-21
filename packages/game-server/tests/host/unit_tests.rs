@@ -154,8 +154,8 @@ mod autopilot {
     use mtg_contracts::Color;
 
     use mtg_core::{
-        Action, ActivatedAbilityIdentity, Answer, Candidate, ManaHint, ObjectHandle, Observation,
-        PlayerId, Reason, TurnStep,
+        Action, ActivatedAbilityIdentity, Answer, Candidate, ManaHint, ObjectHandle, PlayerId,
+        Reason, TurnStep,
     };
     use mtg_server::autopilot::*;
     use mtg_server::protocol::{PassStops, PilotWhy, Verdict};
