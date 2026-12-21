@@ -66,8 +66,8 @@ pub(super) struct EntryModifiers<'a> {
     pub(super) effects: EntryEffects,
     /// CR 508.4: the entrant enters attacking.
     pub(super) attacking: Option<EntryAttack>,
-    /// CR 701.40a: the entrant is manifested, entering face down.
-    pub(super) manifested: bool,
+    /// CR 708.3: apply face-down values before entry.
+    pub(super) face_down: Option<FaceDown>,
     /// CR 406.3: a card exiled face down, and who may look at it.
     pub(super) exiled_face_down: Option<FaceDownExile>,
 }
@@ -434,10 +434,8 @@ pub(super) fn entry_definition<'a>(
     token: Option<&'a tokens::TokenIdentity>,
 ) -> Result<&'a Definition, String> {
     Ok(
-        if entrant.face_down.is_some()
-            || matches!(entrant.copy, Some(CopiedValues::FaceDown { .. }))
-        {
-            face_down::face_down_definition()
+        if let Some(origin) = FaceDown::values(entrant.face_down, entrant.copy.as_ref()) {
+            origin.definition(txn)?
         } else if let Some(CopiedValues::Card { key, .. }) = entrant.copy {
             // CR 707.5: the values it enters as a copy of.
             txn.face_definition(key)?
@@ -598,7 +596,7 @@ fn apply_entry_replacements(
         // exceptions leave it. CR 707.9e: these counters aren't copiable;
         // they join the entrant's own (CR 122.6).
         let copied = txn
-            .copied_definition(entrant.id, false, entrant.copy.as_ref())?
+            .copied_definition(entrant.id, None, entrant.copy.as_ref())?
             .characteristics()?;
         for row in extra {
             if copied.has_type(row.if_type) {

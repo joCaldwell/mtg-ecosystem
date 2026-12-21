@@ -169,7 +169,6 @@ impl Walk<'_, '_> {
                 counters,
                 attacking,
                 face_down,
-                ..
             } => {
                 // CR 708.2a: only a successor move supplies a listing.
                 // Manifest's audited member uses the default (CR 701.40a).
@@ -243,8 +242,8 @@ impl Walk<'_, '_> {
         if let Destination::Battlefield { attacking, .. } = to {
             self.audit_attack_entry(attacking.as_ref())?;
         }
-        // CR 701.40a: only a member of an unshown manifested prefix enters
-        // face down, under the manifesting player's control.
+        // CR 701.40a: a member with no listing must belong to the
+        // manifesting player's audited prefix.
         if let Destination::Battlefield {
             face_down: Some(FaceDownEntry { listing: None }),
             controller,
@@ -1034,6 +1033,7 @@ impl FaceDownListing {
             || self.subtypes.iter().collect::<BTreeSet<_>>().len() != self.subtypes.len()
             || self.subtypes.iter().any(|s| {
                 subtype_card_type(s).is_none_or(|kind| !self.types.contains(&kind))
+                    || s == "Aura"
                     || crate::unsupported_rules_subtype(s)
             })
             || self.power.is_some() != creature

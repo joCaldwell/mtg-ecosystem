@@ -381,7 +381,7 @@ impl ObjectBefore {
         CopiableView::Fact {
             source: self.object,
             transforms: self.transforms,
-            face_down: self.face_down.is_some(),
+            face_down: self.face_down,
             copy: self.copy.as_ref(),
             lock: (self.zone == Zone::Battlefield)
                 .then(|| rooms::LockState::of(&self.designations)),
@@ -671,8 +671,8 @@ pub(super) struct EntryOverride<'a> {
     pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
     /// CR 508.4: the entrant enters attacking.
     pub(super) attacking: Option<EntryAttack>,
-    /// CR 701.40a: the entrant is manifested, entering face down.
-    pub(super) manifested: bool,
+    /// CR 708.3: apply face-down values before entry.
+    pub(super) face_down: Option<FaceDown>,
     /// CR 406.3: a card exiled face down, and who may look at it.
     pub(super) exiled_face_down: Option<FaceDownExile>,
 }

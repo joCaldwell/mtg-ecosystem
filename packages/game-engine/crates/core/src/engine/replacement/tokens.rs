@@ -80,7 +80,7 @@ fn spec_matches(txn: &RulesTxn, spec: &TokenCreationSpec, tokens: &[Atom]) -> Re
         } => {
             let mut view = txn.token_copy_view(*original)?;
             copiable_identity::change_definition(&mut view.definition, exceptions);
-            let face = if view.face_down {
+            let face = if view.face_down.is_some() {
                 CardFace::Front
             } else {
                 view.face

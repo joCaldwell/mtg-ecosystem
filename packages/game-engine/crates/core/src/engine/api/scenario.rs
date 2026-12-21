@@ -192,6 +192,7 @@ testkit_fields! {
     pub struct Prepared {
         pub(in crate::engine) match_source: Option<PreparedMatch>,
         pub(in crate::engine) catalog: Arc<Catalog>,
+        pub(in crate::engine) listings: std::sync::OnceLock<Vec<Definition>>,
         pub(in crate::engine) catalog_digest: String,
         pub(in crate::engine) config: ScenarioConfig,
         pub(in crate::engine) profile_digest: String,
@@ -208,6 +209,7 @@ impl Prepared {
             .identity_digest(&catalog_digest)
             .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
         Ok(Self {
+            listings: Default::default(),
             catalog: Arc::new(catalog),
             catalog_digest,
             config: pod.config,
@@ -304,6 +306,7 @@ impl Prepared {
         let profile_digest = digest(&(SCENARIO_PROFILE, &allowed, &config))?;
         Ok(Self {
             match_source: None,
+            listings: Default::default(),
             catalog: Arc::new(catalog),
             catalog_digest,
             config,

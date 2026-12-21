@@ -711,12 +711,12 @@ fn begin_move(
             );
         }
         let entrants = txn.present_entrants(&objects);
-        // CR 701.40a, 708.3: a manifested card enters as a face-down 2/2
+        // CR 701.40a, 708.3: a face-down card enters
         // with none of its own entry choices.
         if matches!(
             to,
             Destination::Battlefield {
-                face_down: true,
+                face_down: Some(_),
                 ..
             }
         ) || txn
@@ -944,15 +944,15 @@ fn commit_moves(
     let (batch, journal) = rules_txn.with_actual_journal(|txn| {
         if let Destination::Battlefield {
             controller,
-            face_down: true,
+            face_down: Some(entry),
             ..
         } = &to
         {
             let Resolved::Present(player) = txn.measured_player(task, controller)? else {
                 return Err("battlefield move lost its controller".into());
             };
-            // CR 701.40a: each manifested card enters face down under the
-            // manifesting player's control, whatever its own characteristics.
+            // CR 708.3: use the effect's characteristics before entry.
+            let origin = crate::engine::face_down::entry_origin(txn, entry)?;
             let entries: Vec<_> = live
                 .iter()
                 .map(|object| {
@@ -961,7 +961,7 @@ fn commit_moves(
                         crate::engine::events::EntryOverride {
                             controller: Some(player)
                                 .filter(|p| txn.state.rules.cards[&object.card].owner != *p),
-                            manifested: true,
+                            face_down: Some(origin),
                             ..Default::default()
                         },
                     )
@@ -1437,11 +1437,11 @@ fn move_performable(
     if !txn.is_live(player) {
         return Ok(false);
     }
-    // CR 701.40a: any card can be manifested.
+    // CR 701.40a, 708.3: the printed face cannot restrict entry.
     if matches!(
         to,
         Destination::Battlefield {
-            face_down: true,
+            face_down: Some(_),
             ..
         }
     ) {

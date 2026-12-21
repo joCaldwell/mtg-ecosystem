@@ -74,9 +74,107 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     },
 });
 
-/// The copiable values of every face-down object this engine creates.
+/// CR 708.2a: default values for a face-down cast or manifest.
 pub(crate) fn face_down_definition() -> &'static Definition {
     &FACE_DOWN
+}
+
+// CR 708.2: intern only listings in checked programs of this game's
+// cards. Scenario and catalog identity pin their order on recovery.
+// A copy may outlive both the producer and the face-down permanent.
+fn listings(txn: &RulesTxn) -> &[Definition] {
+    use mtg_contracts::kir::{Destination, FaceDownEntry, Node, Verb};
+    txn.prepared.listings.get_or_init(|| {
+        let cards: BTreeSet<_> = txn
+            .prepared
+            .config
+            .cards
+            .iter()
+            .map(|c| &c.oracle_id)
+            .collect();
+        let programs = cards
+            .into_iter()
+            .filter_map(|id| txn.prepared.catalog.definition_by_oracle_id(id))
+            .flat_map(|root| std::iter::once(root).chain(root.back_face.as_deref()))
+            .flat_map(Definition::face_programs);
+        let mut definitions = Vec::new();
+        for Instruction::Kernel { node, .. } in programs.flat_map(|p| &p.instructions) {
+            node.each_node(&mut |step| {
+                if let Node::Do(Verb::Move {
+                    to:
+                        Destination::Battlefield {
+                            face_down:
+                                Some(FaceDownEntry {
+                                    listing: Some(listing),
+                                }),
+                            ..
+                        },
+                    ..
+                }) = step
+                {
+                    let characteristics = listed_characteristics(listing);
+                    if !definitions
+                        .iter()
+                        .any(|d: &Definition| d.characteristics == characteristics)
+                    {
+                        definitions.push(Definition {
+                            characteristics,
+                            spell: None,
+                            ..FACE_DOWN.clone()
+                        });
+                    }
+                }
+            });
+        }
+        definitions
+    })
+}
+
+fn listed_characteristics(listing: &mtg_contracts::kir::FaceDownListing) -> Characteristics {
+    // The KIR checker requires a nonempty permanent type line.
+    Characteristics {
+        kind: listing.types[0],
+        additional_types: listing.types[1..].to_vec(),
+        subtypes: listing.subtypes.clone(),
+        power: listing.power.clone(),
+        toughness: listing.toughness.clone(),
+        ..FACE_DOWN.characteristics.clone()
+    }
+}
+
+pub(super) fn entry_origin(
+    txn: &RulesTxn,
+    entry: &mtg_contracts::kir::FaceDownEntry,
+) -> Result<FaceDown, String> {
+    let Some(listing) = &entry.listing else {
+        return Ok(FaceDown::Manifested);
+    };
+    let characteristics = listed_characteristics(listing);
+    listings(txn)
+        .iter()
+        .position(|d| d.characteristics == characteristics)
+        .and_then(|i| u32::try_from(i).ok())
+        .map(FaceDown::Listed)
+        .ok_or_else(|| "face-down entry has no compiled listing".into())
+}
+
+impl FaceDown {
+    pub(super) fn definition(self, txn: &RulesTxn) -> Result<&Definition, String> {
+        match self {
+            Self::Cast | Self::Manifested => Ok(face_down_definition()),
+            Self::Listed(i) => listings(txn)
+                .get(i as usize)
+                .ok_or_else(|| "unknown face-down listing".into()),
+        }
+    }
+
+    // CR 708.10: face-down status overrides any underlying copy effect.
+    pub(super) fn values(origin: Option<Self>, copy: Option<&CopiedValues>) -> Option<Self> {
+        origin.or(match copy {
+            Some(CopiedValues::FaceDown { origin, .. }) => Some(*origin),
+            _ => None,
+        })
+    }
 }
 
 impl RulesTxn {
