@@ -36,11 +36,12 @@ pub trait SeatPolicy: Send {
 /// The scripted seat: plain heuristics over the seat's permitted view. On its
 /// own main phase with an empty stack it plays a land, then casts the most
 /// expensive spell its mana could cover, then activates offered abilities;
-/// it attacks the lowest-life opponent when no untapped blocker there would
-/// eat the attacker, blocks when the blocker survives or a lethal attack
-/// must be chumped, and points targets and choices at opponents. It skips
-/// casts core's hint marks short, and each priority action is tried once a
-/// turn, so a cast whose payment rewinds is never offered again in a loop.
+/// it attacks planeswalkers it can remove, then the lowest-life opponent,
+/// when no untapped blocker there would eat the attacker, blocks when the
+/// blocker survives or a lethal attack must be chumped, and points targets
+/// and choices at opponents. It skips casts core's hint marks short, and each
+/// priority action is tried once a turn, so a cast whose payment rewinds is
+/// never offered again in a loop.
 /// After [`PAY_FINISHES`] failed finishes a payment is cancelled.
 /// Anything it can't answer goes to [`fallback`].
 #[derive(Clone, Default)]
@@ -548,16 +549,17 @@ fn greedy(
 }
 
 /// CR 508.1: each creature with power attacks the lowest-life opponent it
-/// may, unless an untapped creature there would kill it and survive.
+/// may, unless an untapped creature there would kill it and survive. First,
+/// just enough of them attack each planeswalker they can remove.
 fn attack(table: &Table<'_>, d: &Decision<Viewer>, slots: &[Slot], rules: &[JointRule]) -> Answer {
     let v = table.v();
-    greedy(slots, rules, |i, _| {
+    let defenders = |i: usize| {
         let Some(attacker) = slots[i].subject.and_then(|s| table.candidate_object(d, s)) else {
-            return (vec![], 0);
+            return vec![];
         };
         let (power, toughness) = (stat(attacker, true), stat(attacker, false));
         if power < 1 {
-            return (vec![], 0);
+            return vec![];
         }
         let mut defenders = hostile_first(table, d, &slots[i].allowed);
         defenders.retain(|&c| {
@@ -579,8 +581,65 @@ fn attack(table: &Table<'_>, d: &Decision<Viewer>, slots: &[Slot], rules: &[Join
                         && stat(b, false) > power
                 })
         });
-        (defenders, 1)
-    })
+        defenders
+    };
+    let mut plan: Vec<_> = (0..slots.len()).map(defenders).collect();
+    for (i, walker) in planeswalker_attacks(table, d, slots, &plan) {
+        plan[i].insert(0, walker);
+    }
+    greedy(slots, rules, |i, _| (plan[i].clone(), 1))
+}
+
+/// CR 306.8: the attacks, as slot and planeswalker, that remove opponents'
+/// planeswalkers, most valuable first, from the defenders each slot would
+/// attack. None while those attackers could kill the lowest-life opponent.
+fn planeswalker_attacks(
+    table: &Table<'_>,
+    d: &Decision<Viewer>,
+    slots: &[Slot],
+    defenders: &[Vec<u32>],
+) -> Vec<(usize, u32)> {
+    let power = |i: usize| {
+        let attacker = slots[i].subject.and_then(|s| table.candidate_object(d, s));
+        attacker.map_or(0, |o| stat(o, true))
+    };
+    let attackers = |c: u32| (0..slots.len()).filter(move |&i| defenders[i].contains(&c));
+    let mut offered: Vec<u32> = slots.iter().flat_map(|s| s.allowed.clone()).collect();
+    offered.sort_unstable();
+    offered.dedup();
+    let ranked = hostile_first(table, d, &offered);
+    if let Some(&first) = ranked.first()
+        && let Some(Candidate::Player { player }) = d.candidates.get(first as usize)
+        && let Some(lowest) = table.v().players.iter().find(|p| p.player == *player)
+        && attackers(first).map(power).sum::<i64>() >= num(&lowest.life)
+    {
+        return vec![];
+    }
+    let mut sent: Vec<(usize, u32)> = vec![];
+    for walker in ranked {
+        let Some(object) = table.candidate_object(d, walker).filter(|o| {
+            let c = o.characteristics.as_ref();
+            c.is_some_and(|c| c.has_type(CardKind::Planeswalker))
+        }) else {
+            continue;
+        };
+        let mut left = num(&object.loyalty_counters);
+        let mut free: Vec<usize> = attackers(walker)
+            .filter(|i| sent.iter().all(|(used, _)| used != i))
+            .collect();
+        free.sort_by_key(|&i| power(i));
+        if free.iter().map(|&i| power(i)).sum::<i64>() < left {
+            continue;
+        }
+        // The smallest attacker that finishes it, else the biggest and again.
+        while left > 0 {
+            let finisher = free.iter().position(|&i| power(i) >= left);
+            let i = free.remove(finisher.unwrap_or(free.len() - 1));
+            left -= power(i);
+            sent.push((i, walker));
+        }
+    }
+    sent
 }
 
 /// CR 509.1: block where the blocker survives (killing the attacker first);
