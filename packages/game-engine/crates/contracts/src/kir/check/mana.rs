@@ -242,6 +242,7 @@ pub(crate) fn immediate_mana_program(program: &SpellProgram) -> bool {
             destination,
             Destination::OwnerLibraryTop
                 | Destination::OwnerLibraryBottom
+                | Destination::OwnerLibraryNth { .. }
                 | Destination::OwnerLibraryBottomRandom
                 | Destination::OwnerLibraryShuffled
         )
