@@ -246,6 +246,7 @@
    card's own level): from the gap's start, over the card before and under the
    next. */
 .hand > [data-play-gap]::before {
+  box-sizing: border-box; /* a card's size, its border included */
   z-index: 1;
   inset-inline-start: 0;
   translate: none;
