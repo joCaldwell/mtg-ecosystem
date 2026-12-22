@@ -175,15 +175,15 @@ test('core\'s phasing reads where it happened: out before the spell resolves, in
   const [a, b, c] = steps(view({ objects: [bear(), card('s3', 'bolt', stack)], stack: [spell('s3', 0, { handle: 'k3' })] }),
     view({ objects: [bear({ phased_out: true }), zap] }), view({ turn: 4, step: 'upkeep', objects: [bear(), zap], stack: [spell('', 0, { spell: null, handle: 't', triggered })] }));
   const log = observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'phased_out', objects: ['b1'] }, { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: yard() }] },
-    { ...c!, events: [{ kind: 'phased_in', objects: ['b1'] }, { kind: 'pushed', handle: 't', controller: 0, triggered }] }]);
+    { ...c!, events: [{ kind: 'turn_began', player: 0, number: 4 }, { kind: 'phased_in', objects: ['b1'] }, { kind: 'pushed', handle: 't', controller: 0, triggered }] }]);
   assert.deepEqual(lines(log), ['Seat 2: [Bear] phased out', 'You: [Zap] resolved', 'Seat 2: [Bear] phased in', 'You: [Alpha] triggered']);
   assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4]);
 });
-test('a trigger passed in the update that crosses a turn files under the new one once its draw came first', () => {
+test('a trigger passed in the update that crosses a turn files under the new one once core says it began, even before its draw', () => {
   const triggered = { ability: { origin: 'intrinsic' as const, index: 0 }, handle: 't', oracle_id: 'alpha', source: null };
   const passed = (handle: string): Event[] => [{ kind: 'pushed', handle, controller: 0, triggered }, ended(handle)];
   const [a, b] = steps(view({ step: 'end' }), view({ turn: 4, turn_owner: 1, active: 1 }));
-  const log = observeLog(null, 'match', [a!, { ...b!, events: [...passed('old'), by('turn'), { kind: 'drawn', player: 1, count: '1' }, ...passed('new')] }]);
+  const log = observeLog(null, 'match', [a!, { ...b!, events: [...passed('old'), { kind: 'turn_began', player: 1, number: 4 }, ...passed('new'), by('turn'), { kind: 'drawn', player: 1, count: '1' }] }]);
   assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4, 4]);
 });
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {

@@ -149,17 +149,20 @@ export interface TableHost {
   askMerge?(id: string, into: string): void;
 }
 
-/** A pick on the table, started from a menu, or by an Aura `resolving` off
- * the stack: it resolves onto its host in one step. */
-export type PlaytestPick = { readonly kind: "targets" | "merge"; readonly id: string } | { readonly kind: "attach"; readonly id: string; readonly resolving?: boolean } | { readonly kind: "control"; readonly ids: readonly string[] };
+/** A pick on the table, started from a menu, or by an Aura `arriving` from
+ * that zone (resolving off the stack, or cast from another): it arrives on
+ * its host in one step. */
+export type PlaytestPick = { readonly kind: "targets" | "merge"; readonly id: string } | { readonly kind: "attach"; readonly id: string; readonly arriving?: Zone } | { readonly kind: "control"; readonly ids: readonly string[] };
 
 /** A pick whose source is still where it started: a stack object's targets
- * and a resolving Aura while on the stack, the rest while a source is on the battlefield. */
+ * while on the stack, an arriving Aura in the zone it comes from, the rest
+ * while a source is on the battlefield. */
 export function livePick(view: PlaytestView, pick: PlaytestPick | null | undefined): PlaytestPick | null {
   const { zones } = view.session.frame;
   if (!pick) return null;
   if (pick.kind === "control") return pick.ids.some((id) => zones.battlefield.includes(id)) ? pick : null;
-  return (pick.kind === "targets" || (pick.kind === "attach" && pick.resolving) ? zones.stack : zones.battlefield).includes(pick.id) ? pick : null;
+  const from = pick.kind === "targets" ? "stack" : pick.kind === "attach" && pick.arriving || "battlefield";
+  return zones[from].includes(pick.id) ? pick : null;
 }
 
 type Session = PlaytestView["session"];
@@ -275,8 +278,15 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     return groups;
   }
   /** Double-click or Play/Cast: a land from the hand is played; an instant or
-   * sorcery goes onto the stack; another card is cast onto the battlefield. */
+   * sorcery goes onto the stack; another card is cast onto the battlefield.
+   * One Aura cast that way asks what it goes on; cast again while it asks, it
+   * attaches to nothing. */
   function cast(ids: readonly string[]) {
+    const [id] = ids, from = id && ids.length === 1 ? zoneOf(id) : undefined;
+    if (id && from && from !== "stack" && from !== "battlefield") {
+      if (asksHost(id, from)) return;
+      if (pick?.kind === "attach" && pick.id === id) host.pick?.(null);
+    }
     routed(ids, (id) => {
       const kind = kindOf(id), from = zoneOf(id);
       if (from === "stack" || from === "battlefield") return null;
@@ -288,7 +298,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
    * Fortification's (CR 301.5, 301.6): what a drag attaches. */
   function attachment(id: string): "aura" | "gear" | null {
     const obj = f.objects[id];
-    if (!obj || obj.face_down || obj.ability) return null;
+    // Exile turns its face-down card up as it leaves, so that one still shows what it is.
+    if (!obj || (obj.face_down && zoneOf(id) !== "exile") || obj.ability) return null;
     const type = faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "";
     return /\bAura\b/.test(type) ? "aura" : /\b(Equipment|Fortification)\b/.test(type) ? "gear" : null;
   }
@@ -315,22 +326,31 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     return to && { id, to };
   }
   /** Attaches a card, as one step with its arrival when it is not on the battlefield yet. */
-  function attach(id: string, to: Target) {
-    const intent = dragIntent(id, "battlefield");
+  function attach(id: string, to: Target, intent = dragIntent(id, "battlefield")) {
     batch([...(onBattlefield(id) ? [] : [{ type: "move" as const, ids: [id], zone: "battlefield" as const, ...(intent ? { intent } : {}) }]),
       "seat" in to ? { type: "attach", id, host: null, player: to.seat } : { type: "attach", id, host: to.id }]);
+  }
+  /** Asks what an arriving Aura goes on; false when it isn't one, is already
+   * asking or the table has nothing to choose. */
+  function asksHost(id: string, arriving: Zone): boolean {
+    if (attachment(id) !== "aura" || (pick?.kind === "attach" && pick.id === id)) return false;
+    if (!host.pick || !(f.zones.battlefield.length || players.length > 1)) return false;
+    host.pick({ kind: "attach", id, arriving });
+    return true;
   }
   /** A spell on the stack resolves where the face it shows sends it; an
    * ability is only gone. An Aura goes on the one target recorded for it, or
    * asks what it goes on; resolved again while it asks, it attaches to nothing. */
   function resolve(ids: readonly string[]) {
     const [id] = ids;
-    if (id && ids.length === 1 && zoneOf(id) === "stack" && attachment(id) === "aura" && !(pick?.kind === "attach" && pick.id === id)) {
-      const targets = f.objects[id].targets ?? [], told = targets.length === 1 ? hostFor(id, "id" in targets[0]! ? targets[0].id : seatId(targets[0]!.seat)) : null;
+    if (id && ids.length === 1 && zoneOf(id) === "stack") {
+      const targets = f.objects[id].targets ?? [];
+      const told = attachment(id) === "aura" && targets.length === 1 && !(pick?.kind === "attach" && pick.id === id)
+        ? hostFor(id, "id" in targets[0]! ? targets[0].id : seatId(targets[0]!.seat)) : null;
       if (told) return attach(id, told);
-      if (host.pick && (f.zones.battlefield.length || players.length > 1)) return host.pick({ kind: "attach", id, resolving: true });
+      if (asksHost(id, "stack")) return;
     }
-    if (pick?.kind === "attach" && pick.resolving) host.pick?.(null);
+    if (pick?.kind === "attach" && pick.arriving === "stack") host.pick?.(null);
     routed(ids, (id) => zoneOf(id) !== "stack" ? null
       : { zone: resolvesInto(s, id), intent: "resolve" });
   }
@@ -763,7 +783,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         host.pick!(null);
         if (pick.kind === "control") { if ("seat" in place) giveControl(pick.ids, place.seat); }
         else if (pick.kind === "merge") { if ("id" in place) host.askMerge?.(pick.id, place.id); }
-        else attach(pick.id, place);
+        // Asked as it was cast, its arrival is a cast from any zone.
+        else attach(pick.id, place, pick.kind === "attach" && pick.arriving && pick.arriving !== "stack" ? "cast" : undefined);
         return;
       }
       const t = picking ? targetOf(handle) : null, id = picking;
