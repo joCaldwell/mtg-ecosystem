@@ -219,7 +219,7 @@ pub(crate) fn append_spell_effects(
         }
         let chosen;
         let sentence = match declared {
-            Some(object) if target_group::names_chosen(sentence) => {
+            Some(object) if target_group::names_chosen(sentence, object) => {
                 chosen = target_group::announce_chosen(sentence, object);
                 declared = None;
                 &chosen[0]

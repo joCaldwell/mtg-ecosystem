@@ -168,10 +168,18 @@ impl Walker<'_> {
                 self.refer(path.to_owned(), source());
                 names_source = true;
             }
-            // CR 702.33d: "if it was kicked" asks of the source, the
-            // permanent the kicked spell became.
+            // CR 702.33c-d: "if it was kicked" and "the number of times it
+            // was kicked" ask of the source, the permanent the kicked spell
+            // became.
             Reference::Object(ObjectRef::It(_))
-                if self.source_event && self.kicked.as_deref() == Some(path) =>
+                if self.source_event
+                    && (self.kicked.as_deref() == Some(path)
+                        || path.strip_suffix("/of").is_some_and(|count| {
+                            matches!(
+                                self.paths.node(count),
+                                Some(ast::AbilityNode::Amount(ast::Amount::KickerCount(_)))
+                            )
+                        })) =>
             {
                 self.refer(path.to_owned(), source());
                 names_source = true;
