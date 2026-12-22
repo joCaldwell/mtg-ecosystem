@@ -293,7 +293,7 @@ test('a cost core words at length is asked in those words', () => {
   assert.deepEqual([askedPrompt(cost('chosen_object_cost'), { prompt, detail }), askedPrompt(cost('priority'), { prompt, detail })], [detail, prompt]);
 });
 
-test('an offer or a choice of player shows what it does unless that repeats its question, and no name its question already says', () => {
+test('an offer, a choice of player or a trigger\'s target shows what it does unless that repeats its question, and no name its question already says', () => {
   const offer = (flags: ('accept' | 'decline')[]) => ({ reason: { reason: 'optional_effect' }, candidates: flags.map((flag) => ({ candidate: 'flag', flag })) }) as unknown as Decision;
   const prompt = "Use Agent's Toolkit?", detail = 'You may move a counter from this artifact onto that creature.';
   assert.equal(offerNote(offer(['accept', 'decline']), { prompt, detail }), detail);
@@ -307,6 +307,8 @@ test('an offer or a choice of player shows what it does unless that repeats its 
   assert.equal(offerNote(exert, { prompt: 'Exert any of your attackers?', detail: tax }), tax);
   const seats = { ...offer([]), candidates: [{ candidate: 'player', player: 1 }] } as unknown as Decision, text = 'Choose an opponent. You and that player each draw a card.';
   assert.deepEqual(['Choose an opponent', 'Choose a target'].map((prompt) => offerNote(seats, { prompt, instruction: { source_block: 0, text } })), ['You and that player each draw a card.', null]);
+  const aim = { ...seats, reason: { reason: 'targets', specs: [] } } as unknown as Decision, line = 'When you do, target creature can\'t block this turn.';
+  assert.deepEqual((['triggered', 'spell'] as const).map((kind) => offerNote(aim, { prompt: 'Choose a target', source: { kind, oracle_id: 'o', text: line } })), [line, null]);
   assert.deepEqual([saysName(prompt, "Agent's Toolkit"), saysName('Choose an option', 'Opt')], [true, false]);
 });
 
