@@ -13014,26 +13014,13 @@
       "type": "object"
     },
     "VisibleMoveReason": {
-      "description": "CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
+      "description": "CR 122.1h finality, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
       "oneOf": [
         {
           "additionalProperties": false,
           "properties": {
             "reason": {
               "const": "finality",
-              "type": "string"
-            }
-          },
-          "required": [
-            "reason"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "reason": {
-              "const": "exile_on_leave",
               "type": "string"
             }
           },

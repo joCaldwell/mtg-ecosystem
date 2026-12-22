@@ -32,7 +32,6 @@
  {"variant": "ReplacedEvent::CreateTokens", "item": "CAP-242"},
  {"variant": "EventChange::Tokens", "item": "CAP-242"},
  {"variant": "EventPattern::DamagePrevented", "item": "AMB-1"},
- {"variant": "ReplacementUses::Each", "item": "AMB-1"},
  {"variant": "SetExpr::DamageSources", "item": "AMB-1"},
  {"variant": "ReplacedEvent::DrawCard", "item": "AMB-1"},
  {"variant": "ReplacedEvent::GainLife", "item": "AMB-1"},
