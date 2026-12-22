@@ -1350,6 +1350,9 @@ fn static_amount(
             object: Ref::Source,
             counter: Some(counter),
         } => Some(source.counter_count(counter)),
+        Amount::PlayerCounters { player, counter } => {
+            Some(txn.static_player_counters(player, source.controller, *counter))
+        }
         // CR 700.5: statics admit only their controller's devotion
         // (`kir::statics`).
         Amount::Devotion { player, colors } => {

@@ -2425,7 +2425,7 @@ mod worker {
         };
         let library: Vec<_> = (0..9).map(|i| card("library", i, FOREST)).collect();
         serde_json::json!({"playing": {
-            "life": "31", "starting_life": "40", "poison": "0", "energy": "0", "mana": mana,
+            "life": "31", "starting_life": "40", "counters": {}, "mana": mana,
             "citys_blessing": false, "ring_temptations": "0", "commanders": [],
             "hand": [card("hand", 0, hand)], "library": library, "graveyard": [],
             "exile": [], "command": [], "unexplained": []}})

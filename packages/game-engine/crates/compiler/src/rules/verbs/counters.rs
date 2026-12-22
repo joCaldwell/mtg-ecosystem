@@ -213,11 +213,8 @@ pub(super) fn player(
     cx: &mut StepCx<'_>,
     effect: &ast::EffectGetCounters,
 ) -> Result<Instruction, Failure> {
-    let counter = match effect.counter.r#type.as_str() {
-        "poison" => kir::PlayerCounterKind::Poison,
-        "energy" => kir::PlayerCounterKind::Energy,
-        _ => return Err(step("get-counters", "counter_kind")),
-    };
+    let counter = kir::PlayerCounterKind::named(&effect.counter.r#type)
+        .ok_or_else(|| step("get-counters", "counter_kind"))?;
     let player = pilot_player(cx, &effect.who)?;
     let amount = match &effect.for_each {
         Some(filter) => pilot_each_filter(cx, filter, &effect.count, Some(&player))?,

@@ -1585,6 +1585,31 @@ impl Task {
         });
         txn.give_counters(&players, counter, &n, cause, resume)
     }
+
+    /// CR 122.1, 608.2h, 729.1: the counters this step removes from its one
+    /// player, no more than they have; `None` when that is none.
+    pub(in crate::engine) fn player_counter_removal(
+        &self,
+        txn: &RulesTxn,
+        player: &PlayerExpr,
+        counter: kir::PlayerCounterKind,
+        amount: &Amount,
+    ) -> Result<Option<EventGroup>, String> {
+        let Resolved::Present(player) = txn.measured_player(self, player)? else {
+            return Ok(None);
+        };
+        let Resolved::Present(amount) = txn.evaluated_amount(self, amount)? else {
+            return Ok(None);
+        };
+        let amount = amount.min(txn.player_counter_total(player, Some(counter)));
+        Ok(amount.is_positive().then_some(EventGroup::Occurrence {
+            proposed: ProposedEvent::RemovePlayerCounters {
+                player,
+                counter,
+                amount,
+            },
+        }))
+    }
 }
 
 fn begin_kernel_counters(

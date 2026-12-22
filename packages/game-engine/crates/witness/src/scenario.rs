@@ -21,7 +21,7 @@
 //!             `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison|energy <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`, `statics <c>=<index,...|->`,
+//!   `life <s>=<N>`, `poison|energy|experience|rad <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`, `statics <c>=<index,...|->`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `reads <s>=<role:c,…|->`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
@@ -35,7 +35,8 @@
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `reason <life|->=Pay`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `choosing V=C,M,N[,k|s][,2y,3n][,p]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
-use mtg_contracts::{CardFace, Color, HybridPayment, KeywordAbility, Quantity, kir::CounterKind};
+use mtg_contracts::kir::{CounterKind, PlayerCounterKind};
+use mtg_contracts::{CardFace, Color, HybridPayment, KeywordAbility, Quantity};
 use mtg_core::testkit::*;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -1073,12 +1074,12 @@ fn check_one(g: &Game, raw: &str) {
     let kw_wire = |s| values(s).map(|k| keyword_wire(parse_keyword(k)));
     let colors = || values(rhs).map(parse_color).collect::<Vec<_>>();
     match key {
-        "life" | "poison" | "energy" => {
+        "life" | "poison" | "energy" | "experience" | "rad" => {
             let player = &g.state.rules.players[usize::from(parse_u8(arg))];
-            let balance = match key {
-                "energy" => &player.energy_counters,
-                "poison" => &player.poison_counters,
-                _ => &player.life,
+            let zero = Quantity::zero();
+            let balance = match PlayerCounterKind::named(key) {
+                Some(kind) => player.counters.get(&kind).unwrap_or(&zero),
+                None => &player.life,
             };
             assert_eq!(*balance, Quantity::from(parse_i64(rhs)), "{raw}");
         }

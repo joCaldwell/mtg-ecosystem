@@ -116,6 +116,13 @@ pub(in crate::kir) fn condition_set(set: &SetExpr) -> bool {
     }
 }
 
+/// CR 122.1: a static ability counts the counters its controller has, or
+/// those the controller's opponents have among them.
+fn counted_players(player: &PlayerExpr) -> bool {
+    let you = PlayerExpr::static_controller();
+    *player == you || *player == PlayerExpr::opponents_of(you)
+}
+
 pub(in crate::kir) fn condition_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { .. } => true,
@@ -129,6 +136,7 @@ pub(in crate::kir) fn condition_amount(amount: &Amount) -> bool {
         Amount::Count { set } => condition_set(set),
         // CR 119.1: the static controller's current life total is public.
         Amount::LifeOf { player } => *player == PlayerExpr::static_controller(),
+        Amount::PlayerCounters { player, .. } => counted_players(player),
         Amount::Devotion { player, colors } => {
             *player == PlayerExpr::static_controller()
                 && !colors.is_empty()
@@ -272,14 +280,16 @@ pub fn cda_amount(amount: &Amount) -> bool {
 
 /// The values a layer 7 static counts from public facts: nonnegative fixed
 /// terms, counts, multiples and sums of those, the greatest mana value among
-/// permanents or graveyard cards, devotion (CR 700.5) and the number of
-/// distinct card types, basic land types or colors among a set.
+/// permanents or graveyard cards, devotion (CR 700.5), the counters players
+/// have (CR 122.1) and the number of distinct card types, basic land types or
+/// colors among a set.
 fn counted_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { value } => !value.is_negative(),
         Amount::Count { set } => {
             attachment_count(set).map_or_else(|| cda_set(set), |s| cda_set(&s))
         }
+        Amount::PlayerCounters { player, .. } => counted_players(player),
         Amount::Times { factor, of } => *factor > Quantity::zero() && counted_amount(of),
         Amount::Sum { terms } => terms.len() >= 2 && terms.iter().all(counted_amount),
         greatest @ Amount::Greatest { .. }
@@ -318,7 +328,6 @@ fn counted_amount(amount: &Amount) -> bool {
         | Amount::Least { .. }
         | Amount::LifeOf { .. }
         | Amount::CommanderIdentityColors { .. }
-        | Amount::PlayerCounters { .. }
         | Amount::BlockersOf { .. }
         | Amount::Difference { .. }
         | Amount::Fraction { .. }
