@@ -247,10 +247,12 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::Untap { what } => objects("Untap", what),
         Verb::PhaseOut { what } => objects("Phase out", what),
         Verb::GiveCounters { counter, .. } => match counter {
-            PlayerCounterKind::Poison => "Give poison counters",
-            PlayerCounterKind::Energy => "Give energy",
+            PlayerCounterKind::Energy => "Give energy".into(),
+            _ => format!("Give {} counters", counter.name()),
+        },
+        Verb::RemovePlayerCounters { counter, .. } => {
+            format!("Remove {} counters", counter.name())
         }
-        .into(),
         Verb::PutCounters { parts } => match parts.as_slice() {
             [part] if one(&part.amount) => format!("Put a {} counter", counter_name(&part.counter)),
             [part] => format!("Put {} counters", counter_name(&part.counter)),

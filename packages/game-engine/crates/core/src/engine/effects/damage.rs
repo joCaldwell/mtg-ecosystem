@@ -1249,7 +1249,14 @@ fn settle_damage_placements(
                     .push((group.witness, application));
             }
             DamageRecipient::Player { player } => {
-                txn.settle_player_counter_placement(player, &group.amount, &Quantity::zero())?;
+                txn.settle_player_counter_placement(
+                    player,
+                    &[(
+                        mtg_contracts::kir::PlayerCounterKind::Poison,
+                        group.amount.clone(),
+                    )]
+                    .into(),
+                )?;
                 txn.record_quantity(replacement::QuantityApplication {
                     holder: None,
                     player: Some(player),

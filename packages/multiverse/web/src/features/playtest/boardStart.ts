@@ -253,10 +253,8 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
     say(emblems.length > ring.length, "emblem");
     say(own("companion").length, "companion");
     say(state.initiative, "initiative");
-    say(state.counters.experience, "experience");
-    say(state.counters.rad, "rad");
     return {
-      life: amount(opponent ? opponent.life : f.life), starting_life: "40", poison: amount(state.counters.poison), energy: amount(state.counters.energy),
+      life: amount(opponent ? opponent.life : f.life), starting_life: "40", counters: Object.fromEntries(Object.entries(state.counters).flatMap(([name, n]) => (n ? [[name, amount(n)]] : []))),
       mana: Object.fromEntries(Object.entries(state.mana ?? {}).map(([color, n]) => [color, amount(n)])),
       citys_blessing: !!state.citys_blessing, ring_temptations: amount(Math.max(state.temptations ?? 0, ring.length ? 1 : 0)),
       commanders, ...zones, unexplained,

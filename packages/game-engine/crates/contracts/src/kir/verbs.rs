@@ -16,7 +16,7 @@ pub use changes::{
 pub use continuous::{CombatScope, ContinuousKind, Until};
 pub use counters::{
     CounterKind, CounterPart, CounterSelection, EntryCounter, ObjectDesignation, PlayerCounterKind,
-    SplitHalf, plain_counter_name,
+    PlayerCounters, SplitHalf, plain_counter_name,
 };
 pub use movement::{
     AttackEntry, Destination, FaceChange, FaceDownEntry, FaceDownListing,
@@ -179,6 +179,14 @@ pub enum Verb {
     },
     /// CR 122.
     GiveCounters {
+        player: PlayerExpr,
+        counter: PlayerCounterKind,
+        amount: Amount,
+    },
+    /// CR 122.1, 729.1: remove up to `amount` counters from the player, who
+    /// loses no more than they have. Only a rule's own trigger does this; no
+    /// card's program is admitted with it.
+    RemovePlayerCounters {
         player: PlayerExpr,
         counter: PlayerCounterKind,
         amount: Amount,
@@ -700,6 +708,7 @@ impl Verb {
             | Self::PhaseOut { .. }
             | Self::ChangeFace { .. } => F::Status,
             Self::GiveCounters { .. }
+            | Self::RemovePlayerCounters { .. }
             | Self::PutCounters { .. }
             | Self::AddExistingCounters { .. }
             | Self::SetClassLevel { .. }
