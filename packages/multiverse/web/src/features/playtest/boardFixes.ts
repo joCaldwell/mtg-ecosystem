@@ -1,3 +1,4 @@
+import { predict } from "@mtg-ecosystem/deck-builder/playtest";
 import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
 import { engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
@@ -19,12 +20,16 @@ export interface Fix {
   label: string;
   act?: PlaytestAction;
   choose?: (choices: BoardChoices) => BoardChoices;
+  /** It leaves a card out of this game. */
+  out?: true;
 }
 interface Answer {
   reason: string;
   /** One is a button; several are asked for with `ask`; none is left to the player. */
   fixes: Fix[];
   ask?: string;
+  /** Only the player knows, or may decide: "Fix all" leaves it, however few its fixes. */
+  question?: true;
   /** Cards to tick, any number of them, beside the fixes. */
   pick?: { cards: { id: string; name: string }[]; choose: (ids: string[]) => Fix };
 }
@@ -47,7 +52,7 @@ const PRINTED = /^-?\d+$/;
 const TOKENS = 256, OWNED = 100;
 
 const plus = (set: ReadonlySet<string>, id: string) => new Set([...set, id]);
-const leaveOut = (id: string, label = "Remove from this game"): Fix => ({ label, choose: (c) => ({ ...c, removed: plus(c.removed, id) }) });
+const leaveOut = (id: string, label = "Remove from this game"): Fix => ({ label, out: true, choose: (c) => ({ ...c, removed: plus(c.removed, id) }) });
 const zoneOf = (s: Subject): Zone | null => {
   const zones = s.view.session.frame.zones;
   return (Object.keys(zones) as Zone[]).find((zone) => zones[zone].includes(permanentOf(s.view.session.frame, s.id!))) ?? null;
@@ -55,7 +60,7 @@ const zoneOf = (s: Subject): Zone | null => {
 const face = (s: Subject) => faceOf(s.view.session.cards[s.obj!.oracle_id]!, s.obj!.face);
 const remove = (s: Subject, reason: string): Answer => ({ reason, fixes: s.id ? [leaveOut(s.id)] : [] });
 /** A pile settles whole: taken apart, its cards are asked about one by one. */
-const apart = (id: string, reason: string): Answer => ({ reason, ask: "Choose a fix", fixes: [{ label: "Split pile", act: { type: "split", id } }, leaveOut(id)] });
+const apart = (id: string, reason: string): Answer => ({ reason, ask: "Choose a fix", question: true, fixes: [{ label: "Split pile", act: { type: "split", id } }, leaveOut(id)] });
 /** A card's name; one face down under another shows its own only in your pile. */
 function nameIn(view: PlaytestView): (id: string) => string {
   const f = view.session.frame, name = publicNames(view);
@@ -144,7 +149,7 @@ function ringTrouble({ view, obj }: Subject): Answer | null {
   if (!obj || chose === undefined || chose === null) return null;
   const by = obj.controller, who = by ? seatName(view, by) : "You", clear: Fix = { label: "Clear Ring-bearer", act: { type: "ring-bearer", seat: chose, id: null } };
   const rival = seats.map((seat) => playerState(view, seat).ring_bearer).find((id) => id && id !== obj.id && f.objects[id]?.controller === by);
-  if (rival) return { reason: `${who} can have only one Ring-bearer, and ${publicNames(view)(rival)} is one too.`, fixes: [clear] };
+  if (rival) return { reason: `${who} can have only one Ring-bearer, and ${publicNames(view)(rival)} is one too.`, question: true, fixes: [clear] };
   return playerState(view, by).temptations ? null : { reason: `It is a Ring-bearer, but the Ring never tempted ${by ? who : "you"}.`, ask: "Choose a fix",
     fixes: [{ label: "Tempted once", act: { type: "temptations", seat: by, delta: 1 } }, clear] };
 }
@@ -159,7 +164,7 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
     const plain = obj && !obj.face_down && !Object.keys(obj.counters).length && PRINTED.test(printed?.power ?? "") && PRINTED.test(printed?.toughness ?? "");
     const both = now?.every((side) => side !== null);
     return { reason: both ? `You set its power and toughness to ${now!.join("/")}.` : "You set its power or toughness by hand.",
-      fixes: obj ? [{ label: plain ? `Use printed ${printed!.power}/${printed!.toughness}` : "Use the calculated one", act: { type: "edit", id: obj.id, power: null, toughness: null } }] : [] };
+      fixes: obj ? [{ label: plain ? `Use printed ${printed!.power}/${printed!.toughness}` : "Use calculated stats", act: { type: "edit", id: obj.id, power: null, toughness: null } }] : [] };
   },
   note: (s) => {
     const notes = (s.view.session.frame.effects ?? []).filter((e) => s.id ? e.cards.includes(s.id) : s.seat !== null ? e.seats.includes(s.seat) : looseEffect(s.view.session.frame, s.choices, e));
@@ -173,11 +178,11 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
   top_card_revealed: (s) => ({ reason: `${whose(s)} top card is kept revealed by hand.`, fixes: [{ label: "Stop revealing", act: { type: "top-revealed", value: false, ...seatArg(s) } }] }),
   on_stack: (s) => {
     const { session } = s.view, top = session.frame.zones.stack.at(-1);
-    return { reason: "The game starts with an empty stack.", fixes: top ? [{ label: "Resolve top", act: { type: "move", ids: [top], zone: resolvesInto(session, top), intent: "resolve" } }] : [] };
+    return { reason: "The game starts with an empty stack.", question: true, fixes: top ? [{ label: "Resolve top", act: { type: "move", ids: [top], zone: resolvesInto(session, top), intent: "resolve" } }] : [] };
   },
   attacking: (s) => ({ reason: "The game can't start during an attack.", fixes: [{ label: "Stop attacking", act: { type: "attack", ids: [s.id!], defender: null } }] }),
   blocking: (s) => ({ reason: "The game can't start during a block.", fixes: [{ label: "Stop blocking", act: { type: "block", ids: [s.id!], attackers: null } }] }),
-  opening_hand: (s) => ({ reason: `${whose(s)} opening hand isn't kept yet.`, fixes: [{ label: "Keep hand", act: { type: "keep", ...seatArg(s) } }] }),
+  opening_hand: (s) => ({ reason: `${whose(s)} opening hand isn't kept yet.`, question: true, fixes: [{ label: "Keep hand", act: { type: "keep", ...seatArg(s) } }] }),
   emblem: (s) => {
     const { frame: f, cards } = s.view.session;
     const ids = f.zones.command.filter((id) => { const o = f.objects[id]!, card = cards[o.oracle_id]!; return o.owner === s.seat && card.emblem && !/^The Ring\b/.test(card.name); });
@@ -185,13 +190,13 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
   },
   companion: (s) => {
     const { frame: f } = s.view.session;
-    return { reason: "The game can't use a companion yet.", fixes: [{ label: "Put it in hand", act: { type: "move", ids: f.zones.companion.filter((id) => f.objects[id]!.owner === s.seat), zone: "hand" } }] };
+    return { reason: "The game can't use a companion yet.", fixes: [{ label: "Put companion in hand", act: { type: "move", ids: f.zones.companion.filter((id) => f.objects[id]!.owner === s.seat), zone: "hand" } }] };
   },
   initiative: (s) => ({ reason: "The game can't use the initiative yet.", fixes: [{ label: "Clear initiative", act: { type: "designation", name: "initiative", value: false, ...seatArg(s) } }] }),
   dungeon: (s) => remove(s, "The game can't use dungeons yet."),
-  day_night: () => ({ reason: "The game can't use day and night yet.", fixes: [{ label: "Clear it", act: { type: "day-night", value: "neither" } }] }),
-  experience: (s) => ({ reason: "The game can't use experience counters yet.", fixes: [{ label: "Clear them", act: { type: "player-counter", name: "experience", delta: -(state(s).counters.experience ?? 0), ...seatArg(s) } }] }),
-  rad: (s) => ({ reason: "The game can't use rad counters yet.", fixes: [{ label: "Clear them", act: { type: "player-counter", name: "rad", delta: -(state(s).counters.rad ?? 0), ...seatArg(s) } }] }),
+  day_night: () => ({ reason: "The game can't use day and night yet.", fixes: [{ label: "Clear day and night", act: { type: "day-night", value: "neither" } }] }),
+  experience: (s) => ({ reason: "The game can't use experience counters yet.", fixes: [{ label: "Clear experience counters", act: { type: "player-counter", name: "experience", delta: -(state(s).counters.experience ?? 0), ...seatArg(s) } }] }),
+  rad: (s) => ({ reason: "The game can't use rad counters yet.", fixes: [{ label: "Clear rad counters", act: { type: "player-counter", name: "rad", delta: -(state(s).counters.rad ?? 0), ...seatArg(s) } }] }),
 };
 
 /** Every refusal the engine has. A new one fails the typecheck here. */
@@ -205,7 +210,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   },
   status_unknown: (s) => ({ reason: "The game must know if it is monstrous.", ask: "Is it?", fixes: s.obj ? [true, false].map((monstrous) => ({
     label: monstrous ? "Monstrous" : "Not monstrous", act: { type: "monstrous", ids: [s.obj!.id], monstrous } })) : [] }),
-  controller_mismatch: (s) => ({ reason: "A card here says another player controls it.", ask: "Who controls it?",
+  controller_mismatch: (s) => ({ reason: "A card here says another player controls it.", ask: "Who controls it?", question: true,
     fixes: s.obj ? liveSeats(s.view.session.frame).filter((seat) => seat !== s.obj!.controller).map((seat) => ({ label: seatName(s.view, seat), act: { type: "control", ids: [s.obj!.id], seat } })) : [] }),
   not_main_phase: (s) => {
     const late = s.view.session.frame.phase === "end";
@@ -225,7 +230,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     if (!ask.length && hidden) return remove(s, "The game can't be told which face-down card it exiled.");
     // Only one permanent exiled a card, so another's isn't offered.
     const taken = new Set(f.zones.battlefield.flatMap((other) => other === id ? [] : exiledBy(f, choices, other) ?? [])), free = ask.filter((card) => !taken.has(card));
-    return { reason: "Which cards did it exile?", ask: free.length ? "Choose cards" : "Choose a fix", fixes: [exiled([]), leaveOut(id)],
+    return { reason: "Which cards did it exile?", question: true, ask: free.length ? "Choose cards" : "Choose a fix", fixes: [exiled([]), leaveOut(id)],
       ...(free.length ? { pick: { cards: toTick(view, free), choose: exiled } } : {}) };
   },
   remembers_x: (s) => remove(s, "It depends on the X chosen for it."),
@@ -237,7 +242,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     const shown = shownBy(s.view.session.frame, id);
     // `nothing_chosen` settles every such row, whatever the engine can list.
     const { answers, ...question } = ask ? asked(ask) : { reason: "It depends on a choice made as it entered.", ask: "Choose a fix", answers: [] };
-    return { ...question, fixes: [...[...answers, "nothing" as const].map((answer): Fix => ({ label: answerWords(answer).label,
+    return { ...question, question: true, fixes: [...[...answers, "nothing" as const].map((answer): Fix => ({ label: answerWords(answer).label,
       choose: (c) => ({ ...c, remembered: { ...c.remembered, [id]: { answer, shown } } }) })), leaveOut(id)] };
   },
   copy_not_loaded: (s) => remove(s, "The game can't start with a card that is a copy yet."),
@@ -248,7 +253,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     const { frame: f } = s.view.session, name = nameIn(s.view), kinds = new Map<string, string[]>();
     for (const id of f.zones.battlefield.flatMap((top) => pileCards(f, top))) if (f.objects[id]!.token) kinds.set(name(id), [...(kinds.get(name(id)) ?? []), id]);
     const over = Math.max(1, [...kinds.values()].flat().length - TOKENS);
-    return { reason: `The game holds ${TOKENS} tokens.`, ask: "Remove some", fixes: [...kinds].map(([label, ids]) => ({
+    return { reason: `The game holds ${TOKENS} tokens.`, ask: "Remove some", question: true, fixes: [...kinds].map(([label, ids]) => ({
       label: `${Math.min(over, ids.length)} ${label}`, act: { type: "remove-token", ids: ids.slice(-over) } })) };
   },
   too_many_cards: (s) => {
@@ -270,12 +275,12 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   saga_finished: (s) => ({ reason: "This Saga has reached its last chapter.", fixes: [bury(s)] }),
   counters_cancel: (s) => {
     const n = Math.min(s.obj?.counters.p1p1 ?? 0, s.obj?.counters.m1m1 ?? 0);
-    return { reason: "Its +1/+1 and −1/−1 counters cancel each other.", fixes: s.obj ? [{ label: `Remove ${n} of each`, act: { type: "batch",
+    return { reason: "Its +1/+1 and −1/−1 counters cancel each other.", fixes: s.obj ? [{ label: `Remove ${n} of each counter`, act: { type: "batch",
       actions: ["p1p1", "m1m1"].map((name) => ({ type: "counter", ids: [s.obj!.id], name, delta: -n })) } }] : [] };
   },
   counter_unknown: (s, { name }) => {
     const key = s.obj && Object.keys(s.obj.counters).find((k) => engineCounter(k) === name);
-    return { reason: `The game doesn't know what a ${counterLabel(key ?? name)} counter does.`, fixes: key ? [{ label: "Remove counters", act: dropCounters(s.obj!, [key]) }] : [] };
+    return { reason: `The game doesn't know what a ${counterLabel(key ?? name)} counter does.`, fixes: key ? [{ label: `Remove ${counterLabel(key)} counters`, act: dropCounters(s.obj!, [key]) }] : [] };
   },
   status_not_allowed: wrongMark,
   unexplained: (s, { fact }) => FACTS[fact](s),
@@ -294,7 +299,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     if (reason === "poison") return lost(s, `${has} ten poison counters.`, { label: "Set poison to 9", act: { type: "player-counter", name: "poison", delta: 9 - (counters.poison ?? 0), ...seatArg(s) } });
     if (reason === "life") return lost(s, `${has} no life left.`, { label: "Set life to 1", act: { type: "life", value: 1, ...seatArg(s) } });
     const [id, n] = Object.entries(commander_damage).find(([, damage]) => damage >= 21) ?? [];
-    if (reason === "commander_damage" && id) return lost(s, `${has} taken 21 damage from a commander.`, { label: "Set it to 20", act: { type: "commander-damage", seat: s.seat!, id, delta: 20 - n! } });
+    if (reason === "commander_damage" && id) return lost(s, `${has} taken 21 damage from a commander.`, { label: "Set commander damage to 20", act: { type: "commander-damage", seat: s.seat!, id, delta: 20 - n! } });
     return lost(s, `${has} already lost the game.`, null);
   },
   same_legend: (s, { with: others }) => {
@@ -338,6 +343,63 @@ export function fixRows(view: PlaytestView, choices: BoardChoices, refusals: rea
   const rows = refusals.map((refusal) => fixRow(view, choices, refusal));
   const keys = rows.map((row) => row.card && row.fixes.length === 1 && row.fixes[0]!.choose ? row.card : row.key);
   return rows.filter((_, i) => keys.indexOf(keys[i]!) === i);
+}
+type Edits = Extract<PlaytestAction, { type: "batch" }>["actions"];
+/** Every row with one clear fix, settled together. */
+export interface FixAll {
+  /** The rows it settles. */
+  rows: number;
+  /** Its changes, those that take something away first; alike ones once. */
+  lines: { title: string; label: string; count: number; loses: boolean }[];
+  /** The playtest's part, one undo step. */
+  act: PlaytestAction | null;
+  choose: (choices: BoardChoices) => BoardChoices;
+}
+/** Fixes no batch holds: each keeps its own button. */
+const ALONE: ReadonlySet<PlaytestAction["type"] | undefined> = new Set(["opponents", "out", "next-turn"] as const);
+/** The one fix a row has beside leaving its card out, if it asks nothing. */
+function clearFix({ question, fixes }: FixRow): Fix | null {
+  const steps = question ? [] : fixes.length === 1 ? fixes : fixes.filter((fix) => !fix.out);
+  return steps.length === 1 && !ALONE.has(steps[0]!.act?.type) ? steps[0]! : null;
+}
+/** Whether a fix takes a card off the table or out of the game. */
+const loses = ({ out, act }: Fix) => !!out || act?.type === "remove-token" || act?.type === "move" && act.zone === "graveyard";
+export function fixAll(view: PlaytestView, rows: readonly FixRow[]): FixAll {
+  // Trying each fix by itself is slow on a big table, and nearly always they all fit.
+  const plan = planFixes(view, rows, false);
+  return !plan.act || predict(view, plan.act) ? plan : planFixes(view, rows, true);
+}
+/** Every clear fix in one plan; `each` tries them one by one and leaves out what the
+ * table refuses. */
+function planFixes(view: PlaytestView, rows: readonly FixRow[], each: boolean): FixAll {
+  // An effect outlives the card it is noted on. Beyond that, a card that goes needs nothing more.
+  const order = (fix: Fix) => fix.act?.type === "effect-remove" ? 0 : fix.out ? 1 : loses(fix) ? 2 : 3;
+  const clear = rows.flatMap((row) => { const fix = clearFix(row); return fix ? [{ row, fix }] : []; }).sort((a, b) => order(a.fix) - order(b.fix));
+  const gone = new Set<string>(), done = new Set<string>(), edits: Edits = [], chosen: Fix[] = [], lines = new Map<string, FixAll["lines"][number]>();
+  /** What no earlier row's fix already does: two rows may name one effect or pile. */
+  const fresh = (act: PlaytestAction) => {
+    const parts = act.type === "batch" ? act.actions : act.type === "effect-remove" ? act.ids.map((id) => ({ ...act, ids: [id] })) : [act];
+    return parts.filter((part) => !done.has(JSON.stringify(part)));
+  };
+  let now = view, settles = 0;
+  for (const { row, fix } of clear) {
+    const over = !!row.card && gone.has(row.card), mine = over || !fix.act ? [] : fresh(fix.act) as Edits;
+    if (mine.length) {
+      const next = each ? predict(now, { type: "batch", actions: mine }) : now;
+      if (!next) continue;
+      now = next;
+      edits.push(...mine);
+      for (const part of mine) done.add(JSON.stringify(part));
+    }
+    settles++;
+    if (over || fix.act && !mine.length) continue;
+    if (fix.choose) chosen.push(fix);
+    if (row.card && loses(fix)) gone.add(row.card);
+    const key = JSON.stringify([row.title, fix.label]), line = lines.get(key);
+    lines.set(key, { title: row.title, label: fix.label, loses: loses(fix), count: (line?.count ?? 0) + 1 });
+  }
+  return { rows: settles, lines: [...lines.values()].sort((a, b) => Number(b.loses) - Number(a.loses)), act: edits.length ? { type: "batch", actions: edits } : null,
+    choose: (choices) => chosen.reduce((c, fix) => fix.choose!(c), choices) };
 }
 /** What no board can say, settled before it is checked: more than four players, or
  * the turn, monarchy or initiative of one who left. */

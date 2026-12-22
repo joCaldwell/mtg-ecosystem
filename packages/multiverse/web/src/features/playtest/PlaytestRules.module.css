@@ -4,8 +4,10 @@
 .head h2 { margin: 0; font-size: var(--game-text-title); font-weight: 600; }
 .head p { grid-column: 1 / -1; margin: 0; color: var(--game-muted); font-size: var(--game-panel-meta); }
 .body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.body:focus, .changes:focus { outline: none; }
 .group { padding-block-end: var(--s-6); }
-.group h3 { margin: 0; padding: 0 var(--s-4) var(--s-3); color: var(--game-faint); font-size: var(--game-panel-meta); font-weight: 500; }
+.title { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); padding: 0 var(--s-4) var(--s-3); }
+.group h3 { margin: 0; color: var(--game-faint); font-size: var(--game-panel-meta); font-weight: 500; }
 .list { display: grid; gap: var(--s-3); margin: 0; padding: 0; list-style: none; }
 
 .row { display: grid; border-radius: var(--r-md); background: var(--game-panel-tile); }
@@ -39,6 +41,15 @@ button.about:focus-visible { outline: var(--focus-width) solid var(--sel); outli
 .words b { color: var(--game-text); font-weight: 500; }
 .words > span { color: var(--game-muted); font-size: var(--game-panel-meta); }
 .fix { justify-self: end; max-inline-size: 100%; padding: 0 var(--s-4) var(--s-4); }
+
+/* What "Fix all" will do. */
+.changes { display: grid; gap: var(--s-3); margin: 0; padding: var(--s-4); border-radius: var(--r-md); background: var(--game-panel-tile); list-style: none; }
+.changes li { display: flex; gap: var(--s-4); color: var(--game-muted); line-height: 1.25rem; overflow-wrap: anywhere; }
+.changes li > span { min-width: 0; }
+.changes svg { flex: none; margin-block-start: .1875rem; }
+.changes b { color: var(--game-text); font-weight: 500; }
+.changes [data-loses] :is(svg, span span) { color: var(--game-bad); }
+.choice { display: flex; justify-content: flex-end; gap: var(--s-3); padding: var(--s-4) var(--s-4) 0; }
 
 .seat { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4); padding: var(--s-2) var(--s-4); }
 .pick { max-inline-size: 9rem; }
