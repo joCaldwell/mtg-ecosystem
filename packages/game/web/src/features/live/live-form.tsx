@@ -128,7 +128,7 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
         <TableActionStepper label={control.title} value={draft.quantity || min} min={min} max={max} disabled={disabled}
           onChange={(quantity) => onDraft({ ...draft, quantity })}>{name ?? undefined}</TableActionStepper>
         {cost && <TableActionNote>Costs <PlayManaText text={cost} /></TableActionNote>}
-      </>, false);
+      </>, false, max === null ? null : `up to ${max}`);
     }
     case 'quantities': {
       const { value, room: rooms, steps } = splitAmounts(request, control, draft);
