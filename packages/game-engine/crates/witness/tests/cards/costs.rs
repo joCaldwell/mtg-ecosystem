@@ -112,6 +112,17 @@ fn core_cost_mechanics_table() {
             "life 0=17; zone 4=G1; pt 5=3/3",
         ),
         (
+            // CR 107.3a-b: only a mana cost's X is 0 when that cost isn't paid.
+            "toxic deluge cast free by cascade still pays its announced X life",
+            &[
+                TOXIC_DELUGE,
+                record!("3f0c9466-5ab9-4205-a84f-b4b27b5a678e"),
+            ],
+            "life 0=20; 0H Bloodbraid Elf; 0B Mountain*2; 0B Forest*2; 0L Toxic Deluge; 1B Grizzly Bears; 1B Colossal Dreadmaw",
+            "play 0 pay=1..=4 prio; choice; cast 5; x 3; recover; pay; settle",
+            "life 0=17; zone 5=G0; zone 6=G1; pt 7=3/3",
+        ),
+        (
             "ghave and power conduit remove a named or any counter from a chosen permanent",
             &[
                 GHAVE,

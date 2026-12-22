@@ -182,6 +182,23 @@ fn foretell_hides_the_card_until_a_later_turn_cast() {
     let search = SearchWorldWitness::new(&g);
     assert!(search.capture(PlayerId(1), Budget::unlimited()).is_err());
     exec(&mut g, "to_turn 0; chk can_cast 0=y");
+    // CR 406.3, 734.1: a cancelled cast hides the card from the same seats again.
+    let exiled = |g: &Game| {
+        [0, 1, 2, 3].map(|seat| {
+            let row = seen(&g.observe_seat(seat), Zone::Exile);
+            (row.oracle_id, row.names, row.exile_permission)
+        })
+    };
+    let before = exiled(&g);
+    exec(&mut g, "cast 0; t 4; recover");
+    reject_forged(
+        &g,
+        |s| drop(s["frame"]["cast"].as_object_mut().unwrap().remove("before")),
+        "casting frame",
+    );
+    exec(&mut g, "cancel; recover");
+    assert!(exiled(&g) == before);
+    check(&g, "can_cast 0=y");
     let moves = capture_moves(&mut g, |g| exec(g, "cast 0; t 4; req; chk cost=0+R; pay 1"));
     assert_eq!(
         g.observe_seat(0).view.stack.last().unwrap().base_cost,

@@ -677,7 +677,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
                 // A player attachment's line ends by detaching its card.
                 onRemove={(effect) => act(effect.id === `attached:${effect.source.id}` ? { type: "attach", id: effect.source.id!, host: null }
                   : { type: "effect-remove", ids: [effect.id] })} />
-              : drawer === "rules" ? <PlaytestRules key={game} view={v} busy={busy} act={act} printings={printings} onMarks={setFixes} onShow={showFix} onClose={closeDrawer} />
+              : drawer === "rules" ? <PlaytestRules key={game} view={v} rules={c.ui.rules} onRules={(rules) => c.editUi({ rules })} busy={busy} act={act} printings={printings} onMarks={setFixes} onShow={showFix} onClose={closeDrawer} />
               : <PlaytestNotes controller={c} deck={deck} objectId={pinned} onDeckReload={onDeckReload} />,
           }}
         />
