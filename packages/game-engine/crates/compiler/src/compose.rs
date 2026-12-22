@@ -46,7 +46,7 @@ mod room;
 mod sagas;
 pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{
-    departure, departures, history_amount, player_history, reads_player_history,
+    departure, history_amount, moves_this_turn, player_history, reads_player_history,
 };
 pub(crate) mod vars;
 

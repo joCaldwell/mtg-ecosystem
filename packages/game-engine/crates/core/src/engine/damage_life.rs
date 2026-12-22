@@ -537,7 +537,8 @@ fn validate_damage_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             || !entry.targets.is_empty()
             || !entry.player_targets.is_empty()
             || (!mixed && !entry.stack_targets.is_empty())
-            || entry.entity_targets.len() > program.targets.len()
+            || program.variable_target_count().is_none()
+                && entry.entity_targets.len() > program.targets.len()
             || entry.announced_entity_targets.len() != 4
             || entry.announced_entity_targets.iter().any(|row| {
                 row.len() != entry.entity_targets.len()

@@ -24,10 +24,12 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     time::Instant,
 };
+mod kept_board;
 mod rule_fault;
+pub use kept_board::FILE as KEPT_BOARD_FILE;
 pub use rule_fault::{REFUSED as RULE_FAULT_REFUSED, RuleFaultDiagnostic};
 
 #[doc(hidden)]
@@ -337,6 +339,9 @@ pub struct Worker {
     pub decoder: crate::protocol::CommandDecoder,
     #[doc(hidden)]
     pub game: Game,
+    /// The newest committed game a board can be made of (kept_board.rs).
+    held_board: Option<Game>,
+    directory: PathBuf,
     #[doc(hidden)]
     pub store: MatchStore,
     #[doc(hidden)]
@@ -867,11 +872,15 @@ impl Worker {
         let head = store.head()?;
         let host = HostState::default();
         let host_sha256 = digest(&host)?;
+        let mut held_board = None;
+        kept_board::hold(&mut held_board, &profile, &game);
         Ok(Self {
             decoder: crate::protocol::CommandDecoder::new()?,
             identity,
             profile,
             game,
+            held_board,
+            directory: directory.into(),
             store,
             head,
             host,
@@ -1017,6 +1026,8 @@ impl Worker {
                 (cursor, [0; 4])
             }
         };
+        let mut held_board = None;
+        kept_board::hold(&mut held_board, &profile, &cursor.game);
         let snapshot_sequence = cursor.expected_head.sequence;
         let mut hashes = AfterHashPool::new()?;
         let mut commands = std::collections::BTreeSet::new();
@@ -1036,6 +1047,7 @@ impl Worker {
                 // eleven Game values, plus three history-free digest skeleton
                 // State clones. Actual total RSS remains capped externally.
                 let (job, key) = cursor.stage_record(&store, &decoder, record)?;
+                kept_board::hold(&mut held_board, &profile, &cursor.game);
                 if let Some(job) = job {
                     hashes.enqueue(job)?;
                 }
@@ -1101,6 +1113,8 @@ impl Worker {
             identity,
             profile,
             game: cursor.game,
+            held_board,
+            directory: directory.into(),
             store,
             head: cursor.expected_head,
             host: cursor.host,
@@ -1166,8 +1180,7 @@ impl Worker {
     /// The game as a board. It shows every hidden card, so only a match that
     /// began from a board and has one human seat gives it.
     pub fn board(&self) -> Result<crate::protocol::BoardAnswer, String> {
-        let people = self.automated_seats.iter().filter(|bot| !**bot).count();
-        if self.profile != mtg_core::BOARD_PROFILE || people != 1 {
+        if !self.one_persons_board() {
             return Err("not one person's board match".into());
         }
         Ok(match mtg_core::export_board(&self.game)? {
@@ -1263,6 +1276,7 @@ impl Worker {
                 let ready_observations = std::mem::take(&mut pubs.ready_observations);
                 self.recent.apply(&self.host.viewer_cursors, pubs);
                 self.game = candidate;
+                kept_board::hold(&mut self.held_board, &self.profile, &self.game);
                 self.host = host;
                 self.host_sha256 = after_host_sha256;
                 self.head = head;
@@ -1734,6 +1748,7 @@ impl Worker {
             Ok(Some(head)) => {
                 if take_snapshot {
                     self.snapshot_sequence = head.sequence;
+                    self.keep_board();
                 }
                 self.head = head;
             }

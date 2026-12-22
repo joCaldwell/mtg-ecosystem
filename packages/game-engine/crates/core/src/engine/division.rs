@@ -214,6 +214,37 @@ fn division_valid(
         && sum == total)
 }
 
+/// CR 601.2b-c, 107.1b: the number a computed occurrence of `entry` reads
+/// now, from the payments announced so far.
+pub(super) fn computed_target_count(
+    txn: &RulesTxn,
+    program: &SpellProgram,
+    entry: &StackInstance,
+) -> Result<Option<u32>, String> {
+    let Some(mtg_contracts::kir::VariableTargetCount::Computed { count }) =
+        program.variable_target_count()
+    else {
+        return Ok(None);
+    };
+    let count = txn.announcement_amount(entry, count)?;
+    let most = if count.is_negative() { 0 } else { u32::MAX };
+    Ok(Some(count.to_u32().unwrap_or(most)))
+}
+
+/// [`computed_target_count`] for a required occurrence, which announces
+/// exactly that many. It reads only the entry's payments, so it never changes
+/// once they are announced.
+pub(super) fn exact_target_count(
+    txn: &RulesTxn,
+    program: &SpellProgram,
+    entry: &StackInstance,
+) -> Result<Option<u32>, String> {
+    if program.has_optional_targets() {
+        return Ok(None);
+    }
+    computed_target_count(txn, program, entry)
+}
+
 fn announced_target_count_valid(
     txn: &RulesTxn,
     program: &SpellProgram,
@@ -232,12 +263,17 @@ fn announced_target_count_valid(
     {
         return Ok(false);
     }
+    if exact_target_count(txn, program, entry)?.is_some_and(|exact| exact as usize != count) {
+        return Ok(false);
+    }
     let original = (!txn.is_spell_copy(entry)).then_some(entry.copy_of.unwrap_or(entry.controller));
     if !valid_target_players(program, count, &entry.target_players, original) {
         return Ok(false);
     }
+    let distinct = entry.targets.iter().collect::<BTreeSet<_>>().len()
+        + entry.entity_targets.iter().collect::<BTreeSet<_>>().len();
     if program.variable_target_count().is_some() {
-        return Ok(entry.targets.iter().collect::<BTreeSet<_>>().len() == count);
+        return Ok(distinct == count);
     }
     // CR 115.3: one counted occurrence names each object and player once.
     // Independent slots require distinct objects or players only where
@@ -269,9 +305,7 @@ fn announced_target_count_valid(
         bound.insert(spec.slot, pick);
     }
     Ok(program.target_group().is_none()
-        || entry.targets.iter().collect::<BTreeSet<_>>().len() == entry.targets.len()
-            && entry.entity_targets.iter().collect::<BTreeSet<_>>().len()
-                == entry.entity_targets.len())
+        || distinct == entry.targets.len() + entry.entity_targets.len())
 }
 
 /// CR 601.2c, 800.4a: keep one distinct seat per pick, even after departure.

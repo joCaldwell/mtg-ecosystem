@@ -146,13 +146,13 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
         return <TableActionStepper key={field.id} label={color ? `${COLOR_WORDS[color] ?? color}${restricted ? ' (restricted)' : ''}` : name(field)}
           media={color ? <PlayManaSymbol symbol={color} /> : mark(field)} value={String(value(field.id))} min={min} max={most}
           up={up} disabled={disabled}
-          onChange={(next) => onDraft(steps[i]!.to(next))}>{color ? restricted ? 'restricted' : undefined : name(field)}</TableActionStepper>;
+          onChange={(next) => onDraft(steps[i]!.to(next))}>{color ? restricted ? 'restricted' : undefined : <PlayManaText text={name(field)} />}</TableActionStepper>;
       };
       const shown = control.fields.flatMap((field, i) => inPlace?.has(field.id) ? [] : [[field, i] as const]);
       const heads = new Set(shown.map(([field]) => field.group));
       const options = groups.length > 1
         ? groups.flatMap((group, g) => heads.has(g) ? [<Fragment key={group.id}>
-          <TableActionHeading>{group.label} · {group.total}</TableActionHeading>
+          <TableActionHeading><PlayManaText text={group.label} /> · {group.total}</TableActionHeading>
           {shown.flatMap(([field, i]) => field.group === g ? [stepper(field, i)] : [])}
         </Fragment>] : [])
         : shown.map(([field, i]) => stepper(field, i));
@@ -162,18 +162,18 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
       return done(<>{control.slots.map((slot, s) => {
         const total = slot.options.reduce((n, option) => n + BigInt(draftValue(draft, `${s}/${option.id}`) || '0'), 0n);
         return <Fragment key={s}>
-          <TableActionHeading>{slot.label}</TableActionHeading>
+          <TableActionHeading><PlayManaText text={slot.label} /></TableActionHeading>
           {slot.options.map((option) => {
             const id = `${s}/${option.id}`;
             return <TableActionStepper key={id} label={option.label} media={mark(option)} value={draftValue(draft, id) || '0'} min="0"
               max={String(slot.repeat ? slot.maximum : 1)} up={total < BigInt(slot.maximum)} disabled={disabled}
-              onChange={(next) => onDraft(setDraftValue(draft, id, next))}>{option.label}</TableActionStepper>;
+              onChange={(next) => onDraft(setDraftValue(draft, id, next))}><PlayManaText text={option.label} /></TableActionStepper>;
           })}
         </Fragment>;
       })}</>, true);
     case 'mapping':
       return done(<>{control.rows.map((row) => <Fragment key={row.id}>
-        <TableActionHeading>{row.label}</TableActionHeading>
+        <TableActionHeading><PlayManaText text={row.label} /></TableActionHeading>
         {row.options.map((option) => {
           const on = draftValue(draft, row.id) === option.id;
           return <TableAction key={option.id} aria-pressed={on} disabled={disabled}

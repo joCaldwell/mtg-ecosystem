@@ -1152,6 +1152,19 @@ fn collect_recipients(
                 }
             }
         }
+        // CR 115.4, 608.2b: the members of a variable "any target" occurrence
+        // still legal, players and permanents alike.
+        DamageTo::Objects {
+            set: SetExpr::Targets { .. },
+        } if !entry.entity_targets.is_empty()
+            && txn.program_for(entry)?.variable_target_count().is_some() =>
+        {
+            for (&target, legal) in entry.entity_targets.iter().zip(&frame.legal_targets) {
+                if *legal {
+                    push(target, out)?;
+                }
+            }
+        }
         DamageTo::Objects { set } => {
             // "each A and each B" folds into one filter whose whole predicate
             // is the printed alternatives. Recipients follow printed place:

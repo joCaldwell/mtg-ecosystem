@@ -6,6 +6,7 @@ import type { PlayLane, PlayPile, PlaySeat, PlayZone } from './play-model.ts';
 import { FaceDownMark, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { seenFaceDown } from './play-badges.ts';
 import { PlayIcon } from './PlayIcon.tsx';
+import { PlayManaText } from './PlayMana.tsx';
 import { FIT, RATIO } from './play-fit.ts';
 import type { FitResult } from './play-fit.ts';
 import { FIELD_SLOTS, useSlide } from './play-table-motion.ts';
@@ -215,7 +216,7 @@ function EmblemView({ emblem, zone }: { emblem: NonNullable<PlayZone['emblems']>
   const actions = actable(id) ? adapter.menu({ id, ids: [id], group: [id], zone }) : [];
   return <details className={styles.emblem}>
     <summary>Emblem <strong data-emblem-words="">{name}</strong></summary>
-    <div data-emblem-words="">{text}</div>
+    <div data-emblem-words=""><PlayManaText text={text} /></div>
     {actions.map((action) => <button key={action.id} type="button" disabled={action.disabled} onClick={() => action.onSelect?.()}>{action.label}</button>)}
   </details>;
 }
