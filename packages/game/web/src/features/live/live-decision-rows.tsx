@@ -115,8 +115,8 @@ export interface Row {
   readonly layout?: string;
 }
 
-function payLine({ cost, life, pool }: PayShape): string {
-  return `${costText(cost)}${life && life !== '0' ? ` · ${life} life` : ''}; pool ${poolText(pool)}`;
+function payLine({ cost, tap_cost, life, pool }: PayShape): string {
+  return `${costText(tap_cost ?? cost)}${life && life !== '0' ? ` · ${life} life` : ''}; pool ${poolText(pool)}`;
 }
 
 export interface DecisionRowInput {

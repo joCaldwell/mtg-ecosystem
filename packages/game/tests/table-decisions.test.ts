@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, Observation } from '@multiverse/game-server-sdk';
-import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
+import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, onOwedSymbols, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
@@ -188,6 +188,11 @@ test('alike copies core numbers one by one share a pile while a target is chosen
 test('staged taps keep the printed order of the cost in the mana window', () => {
   assert.deepEqual(costWithTaps({ generic: '2', colored: ['G'] }, [{ candidate: 4, pay: { via: 'convoke', symbol: { color: 'W' } } }, { candidate: 3, pay: { via: 'convoke', symbol: 'generic' } }], ['3', 'G', 'W']),
     { colored: [{ color: 'G', at: 0 }, { color: 'W', at: null }], generic: 1n });
+});
+
+test('mana of any color settles one owed symbol each, its own color first', () => {
+  const after = onOwedSymbols({ generic: '2', colored: [] }, { generic: '1', colored: ['W'] }, { covered: false, colored: [], generic: [{ color: 'R', amount: '1' }], remaining: { generic: '1', colored: [] } });
+  assert.deepEqual([after.generic, after.colored], [[{ color: 'R', amount: '1' }], [false]]);
 });
 
 test('trigger order, additional costs as bar options, and attack/block combat pairing', () => {

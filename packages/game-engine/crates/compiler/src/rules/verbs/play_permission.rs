@@ -116,14 +116,14 @@ pub(super) fn lower(
         }
         return from_graveyard(cx, what, from.as_deref(), action, until);
     };
-    // CR 406.3: both of these exile face up.
+    // CR 406.3: each of these exiles face up.
     let face_up = cx.result_from.is_some_and(|index| {
         matches!(
             cx.program.instructions[index].verb(),
             Some(
                 Verb::ExileLibraryTop { .. }
                     | Verb::Move {
-                        to: Destination::Exile { .. },
+                        to: Destination::Exile { .. } | Destination::ExileUntilSourceLeaves,
                         ..
                     }
             )
