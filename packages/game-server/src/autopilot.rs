@@ -170,8 +170,9 @@ impl Autopilot {
             _ => return None,
         };
         let answer = match &why {
-            PilotWhy::Declare { .. } => Answer::Pick {
-                picks: vec![vec![]; pick_slots(decision)],
+            PilotWhy::Declare { .. } => match &decision.shape {
+                Shape::Declare(problem) => problem.default_answer(),
+                _ => return None,
             },
             _ => offered_pass(decision)?,
         };
@@ -269,13 +270,6 @@ impl Autopilot {
 
 /// Passes kept in the log per turn.
 const LOGGED: usize = 64;
-
-fn pick_slots(decision: &Decision<Viewer>) -> usize {
-    match &decision.shape {
-        Shape::Pick { slots, .. } => slots.len(),
-        _ => 0,
-    }
-}
 
 /// A log line for an answer at this observation: the top stack object, or
 /// the step with none.
@@ -919,16 +913,13 @@ fn announce(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Answer> {
 /// combat stop kept on the seat's turn. Blocks are never skipped while a
 /// creature could block.
 fn declare(stops: &PassStops, decision: &Decision<Viewer>) -> Option<DeclareWhy> {
-    let Shape::Pick { slots, rules } = &decision.shape else {
+    let Shape::Declare(problem) = &decision.shape else {
         return None;
     };
-    let mut picks = vec![vec![]; slots.len()];
-    if slots.iter().any(|slot| slot.min > 0)
-        || !mtg_core::pick_feasible(slots, rules, &mut picks, slots.len())
-    {
+    if problem.default.iter().flatten().any(|row| !row.is_empty()) {
         return None;
     }
-    if slots.iter().all(|slot| slot.allowed.is_empty()) {
+    if problem.rows.iter().all(|row| row.allowed.is_empty()) {
         return Some(DeclareWhy::None);
     }
     if !matches!(decision.reason, Reason::Attackers) || stops.full {

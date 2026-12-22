@@ -111,6 +111,7 @@ pub use mtg_view::BorrowedPosition;
 pub use mtg_view::{
     CostChoiceAction, GainedAbilityLocation, first_legal_pick, pick_feasible, pick_permits,
 };
+pub use mtg_view::{Declare, DeclareRow, declare};
 pub use mtg_view::{
     MadeMana, ManaAmount, PaymentAnchor, PaymentProgress, PlannedMana, StagedPayment, TapPick,
     staged_payment,

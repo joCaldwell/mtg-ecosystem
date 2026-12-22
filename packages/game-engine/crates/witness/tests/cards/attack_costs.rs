@@ -77,25 +77,7 @@ fn attack_and_block_declaration_costs() {
         let (bears, jace) = (g.obj(0), g.obj(3));
         exec(&mut g, "to Attackers");
         let d = g.req();
-        let Shape::Pick { slots, .. } = &d.shape else {
-            panic!("pick")
-        };
-        let (subj, tgt) = (
-            d.index(&Candidate::Object { object: bears }).unwrap(),
-            d.index(&Candidate::Object { object: jace }).unwrap(),
-        );
-        let ans = Answer::Pick {
-            picks: slots
-                .iter()
-                .map(|s| {
-                    if s.subject == Some(subj) {
-                        vec![tgt]
-                    } else {
-                        vec![]
-                    }
-                })
-                .collect(),
-        };
+        let ans = d.assign([(bears, Candidate::Object { object: jace })]);
         g.reply(&d, ans);
         if cost > 0 {
             exec(&mut g, "recover; pay 1");

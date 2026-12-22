@@ -83,15 +83,7 @@ fn static_rule_conditions_and_locked_cost_during_payment() {
             exec(&mut g, "play 2 t=1 pay=3 check");
         }
         exec(&mut g, "to Attackers; recover");
-        let d = g.req();
-        let Shape::Pick { slots, .. } = &d.shape else {
-            panic!("{d:?}")
-        };
-        let subj = d.index(&Candidate::Object { object: g.obj(0) });
-        assert_eq!(
-            subj.is_some() && slots.iter().any(|s| s.subject == subj),
-            pumped
-        );
+        assert_eq!(g.req().subjects().contains(&g.obj(0)), pumped);
     }
 
     // CR 601.2f: Winged Words locks {1}{U}; sacrificing Storm Crow to Ashnod's Altar keeps {1}{U}.

@@ -724,6 +724,7 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
         StaticEffect::Rule { rule, condition } => match rule {
             StaticRule::Combat { affects, .. } => {
                 s.combat_rules = true;
+                s.declaration_rules = true;
                 if condition.is_some() {
                     s.board_dependent_core_statics = true;
                 }
@@ -762,6 +763,10 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
                     s.board_dependent_core_statics = true;
                 }
             }
+            StaticRule::Block { .. }
+            | StaticRule::AttackRestriction { .. }
+            | StaticRule::DeclarationLimit { .. }
+            | StaticRule::DeclarationCost { .. } => s.declaration_rules = true,
             StaticRule::PlayerKeywords { .. } => s.player_keywords = true,
             StaticRule::SpellAbility(_) => s.spell_ability = true,
             StaticRule::AdditionalLandPlays { .. } => s.additional_land_plays = true,

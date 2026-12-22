@@ -273,6 +273,8 @@ pub(in crate::engine) struct StaticSummary {
     pub layer_control: bool,
     pub zoned_continuous: bool,
     pub combat_rules: bool,
+    /// Any static rule a declaration reads: `combat_rules` and the four others.
+    pub declaration_rules: bool,
     pub activation_prohibitions: bool,
     pub player_restrictions: bool,
     pub player_keywords: bool,

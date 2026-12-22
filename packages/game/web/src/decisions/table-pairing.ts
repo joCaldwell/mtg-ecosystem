@@ -1,12 +1,12 @@
 import type { Decision } from '@multiverse/game-server-sdk';
-import { candidateOption, type DecisionContext, type Label } from './controls.ts';
-import { admitsTablePick, candidateHandle, type TableDraft } from './table-choice.ts';
+import { candidateOption, declareSlots, type DecisionContext, type Label } from './controls.ts';
+import { admitsTablePick, candidateHandle, emptyTableDraft, type TableDraft } from './table-choice.ts';
 
-/** A pick whose every slot pairs a subject with candidates, such as a
- * combat declaration: one slot per creature, `subject` the creature and
- * `allowed` what it may attack or block (CR 508.1, 509.1). The table pairs
- * by clicking the subject, then a partner. Legality is core's: the table
- * follows only the supplied slot counts, repeat policy and joint rules. */
+/** A decision that pairs each subject with candidates: a pick whose every slot
+ * has a subject, or a combat declaration, one row per creature with what it
+ * may attack or block (CR 508.1, 509.1). The table pairs by clicking the
+ * subject, then a partner. Legality is core's: the table follows only the
+ * supplied maximums, repeat policy and joint rules. */
 export interface TablePairing {
   readonly role: 'attack' | 'block' | 'pair';
   readonly slots: readonly PairSlot[];
@@ -27,11 +27,10 @@ export interface PairSlot {
 }
 
 export function tablePairing(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePairing | null {
-  const { shape } = request;
+  const shape = request.shape.shape === 'declare' ? declareSlots(request.shape) : request.shape;
   if (shape.shape !== 'pick' || shape.slots.length === 0 || shape.slots.some((slot) => slot.subject == null)) return null;
   const end = (index: number): PairEnd => ({ index, handle: candidateHandle(request.candidates[index], context, index), label: candidateOption(request, labels, context, index).label });
-  const roles = new Set(shape.slots.map((slot) => slot.role.role));
-  const role = roles.size === 1 && roles.has('attack_with') ? 'attack' : roles.size === 1 && roles.has('block_with') ? 'block' : 'pair';
+  const role = request.shape.shape === 'declare' ? request.shape.act : 'pair';
   return { role, slots: shape.slots.map((slot, i) => ({ slot: i, subject: end(slot.subject!), allowed: slot.allowed.map(end), min: slot.min, max: slot.max,
     requirement: context?.slots?.[i]?.requirement ?? null })) };
 }
@@ -39,8 +38,7 @@ export function tablePairing(request: Decision, labels: readonly Label[], contex
 /** Pairs `slot`'s subject with candidate `index`, or undoes that pair when
  * it is already drafted. Null when the slot cannot take it. */
 export function pairTablePick(request: Decision, draft: TableDraft, slot: number, index: number): TableDraft | null {
-  if (request.shape.shape !== 'pick') return null;
-  const all = request.shape.slots.map((_, i) => draft[i] ?? []);
+  const all = emptyTableDraft(request).map((_, i) => draft[i] ?? []);
   const at = all[slot];
   if (!at) return null;
   if (at.includes(index)) return all.map((picks, i) => i === slot ? picks.filter((pick) => pick !== index) : picks);
