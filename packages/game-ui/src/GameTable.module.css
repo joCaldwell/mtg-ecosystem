@@ -114,16 +114,3 @@
   .turnline { gap: var(--game-space-1) var(--game-space-2); }
   .turnline > span + span { padding-inline-start: var(--game-space-2); }
 }
-@container game-table (max-width: 44.9375rem) {
-  .table { block-size: auto; min-block-size: 100%; grid-template-rows: auto auto auto; }
-  .seats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .layout { grid-template-columns: minmax(0, 1fr); }
-  .playSurface { grid-template-rows: minmax(10rem, auto) auto; }
-  .board { grid-template-columns: minmax(0, 1fr) minmax(6.375rem, 31%); }
-  .board, .hand { padding-inline: var(--game-space-3); }
-  .rail > aside { flex: 1 1 auto; max-block-size: min(70dvh, 34rem); }
-}
-@container game-table (max-width: 19rem) {
-  .board { grid-template-columns: minmax(0, 1fr); }
-  .command { padding-inline-start: 0; padding-block-start: var(--game-space-3); border-inline-start: 0; border-block-start: 1px solid transparent; }
-}
