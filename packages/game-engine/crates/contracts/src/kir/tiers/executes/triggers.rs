@@ -184,9 +184,9 @@ fn event_trigger(
         if kir::check_cond(kir::CondSite::Trigger { pattern }, condition).is_err() {
             return cell("trigger", format!("{key}:intervening_if"));
         }
-        // CR 607.2i, 702.33e, 702.74a: a self-entry condition reads
-        // a cost declared by its own face. A cast trigger can read a
-        // different spell's declaration.
+        // CR 607.2i, 702.33e, 702.74a: a condition on this card's own entry
+        // or cast reads a cost declared by its own face. A trigger on another
+        // cast can read a different spell's declaration.
         // CR 107.3m: only a face that announces X reads it on entry.
         if condition.any_cond(&mut |c| {
             matches!(c, kir::Cond::Compare { left, right, .. }
@@ -195,7 +195,7 @@ fn event_trigger(
         {
             return cell("trigger", "undeclared_x_condition");
         }
-        if *pattern == kir::EventPattern::self_enters() {
+        if *pattern == kir::EventPattern::self_enters() || pattern.casts_source() {
             let mut paid = Vec::new();
             paid_cost_reads(condition, &mut paid);
             if paid.iter().any(|id| !d.declares_paid_cost(id)) {

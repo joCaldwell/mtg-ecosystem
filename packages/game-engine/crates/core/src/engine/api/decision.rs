@@ -149,7 +149,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                     .enumerate()
                     .filter_map(|(i, c)| (!c.repeatable).then_some(i as u32))
                     .collect::<Vec<_>>();
-                let rules = if singles.is_empty() {
+                let mut rules = if singles.is_empty() {
                     vec![]
                 } else {
                     vec![JointRule::PickedAtMost {
@@ -157,6 +157,14 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         count: 1,
                     }]
                 };
+                rules.extend(
+                    optional_costs::repeat_limits(txn, entry, &declarations)?
+                        .into_iter()
+                        .map(|(index, count)| JointRule::PickedAtMost {
+                            candidates: vec![index],
+                            count,
+                        }),
+                );
                 let allowed: Vec<_> = (0..max).filter(|i| Some(*i) != required).collect();
                 let repeat = declarations.iter().any(|c| c.repeatable);
                 let mut slots = Vec::new();

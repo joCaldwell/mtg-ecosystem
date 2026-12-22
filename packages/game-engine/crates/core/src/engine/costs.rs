@@ -770,7 +770,7 @@ fn construct_spell_cost(
                 .iter()
                 .find(|c| c.identity == *identity)
                 .ok_or("foreign additional cost")?
-                .mana_only()
+                .mana_term()
                 .cloned(),
         );
     }

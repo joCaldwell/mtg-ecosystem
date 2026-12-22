@@ -814,7 +814,15 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
     match amount {
         Amount::Fixed { value } => Ok(value.clone()),
         Amount::CostPayments { identity } => {
-            let source = txn.source_facts(txn.entry(frame.stack_id)?)?;
+            let entry = txn.entry(frame.stack_id)?;
+            if let StackKind::Triggered {
+                witness: TriggerEventWitness::SpellCast { cast },
+                ..
+            } = &entry.kind
+            {
+                return history_query::cast_payments(txn, cast.stack_id, identity);
+            }
+            let source = txn.source_facts(entry)?;
             history_query::payments(txn, &source.restored_object(), identity, None)
         }
         Amount::Mutations {} => {

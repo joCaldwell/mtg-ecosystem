@@ -580,6 +580,9 @@ pub(in crate::engine::decision_context) fn cost_name(
         KICKER_COST if cost.repeatable => "Multikicker",
         KICKER_COST => "Kicker",
         SQUAD_COST => "Squad",
+        OFFSPRING_COST => "Offspring",
+        REPLICATE_COST => "Replicate",
+        CASUALTY_COST => "Casualty",
         EVOKE_COST => "Evoke",
         DASH_COST => "Dash",
         OVERLOAD_COST => "Overload",
@@ -603,7 +606,13 @@ pub(in crate::engine::decision_context) fn cost_name(
             return Some(words.join(", "));
         }
     };
-    Some(name.into())
+    // CR 601.2b: the mana shows beside the label, so name what else it takes.
+    let words = term_words(&cost.terms)?;
+    Some(if words.is_empty() {
+        name.into()
+    } else {
+        format!("{name} — {}", words.join(", "))
+    })
 }
 
 /// CR 601.2f: nonmana terms in payment text order, each usable as a separate label.
