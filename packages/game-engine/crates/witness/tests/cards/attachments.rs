@@ -40,6 +40,7 @@ fn equipment_timestamps_targeting_and_control_recheck() {
     exec(&mut g, "use 0 t=2 prio");
     let grants = [first, next].map(|h| g.force_control_grant(h, PlayerId(1)));
     g.reconcile_controllers().unwrap();
+    g.refresh_visibility().unwrap();
     g.finish_pay().to_priority();
     g.resolve_with(|_, d| panic!("expected Priority, got {d:?}"));
     check(&g, "attach 0=1; ctrl 1=1");
