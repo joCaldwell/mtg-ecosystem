@@ -1084,6 +1084,8 @@ pub(crate) enum ResultFamily {
     Destroy,
     /// CR 701.21a.
     Sacrifice,
+    /// CR 122.1, 609.3.
+    RemoveCounters,
 }
 
 impl ResultFamily {
@@ -1100,7 +1102,8 @@ impl ResultFamily {
             ) => verb.is_evaluated(),
             (Self::Exile, Verb::ExileLibraryTop { .. })
             | (Self::Destroy, Verb::Destroy { .. })
-            | (Self::Sacrifice, Verb::Sacrifice { .. }) => true,
+            | (Self::Sacrifice, Verb::Sacrifice { .. })
+            | (Self::RemoveCounters, Verb::RemoveCounters { .. }) => true,
             (
                 Self::Return,
                 Verb::Move {
@@ -1541,6 +1544,36 @@ pub(super) fn milled(cx: &mut StepCx<'_>) -> Result<(), Failure> {
     match cx.program.instructions[index].verb() {
         Some(Verb::Mill { player, .. }) if player.is_you() => Ok(()),
         _ => Err(step("move-zone", "milled_player")),
+    }
+}
+
+/// CR 608.2c, 608.2h: "for each [kind] counter removed this way" is the
+/// number the block's one removal took off its one permanent.
+pub(super) fn counters_removed(
+    cx: &mut StepCx<'_>,
+    removed: &ast::AmountVariantCounterRemoval,
+) -> Result<Amount, Failure> {
+    let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) =
+        removed.counter.as_ref()
+    else {
+        return Err(operand("result", "removed_counter_kind"));
+    };
+    let kind = crate::operands::object_counter_kind(&counter.r#type)?;
+    let index = link(cx, ResultFamily::RemoveCounters)?;
+    match cx.program.instructions[index].verb() {
+        Some(Verb::RemoveCounters {
+            from: SetExpr::One { .. },
+            counter: Some(taken),
+            ..
+        }) if *taken == kind && removed.scope == ast::AmountVariantLifeChangeScope::ThisWay => {
+            Ok(Amount::Var {
+                of: Ref::StepResult {
+                    step: 0,
+                    role: kir::StepRole::Amount,
+                },
+            })
+        }
+        _ => Err(operand("result", "removed_counters")),
     }
 }
 

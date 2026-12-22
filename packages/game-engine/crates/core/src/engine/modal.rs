@@ -612,11 +612,7 @@ fn bind_trigger_modes(
         );
     }
     if !txn.program()?.targets.is_empty() {
-        txn.rules_mut().frame = Frame::TriggerTargets {
-            placement,
-            stack_id,
-        };
-        return Ok(());
+        return txn.begin_trigger_targets(placement, stack_id);
     }
     let top = txn
         .rules_mut()

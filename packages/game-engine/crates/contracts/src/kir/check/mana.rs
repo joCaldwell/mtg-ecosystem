@@ -26,7 +26,8 @@ impl VerbDesc for Mana {
         };
         walk.player(player)?;
         if let crate::ManaProduction::Repeated { count, .. }
-        | crate::ManaProduction::Combination { count, .. } = production
+        | crate::ManaProduction::Combination { count, .. }
+        | crate::ManaProduction::Choose { amount: count, .. } = production
         {
             walk.amount(count)?;
         }
@@ -125,9 +126,10 @@ pub(crate) fn immediate_trigger_mana_output(
 }
 
 impl Walk<'_, '_> {
-    /// CR 608.2h: read a public count or source counter balance once.
-    /// An immediate departure supplies last-known facts from its settlement.
-    fn mana_count(&self, count: &Amount, immediate: Option<&ManaAbility>) -> Result<(), KirError> {
+    /// CR 608.2h: a mana ability reads a public count or source counter
+    /// balance once. Its departure supplies last-known facts from its
+    /// settlement.
+    fn mana_count(&self, count: &Amount, a: &ManaAbility) -> Result<(), KirError> {
         if count.as_fixed().is_some() {
             return Ok(());
         }
@@ -138,7 +140,7 @@ impl Walk<'_, '_> {
         match operand {
             Amount::Count {
                 set: SetExpr::Matching { zone, filter },
-            } if immediate.is_some() => match zone {
+            } => match zone {
                 ZoneExpr::Battlefield | ZoneExpr::Graveyards => Self::audited_filter(zone, filter)?,
                 ZoneExpr::Graveyard { of } if *of == PlayerExpr::you(Context::Activated) => {
                     Self::audited_filter(&ZoneExpr::Graveyards, filter)?;
@@ -148,33 +150,29 @@ impl Walk<'_, '_> {
             // CR 208.3, 608.2h: the greatest stat among permanents, the
             // source's own "other" aside; only a creature has power.
             greatest @ Amount::Greatest { .. }
-                if immediate.is_some()
-                    && let Some((
-                        SetExpr::Matching {
-                            zone: zone @ ZoneExpr::Battlefield,
-                            filter,
-                        },
-                        stat,
-                    )) = greatest.greatest_stat() =>
+                if let Some((
+                    SetExpr::Matching {
+                        zone: zone @ ZoneExpr::Battlefield,
+                        filter,
+                    },
+                    stat,
+                )) = greatest.greatest_stat() =>
             {
                 if stat != Stat::ManaValue && !filter.only_creatures() {
                     return unaudited("greatest stat of noncreatures");
                 }
                 return Self::audited_filter(zone, &self.without_source_exclusion(filter)?);
             }
-            // Core reads an immediate count only over a matching set.
-            Amount::Count { .. } if immediate.is_none() => {}
             Amount::CountersOn {
                 object: Ref::Source,
                 counter: Some(counter),
             } if counter.admitted() => {
-                if let Some(a) = immediate
-                    && (!a.costs.taps_source()
-                        || a.costs.0.len()
-                            != 1 + usize::from(
-                                a.costs.has_source_object_cost(ChosenCostAction::Sacrifice),
-                            )
-                        || !a.hybrid_mana.is_empty())
+                if !a.costs.taps_source()
+                    || a.costs.0.len()
+                        != 1 + usize::from(
+                            a.costs.has_source_object_cost(ChosenCostAction::Sacrifice),
+                        )
+                    || !a.hybrid_mana.is_empty()
                 {
                     return unaudited(
                         "source-counter mana requires an own tap with optional source sacrifice",
@@ -200,7 +198,8 @@ impl Walk<'_, '_> {
                 unaudited("mana-production:immediate-body")
             };
         }
-        if *player != PlayerExpr::you(self.env.context) {
+        // CR 106.4, 608.2c: the controller, or the player of the event.
+        if *player != PlayerExpr::you(self.env.context) && !self.supplies_event_player(player) {
             return unaudited("unbound mana recipient");
         }
         // CR 605.1b, 605.5a: only a trigger on a mana ability's activation or
@@ -221,11 +220,20 @@ impl Walk<'_, '_> {
         {
             return unaudited("unbound mana unit rule");
         }
+        // CR 605.5a, 608.2d, 608.2h: the amount is read and the colors chosen
+        // while the spell or ability resolves.
         match production {
-            ManaProduction::Fixed { symbols } if !symbols.is_empty() => Ok(()),
-            ManaProduction::Repeated { symbols, count } if !symbols.is_empty() => {
-                self.mana_count(count, None)
+            production if !mana_production_supported(production) => {
+                unaudited("unbound mana production choice")
             }
+            ManaProduction::Fixed { .. } | ManaProduction::AnyColor => Ok(()),
+            ManaProduction::Repeated { count, .. }
+            | ManaProduction::Combination { count, .. }
+            | ManaProduction::Choose {
+                amount: count,
+                source_chosen: false,
+                ..
+            } => self.audit_quantity(count),
             _ => unaudited("unbound mana production choice"),
         }
     }
@@ -614,7 +622,7 @@ fn counted_mana(
     let mut walk = Walk::new(&env);
     Walk::amount(&mut walk, count)?;
     if !chosen_counter_removal {
-        walk.mana_count(count, Some(a))?;
+        walk.mana_count(count, a)?;
     }
     Ok(())
 }

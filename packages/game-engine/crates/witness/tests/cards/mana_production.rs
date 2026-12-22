@@ -4,6 +4,7 @@ use mtg_witness::{check, exec, record, run_cases, setup};
 
 mod chosen_counter_removal;
 mod kept_mana;
+mod resolving_mana;
 
 const DARK_RITUAL: &str = record!("53f7c868-b03e-4fc2-8dcf-a75bbfa3272b");
 const BATTLE_HYMN: &str = record!("4b977117-741c-4157-8fcf-719e475a8a4c");

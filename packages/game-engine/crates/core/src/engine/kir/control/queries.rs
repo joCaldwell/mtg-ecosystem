@@ -1005,6 +1005,9 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     if matches!(task.stage, Stage::Ask(AskKind::Divide { .. })) {
         return txn.division_request(task, player);
     }
+    if matches!(task.stage, Stage::Ask(AskKind::Mana { .. })) {
+        return txn.mana_request(task);
+    }
     if matches!(task.stage, Stage::Step(StepProgress::Collect { .. })) {
         return txn.collect_request(task);
     }
