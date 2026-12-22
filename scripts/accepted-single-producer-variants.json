@@ -30,5 +30,7 @@
  {"variant": "Amount::Mutations", "item": "CAP-310"},
  {"variant": "Verb::CreateEmblem", "item": "BOARD-7"},
  {"variant": "Cond::DeclaredAttackers", "item": "CAP-328"},
- {"variant": "Destination::OwnerLibraryNth", "item": "CAP-343"}
+ {"variant": "Destination::OwnerLibraryNth", "item": "CAP-343"},
+ {"variant": "ProducedType::Is", "item": "CAP-350"},
+ {"variant": "ProducedType::SourceChosen", "item": "CAP-350"}
 ]

@@ -38,6 +38,8 @@ pub(crate) struct EventRoles {
     source_objects: u16,
     /// CR 400.3: every permanent the event sees die is a card you own.
     your_dead: bool,
+    /// CR 607.2d: the event's mana is of the color the source chose.
+    source_chosen_mana: bool,
     amount: Option<kir::EventAmountRole>,
 }
 
@@ -78,6 +80,7 @@ impl EventRoles {
                         })
                     })
             }),
+            source_chosen_mana: pattern.produces_source_chosen(),
             amount: pattern
                 .supplies_amount(kir::EventAmountRole::Occurrence)
                 .then_some(kir::EventAmountRole::Occurrence),
@@ -102,6 +105,10 @@ impl EventRoles {
 
     pub(crate) fn your_dead(self) -> bool {
         self.your_dead
+    }
+
+    pub(crate) fn source_chosen_mana(self) -> bool {
+        self.source_chosen_mana
     }
 
     pub(crate) fn has_source_object(self) -> bool {
