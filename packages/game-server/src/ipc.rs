@@ -17,6 +17,9 @@ use std::{
     time::Instant,
 };
 
+mod halt;
+use halt::{failure, note_halt, note_panics};
+
 pub const IPC_VERSION: u32 = 1;
 pub const MAX_FRAME_BYTES: usize = 3 * 1024 * 1024;
 pub const MEMORY_MAX: u64 = 4 * 1024 * 1024 * 1024;
@@ -401,16 +404,7 @@ fn own_limits() -> Result<KernelLimits, String> {
     }
     limits_at(group)
 }
-fn failure(reason: &str) -> WorkerReply {
-    WorkerReply::Error {
-        code: if reason.contains("idempotency key reused with different command") {
-            WorkerErrorCode::Conflict
-        } else {
-            WorkerErrorCode::Unavailable
-        },
-    }
-}
-fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
+fn handle(worker: &mut Worker, directory: &Path, command: WorkerCommand) -> WorkerReply {
     match command {
         WorkerCommand::Submit { seat, request } => {
             match worker.submit(seat, request, Instant::now()) {
@@ -419,7 +413,7 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                     status: worker.host_state().phase.execution_status(),
                     heads: worker.host_state().viewer_cursors,
                 },
-                Err(reason) => failure(&reason),
+                Err(reason) => failure(directory, &reason),
             }
         }
         WorkerCommand::CancelQueued { seat, request } => {
@@ -429,7 +423,7 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                     status: worker.host_state().phase.execution_status(),
                     heads: worker.host_state().viewer_cursors,
                 },
-                Err(reason) => failure(&reason),
+                Err(reason) => failure(directory, &reason),
             }
         }
         WorkerCommand::Advance => match worker.step(Instant::now(), Worker::advance) {
@@ -437,7 +431,7 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                 status,
                 heads: worker.host_state().viewer_cursors,
             },
-            Err(reason) => failure(&reason),
+            Err(reason) => failure(directory, &reason),
         },
         WorkerCommand::Page { seat, after, limit } => {
             match worker.stream_page(seat, after, limit) {
@@ -446,7 +440,7 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                         entries: page.entries,
                         page: json,
                     },
-                    Err(reason) => failure(&reason),
+                    Err(reason) => failure(directory, &reason),
                 },
                 Err(reason)
                     if reason == "invalid private page bound"
@@ -456,17 +450,13 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                         code: WorkerErrorCode::InvalidRequest,
                     }
                 }
-                Err(_) => WorkerReply::Error {
-                    code: WorkerErrorCode::Unavailable,
-                },
+                Err(reason) => failure(directory, &reason),
             }
         }
         WorkerCommand::Execution { seat, command_id } => {
             match worker.command_execution(seat, &command_id) {
                 Ok(execution) => WorkerReply::Execution { execution },
-                Err(_) => WorkerReply::Error {
-                    code: WorkerErrorCode::Unavailable,
-                },
+                Err(reason) => failure(directory, &reason),
             }
         }
         WorkerCommand::Clock { control } => {
@@ -489,7 +479,7 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                         code: WorkerErrorCode::InvalidRequest,
                     }
                 }
-                Err(reason) => failure(&reason),
+                Err(reason) => failure(directory, &reason),
             }
         }
         WorkerCommand::Autopilot { seat, request } => {
@@ -510,7 +500,7 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                     status,
                     heads: worker.host_state().viewer_cursors,
                 },
-                Err(reason) => failure(&reason),
+                Err(reason) => failure(directory, &reason),
             }
         }
         // A refusal stops nothing: the game goes on whatever the export says.
@@ -524,12 +514,23 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
         },
         WorkerCommand::Shutdown => match worker.flush_clock(Instant::now()) {
             Ok(()) => WorkerReply::Stopped,
-            Err(reason) => failure(&reason),
+            Err(reason) => failure(directory, &reason),
         },
     }
 }
 /// stdout is EXCLUSIVELY framed IPC. Files and cgroup facts are host-private.
 pub fn run_child(
+    directory: &Path,
+    catalog_path: &Path,
+    match_id: &str,
+    automation: crate::policy::Automation,
+    config_path: Option<&Path>,
+) -> Result<(), String> {
+    note_panics(directory);
+    serve(directory, catalog_path, match_id, automation, config_path)
+        .inspect_err(|reason| note_halt(directory, reason))
+}
+fn serve(
     directory: &Path,
     catalog_path: &Path,
     match_id: &str,
@@ -594,7 +595,7 @@ pub fn run_child(
                 code: WorkerErrorCode::InvalidRequest,
             }
         } else {
-            handle(&mut worker, frame.command)
+            handle(&mut worker, directory, frame.command)
         };
         let stop = matches!(
             reply,

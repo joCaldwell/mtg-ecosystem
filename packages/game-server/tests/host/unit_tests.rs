@@ -2080,10 +2080,16 @@ mod views {
     }
 }
 
+#[path = "."]
 mod worker {
+    // Private to the library: compiled here rather than exposed for the test.
+    #[allow(dead_code)]
+    #[path = "../../src/ipc/halt.rs"]
+    mod halt;
     use mtg_contracts::{Catalog, canonical, digest};
     use mtg_core::{Answer, Budget, CoreInputIdentity, Game, PlayerId};
     use mtg_server::codec::exact as strict_read;
+    use mtg_server::ipc::{WorkerErrorCode, WorkerReply};
     use mtg_server::protocol::{
         BoardAnswer, CommandBody, CommandEnvelope, CommandExecutionStatus, Counter,
         ExecutionStatus, Publication, RejectionReason, RulesResult, SubmissionResult,
@@ -2113,8 +2119,9 @@ mod worker {
     }
 
     use std::{
-        fs::OpenOptions,
+        fs::{self, OpenOptions},
         io::Write,
+        os::unix::fs::PermissionsExt,
         path::{Path, PathBuf},
         time::{Duration, Instant},
     };
@@ -3163,8 +3170,20 @@ mod worker {
         let cursors = worker.host.viewer_cursors;
         let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
         db.execute_batch("CREATE TRIGGER fail_record BEFORE INSERT ON records BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
-        assert!(worker.submit(seat, input.clone(), now(&worker)).is_err());
+        let reason = worker
+            .submit(seat, input.clone(), now(&worker))
+            .unwrap_err();
         assert!(worker.halted);
+        assert_eq!(
+            halt::failure(&temp.pod(), &reason),
+            WorkerReply::Error {
+                code: WorkerErrorCode::Unavailable
+            }
+        );
+        let note = temp.pod().join(halt::FILE);
+        assert!(fs::read_to_string(&note).unwrap().contains("injected"));
+        let mode = fs::metadata(&note).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
         assert_eq!(worker.head, head);
         assert_eq!(worker.state_sha256().ok(), head.state_sha256);
         assert!(worker.game.journal().is_empty());
