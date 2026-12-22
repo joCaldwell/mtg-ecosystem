@@ -130,6 +130,19 @@ impl RulesTxn {
     pub(in crate::engine) fn target_decision(&self) -> Result<Decision<Rules>, String> {
         target_decision(self)
     }
+
+    /// CR 601.2c: the fewest and most targets `entry` may announce for its
+    /// counted occurrence among `eligible` ones. Once announced, the number
+    /// never changes.
+    #[inline]
+    pub(in crate::engine) fn announced_target_bounds(
+        &self,
+        entry: &StackInstance,
+        program: &SpellProgram,
+        eligible: u32,
+    ) -> Result<(u32, u32), String> {
+        announced_target_bounds(self, entry, program, eligible)
+    }
 }
 
 fn decision(
@@ -976,6 +989,27 @@ fn hybrid_pick(
         },
     ))
 }
+fn announced_target_bounds(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    program: &SpellProgram,
+    eligible: u32,
+) -> Result<(u32, u32), String> {
+    let variable = program.variable_target_count();
+    let announced = match variable {
+        Some(_) => txn.announced_x(entry)?,
+        None => None,
+    };
+    let (min, max) = program
+        .target_count_bounds(eligible, announced.as_ref())
+        .ok_or("invalid X target count")?;
+    let Some(mtg_contracts::kir::VariableTargetCount::Computed { count }) = variable else {
+        return Ok((min, max));
+    };
+    let count = txn.announcement_amount(entry, count)?;
+    let count = (count.to_u32()).unwrap_or(if count.is_negative() { 0 } else { u32::MAX });
+    Ok((min, max.min(count)))
+}
 fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;
     let mut candidates = vec![];
@@ -1088,25 +1122,7 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
         // announces one object, or none when optional.
         let (min, max) = if grouped || program.variable_target_count().is_some() {
             let eligible = u32::try_from(candidates.len()).map_err(|_| "target choice limit")?;
-            let announced = match program.variable_target_count() {
-                Some(_) => txn.announced_x(entry)?,
-                None => None,
-            };
-            let (min, max) = program
-                .target_count_bounds(eligible, announced.as_ref())
-                .ok_or("invalid X target count")?;
-            // CR 601.2c: once announced, the number never changes.
-            match program.variable_target_count() {
-                Some(mtg_contracts::kir::VariableTargetCount::Computed { count }) => {
-                    let count = txn.announcement_amount(entry, count)?;
-                    let count =
-                        count
-                            .to_u32()
-                            .unwrap_or(if count.is_negative() { 0 } else { u32::MAX });
-                    (min, max.min(count))
-                }
-                _ => (min, max),
-            }
+            announced_target_bounds(txn, entry, program, eligible)?
         } else {
             (u32::from(!spec.announcement.optional), 1)
         };

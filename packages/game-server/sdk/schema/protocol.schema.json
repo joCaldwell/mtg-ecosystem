@@ -4961,7 +4961,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The priority candidates this player provably can't pay for, by index:\ncasts, activations, and the special actions that cost mana (unlock a\ndoor, turn face up, foretell, suspend).",
+          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); while announcing a\nspell's costs, its alternative cost.",
           "properties": {
             "candidates": {
               "items": {
@@ -9652,33 +9652,24 @@
     },
     "UnexplainedFact": {
       "description": "Something the sender's table shows that has no field here.",
-      "oneOf": [
-        {
-          "enum": [
-            "power_toughness_set",
-            "note",
-            "keyword_given",
-            "top_card_revealed",
-            "on_stack",
-            "attacking",
-            "blocking",
-            "opening_hand",
-            "emblem",
-            "companion",
-            "initiative",
-            "dungeon",
-            "day_night",
-            "experience",
-            "rad"
-          ],
-          "type": "string"
-        },
-        {
-          "const": "merged_cards",
-          "description": "CR 731.2: cards under the one listed.",
-          "type": "string"
-        }
-      ]
+      "enum": [
+        "power_toughness_set",
+        "note",
+        "keyword_given",
+        "top_card_revealed",
+        "on_stack",
+        "attacking",
+        "blocking",
+        "opening_hand",
+        "emblem",
+        "companion",
+        "initiative",
+        "dungeon",
+        "day_night",
+        "experience",
+        "rad"
+      ],
+      "type": "string"
     },
     "Verdict": {
       "description": "`pass`: the host answers it (`why`), or held back because the decision\nwas open when the stops arrived or mana is `floating` in the seat's pool.",
