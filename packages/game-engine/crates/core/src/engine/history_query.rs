@@ -1510,8 +1510,10 @@ fn cast_paid(txn: &RulesTxn, cast: &HistoryCastFacts, asked: &PaidOptions) -> Re
         PaidOptions::Keyword(_) if cast.paid_costs.is_empty() => Ok(false),
         PaidOptions::Keyword(keyword) => {
             let spell = cast.spell.object.ok_or("paid option of an unnamed spell")?;
-            let (root, face) = completion_owner(txn, spell, cast.spell.face_down.is_some())?;
-            let face = root.face(face).ok_or("missing cast face")?;
+            // A cast record names a card or a cast copy of one (CR 707.12), whose
+            // own definition lists the options; a face-down cast pays none.
+            let card = txn.physical_definition(spell.card)?;
+            let face = card.face(spell.face).ok_or("missing cast face")?;
             Ok((cast.paid_costs.iter())
                 .filter_map(|key| face.cast_option(*key))
                 .any(|option| option.keyword == Some(*keyword)))
