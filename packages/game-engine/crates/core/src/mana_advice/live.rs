@@ -1872,7 +1872,8 @@ fn board_reads(
     for rows in emblems {
         rows_read(rows, &mut board, work)?;
     }
-    for object in view.objects.iter().filter(|o| relevant_zone(&o.zone)) {
+    let present = |o: &&VisibleObject| relevant_zone(&o.zone) && !o.phased_out;
+    for object in view.objects.iter().filter(present) {
         work.charge(1)?;
         if !no_mana_text(object) {
             for rows in object_rows(catalog, object)?.possible() {
