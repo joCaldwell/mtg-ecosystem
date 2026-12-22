@@ -31,5 +31,5 @@ use object_core::{ObjectCore, ObjectCores, cached_object_core, visible_exile_per
 use object_project::project_or_reuse_stored_object;
 pub(in crate::engine) use object_project::reserve_battlefield_arrivals;
 pub(in crate::engine) use stack::stack_ability_source;
-pub(super) use stack::stack_identity;
+pub(super) use stack::{event_reads, stack_identity};
 use view::ViewReuse;

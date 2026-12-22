@@ -2,8 +2,9 @@
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
-    AbilityRows, Planner, PossibleAbilityLoss, Source, Work, active_face, definition_faces,
-    departure_stable, granted_ability, no_mana_text, object_rows, possible_ability_loss,
+    AbilityRows, PlannedMana, Planner, PossibleAbilityLoss, Saved, Source, Work, active_face,
+    definition_faces, departure_stable, granted_ability, no_mana_text, object_rows,
+    possible_ability_loss,
 };
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
@@ -20,9 +21,9 @@ use mtg_contracts::{
     TriggerCondition, TriggeredAbility,
 };
 use mtg_view::{
-    Action, Answer, Candidate, Decision, ManaEffect, ManaSource, ObjectHandle, Observation,
-    PayAnswer, PayStep, PaymentAnchor, PermittedView, Reason, Shape, TapPick, TapSymbol, Viewer,
-    VisibleAbility, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
+    Action, Answer, Candidate, CreaturePayer, Decision, ManaEffect, ManaSource, ObjectHandle,
+    Observation, PayAnswer, PayStep, PaymentAnchor, PermittedView, Reason, Shape, TapPick,
+    TapSymbol, Viewer, VisibleAbility, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
 };
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -212,7 +213,7 @@ fn plan(
     };
 
     work.charge(sources.len())?;
-    let mut offered_sources = BTreeMap::new();
+    let mut offered = Offers::default();
     let mut offers = Vec::new();
     let mut departing = Vec::new();
     for offer in sources {
@@ -223,10 +224,11 @@ fn plan(
             return None;
         };
         let (index, object) = *objects.get(&object.0)?;
-        if offered_sources.insert(&object.handle.0, offer).is_some() {
+        if (offered.sources).insert(&object.handle.0, offer).is_some() {
             return None;
         }
         offers.push((index, object, offer));
+        (offered.creatures).extend(offer.creature.map(|creature| (index, creature)));
         if (offer.options.iter().flat_map(|option| &option.effects))
             .any(|effect| *effect == ManaEffect::Sacrifice { source: true })
         {
@@ -263,6 +265,7 @@ fn plan(
             return None;
         };
         let (object_index, object) = *objects.get(&object.0)?;
+        (offered.creatures).extend(payer.creature.map(|creature| (object_index, creature)));
         work.charge(payer.pays.len())?;
         // One source per symbol: the first offered way pays it (an artifact
         // creature under both keywords convokes for generic).
@@ -316,7 +319,7 @@ fn plan(
     if limit == Limit::Plain {
         proved.retain(|source| !source.sacrifices && !source.harm && Some(source.handle) != own);
     }
-    let offered = (offered_sources.keys())
+    let leaving = (offered.sources.keys())
         .map(|&handle| {
             (
                 handle,
@@ -328,7 +331,7 @@ fn plan(
         return Some(None);
     }
     // Production that taps can change is no steadier once counters move.
-    if !stable_production(catalog, view, &offered, counters, work)? {
+    if !stable_production(catalog, view, &leaving, counters, work)? {
         return None;
     }
     let mut scoped_mana = BTreeMap::<Color, Quantity>::new();
@@ -357,27 +360,19 @@ fn plan(
         plan: vec![],
         flows: vec![],
         taps: tapped.clone(),
+        chosen: vec![],
+        careful: false,
     };
-    if !planner.plan_cost(cost, work)?
-        || planner.plan.len() > MAX_ACTIVATIONS
-        || !planner.count_before_departures(&pool.unrestricted, cost, work)?
-    {
+    let start = planner.save();
+    let Some(first) = attempt(&mut planner, payment, &offered, work)? else {
         return Some(None);
-    }
-    let taps = planner.taps;
-    if planner.plan.is_empty() && taps.len() == tapped.len() {
-        return Some(None);
-    }
-    work.charge(planner.plan.len() + taps.len())?;
-    if !taps.is_empty() && decision.shape.assign_taps(&taps).is_err() {
-        return Some(None);
-    }
-    let activations = planner
-        .plan
+    };
+    let Found { plan, taps, .. } = spare(planner, payment, &offered, start, first);
+    let activations = plan
         .into_iter()
         .map(|row| {
             let (option, output) = row.offer?;
-            let offer = offered_sources.get(&row.source.0)?;
+            let offer = offered.sources.get(&row.source.0)?;
             let symbols = offer
                 .options
                 .get(option as usize)?
@@ -400,6 +395,167 @@ fn plan(
         activations,
         taps,
     }))
+}
+
+/// What the payment offers.
+#[derive(Default)]
+struct Offers<'a> {
+    sources: BTreeMap<&'a String, &'a ManaSource>,
+    /// The creatures among the sources and tap payers, by view index.
+    creatures: BTreeMap<usize, CreaturePayer>,
+}
+
+/// How many of a plan's sources lose a counter, are sacrificed, do harm, are
+/// creatures without mana of their own, are creatures with it, and are
+/// neither creature nor land. The lower plan is the better one.
+type Score = [usize; 6];
+
+/// A plan that passed every check.
+struct Found {
+    score: Score,
+    /// The view index of each permanent it uses.
+    uses: Vec<usize>,
+    plan: Vec<PlannedMana>,
+    taps: Vec<TapPick>,
+}
+
+/// One plan for the whole payment from `planner`'s present state. `None`
+/// inside when it finds none that pays.
+fn attempt(
+    planner: &mut Planner<'_>,
+    payment: &Payment<'_>,
+    offers: &Offers<'_>,
+    work: &mut Work,
+) -> Option<Option<Found>> {
+    let shape = &payment.decision.shape;
+    let Shape::Pay { cost, pool, .. } = shape else {
+        return None;
+    };
+    if !planner.plan_cost(cost, work)?
+        || planner.plan.len() > MAX_ACTIVATIONS
+        || !planner.count_before_departures(&pool.unrestricted, cost, work)?
+        || planner.chosen.is_empty()
+    {
+        return Some(None);
+    }
+    work.charge(planner.plan.len() + planner.taps.len())?;
+    if !planner.taps.is_empty() && shape.assign_taps(&planner.taps).is_err() {
+        return Some(None);
+    }
+    let mut score = Score::default();
+    let mut uses = vec![];
+    for &chosen in &planner.chosen {
+        let source = &planner.sources[chosen];
+        let index = source.object_index;
+        let creature = offers.creatures.get(&index);
+        let land = (planner.view.objects[index].characteristics.as_ref())
+            .is_some_and(|c| c.has_type(CardKind::Land));
+        for (count, spent) in score.iter_mut().zip([
+            source.removes_counters,
+            source.sacrifices,
+            source.harm,
+            creature == Some(&CreaturePayer::Other),
+            creature == Some(&CreaturePayer::Own),
+            creature.is_none() && !land,
+        ]) {
+            *count += usize::from(spent);
+        }
+        uses.push(index);
+    }
+    Some(Some(Found {
+        score,
+        uses,
+        plan: planner.plan.clone(),
+        taps: planner.taps.clone(),
+    }))
+}
+
+/// The best plan among `first` and others that leave creatures out. One pass
+/// of the planner never goes back on a source, so whole plans are compared.
+/// Every other plan shares one more allowance of work; when that runs out,
+/// the best so far stands.
+fn spare(
+    mut planner: Planner<'_>,
+    payment: &Payment<'_>,
+    offers: &Offers<'_>,
+    start: Saved,
+    first: Found,
+) -> Found {
+    let mut best = first;
+    if best.score == Score::default() {
+        return best;
+    }
+    let mut work = Work {
+        remaining: Some(MAX_STEPS),
+    };
+    planner.careful = true;
+    let mut without = |out: &BTreeSet<usize>| {
+        work.charge(planner.used.len() + out.len())?;
+        planner.restore(start.clone());
+        for &index in out {
+            planner.used[index] = true;
+        }
+        let Some(found) = attempt(&mut planner, payment, offers, &mut work)? else {
+            return Some(None);
+        };
+        Some(life_covers(payment, offers, &found.plan)?.then_some(found))
+    };
+    let creatures = &offers.creatures;
+    let other = |index: &usize| creatures[index] == CreaturePayer::Other;
+    let mut outs = vec![
+        creatures.keys().copied().collect::<BTreeSet<_>>(),
+        creatures.keys().copied().filter(other).collect(),
+        BTreeSet::new(),
+    ];
+    outs.dedup();
+    let mut left_out = BTreeSet::new();
+    for out in outs {
+        let Some(found) = without(&out) else {
+            return best;
+        };
+        if let Some(found) = found.filter(|found| found.score < best.score) {
+            (best, left_out) = (found, out);
+        }
+    }
+    let mut tried = BTreeSet::new();
+    while let Some(next) = (best.uses.iter().copied())
+        .filter(|index| creatures.contains_key(index) && !tried.contains(index))
+        .min_by_key(|index| (!other(index), *index))
+    {
+        tried.insert(next);
+        let mut out = left_out.clone();
+        out.insert(next);
+        let Some(found) = without(&out) else {
+            return best;
+        };
+        if let Some(found) = found.filter(|found| found.score <= best.score) {
+            (best, left_out) = (found, out);
+        }
+    }
+    best
+}
+
+/// CR 119.4: whether the viewer's life covers all the life and damage that
+/// `plan` and the payment itself cost, so that no order of them stops short.
+fn life_covers(payment: &Payment<'_>, offers: &Offers<'_>, plan: &[PlannedMana]) -> Option<bool> {
+    let Shape::Pay { life, .. } = &payment.decision.shape else {
+        return None;
+    };
+    let mut due = life.clone().unwrap_or_default();
+    for row in plan {
+        let options = &offers.sources.get(&row.source.0)?.options;
+        for effect in &options.get(row.offer?.0 as usize)?.effects {
+            if let ManaEffect::Damage { amount } | ManaEffect::Life { amount } = effect {
+                let Some(amount) = amount else {
+                    return Some(false);
+                };
+                due.add(amount);
+            }
+        }
+    }
+    let view = payment.view;
+    let you = (view.players.iter()).find(|player| player.player == view.viewer)?;
+    Some(due.is_zero() || you.life >= due)
 }
 
 /// Which sources a plan may use while other terms of the same cost are

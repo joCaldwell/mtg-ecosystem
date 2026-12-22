@@ -49,8 +49,8 @@ pub(crate) use mana::{
 pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
 use queries::scan_env;
 pub use queries::{
-    bound_reads, member_amount, node_capabilities, reads_capture, references_moved_object,
-    step_reads, target_slots, uses_links, visit_verbs,
+    bound_reads, member_amount, needs_target, node_capabilities, reads_capture,
+    references_moved_object, step_reads, target_slots, uses_links, visit_verbs,
 };
 pub(crate) use queries::{requires_target, source_free_condition, target_free_condition};
 pub use reads::{

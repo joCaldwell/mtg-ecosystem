@@ -236,13 +236,17 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     if (/\/commands\/[a-f0-9]{32}$/.test(path)) { const id = path.split('/').at(-1)!; await route.fulfill({ json: { command_id: id, status: { status: consumed.has(id) ? 'consumed_by_rules' : 'pending' } } }); return; }
     await route.fulfill({ status: 404, json: {} });
   });
-  await page.goto('/join');
-  await page.getByLabel('Single-seat bootstrap file').setInputFiles({ name: 'synthetic-seat.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...identity, bootstrap_version: 1, server_origin: 'http://127.0.0.1:18741', viewer: 0, capability: 'a'.repeat(64) })) });
-  // `held`: the command journal is held, so the seat is not yet connected.
-  if (!options.held) await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Open live table' }).click();
-  await expect(page.getByRole('region', { name: 'Live table', exact: true })).toBeVisible();
-  return { commands, payments, advised, release, passed, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
+  // The seat stays in the page's memory: a reload joins again.
+  const join = async () => {
+    await page.goto('/join');
+    await page.getByLabel('Single-seat bootstrap file').setInputFiles({ name: 'synthetic-seat.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...identity, bootstrap_version: 1, server_origin: 'http://127.0.0.1:18741', viewer: 0, capability: 'a'.repeat(64) })) });
+    // `held`: the command journal is held, so the seat is not yet connected.
+    if (!options.held) await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
+    await page.getByRole('link', { name: 'Open live table' }).click();
+    await expect(page.getByRole('region', { name: 'Live table', exact: true })).toBeVisible();
+  };
+  await join();
+  return { commands, payments, advised, release, passed, join, handle: hand[0]!.handle, names: hand.map(object => object.handle) };
 }
 
 test('the opening hand after the setup row keeps its prompt clear of Mulligan, its count in the progress slot', async ({ page }) => {
@@ -499,6 +503,11 @@ test('A hand card drags by pointer: Esc cancels, a drop reorders the hand, the l
   await settled(page);
   await drag(moved!, hand.locator(`[data-play-id="${before.at(-1)}"]`), () => page.mouse.up());
   await expect.poll(order).toEqual([...before.filter((id) => id !== moved), moved]);
+  // A reload keeps the order.
+  await page.reload();
+  await proof.join();
+  await expect.poll(order).toEqual([...before.filter((id) => id !== moved), moved]);
+  await settled(page);
   // Esc cancels: the release is no click that plays it.
   const field = page.locator('[data-play-field]').last();
   await drag(proof.handle, field, async () => { await page.keyboard.press('Escape'); await page.mouse.up(); });
@@ -660,6 +669,7 @@ test('Esc takes back one pick without sending, and a refused answer keeps the pi
 
 test('a library search submits cards chosen in the library panel, identical ones as one tile', async ({ page }) => {
   const proof = await host(page, 'search');
+  await expect(page.getByRole('searchbox', { name: 'Search cards' })).toBeFocused();
   const bar = page.getByRole('region', { name: 'Library', exact: true });
   await expect(bar.getByText('Find up to 2 cards', { exact: true })).toBeVisible();
   const copies = page.getByRole('group', { name: 'Library, 6 shown', exact: true }).getByRole('button', { name: /^Choosable: Find, 6 × / });

@@ -15,7 +15,7 @@ import { PlayManaPoolView } from './PlayMana.tsx';
 import mana from './PlayMana.module.css';
 import { joinRows } from './play-fit.ts';
 import { useRailNames } from './play-table-motion.ts';
-import { Battlefield, HandView, laneOrder, LaneView, moveFocus, PlayTableRail } from './PlayTableZones.tsx';
+import { Battlefield, HandView, laneOrder, LaneView, moveFocus, OpeningField, PlayTableRail } from './PlayTableZones.tsx';
 import { PlayTableDrawer, PlayTableNotices, PlayTablePopups } from './PlayTablePanels.tsx';
 import { useOverlayBox, usePreviewDock, useStageBox, useTableStage } from './use-play-placements.ts';
 import { useStackDrawer, useTableLayout, useTableSeats } from './use-play-layout.ts';
@@ -210,10 +210,10 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         </div>}
         {seats.length > 0 && <PlayHorizon band={band}
           layoutKey={seats.map(({ seat }, i) => `${seat.id}:${seat.active ? 1 : 0}:${fit?.seatWidths[i] ?? ''}`).join()} />}
-        {opening ? <div className={styles.opening}>
+        {opening ? <OpeningField drops={Boolean(model.openingSeats)}>
           {hand}
           {prompt && <div className={styles.openingPrompt} data-play-opening-prompt=""><TableVoid>{prompt}</TableVoid></div>}
-        </div> : <>
+        </OpeningField> : <>
           <Battlefield seat={board} order={[front, ...rest].flat().map((lane) => `${lane.id}=${laneOrder(lane, candidateSplit(adapter))}`).join('|')}>
             {joinRows([front, ...rest], fit?.rows ?? (settings.rows === 2 ? 2 : 3))
               .map((row, r) => <div key={r} className={styles.row} data-play-row="">

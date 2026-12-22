@@ -15,7 +15,7 @@ import { connectionLabel, waitingMessage } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
-import { keepLog, keepPasses, takeLog, takePasses, type HeldPasses } from '../session/effects/kept-table.ts';
+import { keepHand, keepLog, keepPasses, takeHand, takeLog, takePasses, type HeldPasses } from '../session/effects/kept-table.ts';
 import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import { ZONE_NAMES } from '../presentation/live-log-drafts.ts';
@@ -49,7 +49,7 @@ const leave = (back: LiveBack | undefined) => back && { label: back.label, href:
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
@@ -69,6 +69,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   readonly account?: string;
   /** The way out of the game, at the start of the table's bar. */
   readonly back?: LiveBack | undefined;
+  readonly startHand?: readonly string[] | undefined;
 }) {
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
   const interactive = stopped === undefined;
@@ -89,6 +90,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // A product tab keeps it, and the passes held, across a reload or Resume.
   const kept = useRef<{ readonly scope: string; readonly log: LiveLog | null; readonly passes: HeldPasses | null } | null>(null);
   if (account && coinScope && kept.current?.scope !== coinScope) kept.current = { scope: coinScope, log: takeLog(coinScope), passes: takePasses(coinScope) };
+  // Every tab keeps the order its hand was dragged into.
+  const keptHand = useRef<{ readonly scope: string; readonly order: readonly string[] | null } | null>(null);
+  if (coinScope && keptHand.current?.scope !== coinScope) keptHand.current = { scope: coinScope, order: takeHand(coinScope) };
   useEffect(() => { if (coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const latestLog = useRef(log);
   // Set once shown: a kept log that cannot be drawn is not kept again.
@@ -159,6 +163,12 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [rules, setRules] = useState<{ readonly game: string | null; readonly rules: PassRules }>(() => ({ game, rules: loadRules(account, game) }));
   if (rules.game !== game) setRules({ game, rules: loadRules(account, game) });
   useEffect(() => { if (ended) saveRules(account, game, rules.rules, true); }, [ended, account, game]);
+  // The hand's order goes once the game is over.
+  const holdHand = useCallback((order: readonly string[]) => {
+    if (!coinScope) return;
+    keptHand.current = { scope: coinScope, order };
+    keepHand(coinScope, ended || closed ? [] : order);
+  }, [coinScope, ended, closed]);
   // Capture on draft creation, including build/catalog/schema and incarnation.
   // Never reconstruct context in a completion callback. Keep the disabled draft
   // across transient reads; identity changes reset the table's draft synchronously.
@@ -225,7 +235,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     {snapshot.metadataMissing && <>, printed card details unavailable</>}
   </>;
   return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{model && observation && logPanel
-    ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{over ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
+    ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{over ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} startHand={startHand} keptHand={keptHand.current?.order} onHandOrder={holdHand} draft={draft} request={request} enabled={openingEnabled}
         status={notes.length ? notes : null} command={snapshot.command} printed={printed} passedSource={passedSource}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
         reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={intent => { void session.submitIntent(intent); }}

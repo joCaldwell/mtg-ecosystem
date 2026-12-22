@@ -329,8 +329,9 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                         .group_leaf_slot()
                         .is_some_and(|slot| frame.legal_targets.get(slot as usize) != Some(&true));
                 // CR 608.2b: separate modal target occurrences are checked
-                // independently. Untargeted instructions still execute if
-                // at least one announced target remains legal.
+                // independently. An instruction that needs its illegal target
+                // is skipped; any other still executes, and its own actions
+                // on that target do nothing.
                 if stack.mode_mask.is_some()
                     && program.targets.len() > 1
                     && program.target_group().is_none()
@@ -338,6 +339,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                     let slots = mtg_contracts::kir::target_slots(node);
                     if let Some(&slot) = slots.first().filter(|_| slots.len() == 1)
                         && frame.legal_targets.get(slot as usize) != Some(&true)
+                        && mtg_contracts::kir::needs_target(node, slot)
                     {
                         let slot = slot as usize;
                         let outcome = if let Some(&target) = txn.bound_stack_target(&stack, slot) {

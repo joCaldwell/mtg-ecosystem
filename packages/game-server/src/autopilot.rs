@@ -365,7 +365,7 @@ fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
                     ..PilotNamed::default()
                 };
             }
-            named.names = object.names.clone().unwrap_or_default();
+            named.names = object.names.clone();
         }
     }
     named

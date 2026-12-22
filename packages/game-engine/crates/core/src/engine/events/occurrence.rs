@@ -993,6 +993,12 @@ fn apply_occurrence_leaf(
                 }
             }
             let phased_in = if next.step == TurnStep::Untap {
+                // CR 502.1: the turn begins before anything phases in.
+                if next.number != previous.number
+                    && let Some(events) = &mut _txn.table_events
+                {
+                    events.push(publish::table_events::Beat::TurnBegan(*owner, next.number));
+                }
                 _txn.phase_in_for_next_untap(previous_owner)?
             } else {
                 vec![]

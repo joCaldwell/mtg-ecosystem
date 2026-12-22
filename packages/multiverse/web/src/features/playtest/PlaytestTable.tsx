@@ -251,11 +251,14 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const selected = useMemo(() => new Set(selectedIds), [selectedIds.join(" ")]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinned = c.ui.pinned && f.objects[c.ui.pinned] ? c.ui.pinned : null;
   const looking = scry !== null;
-  const options: ModelOptions = { drawn, looking, side };
+  const boardShown = focusSeat > 0 && side === 0 && opponentsOf(v)[focusSeat - 1]?.defeated_turn === null;
+  // The table itself shows under a look or a Gallery, and for another seat's board.
+  const tableShown = looking || viewer !== null || boardShown;
+  const options: ModelOptions = { drawn, looking, side, tableShown };
   const picking = livePick(v, pickState);
   // A pick ends for good once its source leaves: an undo that brings it back does not resume it.
   useEffect(() => { if (pickState && !picking) setPick(null); }, [pickState, picking]);
-  const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
+  const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side, tableShown]); // eslint-disable-line react-hooks/exhaustive-deps
   // A pick's source wears the accent ring while it lasts, and a card the rules
   // panel lists its number, apart from the stack it would join.
   const model = useMemo(() => {
@@ -322,7 +325,6 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const askAttack = (ids: readonly string[], seat: number) => { setDialog(null); setSplitting({ ids, seat, value: String(ids.length) }); };
   const chooseDeck = (seat: number) => setDeckSeat(seat);
   // A seat that left the game (or an undo that removed it) shows your side again.
-  const boardShown = focusSeat > 0 && side === 0 && opponentsOf(v)[focusSeat - 1]?.defeated_turn === null;
   const focusValid = focusSeat > 0 && (side === focusSeat || boardShown);
   useEffect(() => { if (focus !== null && !focusValid) setFocus(null); }, [focus, focusValid]);
   // A seat that left the game (or an undo that removed it) makes no tokens.
@@ -341,15 +343,17 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   useEffect(() => { offers.seen(v); }, [v, offers]);
   const searching = viewer && viewZone === "library" ? viewSeat : null;
   useEffect(() => { offers.searching(searching, latest.current); }, [searching, offers]);
-  // An Aura asks what it goes on as it resolves: a click on the table says, and
-  // Skip or Escape resolves it onto nothing. Escape ends any other pick.
-  const asking = picking?.kind === "attach" && picking.resolving ? picking.id : null;
+  // An Aura asks what it goes on as it resolves or is cast: a click on the table
+  // says, and Skip or Escape lets it arrive on nothing. Escape ends any other pick.
+  const ask = picking?.kind === "attach" && picking.arriving ? picking : null, asking = ask?.id ?? null;
   const skipAsk = useRef(() => {});
-  skipAsk.current = () => { if (asking) play.resolve([asking]); };
+  skipAsk.current = () => { if (ask) (ask.arriving === "stack" ? play.resolve : play.cast)([ask.id]); };
   const endPick = () => (asking ? skipAsk.current() : setPick(null));
   const askingName = asking && publicNames(v)(asking);
   useEffect(() => {
     if (!asking) return;
+    // Cast from a browsed pile, the table it asks about shows.
+    setBrowse((pile) => pile && { ...pile, open: false });
     const id = toast(`What does ${askingName} go on?`, { standing: true, action: { label: "Skip", onAction: () => skipAsk.current() } });
     return () => dismiss(id);
   }, [asking, askingName, toast, dismiss]);
@@ -618,12 +622,12 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onSelectionChange={setSelection}
           onHoverChange={(id) => { hovered.current = id; }}
           alternate={alternate}
-          prompt={prompt}
+          prompt={scrying || viewer ? null : prompt}
           stage={scrying && staging ? { open: !scrying.hidden, onToggle: scryToggle, bar: scryBar,
             content: <CenterStage key={`${scrying.verb} ${scrying.looked.join(" ")}`} title={staging.title(scrying.looked.length)} card={card} rows={staging.rows}
               placement={scrying.placement} busy={busy} onChange={(placement) => setScry({ ...scrying, placement })} /> }
             : browse && viewer ? { open: browse.open, onToggle: () => setBrowse(null), origin: viewer, bar: galleryBar,
-              content: <Gallery key={`${side} ${viewer}`} title={galleryTitle} cards={galleryCards} zone={viewZone!} ordered={viewZone === "library" && cut < 0}
+              content: <Gallery key={`${side} ${viewer}`} title={galleryTitle} cards={galleryCards} zone={viewZone!} ordered={viewZone === "library" && cut < 0} search={viewZone === "library"}
                 display={display} onDisplay={setDisplay} onView={() => setBrowse({ ...browse, open: false })} /> } : null}
           onTableMenu={(x, y) => gameMenuAt.current?.(x, y)}
           focus={boardShown ? focus : null}
