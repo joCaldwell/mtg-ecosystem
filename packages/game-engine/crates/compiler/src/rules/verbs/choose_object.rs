@@ -99,7 +99,8 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
 
 /// A printed public choice of objects whose result later instructions read.
 pub(crate) struct ObjectChoice<'a> {
-    pub(crate) choice: &'a ast::EffectChooseObject,
+    /// The objects chosen, as printed.
+    what: &'a ast::ObjectRef,
     /// The players who each have a choice of their own: the choosers, or
     /// the players you choose for. `None` for one choice of yours.
     pub(crate) members: Option<&'a ast::PlayerRef>,
@@ -111,17 +112,13 @@ impl ObjectChoice<'_> {
     /// Whether it chooses exactly one object, so one mention names it.
     pub(crate) fn single(&self) -> bool {
         self.members.is_none()
-            && matches!(self.choice.what.as_ref(), ast::AmountCounterCountOn::ObjectRef(what)
-                if matches!(what.as_ref(), ast::ObjectRef::Filter(selection)
-                    if matches!(selection.count.as_ref(), ast::Amount::Fixed(count) if count.value == 1)))
+            && matches!(self.what, ast::ObjectRef::Filter(selection)
+                if matches!(selection.count.as_ref(), ast::Amount::Fixed(count) if count.value == 1))
     }
 
     /// The filter the chosen objects satisfy.
     pub(crate) fn filter(&self) -> Option<&ast::ObjectFilter> {
-        let ast::AmountCounterCountOn::ObjectRef(what) = self.choice.what.as_ref() else {
-            return None;
-        };
-        match what.as_ref() {
+        match self.what {
             ast::ObjectRef::Filter(selection) => Some(&selection.filter),
             ast::ObjectRef::Each(each) => Some(&each.filter),
             _ => None,
@@ -131,9 +128,22 @@ impl ObjectChoice<'_> {
 
 /// CR 101.4, 608.2d: "[players] choose ...", "for each player, you choose
 /// ..." (the choice's own `for`, or a loop whose body is only the choice)
-/// and "choose ...". `None` for a secret choice, one among cards an
+/// and "choose ...". CR 122.6: "[players] put [counters] on a creature they
+/// control" chooses too. `None` for a secret choice, one among cards an
 /// inspection showed ([`lower`]) and one of a player ([`decide`]).
 pub(crate) fn object_choice(effect: &ast::Effect) -> Option<ObjectChoice<'_>> {
+    if let ast::Effect::PutCounters(put) = effect {
+        return counters::member_placement(put).map(|_| ObjectChoice {
+            what: &put.on,
+            members: put.who.as_deref(),
+            at: "",
+        });
+    }
+    printed_choice(effect).map(|(_, printed)| printed)
+}
+
+/// The [`object_choice`] of a "choose" instruction, with that instruction.
+fn printed_choice(effect: &ast::Effect) -> Option<(&ast::EffectChooseObject, ObjectChoice<'_>)> {
     use ast::PlayerRef as P;
     let (choice, members, at) = match effect {
         ast::Effect::ChooseObject(choice) => {
@@ -172,16 +182,15 @@ pub(crate) fn object_choice(effect: &ast::Effect) -> Option<ObjectChoice<'_>> {
         }
         _ => return None,
     };
-    let found = ObjectChoice {
-        choice,
-        members,
-        at,
+    let ast::AmountCounterCountOn::ObjectRef(what) = choice.what.as_ref() else {
+        return None;
     };
+    let found = ObjectChoice { what, members, at };
     (choice.secret.is_none()
         && found
             .filter()
             .is_some_and(|filter| filter.from_among.is_none()))
-    .then_some(found)
+    .then_some((choice, found))
 }
 
 /// CR 101.4, 101.4c, 608.2d: a public choice of objects ([`object_choice`])
@@ -203,10 +212,9 @@ pub(super) fn keep(
     Failure,
 > {
     use ast::PlayerRef as P;
-    let Some(printed) = object_choice(s) else {
+    let Some((choice, printed)) = printed_choice(s) else {
         return Ok(None);
     };
-    let choice = printed.choice;
     if printed.at.is_empty() {
         reads_only(s, &["who", "what", "for", "perPermanentType"])?;
     } else {
@@ -216,17 +224,14 @@ pub(super) fn keep(
         }
     }
     let filter = printed.filter().ok_or_else(|| reject("object"))?;
-    let count = match (choice.what.as_ref(), choice.per_permanent_type.as_deref()) {
-        (ast::AmountCounterCountOn::ObjectRef(what), per_type) => match (what.as_ref(), per_type) {
-            (ast::ObjectRef::Each(_), Some(_)) => None,
-            (ast::ObjectRef::Filter(selection), None)
-                if selection.group_constraints.is_none() && selection.random.is_none() =>
-            {
-                Some((selection.count.as_ref(), selection.up_to == Some(true)))
-            }
-            _ => return Err(reject("selection")),
-        },
-        _ => return Err(reject("object")),
+    let count = match (printed.what, choice.per_permanent_type.as_deref()) {
+        (ast::ObjectRef::Each(_), Some(_)) => None,
+        (ast::ObjectRef::Filter(selection), None)
+            if selection.group_constraints.is_none() && selection.random.is_none() =>
+        {
+            Some((selection.count.as_ref(), selection.up_to == Some(true)))
+        }
+        _ => return Err(reject("selection")),
     };
     let step = crate::references::step_path(s).map(|step| format!("{step}{}", printed.at));
     let Some(members) = printed.members else {

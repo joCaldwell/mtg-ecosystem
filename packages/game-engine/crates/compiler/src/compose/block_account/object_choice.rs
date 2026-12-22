@@ -50,20 +50,41 @@ pub(super) fn choice_read(
     paths: &AbilityPaths<'_>,
     path: &str,
 ) -> Option<(String, StepResultRole)> {
-    let (step, _) = path.rsplit_once('/')?;
+    let (sentence, rest) = path.rsplit_once("/steps/")?;
+    let index = rest.split('/').next()?;
+    let step = &format!("{sentence}/steps/{index}");
     let effect = paths.effect(step)?;
-    let what = acted_operand(effect).filter(|_| path == operand_path(step, effect))?;
+    let what = acted_operand(effect)?;
+    let mut operand = operand_path(step, effect);
+    let each = crate::operands::each_of(what).is_some();
+    if each {
+        operand.push_str("/filter/fromAmong");
+    }
+    // CR 611.2b: the "it" of the bound of a rule on "each of" them is each
+    // of them.
+    let bound = each
+        && matches!(effect, ast::Effect::CombatRule(_))
+        && path == format!("{step}/rule/condition/what")
+        && matches!(paths.object(path), Some(ast::ObjectRef::It(_)));
+    if path != operand && !bound {
+        return None;
+    }
     let mut before = before(paths, step)?;
     loop {
         let effect = paths.effect(&before)?;
         if let Some(printed) = object_choice(effect) {
             return Some((format!("{before}{}", printed.at), role(&printed, what)?));
         }
-        let stays = matches!(effect, ast::Effect::PutCounters(_) | ast::Effect::Goad(_));
+        let stays = matches!(effect, ast::Effect::PutCounters(_) | ast::Effect::Goad(_))
+            || matches!(acted_operand(effect), Some(ast::ObjectRef::Rest(_)));
         if !stays {
             return None;
         }
-        choice_read(paths, &operand_path(&before, effect))?;
+        let read = match acted_operand(effect).and_then(crate::operands::each_of) {
+            Some(_) => format!("{}/filter/fromAmong", operand_path(&before, effect)),
+            None => operand_path(&before, effect),
+        };
+        choice_read(paths, &read)?;
         before = self::before(paths, &before)?;
     }
 }
@@ -90,7 +111,7 @@ fn before(paths: &AbilityPaths<'_>, step: &str) -> Option<String> {
 /// objects when the mention agrees with the choice in number and noun.
 fn role(printed: &crate::rules::ObjectChoice<'_>, what: &ast::ObjectRef) -> Option<StepResultRole> {
     let filter = printed.filter()?;
-    let agrees = match what {
+    let agrees = match crate::operands::each_of(what).unwrap_or(what) {
         ast::ObjectRef::Rest(_) => return Some(StepResultRole::Remainder),
         ast::ObjectRef::It(_) => printed.single(),
         ast::ObjectRef::Them(_) => !printed.single(),

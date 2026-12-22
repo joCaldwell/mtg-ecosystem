@@ -29,7 +29,7 @@ export function PlaygroupsPage({ id }: { id?: number }) {
   const showActions = !!id || (data && !landing && !empty);
   const size = useIsPhone() ? "touch" : "md";
   const actions = <div className={styles.choices}>
-    <Button size={size} variant="primary" icon={<Icon name="plus" />} onClick={() => setDialog("new")}>New playgroup</Button>
+    <Button size={size} variant={id ? "default" : "primary"} icon={<Icon name="plus" />} onClick={() => setDialog("new")}>New playgroup</Button>
     <Button size={size} icon={<Icon name="link" />} onClick={() => setDialog("join")}>Join with link</Button>
   </div>;
   return <Page header={!id && !landing && <PageHeader hideTitle title="Playgroups" />}>
@@ -103,7 +103,7 @@ export function InviteRow({ invite }: { invite: PlaygroupInvite }) {
   return <li className={styles.invite}>
     <div><b>{invite.invited_by}</b> invited you to <b>{invite.playgroup}</b>
       <Text as="p" size="xs" tone="faint">{invite.members === 1 ? "1 member" : `${invite.members} members`}. Members see your playgroup decks and when you're online.</Text></div>
-    <Button size={size} variant="primary" disabled={busy} onClick={() => void answer(true)}>Join</Button>
+    <Button size={size} disabled={busy} onClick={() => void answer(true)}>Join</Button>
     <Button size={size} variant="ghost" disabled={busy} onClick={() => void answer(false)}>Decline</Button>
   </li>;
 }

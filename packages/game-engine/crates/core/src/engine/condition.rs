@@ -133,6 +133,10 @@ impl<'a> CondCtx<'a> {
     pub(super) fn duration(effect: &'a ResolvedEffect) -> Self {
         let recipients = match &effect.kind {
             ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
+            ResolvedEffectKind::CombatProhibition {
+                affects: mtg_contracts::kir::CombatProhibitionScope::Target { target },
+                ..
+            } => std::slice::from_ref(target),
             _ => &[],
         };
         Self::Effect {
