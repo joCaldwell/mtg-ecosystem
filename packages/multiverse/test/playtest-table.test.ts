@@ -491,6 +491,8 @@ test("a seat playing a deck shows its own side: hand, piles, panel and library a
   const line = (entry: Partial<LogEntry>) => lineText(describe(view.session, { step: 1, turn: 3, seat: 0, ...entry } as LogEntry));
   assert.equal(line({ kind: "deck", target: 1, on: true, name: "Other" }), "Dealt Other to Opponent 1");
   assert.equal(line({ kind: "deck", target: 1, on: false }), "Put Opponent 1 back to board only");
+  assert.equal(line({ kind: "attach", cards: ["aura"], labels: ["Test Creature"], on: true }), "Attached Test Aura to Test Creature");
+  assert.equal(line({ kind: "transform", cards: ["twoFaced"], value: 1 }), "Transformed Front into Back");
   assert.equal(line({ kind: "move", seat: 1, from: "graveyard", to: "hand", cards: ["instant"] }), "Opponent 1 returned Test Instant to their hand from the graveyard");
 });
 // A queued table like usePlaytest's: one edit at a time, a builder resolved
@@ -596,6 +598,7 @@ test("a permanent that entered this turn says so, and a roll reads as the live l
   assert.equal(lineText(describe(view.session, roll)), "Opponent 1 flipped a coin: heads (won)");
   const made = { step: 1, turn: 1, seat: 0, kind: "token", cards: ["creature"], count: 3, to: "battlefield" } as LogEntry;
   assert.equal(lineText(describe(view.session, made)), "Created Test Creature ×3");
+  assert.equal(lineText(describe(view.session, { ...made, cards: ["creature", "creature", "creature"] })), "Created Test Creature ×3");
   const milled = { step: 1, turn: 1, seat: 0, kind: "mill", cards: ["aura", "creature", "aura"], count: 3 } as LogEntry, parts = describe(view.session, milled);
   const { head, cards } = listedCards(view.session, { key: "m", parts, text: lineText(parts), seat: 0, entry: milled })!;
   assert.deepEqual([lineText(head), cards.map((c) => [lineText([c.card]), c.n])], ["Milled 3", [["Test Aura", 2], ["Test Creature", 1]]]);
@@ -811,7 +814,7 @@ test("a game's board goes back into the playtest: one just begun there and back 
   const before = structuredClone(view);
   const start = (session: typeof view.session) => JSON.parse(JSON.stringify(boardStart(session, { treasure } as never, choices), (key, value) => key === "unexplained" ? [] : value));
   let n = 0;
-  const started = start(view.session), keep = (board: object, dropped: object[] = [], round = f.turn, session = view.session) => keepBoard({ session, started, kept: { board, dropped } as never, round, cards: {},
+  const started = start(view.session), keep = (board: object, dropped: object[] = [], round: number | null = f.turn, session = view.session) => keepBoard({ session, started, kept: { board, dropped } as never, round, cards: {},
     printings: { maker0: [treasure as never] }, decks: { 9: "Dealt" }, game: "game", newId: () => `new${++n}` });
   const sorted = structuredClone(started);
   sorted.seats[0].playing.hand.reverse();
@@ -830,6 +833,7 @@ test("a game's board goes back into the playtest: one just begun there and back 
   bot.library.push({ handle: "dealt:1:9:1:0", oracle_id: "land", counters: [], exiled: null, unexplained: [] });
   played.seats[3] = "unused";
   const lost = (card: string, kind: string, source: string | null = "aura") => ({ at: { card }, kind, source });
+  assert.deepEqual([keep(played, [], null).moment, keep({ ...started, step: "precombat_main" }, [], null).moment], ["your turn, second main phase", `your turn ${f.turn}, first main phase`], "a player who left hides how many turns there were");
   const { action: { frame, made }, rows } = keep(played, [lost("bot", "temporary_effect"), lost("bot", "temporary_effect"), lost("e2", "delayed_trigger"), lost("e3", "delayed_trigger"), lost("deck", "play_permission")], 8);
   assert.deepEqual(rows.map((row) => `${row.count} ${row.title}: ${row.reason} ${row.source}`), ["1 Test Creature: An effect that would end later is lost. It stays under your control. Test Aura",
     "2 Golem: Something due to happen later won't. Test Aura", "1 A card in Opponent 1's library: Permission to play it is lost. null"], "alike rows are one, each card counted once, and a card you can't see stays unnamed");

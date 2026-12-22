@@ -31,6 +31,16 @@ pub(super) fn announce<'a>(
         // The later instruction acting on “the chosen cards” expands
         // a mandatory counted group into its printed target slots.
         ObjectRef(object) if target_group::counted(object) => Some(object.as_ref()),
+        // CR 601.2b-c: a count the payments fix is read as the targets are
+        // announced; the instruction acting on "each of them" announces them.
+        ObjectRef(object) if let Some(count) = target_group::paid_count(object) => {
+            let count = pilot_amount(cx, count)?;
+            if count.per_payment().is_none_or(|count| count.base == 0) {
+                return Err(reject());
+            }
+            cx.program.variable_target_count = Some(kir::VariableTargetCount::Computed { count });
+            Some(object.as_ref())
+        }
         ObjectRef(object) if matches!(**object, ast::ObjectRef::Target(_)) => {
             zoned_target(cx, object, TargetRequirement::Permanent)?;
             None

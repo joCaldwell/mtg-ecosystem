@@ -354,6 +354,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   // CR 702.102b: a fused split spell on the stack is both halves.
   const fused = { ...inHand, zone: { zone: 'stack' }, faces: { ...inHand.faces!, active_face: 'fused' } } as typeof inHand;
   const worded: typeof halves = { ...halves, faces: [{ ...halves.faces[0]!, oracle_text: 'Left text.\nFuse', mana_cost: '{1}{R}' }, { ...halves.faces[1]!, oracle_text: 'Right text.\nFuse', mana_cost: '{W}' }] };
+  const roomPrint: typeof halves = { ...worded, faces: [{ ...worded.faces[0]!, type_line: 'Enchantment — Room' }, { ...worded.faces[1]!, type_line: 'Enchantment — Room' }] };
   const fusedFace = facesOf(fused, printedCards({ ...metadata, cards: [...metadata.cards, worded] }), route).face;
   assert.deepEqual([fusedFace.name, fusedFace.text, fusedFace.manaCost], ['Left // Right', 'Left text.\nRight text.\nFuse', '{1}{R} // {W}']);
   // CR 709.5: a Room is named by the doors core lists unlocked; each locked one is marked with its printed cost, and Rooms locked apart never group.
@@ -361,8 +362,12 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     designations: { goaders: [], monstrous: false, prepared: false, ...unlocked.length ? { unlocked } : {} }, characteristics: { ...inHand.characteristics!, subtypes: ['Room'] } }) as typeof inHand;
   const rooms = structuredClone(sp);
   if (rooms.state.status !== 'available') assert.fail();
-  rooms.state.observation.view.objects.push(door(['right'], 'room-1'), door([], 'room-2'), door(['left', 'right'], 'room-3'));
-  const roomCards = livePlayModel(rooms, { ...metadata, cards: [...metadata.cards, worded] }, route)!.battlefield.flat().flatMap((l) => l.cards).filter((c) => c.id.startsWith('room-'));
+  // A one-faced card that became a copy of the Room sends no faces of its own, and is named the same (CR 707.2).
+  const roomCopy = { ...door([], 'copy-1'), faces: null, oracle_id: imaged.oracle_id, copied_oracle_id: halves.oracle_id };
+  rooms.state.observation.view.objects.push(door(['right'], 'room-1'), door([], 'room-2'), door(['left', 'right'], 'room-3'), roomCopy);
+  const fielded = livePlayModel(rooms, { ...metadata, cards: [...metadata.cards, roomPrint] }, route)!.battlefield.flat().flatMap((l) => l.cards);
+  const roomCards = fielded.filter((c) => c.id.startsWith('room-')), mirrored = fielded.find((c) => c.id === 'copy-1')!;
+  assert.deepEqual([mirrored.face.name, mirrored.doors?.map((d) => d.locked)], ['Locked Room', [true, true]]);
   assert.deepEqual(roomCards.map((c) => [c.face.name, c.face.manaCost, c.doors?.map((d) => `${d.name} ${d.locked ? `locked ${d.cost}` : 'open'}`)]),
     [['Right', '{W}', ['Left locked {1}{R}', 'Right open']], ['Locked Room', null, ['Left locked {1}{R}', 'Right locked {W}']], ['Left // Right', '{1}{R} // {W}', undefined]]);
   assert.equal(new Set(roomCards.map((c) => c.stackKey)).size, 3);

@@ -31,6 +31,12 @@ pub fn export_board(txn: &RulesTxn) -> Result<Result<BoardExport, NotNow>, Strin
     Ok(Ok(BoardExport { board, dropped }))
 }
 
+/// Whether [`export_board`] would give a board now, or its reason not to: a
+/// few field reads.
+pub fn board_ready(txn: &RulesTxn) -> Result<(), NotNow> {
+    ready(txn).map(|_| ())
+}
+
 /// The active player, once nothing is left to happen but a player's action.
 fn ready(txn: &RulesTxn) -> Result<PlayerId, NotNow> {
     let rules = &txn.state.rules;

@@ -154,9 +154,9 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
     data-persistent={focusable || undefined} data-hover={(hover && !focusable) || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
     {adjust && <button type="button" className={styles.step} aria-label={`Remove one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
       onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}
-    <span className={styles.badgeBody} title={badge.label}>
+    <span className={styles.badgeBody} title={spokenMana(badge.label)}>
       {badge.icon && <PlayIcon name={badge.icon} className={styles.badgeIcon} />}
-      {badge.short && <span className={styles.badgeShort}>{badge.short}{badge.named && <Named name={badge.named} letters={`${badge.short}${badge.named}${badge.value ?? ''}`.length} />}</span>}
+      {badge.short && <span className={styles.badgeShort}><PlayManaText text={badge.short} />{badge.named && <Named name={badge.named} letters={`${badge.short}${badge.named}${badge.value ?? ''}`.length} />}</span>}
       {badge.value !== undefined && <span className={styles.badgeValue}>{badge.value}</span>}
       {badge.short !== badge.label && <span className={styles.hidden}>{badge.label}</span>}
     </span>
@@ -295,7 +295,9 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   function doubleClick(e: MouseEvent<HTMLElement>) {
     if (candidate) return;
     if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-    play.adapter.activate(card.id, zone, 'double', play.settings.activation === 'double');
+    const acted = play.adapter.activate(card.id, zone, 'double', play.settings.activation === 'double');
+    // The clicks before it selected a card that has now left its pile.
+    if (acted && zone !== 'battlefield') play.select([], 'replace');
   }
   function keyDown(e: KeyboardEvent<HTMLElement>) {
     if (e.target !== e.currentTarget) return;
@@ -500,7 +502,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') enter(e.currentTarget); }}
       onPointerLeave={() => { missed.current = false; play.hover(null, null); }}
       onFocus={(e) => play.hover(card, e.currentTarget)}
-      onBlur={() => play.hover(null, null)}
+      onBlur={(e) => { if (!e.currentTarget.matches(':hover')) play.hover(null, null); }}
       onPointerDown={(e) => {
         pointerDown(e);
         if (!draggable) return;

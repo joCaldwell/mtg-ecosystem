@@ -1,8 +1,8 @@
-import { useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode } from 'react';
+import { useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode, type RefObject } from 'react';
 import styles from './surface.module.css';
 
 /** Scoped presentation defaults; never changes the host document or account. */
-export function GameSurface({ className, ...props }: ComponentPropsWithoutRef<'div'>) {
+export function GameSurface({ className, ...props }: ComponentPropsWithoutRef<'div'> & { ref?: RefObject<HTMLDivElement | null> }) {
   return <div className={`${styles.surface} ${className ?? ''}`} {...props} />;
 }
 

@@ -9,7 +9,7 @@ mod tokens;
 mod types;
 
 use super::*;
-pub use export::export_board;
+pub use export::{board_ready, export_board};
 pub(super) use load::load;
 use mtg_contracts::bulk_catalog::{BulkArtifact, ValidatedCatalog};
 use mtg_contracts::kir::CounterKind;

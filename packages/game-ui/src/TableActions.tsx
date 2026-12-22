@@ -387,18 +387,28 @@ export function useSpaceAction(scope: RefObject<Element | null>, run: (() => voi
       e.stopPropagation();
       current.current();
     }
-    // A mouse click leaves no focus on the table's buttons and cards, so the
-    // next Space passes instead of pressing what was just clicked. Keyboard
-    // presses (detail 0) keep focus.
+    owner.addEventListener('keydown', key, true);
+    return () => owner.removeEventListener('keydown', key, true);
+  }, [scope, ctrl]);
+  useClickKeepsNoFocus(scope);
+}
+
+/** A mouse click leaves no focus on the table's buttons and cards, so the
+ * next Space goes on instead of pressing what was just clicked. Keyboard
+ * presses (detail 0) keep focus. */
+export function useClickKeepsNoFocus(scope: RefObject<Element | null>) {
+  useEffect(() => {
+    const owner = scope.current?.ownerDocument;
+    if (!owner) return;
     function click(e: MouseEvent) {
       const target = e.target as Element | null;
       if (e.detail === 0 || !target || typeof target.closest !== 'function' || !scope.current?.contains(target)) return;
       const control = target.closest('button, [role="button"]');
-      if (!control || control.closest('[role="menu"], [role="dialog"], dialog')) return;
+      // An open list closes as its combobox loses focus.
+      if (!control || control.closest('[role="menu"], [role="dialog"], dialog, [role="combobox"]')) return;
       setTimeout(() => { if (owner!.activeElement === control) (control as HTMLElement).blur(); });
     }
-    owner.addEventListener('keydown', key, true);
     owner.addEventListener('click', click);
-    return () => { owner.removeEventListener('keydown', key, true); owner.removeEventListener('click', click); };
-  }, [scope, ctrl]);
+    return () => owner.removeEventListener('click', click);
+  }, [scope]);
 }

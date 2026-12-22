@@ -464,6 +464,15 @@ test("a token copy enters untapped with no counters, damage or block (CR 707.2)"
   const original = t.view.session.frame.objects[ring];
   assert.deepEqual([original.tapped, { ...original.counters }], [true, { p1p1: 3 }]);
 });
+test("a card that leaves the battlefield comes back as a new object: untapped, with no counters or set size (CR 400.7)", () => {
+  const t = table(["id-squadron-hawk"], 1), [hawk] = field(t, "id-squadron-hawk");
+  const state = () => { const { tapped, counters, power, face } = t.view.session.frame.objects[hawk]!; return [tapped, { ...counters }, power, face]; };
+  const fresh = state();
+  t.act({ type: "tap", ids: [hawk], tapped: true });
+  t.act({ type: "counter", id: hawk, name: "p1p1", delta: 2 });
+  t.act({ type: "move", ids: [hawk], zone: "graveyard" });
+  assert.deepEqual(state(), fresh);
+});
 // Dummy opponents (docs/play-table.md; CR 2026-11-06).
 /** Puts cards from the library straight onto the battlefield. */
 const field = (t: ReturnType<typeof table>, ...cards: string[]) => cards.map((card) => {
@@ -914,6 +923,7 @@ test("timestamps renew on entering, attaching, turning over and transforming, ne
   const attach = { type: "attach" as const, id: ball!, host: hawk! };
   for (const action of [attach, { type: "edit", id: witch, face: 1 }, attach, { type: "move", ids: [hawk], zone: "battlefield", index: 0 }, { type: "control", ids: [hawk], seat: 1 }] as PlaytestAction[]) t.act(action);
   assert.deepEqual(oldest(), [hawk, ball, witch], "attached again to its host, an attachment keeps its place");
+  assert.deepEqual(shown(t).filter((e) => e.kind === "attach" || e.kind === "transform").map((e) => [e.kind, e.labels ?? e.value]), [["attach", ["Squadron Hawk"]], ["transform", 1]], "logged once each");
   t.act({ type: "face-down", ids: [hawk, ball], face_down: true });
   assert.deepEqual(oldest(), [witch, ball, hawk], "at once, the active player's come first (CR 613.7m)");
   t.act({ type: "undo" });

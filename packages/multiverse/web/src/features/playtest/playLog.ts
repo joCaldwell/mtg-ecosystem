@@ -76,12 +76,16 @@ const chipsOf = (session: Session, entry: LogEntry): LogPart[] => (entry.cards ?
 export function listedCards(session: Session, line: LogLine): { head: LogPart[]; cards: { card: LogPart; n: number }[] } | null {
   const at = line.parts.indexOf(": ");
   if (at < 0 || !line.entry || line.entry.kind === "target") return null;
+  return { head: line.parts.slice(0, at), cards: alike(chipsOf(session, line.entry)) };
+}
+/** Each different card with how many of it, in the order first named. */
+function alike(chips: readonly LogPart[]): { card: LogPart; n: number }[] {
   const cards = new Map<string, { card: LogPart; n: number }>();
-  for (const card of chipsOf(session, line.entry)) {
+  for (const card of chips) {
     const key = typeof card === "string" ? card : card.oracle, n = cards.get(key)?.n ?? 0;
     cards.set(key, { card, n: n + 1 });
   }
-  return { head: line.parts.slice(0, at), cards: [...cards.values()] };
+  return [...cards.values()];
 }
 
 const MAX_NAMES = 5;
@@ -91,11 +95,11 @@ const MAX_NAMES = 5;
 function subject(session: Session, entry: LogEntry, bare = false): { inline: LogPart[]; list: LogPart[]; listed: boolean } {
   const n = entry.count ?? entry.cards?.length ?? 0;
   if (entry.cards?.length) {
-    const chips = chipsOf(session, entry);
-    // One card made several times reads as its chip and a count: "Warrior ×3".
-    if (chips.length === 1) return { inline: n > 1 ? [chips[0]!, ` ×${n}`] : chips, list: [], listed: false };
-    const shown = chips.slice(0, MAX_NAMES), more = chips.length - shown.length;
-    const list = shown.flatMap((chip, i) => (i ? [", ", chip] : [chip]));
+    const cards = alike(chipsOf(session, entry));
+    // One card several times reads as its chip and a count: "Warrior ×3".
+    if (cards.length === 1) return { inline: n > 1 ? [cards[0]!.card, ` ×${n}`] : [cards[0]!.card], list: [], listed: false };
+    const shown = cards.slice(0, MAX_NAMES), more = cards.slice(MAX_NAMES).reduce((sum, { n }) => sum + n, 0);
+    const list = shown.flatMap(({ card, n }, i) => [...(i ? [", "] : []), card, ...(n > 1 ? [` ×${n}`] : [])]);
     return { inline: [bare ? String(n) : `${n} cards`], list: more > 0 ? [...list, ` and ${more} more`] : list, listed: true };
   }
   const labels = entry.labels?.length ? ` (${entry.labels.join(", ")})` : "";
@@ -162,6 +166,11 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       const labels = entry.labels ?? [], side = ` ${entry.on ? "over" : "under"} ${labels.at(-1)}`;
       return entry.cards?.length ? ["Merged ", ...chipsOf(session, entry), side] : [`Merged ${labels[0]}${side}`];
     }
+    case "attach": {
+      // A face-down attachment goes by its own label, first.
+      const labels = entry.labels ?? [], card: LogPart[] = entry.cards?.length ? chipsOf(session, entry) : [labels[0] ?? "a card"];
+      return entry.on ? ["Attached ", ...card, ` to ${labels.at(-1)}`] : ["Detached ", ...card];
+    }
     case "board": return ["Kept the board from a rules game"];
     case "split": return ["Split ", ...(entry.cards?.length ? chipsOf(session, entry) : [entry.labels?.[0] ?? "a pile"]), ` into its ${entry.value} cards`];
     case "draw": return line("Drew ", entry.position === "bottom" ? " from the bottom" : "", true);
@@ -221,6 +230,11 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "door": {
       const oracle = entry.cards?.[0] ?? "", door = session.cards[oracle]?.faces[entry.value ?? 0]?.name;
       return door ? [entry.on ? "Unlocked " : "Locked ", { oracle, name: door }] : line(entry.on ? "Unlocked a door of " : "Locked a door of ");
+    }
+    // From the face it showed to the one it shows now.
+    case "transform": {
+      const oracle = entry.cards?.[0] ?? "", faces = session.cards[oracle]?.faces ?? [], to = entry.value ?? 0;
+      return faces.length === 2 ? ["Transformed ", { oracle, name: faces[1 - to]!.name }, ` into ${faces[to]!.name}`] : line("Transformed ");
     }
     case "ring-bearer": return entry.on ? line("Chose ", " as Ring-bearer") : line("Cleared the Ring-bearer mark from ");
     case "proliferate":

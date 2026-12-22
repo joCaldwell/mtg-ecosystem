@@ -234,7 +234,9 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const shown = facesOf(object, printed, images);
     const doors = roomDoors(object, printed);
     const covered = object.merged?.slice(1).map((part) => under(object, part)) ?? [];
-    const rules = object.granted_abilities?.length ? grantLines(object) ?? [] : [];
+    // The engine's quotes of abilities granted, or gained with a copy, are rules text: their costs draw as symbols.
+    const rules = [...object.granted_abilities?.length ? grantLines(object) ?? [] : [],
+      ...(object.gained_abilities ?? []).flatMap(({ location, text }) => location.kind === 'exception' && text ? [text] : [])];
     // The current types, only where they differ from the face's type line
     // (less its supertypes, of which only a lost Legendary is said). Art prints
     // the copied card's own line, without what a copy's exceptions changed.
