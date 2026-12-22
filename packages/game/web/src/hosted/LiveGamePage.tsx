@@ -171,7 +171,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
         // No blob URL, storage, broadcast or download: the public session performs
         // generated-schema and logical-origin/match/build checks on this File.
         const file = new File([result.bootstrap_file], "human-seat.json", { type: "application/json" });
-        setGrant({ gameId, attempt, file, ...(result.opening ? { opening: result.opening } : {}) });
+        setGrant({ gameId, attempt, file, hand: stashed?.hand, ...(result.opening ? { opening: result.opening } : {}) });
       }).catch(() => {
         if (current && !revoked) setGrant({ gameId, attempt, error: "Check your connection and try again." });
       }).finally(() => clearTimeout(timer));

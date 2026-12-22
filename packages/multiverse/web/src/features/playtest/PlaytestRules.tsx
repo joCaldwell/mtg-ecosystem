@@ -9,7 +9,7 @@ import { admissionMessage, OpenGame, openGame } from "../play/index.ts";
 import { fixAll, tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
 import { boardStart, dealtHandle, liveSeats, NO_CHOICES, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
 import { FixAllList } from "./FixAll.tsx";
-import { playerState, seatName } from "./playModel.ts";
+import { ownedIds, playerState, seatName } from "./playModel.ts";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
 import { useBoardCheck, useBoardTokens } from "./useBoardCheck.ts";
 import styles from "./PlaytestRules.module.css";
@@ -154,7 +154,7 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
       const { admission, game, opening } = await api.launchBoard(board, modes, s.deck_id, request.current, server);
       if (!mounted.current) return;
       // The rules game opens with the hand in the order it has here.
-      const hand = f.zones.hand.map((id) => s.cards[f.objects[id]!.oracle_id]!.name);
+      const hand = ownedIds(view, "hand", 0).map((id) => s.cards[f.objects[id]!.oracle_id]!.name);
       if (game?.state === "active" && admission.state === "supported" && admission.launch_ready) return gameBrowserHost.navigateGame(game.id, opening, game, hand);
       request.current = null;
       check.answer(check.key, admission);
