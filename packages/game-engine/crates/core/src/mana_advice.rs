@@ -533,17 +533,22 @@ impl Planner<'_> {
             if self.can_fund(cost, nested) {
                 return Some(true);
             }
-            let needed = required
-                .iter()
-                .filter_map(|(&color, amount)| {
-                    let available = self.balance(&color, nested);
-                    (available < *amount).then(|| {
-                        let mut missing = amount.clone();
-                        missing.subtract(&available);
-                        (color, missing)
+            let missing = |spent: &BTreeMap<Color, Quantity>| {
+                (required.iter())
+                    .filter_map(|(&color, amount)| {
+                        let mut available = self.balance(&color, nested);
+                        if let Some(spent) = spent.get(&color) {
+                            available.subtract(spent);
+                        }
+                        (available < *amount).then(|| {
+                            let mut missing = amount.clone();
+                            missing.subtract(&available);
+                            (color, missing)
+                        })
                     })
-                })
-                .collect::<BTreeMap<_, _>>();
+                    .collect::<BTreeMap<_, _>>()
+            };
+            let needed = missing(&BTreeMap::new());
             let deficit = needed.keys().next().copied();
             work.charge(self.sources.len())?;
             if work.remaining.is_some() {
@@ -569,14 +574,27 @@ impl Planner<'_> {
                 );
             }
             let free = self.free_mana();
-            let ready = |source: &Source<'_>| {
-                (source.cost.as_ref()).is_none_or(|cost| spend(cost, &free).is_some())
+            // CR 605.3a: by source, what is missing once the free mana has
+            // paid that source's own cost.
+            let mut after_cost = BTreeMap::new();
+            for (index, source) in self.sources.iter().enumerate() {
+                if let Some(cost) = &source.cost
+                    && !self.used[source.object_index]
+                {
+                    work.charge(1 + required.len())?;
+                    if let Some(spent) = spend(cost, &free) {
+                        after_cost.insert(index, missing(&spent));
+                    }
+                }
+            }
+            let ready = |index: &usize, source: &Source<'_>| {
+                source.cost.is_none() || after_cost.contains_key(index)
             };
             // A source's cost gains nothing from sources that each need one
             // more source paid first.
             if nested
-                && !(self.sources.iter())
-                    .any(|s| !self.used[s.object_index] && !s.scoped && ready(s))
+                && !(self.sources.iter().enumerate())
+                    .any(|(i, s)| !self.used[s.object_index] && !s.scoped && ready(&i, s))
             {
                 return Some(false);
             }
@@ -600,7 +618,7 @@ impl Planner<'_> {
                 .filter(|(_, source)| deficit.is_none_or(|color| source.colors.contains(&color)))
                 .filter(|(_, source)| self.has_output(source, deficit))
                 .min_by_key(|(index, source)| {
-                    let mut needed = needed.clone();
+                    let mut needed = after_cost.get(index).unwrap_or(&needed).clone();
                     let mut useful = Quantity::zero();
                     let color = deficit.or_else(|| self.choose_color(source, &source.colors, None));
                     let symbols = output_symbols(source, &color);
@@ -618,7 +636,7 @@ impl Planner<'_> {
                         source.sacrifices,
                         source.payer.is_some(),
                         source.cost.is_some(),
-                        !ready(source),
+                        !ready(index, source),
                         source.harm,
                         std::cmp::Reverse(useful),
                         source.tap_other.is_some(),
