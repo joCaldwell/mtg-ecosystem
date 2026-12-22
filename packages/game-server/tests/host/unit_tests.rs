@@ -1197,6 +1197,36 @@ mod policy {
         }
         assert_eq!([answer(n), answer(s)], ["cancel", "cancel"]);
     }
+    // CR 306.8, 508.1b: the smaller attacker is enough for the planeswalker.
+    #[test]
+    fn scripted_attacks_a_planeswalker_it_can_remove_and_a_player() {
+        use serde_json::json;
+        let mut o = serde_json::to_value(super::opening_observation()).unwrap();
+        for (at, power, loyalty) in [(0, "3", "0"), (1, "2", "0"), (9, "0", "2")] {
+            let object = &mut o["view"]["objects"][at];
+            object["zone"] = json!({"zone": "battlefield"});
+            object["characteristics"]["power"] = power.into();
+            object["loyalty_counters"] = loyalty.into();
+        }
+        let walker = &mut o["view"]["objects"][9];
+        walker["characteristics"]["kind"] = "planeswalker".into();
+        let objects = [0, 1, 9].map(|at| o["view"]["objects"][at]["handle"].clone());
+        let slot = |subject| {
+            json!({"role": {"role": "attack_with"}, "subject": subject, "allowed": [2, 3],
+                "min": 0, "max": 1, "repeat": false})
+        };
+        o["decision"]["reason"] = json!({"reason": "attackers"});
+        o["decision"]["shape"] = json!({"shape": "pick", "slots": [slot(0), slot(1)], "rules": []});
+        o["decision"]["candidates"] = json!([
+            {"candidate": "object", "object": objects[0]},
+            {"candidate": "object", "object": objects[1]},
+            {"candidate": "object", "object": objects[2]},
+            {"candidate": "player", "player": 1}]);
+        let observation = serde_json::from_value(o).unwrap();
+        let picks = vec![vec![3], vec![2]];
+        let answer = super::seats("bot,person,person,person").decide(0, &observation, 0);
+        assert_eq!(answer.unwrap(), Answer::Pick { picks });
+    }
     // Two targets that must differ (CR 115.3): each slot's first candidate
     // collides, so the alternatives start with a distinct pair.
     #[test]
