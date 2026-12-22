@@ -7,7 +7,7 @@ use mtg_contracts::kir::{
     CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, DelayedEvent,
     Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone, Node,
     PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref, ReplacedEvent, Scope, SetExpr,
-    SubtypeFamily, Verb, ZoneExpr,
+    SpendAs, SubtypeFamily, Verb, ZoneExpr,
 };
 use mtg_contracts::{ManaSpendEffect, ManaSpendPermit, RestrictedMana};
 use mtg_view::{
@@ -1753,9 +1753,31 @@ where
                 .map(|(_, cur, _)| cur.and_then(|id| viewer_object_name(txn, viewer, id)))
                 .collect();
             let plural = cards.len() > 1;
+            // CR 113.10: the one quote the creating step printed, for a seat
+            // that may know the source.
+            let quote = |at: usize, change: &ResolvedChange| {
+                let ResolvedChange::GrantAbility { step } = change else {
+                    return None;
+                };
+                if origin.oracle_id.is_empty() {
+                    return None;
+                }
+                let face = txn.face_definition(effect.origin.face_key()).ok()?;
+                let line = face.source_labels.as_ref()?.clause(ClauseAt::Step {
+                    step: *step,
+                    change: u32::try_from(at).ok()?,
+                })?;
+                let gains = if plural { "gain" } else { "gains" };
+                Some(format!("{gains} \u{201c}{line}\u{201d}"))
+            };
             let parts: Option<Vec<String>> = ordered_changes
                 .iter()
-                .map(|ch| change_text(ch, viewer, &ordered_changes, plural, &target_names))
+                .enumerate()
+                .map(|(at, ch)| {
+                    quote(at, ch).or_else(|| {
+                        change_text(ch, viewer, &ordered_changes, plural, &target_names)
+                    })
+                })
                 .collect();
             text = match parts {
                 Some(p) if !p.is_empty() => capital(&p.join(", ")),
@@ -1940,7 +1962,12 @@ where
                 _ => None,
             };
             if let Some(line) = line {
-                text = line;
+                // CR 109.5: the line's "you" is its caster.
+                text = if *caster == viewer {
+                    line
+                } else {
+                    format!("{}: {line}", player_name(viewer, *caster))
+                };
             } else if !*next {
                 text = format!("Spells {casts}{zone} gain an ability from {source_name}");
             } else {
@@ -1966,6 +1993,7 @@ where
             objects,
             filter,
             action,
+            spend,
             ..
         } => {
             mark = EffectMark::new(EffectMarkIcon::Play, EffectMarkTone::Accent);
@@ -1991,7 +2019,13 @@ where
             let subject = format!("{} may {verb}", player_name(viewer, controller));
             let perm_text = if !objects.is_empty() && !has_filter {
                 let n = live_objs.len();
-                if n == 0 {
+                // CR 611.2a: with no stated end, it lasts as long as its cards stay.
+                let lasts = match (zone, &effect.duration.until) {
+                    (PlayZone::Exile, Until::Indefinite) if n == 1 => " while it remains exiled",
+                    (PlayZone::Exile, Until::Indefinite) => " while they remain exiled",
+                    _ => "",
+                };
+                let said = if n == 0 {
                     None
                 } else {
                     let seen: Option<Vec<String>> = if n <= 3 {
@@ -2032,7 +2066,8 @@ where
                             }
                         ))
                     }
-                }
+                };
+                said.map(|said| said + lasts)
             } else if objects.is_empty()
                 && let Some(f) = filter.as_ref().filter(|f| !f.0.is_empty())
             {
@@ -2045,7 +2080,12 @@ where
             } else {
                 None
             };
-            text = perm_text.unwrap_or_else(|| fallback("Permission", &source_name));
+            let paid = match spend {
+                Some(SpendAs::AnyColor) => ", spending mana as though it were any color",
+                Some(SpendAs::AnyType) => ", spending mana of any type",
+                None => "",
+            };
+            text = perm_text.unwrap_or_else(|| fallback("Permission", &source_name)) + paid;
         }
     }
 

@@ -62,6 +62,13 @@ impl Noun {
             self.one.clone()
         })
     }
+
+    /// The singular as a target inside a phrase ("another target creature").
+    /// Only a subtype keeps its capital (CR 205.3).
+    pub(super) fn target(&self) -> String {
+        let another = if self.another { "another " } else { "" };
+        format!("{another}target {}", self.one)
+    }
 }
 
 pub(super) fn article(item: &str) -> &'static str {
@@ -93,16 +100,30 @@ pub(super) fn object_noun(filter: &Pred, base: &'static str) -> Option<Noun> {
 /// CR 115.1: a target's full description, domain and filter, from the
 /// announcing controller's side (`Chooser` has only `Controller`).
 pub(super) fn target_noun(spec: &TargetSpec) -> Option<Noun> {
-    target_words(spec, false)
+    target_words(spec, Detail::Full)
+}
+
+/// A menu keeps the words before the noun when those after it do not fit.
+pub(super) fn target_short(spec: &TargetSpec) -> Option<Noun> {
+    target_words(spec, Detail::Before)
 }
 
 /// A menu can keep the target's type when its qualifiers do not fit.
 pub(super) fn target_type(spec: &TargetSpec) -> Option<Noun> {
-    target_words(spec, true)
+    target_words(spec, Detail::Type)
 }
 
-fn target_words(spec: &TargetSpec, bare: bool) -> Option<Noun> {
+/// How much of a target's description its noun says.
+#[derive(Clone, Copy, PartialEq)]
+enum Detail {
+    Full,
+    Before,
+    Type,
+}
+
+fn target_words(spec: &TargetSpec, detail: Detail) -> Option<Noun> {
     use TargetDomain::*;
+    let bare = detail == Detail::Type;
     // A player slot keeps its noun; only object words would mislead.
     if !bare
         && !spec.announcement.distinct_from.is_empty()
@@ -185,6 +206,10 @@ fn target_words(spec: &TargetSpec, bare: bool) -> Option<Noun> {
         for atom in filter.predicate.iter().flat_map(|p| &p.0) {
             parts.atom(atom)?;
         }
+    }
+    if detail == Detail::Before {
+        parts.with.clear();
+        parts.tail.clear();
     }
     parts.finish()
 }
