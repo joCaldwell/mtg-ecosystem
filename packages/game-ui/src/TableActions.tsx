@@ -48,16 +48,27 @@ export function TableActions({ label, busy, backdrop, className, children }: {
 }
 
 /** A find-by-name field in the row, for a long list of choices such as
- * creature types; `count` is how many the text leaves. */
-export function TableActionFind({ label, value, count, onChange }: {
+ * creature types; `count` is how many the text leaves. `start` puts the
+ * cursor in it as it appears, unless a dialog or another field has it. */
+export function TableActionFind({ label, value, count, start, onChange }: {
   label: string;
   value: string;
   count: number;
+  start?: boolean | undefined;
   onChange: (value: string) => void;
 }) {
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!start) return;
+    // The bar is hidden while it measures itself; the next frame shows it.
+    const frame = requestAnimationFrame(() => {
+      if (!document.querySelector('dialog[open]') && !document.activeElement?.closest('input, textarea, [contenteditable]')) field.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [start]);
   return <label className={styles.find}>
     <PlayIcon name="search" />
-    <input type="search" aria-label={label} placeholder="Find" value={value} onChange={(e) => onChange(e.target.value)}
+    <input ref={field} type="search" aria-label={label} placeholder="Find" value={value} onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => { if (e.key === 'Escape' && value) { e.preventDefault(); e.stopPropagation(); onChange(''); } }} />
     <small aria-live="polite">{count}</small>
   </label>;
@@ -68,8 +79,9 @@ export function TableActionFind({ label, value, count, onChange }: {
  * names the key that performs it, such as Space; `keysIdle` dims them
  * while another button takes the key. `busy`: its
  * answer is on the way; a spinner covers the label in place, at the same width.
- * `card`: one it names that the table no longer shows, previewed at the button. */
-export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, card, className, children, ...props }: ComponentPropsWithoutRef<'button'> & {
+ * `card`: one it names that the table no longer shows, previewed at the button.
+ * `lights`: one it names that the table shows, lit while the button is pointed at or focused. */
+export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, card, lights, className, children, ...props }: ComponentPropsWithoutRef<'button'> & {
   tone?: 'quiet' | 'go' | 'plain' | undefined;
   keys?: readonly string[] | undefined;
   keysIdle?: boolean | undefined;
@@ -77,11 +89,15 @@ export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, card,
   badge?: ReactNode | undefined;
   busy?: boolean | undefined;
   card?: PlayCard | undefined;
+  lights?: string | undefined;
   ref?: ButtonRef;
 }) {
   const play = useContext(PlayContext);
-  const show = (element: HTMLElement) => play?.hover(card!, element, true), hide = () => play?.hover(null, null);
-  const preview = card && { 'data-play-id': card.id, onPointerEnter: (e: PointerEvent<HTMLElement>) => { if (e.pointerType !== 'touch') show(e.currentTarget); },
+  const light = play?.light;
+  const [pointed, setPointed] = useState(false);
+  useEffect(() => pointed && lights ? light?.([lights]) : undefined, [pointed, lights, light]);
+  const show = (element: HTMLElement) => { setPointed(true); if (card) play?.hover(card, element, true); }, hide = () => { setPointed(false); if (card) play?.hover(null, null); };
+  const preview = (card || lights) && { ...(card && { 'data-play-id': card.id }), onPointerEnter: (e: PointerEvent<HTMLElement>) => { if (e.pointerType !== 'touch') show(e.currentTarget); },
     onPointerLeave: hide, onFocus: (e: FocusEvent<HTMLElement>) => show(e.currentTarget), onBlur: hide };
   return <button type="button" {...preview} className={`${styles.action} ${className ?? ''}`} data-tone={tone} data-busy={busy || undefined} aria-busy={busy || undefined}
     aria-keyshortcuts={keys?.length && !keysIdle ? keys.join(' ') : undefined} {...props}>

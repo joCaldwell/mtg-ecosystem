@@ -61,7 +61,9 @@ export function useLiveDrawers({
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.altKey || document.querySelector('dialog[open], [popover]:popover-open:not([data-play-peek]), [data-play-overlay]')) return;
       const typing = (e.target as Element | null)?.closest?.('input, textarea, [contenteditable]');
-      if (e.key === 'Escape') { if (!typing && (produce ? undo && (undo(), true) : focus === null || pickedHere ? stepBack() : (setFocus(null), true))) e.preventDefault(); }
+      // An empty find box has nothing of its own to clear.
+      const holds = typing && !(typing instanceof HTMLInputElement && typing.type === 'search' && !typing.value);
+      if (e.key === 'Escape') { if (!holds && (produce ? undo && (undo(), true) : focus === null || pickedHere ? stepBack() : (setFocus(null), true))) e.preventDefault(); }
       else if (produce && undo && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' &&
         !typing) { e.preventDefault(); undo(); }
     };
