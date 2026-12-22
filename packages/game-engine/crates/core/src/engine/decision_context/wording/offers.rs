@@ -332,6 +332,9 @@ pub(super) fn one_place(txn: &RulesTxn, d: &Decision<Viewer>) -> Option<String> 
     })
 }
 
+/// Asked until the zone of the offered cards says more (`one_place`).
+pub(super) const PUT_INTO_PLAY: &str = "Choose what to put into play";
+
 type Selection = (&'static str, &'static str, &'static str);
 pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selection {
     use Destination::*;
@@ -471,7 +474,7 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 if land {
                     "Put a land into play"
                 } else {
-                    "Choose what to put into play"
+                    PUT_INTO_PLAY
                 },
                 "Put into play",
                 "Put none into play",

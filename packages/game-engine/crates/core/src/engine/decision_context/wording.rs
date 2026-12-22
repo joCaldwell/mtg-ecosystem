@@ -1008,7 +1008,7 @@ pub(super) fn describe(
             .collect();
             let whole = put.iter().find(|p| p.chars().count() <= PROMPT_LIMIT);
             // The button already says where they go, so the zone comes first.
-            let from = (whole.is_none() && prompt == "Choose what to put into play")
+            let from = (whole.is_none() && prompt == offers::PUT_INTO_PLAY)
                 .then(|| offers::one_place(txn, d))
                 .flatten()
                 .and_then(|place| {
