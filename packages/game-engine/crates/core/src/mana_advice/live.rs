@@ -252,7 +252,8 @@ fn offered_sources<'a>(
 /// and tap triggers included, wherever that isn't just its listed output, and
 /// the sources whose outputs nothing visible tells apart. Counted as the
 /// advice counts it, whether or not there is advice; empty when the board
-/// can't be read or can change what a later tap makes.
+/// can't be read or can change what a later tap makes. When only power can
+/// change, just the sources that read it aren't counted.
 pub fn surely_made(catalog: &Catalog, observation: &Observation) -> MadeMana {
     let mut work = Work {
         remaining: Some(MAX_STEPS),
