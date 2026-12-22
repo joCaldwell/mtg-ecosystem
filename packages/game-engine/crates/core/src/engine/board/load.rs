@@ -27,7 +27,7 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     let mut prepare_spells = vec![];
     for permanent in &board.battlefield {
         for part in permanent.parts() {
-            load_face(txn, loaded.card(part.handle)?, part)?;
+            load_face(txn, loaded, part)?;
         }
         if permanent.prepared {
             // CR 723.3c: merged values have no prepare spell.
@@ -160,11 +160,15 @@ fn load_player(
     Ok(())
 }
 
-/// CR 111.1: the board's tokens exist already; none is being created.
+/// CR 111.1: the board's tokens exist already; none is being created. What
+/// only a card is a copy of is no object.
 fn load_tokens(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
     for token in &loaded.tokens {
         let id = token.identity.source;
         txn.insert_token_definition(id.card, token.owner, token.identity.clone());
+        if token.copied {
+            continue;
+        }
         let object = txn.new_zone_object(
             id,
             token.controller,
@@ -204,8 +208,20 @@ fn load_merges(
     Ok(())
 }
 
-/// CR 702.146b, 708.2, 712.10: which face of itself a card or token shows.
-fn load_face(txn: &mut RulesTxn, card: CardId, facts: Part<'_>) -> Result<(), String> {
+/// CR 702.146b, 708.2, 712.10: which face of itself a card or token shows,
+/// or of what a card is a copy of.
+fn load_face(txn: &mut RulesTxn, loaded: &LoadedBoard, facts: Part<'_>) -> Result<(), String> {
+    let card = loaded.card(facts.handle)?;
+    if let Some(copied) = loaded.copied(facts.handle) {
+        // CR 707.8: the one face that was up; the copy never turns over.
+        let face = match facts.back_face {
+            true => CardFace::Back,
+            false => CardFace::Front,
+        };
+        let copy = copied_by(txn, card, ValuesKey::printed(copied, face))?;
+        object_mut(txn, card)?.copy = Some(copy);
+        return Ok(());
+    }
     let back_up = facts.back_face && enters_back_up(txn.physical_definition(card)?);
     let object = object_mut(txn, card)?;
     if back_up {
