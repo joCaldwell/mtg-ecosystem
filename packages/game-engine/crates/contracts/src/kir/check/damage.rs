@@ -269,7 +269,7 @@ impl Walk<'_, '_> {
             }))
     }
 
-    fn audit_damage_part(&self, part: &DamageTo) -> Result<(), KirError> {
+    pub(super) fn audit_damage_part(&self, part: &DamageTo) -> Result<(), KirError> {
         match part {
             DamageTo::Attacked { attacker } => match attacker {
                 Ref::Source | Ref::EventObject { .. } => Ok(()),
