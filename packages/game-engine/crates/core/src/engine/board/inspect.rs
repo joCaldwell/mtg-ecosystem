@@ -542,7 +542,8 @@ fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> 
     let printed_down = card.face_down.as_ref().map(|down| down.kind);
     let down_allowed = match part.face_down {
         None | Some(BoardFaceDown::Unknown) => true,
-        // CR 111.6: a token isn't a card, so nothing put it there face down.
+        // CR 111.6, 708.2a: only an effect turns a token face down, and no
+        // loader takes that yet.
         Some(_) if part.kind.card().is_none() => false,
         // CR 701.40a, 701.58a: any card can be manifested or cloaked.
         Some(BoardFaceDown::Manifest | BoardFaceDown::Cloak) => true,

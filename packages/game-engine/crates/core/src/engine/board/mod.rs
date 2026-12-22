@@ -87,15 +87,11 @@ impl Part<'_> {
             cost.is_some_and(|cost| cost.identity == mtg_contracts::MUTATE_COST)
         };
         self.face_down.is_none()
-            && match self.kind {
-                BoardPermanentKind::Card { oracle_id } => lookup(oracle_id).map_or(true, printed),
-                BoardPermanentKind::Token(_) | BoardPermanentKind::Copy { .. } => {
-                    match self.kind.token() {
-                        Some(BoardTokenIs::Described(_)) => false,
-                        Some(BoardTokenIs::CopyOf(id)) => lookup(id).map_or(true, printed),
-                        None => true,
-                    }
-                }
+            && match (self.kind, self.kind.token()) {
+                (BoardPermanentKind::Card { oracle_id: id }, _)
+                | (_, Some(BoardTokenIs::CopyOf(id))) => lookup(id).map_or(true, printed),
+                (_, Some(BoardTokenIs::Described(_))) => false,
+                (_, None) => true,
             }
     }
 }
