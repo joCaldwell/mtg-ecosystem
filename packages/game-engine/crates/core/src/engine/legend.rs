@@ -48,24 +48,20 @@ fn legend_groups(txn: &RulesTxn) -> Result<Vec<Vec<ObjectId>>, String> {
     legend_groups_on(txn, &battlefield)
 }
 fn legend_groups_on(txn: &RulesTxn, battlefield: &[&Object]) -> Result<Vec<Vec<ObjectId>>, String> {
-    let no_copies = txn.state.rules.copy_effects().is_empty();
-    let min_token_id = txn.state.rules.min_token_id();
+    let type_layer_empty = txn.global_types()?.is_empty();
     let mut seen: Vec<(PlayerId, &str, ObjectId)> = Vec::new();
     let mut has_duplicate = false;
     for &object in battlefield {
-        // CR 707.9b: a copy exception can remove the supertype.
-        let legendary = if no_copies
-            && object.face_down.is_none()
-            && object.id.card.0 < min_token_id
-            && object.id.face == CardFace::Front
-        {
-            txn.card_definition(object.id.card)?
-                .characteristics
-                .legendary
+        // CR 205.4d, 613.1d: the supertype it has now, after copy effects and
+        // their exceptions (CR 707.9b) and type-changing effects.
+        let printed = if type_layer_empty {
+            txn.printed_front(object)?
         } else {
-            txn.copiable_values(CopiableView::Live(object.id))?
-                .characteristics()?
-                .legendary
+            None
+        };
+        let legendary = match printed {
+            Some(printed) => printed.characteristics.legendary,
+            None => txn.structural_characteristics(object.id)?.legendary,
         };
         if legendary {
             for name in txn.object_names(object)? {
