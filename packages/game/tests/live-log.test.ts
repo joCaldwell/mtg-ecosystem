@@ -149,6 +149,10 @@ test('a land drop, a cast and its resolution; another player casts from a hidden
   const log = observeLog(null, 'match', [s1!, s2!, s3!, { ...s4!, events: [{ kind: 'life_changed', player: 0, previous: '40', current: '38' }, { kind: 'pushed', handle: 'tr', controller: 0 }] }]);
   assert.deepEqual(lines(log), ['You: Played [Plain Land]', 'You: Cast [Bear]', 'You: Resolved [Bear]', 'Seat 2: Cast [Relic]',
     'Seat 2: [Relic] left the stack for the graveyard', 'You: Lost 2 life (38)', 'You: [Alpha] triggered']);
+  // CR 707.5: one that enters as a copy keeps its own name and says what it copied.
+  const cloned = [card('c1', 'land', field, 0, { copied_oracle_id: 'alpha' }), card('c2', 'relic', field, 0, { copied_oracle_id: 'bear' })];
+  const [t1, t2] = steps(view({ objects: [card('h1', 'land', hand()), card('s1', 'relic', stack)], stack: [spell('s1', 0, { handle: 'k' })], players: [seat(0, { hand_count: 1 })] }), view({ lands: 1, objects: cloned, players: [seat(0, { hand_count: 0 })] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [t1!, { ...t2!, events: [ended('k', { destination: field, successor: 'c2' })] }])), ['You: [Relic] resolved as a copy of [Bear]', 'You: Played [Plain Land] as a copy of [Alpha]']);
   const grave = view({ objects: [card('g', 'bolt', yard())] });
   const pending = view({ objects: [card('s', 'bolt', stack)], stack: [spell('s', 0, { cast_complete: false })] });
   const done = view({ objects: pending.objects, stack: [spell('s', 0, { flashback: true, permission_oracle_id: 'alpha', x: '3' })] });
@@ -540,13 +544,16 @@ test("core's designations: goaded, monstrous, and a Room's door by its printed h
   assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [designated('b1', 'goaded'), designated('b2', 'goaded'), designated('a1', 'monstrous'), designated('r1', { unlocked: { half: 'right' } }), designated('r2', { unlocked: { half: 'right' } })] }])),
     ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door] ×2']);
 });
-test('turning face up and transforming read once, by the face the view shows, never a name this seat was not sent', () => {
+test('turning face up and transforming read once, a transformed card by both its faces, never a name this seat was not sent', () => {
   const down = card('m', '', field, 1, { face_down: true, names: [] }), [from, to] = steps(view({ objects: [down, card('w', 'elf', field)] }), view({ objects: [card('m', 'bear', field, 1), card('w', 'alpha', field)] }));
   const changed = (object: string, change: 'turned_face_up' | 'transformed') => ({ kind: 'face_changed', object, change }) as Event;
-  assert.deepEqual(lines(observeLog(null, 'match', [from!, { ...to!, events: [changed('m', 'turned_face_up'), changed('w', 'transformed')] }])), ['Seat 2: [Bear] was turned face up', 'You: [Alpha] transformed']);
+  assert.deepEqual(lines(observeLog(null, 'match', [from!, { ...to!, events: [changed('m', 'turned_face_up'), changed('w', 'transformed')] }])), ['Seat 2: [Bear] was turned face up', 'You: [Elf] transformed into Alpha']);
   // One resolution that does both says both, each of the card it happened to.
   const zap = { stack: [spell('s', 0, { handle: 'k' })] }, [b, c] = steps(view({ ...zap, objects: [down, card('w', 'elf', field), card('s', 'bolt', stack)] }), view({ objects: [card('m', 'bear', field, 1), card('w', 'alpha', field), card('g', 'bolt', yard())] }));
-  assert.equal(lines(observeLog(null, 'match', [b!, { ...c!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), changed('m', 'turned_face_up'), changed('w', 'transformed'), ended()] }]))[0], 'You: [Zap] resolved · Bear was turned face up, Alpha transformed');
+  assert.equal(lines(observeLog(null, 'match', [b!, { ...c!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), changed('m', 'turned_face_up'), changed('w', 'transformed'), ended()] }]))[0], 'You: [Zap] resolved · Bear was turned face up, Elf transformed into Alpha');
+  // A face-down spell has its name for the player core sends it to, and for no other seat.
+  const cast = (oracle: string, owner: number) => read(view(), view({ objects: [card('f', oracle, stack, owner, { face_down: true, names: [] })], stack: [spell('f', owner)] }));
+  assert.deepEqual([lines(cast('bear', 0)), lines(cast('', 1))], [['You: Cast [Bear (face down)]'], ['Seat 2: Cast [Face-down]']]);
 });
 
 test('a mutating spell says what it merged with or that it entered alone, and a merged creature says where each card went (CR 702.140, 731.3)', () => {
@@ -633,6 +640,9 @@ test('a creature growing a counter at a time folds whatever its size; another co
   assert.deepEqual(folded(log), ['[Gem] got 1 +1/+1 counter (×3)', '[Gem] got 1 +1/+1 counter']);
   const [a, b] = steps(views[3]!, views[4]!);
   assert.deepEqual(folded(observeLog(null, 'match', [a!, { ...b!, events: ['t', 'u', 'u', 't'].flatMap(got) }])), ['[Gem] ×2 got 1 +1/+1 counter each (×2)']);
+  // Folded resolutions say what they share once: six triggers with one target name it once.
+  const resolved = { key: 'r', parts: ['Gem trigger resolved'], details: [['Targeted your Gem'], ['Gained 1 life (41)']].map((parts, i) => ({ key: `d${i}`, parts })) };
+  assert.deepEqual(foldLines(Array(6).fill(resolved))[0]!.details!.map((line) => line.parts.join('')), ['Targeted your Gem ×6', 'Gained 1 life ×6 (41)']);
 });
 test('cards core names as they go to another player\'s hand read by name, the rest as a count, a face-down one included', () => {
   const [a, b] = steps(view({ objects: [card('b1', '', field, 1, { face_down: true })], players: [seat(0), seat(1, { hand_count: 3, library_count: 50 })] }), view({ players: [seat(0), seat(1, { library_count: 46 })] }));

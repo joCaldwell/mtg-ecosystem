@@ -99,3 +99,11 @@ export function dropTablePairs(request: Decision, pairing: TablePairing, draft: 
   }
   return changed ? next : null;
 }
+
+/** Which of `ids` go when all are dropped on `handle`: no more than core's
+ * limits let go together (CR 508.1c), or one in place of another where none has room. */
+export function dropped(request: Decision, pairing: TablePairing, draft: TableDraft, ids: readonly string[], handle: string): string[] {
+  const after = dropTablePairs(request, pairing, draft, ids, handle);
+  if (after) return ids.filter((id) => subjectSlots(pairing, id).slice(0, 1).some(({ slot }) => String(after[slot]) !== String(draft[slot] ?? [])));
+  return ids.filter((id) => dropTablePairs(request, pairing, draft, [id], handle)).slice(0, 1);
+}

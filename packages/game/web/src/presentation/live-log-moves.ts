@@ -1,7 +1,7 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { fromTop } from './library-words.ts';
 import { drew, END_WORDS, ended, eventAt, ZONE_WORDS, type Lines, type ZoneName } from './live-log-drafts.ts';
-import { cast } from './live-log-stack.ts';
+import { cast, copying } from './live-log-stack.ts';
 import { cardPart, isType, seatOwns, seatWords, type Card, type Did, type LogPart, type VisibleObject } from './log-lines.ts';
 import type { View } from './live-printings.ts';
 
@@ -288,6 +288,8 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
     for (let e = movedFrom.get(handle), hops = 0; e && hops < events.length; e = e.successor ? movedFrom.get(e.successor) : undefined, hops++) last = e;
     return last && !(last.successor && shown.has(last.successor)) ? last : undefined;
   };
+  // One that enters as a copy reads by its own card, then what it copied.
+  const entering = (to: VisibleObject): LogPart[] => { const copy = copying(to, events); return copy.length ? [{ oracle_id: to.oracle_id! }, ...copy] : [{ object: to }]; };
   const tokens: VisibleObject[] = [];
   const milled = new Set(events.flatMap((e) => (e.kind === 'keyword_action' && e.action.keyword === 'mill' ? e.objects : [])));
   /** A line its card leads ("Bears died"). */
@@ -350,11 +352,11 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
         break;
       }
       case 'battlefield':
-        if (source === 'stack') lines.add(to.controller, ['Resolved ', { object: to }]);
+        if (source === 'stack') lines.add(to.controller, ['Resolved ', ...entering(to)]);
         else if (to.token && !from) tokens.push(to);
         // CR 305.1: a land played from hand, or from another zone a permission names (CR 305.2a).
         else if (source && landDrop(to) && (source === 'hand' || elsewhere-- > 0)) {
-          lines.add(to.controller, ['Played ', { object: to }, ...(source !== 'hand' && words ? [words] : [])], { counts: { lands: 1 }, played: to });
+          lines.add(to.controller, ['Played ', ...entering(to), ...(source !== 'hand' && words ? [words] : [])], { counts: { lands: 1 }, played: to });
         }
         else {
           const exiled = through.has(to);

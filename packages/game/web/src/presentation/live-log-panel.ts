@@ -1,7 +1,7 @@
 import type { PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
 import { facePair } from '@multiverse/game-ui/badges';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
-import { faceOf } from './live-faces.ts';
+import { facesOf } from './live-faces.ts';
 import { lit } from './live-log-details.ts';
 import { turnOf } from './live-log-drafts.ts';
 import type { LiveLog, ShownTurns } from './live-log.ts';
@@ -51,14 +51,16 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
   const tones = seatTones(view);
   const seat = (player: number) => (player === view.viewer ? 0 : tones.get(player) ?? 0);
   const card = (object: VisibleObject, first = new Map<string, string>(), half?: 'left' | 'right'): PlayLogCard => {
-    const face = faceOf(object, printed, images), room = object.copied_oracle_id ?? object.oracle_id;
+    // Only a player who may look at a face-down card has its name (CR 708.5): core sends the rest none.
+    const { face, hiddenFace } = facesOf(object, printed, images), room = object.copied_oracle_id ?? object.oracle_id;
     const door = half && room ? printedFaces(printed, images, room)[half === 'left' ? 0 : 1]?.name : undefined;
     // A token's size and types, as `first` logged it, tell it from its namesakes.
     const key = object.token && !object.face_down ? first.get(object.handle) ?? JSON.stringify([cardKey(object), face.stats, face.typeLine]) : cardKey(object);
     first.set(object.handle, key);
     return {
       key,
-      name: door ?? face.name, image: face.image, preview: () => ({ id: `log:${object.handle}`, face }),
+      name: door ?? (hiddenFace ? `${hiddenFace.name} (face down)` : face.name), image: (hiddenFace ?? face).image,
+      preview: () => ({ id: `log:${object.handle}`, face, ...(hiddenFace ? { faceDown: true, hiddenFace } : {}) }),
     };
   };
   const named = (oracle_id: string) => oracleCard(printed, images, oracle_id);
