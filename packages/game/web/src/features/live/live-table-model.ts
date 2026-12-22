@@ -182,8 +182,10 @@ export interface Declaration {
 export const declareStep = (view: View) => `${view.turn.number}|${view.turn.step}`;
 
 /** Whether core still asks what the sent declaration costs (CR 508.1g-j, 509.1d-f):
- * the view shows none of it until that is settled. */
+ * the view shows none of it until that is settled. A player with priority or
+ * another seat's choice means it is, even with nothing left of it to show. */
 export function undeclared({ step, pairing, picks }: Declaration, view: View): boolean {
+  if (view.priority !== null || view.choosing?.chooser !== view.viewer) return false;
   const sent = draftedPairs(pairing, picks).map(({ slot }) => slot.subject.handle);
   const now = view.combat.flatMap((attack) => pairing.role === 'attack' ? [attack.attacker] : attack.blockers);
   return step === declareStep(view) && sent.length > 0 && !sent.some((id) => id && now.includes(id));

@@ -249,10 +249,10 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   pDraft = pairTablePick(atk, pDraft, 1, 2)!;
   assert.deepEqual(draftedPairs(atkPair, pDraft).map(p => [p.slot.subject.index, p.partner.index]), [[0, 2], [1, 2]]);
   assert.deepEqual(pairTablePick(atk, pDraft, 0, 2), [[], [2]]);
-  // Its pairs stay drawn while core asks what the attack costs, until the view shows the attack or leaves the step.
-  const at = (step: string, ...attackers: string[]) => undeclared({ step: '3|declare_attackers', pairing: atkPair, asked: atk, picks: pDraft },
-    { turn: { number: 3, step }, combat: attackers.map((attacker) => ({ attacker, defender: 1, blocked: false, blockers: [] })) } as never);
-  assert.deepEqual([at('declare_attackers'), at('declare_attackers', 'h-b'), at('end_combat')], [true, false, false]);
+  // Its pairs stay drawn only while core asks what the attack costs: not once the view shows the attack, a player has priority or the step ends.
+  const at = (step: string, priority: number | null, ...attackers: string[]) => undeclared({ step: '3|declare_attackers', pairing: atkPair, asked: atk, picks: pDraft },
+    { viewer: 0, priority, choosing: { chooser: 0, member: 0 }, turn: { number: 3, step }, combat: attackers.map((attacker) => ({ attacker, defender: 1, blocked: false, blockers: [] })) } as never);
+  assert.deepEqual([at('declare_attackers', null), at('declare_attackers', null, 'h-b'), at('declare_attackers', 0), at('end_combat', null)], [true, false, false, false]);
   // A drag moves attackers to the dropped defender (skipping one that cannot go there) and back onto the board unpairs.
   assert.deepEqual(dropTablePairs(atk, atkPair, pDraft, ['h-a', 'h-b'], 'b-c'), [[3], [2]]);
   assert.equal(dropTablePairs(atk, atkPair, pDraft, ['h-b'], 'seat:1'), null);
