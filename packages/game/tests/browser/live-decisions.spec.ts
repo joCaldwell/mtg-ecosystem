@@ -463,14 +463,12 @@ test('in a full hand the card under the pointer is the one whose strip it is on'
   await host(page, 'priority', { full: true });
   const cards = page.getByRole('group', { name: /^Hand, 30 cards/ }).locator('[data-play-card]');
   await settled(page);
-  // Left to right: the card just pointed at is raised over the next one's strip.
   for (const i of [3, 4, 5]) {
     const id = await cards.nth(i).getAttribute('data-play-id'), box = (await cards.nth(i).boundingBox())!, at = [box.x + 4, box.y + box.height / 2] as const;
     await page.mouse.move(...at);
     expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[data-play-card]')?.getAttribute('data-play-id'), at)).toBe(id);
   }
 });
-
 test('A hand card drags by pointer: Esc cancels, a drop reorders the hand, the land drops onto the field before the host answers', async ({ page }) => {
   const proof = await host(page, 'land');
   const hand = page.getByRole('group', { name: /^Hand, / });
