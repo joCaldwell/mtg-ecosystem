@@ -9,6 +9,7 @@ import { passLabel } from '../../presentation/your-move.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { PassOffer } from './LiveBar.tsx';
 import { liveThumb } from './live-media.tsx';
+import { emptyLook, libraryCards } from '../../decisions/library-view.ts';
 import { canonical, nothingToChoose, sourceName, type Move, type TableRules } from './live-table-model.ts';
 import { useCtrlHeld } from './your-move.ts';
 
@@ -127,7 +128,9 @@ export function useLiveAutopilot({
   // A pick with nothing to choose has one answer, none: the client gives it
   // once and shows no step. Core still asks every seat about opening-hand
   // actions (CR 103.6) so no seat learns who holds one.
-  const forced = !hostPass && !!request && request.player === view.viewer && nothingToChoose(request);
+  // A look that took in cards waits, though none may be taken: they are seen.
+  const forced = !hostPass && !!request && request.player === view.viewer && nothingToChoose(request)
+    && !(emptyLook(request) && libraryCards(view, (id) => !!cardAt(id)).length);
   const step = forced ? autoPassStep(requestKey, sent.current,
     { ready: command.phase === 'ready' && current && passKey === requestKey, settled: inFlight ? null : command.disposition }) : null;
   const forcing = forced && step !== 'player';

@@ -255,6 +255,9 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.ok(stackSpell.facts!.includes('Mana value: 9007199254740995') && stackSpell.facts!.includes('Multikicker {1}{G} ×2'));
   assert.ok(stackSpell.facts!.includes('Payment choices: Blue'));
   assert.ok(stackSpell.onStack!.lines!.includes('Convoked by 2 Rats'));
+  // A row says X and the extra costs paid first; convoke only paid the mana.
+  const said = stackSpell.onStack!.paid!.map((i) => stackSpell.onStack!.lines![i]!);
+  assert.deepEqual([said[0], said.includes('Paid 4 life'), said.includes('Convoked by 2 Rats')], ['X = 9007199254740993', true, false]);
   for (const line of ['Sacrificed Relentless Rats', 'Returned Treasure Token to hand', 'Discarded hidden card', 'Removed 3 quest counters', 'Paid 4 life']) {
     assert.ok(stackSpell.onStack!.lines!.includes(line), line);
   }
