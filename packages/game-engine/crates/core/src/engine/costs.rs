@@ -630,11 +630,12 @@ pub(super) fn cast_route(
     let printed = || definition.characteristics.mana_cost.clone();
     Ok(match from {
         // CR 118.9a/d, 107.3b: a resolving effect's alternative replaces
-        // only the mana cost. X must be zero and no hybrid is paid.
+        // only the mana cost: its X is 0 and no hybrid is paid. An X only
+        // an additional cost has is announced as usual (CR 107.3a).
         _ if !choices.cost.is_printed() => {
             if txn.is_face_down(source)
                 || hybrid.is_some()
-                || x.is_some_and(|x| *x != Quantity::zero())
+                || (definition.announces_x() && x.is_some_and(|x| *x != Quantity::zero()))
             {
                 return Err(
                     "a resolution cast's alternative pays no X, hybrid or face-down cost".into(),

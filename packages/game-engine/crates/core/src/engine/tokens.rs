@@ -1349,6 +1349,31 @@ fn stamp_token_replacement(
     }
     Ok(())
 }
+/// The counters one object row holds, live or saved with a cast.
+pub(super) fn validate_row_counters(txn: &RulesTxn, o: &Object) -> Result<(), String> {
+    // CR 122.1a, 122.2: counters remain on a permanent after a
+    // layer-4 animation ends. Replay proves the original placement.
+    if o.plus_one_counters.is_negative()
+        || (o.plus_one_counters > Quantity::zero()
+            && !matches!(o.zone, Zone::Battlefield | Zone::Exile))
+    {
+        return Err("snapshot counter invariant".into());
+    }
+    // CR 122.1, 122.2: other kinds are positive, in kind order, and
+    // exist on permanents (even phased out) and exiled cards.
+    if !counter_kinds_admitted(&o.counters) {
+        return Err("snapshot counter kind admission".into());
+    }
+    if !counter_stacks_valid(&o.counters)
+        || o.counters.iter().any(|stack| {
+            !matches!(o.zone, Zone::Battlefield | Zone::Exile)
+                || !txn.state.rules.timestamps.contains(stack.timestamp)
+        })
+    {
+        return Err("snapshot counter invariant".into());
+    }
+    Ok(())
+}
 fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
     if txn.allocated_capacity_count() > txn.token_capacity() as usize
         || txn.state.rules.tokens.len() > capacities::TOKEN_HISTORY_LIMIT
@@ -1693,27 +1718,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
         }
     }
     for (id, o) in &txn.state.rules.objects {
-        // CR 122.1a, 122.2: counters remain on a permanent after a
-        // layer-4 animation ends. Replay proves the original placement.
-        if o.plus_one_counters.is_negative()
-            || (o.plus_one_counters > Quantity::zero()
-                && !matches!(o.zone, Zone::Battlefield | Zone::Exile))
-        {
-            return Err("snapshot counter invariant".into());
-        }
-        // CR 122.1, 122.2: other kinds are positive, in kind order, and
-        // exist on permanents (even phased out) and exiled cards.
-        if !counter_kinds_admitted(&o.counters) {
-            return Err("snapshot counter kind admission".into());
-        }
-        if !counter_stacks_valid(&o.counters)
-            || o.counters.iter().any(|stack| {
-                !matches!(o.zone, Zone::Battlefield | Zone::Exile)
-                    || !txn.state.rules.timestamps.contains(stack.timestamp)
-            })
-        {
-            return Err("snapshot counter invariant".into());
-        }
+        validate_row_counters(txn, o)?;
         if txn.state.rules.tokens.contains_key(&id)
             && (o.id.card != id
                 || o.controller.0 >= 4

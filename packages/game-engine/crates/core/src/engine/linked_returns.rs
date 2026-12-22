@@ -373,7 +373,46 @@ fn valid_mana_sacrifice_links(
         })
 }
 
+/// The links that name `exiled`, which leaves exile to be cast.
+pub(super) fn links_to(txn: &RulesTxn, exiled: ObjectId) -> Vec<ExileLink> {
+    let links = txn.state.rules.linked_exile.iter();
+    links
+        .filter(|link| link.exiled == exiled)
+        .cloned()
+        .collect()
+}
+
+/// CR 734.1: the card these links name is back in exile. One whose source
+/// left meanwhile returns it (CR 610.3) or is read by nothing.
+pub(super) fn relink(txn: &mut RulesTxn, links: Vec<ExileLink>) {
+    for link in links {
+        let (source, exiled) = (link.source, link.exiled);
+        txn.rules_mut().linked_exile.push(link);
+        // CR 406.3: the source may have changed control meanwhile.
+        if let Some(player) = linked_looker(txn, source) {
+            allow_look(txn, exiled, player);
+        }
+    }
+    txn.collect_linked_returns();
+}
+
+/// Whether [`links_to`] can have found `links` for `exiled`: a card has one.
+pub(super) fn valid_links_to(txn: &RulesTxn, links: &[ExileLink], exiled: ObjectId) -> bool {
+    links.len() <= 1
+        && links
+            .iter()
+            .all(|link| link.exiled == exiled && link.known(txn))
+}
+
 impl ExileLink {
+    /// It names two of the game's cards and a move already made.
+    fn known(&self, txn: &RulesTxn) -> bool {
+        let cards = &txn.state.rules.cards;
+        cards.contains_key(&self.source.card)
+            && cards.contains_key(&self.exiled.card)
+            && self.recorded(txn, txn.state.rules.next_batch_id)
+    }
+
     /// CR 400.7: whether a move in a batch before `before` put the card in
     /// exile, or it was there with this source on the board the game started
     /// from. The source may be gone since.
@@ -571,9 +610,7 @@ fn validate_linked_returns(txn: &RulesTxn) -> Result<(), String> {
         if links.is_empty()
             || links.iter().any(|link| {
                 !exiled.insert(link.exiled)
-                    || !txn.state.rules.cards.contains_key(&link.source.card)
-                    || !txn.state.rules.cards.contains_key(&link.exiled.card)
-                    || !link.recorded(txn, txn.state.rules.next_batch_id)
+                    || !link.known(txn)
                     || (!link.linked_ability
                         && txn.link_source_on_battlefield(link.source) == waiting)
                     || (link.linked_ability

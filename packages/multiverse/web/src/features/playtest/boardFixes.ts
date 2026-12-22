@@ -1,7 +1,7 @@
 import { predict } from "@mtg-ecosystem/deck-builder/playtest";
 import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
-import { engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
+import { dealtCards, engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, seatMode, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
 import { resolvesInto } from "./playAdapter.ts";
 import { commanderIn, counterLabel, playerState, publicNames, seatName } from "./playModel.ts";
@@ -33,9 +33,12 @@ interface Answer {
   /** Cards to tick, any number of them, beside the fixes. */
   pick?: { cards: { id: string; name: string }[]; choose: (ids: string[]) => Fix };
 }
+/** Whose card it is, if not yours. */
+export interface Owner { seat: number; name: string }
 export interface FixRow extends Answer {
   key: string;
   title: string;
+  from?: Owner;
   /** The table's object it is about, if the playtest has it. */
   card?: string;
   /** The playtest seat it is about. */
@@ -69,11 +72,44 @@ function nameIn(view: PlaytestView): (id: string) => string {
     return top === id || !f.objects[id]!.face_down ? name(id) : f.objects[top]!.controller ? "Face-down card" : `${name(id)} (face down)`;
   };
 }
+/** A card's owner as the table names them, with the deck once several bots have one. */
+function ownerOf(view: PlaytestView, choices: BoardChoices, id: string): { from?: Owner } {
+  const f = view.session.frame, inDeal = Object.entries(choices.deals).find(([, deal]) => dealtCards(deal).some((card) => card.handle === id));
+  const seat = f.objects[id]?.owner ?? Number(inDeal?.[0] ?? 0);
+  if (!seat) return {};
+  const deck = (n: number) => seatMode(f, n, choices) === "bot" ? (f.opponents[n - 1]!.deck ?? choices.deals[n]?.deck)?.name : undefined;
+  const several = liveSeats(f).slice(1).filter(deck).length > 1;
+  return { from: { seat, name: several && deck(seat) ? `${seatName(view, seat)}, ${deck(seat)}` : seatName(view, seat) } };
+}
+/** Your things first, then each other player's under their name. */
+export function byOwner<T extends { from?: Owner }>(all: readonly T[]): { from: Owner | undefined; mine: T[] }[] {
+  const seats = [...new Set(all.map(({ from }) => from?.seat ?? 0))].sort((a, b) => a - b);
+  return seats.map((seat) => { const mine = all.filter(({ from }) => (from?.seat ?? 0) === seat); return { from: mine[0]!.from, mine }; });
+}
 /** Cards by name; those that share one say whose they are, then which. */
 function toTick(view: PlaytestView, ids: readonly string[]): { id: string; name: string }[] {
   const { objects } = view.session.frame, name = nameIn(view), owner = (id: string) => objects[id]!.owner;
   const owned = ids.map((id) => ids.some((other) => name(other) === name(id) && owner(other) !== owner(id)) ? `${name(id)}, ${owner(id) ? seatName(view, owner(id)) : "yours"}` : name(id));
   return ids.map((id, i) => ({ id, name: owned.indexOf(owned[i]!) === owned.lastIndexOf(owned[i]!) ? owned[i]! : `${owned[i]} (${owned.slice(0, i + 1).filter((other) => other === owned[i]).length})` }));
+}
+/** A copy card back as itself, which the table can't hold as the copy it was: a token
+ * copy of what it copied or, when nobody knows, of a permanent its text could name. */
+function wasCopy(s: Subject): Answer | null {
+  const { id, obj, view } = s, { frame: f, cards } = view.session;
+  if (!id || !obj || obj.token || obj.face_down || commanderIn(f, obj)) return null;
+  const card = obj.owner ? "their" : "your";
+  const copy = (label: string, oracle_id: string, at = 0): Fix => ({ label, act: { type: "token-copy", id, oracle_id, face: at } });
+  const known = obj.copied === undefined ? undefined : cards[obj.copied], what = /\bcopy of\b([^.]*)/i.exec(face(s).oracle_text ?? "")?.[1];
+  const at = known?.faces[obj.face] ? obj.face : 0, name = known && faceOf(known, at).name;
+  if (known) return { reason: `It was a copy of ${name}, which the playtest can't hold. It can be a token copy instead: a token, not ${card} card.`,
+    ask: "Choose a fix", question: true, fixes: [copy(`Make it a token copy of ${name}`, known.oracle_id, at), bury(s), leaveOut(id)] };
+  if (what === undefined) return null;
+  const could = ({ type_line }: { type_line?: string | null }) => /\bpermanent\b/i.test(what) ? !(/\bnonland\b/i.test(what) && /\bLand\b/.test(type_line ?? ""))
+    : ["Artifact", "Creature", "Enchantment", "Land", "Planeswalker"].some((type) => new RegExp(`\\b${type}\\b`, "i").test(what) && new RegExp(`\\b${type}\\b`).test(type_line ?? ""));
+  const others = f.zones.battlefield.map((other) => f.objects[other]!).filter((o) => !o.face_down && o.oracle_id !== obj.oracle_id && could(faceOf(cards[o.oracle_id]!, o.face)));
+  const kinds = new Map(others.map((o) => [faceOf(cards[o.oracle_id]!, o.face).name, o]));
+  return !kinds.size ? null : { reason: `It is ${face(s).power}/0 unless it copies something. It can be a token copy: a token, not ${card} card.`,
+    ask: "Choose a fix", question: true, fixes: [...[...kinds].map(([name, o]) => copy(`Make it a token copy of ${name}`, o.oracle_id, o.face)), bury(s), leaveOut(id)] };
 }
 /** Off the battlefield for good: a card to its owner's graveyard, a token gone. */
 const bury = (s: Subject): Fix => s.obj?.token ? { label: "Remove token", act: { type: "remove-token", ids: [s.obj.id] } }
@@ -131,6 +167,9 @@ function wrongMark(s: Subject): Answer {
     return loose.length ? { reason: "It can't have these counters here.", fixes: [{ label: "Remove counters", act: dropCounters(obj, loose) }] }
       : remove(s, "It has a mark this card can't have.");
   }
+  // A copy of a card's back: the copy card itself has none.
+  const copy = obj.face > 0 && obj.copied !== undefined ? wasCopy(s) : null;
+  if (copy) return copy;
   const marks: Answer[] = [];
   if (obj.face > 0) marks.push({ reason: "It can't be on this face.", fixes: [{ label: "Turn to its front", act: { type: "edit", id: obj.id, face: 0 } }] });
   if ((obj.attached_to || obj.attached_player !== undefined) && (obj.face_down || !["Aura", "Equipment"].some((type) => hasType(card, type))))
@@ -292,7 +331,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   no_opponent: (s) => ({ reason: "At least one opponent must be in the game.", fixes: [{ label: "Add an opponent", act: { type: "opponents", count: s.view.session.frame.opponents.length + 1 } }] }),
   bad_reference: (s) => s.id ? remove(s, "It points at a player or card that isn't in the game.") : { reason: "Something here points at a player who isn't in the game.", fixes: [] },
   bad_value: (s) => ringTrouble(s) ?? (s.id ? remove(s, "It has a number the rules don't allow.") : lost(s, "Something here has a number the rules don't allow.", null)),
-  would_die: (s, { reason }) => reason === "zero_toughness" ? { reason: "Its toughness is 0, so it would die at once.", fixes: [bury(s)] }
+  would_die: (s, { reason }) => reason === "zero_toughness" ? wasCopy(s) ?? { reason: "Its toughness is 0, so it would die at once.", fixes: [bury(s)] }
     : { reason: "Its damage would destroy it at once.", fixes: s.obj ? [{ label: "Clear damage", act: { type: "damage", ids: [s.obj.id], delta: -(s.obj.damage ?? 0) } }] : [] },
   loses_now: (s, { reason }) => {
     const has = s.seat ? "They have" : "You have", { counters, commander_damage } = state(s);
@@ -326,23 +365,23 @@ export function fixRow(view: PlaytestView, choices: BoardChoices, { at, code }: 
   const obj = id ? f.objects[id] ?? null : null;
   const s: Subject = { view, choices, id, obj, seat };
   const [name, detail] = typeof code === "string" ? [code, null] : Object.entries(code)[0]!;
-  const dealt = id && !obj ? Object.values(choices.deals).flatMap((d) => [...d.commanders, ...d.hand, ...d.library]).find((c) => c.handle === id)?.name : undefined;
+  const dealt = id && !obj ? Object.values(choices.deals).flatMap(dealtCards).find((c) => c.handle === id)?.name : undefined;
   const answer = (ANSWERS[name as keyof typeof ANSWERS] as (s: Subject, detail: unknown) => Answer)(s, detail), { fixes } = answer;
   // The table can't edit a card under another, save to say how it was turned face down, and leaving any card out takes its pile along.
   const edits = fixes.some(({ act }) => act && !(act.type === "face-down" && act.kind));
   const whole = top && f.objects[top]?.covered && (top !== id && edits || fixes.length === 1 && fixes[0]!.choose);
   return {
     key: JSON.stringify([id ?? at, code]), title: id ? obj ? nameIn(view)(id) : dealt ?? "A card" : seat !== null ? seatName(view, seat) : "This table",
-    ...(obj ? { card: top! } : {}), ...(seat !== null ? { seat } : {}),
+    ...(id ? ownerOf(view, choices, id) : {}), ...(obj ? { card: top! } : {}), ...(seat !== null ? { seat } : {}),
     ...(whole ? apart(top, answer.reason) : answer),
   };
 }
-/** Each refusal's row once. A card that can only be left out is one row, however
+/** Each refusal's row once, your cards' first. A card that can only be left out is one row, however
  * many reasons it has. */
 export function fixRows(view: PlaytestView, choices: BoardChoices, refusals: readonly BoardRefusal[]): FixRow[] {
   const rows = refusals.map((refusal) => fixRow(view, choices, refusal));
   const keys = rows.map((row) => row.card && row.fixes.length === 1 && row.fixes[0]!.choose ? row.card : row.key);
-  return rows.filter((_, i) => keys.indexOf(keys[i]!) === i);
+  return byOwner(rows.filter((_, i) => keys.indexOf(keys[i]!) === i)).flatMap(({ mine }) => mine);
 }
 type Edits = Extract<PlaytestAction, { type: "batch" }>["actions"];
 /** Every row with one clear fix, settled together. */
@@ -350,7 +389,7 @@ export interface FixAll {
   /** The rows it settles. */
   rows: number;
   /** Its changes, those that take something away first; alike ones once. */
-  lines: { title: string; label: string; count: number; loses: boolean }[];
+  lines: { title: string; from?: Owner; label: string; count: number; loses: boolean }[];
   /** The playtest's part, one undo step. */
   act: PlaytestAction | null;
   choose: (choices: BoardChoices) => BoardChoices;
@@ -395,8 +434,8 @@ function planFixes(view: PlaytestView, rows: readonly FixRow[], each: boolean): 
     if (over || fix.act && !mine.length) continue;
     if (fix.choose) chosen.push(fix);
     if (row.card && loses(fix)) gone.add(row.card);
-    const key = JSON.stringify([row.title, fix.label]), line = lines.get(key);
-    lines.set(key, { title: row.title, label: fix.label, loses: loses(fix), count: (line?.count ?? 0) + 1 });
+    const key = JSON.stringify([row.title, row.from, fix.label]), line = lines.get(key);
+    lines.set(key, { title: row.title, ...(row.from ? { from: row.from } : {}), label: fix.label, loses: loses(fix), count: (line?.count ?? 0) + 1 });
   }
   return { rows: settles, lines: [...lines.values()].sort((a, b) => Number(b.loses) - Number(a.loses)), act: edits.length ? { type: "batch", actions: edits } : null,
     choose: (choices) => chosen.reduce((c, fix) => fix.choose!(c), choices) };
@@ -417,9 +456,9 @@ export function tableRow(view: PlaytestView): FixRow | null {
     fixes: others.map((seat) => ({ label: seatName(view, seat), act: { type: "out", seat } })) };
 }
 /** What the player settled for this game alone, each with its way back. */
-export function settled(view: PlaytestView, choices: BoardChoices): { id: string; name: string; what: string; undo: (choices: BoardChoices) => BoardChoices }[] {
+export function settled(view: PlaytestView, choices: BoardChoices): { id: string; name: string; from?: Owner; what: string; undo: (choices: BoardChoices) => BoardChoices }[] {
   const f = view.session.frame, { objects } = f, name = nameIn(view);
-  const dealt = new Map(Object.values(choices.deals).flatMap((d) => [...d.commanders, ...d.hand, ...d.library]).map((c) => [c.handle, c.name]));
+  const dealt = new Map(Object.values(choices.deals).flatMap(dealtCards).map((c) => [c.handle, c.name]));
   const omit = <T,>(from: Readonly<Record<string, T>>, id: string) => Object.fromEntries(Object.entries(from).filter(([x]) => x !== id));
   return [
     ...[...new Set([...choices.removed].map((id) => permanentOf(f, id)))].map((id) => ({ id, what: "Not in this game",
@@ -433,5 +472,5 @@ export function settled(view: PlaytestView, choices: BoardChoices): { id: string
       const exiled = exiledBy(f, choices, id);
       return exiled ? [{ id, what: exiled.length ? `Exiled ${exiled.map(name).join(", ")}` : "Exiled nothing", undo: (c: BoardChoices) => ({ ...c, exiledWith: omit(c.exiledWith, id) }) }] : [];
     }),
-  ].flatMap((x) => objects[x.id] || dealt.has(x.id) ? [{ ...x, name: objects[x.id] ? name(x.id) : dealt.get(x.id)! }] : []);
+  ].flatMap((x) => objects[x.id] || dealt.has(x.id) ? [{ ...x, ...ownerOf(view, choices, x.id), name: objects[x.id] ? name(x.id) : dealt.get(x.id)! }] : []);
 }

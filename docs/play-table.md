@@ -118,7 +118,9 @@ format-1 sessions migrate or restart explicitly, never misread).
    error, its last main phase before that) taken as one undo step once the
    player has seen all it can't hold. While rules are on nothing is placed or
    cast by hand. Free-text counters load. Hand-set power/toughness and any other
-   fact the engine can't take are refused, all at once, never guessed.
+   fact the engine can't take are refused, all at once, never guessed. Cards left
+   out and opponents' decks are remembered with that playtest only. The player,
+   never "Fix all", decides that a kept copy becomes a token.
 
 ## Working method
 
