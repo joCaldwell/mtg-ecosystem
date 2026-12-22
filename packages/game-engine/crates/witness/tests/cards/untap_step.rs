@@ -1,7 +1,7 @@
 //! Untap step statics (doesn't untap, Seedborn Muse join, Static Orb + Winter Moon limits,
 //! and one-step vs as-long-as-controlled untap skips). CR 101.2, 502.3-4.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 use std::collections::BTreeSet;
 
 const CLAUSTROPHOBIA: &str = record!("62d8c8c8-bc24-42f2-9e2e-9efd08e47bb1");
@@ -129,4 +129,27 @@ fn untap_step_statics_join_limits_and_skips() {
     check(&g, "tap 17=n");
     exec(&mut g, "to_main 0");
     check(&g, "tap 4=n; tap 12=n; tap 18=n; tap 13=y; tap 15=y");
+}
+
+#[test]
+fn creatures_an_earlier_step_tapped_skip_their_untaps() {
+    run_cases(&[
+        (
+            "Breaching Leviathan holds nonblue creatures through one untap step",
+            &[record!("7d249b16-33ef-463e-9e5d-0b84d434f093")],
+            "any; 0H Breaching Leviathan; 0B Island*9; 1B Grizzly Bears; 1B Storm Crow; libs Island*6",
+            "cast 0; pay 1..=9; settle; chk tap 10=y; chk tap 11=n; to_main 1; chk tap 10=y; recover; \
+             to_main 0; to_main 1",
+            "tap 10=n",
+        ),
+        (
+            "Shipbreaker Kraken holds every target until it leaves",
+            &[record!("dda7a088-61e3-4c47-b9e0-529fc047f77e")],
+            "any; 0B Shipbreaker Kraken; 0B Island*8; 1B Grizzly Bears*2; 0H Murder; 0B Swamp*3; libs Island*6",
+            "act 0; pay 1..=8; to_choice; t 9,10; settle_stack; to_main 1; chk tap 9=y; chk tap 10=y; recover; \
+             to_main 0; to_main 1; chk tap 9=y; chk tap 10=y; \
+             to_main 0; play 11 t=0 pay=12..=14; settle_stack; to_main 1",
+            "tap 9=n; tap 10=n",
+        ),
+    ]);
 }
