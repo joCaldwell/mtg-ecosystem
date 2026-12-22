@@ -62,7 +62,7 @@ fn an_instruction_acts_on_the_chosen_objects_or_the_rest() {
         (
             DUNEBLAST,
             "0H Duneblast; 0B Plains*5; 0B Swamp; 0B Forest; 0B Grizzly Bears; 1B Grizzly Bears",
-            "play 0 pay=1..=7 prio; pass 4; req; chk prompt 0=Choose what to keep; chk offer_objs=8,9; \
+            "play 0 pay=1..=7 prio; pass 4; req; chk prompt 0=Choose what to keep; chk fate 0=kept; chk offer_objs=8,9; \
              pick -; settle; chk zone 8=G0; chk zone 9=G1; chk zone 7=B",
         ),
         // Each player keeps one of their own.

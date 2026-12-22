@@ -500,10 +500,8 @@ export function useDecisionRow({
     const empty = state.picks.every((slot) => !slot.length);
     const opening = openingTableDraft(asked);
     const untouched = state.picks.every((picks, i) => picks.length === (opening[i]?.length ?? 0));
-    const back = focused?.length, yours = ownTablePicks(asked, pick, state.picks, (handle) => {
-      const card = view.objects.find((o) => o.handle === handle);
-      return (card?.zone.zone === 'battlefield' ? card.controller : card?.owner) === view.viewer;
-    });
+    const back = focused?.length, yours = explanation.fate === 'proliferated'
+      ? ownTablePicks(asked, pick, state.picks, (handle) => view.objects.find((o) => o.handle === handle)?.controller === view.viewer) : null;
     // Looked-at cards offered to cast: the confirm says what it does, and is
     // absent once none may be.
     const plays = stage.pooled.length ? pick.options.flatMap((option) => { const c = asked.candidates[option.index]; return c?.candidate === 'action' ? [c.action.action] : []; }) : null;
