@@ -93,18 +93,6 @@ impl RulesTxn {
     ) -> Result<(), String> {
         collect_trigger_witness(self, before, event, witness)
     }
-
-    /// CR 603.2, 106.12a: the damage battlefield triggers surely deal
-    /// `player`, who taps `source` for one of `outputs` (unknown when empty).
-    #[inline]
-    pub(in crate::engine) fn tap_damage(
-        &self,
-        player: PlayerId,
-        source: ObjectId,
-        outputs: &[Vec<Color>],
-    ) -> Result<Vec<(ObjectId, Option<Quantity>)>, String> {
-        tap_damage(self, player, source, outputs)
-    }
 }
 
 /// Whom a trigger on a tap hits, when it has no condition, limit or choice
@@ -139,7 +127,9 @@ fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<(&Ref, &Quantity
     }
 }
 
-fn tap_damage(
+/// CR 603.2, 106.12a: the damage battlefield triggers surely deal `player`,
+/// who taps `source` for one of `outputs` (unknown when empty).
+pub(in crate::engine) fn tap_damage(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,

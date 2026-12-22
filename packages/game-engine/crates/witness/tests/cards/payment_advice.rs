@@ -259,6 +259,7 @@ fn payment_advice_pays_what_it_names() {
     ];
     let manabarbs = record!("0f1afedd-c60f-454f-b84a-c8117aec0128");
     let brass = record!("f25351e3-539b-4bbc-b92d-6480acf4d722");
+    let hub = record!("61c89b11-65c9-4fda-bbcd-d84de25df801");
     let tomb = [
         confluence,
         record!("23467047-6dba-4498-b783-1ebc4f74b8c2"),
@@ -827,6 +828,20 @@ fn payment_advice_pays_what_it_names() {
         exec(&mut g, "cast 0; req");
         assert_no_advice(&g, PlayerId(0));
     }
+    // CR 107.14: energy is no permanent, so a Forest pays the rest.
+    let mut g = setup(&[hub], "any; 0H Aether Hub; 0H Grizzly Bears; 0B Forest");
+    exec(&mut g, "land 0; settle; cast 1");
+    let view = read(&mut g, 0);
+    let handle = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+    let picks = [step(handle(0), 1, Some(4))];
+    let (d, made) = (view.decision.as_ref().unwrap(), Default::default());
+    let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
+    let Some(PaymentAdvice::Plan { activations, .. }) =
+        advice_around(&g.prepared.catalog, &view, &staging)
+    else {
+        panic!("expected plan")
+    };
+    assert!(matches!(&activations[..], [forest] if forest.source == handle(2)));
     // CR 614.1a: the Caves deal the doubled damage.
     let board = "any; life 0=2; 0H Raise the Alarm; 0B Caves of Koilos; 0B Swamp; 1B Dictate of the Twin Gods";
     let mut g = setup(&doubled, board);

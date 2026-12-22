@@ -307,7 +307,7 @@ struct LayerCacheData {
     state_trigger_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     /// Battlefield/graveyard/exile cards with intrinsic/gained triggered abilities.
     intrinsic_trigger_cards: std::sync::OnceLock<Arc<[CardId]>>,
-    /// The battlefield objects with a trigger `RulesTxn::tap_damage` may list.
+    /// The battlefield objects with a trigger `tap_damage` may list.
     tap_damage_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     min_token_id: std::sync::OnceLock<u32>,
     types: std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>>,

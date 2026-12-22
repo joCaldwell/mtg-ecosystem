@@ -177,7 +177,8 @@ fn advice(
 
     let mut taps = vec![];
     let first = limit(false, &mut taps, &mut work)?;
-    if first == Limit::Refuse {
+    let spent = picked.is_some_and(|picked| picked.staging.others() > 0);
+    if first == Limit::Refuse || first != Limit::Free && spent {
         return None;
     }
     let taps = due_taps(entry, &taps)?;
@@ -1128,6 +1129,8 @@ fn life_covers(payment: &Payment<'_>, offers: &Offers<'_>, plan: &[PlannedMana])
 enum Limit {
     /// No mana source can spend what the other terms need.
     Free,
+    /// As `Free`; a picked source may have spent the player's counters.
+    Counters,
     /// Only sources that keep every permanent and life total, and never the
     /// source of the ability being activated. The last pass may still take
     /// counters from one: `cost_limit` then refuses every other term that
@@ -1159,7 +1162,8 @@ fn cost_limit<'t, A: 't>(
         work.charge(1)?;
         taps_source |= matches!(term, CostTerm::TapSource);
         limit = limit.max(match term {
-            CostTerm::Mana { .. } | CostTerm::RemovePlayerCounters { .. } => Limit::Free,
+            CostTerm::Mana { .. } => Limit::Free,
+            CostTerm::RemovePlayerCounters { .. } => Limit::Counters,
             CostTerm::TapSource
             | CostTerm::PayLife { .. }
             | CostTerm::RemoveSourceCounters { .. }

@@ -3,7 +3,7 @@
 use super::*;
 use crate::engine::effects::display::format_restricted_mana;
 use crate::engine::payments::ManaUse;
-use crate::engine::triggers::mana_origin;
+use crate::engine::triggers::{mana_origin, witness::tap_damage};
 use mtg_contracts::kir::{DamageHit, DamageTo};
 use mtg_contracts::mana_spend::{ManaUnitRule, RestrictedMana};
 use mtg_view::{ManaEffect, ManaOption};
@@ -134,7 +134,7 @@ fn mana_option(
     let slot = match identity {
         ManaAbilityIdentity::Intrinsic { color } => {
             let outputs = vec![vec![color]];
-            let hurt = damage_effect(txn, player, txn.tap_damage(player, source, &outputs)?)?;
+            let hurt = damage_effect(txn, player, tap_damage(txn, player, source, &outputs)?)?;
             return Ok(ManaOption {
                 outputs,
                 restricted: false,
@@ -163,9 +163,9 @@ fn mana_option(
     }
     let chosen = costs.chosen().map(|cost| cost.action);
     match chosen {
-        Some(ChosenCostAction::Sacrifice) => effects.push(ManaEffect::Sacrifice { source: false }),
         Some(ChosenCostAction::Tap) => effects.push(ManaEffect::TapOther),
-        Some(_) => effects.push(ManaEffect::Other),
+        // Each other action gives up a permanent or card the seat chooses.
+        Some(_) => effects.push(ManaEffect::Sacrifice { source: false }),
         None => {}
     }
     // A cost beyond tapping, mana, hybrid mana, life, sacrifice and a fixed
@@ -203,7 +203,7 @@ fn mana_option(
     }
     let outputs = txn.mana_outputs(player, source, &ability)?;
     if costs.0.contains(&CostTerm::TapSource) {
-        hits.extend(txn.tap_damage(player, source, &outputs)?);
+        hits.extend(tap_damage(txn, player, source, &outputs)?);
     }
     effects.extend(damage_effect(txn, player, hits)?);
     effects.dedup();
