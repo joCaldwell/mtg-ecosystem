@@ -13,9 +13,9 @@ pub struct VisibleAbility<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
     /// for a face-down source (CR 708.2) and a token that copies no card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_oracle_id: Option<String>,
-    /// CR 111.4: a token source's name, only when `oracle_id` names no
-    /// printed card; kept once the token has left. A face-down source has
-    /// none (CR 708.2).
+    /// CR 111.4: a token source's name, only when no printed card names it:
+    /// `oracle_id` is then empty, or the card that lent it the ability. Kept
+    /// once the token has left. A face-down source has none (CR 708.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_name: Option<String>,
     /// The printed card that names the printing of the token `source_name`

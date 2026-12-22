@@ -236,11 +236,7 @@ test('an activation completing between views is named once unless withdrawn', ()
   const treasure = view({ objects: [card('r', 'relic', field, 1, { names: ['Treasure Token'] })] }), unnamed = { kind: 'became_copy', object: 'r' } as const;
   for (const [copies, now, name] of [[[unnamed], treasure, 'Treasure Token'], [[unnamed, unnamed], treasure, 'another permanent'], [[unnamed], view(), 'another permanent']] as const)
     assert.equal(lines(observeLog(null, 'match', [first!, { ...steps(now)[0]!, events: [push, by('resolution'), ...copies, end] }])).find((line) => line.startsWith('  [Relic]') && line.includes('copy')), `  [Relic]${copies.length > 1 ? ' ×2' : ''} became a copy of ${name}`);
-  // CR 607.2a, 113.7a: a borrowed ability is printed on the exiled card; its source keeps the name.
-  const borrowed = view({ objects: [card('r', 'relic', field, 1, { granted_abilities: [{ grantor_oracle_id: 'bear', kind: 'activated', text: 'From Bear: {T}', id: { grant: 'borrowed', grantor: 'r', member: 'x', change: 0, static_ability: 0, position: { kind: 'activated', index: 0 } } }] })] });
-  const [lent, used] = steps(borrowed, borrowed);
-  assert.deepEqual(lines(observeLog(null, 'match', [lent!, { ...used!, events: [{ ...push, ability: { ...push.ability, oracle_id: 'bear' } }, end] }])), expected);
-  // Core names the source apart from the lender, so it keeps the name after it has left too.
+  // CR 607.2a, 113.7a: a borrowed ability is printed on the exiled card; core names its source apart, so the source keeps the name after it has left.
   const departed = { ...push, ability: { ...push.ability, oracle_id: 'bear', source_oracle_id: 'relic', source: { announced: 'gone', current: null } } };
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [departed, end] }])), expected);
   // Thraben Gargoyle: its transform ability turns the source over as it resolves, and keeps the name it was activated under, whenever the source turned.
@@ -251,7 +247,7 @@ test('an activation completing between views is named once unless withdrawn', ()
   for (const [seen, named] of [[[front!, { ...back!, events: [up, end] }], 2], [[front!, { ...held!, events: [up] }, ...rest], 2], [[held!, ...rest], 1]] as const) {
     assert.deepEqual(observeLog(null, 'match', seen).entries.flatMap((e) => e.parts.flatMap((p) => (typeof p === 'object' && 'object' in p ? p.object.faces!.active_face : []))), Array(named).fill('front'));
   }
-  const token = { ...push, ability: { ...push.ability, oracle_id: '', source_name: 'Blood Token', source: { announced: 'gone', current: null } } };
+  const token = { ...push, ability: { ...push.ability, oracle_id: 'bear', source_name: 'Blood Token', source: { announced: 'gone', current: null } } };
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [token, end] }])), ['Seat 2: Activated Blood Token', 'Seat 2: Blood Token resolved']);
 });
 

@@ -1890,18 +1890,21 @@ fn effect_decision_context(
     let definition = txn.face_definition(key).ok()?;
     let labels = definition.source_labels.as_ref()?;
     let text = block_line(labels, grant, source_block)?.to_owned();
+    let origin = (txn.effect_origin_view::<ObjectHandle>(viewer, effect)).ok()?;
     Some(DecisionContext {
         source: Some(DecisionSource {
             kind: DecisionSourceKind::Effect,
-            oracle_id: txn
-                .effect_origin_view::<ObjectHandle>(viewer, effect)
-                .ok()?
-                .oracle_id,
+            // CR 113.7a: the source, not the card that lent it the ability.
+            oracle_id: match origin.source_name {
+                Some(_) => String::new(),
+                None => origin.source_oracle_id.unwrap_or(origin.oracle_id),
+            },
             object: txn.handle_for(viewer, object).ok(),
             ability: None,
             text: text.clone(),
         }),
         instruction: Some(DecisionInstruction { source_block, text }),
+        name: origin.source_name.unwrap_or_default(),
         ..Default::default()
     })
 }

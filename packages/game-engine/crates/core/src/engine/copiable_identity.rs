@@ -509,6 +509,13 @@ impl<'d> CopiableValues<'d, '_> {
             .ok_or_else(|| "face-down characteristics have no values key".into())
     }
 
+    /// The key that names these values: a merged permanent is its topmost
+    /// component (CR 731.2a), and face-down ones have none (CR 708.2).
+    pub(crate) fn naming_key(&self) -> Option<ValuesKey> {
+        let top = |card| ValuesKey::printed(card, CardFace::Front);
+        self.key.or_else(|| self.card.map(top))
+    }
+
     /// The values of the face that is up.
     pub(crate) fn current(&self) -> Result<&'d Definition, String> {
         match self.lock {

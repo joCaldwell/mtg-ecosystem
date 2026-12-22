@@ -1264,12 +1264,20 @@ pub(in crate::engine) fn oracle_display_name(txn: &RulesTxn, oracle_id: &str) ->
 }
 
 /// Display name of an effect's source (matches `names.source(origin).name` in `live-play.ts`).
-pub(in crate::engine) fn effect_source_name(
+pub(in crate::engine) fn effect_source_name<O>(
     txn: &RulesTxn,
     viewer: PlayerId,
     source_obj: Option<ObjectId>,
-    oracle_id: &str,
+    origin: Option<&VisibleEffectSource<O>>,
 ) -> String {
+    let token = origin.and_then(|origin| origin.source_name.clone());
+    // CR 113.7a: the source's own card before the one that lent its ability.
+    let oracle_id = match origin {
+        Some(origin) if token.is_none() => {
+            (origin.source_oracle_id.as_deref()).unwrap_or(&origin.oracle_id)
+        }
+        _ => "",
+    };
     if let Some(obj_id) = source_obj
         && let Ok(object) = txn.current(obj_id)
         && txn.visible_to(viewer, object)
@@ -1293,7 +1301,9 @@ pub(in crate::engine) fn effect_source_name(
             return name;
         }
     }
-    oracle_display_name(txn, oracle_id).unwrap_or_else(|| "Unidentified card".into())
+    token
+        .or_else(|| oracle_display_name(txn, oracle_id))
+        .unwrap_or_else(|| "Unidentified card".into())
 }
 
 fn object_hidden(txn: &RulesTxn, viewer: PlayerId, object_id: ObjectId) -> bool {
@@ -1365,6 +1375,8 @@ where
             current: Some(h),
         }),
         oracle_id: oracle_id.unwrap_or_default(),
+        source_oracle_id: None,
+        source_name: None,
         controller,
     };
     let _ = source_obj;
@@ -1405,7 +1417,7 @@ where
     O: Clone + PartialEq,
 {
     let controller = effect.origin.controller;
-    let source_name = effect_source_name(txn, viewer, source_obj, &origin.oracle_id);
+    let source_name = effect_source_name(txn, viewer, source_obj, Some(&origin));
     let recipient_obj: Option<ObjectId> = match &effect.kind {
         ResolvedEffectKind::Replacement {
             replacement, bound, ..
@@ -2205,7 +2217,7 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
                         txn,
                         viewer,
                         txn.current(other.origin.source).ok().map(|o| o.id),
-                        other_src.as_ref().map_or("", |s| s.oracle_id.as_str()),
+                        other_src.as_ref(),
                     );
                     if !causes.contains(&name) {
                         causes.push(name);

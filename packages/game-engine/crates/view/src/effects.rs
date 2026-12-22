@@ -88,6 +88,16 @@ pub struct VisibleEffectSource<O = ObjectHandle> {
     /// spell made it, even while `source` is a copy of another card. Empty
     /// when no card may be named (CR 708.2a, 111.4).
     pub oracle_id: String,
+    /// CR 113.7a, 113.10, 608.2h: the card the source was last known as, only
+    /// when another card, `oracle_id`, lent it the ability that made the
+    /// effect. Absent for a face-down source (CR 708.2) and a token that
+    /// copies no card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_oracle_id: Option<String>,
+    /// CR 111.4: the name of a token source no printed card names; kept once
+    /// the token has left. A face-down source has none (CR 708.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
     pub controller: PlayerId,
 }
 
@@ -96,6 +106,8 @@ impl<O> VisibleEffectSource<O> {
         VisibleEffectSource {
             source: self.source.map(VisibleTarget::convert),
             oracle_id: self.oracle_id,
+            source_oracle_id: self.source_oracle_id,
+            source_name: self.source_name,
             controller: self.controller,
         }
     }
