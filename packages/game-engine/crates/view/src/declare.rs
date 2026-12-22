@@ -234,6 +234,7 @@ pub fn unmet(problem: &Declare, draft: &[Vec<u32>]) -> Option<Unmet> {
     }
     // The best change to each row alone that obeys more.
     let mut open: BTreeMap<usize, (i64, Vec<usize>)> = BTreeMap::new();
+    let mut changed = board.picks.clone();
     for (row, picked) in board.picks.iter().enumerate() {
         for c in (0..board.candidates.len()).filter(|c| board.worth[row][*c].is_some()) {
             if picked.contains(&c) {
@@ -242,15 +243,15 @@ pub fn unmet(problem: &Declare, draft: &[Vec<u32>]) -> Option<Unmet> {
             // One more pick, or this one in place of another.
             let replaced = (0..picked.len()).map(Some).chain([None]);
             for out in replaced.filter(|o| o.is_some() || picked.len() < board.most[row]) {
-                let mut changed = board.picks.clone();
                 match out {
                     Some(i) => changed[row][i] = c,
                     None => changed[row].push(c),
                 }
                 let gain = board.score(&changed) - score;
                 if gain > open.get(&row).map_or(0, |best| best.0) && board.permits(&changed) {
-                    open.insert(row, (gain, changed.swap_remove(row)));
+                    open.insert(row, (gain, changed[row].clone()));
                 }
+                changed[row].clone_from(picked);
             }
         }
     }
