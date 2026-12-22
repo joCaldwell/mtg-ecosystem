@@ -404,7 +404,8 @@ export function useClickKeepsNoFocus(scope: RefObject<Element | null>) {
       const target = e.target as Element | null;
       if (e.detail === 0 || !target || typeof target.closest !== 'function' || !scope.current?.contains(target)) return;
       const control = target.closest('button, [role="button"]');
-      if (!control || control.closest('[role="menu"], [role="dialog"], dialog')) return;
+      // An open list closes as its combobox loses focus.
+      if (!control || control.closest('[role="menu"], [role="dialog"], dialog, [role="combobox"]')) return;
       setTimeout(() => { if (owner!.activeElement === control) (control as HTMLElement).blur(); });
     }
     owner.addEventListener('click', click);
