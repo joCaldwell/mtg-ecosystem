@@ -132,8 +132,9 @@ fn kind_name(kind: &CardKind) -> &'static str {
     }
 }
 
-/// CR 101.4: a counted choice names its domain's one card type, if it has one.
-fn chosen_kinds(node: Option<&Node>, one: bool) -> String {
+/// CR 101.4: how many a choice takes of its domain's one card type, if it
+/// has one ("a creature", "up to 2 creatures").
+fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> bool) -> String {
     let (noun, filter) = match node {
         Some(Node::Choose {
             domain:
@@ -160,15 +161,28 @@ fn chosen_kinds(node: Option<&Node>, one: bool) -> String {
             Atom::Type { kind } => Some(kind_name(kind)),
             _ => None,
         });
+    let bare = noun;
     let noun = match (kinds.next(), kinds.next()) {
         (Some(kind), None) if noun == "card" => format!("{kind} card"),
         (Some(kind), None) => kind.into(),
         _ => noun.into(),
     };
-    if one {
-        format!("{} {noun}", nouns::article(&noun))
+    if max <= 1 {
+        return format!("{} {noun}", nouns::article(&noun));
+    }
+    let words = nouns::Noun::plain(&noun).between(min, max);
+    if fits(&words) {
+        words
     } else {
-        format!("{noun}s")
+        nouns::Noun::plain(bare).between(min, max)
+    }
+}
+
+/// Two sentences for one detail line, or the one there is.
+fn both(first: Option<String>, then: Option<String>) -> Option<String> {
+    match (first, then) {
+        (Some(first), Some(then)) => Some(format!("{first} · {then}")),
+        (first, then) => first.or(then),
     }
 }
 
@@ -822,7 +836,8 @@ pub(super) fn describe(
         LegendRule { .. } => {
             name = ctx.candidates.first().map(|l| l.text.clone());
             verb = Some("Keep");
-            ("Legend rule", "Choose one to keep".into())
+            // CR 704.5j: the card's name takes the heading's place.
+            ("Legend rule", "Legend rule: choose one to keep".into())
         }
         UntapStep { .. } => {
             verb = Some("Untap");
@@ -851,7 +866,7 @@ pub(super) fn describe(
             }
             let prompt = match frame {
                 Frame::UntapStep { choice } if choice.limits.len() == 1 => {
-                    format!("Untap up to {} permanents", choice.limits[0].maximum)
+                    counted("Untap", n, "permanent")
                 }
                 _ => "Choose the next untap".into(),
             };
@@ -921,7 +936,7 @@ pub(super) fn describe(
         OrderTriggers => {
             commit = Some("Stack");
             direction = Some(OrderDirection::ResolvesLastFirst);
-            ("Triggers", "Top trigger resolves first".into())
+            ("Triggers", "Choose the order triggers resolve".into())
         }
         OrderCosts => {
             direction = Some(OrderDirection::PaidFirst);
@@ -937,13 +952,13 @@ pub(super) fn describe(
                 commit = Some("Set order");
                 // CR 401.7: a shorter library takes them at its bottom.
                 let held = txn.state.rules.libraries.get(&viewer).map_or(0, Vec::len);
-                place = Some(u32::try_from(held + 1).map_or(*depth, |end| end.min(*depth)))
-                    .filter(|&place| place > 1);
-                let named = crate::engine::effects::display::from_top(*depth);
+                let at = u32::try_from(held + 1).map_or(*depth, |end| end.min(*depth));
+                place = Some(at).filter(|&place| place > 1);
+                let named = crate::engine::effects::display::from_top(at);
                 ("Library", format!("Put {named} · top first"))
             } else {
-                commit = Some("Put back");
-                ("Library", format!("Put {n} back · first ends on top"))
+                commit = Some("Set order");
+                ("Library", format!("Put {n} on top · top first"))
             }
         }
         OrderLibraryBottom => {
@@ -1019,8 +1034,10 @@ pub(super) fn describe(
                 .into()
             } else if slots.len() > 1 {
                 "Choose targets".into()
-            } else if min != n {
+            } else if min == 0 {
                 counted("Choose up to", n, "target")
+            } else if min != n {
+                format!("Choose {min} to {n} targets")
             } else if n == 1
                 && specs
                     .first()
@@ -1028,12 +1045,23 @@ pub(super) fn describe(
             {
                 "Choose an opponent".into()
             } else if n == 1 {
-                // CR 115.1: the whole description or none, never a candidate.
-                specs
-                    .first()
-                    .and_then(nouns::target_noun)
-                    .map(|noun| format!("Choose {}", noun.one(false)))
-                    .filter(|prompt| prompt.chars().count() <= 36)
+                // CR 115.1: the whole description, else its type with the
+                // whole in the detail, or none; never a candidate.
+                let choose = |noun: nouns::Noun| {
+                    Some(format!("Choose {}", noun.one(false)))
+                        .filter(|prompt| prompt.chars().count() <= PROMPT_LIMIT)
+                };
+                let spec = specs.first();
+                let whole = spec.and_then(nouns::target_noun);
+                let label = whole.as_ref().map(nouns::Noun::label);
+                whole
+                    .and_then(choose)
+                    .or_else(|| {
+                        let label = label?;
+                        let kind = spec.and_then(nouns::target_type).and_then(choose)?;
+                        ctx.detail = Some(label);
+                        Some(kind)
+                    })
                     .unwrap_or_else(|| "Choose a target".into())
             } else {
                 counted("Choose", n, "target")
@@ -1133,6 +1161,14 @@ pub(super) fn describe(
             } else {
                 player_name(*member)
             };
+            // Everyone chooses their own; only a keep says for whom.
+            let question = |what: &str| {
+                if *member == d.player && verb == "Choose" {
+                    format!("{verb} {what}")
+                } else {
+                    format!("{verb} {what} for {who}")
+                }
+            };
             let what = match slot {
                 Some(kind) => {
                     let name = kind.to_lowercase();
@@ -1143,14 +1179,29 @@ pub(super) fn describe(
                     };
                     format!("{article} {name}")
                 }
-                None => chosen_kinds(node, n == 1),
+                None => chosen_kinds(node, min, n, |what| {
+                    question(what).chars().count() <= PROMPT_LIMIT
+                }),
             };
-            // Everyone chooses their own; only a keep says for whom.
-            let prompt = if *member == d.player && verb == "Choose" {
-                format!("{verb} {what}")
-            } else {
-                format!("{verb} {what} for {who}")
+            let prompt = question(&what);
+            let prompt = match offers::one_graveyard(txn, d) {
+                Some(owner) => {
+                    let whose = if owner == viewer {
+                        "your".to_owned()
+                    } else {
+                        format!("{}'s", player_name(owner))
+                    };
+                    let full = format!("{prompt} in {whose} graveyard");
+                    if full.chars().count() <= PROMPT_LIMIT {
+                        full
+                    } else {
+                        ctx.detail = Some(format!("In {whose} graveyard"));
+                        prompt
+                    }
+                }
+                None => prompt,
             };
+            ctx.detail = both(ctx.detail.take(), node.and_then(offers::rest));
             ("Selection", prompt)
         }
         ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected
@@ -1160,10 +1211,26 @@ pub(super) fn describe(
             if let Some(to) = caption {
                 ctx.detail = Some(to.into());
             }
+            ctx.detail = both(ctx.detail.take(), node.and_then(offers::rest));
             ctx.fate = node.and_then(offers::fate);
             commit = Some(action);
             empty = Some(none);
-            ("Selection", prompt.into())
+            let limited = one.is_some_and(|slot| (n as usize) < slot.allowed.len());
+            let count = |n: u32| if n == 1 { "one".into() } else { n.to_string() };
+            let prompt = if action == "Keep" && limited {
+                match min {
+                    0 => format!("Choose up to {} to keep", count(n)),
+                    _ if min == n => format!("Choose {} to keep", count(n)),
+                    _ => format!("Choose {min}–{n} to keep"),
+                }
+            } else if limited
+                && let Some(counted) = node.and_then(|node| offers::counted_action(node, min, n))
+            {
+                counted
+            } else {
+                prompt.into()
+            };
+            ("Selection", prompt)
         }
         ChooseValue { kind } => {
             if matches!(kind, ChooseValueKind::Vote) {
@@ -1205,7 +1272,9 @@ pub(super) fn describe(
             {
                 prompt = hit;
             }
-            if let Some(title) = offers::arranging(txn, viewer, frame) {
+            if let Some(title) = offers::arranging(txn, viewer, frame)
+                .or_else(|| offers::entering(txn, viewer, frame))
+            {
                 name = Some(title);
             }
             commit = Some(action);
@@ -1265,12 +1334,25 @@ pub(super) fn describe(
                 ("Choice", "Choose how many to divide".into())
             } else {
                 commit = Some("Divide");
-                ("Choice", "Divide among any number".into())
+                (
+                    "Choice",
+                    offers::divided(node, &d.shape)
+                        .unwrap_or_else(|| "Divide among any number".into()),
+                )
             }
         }
         Divide => {
             commit = Some("Divide");
-            ("Targets", "Divide among targets".into())
+            let nodes = txn.program().into_iter().flat_map(|program| {
+                program.instructions.iter().map(|step| {
+                    let Instruction::Kernel { node, .. } = step;
+                    node
+                })
+            });
+            (
+                "Targets",
+                offers::divided(nodes, &d.shape).unwrap_or_else(|| "Divide among targets".into()),
+            )
         }
         AnnounceX => {
             commit = Some("Set X");
@@ -1363,11 +1445,18 @@ pub(super) fn describe(
         }
     };
 
+    if let Some(limit) = offers::outer_payment_limit(txn, frame, &d.shape) {
+        ctx.detail = Some(limit);
+    }
     ctx.name = name.unwrap_or_else(|| heading.into());
     ctx.prompt = if prompt.chars().count() <= PROMPT_LIMIT {
         prompt
     } else {
-        ctx.detail = Some(prompt);
+        let rest = ctx
+            .detail
+            .take()
+            .filter(|_| matches!(d.reason, ChooseForEach { .. }));
+        ctx.detail = both(Some(prompt), rest);
         match &d.reason {
             CounterRemovalCost { .. } => "How many counters to remove?",
             CombatDamage { .. } => "Assign combat damage",

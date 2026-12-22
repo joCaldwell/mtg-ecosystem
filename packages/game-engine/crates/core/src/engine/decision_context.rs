@@ -136,15 +136,21 @@ fn trigger_order_source_label(
     trigger: &PendingTrigger,
 ) -> CandidateLabel {
     let source = trigger_candidate_source(txn, viewer, trigger);
+    let unnamed = std::borrow::Cow::Borrowed("Triggered ability");
     let fallback = match trigger.ability {
-        EffectiveTriggerAbility::Rule { ability } => ability.label(),
+        EffectiveTriggerAbility::Rule { ability } => ability.label().into(),
         EffectiveTriggerAbility::Emblem { emblem, index } => {
-            txn.emblem_line(&emblem, index).unwrap_or("Emblem")
+            txn.emblem_line(&emblem, index).unwrap_or("Emblem").into()
         }
-        _ => "Triggered ability",
+        // CR 113.7a: another object's grant names its grantor, never the
+        // source this seat can't identify. Its own lines would name it.
+        ability @ EffectiveTriggerAbility::Granted { .. } if !trigger.own_grant() => {
+            trigger_source_label(txn, trigger.source_key, ability, false).unwrap_or(unnamed)
+        }
+        _ => unnamed,
     };
     CandidateLabel {
-        text: source_text(&source, fallback),
+        text: source_text(&source, &fallback),
         source,
         ..CandidateLabel::default()
     }
@@ -631,10 +637,10 @@ fn permitted_decision_context(
         .collect();
     wording::describe(txn, decision, rules.as_ref(), &mut context)?;
     context.among = play_pool(txn, viewer);
-    context.progress = cost_step_progress(txn).or_else(|| match &txn.state.rules.frame {
+    context.progress = match &txn.state.rules.frame {
         Frame::Kernel { task } => task.repeat_progress(txn),
         _ => None,
-    });
+    };
     Ok(Some(context))
 }
 
@@ -654,19 +660,6 @@ fn play_pool(txn: &RulesTxn, chooser: PlayerId) -> Vec<ObjectHandle> {
     // The step keeps its cards by internal id, which this seat must not learn.
     pool.sort_by(|a, b| a.0.cmp(&b.0));
     pool
-}
-
-/// CR 601.2h: counts for the pending step of a fixed multi-object cost.
-/// Any failure reads as no progress; a context never fails on it.
-fn cost_step_progress(txn: &RulesTxn) -> Option<DecisionProgress> {
-    let Frame::ManaAbility { activation } = &txn.state.rules.frame else {
-        return None;
-    };
-    let (chosen, total) = activation.tap_progress()?;
-    (total > 1).then_some(DecisionProgress {
-        chosen: u32::try_from(chosen).ok()?,
-        total,
-    })
 }
 
 fn identified_candidate_object(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -> Option<&Object> {
@@ -1726,6 +1719,16 @@ fn provenance(
         (Frame::RevealAsDrawn { player, object, .. }, _) if *player == viewer => {
             return txn
                 .described_source(viewer, *object, DecisionSourceKind::Effect, None)
+                .map(|source| DecisionContext {
+                    source: Some(source),
+                    ..Default::default()
+                });
+        }
+        (Frame::UntapStep { choice }, _) if choice.player == viewer => {
+            let source = untap_step::limit_source(txn)
+                .filter(|&source| identified_candidate_object(txn, viewer, source).is_some())?;
+            return txn
+                .described_source(viewer, source, DecisionSourceKind::Effect, None)
                 .map(|source| DecisionContext {
                     source: Some(source),
                     ..Default::default()

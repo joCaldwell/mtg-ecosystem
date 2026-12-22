@@ -6,7 +6,7 @@ use crate::{
     CostPart, ManaFrom, ManaPool, ObjectHandle, PayAnswer, RestrictedSpend, Staging,
     VisibleRestrictedMana, shape::spend_answer,
 };
-use mtg_contracts::mana_spend::{PAYMENT_ORDER, spend};
+use mtg_contracts::mana_spend::{Kept, PAYMENT_ORDER, spend_keeping};
 use mtg_contracts::{Color, ManaCost, Quantity};
 use std::collections::BTreeMap;
 
@@ -41,6 +41,11 @@ pub(crate) struct Lot {
 impl Lot {
     fn same_kind(&self, key: Option<&str>, color: Color) -> bool {
         self.key.as_deref() == key && self.color == color
+    }
+
+    /// Unrestricted reserve that the seat picked for nothing.
+    fn free_reserve(&self) -> bool {
+        self.reserve && self.pick.is_none() && self.key.is_none()
     }
 
     pub fn from(&self) -> ManaFrom {
@@ -234,7 +239,7 @@ pub(crate) fn pay_own(cost: &mut ManaCost, color: Color, amount: &mut Quantity) 
 pub(crate) enum Reach {
     /// The unrestricted mana of the activations.
     Made,
-    /// That if it is enough, else the reserve too.
+    /// That if it is enough without mana that is kept, else the reserve too.
     MadeFirst,
     /// All unrestricted mana.
     Pool,
@@ -245,14 +250,15 @@ pub(crate) enum Reach {
 /// How much of each lot, by index, a payment takes.
 type Used = Vec<(usize, Quantity)>;
 
-/// How much of each lot pays `source`'s own `cost`; none when it can't be
-/// paid yet.
+/// How much of each lot pays `source`'s own `cost`, `kept` mana last, and
+/// whether it takes any of that; none when it can't be paid yet.
 pub(crate) fn fund(
     source: &ObjectHandle,
     cost: &ManaCost,
     lots: &[Lot],
     reach: Reach,
-) -> Option<Used> {
+    kept: &Kept,
+) -> Option<(Used, bool)> {
     let mut due = cost.clone();
     let mut used = vec![];
     for (at, lot) in lots.iter().enumerate() {
@@ -281,7 +287,15 @@ pub(crate) fn fund(
         for (_, lot) in &free {
             have.entry(lot.color).or_default().add(&lot.amount);
         }
-        let mut need = spend(&due, &have)?;
+        let mut kept = kept.clone();
+        if reach == Reach::MadeFirst && !reserve {
+            // The payment may spend the reserve too.
+            for lot in lots.iter().filter(|lot| lot.free_reserve()) {
+                kept.make(lot.color, &lot.amount);
+            }
+        }
+        let mut need = spend_keeping(&due, &have, &kept)?;
+        let touched = kept.touched_by(&need, &have);
         let mut rows = vec![];
         for (at, lot) in free {
             if let Some(need) = need.get_mut(&lot.color) {
@@ -292,16 +306,21 @@ pub(crate) fn fund(
                 }
             }
         }
-        Some(rows)
+        Some((rows, touched))
     };
-    let rest = match reach {
+    let (rest, touched) = match reach {
         Reach::Made => pay(false, false),
-        Reach::MadeFirst => pay(false, false).or_else(|| pay(true, false)),
+        Reach::MadeFirst => {
+            let spare = |reserve| pay(reserve, false).filter(|(_, touched)| !touched);
+            (spare(false).or_else(|| spare(true)))
+                .or_else(|| pay(false, false))
+                .or_else(|| pay(true, false))
+        }
         Reach::Pool => pay(true, false),
         Reach::Any => pay(true, false).or_else(|| pay(true, true)),
-    };
-    used.extend(rest?);
-    Some(used)
+    }?;
+    used.extend(rest);
+    Some((used, touched))
 }
 
 /// The mana side of an auto-pay: what the seat's picks and the preview's
@@ -317,6 +336,20 @@ pub struct ManaRun {
     made: Vec<Lot>,
     /// The activated sources that may still wait for their own cost.
     waiting: Vec<ObjectHandle>,
+    /// How many sources the run has activated.
+    activated: usize,
+    /// How the preview's run paid each source's own cost.
+    owns: OwnCosts,
+}
+
+/// How a run pays its sources' own costs.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct OwnCosts {
+    /// By source: how many steps had run when it was paid, and the mana that
+    /// this left for the rest of the plan.
+    pub paid: Vec<(ObjectHandle, usize, Kept)>,
+    /// A source waits for later steps rather than take kept mana.
+    pub patient: bool,
 }
 
 impl ManaRun {
@@ -326,6 +359,7 @@ impl ManaRun {
             by_hand: staging.by_hand(),
             reserve,
             planned,
+            owns: staging.own_costs(),
             ..Self::unpicked(None)
         }
     }
@@ -338,12 +372,15 @@ impl ManaRun {
             planned: vec![],
             made: vec![],
             waiting: vec![],
+            activated: 0,
+            owns: OwnCosts::default(),
         }
     }
 
     /// The run activates `source` next.
     pub fn activated(&mut self, source: &ObjectHandle) {
         self.waiting.push(source.clone());
+        self.activated += 1;
     }
 
     /// A decision is open for the payment itself, or for `source`'s own
@@ -416,7 +453,13 @@ impl ManaRun {
                     (false, false) => Reach::Pool,
                     (false, true) => Reach::Any,
                 };
-                fund(source, cost, &lots, reach)?
+                let paid = self.owns.paid.iter().find(|(own, ..)| own == source);
+                let waits = paid.is_none_or(|(_, steps, _)| self.activated < *steps);
+                if self.owns.patient && waits && !last {
+                    return None;
+                }
+                let kept = paid.map(|(.., kept)| kept.clone()).unwrap_or_default();
+                fund(source, cost, &lots, reach, &kept)?.0
             }
             None => {
                 let own = |lot: &Lot| matches!(lot.pick, Some(For::Own(_)));

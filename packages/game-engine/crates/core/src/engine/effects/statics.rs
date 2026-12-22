@@ -1074,8 +1074,9 @@ fn chosen_target_in(
 }
 
 /// The active player, the permanents that untap in their untap step, and
-/// the limits over that set (CR 502.3).
-pub(in crate::engine) type UntapStepSet = Option<(PlayerId, Vec<ObjectId>, Vec<UntapLimit>)>;
+/// each limit over that set with its source (CR 502.3).
+pub(in crate::engine) type UntapStepSet =
+    Option<(PlayerId, Vec<ObjectId>, Vec<(ObjectId, UntapLimit)>)>;
 
 fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
     let Some(active) = txn.state.rules.active else {
@@ -1138,10 +1139,8 @@ fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
                     members.push(*object);
                 }
             }
-            limits.push(UntapLimit {
-                members,
-                maximum: maximum.clone(),
-            });
+            let maximum = maximum.clone();
+            limits.push((source.id, UntapLimit { members, maximum }));
         }
     }
     // CR 502.3: a Join untaps its permanents in the active player's step

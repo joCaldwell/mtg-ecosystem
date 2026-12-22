@@ -4,8 +4,8 @@ use super::*;
 use mtg_contracts::{
     CostCardZone, CostTerm, OptionalCostDeclaration,
     kir::{
-        Amount, ChoiceBy, EntryChoiceSpec, FaceDownEntry, KeywordAction, PlayAction, PlayCost,
-        PlayerExpr, Ref, SelectionZone, ZoneExpr,
+        Amount, ChoiceBy, CounterSelection, EntryChoiceSpec, FaceDownEntry, KeywordAction,
+        PlayAction, PlayCost, PlayerExpr, Ref, SelectionZone, ZoneExpr,
     },
 };
 use replacement::ReplacementChoice;
@@ -149,6 +149,101 @@ pub(super) fn fate(node: &Node) -> Option<VisiblePickFate> {
     moves_chosen(what, *var).then_some(fate)
 }
 
+/// CR 608.2c: what a keeping choice's instruction does to what is not chosen.
+pub(super) fn rest(node: &Node) -> Option<String> {
+    Some(match node.rest_verb()? {
+        Verb::Sacrifice { .. } => "The rest are sacrificed".into(),
+        Verb::Destroy { .. } => "The rest are destroyed".into(),
+        Verb::Move { to, .. } => format!("The rest: {}", destination(to)),
+        _ => return None,
+    })
+}
+
+/// CR 608.2c-d: "Untap up to 3 lands": how many of what your choice's own
+/// action takes, when the filter has words and the whole question fits. The
+/// words say "you" for the controller, so another player's choice has none.
+pub(super) fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
+    let Node::Choose {
+        var,
+        chooser: ChoiceBy::Decision { player },
+        domain:
+            ChoiceDomain::Objects {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+                ..
+            },
+        body,
+    } = node
+    else {
+        return None;
+    };
+    let (action, what) = match first_step(body).verb()? {
+        Verb::Untap { what } => ("Untap", what),
+        Verb::Tap { what } => ("Tap", what),
+        Verb::Destroy { what, .. } => ("Destroy", what),
+        Verb::Sacrifice { what, .. } => ("Sacrifice", what),
+        _ => return None,
+    };
+    if !player.is_you() || !moves_chosen(what, *var) {
+        return None;
+    }
+    let noun = object_noun(filter, "permanent")?;
+    Some(format!("{action} {}", noun.between(min, max)))
+        .filter(|words| words.chars().count() <= PROMPT_LIMIT)
+}
+
+/// CR 601.2d, 608.2d: "Divide 4 damage", "Divide 4 +1/+1 counters": the total
+/// and the one thing every share in `nodes` is.
+pub(super) fn divided<'a>(
+    nodes: impl IntoIterator<Item = &'a Node>,
+    shape: &Shape<Viewer>,
+) -> Option<String> {
+    let Shape::Distribute { total, .. } = shape else {
+        return None;
+    };
+    let shared = |amount: &Amount| {
+        matches!(
+            amount,
+            Amount::Share { .. }
+                | Amount::Var {
+                    of: Ref::DividedShare { .. }
+                }
+        )
+    };
+    let mut kinds = vec![];
+    for node in nodes {
+        mtg_contracts::kir::visit_verbs(node, &mut |verb| match verb {
+            Verb::Damage { hits, .. } if hits.iter().any(|hit| shared(&hit.amount)) => {
+                kinds.push(Some("damage".to_owned()));
+            }
+            Verb::PutCounters { parts } => kinds.extend(
+                (parts.iter().filter(|part| shared(&part.amount)))
+                    .map(|part| Some(counter_name(&part.counter))),
+            ),
+            Verb::TransferCounters {
+                counter, amount, ..
+            } if shared(amount) => kinds.push(match counter {
+                CounterSelection::Named(counter) => Some(counter_name(counter)),
+                CounterSelection::Chosen { .. } => None,
+            }),
+            _ => {}
+        });
+    }
+    kinds.dedup();
+    let [Some(kind)] = kinds.as_slice() else {
+        return None;
+    };
+    let plural = if *total == Quantity::from(1) { "" } else { "s" };
+    Some(match kind.as_str() {
+        "damage" => format!("Divide {total} damage"),
+        kind => format!("Divide {total} {kind} counter{plural}"),
+    })
+    .filter(|words| words.chars().count() <= PROMPT_LIMIT)
+}
+
 /// The choice's domain holds only permanents on the battlefield.
 fn from_battlefield(node: Option<&Node>) -> bool {
     matches!(
@@ -183,6 +278,47 @@ fn from_graveyard(node: Option<&Node>) -> bool {
         ),
         None => false,
     }
+}
+
+/// CR 601.2g-h: how many of a mana ability's picks may be objects the outer
+/// payment still needs, where that limits them.
+pub(super) fn outer_payment_limit(txn: &RulesTxn, frame: &Frame, shape: &Shape) -> Option<String> {
+    let Shape::Pick { rules, .. } = shape else {
+        return None;
+    };
+    let (Frame::ManaAbility { .. }, [JointRule::WeightAtLeast { min, .. }]) =
+        (frame, rules.as_slice())
+    else {
+        return None;
+    };
+    let mut most = Quantity::zero();
+    most.subtract(min);
+    let cast = txn.underlying_mana_frame(frame).ok()?.announcement()?;
+    let outer = if cast.origin.is_spell() {
+        "spell"
+    } else {
+        "ability"
+    };
+    let one = if most == 1.into() { "one" } else { "ones" };
+    Some(format!(
+        "At most {most} may be {one} the {outer} still needs"
+    ))
+}
+
+/// The owner of the one graveyard every offered card is in.
+pub(super) fn one_graveyard(txn: &RulesTxn, d: &Decision<Viewer>) -> Option<PlayerId> {
+    let mut owners = d.candidates.iter().map(|row| {
+        let Candidate::Object { object } = row else {
+            return None;
+        };
+        let id = txn.resolve_handle(d.player, object).ok()?;
+        match txn.current(id).ok()?.zone {
+            Zone::Graveyard { owner } => Some(owner),
+            _ => None,
+        }
+    });
+    let first = owners.next()??;
+    owners.all(|owner| owner == Some(first)).then_some(first)
 }
 
 type Selection = (&'static str, &'static str, &'static str);
@@ -429,7 +565,10 @@ pub(super) fn chosen<C: PartialEq>(
             }
             return (object_cost_name(&cost), "Tap", None);
         }
-        let count = if matches!(frame, Frame::ChosenObjectCost { .. }) {
+        let count = if matches!(
+            frame,
+            Frame::ChosenObjectCost { .. } | Frame::ManaAbility { .. }
+        ) {
             cost.locked_count().unwrap_or(1)
         } else {
             1
@@ -574,6 +713,26 @@ pub(super) fn arranging(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Opti
     Some(mover().unwrap_or_else(|| zone(*to).into()))
 }
 
+/// CR 614.12, 707.5: what an entry question is headed by: the entering card
+/// where it still is, only when it is face up and `viewer` may identify it.
+pub(super) fn entering(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<String> {
+    let Frame::ReplacementOrder { order } = frame else {
+        return None;
+    };
+    let request = order.request.as_ref()?;
+    let (ReplacementChoice::EntryCopy { .. } | ReplacementChoice::Entry { .. }) = &request.choice
+    else {
+        return None;
+    };
+    let id = request.object()?;
+    let entrant = identified_candidate_object(txn, viewer, id)?;
+    if entrant.face_down.is_some() || entrant.exiled_face_down.is_some() {
+        return None;
+    }
+    let handle = txn.handle_for(viewer, id).ok()?;
+    Some(object_candidate_text(txn, viewer, &handle, false))
+}
+
 /// CR 702.140c: the question where the resolving spell merges, naming the
 /// creature as `viewer` sees it.
 pub(super) fn merging(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<String> {
@@ -586,6 +745,7 @@ pub(super) fn merging(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option
     };
     let host = merge::merging(txn, frame).ok().flatten();
     let name = host
+        .filter(|(_, host)| identified_candidate_object(txn, viewer, *host).is_some())
         .and_then(|(_, host)| txn.handle_for(viewer, host).ok())
         .map(|host| object_candidate_text(txn, viewer, &host, false));
     let asked = name.and_then(|name| {
@@ -612,7 +772,14 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
             },
             "Choose",
         ),
-        Some(Arrange { .. }) => ("Order them, top card first", "Set order"),
+        // CR 731.3b: elsewhere the order is one of timestamps, with no top.
+        Some(Arrange { zone, .. }) => (
+            match zone {
+                Zone::Library { .. } | Zone::Graveyard { .. } => "Order them, top card first",
+                _ => "Order them",
+            },
+            "Set order",
+        ),
         Some(EntryCopy { .. }) => ("Choose what to copy", "Copy"),
         // CR 616.1: regeneration or a shield counter replaces the destroy.
         Some(Destroy { .. }) => ("Which effect replaces the destroy?", "Apply"),
@@ -825,14 +992,46 @@ fn object_prompt(verb: &str, n: u32, item: &str, another: bool) -> String {
 /// ("Exile a blue card"), or its plain noun when a condition has no words.
 /// A count is `None` until X is announced (CR 107.3a).
 fn object_cost_words(cost: &ChosenObjectCost, count: Option<u32>) -> String {
+    let words = Detail::ALL.map(|detail| object_cost_detail(cost, count, detail));
+    let fits = |words: &&String| words.chars().count() <= PROMPT_LIMIT;
+    words.iter().find(fits).unwrap_or(&words[0]).clone()
+}
+
+/// How much a tap cost says of what may pay it, longest first; every other
+/// cost says the same in each.
+#[derive(Clone, Copy, PartialEq)]
+enum Detail {
+    Controlled,
+    Untapped,
+    Bare,
+}
+
+impl Detail {
+    const ALL: [Self; 3] = [Self::Controlled, Self::Untapped, Self::Bare];
+}
+
+fn object_cost_detail(cost: &ChosenObjectCost, count: Option<u32>, detail: Detail) -> String {
     let (verb, _, item) = object_terms(cost, count == Some(1));
     let base = if cost.action.takes_permanents() {
         "permanent"
     } else {
         "card"
     };
-    let noun = object_noun(&cost.filter, base).unwrap_or_else(|| Noun::plain(&item));
-    format!("{verb} {}", noun.counted(count, cost.another))
+    let words = |filter: &Pred, item: &str| {
+        let noun = object_noun(filter, base).unwrap_or_else(|| Noun::plain(item));
+        format!("{verb} {}", noun.counted(count, cost.another))
+    };
+    if cost.action != ChosenCostAction::Tap || detail == Detail::Bare {
+        return words(&cost.filter, &item);
+    }
+    // CR 107.5, 701.26a: only an untapped permanent its payer controls.
+    let mut filter = cost.filter.clone();
+    filter.0.insert(0, Atom::Untapped);
+    let untapped = words(&filter, &format!("untapped {item}"));
+    match detail {
+        Detail::Controlled => format!("{untapped} you control"),
+        _ => untapped,
+    }
 }
 
 fn object_cost_name(cost: &ChosenObjectCost) -> String {
@@ -1745,7 +1944,7 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
 }
 
 /// CR 602.1a: the full printed cost, before choices, modifiers or payment subjects.
-fn activation_cost(ability: &mtg_contracts::ActivatedAbility) -> String {
+fn activation_cost(ability: &mtg_contracts::ActivatedAbility, tap: Detail) -> String {
     let mut mana = "{X}".repeat(usize::from(ability.x_mana));
     let mut words = Vec::new();
     for term in &ability.cost.0 {
@@ -1769,6 +1968,11 @@ fn activation_cost(ability: &mtg_contracts::ActivatedAbility) -> String {
                 // Not an admitted activation life cost.
                 _ => "Pay life".into(),
             }),
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(cost),
+            } if cost.action == ChosenCostAction::Tap && cost.minimum_power.is_none() => {
+                words.push(object_cost_detail(cost, cost.fixed_count(), tap));
+            }
             term => words.extend(cost_term_words(term)),
         }
     }
@@ -1932,11 +2136,38 @@ pub(in crate::engine::decision_context) fn activation(
     {
         return text.into();
     }
-    let cost = activation_cost(ability);
-    let limit = if cost.is_empty() {
-        ACTIVATION_LABEL_LIMIT
+    // The cost never takes the room for what the ability does.
+    let [bare, longer @ ..] = [Detail::Bare, Detail::Controlled, Detail::Untapped].map(|tap| {
+        activation_words(
+            ability,
+            activation_cost(ability, tap),
+            ACTIVATION_LABEL_LIMIT,
+        )
+    });
+    let (cost, effect) = longer
+        .into_iter()
+        .find(|(cost, effect)| {
+            *effect == bare.1
+                && cost.chars().count() + effect.chars().count() + 2 <= ACTIVATION_LABEL_LIMIT
+        })
+        .unwrap_or(bare);
+    if cost.is_empty() {
+        effect
     } else {
-        ACTIVATION_LABEL_LIMIT.saturating_sub(cost.chars().count() + 2)
+        format!("{cost}: {effect}")
+    }
+}
+
+/// An activation's cost, and its effect in the words the cost leaves room for.
+fn activation_words(
+    ability: &mtg_contracts::ActivatedAbility,
+    cost: String,
+    most: usize,
+) -> (String, String) {
+    let limit = if cost.is_empty() {
+        most
+    } else {
+        most.saturating_sub(cost.chars().count() + 2)
     };
     let effect = if ability.modal.is_some() {
         "Choose modes".into()
@@ -1950,9 +2181,5 @@ pub(in crate::engine::decision_context) fn activation(
     } else {
         "Activate ability".into()
     };
-    if cost.is_empty() {
-        effect
-    } else {
-        format!("{cost}: {effect}")
-    }
+    (cost, effect)
 }
