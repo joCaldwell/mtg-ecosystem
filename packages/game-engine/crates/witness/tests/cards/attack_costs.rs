@@ -1,6 +1,6 @@
 //! CR 106.4, 508.1d/f-k, 509.1d-g, 601.2f, 734.1: attack & block declaration costs and reversals.
 use mtg_core::testkit::*;
-use mtg_witness::{exec, record as r7, run, run_cases, setup};
+use mtg_witness::{check, exec, record as r7, run, run_cases, setup};
 
 const ANNEX: &str = r7!("9a1fbe72-4a17-42be-8e23-d7d30a5e59c1");
 const ARCHANGEL: &str = r7!("ff5caed4-0276-476d-8fae-edae2536df7f");
@@ -17,6 +17,10 @@ const LIVING_LANDS: &str = r7!("8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d");
 const HOODED_BRAWLER: &str = r7!("4e40a68a-5e0c-4f4f-9757-02f8139797e2");
 const TRUEHEART_TWINS: &str = r7!("5d3be0d2-0940-4904-9f12-de592c990bdb");
 const GLORYBRINGER: &str = r7!("b75c3902-633e-4d24-acde-d7a9cc8f466e");
+const EMPERION: &str = r7!("bcd2f70c-36c2-44b2-9d4b-1000e9bb62b6");
+const MIND_CONTROL: &str = r7!("5912546a-acc2-448c-b042-64bdac5ec129");
+const THRULL_CHAMPION: &str = r7!("728f0a3f-722d-4936-ade8-31883499f56d");
+const PHYREXIAN_ALTAR: &str = r7!("8d02b297-97c4-4379-9862-0a462400f66f");
 
 fn attacking(g: &Game) -> Vec<ObjectId> {
     g.state.rules.combat.iter().map(|a| a.attacker).collect()
@@ -124,6 +128,13 @@ fn prices_from_an_instruction_and_for_one_creature() {
             "life 1=40; tap 6=y",
         ),
         (
+            "what gave control of a blocker is sacrificed for the price's mana: the other block stands",
+            &[THRULL_CHAMPION, PHYREXIAN_ALTAR, WAR_CADENCE],
+            "any; 1B Thrull Champion; 2B Thrull Champion; 1B Grizzly Bears*2; 1B Phyrexian Altar; 1B Mountain; 0B War Cadence; 0B Mountain*2; 0B Grizzly Bears*2; libs Island*8",
+            "to_main 1; use 0 t=1; to_main 0; use 6 x=1 pay=7,8; atk 9->1,10->1; blk 1->9,2->10; mana 4; pickc 0; col R; req; recover; mana 5; finish; to PostcombatMain",
+            "ctrl 1=2; zone 2=G1; zone 10=G0; life 1=38",
+        ),
+        (
             "the price ends as its creator's next turn begins",
             &[FORBIDDING_SPIRIT],
             "any; 0H Forbidding Spirit; 0B Plains*3; 1B Grizzly Bears; 1B Plains*2; 2B Grizzly Bears; libs Island*8",
@@ -196,21 +207,37 @@ fn exerting_attackers() {
     ]);
 }
 
-/// CR 800.4a: the exerted creature leaves with its owner as the mana is
-/// allocated, so the cost can't be paid and the declaration starts over.
+/// CR 119.8, 734.1, 800.4a: a player leaves as the mana is allocated, so the
+/// cost can't be paid and the declaration starts over. The exerted creature
+/// leaves with its owner, or Platinum Emperion returns to the payer.
 #[test]
-fn an_exerted_creature_leaves_during_payment() {
-    let mut g = setup(
-        &[HOODED_BRAWLER, PROPAGANDA],
-        "any; 1>0B Hooded Brawler; 0B Plains*2; 2B Propaganda; libs Island*8",
-    );
-    exec(&mut g, "atk 0->2; pickc 0; mana 1; mana 2");
-    let pay = PayAnswer::Finish {
-        undo_on_failure: true,
-    };
-    let d = g.req();
-    g.reply(&d, Answer::Pay { pay });
-    exec(&mut g, "req; concede 1; recover");
-    g.complete_test_mana();
-    exec(&mut g, "req; chk reason=Attackers; chk tap 1=n");
+fn a_departure_during_payment_makes_the_cost_unpayable() {
+    for (cards, board, declare, leave, expect) in [
+        (
+            &[HOODED_BRAWLER, PROPAGANDA][..],
+            "any; 1>0B Hooded Brawler; 0B Plains*2; 2B Propaganda; libs Island*8",
+            "atk 0->2; pickc 0; mana 1; mana 2",
+            "concede 1",
+            "reason=Attackers; tap 1=n",
+        ),
+        (
+            &[ANNEX, PROPAGANDA, EMPERION, MIND_CONTROL],
+            "any; 0B Grizzly Bears; 0B Island*2; 0B Mountain*2; 2B Norn's Annex; 2B Propaganda; 0B Platinum Emperion; 3H Mind Control; 3B Island*5; libs Island*8",
+            "to_main 3; play 8 t=7 pay=9,10,11,12,13; to_main 0; atk 0->2; hyb life; mana 1; mana 2; mana 3; mana 4",
+            "concede 3",
+            "reason=Attackers; tap 0=n; tap 1=n; life 0=40",
+        ),
+    ] {
+        let mut g = setup(cards, board);
+        exec(&mut g, declare);
+        let pay = PayAnswer::Finish {
+            undo_on_failure: true,
+        };
+        let d = g.req();
+        g.reply(&d, Answer::Pay { pay });
+        exec(&mut g, &format!("req; {leave}; recover"));
+        g.complete_test_mana();
+        exec(&mut g, "req");
+        check(&g, expect);
+    }
 }
