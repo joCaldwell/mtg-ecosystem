@@ -297,7 +297,7 @@ fn validate_characteristic_identity(
     // battlefield Room can have.
     if lock.is_none()
         && zone == Zone::Battlefield
-        && txn.copiable_values(view)?.definition.room.is_some()
+        && txn.copiable_values(view)?.room(txn)?.is_some()
     {
         let mut result = Err("captured Room facts match no lock state".to_owned());
         for lock in crate::engine::rooms::LockState::ALL {

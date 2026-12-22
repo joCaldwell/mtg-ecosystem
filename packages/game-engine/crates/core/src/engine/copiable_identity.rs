@@ -523,25 +523,25 @@ impl<'d> CopiableValues<'d, '_> {
         self.lock
     }
 
-    /// CR 709.5, 731.2a: the whole card and lock state of the battlefield Room
+    /// CR 709.5, 731.2a: the whole card, and the lock state if kept, of the Room
     /// that gives these values, itself or on top of a merged permanent.
     pub(super) fn room<'t: 'd>(
         &self,
         txn: &'t RulesTxn,
-    ) -> Result<Option<(&'d Definition, rooms::LockState)>, String> {
+    ) -> Result<Option<(&'d Definition, Option<rooms::LockState>)>, String> {
         let (root, lock) = match self.merged.and_then(MergedDefinition::top) {
             Some(key) => (definition(txn, key.card)?, key.lock),
             None => (self.definition, self.lock),
         };
-        Ok(lock.map(|lock| (root, lock)))
+        Ok(root.room.is_some().then_some((root, lock)))
     }
 
     /// CR 201.2, 707.2: the names these values give a permanent, whatever its
     /// own card's layout.
     fn names<'t: 'd>(&self, txn: &'t RulesTxn) -> Result<Vec<&'d str>, String> {
         let mut names = match self.room(txn)? {
-            Some((root, lock)) => lock.names(root),
-            None => vec![self.current()?.name.as_str()],
+            Some((root, Some(lock))) => lock.names(root),
+            _ => vec![self.current()?.name.as_str()],
         };
         names.retain(|name| !name.is_empty());
         Ok(names)

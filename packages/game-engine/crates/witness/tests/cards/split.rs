@@ -91,12 +91,12 @@ fn rooms() {
     // CR 707.2, 709.5, 731.2a: copied or merged over, a Room loses its doors' names.
     let mut g = setup(
         &cards,
-        "any; 0B Opalescence; 0B Glorious Anthem; 0B Glassworks; 0H! Glassworks; 0H Insatiable Hemophage*3; 0B Shameless Charlatan; 0B Grizzly Bears; 0B Swamp*9; 0B Island*6; 0B Mountain*8; 0H Copy Enchantment; 0H Insatiable Hemophage; 0B Island*3; 0B Swamp*3; 0B Mountain*5",
+        "any; 0B Opalescence; 0B Glorious Anthem; 0B Glassworks; 0H! Glassworks; 0H Insatiable Hemophage*3; 0B Shameless Charlatan; 0B Grizzly Bears; 0B Swamp*9; 0B Island*6; 0B Mountain*8; 0H Copy Enchantment; 0H Insatiable Hemophage; 0B Island*3; 0B Swamp*3; 0B Mountain*5; 0H Murder; 0B Swamp*3",
     );
     let merge = |c, t, pay, i| {
         format!("cast {c}; add_cost mutate; t {t}; pay {pay}; choice; inst {i}; settle_order")
     };
-    let copy = "act_grant 3; t 8; pay 18..=20; settle".into();
+    let copy = "play 45 t=32 pay=46..=48 prio; choice; order 0,1; settle; act_grant 3; t 8; pay 18..=20; settle".into();
     let open = "cast_back 3; pay 24..=28; settle; unlock_left 3; pay 29..=31; settle";
     exec(&mut g, open);
     let copied = "play 32 pay=34..=36 prio; choice; pickc 2; settle; unlock_right 32; pay 40..=44";
