@@ -161,10 +161,9 @@ pub fn check(g: &Game, expected: &str) {
 fn declaration(g: &Game, d: &Decision<Rules>, pairs: &str) -> Answer {
     let pairs = items(pairs).filter_map(|pair| pair.split_once("->"));
     let pairs = pairs.map(|(card, to)| (resolve_obj(g, card), to));
-    if d.reason == Reason::Attackers {
-        d.attack(pairs.map(|(a, s)| (a, PlayerId(parse_u8(s)))).collect())
-    } else {
-        d.block(pairs.map(|(b, a)| (b, resolve_obj(g, a))).collect())
+    match d.reason {
+        Reason::Attackers => d.attack(pairs.map(|(a, s)| (a, PlayerId(parse_u8(s)))).collect()),
+        _ => d.block(pairs.map(|(b, a)| (b, resolve_obj(g, a))).collect()),
     }
 }
 
@@ -1016,10 +1015,9 @@ fn run_cmd(g: &mut Game, raw: &str) {
             };
             assert_restorable(g);
             let answer = declaration(g, &d, rest);
-            if cmd == "refuse" {
-                assert!(g.respond(d.player, d.id, answer).is_err(), "legal: {rest}");
-            } else {
-                g.reply(&d, answer);
+            match cmd {
+                "refuse" => assert!(g.respond(d.player, d.id, answer).is_err(), "legal: {rest}"),
+                _ => g.reply(&d, answer),
             }
         }
         "dmg_dist" => {

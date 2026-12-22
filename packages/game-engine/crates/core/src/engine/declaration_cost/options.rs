@@ -57,10 +57,28 @@ fn offering_ability(txn: &RulesTxn, object: ObjectId) -> Result<u32, String> {
     u32::try_from(index).map_err(|_| "static ability index limit".into())
 }
 
+/// The offers still open: a player who leaves takes their creatures along
+/// (CR 800.4a), even while the attacking player chooses.
+fn open<'a>(
+    txn: &'a RulesTxn,
+    payment: &'a DeclarationPayment,
+) -> impl Iterator<Item = &'a AttackOffer> {
+    let offers = payment.offers.iter();
+    offers.filter(|offer| controlled(txn, payment, offer))
+}
+
+/// Whether the question is moot: every creature that offered a cost left.
+pub(super) fn moot(txn: &RulesTxn, payment: &DeclarationPayment) -> bool {
+    payment.stage == DeclarationPaymentStage::Options && open(txn, payment).next().is_none()
+}
+
+fn controlled(txn: &RulesTxn, payment: &DeclarationPayment, offer: &AttackOffer) -> bool {
+    txn.current(offer.object)
+        .is_ok_and(|o| o.present_on_battlefield() && o.controller == payment.player)
+}
+
 pub(super) fn request(txn: &RulesTxn, payment: &DeclarationPayment) -> Decision<Rules> {
-    let offered: Vec<_> = payment
-        .offers
-        .iter()
+    let offered: Vec<_> = open(txn, payment)
         .map(|offer| Candidate::Object {
             object: offer.object,
         })
@@ -78,10 +96,8 @@ pub(super) fn request(txn: &RulesTxn, payment: &DeclarationPayment) -> Decision<
 /// CR 508.1j, 601.2h: the exerted creatures, unless one of them left or
 /// changed controller during the mana window: a cost can't be partly paid.
 pub(super) fn exertable(txn: &RulesTxn, payment: &DeclarationPayment) -> bool {
-    payment.exerted.iter().all(|offer| {
-        txn.current(offer.object)
-            .is_ok_and(|o| o.present_on_battlefield() && o.controller == payment.player)
-    })
+    let mut exerted = payment.exerted.iter();
+    exerted.all(|offer| controlled(txn, payment, offer))
 }
 
 /// CR 508.1j: exert each creature chosen for it, as the declaration commits.
@@ -154,27 +170,20 @@ fn apply_paid_action(
     })
 }
 
-/// Snapshot invariant: the offers are those the locked attackers make, and
-/// only offered creatures are exerted.
-pub(super) fn valid(txn: &RulesTxn, payment: &DeclarationPayment) -> Result<bool, String> {
+/// Snapshot invariant: declared attackers make the offers, and only offered
+/// creatures are exerted, once the player has chosen. The offers stay as
+/// locked: a departure or a mana ability may change what the attackers have.
+pub(super) fn valid(payment: &DeclarationPayment) -> bool {
     let LockedDeclaration::Attack { attacks, .. } = &payment.declaration else {
-        return Ok(payment.offers.is_empty() && payment.exerted.is_empty());
+        return payment.offers.is_empty() && payment.exerted.is_empty();
     };
+    let choosing = payment.stage == DeclarationPaymentStage::Options;
+    let mut declared = attacks.iter();
     let mut offered = payment.offers.iter();
-    Ok(match payment.stage {
-        DeclarationPaymentStage::Options => {
-            payment.exerted.is_empty()
-                && !payment.offers.is_empty()
-                && offers(txn, attacks, &[])? == payment.offers
-        }
-        // CR 508.1i: a mana ability may have changed what they offer.
-        _ => {
-            let mut declared = attacks.iter();
-            payment.exerted.iter().all(|e| offered.any(|o| o == e))
-                && payment
-                    .offers
-                    .iter()
-                    .all(|o| declared.any(|(attacker, ..)| *attacker == o.object))
-        }
-    })
+    (!choosing || payment.exerted.is_empty() && !payment.offers.is_empty())
+        && payment.exerted.iter().all(|e| offered.any(|o| o == e))
+        && payment
+            .offers
+            .iter()
+            .all(|o| declared.any(|(attacker, ..)| *attacker == o.object))
 }

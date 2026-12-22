@@ -116,6 +116,13 @@ fn prices_from_an_instruction_and_for_one_creature() {
             "blocks 5=4",
         ),
         (
+            "a blocker that leaves with its owner while its price is paid",
+            &[WAR_CADENCE],
+            "any; 0B War Cadence; 0B Mountain*3; 0B Grizzly Bears; 2>1B Grizzly Bears; 1B Plains*2; libs Island*8",
+            "use 0 x=2 pay=1,2,3; atk 4->1; blk 5->4; req; concede 2; recover; pay 6,7; to PostcombatMain",
+            "life 1=38",
+        ),
+        (
             "the price ends as its creator's next turn begins",
             &[FORBIDDING_SPIRIT],
             "any; 0H Forbidding Spirit; 0B Plains*3; 1B Grizzly Bears; 1B Plains*2; 2B Grizzly Bears; libs Island*8",
@@ -170,6 +177,20 @@ fn exerting_attackers() {
             "any; 0B Trueheart Twins; 0B Glorybringer; 1B Grizzly Bears; libs Island*8",
             "atk 0->1,1->1; pickc 0,1; to_choice; t 2; settle",
             "pt 0=6/4; pt 1=6/4; zone 2=G1",
+        ),
+        (
+            "an offered creature leaves with its owner during the question",
+            &[HOODED_BRAWLER],
+            "any; 1>0B Hooded Brawler; 0B Hooded Brawler; libs Island*8",
+            "atk 0->2,1->2; req; concede 1; req; chk offer_objs=1; recover; pickc 1; settle",
+            "pt 1=5/4",
+        ),
+        (
+            "and the only one: the question ends",
+            &[HOODED_BRAWLER],
+            "any; 1>0B Hooded Brawler; 0B Grizzly Bears; libs Island*8",
+            "atk 0->2,1->2; req; concede 1; recover; to PostcombatMain",
+            "life 2=38; tap 1=y",
         ),
     ]);
 }

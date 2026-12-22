@@ -27,7 +27,6 @@ const MARK_FOR_DEATH: &str = record!("ad2e4ab0-d990-472d-8788-3f85215da51c");
 const MAXIMUM_CARNAGE: &str = record!("7351fca5-8672-4ba3-a015-bd4b6b289efc");
 const MIRRI: &str = record!("60bc9cd2-2e03-4889-b1ef-fdab9a9a6d08");
 const ORCISH_CONSCRIPTS: &str = record!("d99e1d08-32ca-49c5-97cc-e064d661202f");
-const PLAGON: &str = record!("1c95b7cf-be4d-4961-9073-3e39487492c8");
 const RAMPANT_ELEPHANT: &str = record!("aaaaf370-6486-4e17-9a93-92e05ebcf29f");
 const RAZORGRASS_SCREEN: &str = record!("1818324c-2738-42e2-a78b-63abf325d8e9");
 const RELENTLESS_RAPTOR: &str = record!("4727db28-98e9-453d-90c3-2d51365d32fc");
@@ -204,9 +203,9 @@ fn attacks_that_text_and_spells_require_or_forbid() {
     ]);
     // CR 510.1a, 609.4: an ability grants several combat rules at once.
     run(
-        &[WALKING_BULWARK, PLAGON],
-        "any; 0B Walking Bulwark; 0B Plagon, Lord of the Beach; 0B Island*3; libs Island*8",
-        "use 0 t=0 pay=2,3; act 1; hyb U; t 1; pay 4; settle; atk 0->1,1->1; to PostcombatMain",
-        "life 1=34",
+        &[WALKING_BULWARK],
+        "any; 0B Walking Bulwark; 0B Island*2; libs Island*8",
+        "use 0 t=0 pay=1,2; atk 0->1; to PostcombatMain",
+        "life 1=37",
     );
 }

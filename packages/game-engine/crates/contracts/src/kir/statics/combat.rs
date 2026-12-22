@@ -492,10 +492,14 @@ impl Pred {
 
     pub(in crate::kir) fn whole_declaration(&self) -> bool {
         self.only_creatures()
-            && self
-                .0
-                .iter()
-                .all(|atom| matches!(atom, Atom::Type { .. } | Atom::ControlledBy { .. }))
+            && self.0.iter().all(|atom| {
+                matches!(
+                    atom,
+                    Atom::Type {
+                        kind: CardKind::Creature
+                    } | Atom::ControlledBy { .. }
+                )
+            })
     }
 }
 

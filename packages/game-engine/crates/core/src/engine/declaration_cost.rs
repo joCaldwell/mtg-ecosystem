@@ -199,6 +199,11 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn declaration_options_moot(&self, payment: &DeclarationPayment) -> bool {
+        options::moot(self, payment)
+    }
+
+    #[inline]
     pub(super) fn declaration_payment_request(
         &self,
         payment: &DeclarationPayment,
@@ -676,11 +681,30 @@ fn abandon_declaration_payment(
     resume_declaration(txn, payment, false)
 }
 
+/// CR 508.1g-h: lock the optional costs `picked`, then the total cost.
+fn choose_options(
+    txn: &mut RulesTxn,
+    mut payment: DeclarationPayment,
+    picked: &[ObjectId],
+) -> Result<(), String> {
+    let exerted = payment.offers.iter().copied();
+    payment.exerted = exerted.filter(|o| picked.contains(&o.object)).collect();
+    payment.stage = payment.priced_stage();
+    if payment.cost.is_free() {
+        return finish_declaration(txn, payment, vec![]);
+    }
+    txn.rules_mut().frame = Frame::DeclarationPayment { payment };
+    Ok(())
+}
+
 fn declaration_payment_step(
     txn: &mut RulesTxn,
     mut payment: DeclarationPayment,
 ) -> Result<(), String> {
     use DeclarationPaymentStage as Stage;
+    if options::moot(txn, &payment) {
+        return choose_options(txn, payment, &[]);
+    }
     let input = txn
         .rules_mut()
         .pending
@@ -691,15 +715,7 @@ fn declaration_payment_step(
         return Err("declaration payment input from another player".into());
     }
     match (&input.answer, payment.stage) {
-        (_, Stage::Options) => {
-            let picked = input.objects()?;
-            let exerted = payment.offers.iter().copied();
-            payment.exerted = exerted.filter(|o| picked.contains(&o.object)).collect();
-            payment.stage = payment.priced_stage();
-            if payment.cost.is_free() {
-                return finish_declaration(txn, payment, vec![]);
-            }
-        }
+        (_, Stage::Options) => return choose_options(txn, payment, &input.objects()?),
         (_, Stage::Hybrid) => {
             payment.hybrid = input.hybrid_colors(&payment.cost.hybrid_mana)?;
             stack_costs::validate_hybrid_choice(&payment.cost.hybrid_mana, &payment.hybrid)?;
@@ -776,7 +792,7 @@ fn validate_declaration_payment(
         || !txn.is_live(payment.player)
         || !announced
         || (payment.cost.is_free() && payment.stage != Stage::Options)
-        || !options::valid(txn, payment)?
+        || !options::valid(payment)
         || payment.cost.mana.generic.is_negative()
         || symbols.len() > ManaCost::MAX_REPEATED_COLORED
         || !symbols.iter().all(ColorHybridSymbol::is_phyrexian)
@@ -828,11 +844,20 @@ fn validate_declaration_payment(
             {
                 return Err("block payment seat invariant".into());
             }
+            // CR 800.4a: a player who leaves takes their creatures along, and
+            // the price stays locked (CR 509.1d).
+            let left = |object: ObjectId| {
+                let owner = txn.card_owner(object.card);
+                owner.is_some_and(|owner| !txn.is_live(owner))
+            };
+            let mut seats = txn.state.rules.original_seating.iter();
+            let all_live = seats.all(|seat| txn.is_live(*seat));
             let mut seen = BTreeSet::new();
             for &(blocker, attacker) in blocks {
-                let controlled = txn
-                    .current(blocker)
-                    .is_ok_and(|o| o.zone == Zone::Battlefield && o.controller == payment.player)
+                let controlled = left(blocker)
+                    || txn.current(blocker).is_ok_and(|o| {
+                        o.zone == Zone::Battlefield && o.controller == payment.player
+                    })
                     || payment.receipts.iter().any(|r| {
                         r.sacrificed
                             && r.source.object == blocker
@@ -840,12 +865,13 @@ fn validate_declaration_payment(
                     });
                 if !seen.insert((blocker, attacker))
                     || !controlled
-                    || !txn
-                        .state
-                        .rules
-                        .combat
-                        .iter()
-                        .any(|a| a.attacker == attacker && a.defender == payment.player)
+                    || !left(attacker)
+                        && !txn
+                            .state
+                            .rules
+                            .combat
+                            .iter()
+                            .any(|a| a.attacker == attacker && a.defender == payment.player)
                 {
                     return Err("block payment declaration invariant".into());
                 }
@@ -853,6 +879,7 @@ fn validate_declaration_payment(
             // CR 509.1d: do not reprice after a mana ability has changed
             // the board. Accepted-input replay authenticates the locked cost.
             if payment.receipts.is_empty()
+                && all_live
                 && matches!(txn.state.rules.frame, Frame::DeclarationPayment { .. })
                 && block_cost(txn, blocks)? != payment.cost
             {
