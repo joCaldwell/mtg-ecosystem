@@ -129,8 +129,9 @@ const askFaceDown = (s: Subject, reason: string): Answer => s.obj?.token ? {
   fixes: [{ label: "Turn face up", act: { type: "face-down", ids: [s.obj.id], face_down: false } }, bury(s)],
 } : ({
   // Said once: the playtest keeps it on the card.
-  reason, ask: "Choose how", fixes: FACE_DOWN_KINDS.map(({ kind, label }) => ({ label, act: { type: "face-down", ids: [s.id!], face_down: true, kind } })),
+  reason, ask: "Choose how", fixes: turnedDown(s.id!),
 });
+const turnedDown = (id: string): Fix[] => FACE_DOWN_KINDS.map(({ kind, label }) => ({ label, act: { type: "face-down", ids: [id], face_down: true, kind } }));
 /** The engine's question about a remembered choice, and its answers. A new kind
  * of question or answer fails the typecheck in these two. */
 function asked(ask: Choice): { reason: string; ask: string; answers: Remembered[] } {
@@ -454,6 +455,14 @@ export function tableRow(view: PlaytestView): FixRow | null {
   }
   return others.length <= 3 ? null : { key: "crowded", title: "This table", reason: "A game has at most three opponents.", ask: "Remove one",
     fixes: others.map((seat) => ({ label: seatName(view, seat), act: { type: "out", seat } })) };
+}
+/** Each card that says how it was turned face down: `now` is its place in `fixes`. */
+export function faceDownSaid(view: PlaytestView, choices: BoardChoices): { id: string; name: string; from?: Owner; now: number; fixes: Fix[] }[] {
+  const f = view.session.frame, name = nameIn(view);
+  return f.zones.battlefield.flatMap((top) => [top, ...(f.objects[top]!.covered ?? [])]).flatMap((id) => {
+    const now = FACE_DOWN_KINDS.findIndex(({ kind }) => kind === f.objects[id]!.face_down_kind);
+    return now < 0 || leftOut(f, choices, id) ? [] : [{ id, name: name(id), ...ownerOf(view, choices, id), now, fixes: turnedDown(id) }];
+  });
 }
 /** What the player settled for this game alone, each with its way back. */
 export function settled(view: PlaytestView, choices: BoardChoices): { id: string; name: string; from?: Owner; what: string; undo: (choices: BoardChoices) => BoardChoices }[] {

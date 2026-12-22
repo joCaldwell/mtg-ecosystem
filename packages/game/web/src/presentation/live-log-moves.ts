@@ -374,7 +374,8 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
         else leads(to.owner, 'graveyard', to, ` went to the graveyard${words}`, ...why);
         break;
       case 'exile':
-        if (source === 'library' && !why.length) lines.group(to.owner, 'Exiled', to, { after: [' from the library'], what: 'exiled' });
+        // CR 406.3: a face-down card reads by its name to a seat core lets look at it.
+        if (source === 'library' && !why.length) lines.group(to.owner, 'Exiled', to.face_down && to.oracle_id ? { oracle_id: to.oracle_id } : to, { after: [' from the library'], what: 'exiled' });
         else lines.group(to.owner, ` was exiled${source && source !== 'battlefield' ? words : ''}`, to, { after: why, subject: true, what: 'exiled' });
         break;
       case 'hand':

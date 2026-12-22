@@ -427,6 +427,7 @@ fn plan(
                 offer: None,
                 handle: &object.handle,
                 land: false,
+                creature: payer.creature,
                 taps: true,
                 sacrifices: false,
                 scoped: true,
@@ -490,6 +491,7 @@ fn plan(
         taps: tapped.clone(),
         chosen: vec![],
         careful: false,
+        by_class: false,
     };
     let start = planner.save();
     let Some(first) = attempt(&mut planner, payment, &offered, work)? else {
@@ -728,7 +730,10 @@ impl Planner<'_> {
 /// With no `first` that the viewer's life covers, the others are tried again
 /// without the options that cost life, and there may be no plan.
 /// Every other plan shares one more allowance of work; when that runs out,
-/// the best so far stands.
+/// the best so far stands. A wide board uses it all up, so each pass first
+/// makes one plan that takes sources by creature class. That plan has its own
+/// allowance and is only compared at the end: the search goes on from its best
+/// plan, and from this one it can end at a worse plan.
 fn spare(
     mut planner: Planner<'_>,
     payment: &Payment<'_>,
@@ -737,6 +742,7 @@ fn spare(
     first: Option<Found>,
 ) -> Option<Found> {
     let mut best = first;
+    let mut by_class = None::<Found>;
     if (best.as_ref()).is_some_and(|best| best.score == Score::default()) {
         return best;
     }
@@ -744,13 +750,16 @@ fn spare(
         remaining: Some(MAX_STEPS),
     };
     planner.careful = true;
-    let mut without = |planner: &mut Planner<'_>, out: &BTreeSet<usize>| {
+    let mut class_work = Work {
+        remaining: Some(MAX_STEPS),
+    };
+    let without = |planner: &mut Planner<'_>, out: &BTreeSet<usize>, work: &mut Work| {
         work.charge(planner.used.len() + out.len())?;
         planner.restore(start.clone());
         for &index in out {
             planner.used[index] = true;
         }
-        let Some(found) = attempt(planner, payment, offers, &mut work)? else {
+        let Some(found) = attempt(planner, payment, offers, work)? else {
             return Some(None);
         };
         Some(life_covers(payment, offers, &found.plan)?.then_some(found))
@@ -769,7 +778,7 @@ fn spare(
     } else {
         &[true, false]
     };
-    for &life in passes {
+    'search: for &life in passes {
         if !life {
             let free = |source: &Source<'_>| {
                 (source.offer).is_none_or(|(option, _)| {
@@ -779,9 +788,15 @@ fn spare(
             // This moves the indexes in `chosen`, so `start` must hold none.
             planner.sources.retain(free);
         }
+        if !creatures.is_empty() {
+            planner.by_class = true;
+            let found = without(&mut planner, &BTreeSet::new(), &mut class_work);
+            planner.by_class = false;
+            by_class = (by_class.into_iter().chain(found.flatten())).min_by_key(|plan| plan.score);
+        }
         for out in &outs {
-            let Some(found) = without(&mut planner, out) else {
-                return best;
+            let Some(found) = without(&mut planner, out, &mut work) else {
+                break 'search;
             };
             let better = |found: &Found| best.as_ref().is_none_or(|best| found.score < best.score);
             if let Some(found) = found.filter(better) {
@@ -798,15 +813,15 @@ fn spare(
             tried.insert(next);
             let mut out = left_out.clone();
             out.insert(next);
-            let Some(found) = without(&mut planner, &out) else {
-                return best;
+            let Some(found) = without(&mut planner, &out, &mut work) else {
+                break 'search;
             };
             if let Some(found) = found.filter(|found| found.score <= score) {
                 (best, left_out) = (Some(found), out);
             }
         }
     }
-    best
+    (best.into_iter().chain(by_class)).min_by_key(|plan| plan.score)
 }
 
 /// The life and damage that one offered option of `source` costs. `None`
@@ -1196,6 +1211,7 @@ fn source<'a>(
                     offer: Some((option, output)),
                     handle: &object.handle,
                     land,
+                    creature: offer.creature,
                     taps: true,
                     sacrifices,
                     scoped: offered.restricted,
