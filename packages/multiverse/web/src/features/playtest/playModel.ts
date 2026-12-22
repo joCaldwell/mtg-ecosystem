@@ -63,12 +63,13 @@ const FACE_DOWN_STATS = { power: "2", toughness: "2" };
 /** A copy of a face-down permanent copies only its 2/2 values (CR 707.2,
  * 708.2a), so it has no name. */
 const NAMELESS = "Nameless 2/2";
-/** The name of what a permanent plays as: the card it copies (CR 707.2), or its own. */
-export const playedName = (cards: PlaytestView["session"]["cards"], obj: TableObject): string => faceOf(playedCard(cards, obj), obj.face).name || NAMELESS;
+/** The face and name of what a permanent plays as: the card it copies (CR 707.2), or its own. */
+export const playedFace = (cards: PlaytestView["session"]["cards"], obj: TableObject) => faceOf(playedCard(cards, obj), obj.face);
+export const playedName = (cards: PlaytestView["session"]["cards"], obj: TableObject): string => playedFace(cards, obj).name || NAMELESS;
 const copyOf = (cards: PlaytestView["session"]["cards"], obj: TableObject): PlayBadge | null => {
   if (obj.copied === undefined) return null;
   const named = playedName(cards, obj);
-  return { key: "copy", short: "Copy of", named, label: `Copy of ${named}` };
+  return { key: "copy", short: "Copy", named: `of ${named}`, label: `Copy of ${named}` };
 };
 
 /** The name other players can use for each battlefield object: a face-down
@@ -268,8 +269,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const down = onField && obj.face_down;
     const faces = down ? null : shownFaces(tc, obj);
     // A Room's doors locked by hand (CR 709.5), the same mark as live.
-    const doors = onField && !down && obj.locked && tc?.faces.length === 2
-      ? tc.faces.map((face, i): PlayDoor => ({ name: face.name, locked: obj.locked!.includes(i ? "right" : "left"), ...(face.mana_cost ? { cost: face.mana_cost } : {}) })) as [PlayDoor, PlayDoor]
+    const plays = playedCard(s.cards, obj), doors = onField && !down && obj.locked && plays?.faces.length === 2
+      ? plays.faces.map((face, i): PlayDoor => ({ name: face.name, locked: obj.locked!.includes(i ? "right" : "left"), ...(face.mana_cost ? { cost: face.mana_cost } : {}) })) as [PlayDoor, PlayDoor]
       : null;
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;
     const tucked = onField ? attachments.get(id) ?? [] : [];
@@ -299,12 +300,14 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       zone !== "battlefield" && zone !== "hand" ? ZONE_LABELS[zone] : null,
     ].filter((x): x is string => !!x);
     const manual = obj.power != null || obj.toughness != null ? `${obj.power ?? "—"}/${obj.toughness ?? "—"}` : null;
+    // A copy's picture prints its own size, so what it copies is said.
+    const { power, toughness } = playedFace(s.cards, obj), copiedStats = copy && power != null && toughness != null ? `${power}/${toughness}` : null;
     // A face-down permanent reads as a 2/2 with no name; its real face is the
     // owner's, shown only in the preview.
-    const stats = down ? liveStats(FACE_DOWN_STATS, obj) ?? "2/2" : onField ? liveStats(faceOf(tc, ownFace(obj)), obj) : null;
+    const stats = down ? liveStats(FACE_DOWN_STATS, obj) ?? "2/2" : onField ? liveStats(playedFace(s.cards, obj), obj) ?? copiedStats : null;
     // The planeswalker it attacks, named on its mark.
     const at = obj.attacking_permanent?.id ? f.objects[obj.attacking_permanent.id] : undefined;
-    const walker = at && !at.face_down ? attackedShort(playFace(s.cards[at.oracle_id], at.face).typeLine) : undefined;
+    const walker = at && !at.face_down ? attackedShort(playFace(playedCard(s.cards, at), at.face).typeLine) : undefined;
     const shown: PlayCard = {
       id,
       face: faces?.face ?? { ...FACE_DOWN, name: nameOf(id) },

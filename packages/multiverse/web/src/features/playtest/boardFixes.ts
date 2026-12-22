@@ -120,9 +120,15 @@ const dropCounters = (obj: TableObject, keys: readonly string[]): PlaytestAction
 const seatArg = (s: Subject) => s.seat ? { seat: s.seat } : {};
 const state = (s: Subject) => playerState(s.view, s.seat ?? 0);
 const whose = (s: Subject) => s.seat ? "Their" : "Your";
-const tokenGone = (s: Subject, reason: string): Answer => ({ reason, fixes: s.obj ? [bury(s)] : [] });
+const tokenGone = (s: Subject, reason: string): Answer => asCopy(s) ?? { reason, fixes: s.obj ? [bury(s)] : [] };
 const turnUp = (obj: TableObject): Fix => ({ label: "Turn face up", act: { type: "face-down", ids: [obj.id], face_down: false } });
 const asItself = (obj: TableObject): Fix => ({ label: "Play it as itself", act: { type: "copied", id: obj.id, oracle_id: null } });
+/** What a card copies can't be loaded: the card itself is still the player's. */
+const asCopy = ({ obj, view }: Subject): Answer | null => {
+  if (obj?.copied === undefined) return null;
+  const f = view.session.frame, pile = f.objects[permanentOf(f, obj.id)]?.covered;
+  return { reason: `The game can't start with it as a copy of ${playedName(view.session.cards, obj)}${pile ? " in a pile" : ""}.`, ask: "Choose a fix", fixes: [asItself(obj), leaveOut(obj.id)] };
+};
 const askFaceDown = (s: Subject, reason: string): Answer => s.obj?.token ? {
   // CR 111.6: a token isn't a card, so nothing the game knows turns one down.
   reason: "The game can't start with a face-down token.", ask: "Choose a fix",
@@ -239,7 +245,7 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
 
 /** Every refusal the engine has. A new one fails the typecheck here. */
 const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed>]: (s: Subject, detail: DetailOf<K>) => Answer } = {
-  card_not_supported: (s) => remove(s, "The game can't use this card yet."),
+  card_not_supported: (s) => asCopy(s) ?? remove(s, "The game can't use this card yet."),
   zone_not_allowed: (s) => {
     if (s.obj && zoneOf(s) === "command") return { reason: "Only a commander can be in the command zone.", ask: "Move it to",
       fixes: (["hand", "graveyard", "exile"] as const).map((zone) => ({ label: { hand: "Hand", graveyard: "Graveyard", exile: "Exile" }[zone], act: { type: "move", ids: [s.id!], zone } })) };
@@ -283,11 +289,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     return { ...question, question: true, fixes: [...[...answers, "nothing" as const].map((answer): Fix => ({ label: answerWords(answer).label,
       choose: (c) => ({ ...c, remembered: { ...c.remembered, [id]: { answer, shown } } }) })), leaveOut(id)] };
   },
-  copy_not_loaded: (s) => {
-    const { obj, view } = s, f = view.session.frame, pile = obj && f.objects[permanentOf(f, obj.id)]?.covered;
-    if (!obj || obj.copied === undefined) return remove(s, "The game can't start with it as a copy.");
-    return { reason: `The game can't start with it as a copy of ${playedName(view.session.cards, obj)}${pile ? " in a pile" : ""}.`, ask: "Choose a fix", fixes: [asItself(obj), leaveOut(obj.id)] };
-  },
+  copy_not_loaded: (s) => asCopy(s) ?? remove(s, "The game can't start with it as a copy."),
   cannot_merge: (s) => apart(s.id!, "The game can't merge these cards."),
   token_not_loaded: (s) => tokenGone(s, "The game can't make this token yet."),
   token_size_unknown: (s) => tokenGone(s, "This token's size isn't a fixed number."),

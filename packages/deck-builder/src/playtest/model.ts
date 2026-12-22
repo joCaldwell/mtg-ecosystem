@@ -1689,7 +1689,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     }
     case "door": {
       const obj = object(f, action.id);
-      const card = session.cards[obj.oracle_id];
+      const card = playedCard(session.cards, obj);
       if (zoneOf(f, action.id) !== "battlefield" || obj.face_down || card?.faces.length !== 2 || !/\bRoom\b/.test(card.faces[0]!.type_line ?? ""))
         throw new ServiceError("Only a face-up Room has doors");
       const locked = DOORS.filter((half) => half === action.half ? action.locked : obj.locked?.includes(half));
@@ -1697,7 +1697,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (locked.length) obj.locked = locked;
       else delete obj.locked;
       // The half as its face's index: the client names the door.
-      log.push({ kind: "door", cards: [obj.oracle_id], count: 1, value: DOORS.indexOf(action.half), on: !action.locked });
+      log.push({ kind: "door", cards: [obj.copied ?? obj.oracle_id], count: 1, value: DOORS.indexOf(action.half), on: !action.locked });
       break;
     }
     case "day-night":

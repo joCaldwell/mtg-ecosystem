@@ -468,8 +468,8 @@ test("permanents holding different cards never pile", () => {
   const [a, b] = buildModel(view, options).battlefield[0][0].cards;
   assert.notEqual(a.stackKey, b.stackKey);
 });
-test("a Room's door locks by hand: the locked half is marked and unlocks on a click, the log names the door, and Rooms locked apart never group", () => {
-  const view = table([object("r1", "room", { locked: ["right"] }), object("r2", "room")], { battlefield: ["r1", "r2"] });
+test("a door of a Room, or of a copy of one, locks by hand: the locked half is marked and unlocks on a click, the log names the door, and Rooms locked apart never group", () => {
+  const view = table([object("r1", "creature", { copied: "room", locked: ["right"] }), object("r2", "room")], { battlefield: ["r1", "r2"] });
   const [locked, open] = buildModel(view, options).battlefield[0][0].cards;
   assert.deepEqual([locked.doors, open.doors], [[{ name: "Hall", locked: false, cost: "{1}{R}" }, { name: "Yard", locked: true, cost: "{4}{R}" }], undefined]);
   assert.notEqual(locked.stackKey, open.stackKey);
@@ -1026,7 +1026,11 @@ test("a Clone nobody knows the copy of is asked what it copied, and one the game
   assert.deepEqual([dies.fixes.map((x) => x.label), dies.fixes[1]!.act, fixAll(view, [dies]).rows], [["It copied Test Creature", "It copied Back", "Move to graveyard", leave], { type: "copied", id: "clone", oracle_id: "twoFaced", face: 1 }, 0]);
   const refused = row("other", "copy_not_loaded");
   assert.deepEqual([refused.fixes.map((x) => x.label), refused.fixes[0]!.act, fixAll(view, [refused]).act], [["Play it as itself", leave], itself, { type: "batch", actions: [itself] }]);
+  Object.assign(objects.bear!, { copied: "clone", counters: { p1p1: 1 } });
+  assert.equal(cardMaker(view, options)("bear").liveStats, "1/1", "counters change the size it copied");
+  delete objects.bear!.copied;
   assert.deepEqual([publicNames(view)("other"), cardMaker(view, options)("other").marks!.map((mark) => mark.label)], ["Clone", ["Copy of Back"]]);
+  for (const code of ["card_not_supported", "token_not_loaded", "token_size_unknown"]) assert.deepEqual(labels("other", code), ["Play it as itself", leave], "it is the copied card the game can't load");
   objects.other!.face_down = true;
   assert.deepEqual(labels("other", "status_not_allowed"), ["Turn face up", "Play it as itself", leave]);
   Object.assign(objects.other!, { face_down: false, face: 0, copied: "aura", attached_to: "bear" });
