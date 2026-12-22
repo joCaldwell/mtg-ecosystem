@@ -984,6 +984,7 @@ test('which replacement applies first is chosen on the stage, its words whole, w
   // The sources sit on another seat's board, yet the first Esc from a card sets the stage aside.
   await page.locator('[data-stage-card] [data-face]').first().focus();
   await page.keyboard.press('Escape');
+  await expect(page.locator('[data-play-prompt]').getByText('Choose', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Show cards', exact: true }).click();
   await page.locator('[data-stage-card]').nth(1).getByRole('button', { name: /^Choose / }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);

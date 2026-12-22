@@ -1689,11 +1689,6 @@ fn evaluated_amount(
 ) -> Result<Resolved<Quantity>, String> {
     let frame = txn.kernel_root()?;
     let value = match amount {
-        Amount::Var {
-            of: Ref::CostResult {
-                role: StepRole::Amount,
-            },
-        } => txn.paid_cost_amount(txn.entry(frame.stack_id)?)?,
         Amount::Count {
             set:
                 SetExpr::Result {
@@ -2314,7 +2309,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         if changes.is_empty() {
             return txn.complete_evaluated(&task, Some(result), [empty_outcome]);
         }
-        return commit_life_changes(txn, &task, changes, result, block);
+        return commit_life_changes(txn, &task, signature.verb, changes, result, block);
     }
     let amount = match operands.amount() {
         Some(amount) => txn.evaluated_amount(&task, amount)?,
@@ -2346,7 +2341,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         if changes.is_empty() {
             return txn.complete_evaluated(&task, Some(result), [empty_outcome]);
         }
-        return commit_life_changes(txn, &task, changes, result, block);
+        return commit_life_changes(txn, &task, signature.verb, changes, result, block);
     }
     if amount == Quantity::zero() || players.is_empty() {
         return txn.complete_evaluated(&task, Some(result), [empty_outcome]);
@@ -2445,6 +2440,7 @@ fn life_changes(
 fn commit_life_changes(
     txn: &mut RulesTxn,
     task: &Task,
+    verb: EvaluatedVerb,
     proposed: Vec<ProposedEvent>,
     result: StepResult,
     block: u32,
@@ -2458,7 +2454,11 @@ fn commit_life_changes(
         },
     };
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-    let batch = txn.commit_batch(cause, group)?;
+    let batch = if verb == EvaluatedVerb::SetLife {
+        publish::table_events::commit_set_life(txn, cause, group)?
+    } else {
+        txn.commit_batch(cause, group)?
+    };
     let mut result = result;
     let mut outcomes = Vec::new();
     for event in batch.occurrences {

@@ -509,6 +509,13 @@ impl<'d> CopiableValues<'d, '_> {
             .ok_or_else(|| "face-down characteristics have no values key".into())
     }
 
+    /// The key that names these values: a merged permanent is its topmost
+    /// component (CR 731.2a), and face-down ones have none (CR 708.2).
+    pub(crate) fn naming_key(&self) -> Option<ValuesKey> {
+        let top = |card| ValuesKey::printed(card, CardFace::Front);
+        self.key.or_else(|| self.card.map(top))
+    }
+
     /// The values of the face that is up.
     pub(crate) fn current(&self) -> Result<&'d Definition, String> {
         match self.lock {
@@ -521,6 +528,30 @@ impl<'d> CopiableValues<'d, '_> {
     /// CR 709.5: a battlefield Room's lock state, if these values are one.
     pub(crate) fn lock(&self) -> Option<rooms::LockState> {
         self.lock
+    }
+
+    /// CR 709.5, 731.2a: the whole card, and the lock state if kept, of the Room
+    /// that gives these values, itself or on top of a merged permanent.
+    pub(super) fn room<'t: 'd>(
+        &self,
+        txn: &'t RulesTxn,
+    ) -> Result<Option<(&'d Definition, Option<rooms::LockState>)>, String> {
+        let (root, lock) = match self.merged.and_then(MergedDefinition::top) {
+            Some(key) => (definition(txn, key.card)?, key.lock),
+            None => (self.definition, self.lock),
+        };
+        Ok(root.room.is_some().then_some((root, lock)))
+    }
+
+    /// CR 201.2, 707.2: the names these values give a permanent, whatever its
+    /// own card's layout.
+    fn names<'t: 'd>(&self, txn: &'t RulesTxn) -> Result<Vec<&'d str>, String> {
+        let mut names = match self.room(txn)? {
+            Some((root, Some(lock))) => lock.names(root),
+            _ => vec![self.current()?.name.as_str()],
+        };
+        names.retain(|name| !name.is_empty());
+        Ok(names)
     }
 
     /// CR 202.3b, 712.6d: only a copy of the back face alone overrides
@@ -1196,9 +1227,9 @@ fn token_creator_oracle_id<'t>(
                         let loaded = board.and_then(|board| board.token(token.source.card));
                         return Ok(loaded.and_then(|loaded| loaded.maker.clone()));
                     };
-                    // CR 113.10a: a granted ability's key is its grantor's or
-                    // holder's, whose printed programs do not hold the granted
-                    // recipe; only the printing program names a creator.
+                    // CR 113.10a: a granted ability's key is its grantor's,
+                    // whose programs include the ones it grants; a program
+                    // that does not hold the recipe names no creator.
                     if !tokens::creator_program_holds(txn, Some(origin), &mut |program| {
                         tokens::matches_origin_recipe(program, origin, &recipe)
                     })? {
@@ -1426,12 +1457,15 @@ fn copiable_values<'txn: 'c, 'c>(
         ));
     }
     if let Some(values @ CopiedValues::Merged { .. }) = copy {
-        let merged = merged::definition(txn, ValuesKey::own(txn, card, face, lock)?, values)?;
+        // CR 709.5b-d: merged values keep no whole Room to read, so apart from
+        // a permanent with doors of its own both are locked.
+        let lock = Some(lock.unwrap_or(rooms::LockState::Locked));
+        let merged = merged::definition(txn, ValuesKey::own(txn, card, face, lock)?, lock, values)?;
         return Ok(CopiableValues {
             copied_face: false,
             definition: &merged.definition,
             face: CardFace::Front,
-            card: merged.top(),
+            card: merged.top().map(|key| key.card),
             key: None,
             changes: &[],
             lock: None,
@@ -1553,8 +1587,9 @@ fn printed_front<'txn>(
 ///   has a card exiled face down.
 /// - CR 709.3b, 709.4a: a split card has both halves' names except on the
 ///   stack, where it has the cast half's; a fused split spell has both
-///   (CR 702.102b, 709.4d). On the battlefield a Room has the names of
-///   its unlocked doors (CR 709.5a-b); a locked Room has none.
+///   (CR 702.102b, 709.4d). On the battlefield a Room, or a permanent whose
+///   copied or topmost merged values are one's, has the names of its unlocked
+///   doors (CR 709.5a-b, 731.2a); a locked Room has none.
 /// - CR 712.6a, 716.4: any other two-part card outside the battlefield and
 ///   stack has only its front face's (or normal) name, including an
 ///   adventurer exiled on an adventure.
@@ -1567,19 +1602,14 @@ fn object_names<'txn>(txn: &'txn RulesTxn, object: &Object) -> Result<Vec<&'txn 
     if object.face_down.is_some() || object.exiled_face_down.is_some() {
         return Ok(vec![]);
     }
-    let card = definition(txn, object.id.card)?;
     if object.zone == Zone::Battlefield {
-        let values = txn.copiable_values(CopiableView::Live(object.id))?;
-        if let Some(lock) = values.lock() {
-            return Ok(lock.names(values.definition));
-        }
+        return copiable_values(txn, CopiableView::Live(object.id))?.names(txn);
     }
+    let card = definition(txn, object.id.card)?;
     let names: Vec<&str> = match object.zone {
         // CR 601.2a, 707.2: a spell only proposed is no live object yet; it
         // has the name of the face it is cast as, read below.
-        Zone::Stack | Zone::Battlefield
-            if card.layout != FaceLayout::Split && txn.current(object.id).is_ok() =>
-        {
+        Zone::Stack if card.layout != FaceLayout::Split && txn.current(object.id).is_ok() => {
             vec![&txn.copiable_definition(object.id)?.name]
         }
         Zone::Stack if object.id.face != CardFace::Fused => vec![
@@ -1601,14 +1631,11 @@ fn fact_names<'txn>(txn: &'txn RulesTxn, fact: &ObjectBefore) -> Result<Vec<&'tx
         return Ok(vec![]);
     }
     if fact.zone == Zone::Battlefield {
-        let values = copiable_values(txn, fact.view())?;
-        if let Some(lock) = values.lock() {
-            return Ok(lock.names(values.definition));
-        }
+        return copiable_values(txn, fact.view())?.names(txn);
     }
     let card = definition(txn, fact.object.card)?;
     let names: Vec<&str> = match fact.zone {
-        Zone::Stack | Zone::Battlefield if card.layout != FaceLayout::Split => {
+        Zone::Stack if card.layout != FaceLayout::Split => {
             vec![&fact_definition(txn, fact)?.name]
         }
         Zone::Stack if fact.object.face != CardFace::Fused => vec![

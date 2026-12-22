@@ -10,7 +10,7 @@ import type { QueuedCoin } from '../../presentation/coin-feed.ts';
 import { fromTop } from '../../presentation/library-words.ts';
 import type { LiveLogPanel } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
-import { seatTones, type PrintedSource, type View } from '../../presentation/live-printings.ts';
+import { seatTones, sourceOracle, type PrintedSource, type View } from '../../presentation/live-printings.ts';
 import { stackAliases } from '../../presentation/live-stack.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import type { CheckDraft } from '../../session/controller.ts';
@@ -354,7 +354,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, replacing: asked?.reason.reason === 'replacement' && asked.candidates.some((c) => c.candidate === 'replacement'),
     outcomes: !!asked?.candidates.some((c) => c.candidate === 'replacement' && c.choice.kind === 'destroy'), picks: state.picks,
     stack: model.stack?.cards ?? NO_CARDS, cardAt, printed, passedSource, player: model.player.name,
-    effectOracle: (effect) => view.effects?.flatMap((e) => e.handle === effect && e.kind !== 'delayed_trigger' ? [e.origin.oracle_id] : [])[0], title: explanation?.prompt ?? '',
+    effectOracle: (effect) => view.effects?.flatMap((e) => e.handle === effect && e.kind !== 'delayed_trigger' ? [sourceOracle(e.origin) ?? ''] : [])[0], title: explanation?.prompt ?? '',
     source: explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null,
     onTake: take });
 

@@ -595,7 +595,10 @@ fn stack_description(
         true => None,
         false => Some(txn.face_definition(entry.program_key().ok()?).ok()?),
     };
-    txn.described_face_source(viewer, source, face, kind, ability)
+    Some(DecisionSource {
+        oracle_id: (txn.kept_ability_oracle_id(source, entry.source_facts.as_ref())).ok()?,
+        ..txn.described_face_source(viewer, source, face, kind, ability)?
+    })
 }
 /// CR 113.7: a triggered or granted ability on the stack is described by
 /// the object that has it, with the line it shows; a granted one shows its
@@ -608,7 +611,7 @@ fn recipient_description(
 ) -> Option<DecisionSource> {
     Some(DecisionSource {
         kind,
-        oracle_id: txn.visible_ability_oracle_id(entry.source?).ok()?.into(),
+        oracle_id: (txn.kept_ability_oracle_id(entry.source?, entry.source_facts.as_ref())).ok()?,
         object: txn.handle_for(viewer, entry.source?).ok(),
         ability: None,
         text: stack_ability_line(txn, entry)?.into_owned(),
@@ -665,7 +668,7 @@ fn play_pool(txn: &RulesTxn, chooser: PlayerId) -> Vec<ObjectHandle> {
         .filter_map(|&id| txn.handle_for(chooser, id).ok())
         .collect();
     // The step keeps its cards by internal id, which this seat must not learn.
-    pool.sort_by(|a, b| a.0.cmp(&b.0));
+    pool.sort();
     pool
 }
 
@@ -912,7 +915,7 @@ fn trigger_candidate_source(
                 EffectiveTriggerAbility::Granted { .. } | EffectiveTriggerAbility::Gained { .. }
             );
             let oracle_id = if granted || d.oracle_id.starts_with("token:") {
-                txn.visible_ability_oracle_id(source).ok()?.into()
+                (txn.kept_ability_oracle_id(source, trigger.source_facts.as_ref())).ok()?
             } else {
                 d.oracle_id.clone()
             };
@@ -1887,18 +1890,21 @@ fn effect_decision_context(
     let definition = txn.face_definition(key).ok()?;
     let labels = definition.source_labels.as_ref()?;
     let text = block_line(labels, grant, source_block)?.to_owned();
+    let origin = (txn.effect_origin_view::<ObjectHandle>(viewer, effect)).ok()?;
     Some(DecisionContext {
         source: Some(DecisionSource {
             kind: DecisionSourceKind::Effect,
-            oracle_id: txn
-                .effect_origin_view::<ObjectHandle>(viewer, effect)
-                .ok()?
-                .oracle_id,
+            // CR 113.7a: the source, not the card that lent it the ability.
+            oracle_id: match origin.source_name {
+                Some(_) => String::new(),
+                None => origin.source_oracle_id.unwrap_or(origin.oracle_id),
+            },
             object: txn.handle_for(viewer, object).ok(),
             ability: None,
             text: text.clone(),
         }),
         instruction: Some(DecisionInstruction { source_block, text }),
+        name: origin.source_name.unwrap_or_default(),
         ..Default::default()
     })
 }

@@ -334,9 +334,9 @@ fn order_view_objects(view: &mut PermittedView) {
     // CR 406.3: this index groups exiled cards by owner without giving
     // their positions in the physical object table.
     for player in &mut view.players {
-        player.exile.sort_by(|a, b| a.0.cmp(&b.0));
+        player.exile.sort();
     }
-    view.objects.sort_by(|a, b| a.handle.0.cmp(&b.handle.0));
+    view.objects.sort_by(|a, b| a.handle.cmp(&b.handle));
 }
 
 #[cfg(debug_assertions)]

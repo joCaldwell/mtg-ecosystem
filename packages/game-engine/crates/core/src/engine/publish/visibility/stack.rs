@@ -79,22 +79,14 @@ fn visible_pending_trigger(
         EffectiveTriggerAbility::Rule { ability } => Some(ability.label().into()),
         _ => txn.trigger_source_label(trigger.source_key, trigger.ability, trigger.own_grant()),
     };
-    let kept = trigger.source_facts.as_ref();
-    let oracle_id = trigger
-        .source
-        .filter(|_| !matches!(trigger.ability, EffectiveTriggerAbility::FaceDown { .. }))
-        .map(
-            |source| match component_oracle_id(txn, kept, trigger.source_key)? {
-                Some(oracle_id) => Ok(oracle_id),
-                None => txn.visible_ability_oracle_id(source).map(str::to_owned),
-            },
-        )
-        .transpose()?;
-    let source_name = match (&oracle_id, trigger.source) {
-        (Some(oracle_id), Some(source)) => {
-            txn.visible_ability_source_name(oracle_id, source, kept)?
+    let named = match trigger.source {
+        Some(source) if !matches!(trigger.ability, EffectiveTriggerAbility::FaceDown { .. }) => {
+            let kept = trigger.source_facts.as_ref();
+            let printed = matches!(trigger.ability, EffectiveTriggerAbility::Intrinsic { .. })
+                && !source_face_down(txn, source, kept);
+            ability_source(txn, source, kept, trigger.source_key, printed)?
         }
-        _ => None,
+        _ => AbilitySource::default(),
     };
     Ok(VisiblePendingTrigger {
         label: label.map(std::borrow::Cow::into_owned),
@@ -107,8 +99,8 @@ fn visible_pending_trigger(
             .ok_or("missing trigger handle")?
             .clone(),
         source,
-        oracle_id,
-        source_name: source_name.map(str::to_owned),
+        oracle_id: named.oracle_id,
+        source_name: named.name,
         ability: txn.visible_trigger_ability(
             trigger.ability,
             trigger.grantor.as_deref(),
@@ -234,11 +226,11 @@ type StackIdentity<H, O, E> = (
 pub(in crate::engine) struct AbilitySource {
     pub(in crate::engine) oracle_id: Option<String>,
     /// The source's own card, when the ability is another card's.
-    source_oracle_id: Option<String>,
-    /// A token source's name, when `oracle_id` names no printed card.
+    pub(in crate::engine) source_oracle_id: Option<String>,
+    /// A token source's name, when no printed card names it.
     pub(in crate::engine) name: Option<String>,
     /// The creator of the token whose values gave `name`.
-    creator_oracle_id: Option<String>,
+    pub(in crate::engine) creator_oracle_id: Option<String>,
 }
 
 pub(in crate::engine) fn stack_ability_source(
@@ -249,27 +241,64 @@ pub(in crate::engine) fn stack_ability_source(
         return Ok(AbilitySource::default());
     };
     let kept = instance.source_facts.as_ref();
-    let oracle_id = match instance.kind {
+    let printed = match instance.kind {
         // The announced object handle identifies the source even after CR 708.9.
         StackKind::Triggered {
             ability: EffectiveTriggerAbility::FaceDown { .. },
             ..
-        } => {
-            return Ok(AbilitySource::default());
-        }
-        // CR 113.7a, 707.9a: a printed ability names the card whose values
-        // it was activated from, which a copy exception's ability is
-        // printed on.
+        } => return Ok(AbilitySource::default()),
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::Intrinsic { .. },
+            ..
+        } => !source_face_down(txn, source, kept),
         StackKind::Activated {
             ability: ActivatedAbilityIdentity::Printed { .. },
             ..
-        } => txn
-            .key_oracle_id(instance.program_key()?)?
-            .unwrap_or_default(),
-        _ => match component_oracle_id(txn, kept, instance.source_key)? {
-            Some(oracle_id) => oracle_id,
-            None => txn.visible_ability_oracle_id(source)?.into(),
+        } => true,
+        _ => false,
+    };
+    let named = ability_source(txn, source, kept, instance.source_key, printed)?;
+    // CR 708.2: a source turned face down since it was activated keeps older
+    // facts, and is not named.
+    Ok(match borrowing_key(txn, instance)? {
+        Some(own) if !txn.is_face_down(source) => AbilitySource {
+            oracle_id: named.oracle_id,
+            ..key_source(txn, own)?
         },
+        _ => named,
+    })
+}
+
+/// CR 708.2: whether `source` is face down, now or as `kept` last saw it.
+fn source_face_down(txn: &RulesTxn, source: ObjectId, kept: Option<&ObjectBefore>) -> bool {
+    txn.is_face_down(source) || kept.is_some_and(|facts| facts.face_down.is_some())
+}
+
+/// CR 113.7a, 707.9a: a `printed` ability names the card, or the token, whose
+/// values `key` it is printed on; any other names what its source is, or was
+/// last known as.
+fn ability_source(
+    txn: &RulesTxn,
+    source: ObjectId,
+    kept: Option<&ObjectBefore>,
+    key: Option<copiable_identity::ValuesKey>,
+    printed: bool,
+) -> Result<AbilitySource, String> {
+    if printed {
+        let key = key.ok_or("this ability has no values key")?;
+        let named = match source_face_down(txn, source, kept) {
+            true => AbilitySource::default(),
+            false => key_source(txn, key)?,
+        };
+        return Ok(AbilitySource {
+            oracle_id: Some(txn.key_oracle_id(key)?.unwrap_or_default()),
+            source_oracle_id: None,
+            ..named
+        });
+    }
+    let oracle_id = match component_oracle_id(txn, kept, key)? {
+        Some(oracle_id) => oracle_id,
+        None => txn.kept_ability_oracle_id(source, kept)?,
     };
     let name = txn.visible_ability_source_name(&oracle_id, source, kept)?;
     Ok(AbilitySource {
@@ -279,21 +308,40 @@ pub(in crate::engine) fn stack_ability_source(
             None => None,
         },
         name: name.map(str::to_owned),
-        source_oracle_id: borrowing_oracle_id(txn, instance, source, &oracle_id)?,
+        source_oracle_id: None,
         oracle_id: Some(oracle_id),
     })
 }
 
-/// CR 113.7a, 113.10, 608.2h: the card the source of a printed ability was
-/// last known as, when `ability` is another card's. A merged permanent is its
-/// topmost component, and has every component's abilities as its own
-/// (CR 702.140e, 731.2a).
-fn borrowing_oracle_id(
+/// CR 111.4, 113.7a: the source `key` names: its card, or the name and the
+/// creator of a token no card names.
+pub(in crate::engine) fn key_source(
+    txn: &RulesTxn,
+    key: copiable_identity::ValuesKey,
+) -> Result<AbilitySource, String> {
+    let source_oracle_id = txn.key_oracle_id(key)?;
+    let name = &txn.face_definition(key)?.name;
+    Ok(match txn.state.rules.tokens.get(&key.card()) {
+        Some(token) if source_oracle_id.is_none() && !name.is_empty() => AbilitySource {
+            name: Some(name.clone()),
+            creator_oracle_id: txn.token_creator_oracle_id(token)?,
+            ..Default::default()
+        },
+        _ => AbilitySource {
+            source_oracle_id,
+            ..Default::default()
+        },
+    })
+}
+
+/// CR 113.7a, 113.10, 608.2h: the values the source of a printed ability was
+/// last known by, when another card lent it the ability. A merged permanent
+/// is its topmost component, and has every component's abilities as its own
+/// (CR 702.140e, 731.2a); face-down values name nothing (CR 708.2).
+pub(in crate::engine) fn borrowing_key(
     txn: &RulesTxn,
     instance: &StackInstance,
-    source: ObjectId,
-    ability: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Option<copiable_identity::ValuesKey>, String> {
     let (
         StackKind::Activated {
             ability: ActivatedAbilityIdentity::Printed { .. },
@@ -305,16 +353,13 @@ fn borrowing_oracle_id(
         return Ok(None);
     };
     let values = txn.copiable_values(facts.view())?;
-    let key = instance.program_key()?;
-    let own = values.has_values(key) || facts.merged.iter().any(|part| part.card == key.card());
-    // CR 708.2: face-down values name no card. A source turned face down
-    // since it was activated keeps older facts, and is not named either.
-    if own || txn.is_face_down(source) {
+    let lent = instance.program_key()?;
+    if values.has_values(lent) || facts.merged.iter().any(|part| part.card == lent.card()) {
         return Ok(None);
     }
-    Ok(txn
-        .copied_oracle_id(&values)?
-        .filter(|card| card != ability))
+    let card = txn.copied_oracle_id(&values)?;
+    let same_card = card.is_some() && card == txn.key_oracle_id(lent)?;
+    Ok(values.naming_key().filter(|_| !same_card))
 }
 
 /// CR 603.2: a trigger's event operands, as this viewer may read them.

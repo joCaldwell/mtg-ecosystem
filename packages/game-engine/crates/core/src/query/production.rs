@@ -117,7 +117,8 @@ pub(crate) fn static_interference(
                     | Change::RemoveKeywords { keywords }
                     | Change::ForbidKeywords { keywords } => {
                         charge(keywords.len())?;
-                        reaches_source
+                        // CR 611.3a: a sacrificed holder takes its haste along.
+                        (reaches_source || holder == Holder::Source { leaves: true })
                             && board.haste_matters
                             && keywords.contains(&KeywordAbility::Haste)
                     }
@@ -249,6 +250,59 @@ pub(crate) fn static_interference(
     })
 }
 
+/// CR 602.5, 611.3a: whether the holder's controller could make more mana
+/// once this static has ended with its holder. A change of types, colors or
+/// copiable values counts whatever it sets, since a ban, a count or
+/// summoning sickness (CR 302.6) may read them; a grant only adds.
+pub(crate) fn holds_mana_back(effect: &StaticEffect, reads_pt: bool) -> bool {
+    match effect {
+        StaticEffect::Continuous { changes, .. } => changes.iter().any(|change| match change {
+            Change::RemoveAllAbilities { .. }
+            | Change::Subtypes { .. }
+            | Change::Colors { .. }
+            | Change::AddTypes { .. }
+            | Change::AddSupertype { .. }
+            | Change::SetCardTypes { .. }
+            | Change::RemoveCardTypes { .. }
+            | Change::AllCreatureTypes
+            | Change::Copy { .. } => true,
+            Change::Controller { player } => !player.is_you(),
+            Change::PowerToughness { .. }
+            | Change::SwitchPowerToughness
+            | Change::SetPowerToughness { .. } => reads_pt,
+            Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
+                keywords.contains(&KeywordAbility::Haste)
+            }
+            Change::GrantAbility { .. }
+            | Change::AbilitiesOf { .. }
+            | Change::AddKeywords { .. }
+            | Change::ColorProtection { .. }
+            | Change::QualityProtection { .. } => false,
+        }),
+        StaticEffect::Rule { rule, .. } => match rule {
+            StaticRule::ActivationProhibition(ActivationProhibition { affects, abilities }) => {
+                let own = |atom: &Atom| match atom {
+                    Atom::ControlledBy { player } => !player.is_opponents_of_you(),
+                    _ => true,
+                };
+                abilities.covers(true)
+                    && match affects {
+                        Scope::Source => false,
+                        Scope::Matching { filter, .. } => filter.0.iter().all(own),
+                    }
+            }
+            StaticRule::PlayerRestriction(PlayerRestriction {
+                player,
+                action: PlayerAction::Activate { abilities, .. },
+            }) => abilities.covers(true) && !player.is_opponents_of_you(),
+            // [`static_interference`] refuses a rule that replaces mana or
+            // raises a mana ability's price; no other rule limits mana.
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 fn stable_amounts(change: &Change) -> bool {
     let stable = |amount: &Amount| matches!(amount, Amount::Fixed { .. } | Amount::History { .. });
     match change {
@@ -293,8 +347,9 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         // place none (`kir::mana_rider`), and a mana-tap trigger does nothing
         // but add mana before the payment ends (CR 603.3, 605.4a).
         Atom::Counters { .. } => !counters_move,
-        // A filtered player set can read life totals that mana abilities change.
-        Atom::ControlledBy { player } | Atom::OwnedBy { player } => {
+        // CR 903.3: no payment changes which card is a commander. A filtered
+        // player set can read life totals that mana abilities change.
+        Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
             matches!(player, PlayerExpr::Is { .. } | PlayerExpr::EachPlayer)
                 || player.is_opponents_of_you()
         }
@@ -313,7 +368,6 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         Atom::History { .. }
         | Atom::ManaValue { .. }
         | Atom::SharesValue { .. }
-        | Atom::CommanderOf { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }

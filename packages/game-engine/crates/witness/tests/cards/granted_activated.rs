@@ -17,6 +17,9 @@ const WANDERING_FUMAROLE: &str = record!("741c51f1-cfbe-4c29-ac8f-ca6bcd2652f9")
 
 const DARK_IMPOSTOR: &str = record!(witness_only "96e25887-e556-423a-8a69-0cd148216f6a");
 const STEWARD_OF_THE_HARVEST: &str = record!(witness_only "1bb7a942-c4b9-47a2-9782-3ec3efcdaff5");
+const TIDAL_VISIONARY: &str = record!("8fc72080-8d4d-427d-ae30-065bc8ee9a28");
+const HAZELS_BREWMASTER: &str = record!("e8180024-1979-4677-9a0d-e08d4b7c825a");
+const TORCH_COURIER: &str = record!("34e2d6eb-aad4-4776-872e-cebab3938aa0");
 const VAMPIRE_HOUNDS: &str = record!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb");
 
 /// Identify the first quoted ability granted by a static on this card.
@@ -218,4 +221,34 @@ fn abilities_of_the_cards_exiled_with_a_permanent() {
             "mana 0=G:1; tap 1=y",
         ),
     ]);
+}
+
+/// CR 113.7a, 113.10, 608.2h: a borrowed ability and the effect it made name
+/// the source that had the ability, a card or a token, once it is gone.
+#[test]
+fn a_departed_borrower_names_its_ability_and_effect() {
+    let mut g = setup(
+        &[DARK_IMPOSTOR, TIDAL_VISIONARY],
+        "any; 0B Dark Impostor; 1B Tidal Visionary; 1B Grizzly Bears; 0H Murder; 0B Swamp*9; libs Island*6",
+    );
+    exec(
+        &mut g,
+        "use 0 t=1 pay=4..=9; act_grant 0; t 2; choice; col U; settle; chk col 2=U; \
+         play 3 t=0 pay=10..=12; chk zone 0=G0; recover",
+    );
+    let card = |card: u32| g.state.rules.cards[&CardId(card)].oracle_id.clone();
+    let origin = g.observe_seat(1).view.effects.remove(0).origin;
+    assert_eq!(origin.oracle_id, card(1));
+    assert_eq!(origin.source_oracle_id, Some(card(0)));
+
+    let mut g = setup(
+        &[HAZELS_BREWMASTER, TORCH_COURIER],
+        "any; 0B Hazel's Brewmaster; 0G Torch Courier; 0B Grizzly Bears; libs Island*6",
+    );
+    exec(
+        &mut g,
+        "atk 0->1; choice; t 1; settle_stack; act_grant T0; t 2; req; chk tok 0:Food Token=0; chk stack=1; recover",
+    );
+    let ability = g.observe_seat(1).view.stack.pop().unwrap().ability.unwrap();
+    assert_eq!(ability.source_name.as_deref(), Some("Food Token"));
 }

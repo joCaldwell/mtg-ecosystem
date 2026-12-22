@@ -836,6 +836,13 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         } => txn
             .announced_x(txn.entry(frame.stack_id)?)?
             .ok_or("missing announced X".into()),
+        // CR 602.2b, 608.2h: the number the invocation's cost paid.
+        Amount::Var {
+            of:
+                Ref::CostResult {
+                    role: mtg_contracts::kir::StepRole::Amount,
+                },
+        } => txn.paid_cost_amount(txn.entry(frame.stack_id)?),
         // CR 601.2d, 608.2b: a slot announced for no target has no share.
         Amount::Var {
             of: Ref::DividedShare { slot },

@@ -354,6 +354,8 @@ export function useDecisionRow({
     if (payment.follow) return { ...words, name: payment.nameOf(payment.follow), options: [], commits: [], busy: !current };
     if (payment.orderAt) return { ...words, options: [], commits: [], busy: !current };
     if (pairing) return pairRow();
+    // The open stage asks the question itself; set aside, the bar does.
+    const question = (staged: boolean) => staged ? { prompt: null } : { note: offerNote(asked, explanation) };
     if (stage.onStage && stage.stageAs && stage.shelved && stage.shelfDraft) {
       const { onStage, stageAs, shelved, shelfDraft, carried, lone, stageSource, toggleStage, allMove, arrange, unarrange, libraryDone, setShelf } = stage;
       const viewAction = { id: 'view', label: shelved.hidden ? 'Show cards' : 'View table', onSelect: toggleStage };
@@ -363,12 +365,12 @@ export function useDecisionRow({
       const counted = stageAs.title !== null;
       if (onStage.mode === 'arrange' && onStage.piles) {
         const first = shelved.placement.pile1 ?? [], none = !current || !!carried;
-        return { ...words, prompt: null, progress: stepProgress(explanation.progress, null), busy: none, primary: 'done', options: [viewAction], commits: [
+        return { ...words, ...question(!shelved.hidden), progress: stepProgress(explanation.progress, null), busy: none, primary: 'done', options: [viewAction], commits: [
           { id: 'clear', label: 'Clear', disabled: none || !first.length, onSelect: () => setShelf({ ...shelved, placement: onStage.start }) },
           ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none, onSelect: () => libraryDone(onStage.start) }] : []),
           { id: 'done', label: explanation.submit ?? 'Confirm', disabled: none || !first.length || !tableDraftComplete(asked, shelfDraft), onSelect: () => libraryDone() }] };
       }
-      return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
+      return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : question(!shelved.hidden),
         progress: stepProgress(explanation.progress, moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen)), busy: !current || !!carried,
         primary: moves ? moves[0]!.id : 'done', options: [viewAction],
         commits: moves ?? [...(allMove ? [{ id: 'undo', label: 'Undo', disabled: !unarrange, onSelect: () => unarrange?.() },
@@ -378,7 +380,7 @@ export function useDecisionRow({
     if (asked.shape.shape === 'pay') return payRow();
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
     if (pick && openingAction) return openingActionRow(pick);
-    if (stackDecision.shown) return { ...words, prompt: null, options: stackDecision.view ? [stackDecision.view] : [], busy: !current, primary: 'confirm',
+    if (stackDecision.shown) return { ...words, ...question(!!stackDecision.stage?.open), options: stackDecision.view ? [stackDecision.view] : [], busy: !current, primary: 'confirm',
       commits: [{ id: 'confirm', label: explanation.submit!, disabled: !current, onSelect: () => send([[...stackDecision.shown!].reverse()]) }] };
     if (!pick) return formRow();
     const focusId = state.focus;
@@ -530,7 +532,7 @@ export function useDecisionRow({
       note: offerNote(asked, explanation, !!stage.galleryShown), ...(unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, start: typed, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
-      ...(stackDecision.view ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary, busy: !current };
+      ...(stackDecision.stage?.open ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary, busy: !current };
   })();
 
   // While a "you may" goes round, what the players before answered reads

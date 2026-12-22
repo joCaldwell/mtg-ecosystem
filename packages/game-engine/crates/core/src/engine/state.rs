@@ -203,6 +203,10 @@ impl RulesState {
         &self.layers.get().intrinsic_trigger_cards
     }
     #[inline]
+    pub(in crate::engine) fn tap_damage_cache(&self) -> &std::sync::OnceLock<Arc<[ObjectId]>> {
+        &self.layers.get().tap_damage_sources
+    }
+    #[inline]
     pub(in crate::engine) fn min_token_id(&self) -> u32 {
         *self.layers.get().min_token_id.get_or_init(|| {
             self.tables
@@ -302,6 +306,8 @@ struct LayerCacheData {
     state_trigger_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     /// Battlefield/graveyard/exile cards with intrinsic/gained triggered abilities.
     intrinsic_trigger_cards: std::sync::OnceLock<Arc<[CardId]>>,
+    /// The battlefield objects with a trigger `tap_damage` may list.
+    tap_damage_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     min_token_id: std::sync::OnceLock<u32>,
     types: std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>>,
     copies:

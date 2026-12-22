@@ -383,7 +383,8 @@ pub struct PaymentAdviceResponse {
     pub advice: PaymentAdvice,
     /// The request's staged activations judged, for the viewer's own
     /// producing step whatever `advice` is. Absent when a pick can't pay the
-    /// part it was picked for.
+    /// part it was picked for, or when they surely leave too few untapped
+    /// permanents for a cost that taps ones the seat chooses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub staged: Option<mtg_core::StagedPayment>,
 }
@@ -395,7 +396,7 @@ impl PaymentAdviceResponse {
         resume: SeatResume,
     ) -> Option<Self> {
         use mtg_core::mana_advice::{
-            PaymentAdvice as Core, advice_around, payment_advice, surely_made,
+            PaymentAdvice as Core, advice_around, payment_advice, starves_taps, surely_made,
         };
         let revision = request.expected_revision;
         let observation = current_observation(resume, &revision, &request.token)?;
@@ -457,7 +458,11 @@ impl PaymentAdviceResponse {
             staging.judge(&fill, &taps)
         };
         let own = decision.player == observation.view.viewer;
-        let staged = own.then(judge).flatten();
+        let staged = own.then(judge).flatten().filter(|judged| {
+            let mut used = request.staged.clone();
+            used.retain(|step| !judged.paid.idle.contains(&step.source));
+            starves_taps(catalog, &observation, &used) != Some(true)
+        });
         Some(Self {
             protocol_version: PROTOCOL_VERSION,
             revision,

@@ -7358,7 +7358,7 @@
               "type": "null"
             }
           ],
-          "description": "The request's staged activations judged, for the viewer's own\nproducing step whatever `advice` is. Absent when a pick can't pay the\npart it was picked for."
+          "description": "The request's staged activations judged, for the viewer's own\nproducing step whatever `advice` is. Absent when a pick can't pay the\npart it was picked for, or when they surely leave too few untapped\npermanents for a cost that taps ones the seat chooses."
         },
         "token": {
           "type": "string"
@@ -11698,7 +11698,7 @@
           "$ref": "#/$defs/VisibleTarget"
         },
         "source_name": {
-          "description": "CR 111.4: a token source's name, only when `oracle_id` names no\nprinted card; kept once the token has left. A face-down source has\nnone (CR 708.2).",
+          "description": "CR 111.4: a token source's name, only when no printed card names it:\n`oracle_id` is then empty, or the card that lent it the ability. Kept\nonce the token has left. A face-down source has none (CR 708.2).",
           "type": [
             "string",
             "null"
@@ -12803,6 +12803,20 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "source_name": {
+          "description": "CR 111.4: the name of a token source no printed card names; kept once\nthe token has left. A face-down source has none (CR 708.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_oracle_id": {
+          "description": "CR 113.7a, 113.10, 608.2h: the card the source was last known as, only\nwhen another card, `oracle_id`, lent it the ability that made the\neffect. Absent for a face-down source (CR 708.2) and a token that\ncopies no card.",
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -15082,6 +15096,10 @@
             },
             "previous": {
               "$ref": "#/$defs/ExactQuantity"
+            },
+            "set": {
+              "description": "CR 119.5, 701.12a: an effect set or exchanged the total, and\n`current` is what it set.",
+              "type": "boolean"
             }
           },
           "required": [

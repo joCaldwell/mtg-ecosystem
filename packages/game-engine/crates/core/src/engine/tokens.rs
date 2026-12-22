@@ -376,30 +376,16 @@ pub(super) fn token_copy_definition(original: &Definition, id: CardId) -> Defini
 
 /// See [`RulesTxn::token_copy_view`].
 fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, String> {
-    let view = |values: CopiableValues<'_, '_>, face_down, copy| {
-        Ok(TokenCopyView {
-            copied_oracle_id: txn.copied_oracle_id(&values)?,
-            definition: values.changed_definition(),
-            face: values.face,
-            face_down,
-            copy,
-        })
-    };
-    if txn.is_battlefield_object(original) {
+    let (transforms, face_down, copy) = if txn.is_battlefield_object(original) {
         let live = txn.current(original)?;
-        return view(
-            txn.copiable_values(CopiableView::Live(original))?,
-            live.face_down,
-            txn.effective_copy(live)
-                .map(|copy| txn.frozen_copy(CopiableView::Live(original), copy))
-                .transpose()?,
-        );
-    }
-    // CR 608.2h, 603.10a: the resolving source's kept facts, or any other
-    // original's last appearance on the battlefield, never the object it
-    // became (CR 400.7).
-    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-    let (transforms, face_down, copy) = if entry.source_id()? == original {
+        let copy = txn.effective_copy(live).cloned();
+        (live.transforms, live.face_down, copy)
+    } else if let entry = txn.entry(txn.kernel_root()?.stack_id)?
+        && entry.source_id()? == original
+    {
+        // CR 608.2h, 603.10a: the resolving source's kept facts, or any other
+        // original's last appearance on the battlefield, never the object it
+        // became (CR 400.7).
         let facts = txn.source_facts(entry)?;
         if facts.object != original {
             return Err("token copy source facts name another object".into());
@@ -425,7 +411,14 @@ fn token_copy_view(txn: &RulesTxn, original: ObjectId) -> Result<TokenCopyView, 
     let kept = (copy.as_ref())
         .map(|copy| txn.frozen_copy(values, copy))
         .transpose()?;
-    view(txn.copiable_values(values)?, face_down, kept)
+    let values = txn.copiable_values(values)?;
+    Ok(TokenCopyView {
+        copied_oracle_id: txn.copied_oracle_id(&values)?,
+        definition: values.changed_definition(),
+        face: values.face,
+        face_down,
+        copy: kept,
+    })
 }
 
 /// What a token copy of an original takes (CR 707.2, 707.8a, 707.9): the
@@ -453,11 +446,7 @@ pub(super) fn creator_program_holds(
         return Ok(false);
     };
     let face = txn.face_definition(origin.key)?;
-    Ok(face
-        .spell_programs()
-        .chain(face.triggered.iter().flat_map(|a| a.programs()))
-        .chain(face.activated.iter().flat_map(|a| a.programs()))
-        .any(&mut *holds)
+    Ok(face.face_programs().into_iter().any(&mut *holds)
         || face
             .replacement_bodies()
             .into_iter()

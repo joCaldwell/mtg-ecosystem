@@ -206,8 +206,16 @@ pub(super) fn chosen_cards(
 /// The menu words for one instruction, or `None` when no short words are
 /// true of it (the menu then reads "Use effect").
 pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> Option<String> {
+    // A move says where to after what it moves.
+    let (moves, tail) = match verb {
+        Verb::Move { to, .. } => {
+            let to = offers::destination(to);
+            to.split_at(to.find(' ').unwrap_or(to.len()))
+        }
+        _ => ("", ""),
+    };
     // Use only this verb's operand, and leave room for the activation cost.
-    let fits = |words: &String| words.chars().count() <= limit;
+    let fits = |words: &String| words.chars().count() + tail.chars().count() <= limit;
     let target = |action: &str, slot: u32| {
         let spec = targets.get(slot as usize)?;
         [nouns::target_noun, nouns::target_short, nouns::target_type]
@@ -298,10 +306,17 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::Fight { .. } => "Fight".into(),
         Verb::Damage { .. } => "Deal damage".into(),
         Verb::Destroy { what, .. } => objects("Destroy", what),
-        Verb::Move { what, to } => match offers::destination(to) {
-            "Exile" => objects("Exile", what),
-            other => other.into(),
-        },
+        Verb::Move { what, .. } => {
+            let this = match what {
+                SetExpr::One {
+                    object: Ref::Source,
+                } => Some(format!("{moves} this")).filter(fits),
+                // One card of several goes elsewhere, so no noun fits between.
+                _ if tail.contains(" one ") => None,
+                _ => named(moves, what),
+            };
+            format!("{}{tail}", this.unwrap_or_else(|| moves.into()))
+        }
         Verb::Tap { what } => objects("Tap", what),
         Verb::Untap { what } => objects("Untap", what),
         Verb::PhaseOut { what } => objects("Phase out", what),

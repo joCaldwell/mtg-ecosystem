@@ -387,6 +387,10 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         previous: Quantity,
         current: Quantity,
+        /// CR 119.5, 701.12a: an effect set or exchanged the total, and
+        /// `current` is what it set.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        set: bool,
     },
     /// CR 605.1b, 605.4a, 608.2: a triggered mana ability, or a spell or ability
     /// resolving from the stack, added `mana` to `player`'s pool. `controller`

@@ -110,6 +110,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
             // CR 113.7a: the saved key names a printed face, and a copy
             // exception's ability is saved as the printed one it is.
             || txn.face_definition(e.origin.source_key).is_err()
+            || (e.origin.own_key).is_some_and(|key| txn.face_definition(key).is_err())
             || matches!(
                 e.origin.activated_ability,
                 Some(ActivatedAbilityIdentity::Gained { .. })

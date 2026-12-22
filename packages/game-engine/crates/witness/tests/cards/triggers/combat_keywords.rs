@@ -178,6 +178,7 @@ fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals()
                     player: PlayerId(1),
                     previous,
                     current,
+                    ..
                 } => Some(vec![previous.clone(), current.clone()]),
                 _ => None,
             })

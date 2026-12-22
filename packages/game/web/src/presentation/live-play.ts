@@ -5,7 +5,7 @@ import type { PresentationArtifact } from '../../../generated/presentation.d.ts'
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { cardTypes, counters, faceOf, facesOf, grantLines, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
 import { livePool } from './live-mana.ts';
-import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
+import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
 import { buildStack, stackAliases } from './live-stack.ts';
 
 const ENTERED = 'Entered this turn';
@@ -13,7 +13,8 @@ const ENTERED = 'Entered this turn';
 /** The live table plus the public piles behind each pile chip. */
 export interface LiveTableModel extends PlayTableModel {
   /** Every card in a graveyard or exile pile, by pile id, newest first where
-   * core gives an order (graveyards); exile comes in core's handle order.
+   * core gives an order (graveyards); exile comes in core's handle order,
+   * oldest first.
    * A moved card gets a newly issued handle (CR 400.7), so the exile pile
    * shows its last-issued card face up, as the playtester's does. */
   readonly pileCards: ReadonlyMap<string, readonly PlayCard[]>;
@@ -380,10 +381,8 @@ function createPileBuilder({ view, byHandle, graveyards, printed, images, inZone
     const yard = graveyards.get(player.player) ?? [];
     const exiled = inZone('exile', player.player);
     const top = yard.at(-1), known = knownAt(player.player, 1);
-    // Core lists handles in lexical decimal order (o10 before o9); a viewer's
-    // handles share one prefix, so the longest, then greatest, was issued last.
-    const newest = exiled.reduce<VisibleObject | undefined>((a, o) => !a || o.handle.length > a.handle.length
-      || (o.handle.length === a.handle.length && o.handle > a.handle) ? o : a, undefined);
+    // Core lists handles in the order it issued them, so the newest is last.
+    const newest = exiled.at(-1);
     // A library with any known card opens in library order, top first: the
     // known cards face up where they lie, the rest backs.
     if (view.known_library_positions?.some((row) => row.library_owner === player.player)) {
@@ -427,13 +426,13 @@ function buildEffects({ view, byHandle, printed, images, name }: {
     oracle: (oracleId) => printed.cards.get(oracleId)?.faces.map((f) => f.name).join(' // ') ?? null,
     source: (origin) => {
       const object = origin.source?.current ? byHandle.get(origin.source.current) : undefined;
-      const print = origin.oracle_id ? printed.cards.get(origin.oracle_id) : undefined;
+      const oracle = sourceOracle(origin), print = oracle ? printed.cards.get(oracle) : undefined;
       const single = print?.faces.length === 1 ? print.faces[0] : undefined;
-      const face = object && !namedApart(object, origin.oracle_id) ? faceOf(object, printed, images) : null;
+      const face = object && !namedApart(object, oracle) ? faceOf(object, printed, images) : null;
       // Public zones only: the table or a pile lights it.
       const shown = object && ['battlefield', 'stack', 'graveyard', 'exile', 'command'].includes(object.zone.zone);
       return {
-        name: face?.name ?? print?.faces.map((f) => f.name).join(' // ') ?? 'Unidentified card',
+        name: face?.name ?? print?.faces.map((f) => f.name).join(' // ') ?? origin.source_name ?? 'Unidentified card',
         image: face ? face.image ?? null : single?.image_url ? images(single.image_url, 'hand') : null,
         ...(shown ? { id: aliases.get(object.handle) ?? object.handle } : {}),
       };

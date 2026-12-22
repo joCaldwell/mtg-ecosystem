@@ -301,6 +301,11 @@ pub(in crate::engine) fn noun_phrase(
     viewer: Option<PlayerId>,
     controller: PlayerId,
 ) -> Option<String> {
+    // CR 903.3: a commander is one card, so no plural follows it.
+    if let ([Atom::CommanderOf { player }], NounBase::Spells) = (pred.0.as_slice(), base) {
+        let who = controller_of(player, controller)?;
+        return Some(format!("{} commander", possessive(viewer?, who)));
+    }
     let mut before: Vec<String> = Vec::new();
     let mut subtypes: Vec<String> = Vec::new();
     let mut after: Vec<String> = Vec::new();
@@ -1257,12 +1262,20 @@ pub(in crate::engine) fn oracle_display_name(txn: &RulesTxn, oracle_id: &str) ->
 }
 
 /// Display name of an effect's source (matches `names.source(origin).name` in `live-play.ts`).
-pub(in crate::engine) fn effect_source_name(
+pub(in crate::engine) fn effect_source_name<O>(
     txn: &RulesTxn,
     viewer: PlayerId,
     source_obj: Option<ObjectId>,
-    oracle_id: &str,
+    origin: Option<&VisibleEffectSource<O>>,
 ) -> String {
+    let token = origin.and_then(|origin| origin.source_name.clone());
+    // CR 113.7a: the source's own card before the one that lent its ability.
+    let oracle_id = match origin {
+        Some(origin) if token.is_none() => {
+            (origin.source_oracle_id.as_deref()).unwrap_or(&origin.oracle_id)
+        }
+        _ => "",
+    };
     if let Some(obj_id) = source_obj
         && let Ok(object) = txn.current(obj_id)
         && txn.visible_to(viewer, object)
@@ -1286,7 +1299,9 @@ pub(in crate::engine) fn effect_source_name(
             return name;
         }
     }
-    oracle_display_name(txn, oracle_id).unwrap_or_else(|| "Unidentified card".into())
+    token
+        .or_else(|| oracle_display_name(txn, oracle_id))
+        .unwrap_or_else(|| "Unidentified card".into())
 }
 
 fn object_hidden(txn: &RulesTxn, viewer: PlayerId, object_id: ObjectId) -> bool {
@@ -1358,6 +1373,8 @@ where
             current: Some(h),
         }),
         oracle_id: oracle_id.unwrap_or_default(),
+        source_oracle_id: None,
+        source_name: None,
         controller,
     };
     let _ = source_obj;
@@ -1398,7 +1415,7 @@ where
     O: Clone + PartialEq,
 {
     let controller = effect.origin.controller;
-    let source_name = effect_source_name(txn, viewer, source_obj, &origin.oracle_id);
+    let source_name = effect_source_name(txn, viewer, source_obj, Some(&origin));
     let recipient_obj: Option<ObjectId> = match &effect.kind {
         ResolvedEffectKind::Replacement {
             replacement, bound, ..
@@ -1692,7 +1709,11 @@ where
             let copied_oid = txn.copied_name(viewer, *target, values)?;
             let copied = copied_oid
                 .as_deref()
-                .and_then(|oid| oracle_display_name(txn, oid));
+                .and_then(|oid| oracle_display_name(txn, oid))
+                .or_else(|| {
+                    let token = txn.copied_token_name(viewer, *target, values)?;
+                    Some(token.to_owned())
+                });
             text = match copied {
                 Some(name) => format!("Copy of {name}"),
                 None => fallback("Copy", &source_name),
@@ -2006,6 +2027,7 @@ where
             filter,
             action,
             spend,
+            cost,
             ..
         } => {
             mark = EffectMark::new(EffectMarkIcon::Play, EffectMarkTone::Accent);
@@ -2097,6 +2119,9 @@ where
                 Some(SpendAs::AnyType) => ", spending mana of any type",
                 None => "",
             };
+            // CR 702.34a: a granted flashback is more than a permission to cast.
+            let flashback = cost.as_ref().is_some_and(|cost| cost.own_mana_flashback());
+            let perm_text = perm_text.map(|t| t + if flashback { " with flashback" } else { "" });
             text = perm_text.unwrap_or_else(|| fallback("Permission", &source_name)) + paid;
         }
     }
@@ -2190,7 +2215,7 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
                         txn,
                         viewer,
                         txn.current(other.origin.source).ok().map(|o| o.id),
-                        other_src.as_ref().map_or("", |s| s.oracle_id.as_str()),
+                        other_src.as_ref(),
                     );
                     if !causes.contains(&name) {
                         causes.push(name);

@@ -988,6 +988,7 @@ fn resolved_effect(
             activated_ability,
             granted,
             source_key,
+            own_key: publish::visibility::borrowing_key(txn, entry)?,
             face,
             stack_id: frame.stack_id,
             source: txn.entry(frame.stack_id)?.source_id()?,

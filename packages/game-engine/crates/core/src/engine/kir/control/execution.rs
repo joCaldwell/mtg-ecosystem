@@ -711,7 +711,7 @@ pub(super) fn ordered(
 ) -> Result<Vec<ObjectId>, String> {
     let mut candidates = objects
         .into_iter()
-        .map(|object| Ok((txn.handle_for(player, object)?.0, object)))
+        .map(|object| Ok((txn.handle_for(player, object)?, object)))
         .collect::<Result<Vec<_>, String>>()?;
     candidates.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(candidates.into_iter().map(|(_, object)| object).collect())

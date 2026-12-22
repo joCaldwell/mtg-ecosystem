@@ -60,6 +60,18 @@ impl RulesTxn {
         copied_name(self, viewer, target, values)
     }
 
+    /// CR 111.4: the name of the token those values came from, which has no
+    /// printed card, on the same terms.
+    #[inline]
+    pub(in crate::engine) fn copied_token_name(
+        &self,
+        viewer: PlayerId,
+        target: ObjectId,
+        values: &CopiedValues,
+    ) -> Option<&str> {
+        copied_token_name(self, viewer, target, values)
+    }
+
     #[inline]
     pub(crate) fn visible_effect(
         &self,
@@ -293,7 +305,7 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
     viewer: PlayerId,
     key: &EffectKey,
 ) -> Result<VisibleEffectSource<O>, String> {
-    let (source, controller, announced, printed) = match key {
+    let (source, controller, announced, printed, own) = match key {
         EffectKey::IntrinsicProtectionFromEverything { source }
         | EffectKey::IntrinsicProtectionFromColor { source, .. }
         | EffectKey::IntrinsicProtectionFromQuality { source }
@@ -303,9 +315,13 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
             txn.current(*source)?.controller,
             txn.object_handle_id(viewer, *source).map(O::from)?,
             None,
+            Default::default(),
         ),
         EffectKey::Resolved { id } => {
             let (e, _) = txn.effect_row(*id).ok_or("missing visible effect")?;
+            // CR 708.2: a face-down source is not named.
+            let face_up = !txn.is_face_down(e.origin.source);
+            let printed = e.origin.granted.is_none() && e.origin.face.is_none() && face_up;
             (
                 e.origin.source,
                 e.origin.controller,
@@ -319,13 +335,17 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
                 // printed activated ability's stack row names the same card. A
                 // granted ability's program is another card's, so its source
                 // keeps its own name.
-                if e.origin.granted.is_none()
-                    && e.origin.face.is_none()
-                    && !txn.is_face_down(e.origin.source)
-                {
-                    txn.key_oracle_id(e.origin.source_key)?
-                } else {
-                    None
+                match printed {
+                    true => txn.key_oracle_id(e.origin.source_key)?,
+                    false => None,
+                },
+                match e.origin.own_key {
+                    Some(own) if face_up => publish::visibility::key_source(txn, own)?,
+                    None if printed => publish::visibility::AbilitySource {
+                        source_oracle_id: None,
+                        ..publish::visibility::key_source(txn, e.origin.source_key)?
+                    },
+                    _ => Default::default(),
                 },
             )
         }
@@ -344,6 +364,8 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
             Some(printed) => printed,
             None => txn.visible_ability_oracle_id(source)?.into(),
         },
+        source_oracle_id: own.source_oracle_id,
+        source_name: own.name,
         controller,
     })
 }
@@ -354,10 +376,30 @@ fn copied_name(
     target: ObjectId,
     values: &CopiedValues,
 ) -> Result<Option<String>, String> {
-    match txn.current(target) {
-        Ok(object) if !txn.object_identity_visible(viewer, object) => Ok(None),
-        _ => values.oracle_id(txn),
+    if !copy_identified(txn, viewer, target) {
+        return Ok(None);
     }
+    values.oracle_id(txn)
+}
+
+fn copied_token_name<'txn>(
+    txn: &'txn RulesTxn,
+    viewer: PlayerId,
+    target: ObjectId,
+    values: &CopiedValues,
+) -> Option<&'txn str> {
+    let card = values
+        .top_card()
+        .filter(|_| copy_identified(txn, viewer, target))?;
+    let token = txn.state.rules.tokens.get(&card)?;
+    let name = token.generated_definition().ok()?.name.as_str();
+    (!name.is_empty()).then_some(name)
+}
+
+/// CR 708.5: whether `viewer` can tell what `target`, now a copy, is.
+fn copy_identified(txn: &RulesTxn, viewer: PlayerId, target: ObjectId) -> bool {
+    txn.current(target)
+        .map_or(true, |object| txn.object_identity_visible(viewer, object))
 }
 
 fn visible_effect(
