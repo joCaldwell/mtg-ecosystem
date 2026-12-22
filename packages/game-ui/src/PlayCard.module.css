@@ -41,7 +41,7 @@
 /* A hand card takes the pointer only on the strip it shows at rest, so the
    raised one covers its neighbours without taking their strips. */
 .slot[data-size='hand'], .slot[data-size='hand'] > .card { pointer-events: none; }
-.slot[data-size='hand'] > :not(.card, .badges, .plan) { pointer-events: auto; }
+.slot[data-size='hand'] > :not(.card, .badges, .plan, .used) { pointer-events: auto; }
 .slot[data-size='hand'] > .card::before { content: ''; position: absolute; inset: 0; pointer-events: auto; }
 .slot[data-size='hand']:has(~ :is([data-play-slot]:not([data-lifted]), [data-play-gap])) > .card::before { clip-path: inset(0 max(0px, 100% - var(--game-hand-step, 100%)) 0 0); }
 .slot[data-tapped][data-size='tucked'] { inline-size: var(--game-h); }
@@ -98,6 +98,8 @@
 .plan { position: absolute; inset-block-start: -.5rem; inset-inline: 0; z-index: 5; display: flex; justify-content: center; gap: .125rem; pointer-events: none; }
 .plan > * { border-radius: 50%; box-shadow: 0 0 0 2px rgb(10 10 10 / .92); }
 .slot[data-tapped] > .plan { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - .5rem); }
+/* It can't pay the part of the cost the player chose (PlayCandidate.dark). */
+.card[data-dark]::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: rgb(16 20 17 / .72); pointer-events: none; }
 /* Tapped for a cost still being paid (PlayCard.committed): in place, dimmed. */
 .slot[data-committed] > .card { filter: brightness(.5) saturate(.6); }
 /* A card that takes the dragged cards (PlayAdapter.cardDrops): outlined,
@@ -649,8 +651,11 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 
 .plan { flex-wrap: wrap; --game-mana-size: 1.125rem; }
-.plan button {
-  pointer-events: auto;
+.used { position: absolute; inset: 0; z-index: 6; display: flex; flex-wrap: wrap; place-content: center; align-items: center; gap: .125rem; pointer-events: none; --game-mana-size: 2.125rem; }
+.used[data-free] { inset-block-end: auto; inset-block-start: -.625rem; --game-mana-size: 1.625rem; }
+.used button { pointer-events: auto; cursor: pointer; }
+.used > * {
+  box-shadow: 0 0 0 3px rgb(0 0 0 / .73), 0 3px 10px #000;
   min-inline-size: 0;
   min-block-size: 0;
   block-size: var(--game-mana-size);
@@ -658,12 +663,11 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   display: inline-flex;
   padding: 0;
   border: none;
-  cursor: pointer;
   color: var(--game-text);
   background: var(--game-dialog);
 }
-.plan button:is(:hover, :focus-visible) { outline: 2px solid var(--game-text); }
-.plan svg { inline-size: 1.125rem; block-size: 1.125rem; padding: 2px; fill: currentColor; }
+.used button:is(:hover, :focus-visible) { outline: 2px solid var(--game-text); }
+:is(.plan, .used) svg { inline-size: 1.125rem; block-size: 1.125rem; padding: 2px; fill: currentColor; align-self: center; }
 
 /* The stack section (PlayStack). Its top object is a banner of its art, the
    section's width; with no art, a card at 7.5rem. Its seat is the section's

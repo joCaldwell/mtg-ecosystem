@@ -171,12 +171,12 @@ const coveredName = ({ face, faceDown, hiddenFace }: PlayCovered) => faceDown &&
 export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks: readonly PlayAttackCount[] = [], candidate: PlayCandidate | null = null,
   spent = 0, suggest: readonly string[] = []): string {
   return [
-    candidate ? `${candidate.picked ? 'Chosen' : 'Choosable'}: ${candidate.label}` : null,
+    candidate ? candidate.dark ? candidate.label : `${candidate.picked ? 'Chosen' : 'Choosable'}: ${candidate.label}` : null,
     selected ? 'Selected' : null,
     count > 1 ? `${count} × ${card.face.name}` : seenFaceDown(card) ? `${seenFaceDown(card)!.name}, face down` : card.face.name,
     card.onStack ? `controlled by ${card.onStack.controller}` : null,
     spent ? (count > 1 ? `${count - spent} of ${count} untapped` : 'tapped for the cost') : null,
-    suggest.length ? `auto-pay would use it for ${suggest.map((s) => s === '1' ? 'generic' : s).join(' ')}` : null,
+    suggest.length ? `auto-pay would use it for ${suggest.map((s) => /^\d+$/.test(s) ? 'generic' : s).join(' ')}` : null,
     card.tapped ? 'tapped' : null,
     card.token ? 'token' : null,
     card.covered?.length ? `merged with ${card.covered.map(coveredName).join(', ')}` : null,
@@ -253,16 +253,18 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // stack that does not split for it offers any copy that has one.
   const offer = (id: string) => play.adapter.candidate?.(id) ?? null;
   const offers = ids.map(offer);
-  // The face spends the next copy not yet picked. Each staged pip can undo its own copy.
-  const chosen = ids.reduce((last, id, i) => offers[i] && !offers[i]?.output && !offers[i]?.picked ? id : last, card.id);
+  // The face spends the next copy not yet picked. Each used copy's symbol takes that copy back.
+  const chosen = ids.reduce((last, id, i) => offers[i] && offers[i]?.pays === undefined && !offers[i]?.picked ? id : last, card.id);
   const candidate = offers[ids.indexOf(chosen)] ?? offer(chosen);
   // A stack with a copy picked shows it while it still offers another.
-  const copyPicked = ids.length > 1 && offers.some((o) => o?.picked && !o.quiet && !o.output);
+  const copyPicked = ids.length > 1 && offers.some((o) => o?.picked && !o.quiet && o.pays === undefined);
   // A card holding an amount stands alone (candidateSplit).
   const amount = play.adapter.amount?.(card.id) ?? null;
-  // The host's suggested mana, over the whole stack.
-  const staged = offers.flatMap((o, i) => o?.output ? [{ id: ids[i]!, ...o }] : []);
-  const suggest = offers.flatMap((o) => o?.suggest ?? []);
+  // The parts of a cost its copies pay, and those the host suggests, over the whole stack.
+  // A land used before the source it will fund pays none yet, and still needs its way back out of a stack.
+  const staged = offers.flatMap((o, i) => o?.pays || (o?.pays === null && ids.length > 1) ? [{ ...o, id: ids[i]!, pays: o.pays }] : []);
+  // Generic is one numeral however many copies it takes: two side by side would read as another number.
+  const suggest = offers.flatMap((o) => o?.suggest ?? []).filter((s, i, all) => !/^\d+$/.test(s) || all.indexOf(s) === i);
   // What choosing it does, for assistive tech: the hover list is hidden from it.
   const offersId = useId();
   const offerList = candidate?.offers?.map((item) => item.label).join('; ');
@@ -491,7 +493,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     {children}
     {offerList && <span id={offersId} hidden>{offerList}</span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
-      data-quiet={candidate?.quiet || undefined} data-candidate={candidate?.picked || copyPicked ? 'picked' : candidate && !candidate.quiet ? '' : undefined} data-suggested={suggest.length ? '' : undefined}
+      data-quiet={candidate?.quiet || undefined} data-candidate={candidate?.picked || copyPicked ? 'picked' : candidate && !candidate.quiet && !candidate.dark ? '' : undefined} data-dark={candidate?.dark || undefined} aria-disabled={candidate?.dark || undefined} data-suggested={suggest.length ? '' : undefined}
       data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={(el) => { cardRef.current = el; drop.ref.current = el; }}
       {...drop.state}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest)}
@@ -537,13 +539,17 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       onClick={(e) => { e.stopPropagation(); play.hover(null, null); play.adapter.stackMenu!.open(card.id, e.currentTarget); }}>
       <PlayIcon name="more" />
     </button>}
-    {/* The suggested mana, one pip per mana, over the top edge. */}
-    {(suggest.length > 0 || staged.length > 0) && <span className={styles.plan}>
-      {staged.map(({ id, output, locked, label }) => <button type="button" key={id} aria-label={label} title={label}
-        onClick={() => play.adapter.choose?.(id)}>
-        {locked && <PlayIcon name="lock" />}
-        {output!.map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}
-      </button>)}
+    {/* What it pays of a cost: in the middle, or on the top edge while the stack holds a free copy, clear of the next click. */}
+    {staged.length > 0 && <span className={styles.used} data-free={staged.length < ids.length || undefined}>
+      {staged.map(({ id, pays, locked, label }) => {
+        const mark = <>{locked && <PlayIcon name="lock" />}{pays ? <PlayManaSymbol symbol={pays} /> : <PlayIcon name="close" />}</>;
+        // A card alone is its own way back; in a stack each copy's symbol is.
+        return ids.length === 1 ? <span key={id}>{mark}</span>
+          : <button type="button" key={id} aria-label={label} title={label} onClick={() => play.adapter.choose?.(id)}>{mark}</button>;
+      })}
+    </span>}
+    {/* What the host suggests it for, over the top edge. */}
+    {suggest.length > 0 && <span className={styles.plan}>
       {offers.some(o => o?.locked && o.suggest) && <PlayIcon name="lock" />}
       {suggest.map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}
     </span>}
