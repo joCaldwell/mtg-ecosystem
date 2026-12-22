@@ -493,26 +493,70 @@ impl TriggeredAbility {
     /// suspended, remove a time counter from it." It functions in exile;
     /// "your" is its owner's. The keyword line `block` prints it.
     pub fn suspend_upkeep(block: u32) -> Self {
+        Self::upkeep_time_counter(
+            FunctioningZone::Exile,
+            kir::Cond::Satisfies {
+                object: kir::Ref::Source,
+                filter: kir::Pred::suspended(),
+            },
+            block,
+        )
+    }
+
+    /// "At the beginning of your upkeep, if [condition], remove a time
+    /// counter from it" (CR 702.62a, 702.63a).
+    fn upkeep_time_counter(zone: FunctioningZone, condition: kir::Cond, block: u32) -> Self {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::act(
             kir::Verb::RemoveCounters {
-                from: kir::SetExpr::One {
-                    object: kir::Ref::Source,
-                },
+                from: kir::SetExpr::source(),
                 counter: Some(kir::CounterKind::Time),
                 amount: Some(Quantity::from(1)),
             },
             block,
         ));
         Self::zone_trigger(
-            FunctioningZone::Exile,
+            zone,
             kir::EventPattern::your_upkeep(),
-            Some(kir::Cond::Satisfies {
-                object: kir::Ref::Source,
-                filter: kir::Pred::suspended(),
-            }),
+            Some(condition),
             program,
         )
+    }
+
+    /// CR 702.63a: vanishing's two triggers, "At the beginning of your
+    /// upkeep, if this permanent has a time counter on it, remove a time
+    /// counter from it" and "When the last time counter is removed from this
+    /// permanent, sacrifice it."
+    pub fn vanishing(block: u32) -> [Self; 2] {
+        let program =
+            SpellProgram::instructions(SpellTiming::Instant).with_instructions([Instruction::act(
+                kir::Verb::Sacrifice {
+                    player: kir::PlayerExpr::you(Context::Triggered),
+                    count: Some(kir::Amount::fixed(1)),
+                    what: kir::SetExpr::source(),
+                },
+                block,
+            )]);
+        [
+            Self::upkeep_time_counter(
+                FunctioningZone::Battlefield,
+                kir::Cond::Compare {
+                    left: kir::Amount::CountersOn {
+                        object: kir::Ref::Source,
+                        counter: Some(kir::CounterKind::Time),
+                    },
+                    cmp: kir::Cmp::AtLeast,
+                    right: kir::Amount::fixed(1),
+                },
+                block,
+            ),
+            Self::zone_trigger(
+                FunctioningZone::Battlefield,
+                kir::EventPattern::last_time_counter(),
+                None,
+                program,
+            ),
+        ]
     }
 
     /// CR 702.62a: "When the last time counter is removed from this card,
@@ -557,12 +601,7 @@ impl TriggeredAbility {
         });
         Self::zone_trigger(
             FunctioningZone::Exile,
-            kir::EventPattern::CounterThreshold {
-                object: kir::Pred::source(),
-                counter: kir::CounterKind::Time,
-                threshold: 1,
-                increasing: false,
-            },
+            kir::EventPattern::last_time_counter(),
             // CR 400.7, 603.4: the source incarnation exists only while
             // still in the zone in which the ability triggered.
             Some(kir::Cond::Exists {
@@ -653,6 +692,18 @@ impl TriggeredAbility {
     }
 }
 
+impl kir::EventPattern {
+    /// "When the last time counter is removed from this" (CR 702.62a, 702.63a).
+    fn last_time_counter() -> Self {
+        Self::CounterThreshold {
+            object: kir::Pred::source(),
+            counter: kir::CounterKind::Time,
+            threshold: 1,
+            increasing: false,
+        }
+    }
+}
+
 impl StaticAbility {
     /// CR 702.35a: "If you would discard this card, discard it, but exile it
     /// instead of putting it into your graveyard." It functions in hand.
@@ -661,13 +712,17 @@ impl StaticAbility {
             functioning_zone: FunctioningZone::Hand,
             effect: kir::StaticEffect::Rule {
                 rule: kir::StaticRule::Replacement {
-                    effect: kir::ReplacementRule::Move {
-                        affects: kir::Scope::Source,
-                        from: None,
-                        to: kir::ZoneExpr::Graveyards,
-                        instead: kir::Destination::exile(),
-                        cause: Some(kir::MoveCause::Discard),
-                    },
+                    replacement: kir::Replacement::each(
+                        kir::ReplacedEvent::Move {
+                            object: kir::Scope::Source,
+                            from: None,
+                            to: kir::ZoneExpr::Graveyards,
+                            cause: Some(kir::MoveCause::Discard),
+                        },
+                        kir::EventChange::Destination {
+                            to: kir::Destination::exile(),
+                        },
+                    ),
                 },
                 condition: None,
             },
@@ -679,21 +734,37 @@ impl StaticAbility {
     pub fn umbra_armor() -> Self {
         Self::destruction_replacement(
             kir::Scope::attached(kir::Pred(vec![])),
-            kir::DestroyedInstead::DestroySource,
+            kir::EventChange::Survive {
+                tap: false,
+                leave_combat: false,
+                destroy: Some(kir::Ref::Source),
+                regeneration: false,
+            },
         )
     }
 
     /// CR 701.19b: "If this permanent would be destroyed, regenerate it."
     pub fn static_regeneration() -> Self {
-        Self::destruction_replacement(kir::Scope::Source, kir::DestroyedInstead::Regenerate)
+        Self::destruction_replacement(
+            kir::Scope::Source,
+            kir::EventChange::Survive {
+                tap: true,
+                leave_combat: true,
+                destroy: None,
+                regeneration: true,
+            },
+        )
     }
 
-    fn destruction_replacement(affects: kir::Scope, instead: kir::DestroyedInstead) -> Self {
+    fn destruction_replacement(object: kir::Scope, change: kir::EventChange) -> Self {
         Self {
             functioning_zone: FunctioningZone::Battlefield,
             effect: kir::StaticEffect::Rule {
                 rule: kir::StaticRule::Replacement {
-                    effect: kir::ReplacementRule::Destroyed { affects, instead },
+                    replacement: kir::Replacement::each(
+                        kir::ReplacedEvent::Destroy { object },
+                        change,
+                    ),
                 },
                 condition: None,
             },

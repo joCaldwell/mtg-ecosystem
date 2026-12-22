@@ -2,9 +2,9 @@
 //! for payment plans and the funding proof. No access to hidden game state.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{
-    ActivationProhibition, Amount, Atom, Change, Cond, EventPattern, GrantedAbility, Measure,
-    PlayerAction, PlayerExpr, PlayerRestriction, Pred, QuantityEvent, Ref, ReplacementRule, Scope,
-    SetExpr, SpellCostChange, StaticRule,
+    ActivationProhibition, Amount, Atom, Change, Cond, EventChange, EventPattern, GrantedAbility,
+    Measure, PlayerAction, PlayerExpr, PlayerRestriction, Pred, Ref, ReplacedEvent, Scope, SetExpr,
+    SpellCostChange, StaticRule,
 };
 use mtg_contracts::{
     ActivationCost, CostTerm, CounterPlacementSubject, KeywordAbility, ManaAbility, ManaProduction,
@@ -120,15 +120,16 @@ pub(crate) fn static_interference(
             false
         }
         StaticEffect::Rule { rule, condition } => match rule {
-            StaticRule::ModifyQuantity { event, .. } => match event {
-                QuantityEvent::ProduceMana => true,
-                QuantityEvent::DrawCards { .. }
-                | QuantityEvent::DrawFromEmptyLibrary
-                | QuantityEvent::DrawCard { .. }
-                | QuantityEvent::GainLife { .. }
-                | QuantityEvent::PutCounters { .. } => false,
+            StaticRule::Replacement { replacement } => match replacement.event {
+                ReplacedEvent::ProduceMana => true,
+                ReplacedEvent::Move { .. }
+                | ReplacedEvent::Destroy { .. }
+                | ReplacedEvent::Damage(_)
+                | ReplacedEvent::DrawCard { .. }
+                | ReplacedEvent::GainLife { .. }
+                | ReplacedEvent::PutCounters { .. }
+                | ReplacedEvent::CreateTokens { .. } => false,
             },
-            StaticRule::ModifyTokens { .. } => false,
             // CR 602.5: each source's ban is published on it
             // (`VisibleObject::activation_ban`); the plan relies on that
             // proof only while the ban's reach can't change as sources tap.
@@ -206,7 +207,6 @@ pub(crate) fn static_interference(
             | StaticRule::Combat { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions
-            | StaticRule::Replacement { .. }
             | StaticRule::SpellCost { .. }
             | StaticRule::MaximumHandSize { .. }
             | StaticRule::AdditionalLandPlays { .. }
@@ -221,9 +221,6 @@ pub(crate) fn static_interference(
             | StaticRule::AttackRestriction { .. }
             | StaticRule::DeclarationCost { .. }
             | StaticRule::DeclarationLimit { .. }
-            | StaticRule::PreventDamage { .. }
-            | StaticRule::RedirectDamage { .. }
-            | StaticRule::ModifyDamage { .. }
             | StaticRule::DamageCantBePrevented { .. }
             | StaticRule::PlayerKeywords { .. }
             | StaticRule::SpellAbility(_) => false,
@@ -374,14 +371,14 @@ pub(crate) fn moves_no_counter(costs: &ActivationCost) -> bool {
 /// wither or infect source puts -1/-1 counters on it.
 pub(crate) fn damage_moves_counters(effect: &StaticEffect) -> bool {
     match effect {
-        StaticEffect::Rule { rule, .. } => match rule {
-            StaticRule::PreventDamage { after, .. } => after.is_some(),
-            StaticRule::Replacement {
-                effect: ReplacementRule::Damage { prevention },
-            } => prevention.after.is_some(),
-            StaticRule::RedirectDamage { .. } => true,
-            _ => false,
-        },
+        StaticEffect::Rule {
+            rule: StaticRule::Replacement { replacement },
+            ..
+        } => {
+            matches!(replacement.event, ReplacedEvent::Damage(_))
+                && (replacement.then.is_some()
+                    || matches!(replacement.change, EventChange::Redirect { .. }))
+        }
         _ => false,
     }
 }

@@ -3,7 +3,8 @@
 use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
 use mtg_contracts::kir::{
-    Destination, MoveCause, MoveSubject, ObjectDesignation, Pred, ReplacementRule, Scope, ZoneExpr,
+    Destination, EventChange, MoveCause, ObjectDesignation, Pred, ReplacedEvent, Replacement,
+    Scope, StaticRule, ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -13,7 +14,9 @@ pub struct MoveOffer {
     pub member: u32,
     pub original: Zone,
     pub proposed: Zone,
-    pub applied: Vec<MoveReplacementKey>,
+    pub applied: Vec<ReplacementKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    printed: Option<PrintedStatic>,
     pub commander_declined: bool,
     pub commander_consent: bool,
     /// CR 903.9c: the merged permanent's component the consent is about.
@@ -32,8 +35,10 @@ struct MoveAddress {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MoveCandidate {
-    pub key: MoveReplacementKey,
+    pub key: ReplacementKey,
     pub destination: Zone,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    printed: Option<PrintedStatic>,
 }
 
 impl MoveOffer {
@@ -44,6 +49,7 @@ impl MoveOffer {
             original,
             proposed: original,
             applied: vec![],
+            printed: None,
             commander_declined: false,
             commander_consent: false,
             component: None,
@@ -55,17 +61,14 @@ impl MoveOffer {
         let ordered = self
             .candidates
             .windows(2)
-            .all(|pair| pair[0].key < pair[1].key);
+            .all(|pair| pair[0].order() < pair[1].order());
         let unique = self.applied.iter().collect::<BTreeSet<_>>().len() == self.applied.len();
         ordered
             && unique
             && if self.commander_consent {
                 matches!(
                     self.candidates.as_slice(),
-                    [MoveCandidate {
-                        key: MoveReplacementKey::Commander,
-                        ..
-                    }]
+                    [MoveCandidate { key: COMMANDER, .. }]
                 )
             } else {
                 self.candidates.len() > 1
@@ -73,16 +76,43 @@ impl MoveOffer {
             && self.candidates.iter().all(|candidate| {
                 candidate.destination != self.proposed
                     && !self.applied.contains(&candidate.key)
-                    && !(self.commander_declined && candidate.key == MoveReplacementKey::Commander)
+                    && !(self.commander_declined && candidate.key == COMMANDER)
             })
     }
 }
 
+/// CR 903.9b: the owner's optional move to the command zone.
+pub(super) const COMMANDER: ReplacementKey = ReplacementKey::Rule {
+    rule: MoveRule::Commander,
+};
+const EXILE_ON_LEAVE: ReplacementKey = ReplacementKey::Rule {
+    rule: MoveRule::ExileOnLeave,
+};
+const FINALITY: ReplacementKey = ReplacementKey::Rule {
+    rule: MoveRule::Finality,
+};
+
 impl MoveCandidate {
+    /// The offer's order: static abilities by source and printed ability,
+    /// then installed effects by age, then the game rules.
+    fn order(&self) -> (u8, Option<ObjectId>, Option<PrintedStatic>, ReplacementKey) {
+        let source = self.key.as_static().map(|(source, _)| source);
+        let group = match self.key {
+            ReplacementKey::Effect { .. } => u8::from(source.is_none()),
+            ReplacementKey::Rule { .. } => 2,
+        };
+        (group, source, self.printed, self.key)
+    }
+
     pub(super) fn option<S: mtg_view::Space>(self) -> ReplacementOption<S> {
         ReplacementOption::Move {
             destination: self.destination,
-            grants_play: matches!(self.key, MoveReplacementKey::Adventure { .. }),
+            grants_play: matches!(
+                self.key,
+                ReplacementKey::Rule {
+                    rule: MoveRule::Adventure { .. }
+                }
+            ),
         }
     }
 }
@@ -149,8 +179,9 @@ pub(super) fn commander_consent(
     offer.component = Some(component);
     offer.commander_consent = true;
     offer.candidates = vec![MoveCandidate {
-        key: MoveReplacementKey::Commander,
+        key: COMMANDER,
         destination: Zone::Command { owner },
+        printed: None,
     }];
     match txn.replacement_answer(request(txn, owner, permanent, offer))? {
         ReplacementAnswer::Move { key } => Ok(key.is_some()),
@@ -275,13 +306,13 @@ fn settle_proposal(
             return Err("move replacement leaves its proposal unchanged".into());
         }
         candidates.retain(|candidate| {
-            if candidate.key == MoveReplacementKey::Commander {
+            if candidate.key == COMMANDER {
                 !offer.commander_declined
             } else {
                 !offer.applied.contains(&candidate.key)
             }
         });
-        candidates.sort_by_key(|candidate| candidate.key);
+        candidates.sort_by_key(MoveCandidate::order);
         // CR 616.1e: these are ordinary destination alternatives. Group
         // identical outcomes before offering a choice. Each alternative
         // in a group has the same applicability after the rewrite.
@@ -313,7 +344,7 @@ fn settle_proposal(
         // CR 903.9b: offer the owner an optional replacement. If the
         // owner already chose command from multiple outcomes, that choice
         // supplied consent. Decline is kept only for this proposal state.
-        if chosen.key == MoveReplacementKey::Commander && (rest.is_empty() || controller != owner) {
+        if chosen.key == COMMANDER && (rest.is_empty() || controller != owner) {
             let mut question = offer.clone();
             question.commander_consent = true;
             question.candidates = vec![chosen];
@@ -323,13 +354,14 @@ fn settle_proposal(
                     continue;
                 }
                 ReplacementAnswer::Move {
-                    key: Some(MoveReplacementKey::Commander),
+                    key: Some(COMMANDER),
                 } => {}
                 _ => return Err("expected a commander replacement answer".into()),
             }
         }
         offer.proposed = chosen.destination;
         offer.applied.push(chosen.key);
+        offer.printed = offer.printed.or(chosen.printed);
         offer.commander_declined = false;
     }
     Ok(if offer.applied.is_empty() {
@@ -339,6 +371,7 @@ fn settle_proposal(
             proposed_destination: offer.original,
             destination: offer.proposed,
             applied: offer.applied,
+            printed: offer.printed,
         })
     })
 }
@@ -364,7 +397,13 @@ fn move_candidates(
     context: MoveContext<'_>,
 ) -> Result<Vec<MoveCandidate>, String> {
     let mut rules = vec![];
-    let mut add = |key, destination| rules.push(MoveCandidate { key, destination });
+    let mut add = |rule, destination| {
+        rules.push(MoveCandidate {
+            key: ReplacementKey::Rule { rule },
+            destination,
+            printed: None,
+        });
+    };
     let to_graveyard = matches!(destination, Zone::Graveyard { .. });
     if subject.zone == Zone::Stack
         && let Some(entry) = txn
@@ -382,17 +421,11 @@ fn move_candidates(
                 StackDeparture::ExileOnLeaveStack => true,
             }
         {
-            add(
-                MoveReplacementKey::StackDeparture { stack: entry.id },
-                Zone::Exile,
-            );
+            add(MoveRule::StackDeparture { stack: entry.id }, Zone::Exile);
         }
         if to_graveyard && context.completing_spell == Some(entry.id) {
             if txn.cast_as_adventure(entry)? {
-                add(
-                    MoveReplacementKey::Adventure { stack: entry.id },
-                    Zone::Exile,
-                );
+                add(MoveRule::Adventure { stack: entry.id }, Zone::Exile);
             }
             // CR 702.88a, 707.10: only a card cast from its controller's hand
             // rebounds; a copy was never cast.
@@ -403,7 +436,7 @@ fn move_candidates(
                 && !txn.is_spell_copy(entry)
                 && txn.stack_definition(entry)?.rebound.is_some()
             {
-                add(MoveReplacementKey::Rebound { stack: entry.id }, Zone::Exile);
+                add(MoveRule::Rebound { stack: entry.id }, Zone::Exile);
             }
             if entry.paid.is_some()
                 && !txn.is_spell_copy(entry)
@@ -414,10 +447,7 @@ fn move_candidates(
                         costs.iter().any(|cost| cost == mtg_contracts::BUYBACK_COST)
                     })
             {
-                add(
-                    MoveReplacementKey::Buyback { stack: entry.id },
-                    Zone::Hand { owner },
-                );
+                add(MoveRule::Buyback { stack: entry.id }, Zone::Hand { owner });
             }
         }
     }
@@ -427,14 +457,14 @@ fn move_candidates(
     {
         // CR 702.84a, 616.2: a proposal redirected to command still
         // counts as leaving for a destination other than exile.
-        add(MoveReplacementKey::ExileOnLeave, Zone::Exile);
+        add(MoveRule::ExileOnLeave, Zone::Exile);
     }
     // CR 122.1h: one or more finality counters create a single effect.
     if subject.zone == Zone::Battlefield
         && to_graveyard
         && subject.counter_count(&CounterKind::Finality) > Quantity::zero()
     {
-        add(MoveReplacementKey::Finality, Zone::Exile);
+        add(MoveRule::Finality, Zone::Exile);
     }
     // CR 903.9c: a merged permanent's commander is asked about on its own.
     if subject.merged.is_empty()
@@ -446,22 +476,28 @@ fn move_candidates(
             .is_some()
         && matches!(destination, Zone::Hand { owner: p } | Zone::Library { owner: p } if p == owner)
     {
-        add(MoveReplacementKey::Commander, Zone::Command { owner });
+        add(MoveRule::Commander, Zone::Command { owner });
     }
-    for effect in &txn.state.rules.effects {
-        if matches!(&effect.kind, ResolvedEffectKind::MoveReplacement { .. })
-            && subject.zone == Zone::Battlefield
-            && matches!(destination, Zone::Graveyard { .. })
-            && {
+    if subject.zone == Zone::Battlefield && to_graveyard {
+        for effect in &txn.state.rules.effects {
+            let moves = matches!(
+                &effect.kind,
+                ResolvedEffectKind::Replacement { replacement, .. }
+                    if matches!(replacement.event, ReplacedEvent::Move { .. })
+            );
+            if moves && {
                 let mut before = txn.object_before(subject.id)?;
                 before.merged.clone_from(&subject.merged);
-                move_subject_matches(txn, effect, &before, destination)?
+                installed_move_matches(txn, effect, &before, destination)?
+            } {
+                rules.push(MoveCandidate {
+                    key: ReplacementKey::Effect {
+                        effect: EffectKey::Resolved { id: effect.id },
+                    },
+                    destination: Zone::Exile,
+                    printed: None,
+                });
             }
-        {
-            add(
-                MoveReplacementKey::Resolved { effect: effect.id },
-                Zone::Exile,
-            );
         }
     }
     if destination != Zone::Exile {
@@ -471,7 +507,7 @@ fn move_candidates(
             destination,
             entrant,
             context.discard,
-            &mut add,
+            &mut rules,
         )?;
     }
     Ok(rules)
@@ -483,7 +519,7 @@ fn printed_moves(
     destination: Zone,
     entrant: Option<&Object>,
     discard: bool,
-    add: &mut impl FnMut(MoveReplacementKey, Zone),
+    rules: &mut Vec<MoveCandidate>,
 ) -> Result<(), String> {
     // CR 113.6, 614.1a: the own-object rule may function in any zone.
     // The external rules in this slice function only on the battlefield.
@@ -544,14 +580,11 @@ fn printed_moves(
             {
                 let index = u32::try_from(index).map_err(|_| "static ability index")?;
                 let (key, ability) = txn.static_origin(source.id, index)?;
-                add(
-                    MoveReplacementKey::Static {
-                        source: source.id,
-                        key,
-                        ability,
-                    },
-                    instead,
-                );
+                rules.push(MoveCandidate {
+                    key: ReplacementKey::static_ability(source.id, index),
+                    destination: instead,
+                    printed: Some(PrintedStatic { key, ability }),
+                });
             }
         }
     }
@@ -565,19 +598,25 @@ fn printed_move(
     discard: bool,
 ) -> Option<(&Scope, Zone)> {
     let StaticEffect::Rule {
-        rule:
-            StaticRule::Replacement {
-                effect:
-                    ReplacementRule::Move {
-                        affects,
-                        from,
-                        to,
-                        instead: Destination::Exile { .. },
-                        cause,
-                    },
-            },
+        rule: StaticRule::Replacement { replacement },
         condition: None,
     } = &ability.effect
+    else {
+        return None;
+    };
+    let Replacement {
+        event:
+            ReplacedEvent::Move {
+                object,
+                from,
+                to,
+                cause,
+            },
+        change: EventChange::Destination {
+            to: Destination::Exile { .. },
+        },
+        ..
+    } = replacement
     else {
         return None;
     };
@@ -590,7 +629,7 @@ fn printed_move(
     (caused
         && from.as_ref().is_none_or(|zone| zone_matches(origin, zone))
         && zone_matches(destination, to))
-    .then_some((affects, Zone::Exile))
+    .then_some((object, Zone::Exile))
 }
 
 /// CR 614.6, 701.9: the chosen cost retains its settled move. An external
@@ -625,16 +664,15 @@ pub(in crate::engine) fn paid_move_destination(
                 .is_some()
         };
         return Ok(match redirect.applied.as_slice() {
-            [MoveReplacementKey::Commander] => {
+            [COMMANDER] => {
                 commander()
                     && !before.exile_on_leave
                     && movement.destination == Zone::Command { owner }
             }
-            [prior @ .., MoveReplacementKey::ExileOnLeave] => {
+            [prior @ .., EXILE_ON_LEAVE] => {
                 before.exile_on_leave
                     && movement.destination == Zone::Exile
-                    && (prior.is_empty()
-                        || matches!(prior, [MoveReplacementKey::Commander] if commander()))
+                    && (prior.is_empty() || matches!(prior, [COMMANDER] if commander()))
             }
             _ => false,
         });
@@ -644,20 +682,18 @@ pub(in crate::engine) fn paid_move_destination(
         matches!(before.zone, Zone::Hand { .. }) && matches!(proposed, Zone::Graveyard { .. });
     // CR 614.5: the admitted rules replace the graveyard move with exile,
     // where neither another exile redirect nor the commander rule applies.
-    let (source, key, ability) = match redirect.applied.as_slice() {
+    let source = match redirect.applied.as_slice() {
         [
-            MoveReplacementKey::Static {
-                source,
-                key,
-                ability,
+            ReplacementKey::Effect {
+                effect: EffectKey::StaticAbility { source, .. },
             },
-        ] => (source, key, ability),
-        [MoveReplacementKey::ExileOnLeave]
+        ] => source,
+        [EXILE_ON_LEAVE]
             if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
         {
             return Ok(before.exile_on_leave && movement.destination == Zone::Exile);
         }
-        [MoveReplacementKey::Finality]
+        [FINALITY]
             if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
         {
             return Ok(movement.destination == Zone::Exile
@@ -665,23 +701,28 @@ pub(in crate::engine) fn paid_move_destination(
                     stack.kind == CounterKind::Finality && stack.count > Quantity::zero()
                 }));
         }
-        [MoveReplacementKey::Resolved { effect }]
-            if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
-        {
+        [
+            ReplacementKey::Effect {
+                effect: EffectKey::Resolved { id: effect },
+            },
+        ] if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) => {
             let Some(row) = txn.state.rules.effects.iter().find(|row| row.id == *effect) else {
                 return Ok(false);
             };
             return Ok(movement.destination == Zone::Exile
-                && move_subject_matches(txn, row, before, proposed)?);
+                && installed_move_matches(txn, row, before, proposed)?);
         }
         _ => return Ok(false),
     };
     // CR 113.7a, 707.2: the static ability of the values the source had
     // as it applied, a copied one's included.
+    let Some(PrintedStatic { key, ability }) = redirect.printed else {
+        return Ok(false);
+    };
     let Some((affects, destination)) = txn
-        .face_definition(*key)?
+        .face_definition(key)?
         .static_abilities
-        .get(*ability as usize)
+        .get(ability as usize)
         .and_then(|ability| printed_move(ability, before.zone, proposed, discard))
     else {
         return Ok(false);
@@ -710,18 +751,26 @@ pub(in crate::engine) fn paid_move_destination(
 }
 /// CR 611.2c, 614.6: both live moves and paid-cost replay read the
 /// permanent immediately before the proposed event.
-fn move_subject_matches(
+fn installed_move_matches(
     txn: &RulesTxn,
     effect: &effects::ResolvedEffect,
     before: &ObjectBefore,
     destination: Zone,
 ) -> Result<bool, String> {
-    let ResolvedEffectKind::MoveReplacement {
-        affects,
-        from,
-        to,
-        instead: Destination::Exile { .. },
+    let ResolvedEffectKind::Replacement {
+        replacement, bound, ..
     } = &effect.kind
+    else {
+        return Ok(false);
+    };
+    let (
+        ReplacedEvent::Move {
+            object, from, to, ..
+        },
+        EventChange::Destination {
+            to: Destination::Exile { .. },
+        },
+    ) = (&replacement.event, &replacement.change)
     else {
         return Ok(false);
     };
@@ -732,15 +781,19 @@ fn move_subject_matches(
     {
         return Ok(false);
     }
-    let filter = match affects {
-        MoveSubject::Target { target } => return Ok(*target == before.object),
-        MoveSubject::Captured { objects, .. } if !objects.contains(&before.object) => {
-            return Ok(false);
+    // CR 611.2c: the objects the instruction named, then the rest of what it
+    // says about them.
+    let filter = match object.named() {
+        Some((of, rest)) => {
+            if !bound.names(of, before.object) {
+                return Ok(false);
+            }
+            std::borrow::Cow::Owned(Pred(rest.to_vec()))
         }
-        MoveSubject::Captured { filter, .. } | MoveSubject::Matching { filter } => filter,
+        None => object.filter().ok_or("unbound move replacement")?,
     };
     txn.declaration_predicate(
-        filter,
+        &filter,
         effects::Holder::resolved(effect.origin.controller),
         &before.restored_object(),
         &before.characteristics,

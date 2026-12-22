@@ -266,6 +266,39 @@ fn a_payment_x_stops_at_its_maximum() {
     }
 }
 
+/// CR 702.29e, 702.53a, 702.77a: hand abilities a keyword line prints.
+#[test]
+fn transmute_reinforce_and_typecycling_lists() {
+    run_cases(&[
+        (
+            // A land's mana value is 0 (CR 202.3a).
+            "transmute finds a card with the same mana value, as a sorcery",
+            &[
+                record!("0826cf7d-7ccc-459b-a92f-29dc169628f8"), // Muddle the Mixture
+                record!("46eefc72-2d9e-4389-8ae1-26d9ee472b5c"), // Tolaria West
+            ],
+            "step=Upkeep; 0H Muddle the Mixture; 0H Tolaria West; 0B Island*6; 0L Island; 0L Grizzly Bears; 0L Isamaru, Hound of Konda; 0L Forest; 0L Storm Crow; 0L Colossal Dreadmaw",
+            "chk can_act 0=n; to_main 0; act 0; pay 2,3,4; choice; restore; chk zone 0=G0; chk offer_objs=12,9; pickc 9; settle; \
+             act 1; pay 5,6,7; choice; chk offer_objs=11; pickc 11; settle",
+            "zone 1=G0; zone 9=H0; zone 11=H0; shuffles 0=2",
+        ),
+        (
+            "reinforce puts its counters on an attacker",
+            &[record!("66bf0c4b-0c36-4d63-a929-5a7427a07279")], // Hunting Triad
+            "0H Hunting Triad; 0B Forest*4; 0B Grizzly Bears",
+            "to Attackers; atk 5->1; act 0; t 5; pay 1..=4; recover; settle; to End",
+            "zone 0=G0; ctr 5:+1=3; life 1=35",
+        ),
+        (
+            "each typecycling of a list is its own ability",
+            &[record!("d0a3b261-3daf-4082-8bc5-e66326a6c382")], // Valley Rannet
+            "0H Valley Rannet*2; 0B Island*4; 0L Mountain; 0L Forest; 0L Island",
+            "act 0.0; pay 2,3; choice; chk offer_objs=6; pickc 6; settle; act 1.1; pay 4,5; choice; chk offer_objs=7; pickc 7; settle",
+            "zone 0=G0; zone 1=G0; zone 6=H0; zone 7=H0",
+        ),
+    ]);
+}
+
 /// Blaze X announcement + forged origin, Boros Recruit hybrid, Bone Splinters sacrifice,
 /// cycling/channel/typecycling, flashback, delve, and convoke.
 #[test]

@@ -93,9 +93,9 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
   </> : null;
   const barAlert = row ? stepNote ?? refusal ?? row.alert : null;
   const strip = !stage.browsed && payment.produce && !payment.production && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
-    shape={payment.shape} paid={payment.paid} committed={payment.committed} projected={payment.projected} plan={payment.plan} pool={model.player.pool}
+    shape={payment.shape} paid={payment.paid} committed={payment.committed} projected={payment.projected} label={payment.payLabel} clearable={payment.plan.length > 0} pool={model.player.pool}
     entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers} tapped={payment.produce.tapped}
-    pay={payment.payable ? payment.pay : null} auto={payment.answered && payment.suggested.length ? () => payment.stage(payment.fill) : null}
+    pay={payment.payable ? payment.pay : null} auto={payment.auto}
     undo={payment.undo} cancel={payment.cancel} busy={!payment.ready} alert={payment.attention} retry={payment.retryAdvice}
     insufficient={payment.insufficient} alternative={payment.alternative ?? null} proceed={payment.proceed ? {
       label: payment.finishing || !payment.continuing ? payment.alternative ?? 'Continue' : 'Continue', disabled: !payment.finishing && !payment.continuing,

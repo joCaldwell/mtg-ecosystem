@@ -88,6 +88,15 @@ export function pairMoves(lines: Lines, before: View, view: View, events: readon
     const o = arrived.find((a) => a.handle === e.successor), prior = was.get(e.previous);
     if (o && prior && !source.has(o) && free.delete(prior)) source.set(o, prior);
   }
+  // A cancelled cast's card goes back face down with nothing naming it to the
+  // other seats (CR 734.1): the spell that left says which card it was.
+  for (const e of events) {
+    if (e.kind !== 'departed' || e.outcome.result !== 'withdrawn') continue;
+    const prior = was.get(before.stack.find((entry) => entry.handle === e.handle)?.spell ?? '');
+    const o = prior && arrived.find((a) => a.face_down && !source.has(a) && a.owner === prior.owner && a.zone.zone === e.destination?.zone
+      && !events.some((m) => m.kind === 'moved' && m.successor === a.handle));
+    if (o && free.delete(prior)) source.set(o, prior);
+  }
   // A merged permanent leaves as one move per card (CR 731.3), all from its one handle.
   const parts = new Map<VisibleObject, NonNullable<Move['part']>>(), apart: Move[] = [];
   for (const prior of gone) {

@@ -54,7 +54,8 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
   const tones = seatTones(view);
   const seat = (player: number) => (player === view.viewer ? 0 : tones.get(player) ?? 0);
   const card = (object: VisibleObject, first = new Map<string, string>(), half?: 'left' | 'right'): PlayLogCard => {
-    const face = faceOf(object, printed, images), door = half && object.oracle_id ? printedFaces(printed, images, object.oracle_id)[half === 'left' ? 0 : 1]?.name : undefined;
+    const face = faceOf(object, printed, images), room = object.copied_oracle_id ?? object.oracle_id;
+    const door = half && room ? printedFaces(printed, images, room)[half === 'left' ? 0 : 1]?.name : undefined;
     // A token's size and types, as `first` logged it, tell it from its namesakes.
     const key = object.token && !object.face_down ? first.get(object.handle) ?? JSON.stringify([cardKey(object), face.stats, face.typeLine]) : cardKey(object);
     first.set(object.handle, key);
