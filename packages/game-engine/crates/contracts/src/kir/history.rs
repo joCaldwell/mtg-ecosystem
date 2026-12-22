@@ -459,11 +459,18 @@ impl HistoryQuery {
     /// controller's commander casts from the command zone, or its
     /// controller's occurrences this turn that the sampled world keeps.
     pub fn static_read(&self) -> bool {
-        self.command_zone_casts()
-            || self.window == HistoryWindow::Turn
-                && self.player == HistoryPlayer::Controller
-                && self.event.sampled()
-                && self.check().is_ok()
+        self.command_zone_casts() || self.player == HistoryPlayer::Controller && self.read_once()
+    }
+
+    /// CR 601.2f, 614.12: a history read a single time, as a cost is
+    /// determined or a permanent enters: the reader's own occurrences this
+    /// turn or every player's, which the sampled world keeps. A continuous
+    /// reader takes the narrower [`Self::static_read`].
+    pub fn read_once(&self) -> bool {
+        self.window == HistoryWindow::Turn
+            && matches!(self.player, HistoryPlayer::Controller | HistoryPlayer::Any)
+            && self.event.sampled()
+            && self.check().is_ok()
     }
 
     /// CR 701.54c-d: a game total, retained independently of the turn log.
