@@ -4,8 +4,8 @@ use super::*;
 use mtg_contracts::{
     CostCardZone, CostTerm, OptionalCostDeclaration,
     kir::{
-        Amount, ChoiceBy, EntryChoiceSpec, KeywordAction, PlayAction, PlayCost, PlayerExpr, Ref,
-        SelectionZone, ZoneExpr,
+        Amount, ChoiceBy, EntryChoiceSpec, FaceDownEntry, KeywordAction, PlayAction, PlayCost,
+        PlayerExpr, Ref, SelectionZone, ZoneExpr,
     },
 };
 use replacement::ReplacementChoice;
@@ -249,6 +249,21 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             "Put",
             "Put none",
         ),
+        // CR 701.40a, 701.58a: a listing instead says what the card becomes
+        // (CR 708.2), which is neither action.
+        Some(Battlefield {
+            face_down:
+                Some(FaceDownEntry {
+                    ward,
+                    listing: None,
+                }),
+            ..
+        }) => match (ward, max == 1) {
+            (false, true) => ("Choose a card to manifest", "Manifest", "Manifest none"),
+            (false, false) => ("Choose cards to manifest", "Manifest", "Manifest none"),
+            (true, true) => ("Choose a card to cloak", "Cloak", "Cloak none"),
+            (true, false) => ("Choose cards to cloak", "Cloak", "Cloak none"),
+        },
         Some(Battlefield { .. } | BattlefieldWithEffects { .. }) => {
             let land = max == 1
                 && matches!(effect.and_then(Node::verb),Some(Verb::Search {search,..}) if search.filter.0.contains(&Atom::Type{kind:CardKind::Land}));

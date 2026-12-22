@@ -117,8 +117,10 @@ fn distinct_modes(
 }
 
 /// Seat 0 is asked to cast from either pool only it sees, with that many
-/// candidates, and declines; no other seat can tell the pools apart.
+/// candidates, and declines; the offer names the whole pool, and no other
+/// seat can tell the pools apart.
 fn assert_pool_hidden(cards: &[&str], pools: [(String, u32); 2], ask: &str, declined: &str) {
+    use mtg_core::testkit::Zone;
     use mtg_witness::{check, exec, setup};
     let [one, other] = pools.map(|(board, offers)| {
         let mut g = setup(cards, &board);
@@ -129,6 +131,11 @@ fn assert_pool_hidden(cards: &[&str], pools: [(String, u32); 2], ask: &str, decl
             &g,
             &format!("reason=0:OptionalEffect; offer_count={offers}"),
         );
+        let seen = g.observe_seat(0);
+        let mut pool = seen.view.objects;
+        pool.retain(|o| matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. }));
+        let pool: Vec<_> = pool.into_iter().map(|o| o.handle).collect();
+        assert_eq!(seen.decision_context.unwrap().among, pool);
         exec(&mut g, "recover");
         let asked = others(&g);
         exec(&mut g, "flag decline; settle");

@@ -444,11 +444,15 @@ impl RulesTxn {
         linked_cards(self, source)
     }
 
-    /// CR 607.2a, 400.7: the permanent whose linked ability can read this
-    /// exiled card now, if any. A link to a departed source is unreadable.
+    /// CR 607.2a, 610.3, 400.7: the permanent on the battlefield that exiled
+    /// this card, if any, and whether the card returns when it leaves. Only
+    /// [`Self::linked_cards`] says what a linked ability reads.
     #[inline]
-    pub(in crate::engine) fn readable_link_source(&self, exiled: ObjectId) -> Option<ObjectId> {
-        readable_link_source(self, exiled)
+    pub(in crate::engine) fn exile_link_source(
+        &self,
+        exiled: ObjectId,
+    ) -> Option<(ObjectId, bool)> {
+        exile_link_source(self, exiled)
     }
 }
 
@@ -461,18 +465,17 @@ fn linked_cards(txn: &RulesTxn, source: ObjectId) -> Vec<ObjectId> {
         .map(|link| link.exiled)
         .collect()
 }
-fn readable_link_source(txn: &RulesTxn, exiled: ObjectId) -> Option<ObjectId> {
+fn exile_link_source(txn: &RulesTxn, exiled: ObjectId) -> Option<(ObjectId, bool)> {
     txn.state
         .rules
         .linked_exile
         .iter()
         .find(|link| {
-            link.linked_ability
-                && link.exiled == exiled
+            link.exiled == exiled
                 && link_source_on_battlefield(txn, link.source)
                 && txn.linked_card_present(exiled)
         })
-        .map(|link| link.source)
+        .map(|link| (link.source, !link.linked_ability))
 }
 
 fn release_linked_exile(txn: &mut RulesTxn, source: ObjectId) {
