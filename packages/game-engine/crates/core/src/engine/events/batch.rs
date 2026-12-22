@@ -1409,9 +1409,6 @@ fn apply_group(
                 )?;
                 path.pop();
             }
-            if txn.state.rules.timestamps != common.state.rules.timestamps {
-                txn.reject_simultaneous_timestamp_order()?;
-            }
             if let (BatchAuthority::BoundPayment(terms), [term]) = (authority, path.as_slice())
                 && let Some(Some(proof)) = terms.get(*term as usize)
             {

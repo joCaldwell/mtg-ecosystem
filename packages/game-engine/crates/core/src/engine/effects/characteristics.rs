@@ -271,7 +271,7 @@ fn color_layer_with_sources<'txn>(
         });
     // CR 613.8a: static color scopes cannot read colors, and a
     // resolved change always affects its captured objects.
-    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter().chain(resolved))? {
+    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter().chain(resolved)) {
         facts.to_mut().colors = colors;
     }
     Ok(facts)
@@ -348,7 +348,7 @@ fn proposal_characteristics<'a>(
             }
         }
     }
-    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter())? {
+    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter()) {
         facts.to_mut().colors = colors;
     }
     Ok(facts)
@@ -356,38 +356,19 @@ fn proposal_characteristics<'a>(
 
 /// CR 105.3, 613.7: layer-5 changes in timestamp order (resolved effects
 /// after statics with the same timestamp, CR 613.7n; statics of different
-/// controllers in APNAP order, CR 613.7m). A set replaces the colors, an add
-/// joins them. A same-place pair that doesn't commute (two different sets, or
-/// a set and an add) needs an order the rules leave to a choice.
+/// controllers in APNAP order, CR 613.7m, and one controller's in listed
+/// order). A set replaces the colors, an add joins them.
 fn fold_colors<'a>(
     base: &[mtg_contracts::Color],
     changes: impl Iterator<Item = (Stamp, ChangeOp, &'a [mtg_contracts::Color])>,
-) -> Result<Option<Vec<mtg_contracts::Color>>, String> {
+) -> Option<Vec<mtg_contracts::Color>> {
     let mut all: Vec<_> = changes
         .map(|((time, rank), op, set)| ((time, rank.unwrap_or(u8::MAX)), op, set))
         .collect();
     if all.is_empty() {
-        return Ok(None);
+        return None;
     }
     all.sort_by_key(|(place, ..)| *place);
-    // CR 613.7: changes before the last setter's place cannot decide the
-    // result, so only a tie from that place on needs an order.
-    let from = all
-        .iter()
-        .rev()
-        .find(|(_, op, _)| *op == ChangeOp::Set)
-        .map_or(0, |(last, ..)| {
-            all.partition_point(|(place, ..)| place < last)
-        });
-    let all = &all[from..];
-    if all.windows(2).any(|pair| {
-        let ((left, lop, lset), (right, rop, rset)) = (&pair[0], &pair[1]);
-        left == right
-            && !(*lop == ChangeOp::Add && *rop == ChangeOp::Add)
-            && (lop, lset) != (rop, rset)
-    }) {
-        return Err("simultaneous continuous setters require timestamp order".into());
-    }
     let mut colors = base.to_vec();
     for (_, op, set) in all {
         match op {
@@ -399,7 +380,7 @@ fn fold_colors<'a>(
             }
         }
     }
-    Ok(Some(colors))
+    Some(colors)
 }
 
 fn characteristic_power_toughness(
@@ -703,7 +684,7 @@ fn derived_characteristics_with_sources(
                     if power_stat { power } else { toughness }.as_ref()?.clone(),
                 ))
             });
-            latest_setter(setters.into_iter().chain(resolved))
+            Ok(latest_setter(setters.into_iter().chain(resolved)))
         };
         if let Some(power) = base(true)? {
             c.power = Some(power);

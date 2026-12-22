@@ -1449,9 +1449,6 @@ fn state_based_sweep(
     for (o, current) in &attachment_candidates {
         txn.attachment_sba_for(o, current, &mut occurrences)?;
     }
-    // CR 613.7m: before anything reads a continuous result, reject one
-    // controller's simultaneous timestamps whose order would decide it.
-    txn.reject_simultaneous_timestamp_order()?;
     // CR 704.5j: put the unchosen legends into their owners' graveyards.
     // This is neither destruction nor sacrifice (CR 701.8/701.21).
     for group in legends.iter().filter(|_| kept.is_some()) {

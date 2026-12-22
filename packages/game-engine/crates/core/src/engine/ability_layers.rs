@@ -386,16 +386,6 @@ impl RulesTxn {
         alive_removals(self, sources)
     }
 
-    /// [`Self::alive_removals`], and whether a loop's timestamp order fell
-    /// to one controller's simultaneous removals (CR 613.7m).
-    #[inline]
-    pub(in crate::engine) fn alive_removals_ordered<'a>(
-        &'a self,
-        sources: Option<&'a [CardId]>,
-    ) -> Result<(Vec<Removal<'a>>, bool), String> {
-        alive_removals_ordered(self, sources)
-    }
-
     /// The alive removals that apply to `object`, with their timestamps.
     #[inline]
     pub(in crate::engine) fn removals_on<'a>(
@@ -442,10 +432,10 @@ impl RulesTxn {
     /// applies, and the keywords it can't have. Battlefield statics, keyword
     /// counters, granted entry haste and resolved effects share one
     /// timestamp order. At one timestamp statics go first, in APNAP order
-    /// (CR 613.7m); a static's removal precedes its grants, so a "loses all
-    /// other abilities" effect keeps its own; resolved effects follow in
-    /// creation order and in change order. Every reader of the object's
-    /// abilities after layer 6 folds these rows.
+    /// (CR 613.7m) and then in object-table order; a source's removals
+    /// precede its grants, so a "loses all other abilities" effect keeps its
+    /// own; resolved effects follow in creation order and in change order.
+    /// Every reader of the object's abilities after layer 6 folds these rows.
     #[inline]
     pub(in crate::engine) fn ability_rows<'a>(
         &'a self,
@@ -707,7 +697,6 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
                         ..
                     } => s.land_type_setters = true,
                     Change::RemoveAllAbilities { .. } => s.ability_removers = true,
-                    Change::RemoveKeywords { .. } => s.remove_keywords = true,
                     Change::GrantAbility { .. } => s.grant_ability = true,
                     // CR 607.2a: read from the cards linked to the source.
                     Change::AbilitiesOf { .. } => {
@@ -880,15 +869,8 @@ fn alive_removals<'a>(
     txn: &'a RulesTxn,
     sources: Option<&'a [CardId]>,
 ) -> Result<Vec<Removal<'a>>, String> {
-    Ok(txn.alive_removals_ordered(sources)?.0)
-}
-fn alive_removals_ordered<'a>(
-    txn: &'a RulesTxn,
-    sources: Option<&'a [CardId]>,
-) -> Result<(Vec<Removal<'a>>, bool), String> {
-    let mut ambiguous = false;
     if !txn.ability_removers(sources) {
-        return Ok((vec![], false));
+        return Ok(vec![]);
     }
     let setters = txn.land_type_setters(sources);
     let mut alive = vec![];
@@ -945,7 +927,7 @@ fn alive_removals_ordered<'a>(
         }
         pending = kept;
         if pending.is_empty() {
-            return Ok((alive, ambiguous));
+            return Ok(alive);
         }
         let mut pick = None;
         'candidates: for i in 0..pending.len() {
@@ -957,14 +939,9 @@ fn alive_removals_ordered<'a>(
             pick = Some(i);
             break;
         }
-        // CR 613.8b: a loop applies in timestamp order (APNAP for ties).
-        let pick = pick.unwrap_or_else(|| {
-            ambiguous |= pending.len() > 1
-                && (pending[0].time, pending[0].rank) == (pending[1].time, pending[1].rank)
-                && pending[0].source.id != pending[1].source.id;
-            0
-        });
-        alive.push(pending.remove(pick));
+        // CR 613.8b: a loop applies in timestamp order (APNAP, then listed
+        // order, for ties).
+        alive.push(pending.remove(pick.unwrap_or(0)));
     }
 }
 fn removals_on<'a>(
@@ -1432,25 +1409,28 @@ fn ability_rows<'a>(
     sources: Option<&'a [CardId]>,
 ) -> Result<(Vec<AbilityRow<'a>>, Vec<KeywordAbility>), String> {
     debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
-    // (timestamp, static before resolved, then a static removal before
-    // a static grant and resolved effects in creation order).
-    let mut rows: Vec<((u64, u8, u64), AbilityRow<'a>)> = vec![];
+    // (timestamp, static before resolved, APNAP rank, static source, its
+    // removals before its grants); resolved effects in creation order.
+    type Place = (u64, u8, u8, Option<StaticSource>, bool);
+    let mut rows: Vec<(Place, AbilityRow<'a>)> = vec![];
     let mut forbidden: Vec<KeywordAbility> = vec![];
     let summary = txn.static_summary();
     if summary.unresolved || summary.layer_ability {
         for (timestamp, key, change_index, change) in
             txn.static_changes_keyed(object, Layer::Ability, sources)?
         {
-            // CR 613.7m: simultaneous sources go in APNAP order (one
-            // controller's ties are rejected at stabilization).
-            let rank = u64::from(txn.source_rank(key.source)) << 1;
+            // CR 613.7m: simultaneous sources go in APNAP order, one
+            // controller's in object-table order as in every other layer.
+            let rank = txn.source_rank(key.source);
+            let removing = (timestamp, 0, rank, Some(key.source), false);
+            let granting = (timestamp, 0, rank, Some(key.source), true);
             match change {
                 Change::AddKeywords { keywords } => {
-                    rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
+                    rows.push((granting, AbilityRow::Grant(keywords)))
                 }
                 // CR 702.16a: a static names its colours (`kir::statics`).
                 Change::QualityProtection { qualities } => {
-                    rows.push(((timestamp, 0, rank | 1), AbilityRow::Qualities(qualities)))
+                    rows.push((granting, AbilityRow::Qualities(qualities)))
                 }
                 Change::ColorProtection { colors } => {
                     let outside;
@@ -1482,26 +1462,24 @@ fn ability_rows<'a>(
                             mtg_contracts::fixed_color_protection::keyword_for_color(*color)
                                 .ok_or("protection colour")?;
                         let grant = AbilityRow::Grant(std::slice::from_ref(keyword));
-                        rows.push(((timestamp, 0, rank | 1), grant));
+                        rows.push((granting, grant));
                     }
                 }
                 Change::GrantAbility { ability } => rows.push((
-                    (timestamp, 0, rank | 1),
+                    granting,
                     AbilityRow::GrantAbility(key.grant(change_index)?, ability.into()),
                 )),
                 Change::AbilitiesOf { of } => {
                     let borrowed = borrowed::abilities_of(txn, key, change_index, of)?;
                     rows.extend(borrowed.into_iter().map(|(grant, ability)| {
                         let row = AbilityRow::GrantAbility(grant, ability);
-                        ((timestamp, 0, rank | 1), row)
+                        (granting, row)
                     }));
                 }
                 Change::RemoveKeywords { keywords } => {
-                    rows.push(((timestamp, 0, rank), AbilityRow::Remove(keywords)))
+                    rows.push((removing, AbilityRow::Remove(keywords)))
                 }
-                Change::RemoveAllAbilities { .. } => {
-                    rows.push(((timestamp, 0, rank), AbilityRow::RemoveAll))
-                }
+                Change::RemoveAllAbilities { .. } => rows.push((removing, AbilityRow::RemoveAll)),
                 Change::ForbidKeywords { keywords } => forbidden.extend(keywords.iter().copied()),
                 _ => {}
             }
@@ -1513,7 +1491,7 @@ fn ability_rows<'a>(
     for stack in current.iter().flat_map(|o| &o.counters) {
         if let mtg_contracts::kir::CounterKind::Keyword { keyword } = &stack.kind {
             rows.push((
-                (stack.timestamp, 1, 0),
+                (stack.timestamp, 1, 0, None, false),
                 AbilityRow::Grant(std::slice::from_ref(keyword)),
             ));
         }
@@ -1529,14 +1507,14 @@ fn ability_rows<'a>(
         let timestamp = o
             .battlefield_entry_timestamp
             .ok_or("missing haste grant timestamp")?;
-        rows.push(((timestamp, 1, 0), AbilityRow::Grant(HASTE)));
+        rows.push(((timestamp, 1, 0, None, false), AbilityRow::Grant(HASTE)));
     }
     // CR 611.2c/613.1f/400.7: resolved effects affect only the captured
     // incarnation; source departure does not end an already resolved
     // EOT grant. In change order, so "loses all abilities and gains
     // flying" keeps its own grant (CR 613.7).
     for (effect, index, change) in txn.resolved_effect_changes(object) {
-        let order = (effect.timestamp, 1, 0);
+        let order = (effect.timestamp, 1, 0, None, false);
         match change {
             ResolvedChange::QualityProtection { qualities } => {
                 rows.push((order, AbilityRow::Qualities(qualities)))
