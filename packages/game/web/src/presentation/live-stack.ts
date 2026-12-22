@@ -2,7 +2,7 @@ import type { PaidAction } from '@multiverse/game-server-sdk';
 import { commanderTaxMark } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayFace, PlayStackInfo, PlayStackTarget, PlayZone } from '@multiverse/game-ui';
 import { COLOR_WORDS, faceOf } from './live-faces.ts';
-import { anonymousTrigger, artOf, departedSource, namedApart, seatHandle, sourceOracle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
+import { anonymousTrigger, artOf, departedSource, emblemName, namedApart, seatHandle, sourceOracle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
 
 type CostChoiceAction = NonNullable<NonNullable<View['stack'][number]['bound']>['action']>;
 
@@ -97,7 +97,7 @@ const modeLine = (label: string) => `Mode: ${label.replace(/\.$/, '')}`;
 
 function triggerLabel(entry: View['stack'][number]) {
   const ability = entry.triggered?.ability;
-  if (ability?.origin === 'emblem') return `Emblem — ${ability.label}`;
+  if (ability?.origin === 'emblem') return emblemName(ability.label);
   return ability?.origin === 'rule' ? ability.label : anonymousTrigger(entry.triggered);
 }
 

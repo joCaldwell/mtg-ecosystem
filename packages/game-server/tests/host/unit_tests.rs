@@ -188,6 +188,11 @@ mod autopilot {
             observation.view.combat =
                 serde_json::from_value(case["combat"].clone()).unwrap_or_default();
             observation.view.stack = serde_json::from_value(case["stack"].clone()).unwrap();
+            if let Some(fields) = case.get("object") {
+                let mut row = serde_json::to_value(&observation.view.objects[0]).unwrap();
+                (row.as_object_mut().unwrap()).extend(fields.as_object().unwrap().clone());
+                (observation.view.objects).push(serde_json::from_value(row).unwrap());
+            }
             let mut stops: PassStops = serde_json::from_value(moments["stops"].clone()).unwrap();
             stops.idle = case["idle"] == true;
             stops.yields = serde_json::from_value(case["yields"].clone()).unwrap_or_default();

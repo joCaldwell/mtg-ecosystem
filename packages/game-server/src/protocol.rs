@@ -733,8 +733,9 @@ pub enum DeclareWhy {
     Yield,
 }
 /// What names a stack entry in the seat's view, kept by a pass as the entry
-/// may have left since: a spell's `oracle_id`, a rule trigger's `label`, or
-/// its ability's own fields (`VisibleAbility`, `VisibleTriggered`).
+/// may have left since: a spell's `oracle_id`, or its ability's own fields
+/// (`VisibleAbility`, `VisibleTriggered`). A token that borrowed the ability
+/// is named by its own name and creator, without `oracle_id`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PilotNamed {
@@ -746,8 +747,15 @@ pub struct PilotNamed {
     pub source_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator_oracle_id: Option<String>,
+    /// The active face's name, while the object with that card was visible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<String>,
+    /// A rule trigger's label, or an anonymous trigger's line (CR 708.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// An emblem trigger's label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emblem: Option<String>,
 }
 /// One host answer this turn: the stack object on top (its id and what
 /// names it) or the step, and how many times. `until` names the object an

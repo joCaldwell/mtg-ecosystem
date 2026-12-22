@@ -5,7 +5,7 @@ import type { PilotNamed, PilotPass } from '../../decisions/payment.ts';
 import { DECLARE_LABELS, pausedLabel, sameKey, stepName, toggleStop, yieldLabel, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { offeredPass, seatHandle } from '../../decisions/table-choice.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
-import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
+import { decisionImage, emblemName, type PrintedSource, type View } from '../../presentation/live-printings.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { othersChoice, waitingTitle } from './choosing.ts';
@@ -53,11 +53,11 @@ interface PassNames {
 function passEntry(pass: PilotPass, index: number, names: PassNames): PassEntry {
   const why = pass.why;
   const base = { id: `${index}`, image: pass.object ? names.image(pass) ?? null : null, times: pass.times, yielded: why.kind === 'yield' };
-  if (why.kind === 'rule') return { ...base, name: names.name(why.key), sub: `Always pass, ${WHOSE_WORDS[why.whose]}`, rule: why.key };
+  const source = pass.object ? names.object(pass.object, pass.named) : undefined;
+  if (why.kind === 'rule') return { ...base, name: names.name(why.key, source), sub: `Always pass, ${WHOSE_WORDS[why.whose]}`, rule: why.key };
   if (why.kind === 'declare') return { ...base, image: null, name: why.attack ? 'No attacks' : 'No blocks',
     sub: why.why === 'none' ? (why.attack ? 'Nothing can attack' : 'Nothing can block') : DECLARE_LABELS[why.why],
     ...(why.why === 'stops' ? { stop: { side: 'own', step: 'declare_attackers' } as const } : {}) };
-  const source = pass.object ? names.object(pass.object, pass.named) : undefined;
   const name = pass.object ? source ?? 'Stack object' : `${names.owner}, ${stepName(pass.step)}`;
   if (why.kind === 'yield') {
     const until = why.until;
@@ -199,7 +199,7 @@ export function useLiveBar({
   // A passed object has usually left the stack: what the host kept with its pass names it then.
   const keptFace = (named: PilotNamed | null | undefined) => (named && passedSource?.(named)) ?? null;
   const passedName = (object: string, named: PilotNamed | null | undefined) =>
-    sourceName(cardAt(object)?.face.name) ?? named?.label ?? keptFace(named)?.name;
+    sourceName(cardAt(object)?.face.name) ?? named?.label ?? (named?.emblem && emblemName(named.emblem)) ?? keptFace(named)?.name;
   const passedImage = (pass: PilotPass) => decisionImage(pass.object ? cardAt(pass.object) : undefined, keptFace(pass.named));
   // A stop the stack emptied back into: the object the host passed last in
   // this step, once its departure is the latest thing that happened and has

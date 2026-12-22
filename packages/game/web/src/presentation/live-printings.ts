@@ -14,6 +14,9 @@ export function anonymousTrigger(trigger: View['stack'][number]['triggered']): s
   return trigger?.ability.origin === 'intrinsic' && trigger.oracle_id == null ? trigger.text ?? null : null;
 }
 
+/** An emblem's trigger, as the stack and the list of passes name it. */
+export const emblemName = (label: string) => `Emblem — ${label}`;
+
 /** The permitted view a live table renders. */
 export type View = Observation['view'];
 export type VisibleObject = View['objects'][number];
@@ -176,17 +179,18 @@ export function departedToken(source: TokenNamed, tokens: TokenPrintings, images
 export const sourceOracle = (row: { readonly oracle_id?: string | null; readonly source_oracle_id?: string | null } | null | undefined): string | null | undefined =>
   row?.source_oracle_id ?? row?.oracle_id;
 
-/** What names an ability's source once its object may have left. */
-export type NamedSource = TokenNamed & NonNullable<Parameters<typeof sourceOracle>[0]>;
+/** What names an ability's source once its object may have left; `face` when
+ * its active face is known. */
+export type NamedSource = TokenNamed & NonNullable<Parameters<typeof sourceOracle>[0]> & { readonly face?: string | null };
 
 /** The face of an ability's source without its object, which may have left:
- * its printed card (all names of a several-faced card, with no text, since
- * which face it had is unknown), or a token by the name and creator its
- * ability kept. */
+ * its printed card's known face (else all names of a several-faced card, with
+ * no text), or a token by the name and creator its ability kept. */
 export function departedSource(source: NamedSource, printed: Printings, images: CardImages): PlayFace | null {
   const faces = printed.cards.get(sourceOracle(source) ?? '')?.faces, first = faces?.[0];
   if (!faces || !first) return departedToken(source, printed.tokens, images);
-  return { name: faces.map((f) => f.name).join(' // '), image: first.image_url ? images(first.image_url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
+  const face = faces.length === 1 ? first : faces.find((f) => f.name === source.face), url = (face ?? first).image_url ?? first.image_url;
+  return { name: face?.name ?? faces.map((f) => f.name).join(' // '), image: url ? images(url, 'stack') : null, text: face?.oracle_text ?? null };
 }
 
 /** Whether core names an ability's or effect's source as a card other than

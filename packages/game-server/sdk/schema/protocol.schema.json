@@ -6346,7 +6346,7 @@
     },
     "PilotNamed": {
       "additionalProperties": false,
-      "description": "What names a stack entry in the seat's view, kept by a pass as the entry\nmay have left since: a spell's `oracle_id`, a rule trigger's `label`, or\nits ability's own fields (`VisibleAbility`, `VisibleTriggered`).",
+      "description": "What names a stack entry in the seat's view, kept by a pass as the entry\nmay have left since: a spell's `oracle_id`, or its ability's own fields\n(`VisibleAbility`, `VisibleTriggered`). A token that borrowed the ability\nis named by its own name and creator, without `oracle_id`.",
       "properties": {
         "creator_oracle_id": {
           "type": [
@@ -6354,7 +6354,22 @@
             "null"
           ]
         },
+        "emblem": {
+          "description": "An emblem trigger's label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "face": {
+          "description": "The active face's name, while the object with that card was visible.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "label": {
+          "description": "A rule trigger's label, or an anonymous trigger's line (CR 708.2).",
           "type": [
             "string",
             "null"

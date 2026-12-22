@@ -56,6 +56,26 @@
       "pass": true
     },
     {
+      "name": "a yield on an emblem trigger passes an ability a token borrows above it, and the pass names both",
+      "object": { "handle": "o7", "oracle_id": "", "faces": null, "token": { "name": "Bear Token", "keywords": [], "creator_oracle_id": "o-bears" } },
+      "stack": [
+        { "handle": "s0", "controller": 0, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t0", "ability": { "origin": "emblem", "label": "Draw a card" } } },
+        { "handle": "s2", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "ability": { "handle": "a2", "source": { "announced": "o7", "current": "o7" }, "oracle_id": "o-lender", "ability": { "ability": "granted", "grant": { "grant": "borrowed", "grantor": "o1", "static_ability": 0, "change": 0, "member": "o2", "position": { "kind": "activated", "index": 0 } } } } }
+      ],
+      "yields": [{ "until": { "kind": "object", "id": "s0", "covers": ["s0", "s2"] } }],
+      "pass": true,
+      "named": { "source_name": "Bear Token", "creator_oracle_id": "o-bears" },
+      "until": { "emblem": "Draw a card" }
+    },
+    {
+      "name": "a passed spell names the face it was cast as",
+      "object": { "handle": "o6", "oracle_id": "o-two", "faces": { "layout": "modal_double_faced", "front_name": "Day", "back_name": "Night", "active_face": "back" } },
+      "stack": [{ "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o6", "targets": [] }],
+      "idle": true,
+      "pass": true,
+      "named": { "oracle_id": "o-two", "face": "Night" }
+    },
+    {
       "name": "the safety valve stops that trigger aimed at the viewer",
       "idle": true,
       "stack": [{ "handle": "s1", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "player_targets": [0], "triggered": { "handle": "t1", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } }],
