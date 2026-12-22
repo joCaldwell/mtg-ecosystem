@@ -187,21 +187,22 @@ test('a trigger passed in the update that crosses a turn files under the new one
   assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4, 4]);
 });
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
-  const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ announced: 'b2', current: 'b2' }] });
+  const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ announced: 'b2', current: 'b2' }], stack_targets: [{ announced: 'k2', current: 'k2' }],
+    chosen_mode_labels: ['Counter target spell.', 'Tap target creature.', 'Draw a card.'], mode_targets: [[{ list: 'stack_targets', index: 0 }], [{ list: 'targets', index: 0 }], []] });
   const a = view({ objects: [card('b2', 'bear', field), card('s2', 'relic', stack, 1), card('s3', 'bolt', stack)], stack: [relic, zap] });
   const b = view({ objects: [card('b2', 'bear', field), card('g2', 'relic', yard(1), 1), card('g3', 'bolt', yard())] });
   const [first, second] = steps(a, b);
   const log = observeLog(null, 'match', [first!, { ...second!, events: [{ kind: 'resolving', handle: 'k3', passed: [0, 1] },
     { kind: 'departed', handle: 'k2', outcome: { result: 'countered', by: 'k3' }, destination: yard(1) },
     { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: yard() }] }]);
-  assert.deepEqual(lines(log), ['You: [Zap] resolved · countered Relic', '  Targeted your [Bear]', "  Seat 2's [Relic] countered by [Zap]"]);
+  assert.deepEqual(lines(log), ['You: [Zap] resolved · countered Relic', "  Mode: Counter target spell → Seat 2's [Relic]", '  Mode: Tap target creature → your [Bear]', '  Mode: Draw a card', "  Seat 2's [Relic] countered by [Zap]"]);
   // CR 702.34a: a spell cast with flashback is exiled as it leaves the stack.
   assert.deepEqual(lines(observeLog(null, 'match', steps(a, b).map((step, i) => (i ? { ...step, events: [ended('k3', { destination: { zone: 'exile' } })] } : step)))).find((line) => line.startsWith('You')), 'You: [Zap] resolved, then exiled');
   // A copy resolves apart from the spell it copies (CR 707.10).
   const [held, gone] = steps(view({ objects: [card('s4', 'bolt', stack)], stack: [spell('s4', 0, { handle: 'k4', copy: true })] }), view());
   assert.deepEqual(lines(observeLog(null, 'match', [held!, { ...gone!, events: [{ kind: 'departed', handle: 'k4', outcome: { result: 'resolved' }, destination: null }] }])), ['You: [Zap] copy resolved']);
   const resolved = liveLogPanel(log, log.view!, metadata).turns.flatMap((row) => row.turns ?? [row]).flatMap((turn) => turn.runs().flatMap((run) => run.lines))[0]!;
-  assert.deepEqual([resolved.details![1]!.parts.find((p) => typeof p === 'object' && 'word' in p && p.word === 'countered'), resolved.lights], [{ word: 'countered', seat: 1 }, { cards: ['b2'], seats: [] }]);
+  assert.deepEqual([resolved.details!.at(-1)!.parts.find((p) => typeof p === 'object' && 'word' in p && p.word === 'countered'), resolved.lights], [{ word: 'countered', seat: 1 }, { cards: ['b2'], seats: [] }]);
 });
 
 test('an activation completing between views is named once unless withdrawn', () => {

@@ -335,9 +335,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // top, so it is the shown order reversed.
   const ordering = current && pick && pick.ordered && explanation?.direction === 'resolves_last_first' && asked?.shape.shape === 'order'
     && asked.shape.min === asked.shape.items.length && asked.shape.max === asked.shape.items.length ? pick : null;
-  // Those triggers, a pick among stack objects alone and a replacement's order show on the stage.
+  // Those triggers, a pick among stack objects alone and a replacement's order show on the stage; what to copy is picked where it lies.
   const stackDecision = useStackDecision({ identity, current: !!current, ordering,
-    choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, replacing: asked?.reason.reason === 'replacement',
+    choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, replacing: asked?.reason.reason === 'replacement' && asked.candidates.some((c) => c.candidate === 'replacement'),
     outcomes: !!asked?.candidates.some((c) => c.candidate === 'replacement' && c.choice.kind === 'destroy'), picks: state.picks,
     stack: model.stack?.cards ?? NO_CARDS, cardAt, printed, passedSource, player: model.player.name,
     effectOracle: (effect) => view.effects?.flatMap((e) => e.handle === effect && e.kind !== 'delayed_trigger' ? [e.origin.oracle_id] : [])[0], title: explanation?.prompt ?? '',

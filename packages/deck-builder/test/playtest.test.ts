@@ -144,6 +144,11 @@ test("a rules game's board is taken as one undo step, with the tokens it made; o
   assert.deepEqual(t.act({ type: "undo" }).session.frame, before);
 });
 
+test("a creature turned over into a planeswalker has its printed loyalty, as its card is exiled and returned, and loses it turned back", () => {
+  const t = table(["id-nissa"]), id = Object.values(t.view.session.frame.objects).find((o) => o.oracle_id === "id-nissa")!.id;
+  t.act({ type: "move", ids: [id], zone: "battlefield" });
+  assert.deepEqual([1, 0].map((face) => ({ ...t.act({ type: "edit", id, face }).session.frame.objects[id]!.counters })), [{ loyalty: 3 }, {}]);
+});
 test("a planeswalker enters with its printed loyalty once, and a kept copy card becomes a token copy where it stands", () => {
   const t = table(["id-teferi"], 1), f = () => t.view.session.frame, id = Object.values(f().objects).find((o) => o.oracle_id === "id-teferi")!.id;
   const loyalty = (one = id) => f().objects[one]!.counters.loyalty, enter = (face_down = false) => t.act({ type: "move", ids: [id], zone: "battlefield", ...(face_down ? { face_down } : {}) });

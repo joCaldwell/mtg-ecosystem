@@ -146,10 +146,14 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
     && unchanged(before, view, [departed.handle, row?.spell, departed.successor])) return { ...line, digest: ['no visible change'] };
   const targets = row ? targeted(row, step, before) : [];
   const told = (key: string, parts: LogPart[], cards: readonly Card[] = []): LogEntry => ({ key: `${line.key}.${key}`, turn: line.turn, player: line.player, parts, did: { what: 'targeted', cards } });
-  const aims = targets.flatMap((t, i) => [...(i ? [', '] : []), ...t.parts]), aimed = targets.flatMap((t) => (t.object ? [t.object] : []));
   const modes = (row?.chosen_mode_labels ?? []).map((label) => label.replace(/\.$/, ''));
-  // Targets, modes and X as it went on the stack (CR 601.2b-c); X alone already reads on its Cast line.
-  const set = [...(aims.length ? [told('t', ['Targeted ', ...aims], aimed)] : []), ...modes.map((label, i) => told(`m${i}`, [`Mode: ${label}`]))];
+  // Targets, modes and X as it went on the stack (CR 601.2b-c), each mode with its own targets (CR 700.2c); X alone already reads on its Cast line.
+  const listed = (own: typeof targets): LogPart[] => own.flatMap((t, i) => [...(i ? [', '] : []), ...t.parts]), cardsOf = (own: typeof targets) => own.flatMap((t) => (t.object ? [t.object] : []));
+  const aims = listed(targets), aimed = cardsOf(targets), loose = targets.filter((t) => !t.modes.length);
+  const set = [...(loose.length ? [told('t', ['Targeted ', ...listed(loose)], cardsOf(loose))] : []), ...modes.map((label, i) => {
+    const own = targets.filter((t) => t.modes.includes(i));
+    return told(`m${i}`, [`Mode: ${label}`, ...(own.length ? [' → ', ...listed(own)] : [])], cardsOf(own));
+  })];
   const given = row ? rules(before, view, row) : [];
   const details = [...set, ...given.map((parts, i) => told(`g${i}`, parts)), ...(row?.x != null && (set.length || caused.length) ? [told('x', [`X = ${row.x}`])] : []), ...caused.map((e) => worded(e, line.player, view, aimed))];
   if (!details.length) return line;
@@ -192,8 +196,9 @@ function rules(before: View, view: View, row: StackRow): LogPart[][] {
 const idOf = (p: LogPart) => (typeof p !== 'object' ? null : 'object' in p ? p.object.oracle_id ?? null : 'oracle_id' in p ? p.oracle_id : null);
 
 /** A stack row's targets in order with their shares of a divided amount
- * (CR 601.2d), as the table words them (live-play `targetsOf`). */
-function targeted(row: StackRow, { name }: LogStepViews, before: View): { readonly parts: LogPart[]; readonly object?: VisibleObject }[] {
+ * (CR 601.2d) and the chosen modes each is for, as the table words them
+ * (live-stack `targetsOf`, `modesOf`). */
+function targeted(row: StackRow, { name }: LogStepViews, before: View): { readonly parts: LogPart[]; readonly object?: VisibleObject; readonly modes: readonly number[] }[] {
   const owner = (player: number): LogPart[] => (player === before.viewer ? ['your '] : [{ word: seatOwns(before, player), player }, ' ']);
   const note = (t: StackRow['targets'][number]) => (t.legal === false ? [' (illegal)'] : []);
   const object = (t: StackRow['targets'][number]) => {
@@ -205,8 +210,10 @@ function targeted(row: StackRow, { name }: LogStepViews, before: View): { readon
     const target = t.current ? before.stack.find((r) => r.handle === t.current) : undefined;
     return { parts: target ? [...owner(target.controller), name(target, before) ?? 'ability', ...note(t)] : ['a stack target that is gone'] };
   };
-  return [...row.targets.map(object), ...(row.player_targets ?? []).map(player), ...(row.stack_targets ?? []).map(onStack),
-    ...(row.entity_targets ?? []).map((t) => (t.entity === 'player' ? player(t.player) : object(t.object)))]
+  const lists = { targets: row.targets.map(object), player_targets: (row.player_targets ?? []).map(player), stack_targets: (row.stack_targets ?? []).map(onStack),
+    entity_targets: (row.entity_targets ?? []).map((t) => (t.entity === 'player' ? player(t.player) : object(t.object))) };
+  return (['targets', 'player_targets', 'stack_targets', 'entity_targets'] as const).flatMap((list) => lists[list].map((t, index) => ({ ...t,
+    modes: (row.mode_targets ?? []).flatMap((refs, mode) => (refs.some((ref) => ref.list === list && ref.index === index) ? [mode] : [])) })))
     .map((t, i) => (row.divided?.[i] ? { ...t, parts: [...t.parts, ` (${row.divided[i]})`] } : t));
 }
 
