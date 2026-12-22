@@ -169,6 +169,18 @@ try {
     await doneWrite;
     await look(3).waitFor({ state: "detached" });
     assert.deepEqual((await api("GET")).session.frame.zones.library, [...library.slice(1), library[0]], "Done applies the staged bottom placement");
+
+    // A search opens in its box: letters filter, not act as table keys; Escape clears, then closes.
+    await pile.click();
+    await prompt.getByText("Search the library").click();
+    const box = page.getByRole("searchbox", { name: "Search cards" });
+    await box.waitFor();
+    await page.keyboard.type("zz");
+    assert.equal(await box.inputValue(), "zz");
+    await page.keyboard.press("Escape");
+    assert.equal(await box.inputValue(), "");
+    await page.keyboard.press("Escape");
+    await box.waitFor({ state: "detached" });
   }
 
   // ---- 3. Battlefield (1280×800): a crowded board stays inside the field, and a drop lands where it points ----

@@ -249,7 +249,7 @@ export function useTableStage({ root, layout, stageRef, listedRef, givenStage }:
     const esc = (e: KeyboardEvent) => {
       const target = e.target as Element | null;
       if (e.key !== 'Escape' || e.defaultPrevented || !toggleStage.current || listedRef.current
-        || target?.closest?.('input, textarea, select, [role="menu"], [role="dialog"], dialog')
+        || target?.closest?.('input:not([data-esc-stage]), textarea, select, [role="menu"], [role="dialog"], dialog')
         || doc.querySelector('dialog[open], [popover]:popover-open, [data-play-overlay]')) return;
       e.preventDefault();
       e.stopPropagation();
@@ -269,13 +269,13 @@ export function useTableStage({ root, layout, stageRef, listedRef, givenStage }:
       else if (!stageOpenNow && child.hasAttribute('data-stage-inert')) { child.removeAttribute('inert'); child.removeAttribute('data-stage-inert'); }
     }
   });
-  // Back from the table, or asked for again as it closes, focus returns to
-  // the stage's first card, or to the Gallery.
+  // Back from the table, or asked for again as it closes, focus returns to a
+  // search's box, else to the stage's first card, or to the Gallery.
   const stageOpen = stage?.open;
   const wasOpen = useRef(stageOpen);
   useEffect(() => {
     if (stageOpen && wasOpen.current === false)
-      (stageRef.current?.querySelector<HTMLElement>('[data-face]') ?? stageRef.current?.querySelector<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true });
+      (stageRef.current?.querySelector<HTMLElement>('[data-search]:not([inert] *)') ?? stageRef.current?.querySelector<HTMLElement>('[data-face]') ?? stageRef.current?.querySelector<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true });
     wasOpen.current = stageOpen;
   }, [stageOpen]);
   return { stage, staged, origin, stageBarRef, stageOpenNow };
