@@ -65,7 +65,9 @@ pub(super) fn trigger_player_mentions(
         {
             Some(("of", Role::TargetingPlayer))
         }
-        Trigger::PlayerAttacks(attack) if named(&attack.who) => {
+        Trigger::PlayerAttacks(attack)
+            if named(&attack.who) || events::another_player(&attack.who) =>
+        {
             Some(("who", Role::AttackingPlayer))
         }
         // CR 508.1b, 508.5: the player is the direct destination of the
