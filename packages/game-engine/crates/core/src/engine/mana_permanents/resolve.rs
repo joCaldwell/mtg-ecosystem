@@ -1000,7 +1000,11 @@ fn apply_mana_reversal(
     // CR 734.1. Undo runs in reverse, so a later sacrifice has already
     // been undone. Restore the payer's balance without a placement event.
     if let Some(paid) = &r.energy_payment {
-        payer.energy_counters.add(&paid.amount);
+        payer
+            .counters
+            .entry(mtg_contracts::kir::PlayerCounterKind::Energy)
+            .or_default()
+            .add(&paid.amount);
     }
     for unit in &r.spent_restricted {
         restricted_mana::credit(&mut payer.restricted_mana, unit);
@@ -1067,7 +1071,7 @@ fn apply_mana_reversal(
     let rules = txn.rules_mut();
     for (player, account) in accounts {
         let current = &mut rules.players[player.0 as usize];
-        current.energy_counters = account.energy_counters;
+        current.counters = account.counters;
         current.mana = account.mana;
         current.kept_mana = account.kept_mana;
         current.restricted_mana = account.restricted_mana;

@@ -253,20 +253,14 @@ fn apply_occurrence_leaf(
             {
                 return Err("unpayable player counter cost".into());
             }
-            _txn.rules_mut().players[player.0 as usize]
-                .energy_counters
-                .subtract(amount);
+            _txn.rules_mut().players[player.0 as usize].remove_counters(*counter, amount);
             EventFacts::default()
         }
-        ProposedEvent::GivePlayerCounters {
-            player,
-            poison,
-            energy,
-        } => {
+        ProposedEvent::GivePlayerCounters { player, counters } => {
             if !matches!(authority, BatchAuthority::PlaceCounters) {
                 return Err("counter placement requires complete batch authority".into());
             }
-            _txn.settle_player_counter_placement(*player, poison, energy)?;
+            _txn.settle_player_counter_placement(*player, counters)?;
             EventFacts::default()
         }
         ProposedEvent::PutCounters { object, counters } => {
@@ -701,7 +695,8 @@ fn apply_occurrence_leaf(
                         .combat_loss_candidates()
                         .contains(player),
                     PlayerLossReason::Poison => {
-                        _txn.state.rules.players[player.0 as usize].poison_counters
+                        _txn.state.rules.players[player.0 as usize]
+                            .counter_count(mtg_contracts::kir::PlayerCounterKind::Poison)
                             < Quantity::from(10)
                     }
                     PlayerLossReason::FailedDraw => {

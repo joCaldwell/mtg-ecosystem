@@ -1743,8 +1743,10 @@ fn plan_quote(
         .players
         .iter()
         .find(|p| p.player == view.viewer)?
-        .energy_counters
-        .clone();
+        .counters
+        .get(&mtg_contracts::kir::PlayerCounterKind::Energy)
+        .cloned()
+        .unwrap_or_default();
     if let Some(amount) = reserved_energy {
         if energy < *amount {
             return None;

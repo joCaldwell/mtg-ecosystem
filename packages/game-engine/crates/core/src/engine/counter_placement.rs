@@ -3,7 +3,7 @@
 //! Freeze instruction allocations, then place all surviving amounts in one
 //! batch. Resolving effects and bound payments share placement settlement.
 use super::*;
-use mtg_contracts::kir::{CounterKind, PlayerCounterKind};
+use mtg_contracts::kir::{CounterKind, PlayerCounterKind, PlayerCounters};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,8 +17,7 @@ pub struct CounterPlacementMember {
 #[serde(deny_unknown_fields)]
 struct PlayerCounterPlacement {
     player: PlayerId,
-    poison: Quantity,
-    energy: Quantity,
+    counters: PlayerCounters,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,10 +99,9 @@ impl RulesTxn {
     pub(super) fn settle_player_counter_placement(
         &mut self,
         player: PlayerId,
-        poison: &Quantity,
-        energy: &Quantity,
+        counters: &PlayerCounters,
     ) -> Result<(), String> {
-        settle_player_counter_placement(self, player, poison, energy)
+        settle_player_counter_placement(self, player, counters)
     }
 
     /// CR 122.6: an evaluated kernel step's placement, which resumes `kernel`.
@@ -395,15 +393,15 @@ fn settle_counter_placement(
 fn settle_player_counter_placement(
     txn: &mut RulesTxn,
     player: PlayerId,
-    poison: &Quantity,
-    energy: &Quantity,
+    counters: &PlayerCounters,
 ) -> Result<(), String> {
-    if !txn.is_live(player) || poison.is_negative() || energy.is_negative() {
+    if !txn.is_live(player) || !counters.values().all(Quantity::is_positive) {
         return Err("invalid player counter placement".into());
     }
     let recipient = &mut txn.rules_mut().players[player.0 as usize];
-    recipient.poison_counters.add(poison);
-    recipient.energy_counters.add(energy);
+    for (counter, amount) in counters {
+        recipient.counters.entry(*counter).or_default().add(amount);
+    }
     Ok(())
 }
 
@@ -652,21 +650,10 @@ fn existing_player_counters(
     if !txn.is_live(player) {
         return None;
     }
-    let row = &txn.state.rules.players[player.0 as usize];
-    let poison = row.poison_counters > Quantity::zero();
-    let energy = row.energy_counters > Quantity::zero();
-    (poison || energy).then(|| PlayerCounterPlacement {
+    let held = &txn.state.rules.players[player.0 as usize].counters;
+    (!held.is_empty()).then(|| PlayerCounterPlacement {
         player,
-        poison: if poison {
-            amount.clone()
-        } else {
-            Quantity::zero()
-        },
-        energy: if energy {
-            amount.clone()
-        } else {
-            Quantity::zero()
-        },
+        counters: held.keys().map(|kind| (*kind, amount.clone())).collect(),
     })
 }
 fn begin_kernel_existing_counters(
@@ -731,10 +718,8 @@ fn validate_existing_allocation(
                     Some(expected) => *row == expected,
                     None => {
                         !txn.is_live(*player)
-                            && [&row.poison, &row.energy]
-                                .iter()
-                                .all(|n| **n == Quantity::zero() || *n == amount)
-                            && (row.poison > Quantity::zero() || row.energy > Quantity::zero())
+                            && !row.counters.is_empty()
+                            && row.counters.values().all(|n| n == amount)
                     }
                 }
         });
@@ -753,11 +738,10 @@ fn player_counter_total(
     }
     let row = &txn.state.rules.players[player.0 as usize];
     match counter {
-        Some(PlayerCounterKind::Poison) => row.poison_counters.clone(),
-        Some(PlayerCounterKind::Energy) => row.energy_counters.clone(),
+        Some(counter) => row.counter_count(counter),
         None => {
-            let mut total = row.poison_counters.clone();
-            total.add(&row.energy_counters);
+            let mut total = Quantity::zero();
+            row.counters.values().for_each(|amount| total.add(amount));
             total
         }
     }
@@ -780,16 +764,11 @@ fn player_counter_recipients(
 ) -> Vec<PlayerCounterPlacement> {
     players
         .iter()
-        .map(|&player| {
-            let (poison, energy) = match counter {
-                PlayerCounterKind::Poison => (amount.clone(), Quantity::zero()),
-                PlayerCounterKind::Energy => (Quantity::zero(), amount.clone()),
-            };
-            PlayerCounterPlacement {
-                player,
-                poison,
-                energy,
-            }
+        .map(|&player| PlayerCounterPlacement {
+            player,
+            counters: (amount.is_positive().then(|| (counter, amount.clone())))
+                .into_iter()
+                .collect(),
         })
         .collect()
 }
@@ -860,8 +839,7 @@ fn counter_placement_group(
             .filter(|m| txn.is_live(m.player))
             .map(|m| ProposedEvent::GivePlayerCounters {
                 player: m.player,
-                poison: m.poison.clone(),
-                energy: m.energy.clone(),
+                counters: m.counters.clone(),
             }),
     );
     Ok(match leaves.len() {

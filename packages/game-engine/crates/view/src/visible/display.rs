@@ -913,10 +913,7 @@ pub fn counter_kind_label(counter: &mtg_contracts::kir::CounterKind) -> String {
 
 /// Display name for a `PlayerCounterKind`.
 pub fn player_counter_label(counter: mtg_contracts::kir::PlayerCounterKind) -> String {
-    match counter {
-        mtg_contracts::kir::PlayerCounterKind::Poison => "poison".into(),
-        mtg_contracts::kir::PlayerCounterKind::Energy => "energy".into(),
-    }
+    counter.name().into()
 }
 
 /// CR 701.15b, 701.37b, 709.5c: public designation event payload owned by the view crate.

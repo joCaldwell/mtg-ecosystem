@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::PlayerCounters;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -27,10 +28,9 @@ pub struct VisiblePlayer<O = ObjectHandle> {
     pub graveyard: Vec<O>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub library_shuffles: u64,
-    #[serde(default, skip_serializing_if = "is_zero_quantity")]
-    pub poison_counters: Quantity,
-    #[serde(default, skip_serializing_if = "is_zero_quantity")]
-    pub energy_counters: Quantity,
+    /// CR 122.1: a kind this player has none of has no entry.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub counters: PlayerCounters,
     pub player: PlayerId,
     pub status: PlayerStatus,
     pub life: Quantity,
@@ -74,8 +74,7 @@ impl<O> VisiblePlayer<O> {
             graveyard: self.graveyard.iter().map(T::from).collect(),
             library_shuffles: self.library_shuffles,
             temptations: self.temptations.clone(),
-            poison_counters: self.poison_counters.clone(),
-            energy_counters: self.energy_counters.clone(),
+            counters: self.counters.clone(),
             player: self.player,
             status: self.status,
             life: self.life.clone(),
@@ -96,8 +95,7 @@ impl<O> VisiblePlayer<O> {
             graveyard: self.graveyard.iter().map(T::from).collect(),
             library_shuffles: self.library_shuffles,
             temptations: self.temptations,
-            poison_counters: self.poison_counters,
-            energy_counters: self.energy_counters,
+            counters: self.counters,
             player: self.player,
             status: self.status,
             life: self.life,

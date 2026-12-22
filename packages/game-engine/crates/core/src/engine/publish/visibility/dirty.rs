@@ -181,7 +181,7 @@ pub(super) fn compute_board_clean(
                 .players
                 .iter()
                 .zip(old.rules.players.iter())
-                .all(|(new, old)| new.life == old.life)
+                .all(|(new, old)| new.life == old.life && new.counters == old.counters)
             && rules.combat == old.rules.combat
             && rules.blocking_creatures == old.rules.blocking_creatures
             && dirty.is_some_and(BTreeSet::is_empty)
