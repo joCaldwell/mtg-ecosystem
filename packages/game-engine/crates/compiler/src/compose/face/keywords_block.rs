@@ -161,6 +161,23 @@ pub(super) fn lower_keywords_block(
             }
             return Ok(());
         }
+        // CR 702.29e: each typecycling of a list is its own ability, proved
+        // against its own part of the printed line.
+        [_, _, ..] if word.is_none() && keywords.iter().all(|k| k.keyword == "typecycling") => {
+            let parts: Vec<_> = text.split(", ").collect();
+            if parts.len() != keywords.len() {
+                return Err(unsupported("keyword", "keyword:typecycling:printed"));
+            }
+            for (one, part) in keywords.iter().zip(parts) {
+                let (first, rest) = part.split_at(part.chars().next().map_or(0, char::len_utf8));
+                let part = first.to_uppercase() + rest;
+                definition
+                    .activated
+                    .push(keywords::typecycling(one, label, &part)?);
+                labels.activated.push(label);
+            }
+            return Ok(());
+        }
         [one]
             if lower_casting_keyword(one, face, label, line, definition, labels)?
                 || lower_permanent_keyword(
@@ -491,6 +508,45 @@ fn lower_permanent_keyword(
             definition
                 .activated
                 .push(keywords::typecycling(one, label, text)?);
+            labels.activated.push(label);
+        }
+        "sunburst" => {
+            definition
+                .static_abilities
+                .push(keywords::sunburst(keywords::Holder::of(card), text)?);
+            labels.statics.push(label);
+        }
+        "vanishing" => {
+            let holder = keywords::Holder::of(card);
+            let (entry, triggers) = keywords::vanishing(holder, one, label, text)?;
+            definition.static_abilities.push(entry);
+            labels.statics.push(label);
+            definition.triggered.extend(triggers);
+            labels.triggered.extend([label, label]);
+        }
+        "transmute" => {
+            let mana_value = definition.characteristics.printed_mana_value();
+            definition
+                .activated
+                .push(keywords::transmute(one, mana_value, label, text)?);
+            labels.activated.push(label);
+        }
+        "reinforce" => {
+            definition
+                .activated
+                .push(keywords::reinforce(one, label, text)?);
+            labels.activated.push(label);
+        }
+        // CR 208.3, 702.97a: a card with a printed power.
+        "scavenge" => {
+            let powered = card.has_type(CardKind::Creature)
+                || card.subtypes.iter().any(|subtype| subtype == "Vehicle");
+            if !powered || word.is_some() {
+                return Err(unsupported("keyword", "keyword:scavenge:source"));
+            }
+            definition
+                .activated
+                .push(keywords::scavenge(one, label, text)?);
             labels.activated.push(label);
         }
         "encore" => {

@@ -15,15 +15,10 @@ pub(in crate::compose) fn triggered_static(
 ) -> Option<StaticAbility> {
     match keyword.keyword.as_str() {
         // CR 702.43a, 702.58a: this permanent enters with N +1/+1 counters.
-        "modular" | "graft" => Some(StaticAbility {
-            functioning_zone: FunctioningZone::Battlefield,
-            effect: kir::StaticEffect::EntersWithCounters {
-                affects: kir::Scope::Source,
-                kind: kir::CounterKind::PlusOnePlusOne,
-                amount: Amount::fixed(i64::from(amount(keyword)?)),
-                condition: None,
-            },
-        }),
+        "modular" | "graft" => Some(enters_with(
+            kir::CounterKind::PlusOnePlusOne,
+            Amount::fixed(i64::from(amount(keyword)?)),
+        )),
         "ravenous" => Some(ravenous()),
         // CR 702.75a: "The player who controls the permanent that exiled
         // this card may look at this card in the exile zone."
@@ -36,6 +31,57 @@ pub(in crate::compose) fn triggered_static(
         }),
         _ => None,
     }
+}
+
+/// "This permanent enters with [amount] [kind] counters on it" (CR 122.6a).
+fn enters_with(kind: kir::CounterKind, amount: Amount) -> StaticAbility {
+    StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: kir::StaticEffect::EntersWithCounters {
+            affects: kir::Scope::Source,
+            kind,
+            amount,
+            condition: None,
+        },
+    }
+}
+
+/// CR 702.44a: a counter for each color of mana spent to cast this, +1/+1
+/// counters on a card printed as a creature and charge counters on any other.
+pub(in crate::compose) fn sunburst(holder: Holder, text: &str) -> Result<StaticAbility, Failure> {
+    if !holder.permanent || text != "Sunburst" {
+        return Err(unsupported("keyword", "keyword:sunburst:source"));
+    }
+    let kind = if holder.creature {
+        kir::CounterKind::PlusOnePlusOne
+    } else {
+        kir::CounterKind::Named {
+            name: "charge".into(),
+        }
+    };
+    Ok(enters_with(
+        kind,
+        Amount::History {
+            query: kir::HistoryQuery::colors_spent().into(),
+        },
+    ))
+}
+
+/// CR 702.63a: "Vanishing N" enters with N time counters and has the two
+/// triggers of [`TriggeredAbility::vanishing`].
+pub(in crate::compose) fn vanishing(
+    holder: Holder,
+    keyword: &ast::KeywordInstance,
+    block: u32,
+    text: &str,
+) -> Result<(StaticAbility, [TriggeredAbility; 2]), Failure> {
+    let n = amount(keyword)
+        .filter(|n| holder.permanent && text == format!("Vanishing {n}"))
+        .ok_or_else(|| unsupported("keyword", "keyword:vanishing:source"))?;
+    Ok((
+        enters_with(kir::CounterKind::Time, Amount::fixed(i64::from(n))),
+        TriggeredAbility::vanishing(block),
+    ))
 }
 
 /// CR 702.156a: ravenous's "enters with X +1/+1 counters"; its draw
