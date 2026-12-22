@@ -496,6 +496,13 @@ fn paid_sentence<'e>(
         }
         ast::Effect::Sacrifice(sacrifice)
             if !optional_named_sacrifice(sacrifice)
+                // CR 608.2c, 608.2h: a payment names no object, so "if you
+                // do" text that reads the sacrificed one lowers as the
+                // action and its recorded decision.
+                && !(sacrifice.optional.is_some()
+                    && !reflexive
+                    && outcome == Outcome::Performed
+                    && crate::references::names_objects_of(next, step))
                 && sacrifice
                     .chosen_by
                     .as_deref()

@@ -149,6 +149,10 @@ export interface TableObject {
    * showed then (CR 614.12a), so the next one isn't told again. Recorded, never enforced;
    * only on the battlefield. */
   remembered?: { answer: RememberedChoice; shown: string };
+  /** The cards a rules game knew it exiled, those still in exile, and what the
+   * permanent showed then (CR 607.2a, 610.3). Recorded, never enforced; only on
+   * the battlefield. */
+  exiled_with?: { cards: string[]; shown: string };
 }
 /** A choice made as a permanent entered, in the rules engine's own words. */
 const rememberedChoice = z.union([
@@ -882,6 +886,7 @@ function unfield(obj: TableObject) {
   delete obj.goaded;
   delete obj.monstrous;
   delete obj.remembered;
+  delete obj.exiled_with;
   obj.attached_to = null;
   delete obj.attached_player;
   // A new object in its owner's zone (CR 400.3, 400.7); its attack mark
@@ -965,7 +970,12 @@ function move(
       obj.face_down = false;
       delete obj.foretold;
       delete obj.on_adventure;
+      // Back in exile it is a new object, which nothing there exiled (CR 400.7).
+      for (const { exiled_with } of Object.values(frame.objects)) if (exiled_with) exiled_with.cards = exiled_with.cards.filter((card) => card !== id);
     }
+    // Nobody said what exiled it, so no link is known to be whole. A player foretells their own (CR 702.143a).
+    if (zone === "exile" && source !== "exile" && foretold === undefined)
+      for (const other of Object.values(frame.objects)) delete other.exiled_with;
     if (source === "battlefield" && zone !== "battlefield") {
       // A face-down permanent leaving the battlefield is revealed (CR 708.9).
       obj.face_down = false;
@@ -2199,6 +2209,7 @@ const objectSchema = z.object({
   goaded: z.array(seat).min(1).max(MAX_OPPONENTS + 1).refine((a) => new Set(a).size === a.length).optional(),
   monstrous: z.literal(true).optional(),
   remembered: z.object({ answer: rememberedChoice, shown: z.string().max(100_000) }).optional(),
+  exiled_with: z.object({ cards: z.array(z.string()).max(1000), shown: z.string().max(100_000) }).optional(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
   // value the table cannot store fails the parse, which takes the explicit

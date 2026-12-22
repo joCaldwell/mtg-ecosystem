@@ -23,19 +23,26 @@ export interface MultiSelectProps {
   summary?: string;
   /** Optional controls inside the dropdown, before Done. */
   footer?: ReactNode;
+  disabled?: boolean;
+  /** The list opens with a field that finds by name. */
+  find?: boolean;
+  /** Other answers, always in sight below the options: picking one closes the list at once. */
+  actions?: Array<{ label: string; onSelect: () => void }>;
+  /** The list was closed, other than by an action. */
+  onClose?: () => void;
 }
 
 /** A searchable checkbox dropdown with optional compact selection display. */
-export function MultiSelect({ label, placeholder = "Select…", options, value, onChange, emptyText = "No options available.", compact = false, summary, footer }: MultiSelectProps) {
-  const [open, setOpen] = useState(false);
+export function MultiSelect({ label, placeholder = "Select…", options, value, onChange, emptyText = "No options available.", compact = false, summary, footer, disabled = false, find = true, actions = [], onClose }: MultiSelectProps) {
+  const [opened, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-  const search = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const pending = useRef(false);
   const restoreFocus = useRef<HTMLElement | null>(null);
   const id = useId();
+  const open = opened && !disabled;
   const selected = options.filter((option) => value.includes(option.value));
   const triggerText = compact && selected.length > 0
     ? summary ?? (selected.length === 1 ? selected[0].label : `${selected.length} selected`)
@@ -43,7 +50,7 @@ export function MultiSelect({ label, placeholder = "Select…", options, value, 
   const visible = options.filter((option) => option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
 
   useEffect(() => {
-    if (open) search.current?.focus();
+    if (open) panel.current?.querySelector("input")?.focus();
     else setQuery("");
   }, [open]);
 
@@ -55,8 +62,10 @@ export function MultiSelect({ label, placeholder = "Select…", options, value, 
   }, [busy, open]);
 
   function close(reason?: "outside" | "escape") {
-    setOpen(false);
     if (reason !== "outside") anchor?.focus();
+    if (!open) return;
+    setOpen(false);
+    onClose?.();
   }
 
   async function toggle(option: string) {
@@ -84,7 +93,8 @@ export function MultiSelect({ label, placeholder = "Select…", options, value, 
         aria-label={`${triggerText}, ${label}`}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => setOpen((current) => !current)}
+        disabled={disabled}
+        onClick={() => open ? close() : setOpen(true)}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") {
             event.preventDefault();
@@ -123,17 +133,17 @@ export function MultiSelect({ label, placeholder = "Select…", options, value, 
           onBlur={(event) => {
             // Disabling a focused checkbox during a write can blur it with
             // no next target. Keep the dropdown open for further selections.
-            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) && !anchor?.contains(event.relatedTarget)) setOpen(false);
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) && !anchor?.contains(event.relatedTarget)) close("outside");
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-            const inputs = Array.from(panel.current?.querySelectorAll<HTMLElement>('input:not(:disabled)') ?? []);
+            const inputs = Array.from(panel.current?.querySelectorAll<HTMLElement>('input:not(:disabled), button[data-action]') ?? []);
             const current = inputs.indexOf(document.activeElement as HTMLElement);
             event.preventDefault();
             inputs[(current + (event.key === "ArrowDown" ? 1 : inputs.length - 1)) % inputs.length]?.focus();
           }}
         >
-          <TextField ref={search} type="search" autoCorrect="off" autoCapitalize="none" spellCheck={false} aria-label={`Search ${label.toLowerCase()}`} placeholder="Search…" value={query} onChange={(event) => setQuery(event.target.value)} />
+          {find && <TextField type="search" autoCorrect="off" autoCapitalize="none" spellCheck={false} aria-label={`Search ${label.toLowerCase()}`} placeholder="Search…" value={query} onChange={(event) => setQuery(event.target.value)} />}
           <div className={listbox.options} id={`${id}-choices`} role="group" aria-label={`${label} choices`}>
             {visible.map((option) => (
               <label key={option.value} className={listbox.option}>
@@ -143,6 +153,9 @@ export function MultiSelect({ label, placeholder = "Select…", options, value, 
             ))}
             {visible.length === 0 && <p className={listbox.empty}>{options.length ? "No matching options." : emptyText}</p>}
           </div>
+          {actions.length > 0 && <div>{actions.map(({ label, onSelect }) => (
+            <button key={label} type="button" data-action="" className={cx(listbox.option, styles.action)} onClick={() => { setOpen(false); anchor?.focus(); onSelect(); }}>{label}</button>
+          ))}</div>}
           {footer}
           <Button size="sm" variant="ghost" onClick={() => close()}>Done</Button>
         </div>
