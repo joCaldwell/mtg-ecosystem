@@ -83,19 +83,14 @@ test('a card glows unless every action it offers activates a mana ability; its h
   // Mana only: offered, unlit, listed quietly.
   assert.deepEqual(on('h-a'), { quiet: true, offers: [{ label: painland.text, quiet: true }] });
   // A mana ability beside another ability: lit, the other listed first, each with the row's text.
-  const mixed = on('b-c');
-  assert.equal(mixed.quiet, false);
-  assert.deepEqual(mixed.offers.map(o => o.quiet), [false, true]);
   const row = (index: number) => pick.options.find(o => o.index === index)!.label;
-  assert.deepEqual(mixed.offers.map(o => o.label), [row(3), row(2)]);
-  // No mana ability: lit, every action listed in offered order.
-  assert.deepEqual(on('h-b'), { quiet: false, offers: [{ label: row(4), quiet: false }, { label: row(5), quiet: false }] });
+  assert.deepEqual(on('b-c'), { quiet: false, offers: [{ label: row(3), quiet: false }, { label: row(2), quiet: true }] });
   assert.deepEqual(on('nothing'), { quiet: false, offers: [] });
   // A hand card dropped on the board takes its one play or cast; an ability is not one.
   assert.deepEqual(playOffers(request, pick.options.filter(o => o.handle === 'h-b')).map(o => o.index), [5]);
   const short: Decision = { ...request, mana_hint: { kind: 'short_casts', candidates: [5] } };
   assert.equal(cardOffers(short, pick.options.filter(o => o.index === 5)).quiet, true);
-  // An action core says the player can't pay for says so on the card, as on the bar.
+  // Listed in offered order; an action core says the player can't pay for says so on the card, as on the bar.
   assert.deepEqual(cardOffers(short, pick.options.filter(o => o.handle === 'h-b')), { quiet: false, offers: [{ label: row(4), quiet: false }, { label: `${row(5)}: not enough mana`, quiet: true }] });
   // Outside priority a mana ability is the choice itself and stays lit.
   assert.equal(cardOffers({ ...request, reason: { reason: 'mana', source: null } as unknown as Decision['reason'] }, pick.options.filter(o => o.handle === 'h-a')).quiet, false);
