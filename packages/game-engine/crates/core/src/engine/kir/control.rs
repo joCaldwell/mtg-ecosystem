@@ -487,6 +487,15 @@ impl Task {
         }
     }
 
+    /// CR 701.20a, 701.20e: the one card the inspection bound to `var`
+    /// shows. Its identity still requires viewer permission.
+    pub(in crate::engine) fn sole_inspected(&self, var: u32) -> Option<ObjectId> {
+        match self.bindings.get(&var)? {
+            Binding::Inspected { cards, .. } if cards.len() == 1 => cards.first().copied(),
+            _ => None,
+        }
+    }
+
     /// CR 118.3, 118.12: whether the task waits for its payer's payment.
     pub(in crate::engine) fn asks_payment(&self) -> bool {
         matches!(

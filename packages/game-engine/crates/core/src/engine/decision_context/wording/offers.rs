@@ -1638,15 +1638,42 @@ fn optional_step(node: &Node) -> Option<&Node> {
     }
 }
 
-// CR 115.1, 400.7: the pronoun names the verb's own announced
-// operand, never a host or another target of the same instruction.
-fn named_prompt(txn: &RulesTxn, viewer: PlayerId, node: &Node, prompt: &str) -> Option<String> {
-    let stem = prompt.strip_suffix(" it?")?;
+/// The question with its one object named, or `None` to keep it as it is.
+fn named_prompt(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    task: &kir::Task,
+    node: &Node,
+    prompt: &str,
+) -> Option<String> {
     let step = optional_step(node)?;
     // Two joined steps may each mean another object.
     let verb = step
         .verb()
         .filter(|_| action_words(step).is_some_and(|words| words.0 == prompt))?;
+    if let Verb::Move {
+        what:
+            SetExpr::Revealed {
+                var,
+                filter,
+                except: None,
+            },
+        ..
+    } = verb
+    {
+        // Two joined moves can share these words.
+        if !filter.is_empty() || matches!(node, Node::Optional { node, .. } if moves(node) != 1) {
+            return None;
+        }
+        // CR 701.20a, 701.20e: only a player shown the card may read its name.
+        let id = task.sole_inspected(*var)?;
+        identified_candidate_object(txn, viewer, id)?;
+        let handle = txn.handle_for(viewer, id).ok()?;
+        return prompt_with_name("Move", object_candidate_text(txn, viewer, &handle, false));
+    }
+    // CR 115.1, 400.7: the pronoun names the verb's own announced
+    // operand, never a host or another target of the same instruction.
+    let stem = prompt.strip_suffix(" it?")?;
     let target_slot = |set: &SetExpr| match set {
         SetExpr::One {
             object: Ref::Target { slot },
@@ -1683,6 +1710,12 @@ fn named_prompt(txn: &RulesTxn, viewer: PlayerId, node: &Node, prompt: &str) -> 
     }
     let handle = txn.handle_for(viewer, id).ok()?;
     prompt_with_name(stem, object_candidate_text(txn, viewer, &handle, false))
+}
+
+/// How many steps of `node` ask to move a card.
+fn moves(node: &Node) -> usize {
+    let moves = |step: &&Node| matches!(step.verb(), Some(Verb::Move { .. } | Verb::Search { .. }));
+    steps(node).into_iter().filter(moves).count()
 }
 
 fn prompt_with_name(stem: &str, name: String) -> Option<String> {
@@ -1822,7 +1855,7 @@ pub(super) fn optional(
                         let prompt = if prompt.chars().count() > 36 {
                             use_source(txn, d.player, ctx).0
                         } else {
-                            named_prompt(txn, d.player, node, &prompt).unwrap_or(prompt)
+                            named_prompt(txn, d.player, task, node, &prompt).unwrap_or(prompt)
                         };
                         (prompt, yes, no.clone())
                     } else {

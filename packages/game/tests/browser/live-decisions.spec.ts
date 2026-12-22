@@ -606,7 +606,8 @@ test('by hand, each click pays the symbol chosen or next, reserve mana only when
   await expect(page.getByRole('group', { name: /mana pool$/ }).getByRole('img', { name: '0 Black mana' })).toBeAttached();
   await expect(page.getByRole('status').filter({ hasText: '2 generic left to pay' })).toBeAttached();
   await page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × .*for generic/ }).click();
-  await expect(page.getByRole('button', { name: /^Undo .*, pays generic$/ })).toBeVisible();
+  // The used land shows the 1 it pays, not the cost's whole 2.
+  await expect(page.getByRole('button', { name: /^Undo .*, pays generic$/ }).locator('img[src$="-1.svg"]')).toBeVisible();
   await expect(generic(1)).toBeVisible();
   expect(proof.payments).toEqual([]);
   await page.getByRole('button', { name: 'Auto', exact: true }).click();
