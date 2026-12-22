@@ -172,6 +172,23 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
     ...(model.opponents ? { opponents: model.opponents.map((seat) => ({ ...seat, cards: seat.cards.map(card), ...(seat.battlefield ? { battlefield: rows(seat.battlefield) } : {}) })) } : {}) };
 }
 
+/** A declaration of attackers or blockers as sent. */
+export interface Declaration {
+  readonly step: string;
+  readonly pairing: TablePairing;
+  readonly asked: DecisionRequest;
+  readonly picks: TableDraft;
+}
+export const declareStep = (view: View) => `${view.turn.number}|${view.turn.step}`;
+
+/** Whether core still asks what the sent declaration costs (CR 508.1g-j, 509.1d-f):
+ * the view shows none of it until that is settled. */
+export function undeclared({ step, pairing, picks }: Declaration, view: View): boolean {
+  const sent = draftedPairs(pairing, picks).map(({ slot }) => slot.subject.handle);
+  const now = view.combat.flatMap((attack) => pairing.role === 'attack' ? [attack.attacker] : attack.blockers);
+  return step === declareStep(view) && sent.length > 0 && !sent.some((id) => id && now.includes(id));
+}
+
 /** Keep the announced target visible when the draft changes. A hit marks
  * its damaging object, never the source of the replacement effect. */
 export function withSlotMarks(table: PlayTableModel, { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases }: {

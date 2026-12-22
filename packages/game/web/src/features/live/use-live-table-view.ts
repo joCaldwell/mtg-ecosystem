@@ -7,7 +7,7 @@ import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-f
 import { heldSeat } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
-import { withAttackers, withCosts, withCurrent, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Move } from './live-table-model.ts';
+import { declareStep, undeclared, withAttackers, withCosts, withCurrent, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Declaration, type Move } from './live-table-model.ts';
 import type { LivePayment } from './use-live-payment.ts';
 
 export interface LiveTableViewInput {
@@ -75,8 +75,16 @@ export function useLiveTableView({
   const costTaps = current && pick && asked?.reason.reason === 'chosen_object_cost' && asked.reason.action === 'tap'
     ? pick.options.flatMap((option) => option.handle && picks[option.slot]?.includes(option.index) ? [option.handle] : []) : [];
 
+  // Exerting an attacker or paying to attack or block comes before the view
+  // shows the declaration: its pairs stay drawn until then.
+  const [declared, setDeclared] = useState<Declaration | null>(null);
+  const declaring = current && pairing && pairing.role !== 'pair' && asked ? pairing : null;
+  if (declaring ? declared?.asked !== asked || declared.picks !== picks || declared.pairing !== pairing : declared && !undeclared(declared, view))
+    setDeclared(declaring ? { step: declareStep(view), pairing: declaring, asked: asked!, picks } : null);
+  const pairs = current && pairing && asked ? { pairing, asked, picks } : declared;
+
   const shown = useMemo(() => {
-    const base: PlayTableModel = current && pairing && asked ? withPairs(fronted, pairing, asked, picks)
+    const base: PlayTableModel = pairs ? withPairs(fronted, pairs.pairing, pairs.asked, pairs.picks)
       : about ? withCurrent(fronted, about)
       : (() => {
         // Cards chosen for the bottom sit lower and dimmer, as in the playtester.
@@ -86,7 +94,7 @@ export function useLiveTableView({
     const marked = withSlotMarks(withReasons(base, choosing ? view : null, done.filter((id) => id !== about)), { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
     const paying = payment.poolLeft && marked.player.pool ? { ...marked, player: { ...marked.player, pool: payment.poolLeft } } : marked;
     return withTapped(withMove(paying, move), new Set([...payment.used, ...costTaps, ...payment.tapReserved.keys()]), payment.payment?.tapped ?? null);
-  }, [current, fronted, pairing, asked, picks, bottoming, pick, payment.tapKey, JSON.stringify(payment.poolLeft), move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);
+  }, [current, fronted, pairing, declared, asked, picks, bottoming, pick, payment.tapKey, JSON.stringify(payment.poolLeft), move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);
 
   // The table waits on another seat: its chip says so.
   const table = useMemo(() => {

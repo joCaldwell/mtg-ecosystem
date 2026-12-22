@@ -5,7 +5,7 @@ import { adviceAt, autoPayState, costText, loadAdvice, paymentAnchor, paymentSou
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, namedSlots, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
-import { handByName, pairChoose, withReasons } from '../web/src/features/live/live-table-model.ts';
+import { handByName, pairChoose, undeclared, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
 import { ownCreatureTypes } from '../web/src/presentation/creature-types.ts';
@@ -249,6 +249,10 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   pDraft = pairTablePick(atk, pDraft, 1, 2)!;
   assert.deepEqual(draftedPairs(atkPair, pDraft).map(p => [p.slot.subject.index, p.partner.index]), [[0, 2], [1, 2]]);
   assert.deepEqual(pairTablePick(atk, pDraft, 0, 2), [[], [2]]);
+  // Its pairs stay drawn while core asks what the attack costs, until the view shows the attack or leaves the step.
+  const at = (step: string, ...attackers: string[]) => undeclared({ step: '3|declare_attackers', pairing: atkPair, asked: atk, picks: pDraft },
+    { turn: { number: 3, step }, combat: attackers.map((attacker) => ({ attacker, defender: 1, blocked: false, blockers: [] })) } as never);
+  assert.deepEqual([at('declare_attackers'), at('declare_attackers', 'h-b'), at('end_combat')], [true, false, false]);
   // A drag moves attackers to the dropped defender (skipping one that cannot go there) and back onto the board unpairs.
   assert.deepEqual(dropTablePairs(atk, atkPair, pDraft, ['h-a', 'h-b'], 'b-c'), [[3], [2]]);
   assert.equal(dropTablePairs(atk, atkPair, pDraft, ['h-b'], 'seat:1'), null);
@@ -290,16 +294,18 @@ test('a cost core words at length is asked in those words', () => {
 });
 
 test('an offer or a choice of player shows what it does unless that repeats its question, and no name its question already says', () => {
-  const offer = (flags: ('accept' | 'decline')[]) => ({ candidates: flags.map((flag) => ({ candidate: 'flag', flag })) }) as unknown as Decision;
+  const offer = (flags: ('accept' | 'decline')[]) => ({ reason: { reason: 'optional_effect' }, candidates: flags.map((flag) => ({ candidate: 'flag', flag })) }) as unknown as Decision;
   const prompt = "Use Agent's Toolkit?", detail = 'You may move a counter from this artifact onto that creature.';
   assert.equal(offerNote(offer(['accept', 'decline']), { prompt, detail }), detail);
   assert.equal(offerNote(offer(['accept', 'decline']), { prompt: 'Draw a card?', detail: 'Draw a card.' }), null);
   assert.equal(offerNote(offer(['decline']), { prompt, detail }), null);
-  const cast = { candidates: [...offer(['decline']).candidates, { candidate: 'action', action: { action: 'cast', card: 'c' } }] } as unknown as Decision;
+  const cast = { ...offer([]), candidates: [...offer(['decline']).candidates, { candidate: 'action', action: { action: 'cast', card: 'c' } }] } as unknown as Decision;
   assert.equal(offerNote(cast, { prompt: 'Cast this card?', detail: 'Cast Beckett Mariner, Impetuous Ensign?' }), 'Cast Beckett Mariner, Impetuous Ensign?');
-  const ward = { candidates: [...offer(['decline']).candidates, { candidate: 'object', object: 'o4' }] } as unknown as Decision, cost = 'Ward—Sacrifice a permanent with mana value 1 or greater.';
+  const ward = { ...offer([]), candidates: [...offer(['decline']).candidates, { candidate: 'object', object: 'o4' }] } as unknown as Decision, cost = 'Ward—Sacrifice a permanent with mana value 1 or greater.';
   assert.equal(offerNote(ward, { prompt: 'Sacrifice to avoid the counter?', detail: cost }), cost);
-  const seats = { candidates: [{ candidate: 'player', player: 1 }] } as unknown as Decision, text = 'Choose an opponent. You and that player each draw a card.';
+  const exert = { reason: { reason: 'optional_attack_costs' }, candidates: [{ candidate: 'object', object: 'o4' }] } as unknown as Decision, tax = "An exerted creature won't untap during your next untap step.";
+  assert.equal(offerNote(exert, { prompt: 'Exert any of your attackers?', detail: tax }), tax);
+  const seats = { ...offer([]), candidates: [{ candidate: 'player', player: 1 }] } as unknown as Decision, text = 'Choose an opponent. You and that player each draw a card.';
   assert.deepEqual(['Choose an opponent', 'Choose a target'].map((prompt) => offerNote(seats, { prompt, instruction: { source_block: 0, text } })), ['You and that player each draw a card.', null]);
   assert.deepEqual([saysName(prompt, "Agent's Toolkit"), saysName('Choose an option', 'Opt')], [true, false]);
 });
