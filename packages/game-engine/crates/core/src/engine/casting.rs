@@ -1603,7 +1603,7 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
     if program.targets.is_empty() {
         txn.announcement_mana_frame(cast)
     } else {
-        stack_costs::target_frame(program, cast)
+        stack_costs::target_frame(txn, cast)
     }
 }
 fn play_origin(zone: PlayZone, player: PlayerId) -> Zone {

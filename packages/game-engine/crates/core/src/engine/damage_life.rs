@@ -167,6 +167,12 @@ impl RulesTxn {
         bind_entity_targets(self, cast)
     }
 
+    /// CR 601.2c-d, 603.2: goes on from the top entry's stored targets.
+    #[inline]
+    pub(super) fn after_targets(&mut self, cast: Casting) -> Result<(), String> {
+        after_targets(self, cast)
+    }
+
     #[inline]
     pub(super) fn after_entity_targets(&mut self, cast: Casting) -> Result<(), String> {
         after_entity_targets(self, cast)
@@ -412,6 +418,9 @@ fn eligible_entities(txn: &RulesTxn, slot: usize) -> Result<Vec<TargetEntity>, S
 }
 fn bind_entity_targets(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     spell_copy::store_entity_tuple(txn, cast.stack_id)?;
+    after_targets(txn, cast)
+}
+fn after_targets(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     txn.stage_target_triggers()?;
     // CR 601.2d: the division follows the targets.
     if txn.begin_division(cast.stack_id)? {
