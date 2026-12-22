@@ -132,6 +132,18 @@
 .rows[data-wraps] :is([data-play-slot], [data-play-card]) { block-size: auto; }
 .rows[data-wraps] :is([data-play-card], .row) { position: relative; }
 .rows[data-wraps] .row { min-block-size: 2.375rem; padding-block: .1875rem; }
+/* X and the extra costs paid are never cut, at any row density: they wrap as
+   far as they must, the row growing, and the targets give way. */
+.rows :is([data-play-slot], [data-play-card]):has([data-paid]) { block-size: auto; }
+.rows :is([data-play-card], .row):has([data-paid]) { position: relative; }
+.rows .row:has([data-paid]) { min-block-size: var(--game-row-h); padding-block: .1875rem; }
+.rows .rowSub[data-paid] { display: flex; column-gap: .25em; min-inline-size: 0; white-space: normal; }
+.rows .rowPaid { flex: 0 1 auto; min-inline-size: 0; overflow-wrap: anywhere; }
+.rows .rowRest { flex: 1 1 0; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rows[data-wraps] .rowSub[data-paid], .rows[data-compact] .rowSub[data-paid] { display: block; }
+.rows[data-wraps] .rowRest { display: block; }
+.rows[data-compact] .rowRest { display: none; }
+.rows:is([data-wraps], [data-compact]) .rowDot { display: none; }
 .rows[data-wraps] .rowSub { display: -webkit-box; white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 
 /* Objects being ordered: dashed rows between "Resolves first" and "Resolves last";

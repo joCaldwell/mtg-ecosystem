@@ -129,13 +129,14 @@ export function useLiveStage({
     return new Map([...groups].map(([tile, members]) => [tile, [...members, tile]]));
   }, [asked, explanation, aliases]);
   const galleryCopies = useMemo(() => new Map([...galleryGroups.values()].flatMap((ids) => ids.map((id) => [id, ids] as const))), [galleryGroups]);
-  // A search, or five or more off-table candidates. The candidates' zone when
-  // they share one: a searched library shows every card core lets the viewer
-  // see in it, those it does not offer dimmed, as does another player's
-  // revealed hand; a public pile in its own order. Named by the zone and its owner.
+  // A search, five or more off-table candidates, or a look that took in five
+  // or more cards. The candidates' zone when they share one: a library shows
+  // every card core lets the viewer see in it, those it does not offer dimmed,
+  // as does another player's revealed hand; a public pile in its own order.
+  // Named by the zone and its owner.
   const searching = asked?.reason.reason === 'search_library';
   const galleryShown = useMemo(() => {
-    if (!galleryIds.length || (!searching && galleryIds.length < GALLERY_FROM)) return null;
+    if (!galleryIds.length) return null;
     const homeOf = (o: View['objects'][number]) => o.owner === view.viewer ? o.zone.zone : `${seatHandle(o.owner)}:${o.zone.zone}`;
     const homes = new Set(galleryIds.map((id) => { const o = view.objects.find((x) => x.handle === id); return o ? homeOf(o) : ''; }));
     const home = homes.size === 1 ? [...homes][0]! : '';
@@ -144,6 +145,7 @@ export function useLiveStage({
     const shown = !pile && !hand ? galleryIds.map((id) => cardAt(id)!)
       // A library's browse list holds backs; a decision shows core's objects.
       : (home.endsWith('library') ? undefined : pileCards.get(home)) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
+    if (!searching && galleryIds.length < GALLERY_FROM && !(home.endsWith('library') && shown.length >= GALLERY_FROM)) return null;
     const tucked = new Set([...galleryGroups.values()].flatMap((ids) => ids.slice(0, -1)));
     return { title: pile ? pileTitle(pile) : hand ? `${chipNames.get(hand) ?? 'Seat'}, Hand` : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
       cards: tucked.size ? shown.filter((card) => !tucked.has(card.id)) : shown };

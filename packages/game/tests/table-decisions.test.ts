@@ -373,6 +373,9 @@ test('a small pick among cards in piles (Seed of Hope\'s milled cards) shows on 
   const hand = libraryLayout(seed, () => true, () => false, () => true, null, () => ['g1', 'g2', 'g3'])!;
   assert.ok(hand.mode === 'choose');
   assert.deepEqual([hand.ids, [...hand.off!], hand.draft(['g2'])], [['g1', 'g2', 'g3'], ['g1', 'g3'], [[1]]]);
+  // A look shows all it took in; five leave the stage for the Gallery.
+  const look = (seen: string[]) => libraryLayout(seed, () => true, () => false, () => true, null, () => [], () => seen);
+  assert.deepEqual([...(look(['g1', 'g2']) as unknown as { off: Set<string> }).off, look(['g1', 'g2', 'g3', 'g4', 'g5'])], ['g1', null]);
 });
 
 test('stop presets, yields and rules the client keeps, and what the host gets', () => {

@@ -664,7 +664,8 @@ test("a stack object records its printed X and costs, the player's own words, an
   menu("k").find((item) => item.id === "x")!.input!.onSubmit("");
   menu("s").find((item) => item.id === "fused")!.onSelect!();
   assert.deepEqual(sent, [{ type: "costs", id: "k", costs: ["Sacrifice a creature", "Multikicker {1}", "Multikicker {1}", "Sacrificed Clue"] }, { type: "x", id: "k", x: null }, { type: "fused", id: "s", fused: true }]);
-  assert.deepEqual(cardMaker(view, options)("k").onStack?.lines, ["X = 3", "Multikicker {1} ×2", "Sacrificed Clue"]);
+  const k = cardMaker(view, options)("k").onStack;
+  assert.deepEqual([k?.lines, k?.paid], [["X = 3", "Multikicker {1} ×2", "Sacrificed Clue"], [0, 1, 2]]);
   view.session.frame.objects.s.fused = true;
   const { face } = cardMaker(view, options)("s"), { play: fused } = recorder(view);
   assert.deepEqual([face.name, face.manaCost, face.text], ["Wear // Tear", "{1}{R} // {W}", "Wear text.\nTear text.\nFuse (Both.)"]);

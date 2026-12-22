@@ -206,9 +206,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // library panel or on the stage, never by table clicks.
   const handKey = handIds.join(' ');
   const theirs = (h: string) => { const o = view.objects.find((x) => x.handle === h); return o?.zone.zone === 'hand' && o.owner !== view.viewer ? o.owner : null; };
+  /** Every card core shows in the library `h` is in. */
+  const libraryBeside = (h: string) => {
+    const at = view.objects.find((x) => x.handle === h);
+    return at?.zone.zone !== 'library' ? [] : view.objects.flatMap((o) => (o.zone.zone === 'library' && o.owner === at.owner && cardAt(o.handle) ? [o.handle] : []));
+  };
   const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h),
     (h) => theirs(h) !== null || PILED.has(view.objects.find((x) => x.handle === h)?.zone.zone ?? ''), explanation,
-    (h) => { const seat = theirs(h); return seat === null ? [] : view.objects.flatMap((o) => (theirs(o.handle) === seat && cardAt(o.handle) ? [o.handle] : [])); }) : null,
+    (h) => { const seat = theirs(h); return seat === null ? [] : view.objects.flatMap((o) => (theirs(o.handle) === seat && cardAt(o.handle) ? [o.handle] : [])); },
+    libraryBeside) : null,
   [asked, explanation, cards, aliases, handKey, view]);
   const pick = useMemo(() => {
     const found = asked && !library ? tablePick(asked, labels, explanation) : null;
