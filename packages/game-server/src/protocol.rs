@@ -34,6 +34,8 @@ pub const DRAFT_CHECK_ROUTE: &str = "/v1/matches/{match_id}/draft-check";
 pub const PAYMENT_ADVICE_ROUTE: &str = "/v1/matches/{match_id}/payment-advice";
 pub const AUTOPILOT_ROUTE: &str = "/v1/matches/{match_id}/autopilot";
 pub const PRESENTATION_ROUTE: &str = "/v1/matches/{match_id}/presentation";
+/// The operator's alone, so it is not in `ROUTES`: no seat client calls it.
+pub const BOARD_ROUTE: &str = "/v1/matches/{match_id}/board";
 pub const CLIENT_CONFIG_ROUTE: &str = "/client-config.json";
 pub const ROUTES: [RouteSpec; 11] = [
     RouteSpec {
@@ -979,9 +981,18 @@ pub fn resume_schema() -> Schema {
     safe_numeric_schema(schema::<SeatResume>(true))
 }
 
+/// A running board match as a board (`BOARD_ROUTE`), or why not now.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BoardAnswer {
+    Ready { export: mtg_core::BoardExport },
+    NotNow { reason: mtg_core::NotNow },
+}
+
 /// Exported as types, not as roots with a validator: they travel between the
-/// site and `check_board`, where Rust decodes them, never on a route here.
-const TYPES_ONLY: [&str; 2] = ["board_start", "board_refusal"];
+/// site and Rust, never on a route a seat client calls.
+const TYPES_ONLY: [&str; 3] = ["board_answer", "board_start", "board_refusal"];
 
 /// Inbound (deserialized) wire roots, compiled with `for_deserialize()`.
 #[derive(JsonSchema)]
@@ -999,6 +1010,7 @@ struct InboundRoots {
 #[allow(dead_code)]
 struct OutboundRoots {
     autopilot: AutopilotResult,
+    board_answer: BoardAnswer,
     board_refusal: mtg_core::BoardRefusal,
     client_config: ClientConfig,
     draft_check: DraftCheckResponse,
