@@ -170,15 +170,15 @@ fn public_candidate_order(
     // These choices already present the sequence of cards the viewer
     // looked at (CR 701.20e, 701.22a, 701.25a). Searching a library
     // does not grant that positional information (CR 701.23a).
-    // Ordering cards from hand also uses OrderLibraryTop. In that
-    // case present the usual viewer-handle order, never physical IDs.
+    // Ordering cards that enter the library from another zone uses the
+    // same reasons. In that case present the usual viewer-handle order,
+    // never physical IDs.
     if matches!(
         reason,
         Reason::ChooseInspected
             | Reason::SeparatePiles
             | Reason::LibraryPartition { .. }
-            | Reason::OrderLibraryBottom
-    ) || (matches!(reason, Reason::OrderLibraryTop)
+    ) || (matches!(reason, Reason::OrderLibraryTop | Reason::OrderLibraryBottom)
         && candidates.iter().filter_map(object).all(|id| {
             txn.current(id)
                 .is_ok_and(|o| matches!(o.zone, Zone::Library { .. }))

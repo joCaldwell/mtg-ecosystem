@@ -147,6 +147,7 @@ fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone,
         Destination::OwnerHand => Zone::Hand { owner },
         Destination::OwnerLibraryTop
         | Destination::OwnerLibraryBottom
+        | Destination::OwnerLibraryNth { .. }
         | Destination::OwnerLibraryBottomRandom
         | Destination::OwnerLibraryShuffled => Zone::Library { owner },
         Destination::OwnerGraveyard => Zone::Graveyard { owner },
@@ -908,6 +909,7 @@ fn commit_moves(
         .filter(|spell| spell.source.is_some_and(|source| live.contains(&source)))
         .map(|spell| spell.id);
     let placements = library_placements(rules_txn, &to, &mut live, orders)?;
+    order_library_entrants(rules_txn, &to, &mut live, orders)?;
     // CR 401.4: each owner's cards go beneath their library in a random
     // order, drawn from that owner's seat-local stream.
     if to == Destination::OwnerLibraryBottomRandom {
@@ -1047,13 +1049,15 @@ fn commit_moves(
         } else {
             let mut occurrences = Vec::with_capacity(live.len());
             for object in &live {
-                occurrences.push(if to == Destination::OwnerLibraryTop {
-                    ProposedEvent::PutOnTopOwnerLibrary { object: *object }
-                } else {
-                    ProposedEvent::Move {
+                occurrences.push(match library_depth(&to) {
+                    Some(depth) => ProposedEvent::PutInOwnerLibrary {
+                        object: *object,
+                        depth,
+                    },
+                    None => ProposedEvent::Move {
                         object: *object,
                         destination: intended[object],
-                    }
+                    },
                 });
             }
             let mut group = match occurrences.len() {
@@ -1324,8 +1328,49 @@ fn library_members(txn: &RulesTxn, owner: PlayerId, live: &[ObjectId]) -> Vec<Ob
 /// Each owner with the cards they order, in APNAP order (CR 401.4).
 type LibraryOrders = Vec<(PlayerId, Vec<ObjectId>)>;
 
-/// The owners, in APNAP order, who order two or more of their library's
-/// cards for this move (CR 401.4, 800.4a), with the cards to order.
+/// CR 401.7: how far from the top of its owner's library `to` puts a card,
+/// if it counts from there. The top is 1.
+fn library_depth(to: &Destination) -> Option<u32> {
+    match to {
+        Destination::OwnerLibraryTop => Some(1),
+        Destination::OwnerLibraryNth { depth } => Some(*depth),
+        _ => None,
+    }
+}
+
+/// CR 401.4: put `live`, cards entering their owners' libraries at one
+/// place, in the order each owner chose, as one event commits them: each
+/// card counted from the top goes above the one before it, and each card
+/// put on the bottom beneath it.
+fn order_library_entrants(
+    txn: &RulesTxn,
+    to: &Destination,
+    live: &mut [ObjectId],
+    orders: &[(PlayerId, Vec<ObjectId>)],
+) -> Result<(), String> {
+    let counted = library_depth(to).is_some();
+    if live.len() < 2 || !counted && *to != Destination::OwnerLibraryBottom {
+        return Ok(());
+    }
+    // Only one merged permanent's cards enter together, and they share an
+    // owner (CR 731.3c).
+    let owner = txn.state.rules.cards[&live[0].card].owner;
+    let ordered = orders
+        .iter()
+        .find(|(answered, _)| *answered == owner)
+        .map(|(_, ordered)| ordered)
+        .filter(|ordered| RulesTxn::same_cards(live, ordered))
+        .ok_or("missing order of the cards entering a library")?;
+    live.copy_from_slice(ordered);
+    if counted {
+        live.reverse();
+    }
+    Ok(())
+}
+
+/// The owners, in APNAP order, who order two or more cards for this move
+/// (CR 401.4, 800.4a), with the cards to order: the ones already in their
+/// library, or the ones a merged permanent became (CR 731.3c).
 fn library_orders_owed(
     txn: &RulesTxn,
     task: &Task,
@@ -1336,16 +1381,33 @@ fn library_orders_owed(
         return Err("missing admitted move".into());
     };
     let reason = match to {
-        Destination::OwnerLibraryTop => Reason::OrderLibraryTop,
+        Destination::OwnerLibraryTop | Destination::OwnerLibraryNth { .. } => {
+            Reason::OrderLibraryTop
+        }
         Destination::OwnerLibraryBottom => Reason::OrderLibraryBottom,
         _ => return Ok(None),
     };
     let live = surviving_move_members(txn, task, what, objects)?;
+    let departed = matches!(
+        what,
+        SetExpr::One {
+            object: Ref::EventObject {
+                role: kir::EventObjectRole::ZoneChangeSuccessor,
+            },
+        }
+    );
+    let cards = |owner| {
+        if !departed {
+            return library_members(txn, owner, &live);
+        }
+        let owned = |o: &ObjectId| txn.state.rules.cards[&o.card].owner == owner;
+        live.iter().copied().filter(owned).collect()
+    };
     Ok(Some((
         reason,
         txn.apnap_players()
             .into_iter()
-            .map(|owner| (owner, library_members(txn, owner, &live)))
+            .map(|owner| (owner, cards(owner)))
             .filter(|(_, cards)| cards.len() > 1)
             .collect(),
     )))

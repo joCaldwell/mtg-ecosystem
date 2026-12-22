@@ -846,7 +846,7 @@ fn changes_control_inputs(event: &ProposedEvent) -> bool {
             | ProposedEvent::StateBasedGraveyard { .. }
             | ProposedEvent::Sacrifice { .. }
             | ProposedEvent::DiscardCard { .. }
-            | ProposedEvent::PutOnTopOwnerLibrary { .. }
+            | ProposedEvent::PutInOwnerLibrary { .. }
             | ProposedEvent::Attach { .. }
             | ProposedEvent::ChangeFace { .. }
             | ProposedEvent::Mutate { .. }
@@ -1025,7 +1025,7 @@ fn access(
             let reads = BTreeSet::from([FactKey::Object(object.card), FactKey::Life(*player)]);
             (reads, BTreeSet::from([FactKey::Object(object.card)]))
         }
-        ProposedEvent::PutOnTopOwnerLibrary { object } => {
+        ProposedEvent::PutInOwnerLibrary { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card), FactKey::Libraries]);
             (keys.clone(), keys)
         }
@@ -1300,13 +1300,22 @@ fn collect<'a>(
             let mill_wave = occurrences
                 .iter()
                 .all(|event| matches!(event, ProposedEvent::Mill { .. }));
-            // CR 401.4: a single instruction may place several cards
-            // at the top at once. The occurrence order fixes the result
-            // for each library. Mixed operations still conflict.
-            let top_wave = matches!(cause, BatchCause::Instruction { .. })
+            // CR 401.4, 401.7: a single instruction may place several cards
+            // at one depth, or on the bottom, at once. The occurrence order
+            // fixes the result for each library. Mixed operations still
+            // conflict.
+            let place = |event: &ProposedEvent| match event {
+                ProposedEvent::PutInOwnerLibrary { depth, .. } => Some(Some(*depth)),
+                ProposedEvent::Move {
+                    destination: Zone::Library { .. },
+                    ..
+                } => Some(None),
+                _ => None,
+            };
+            let library_run = matches!(cause, BatchCause::Instruction { .. })
                 && occurrences
                     .iter()
-                    .all(|event| matches!(event, ProposedEvent::PutOnTopOwnerLibrary { .. }));
+                    .all(|e| place(e).is_some() && place(e) == place(&occurrences[0]));
             if !independent_footprints(occurrences.iter().map(|event| {
                 let (mut reads, mut writes) = access(event, game, entries);
                 // CR 111.1: batch validation proves every part in order.
@@ -1331,7 +1340,7 @@ fn collect<'a>(
                 {
                     reads.remove(&FactKey::Life(*player));
                 }
-                if library_append || top_wave {
+                if library_append || library_run {
                     // Only the shared library placement can overlap. Object
                     // writes remain distinct and commander choices still apply.
                     reads.remove(&FactKey::Libraries);

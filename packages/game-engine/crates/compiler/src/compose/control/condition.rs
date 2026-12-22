@@ -770,6 +770,7 @@ fn moved_to_hidden(nodes: &[Node], slot: u32) -> bool {
                     to: kir::Destination::OwnerHand
                         | kir::Destination::OwnerLibraryTop
                         | kir::Destination::OwnerLibraryBottom
+                        | kir::Destination::OwnerLibraryNth { .. }
                         | kir::Destination::OwnerLibraryBottomRandom
                         | kir::Destination::OwnerLibraryShuffled,
                 },
