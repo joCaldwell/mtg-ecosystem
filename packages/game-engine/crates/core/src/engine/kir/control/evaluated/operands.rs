@@ -1452,7 +1452,7 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             replacement: rule,
             until,
         } => (
-            Vec::from_iter(replacement::installed(txn, &frame, Some(&task), rule)?),
+            replacement::installed(txn, &frame, Some(&task), rule)?,
             until,
         ),
         Verb::InstallRule { rule, until } => {

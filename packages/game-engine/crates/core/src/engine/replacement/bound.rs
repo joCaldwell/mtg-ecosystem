@@ -2,7 +2,9 @@
 //! an instruction created it. The effect acts on those incarnations and
 //! players however the state changes later (CR 400.7).
 use super::*;
-use mtg_contracts::kir::{PlayerExpr, Pred, Ref, Replacement, ReplacementUses, SetExpr, StepRole};
+use mtg_contracts::kir::{
+    PlayerExpr, Pred, Ref, ReplacedEvent, Replacement, ReplacementUses, SetExpr, StepRole, ZoneExpr,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,7 +37,7 @@ impl Binding {
     }
 }
 
-/// One entry for each of the record's names (`Replacement::named`).
+/// One entry for each name (`Replacement::named`, `ReplacedEvent::named`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Bindings(Vec<Binding>);
@@ -110,28 +112,67 @@ impl Bindings {
         self.0.iter()
     }
 
-    /// Whether these bind exactly what `replacement` names, in its order.
-    pub(in crate::engine) fn cover(&self, replacement: &Replacement) -> bool {
-        replacement
-            .named()
-            .iter()
-            .eq(self.0.iter().map(|binding| &binding.of))
+    /// Whether these bind exactly `named`, in its order.
+    pub(in crate::engine) fn cover(&self, named: &[Ref]) -> bool {
+        named.iter().eq(self.0.iter().map(|binding| &binding.of))
     }
 }
 
 /// CR 608.2b, 611.2c, 701.19a: `replacement` as the resolving instruction
-/// installs it, or none when something it names is an illegal target or is
-/// gone, or an earlier instruction affected nothing.
+/// installs it: nothing when something it names is an illegal target or is
+/// gone, or an earlier instruction affected nothing. A set of permanents to
+/// be destroyed gives each its own effect (CR 615.11).
 pub(in crate::engine) fn installed(
     txn: &RulesTxn,
     frame: &Resolving,
     task: Option<&crate::engine::kir::Task>,
     replacement: &Replacement,
-) -> Result<Option<ResolvedEffectKind>, String> {
-    let entry = txn.entry(frame.stack_id)?;
+) -> Result<Vec<ResolvedEffectKind>, String> {
+    if let Some(filter) = replacement.each_destroyed() {
+        let (members, _) = txn.kernel_set(frame, &ZoneExpr::Battlefield, filter)?;
+        let replacement = replacement.for_recipient();
+        let effects = members.into_iter().map(|object| {
+            let entity = TargetEntity::Object { object };
+            effect(
+                &replacement,
+                vec![Binding {
+                    of: Ref::Recipient,
+                    to: Bound::One { entity },
+                }],
+            )
+        });
+        return Ok(effects.collect());
+    }
     let damage = matches!(replacement.event, ReplacedEvent::Damage(_));
+    let bound = bind(txn, frame, task, replacement.named(), damage)?;
+    Ok((bound.into_iter())
+        .map(|Bindings(bound)| effect(replacement, bound))
+        .collect())
+}
+
+fn effect(replacement: &Replacement, bound: Vec<Binding>) -> ResolvedEffectKind {
+    ResolvedEffectKind::Replacement {
+        remaining: match &replacement.uses {
+            ReplacementUses::Amount { amount } => Some(amount.clone()),
+            ReplacementUses::Each | ReplacementUses::Next => None,
+        },
+        replacement: Box::new(replacement.clone()),
+        bound: Bindings(bound),
+    }
+}
+
+/// What `named` means as the instruction is performed. `damage` admits a
+/// player and an object off the battlefield.
+pub(in crate::engine) fn bind(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    task: Option<&crate::engine::kir::Task>,
+    named: Vec<Ref>,
+    damage: bool,
+) -> Result<Option<Bindings>, String> {
+    let entry = txn.entry(frame.stack_id)?;
     let mut bound = vec![];
-    for of in replacement.named() {
+    for of in named {
         let entity = match of {
             Ref::StepResult {
                 step,
@@ -215,12 +256,5 @@ pub(in crate::engine) fn installed(
             to: Bound::One { entity },
         });
     }
-    Ok(Some(ResolvedEffectKind::Replacement {
-        remaining: match &replacement.uses {
-            ReplacementUses::Amount { amount } => Some(amount.clone()),
-            ReplacementUses::Each | ReplacementUses::Next => None,
-        },
-        replacement: Box::new(replacement.clone()),
-        bound: Bindings(bound),
-    }))
+    Ok(Some(Bindings(bound)))
 }

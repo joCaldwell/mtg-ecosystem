@@ -186,7 +186,9 @@ impl PendingBatch {
                             Some(game.legal_kernel_object_targets(frame, slots)?)
                         }
                         SetExpr::Matching { .. } => None,
-                        _ => return Err("unsupported destruction batch operands".into()),
+                        // CR 608.2h: the host, the event's object or an
+                        // earlier choice, read as the instruction reads it.
+                        part => Some(game.instruction_objects(frame, part)?),
                     };
                     targets = targets.zip(named).map(|(mut ids, named)| {
                         ids.extend(named);

@@ -469,7 +469,7 @@ impl StaticRule {
                 affects, targets, ..
             } => std::iter::once(affects).chain(targets).collect(),
             Self::AdditionalTriggers { affects, .. } => vec![affects],
-            Self::Replacement { replacement } => replacement.scopes(),
+            Self::Replacement { replacement } => replacement.event.scopes(),
             Self::DamageCantBePrevented { event } => event.scopes().collect(),
             Self::RestrictStackActions
             | Self::CostContribution { .. }

@@ -85,14 +85,11 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::AttachedTo,
             } => Ok(Tiers::EXECUTES),
-            // CR 120.1, 400.7, 603.6a, 701.8: destroy the entering or
-            // damaged permanent only if that incarnation is still present.
+            // CR 400.7, 701.8: destroy the permanent the event names only
+            // if that incarnation is still present.
             SetExpr::One {
-                object:
-                    Ref::EventObject {
-                        role: EventObjectRole::Entered | EventObjectRole::Damaged,
-                    },
-            } if self.env.context == Context::Triggered && !regeneration_forbidden => {
+                object: Ref::EventObject { role },
+            } if (self.env.event).is_some_and(|event| event.supplies_battlefield_object(*role)) => {
                 Ok(Tiers::EXECUTES)
             }
             // CR 701.8, 608.2b: destroy one announced permanent or creature.

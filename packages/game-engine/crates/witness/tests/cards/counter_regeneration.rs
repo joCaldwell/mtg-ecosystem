@@ -18,6 +18,11 @@ const DELIGHTED_HALFLING: &str = record!("f9d3b046-0b95-4103-a630-4b3fb88bb60b")
 const HYENA_UMBRA: &str = record!("354affb3-1be7-4a9e-91da-2989eb54f62d");
 const MOSSBRIDGE_TROLL: &str = record!("87aa466e-7985-40ff-bef6-dcae35fe0106");
 const KAYAS_WRATH: &str = record!("bc8de6c7-c69d-4add-8f25-825d945874f9");
+const INCINERATE: &str = record!("d8fd7a34-8418-4e98-b79b-119c4348c667");
+const GOLGARI_CHARM: &str = record!("f0ab7166-9fcf-46e5-af2c-b7f628db4789");
+const ENGULFING_SLAGWURM: &str = record!("0340cfcb-fc96-40d2-8175-31a0093615bb");
+const LIM_DULS_COHORT: &str = record!("1e3b97d2-8fda-4510-9697-f36ca9ca2ab0");
+const RECONNAISSANCE: &str = record!("32599d7c-243b-447b-9d5d-e8e29830ac61");
 
 #[test]
 fn counterspell_regeneration_shield_and_umbra_scenarios() {
@@ -91,6 +96,44 @@ fn counterspell_regeneration_shield_and_umbra_scenarios() {
             "0B Mossbridge Troll; 0H Murder; 0H Terror; 0B Swamp*5; libs Forest*4",
             "play 1 t=0 pay=3..=5; chk zone 0=B; chk tap 0=y; play 2 t=0 pay=6,7",
             "zone 0=G0",
+        ),
+        // CR 611.2c: each creature there as it resolves has its own shield.
+        (
+            "Golgari Charm shields the creatures you control, not one that comes later",
+            &[GOLGARI_CHARM, KAYAS_WRATH],
+            "any; 0B Grizzly Bears*2; 1B Grizzly Bears; 0H Llanowar Elves; 0H Golgari Charm; 0H Kaya's Wrath; 0B Plains*2; 0B Swamp*3; 0B Forest*2; libs Forest*4",
+            "cast 4; mode 2; pay 8,11; settle; play 3 pay=12; play 5 pay=6,7,9,10",
+            "zone 0=B; tap 0=y; zone 1=B; zone 2=G1; zone 3=G0",
+        ),
+        // CR 614.17, 701.19c: the shield is there and can't be used.
+        (
+            "Incinerate stops the creature it damaged from regenerating",
+            &[DRUDGE_SKELETONS, INCINERATE],
+            "any; 1B Drudge Skeletons; 0H Incinerate; 0B Mountain*2; 1B Swamp; libs Forest*4",
+            "pass; act 0; pay 4; pass 4; to_main 0; play 1 t=0 pay=2,3",
+            "zone 0=G1",
+        ),
+        (
+            "Engulfing Slagwurm's trigger destroys a blocker, which regenerates",
+            &[DRUDGE_SKELETONS, ENGULFING_SLAGWURM],
+            "any; 0B Engulfing Slagwurm; 1B Drudge Skeletons; 1B Swamp; libs Forest*4",
+            "atk 0->1; blk 1->0; pass; act 1; pay 2; settle; to Main2",
+            "zone 1=B; tap 1=y; dmg 0=0; life 0=41; life 1=40",
+        ),
+        (
+            "Lim-Dûl's Cohort's trigger stops its blocker from regenerating",
+            &[DRUDGE_SKELETONS, LIM_DULS_COHORT],
+            "any; 0B Lim-Dûl's Cohort; 1B Drudge Skeletons; 1B Swamp; libs Forest*4",
+            "atk 0->1; blk 1->0; pass; act 1; pay 2; settle; to Main2",
+            "zone 1=G1",
+        ),
+        // CR 506.4: it deals no combat damage and is dealt none.
+        (
+            "Reconnaissance takes an attacker out of combat and untaps it",
+            &[RECONNAISSANCE],
+            "0B Reconnaissance; 0B Grizzly Bears*2; libs Forest*4",
+            "atk 1->1,2->1; act 0; t 1; settle; to Main2",
+            "tap 1=n; tap 2=y; life 1=38",
         ),
     ]);
 

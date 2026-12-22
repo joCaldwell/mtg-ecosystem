@@ -253,6 +253,11 @@ impl Walk<'_, '_> {
                 self.domain(*slot)?,
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
             ),
+            // CR 400.7: the permanent the trigger's event names.
+            Ref::EventObject { role } => self
+                .env
+                .event
+                .is_some_and(|event| event.supplies_battlefield_object(*role)),
             _ => false,
         };
         if named {

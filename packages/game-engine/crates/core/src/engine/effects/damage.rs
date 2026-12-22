@@ -798,7 +798,7 @@ fn apply_effect_event(
                     kind @ ResolvedEffectKind::Replacement { .. },
                 ) => {
                     *source_block == effect.origin.source_block
-                        && replacement::installed(txn, frame, member, rule)?.as_ref() == Some(kind)
+                        && replacement::installed(txn, frame, member, rule)?.contains(kind)
                 }
                 (
                     Instruction::Kernel {
@@ -857,6 +857,7 @@ fn apply_effect_event(
                     | ResolvedEffectKind::DamageCantBePrevented { .. }
                     | ResolvedEffectKind::ActivationProhibition { .. }
                     | ResolvedEffectKind::UntapSkip { .. }
+                    | ResolvedEffectKind::CantBeReplaced { .. }
                     | ResolvedEffectKind::SpellRule { .. }),
                 ) => {
                     rule.admits_until(until)

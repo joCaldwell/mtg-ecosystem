@@ -169,6 +169,49 @@ impl ReplacedEvent {
             Self::CreateTokens { .. } => ReplacedKind::CreateTokens,
         }
     }
+
+    /// The object scopes the event reads.
+    pub fn scopes(&self) -> Vec<&Scope> {
+        match self {
+            Self::Move { object, .. } | Self::Destroy { object, .. } => vec![object],
+            Self::Damage(event) => event.scopes().collect(),
+            Self::PutCounters { on, .. } => on.permanents.iter().collect(),
+            Self::DrawCard { .. }
+            | Self::GainLife { .. }
+            | Self::LoseLife { .. }
+            | Self::Mill { .. }
+            | Self::ProduceMana
+            | Self::CreateTokens { .. } => vec![],
+        }
+    }
+
+    /// CR 608.2h, 611.2c: the objects and players the event names by
+    /// identity, each once, which an installed effect binds as it is
+    /// created. What the event itself supplies is never among them.
+    pub fn named(&self) -> Vec<Ref> {
+        let player = match self {
+            Self::Damage(DamageEvent { to: Some(on), .. }) | Self::PutCounters { on, .. } => {
+                on.players.as_ref()
+            }
+            Self::GainLife { player }
+            | Self::LoseLife { player }
+            | Self::Mill { player }
+            | Self::DrawCard { player, .. } => Some(player),
+            _ => None,
+        };
+        let mut named = vec![];
+        for (object, _) in self.scopes().into_iter().filter_map(Scope::named) {
+            if !named.contains(object) {
+                named.push(*object);
+            }
+        }
+        if let Some(PlayerExpr::Is { who }) = player
+            && !named.contains(who)
+        {
+            named.push(*who);
+        }
+        named
+    }
 }
 
 /// What a [`Replacement`] makes of its event.
@@ -297,6 +340,33 @@ impl Replacement {
         self.event == regeneration.event && self.then == regeneration.then
     }
 
+    /// CR 611.2c: the filter of a destruction replaced for each of a set of
+    /// permanents, found as the effect is created.
+    pub fn each_destroyed(&self) -> Option<&Pred> {
+        match &self.event {
+            ReplacedEvent::Destroy {
+                object:
+                    scope @ Scope::Matching {
+                        filter,
+                        member: None,
+                        zone: ZoneExpr::Battlefield,
+                    },
+                ..
+            } if scope.named().is_none() => Some(filter),
+            _ => None,
+        }
+    }
+
+    /// CR 615.11: the effect one permanent of the set gets.
+    #[must_use]
+    pub fn for_recipient(&self) -> Self {
+        let mut one = self.clone();
+        if let ReplacedEvent::Destroy { object, .. } = &mut one.event {
+            *object = Scope::one(Ref::Recipient);
+        }
+        one
+    }
+
     /// CR 603.2, 614.6: the event a body reads, as the pattern a trigger
     /// would match it with. None when the body reads nothing of it.
     pub fn body_event(&self) -> Option<EventPattern> {
@@ -333,49 +403,10 @@ impl Replacement {
         }
     }
 
-    /// The object scopes the watched event reads.
-    pub fn scopes(&self) -> Vec<&Scope> {
-        match &self.event {
-            ReplacedEvent::Move { object, .. } | ReplacedEvent::Destroy { object, .. } => {
-                vec![object]
-            }
-            ReplacedEvent::Damage(event) => event.scopes().collect(),
-            ReplacedEvent::PutCounters { on, .. } => on.permanents.iter().collect(),
-            ReplacedEvent::DrawCard { .. }
-            | ReplacedEvent::GainLife { .. }
-            | ReplacedEvent::LoseLife { .. }
-            | ReplacedEvent::Mill { .. }
-            | ReplacedEvent::ProduceMana
-            | ReplacedEvent::CreateTokens { .. } => vec![],
-        }
-    }
-
-    /// CR 608.2h, 611.2c: the objects and players the watched event and a
-    /// redirection's recipient name by identity, each once, which an
-    /// installed effect binds as it is created. What the replaced event
-    /// supplies is never among them.
+    /// What the watched event names ([`ReplacedEvent::named`]) and a
+    /// redirection's recipient, each once.
     pub fn named(&self) -> Vec<Ref> {
-        let player = match &self.event {
-            ReplacedEvent::Damage(DamageEvent { to: Some(on), .. })
-            | ReplacedEvent::PutCounters { on, .. } => on.players.as_ref(),
-            ReplacedEvent::GainLife { player }
-            | ReplacedEvent::LoseLife { player }
-            | ReplacedEvent::Mill { player }
-            | ReplacedEvent::DrawCard { player, .. } => Some(player),
-            _ => None,
-        };
-        let mut named = vec![];
-        let objects = self.scopes().into_iter().filter_map(Scope::named);
-        for (object, _) in objects {
-            if !named.contains(object) {
-                named.push(*object);
-            }
-        }
-        if let Some(PlayerExpr::Is { who }) = player
-            && !named.contains(who)
-        {
-            named.push(*who);
-        }
+        let mut named = self.event.named();
         if let EventChange::Redirect { to } = &self.change
             && !named.contains(to)
         {
@@ -467,13 +498,17 @@ pub enum InstallableRule {
     /// rule is spent by the first such step to begin (Vorinclex, Voice of
     /// Hunger); otherwise it lasts its "as long as" bound (Tidebinder Mage).
     UntapSkip { affects: SetExpr, next: bool },
+    /// CR 614.17, 701.19c: no effect that watches exactly this event applies:
+    /// a regenerated destruction for "can't be regenerated". What the event
+    /// names is bound as the rule is installed.
+    CantBeReplaced { event: ReplacedEvent },
 }
 
 impl InstallableRule {
     /// CR 611.2a, 514.2, 800.4m: the durations each installed rule is
     /// admitted with. Player rules last until cleanup, the controller's next
     /// turn or game end. A player restriction can also last through that
-    /// next turn. Damage and spell rules last until cleanup. An
+    /// next turn. Damage, spell and replacement rules last until cleanup. An
     /// activation ban lasts until its controller's next turn begins (detain,
     /// CR 701.35a); an untap skip has its `next` step or an "as long as"
     /// bound (CR 611.2b). The checker, the stored-effect invariant and restore read
@@ -487,7 +522,9 @@ impl InstallableRule {
                     Until::EndOfTurn | Until::ControllerNextTurn | Until::Indefinite
                 )
             }
-            Self::DamageCantBePrevented { .. } | Self::SpellRule(_) => *until == Until::EndOfTurn,
+            Self::DamageCantBePrevented { .. }
+            | Self::SpellRule(_)
+            | Self::CantBeReplaced { .. } => *until == Until::EndOfTurn,
             Self::Activation(_) => *until == Until::ControllerNextTurn,
             // A `next` rule ends at its step or as its permanent leaves.
             Self::UntapSkip { next: true, .. } => *until == Until::Indefinite,

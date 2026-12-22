@@ -31,11 +31,11 @@ mod matching;
 mod merged;
 mod movement;
 mod tokens;
-pub(super) use bound::installed;
 pub use bound::{Bindings, Bound};
+pub(super) use bound::{bind, installed};
 pub(super) use matching::{
-    LiveReplacement, LiveRule, applied_replacement, installed_replacements, live_replacements,
-    live_rule, live_rules, watches_permanent,
+    LiveReplacement, LiveRule, applied_replacement, binds_permanent, installed_replacements,
+    live_replacements, live_rule, live_rules, watches_permanent,
 };
 pub(super) use merged::settle_merged;
 pub use movement::MoveOffer;

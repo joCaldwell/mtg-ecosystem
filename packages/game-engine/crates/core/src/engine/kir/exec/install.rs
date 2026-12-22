@@ -20,7 +20,7 @@ impl RulesTxn {
 
     /// Commit all effects of one instruction before advancing resolution.
     #[inline]
-    pub(super) fn commit_rule_effects(
+    pub(in crate::engine) fn commit_rule_effects(
         &mut self,
         frame: Resolving,
         kinds: Vec<ResolvedEffectKind>,
@@ -218,6 +218,13 @@ fn installed_rule_kinds(
                     next: *next,
                 })
                 .collect());
+        }
+        InstallableRule::CantBeReplaced { event } => {
+            let bound = crate::engine::replacement::bind(txn, frame, task, event.named(), false)?;
+            bound.map(|bound| ResolvedEffectKind::CantBeReplaced {
+                event: event.clone(),
+                bound,
+            })
         }
     };
     Ok(kind.into_iter().collect())

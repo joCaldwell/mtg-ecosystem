@@ -395,17 +395,9 @@ pub(crate) fn move_exile(
         {
             match f.filter.damage_history.as_deref() {
                 None => Ok(MoveExile::Matching(&f.filter)),
-                Some(ast::DamageHistoryPredicate::Recipient(hit))
-                    if hit.damage.is_none()
-                        && hit.source.is_none()
-                        && matches!(
-                            &*hit.window,
-                            ast::PlayerFilterDamageHistoryWindow::Event(_)
-                        ) =>
-                {
-                    Ok(MoveExile::DealtThisWay(&f.filter))
-                }
-                _ => Err("move_subject:damage_result"),
+                Some(_) => referent::dealt_this_way(&f.filter)
+                    .map(MoveExile::DealtThisWay)
+                    .ok_or("move_subject:damage_result"),
             }
         }
         ast::ObjectRef::It(_) => Err("move_subject:conditional"),
@@ -426,36 +418,10 @@ pub(super) fn lower_move_exile(
         MoveExile::CastSpell => return lower_graveyard_exile(cx),
         MoveExile::Matching(filter) => crate::operands::lower_declaration_filter(filter)?,
         MoveExile::DealtThisWay(filter) => {
-            // CR 608.2c: only the immediately preceding damage action in
-            // this same block can supply the unqualified "this way".
-            let previous = cx
-                .program
-                .instructions
-                .get(cx.floor.instructions..)
-                .and_then(<[Instruction]>::last)
-                .filter(|i| i.source_block() == cx.source_block);
-            if !matches!(
-                previous.and_then(Instruction::verb),
-                Some(Verb::Damage { .. })
-            ) {
-                return Err(step("create-replacement", "move_subject:damage_result"));
-            }
-            let mut residual = filter.clone();
-            residual.damage_history = None;
-            let mut pred = crate::operands::lower_declaration_filter(&residual)?;
-            pred.0.insert(
-                0,
-                Atom::Is {
-                    object: Ref::StepResult {
-                        step: 0,
-                        role: kir::StepRole::Objects,
-                    },
-                },
-            );
-            let Instruction::Kernel { node, .. } =
-                cx.program.instructions.pop().expect("checked damage");
+            let (node, members) = referent::damaged_members(cx, filter)?
+                .ok_or_else(|| step("create-replacement", "move_subject:damage_result"))?;
             producer = Some(node);
-            pred
+            members
         }
         MoveExile::BattlefieldTarget(what) => {
             let [spec] = cx.program.targets.as_slice() else {
@@ -494,10 +460,7 @@ pub(super) fn lower_move_exile(
         until: kir::Until::EndOfTurn,
     };
     Ok(match producer {
-        Some(node) => Instruction::Kernel {
-            node: kir::Node::Seq(vec![node, kir::Node::Do(verb)]),
-            source_block: cx.source_block,
-        },
+        Some(damage) => cx.after(damage, verb),
         None => cx.act(verb),
     })
 }

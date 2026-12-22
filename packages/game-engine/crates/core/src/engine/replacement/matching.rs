@@ -1,7 +1,7 @@
 //! CR 604.1, 611.2a, 611.3a, 614.1: which replacement effects exist. Every
 //! kind of event reads its static and installed effects here.
 use super::*;
-use mtg_contracts::kir::{ReplacedKind, Replacement, Scope, StaticRule};
+use mtg_contracts::kir::{Pred, ReplacedKind, Replacement, Scope, StaticRule};
 
 /// One functioning static rule of a permanent.
 #[derive(Clone, Copy)]
@@ -138,10 +138,38 @@ pub(in crate::engine) fn watches_permanent(
     if filter.0.is_empty() {
         return Ok(true);
     }
+    permanent_meets(txn, &filter, effects::Holder::of(holder), object)
+}
+
+/// CR 611.2c: whether an installed effect watches what happens to the
+/// permanent `object`: one of those its instruction named, as the rest of
+/// what it says about them still describes it.
+pub(in crate::engine) fn binds_permanent(
+    txn: &RulesTxn,
+    scope: &Scope,
+    effect: &effects::ResolvedEffect,
+    bound: &Bindings,
+    object: ObjectId,
+) -> Result<bool, String> {
+    match scope.named() {
+        Some((of, rest)) if bound.names(of, object) => {
+            let you = effects::Holder::resolved(effect.origin.controller);
+            Ok(rest.is_empty() || permanent_meets(txn, &Pred(rest.to_vec()), you, object)?)
+        }
+        _ => Ok(false),
+    }
+}
+
+fn permanent_meets(
+    txn: &RulesTxn,
+    filter: &Pred,
+    holder: effects::Holder<'_>,
+    object: ObjectId,
+) -> Result<bool, String> {
     let before = txn.object_before(object)?;
     txn.declaration_predicate(
-        &filter,
-        effects::Holder::of(holder),
+        filter,
+        holder,
         &before.restored_object(),
         &before.characteristics,
         &before.keywords,

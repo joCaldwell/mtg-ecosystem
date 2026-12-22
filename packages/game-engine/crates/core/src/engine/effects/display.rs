@@ -1476,6 +1476,10 @@ where
                 _ => None,
             }
         }
+        ResolvedEffectKind::CantBeReplaced { bound, .. } => match bound.objects().as_slice() {
+            [target] => Some(*target),
+            _ => None,
+        },
         ResolvedEffectKind::ActivationProhibition { target, .. }
         | ResolvedEffectKind::UntapSkip { target, .. }
         | ResolvedEffectKind::Copy { target, .. } => Some(*target),
@@ -1709,6 +1713,19 @@ where
                 }
             };
             (cards, affects) = one_target(*target)?;
+        }
+        ResolvedEffectKind::CantBeReplaced { event, bound } => {
+            mark = EffectMark::new(EffectMarkIcon::Lock, EffectMarkTone::Bad);
+            text = match event {
+                ReplacedEvent::Destroy {
+                    regeneration: true, ..
+                } => "Can\u{2019}t be regenerated".into(),
+                _ => fallback("Restriction", &source_name),
+            };
+            for (_, current, handle) in set_views(&bound.objects())? {
+                cards.extend(current.map(|_| handle));
+            }
+            affects = recipient_name.clone();
         }
         ResolvedEffectKind::UntapSkip { target, next } => {
             if *next {

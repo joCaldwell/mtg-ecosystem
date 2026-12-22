@@ -248,6 +248,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Pump(_)
                 | E::PutCounters(_)
                 | E::Regenerate(_)
+                | E::RemoveFromCombat(_)
                 | E::RemoveCounters(_)
                 | E::RepeatProcess(_)
                 | E::ReturnToHand(_)

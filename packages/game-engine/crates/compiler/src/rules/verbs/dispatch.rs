@@ -60,6 +60,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         E::Variant105(_)
         | E::Variant25(_)
         | E::Variant37(_)
+        | E::RemoveFromCombat(_)
         | E::Destroy(_)
         | E::CreateToken(_)
         | E::Goad(_)
@@ -169,7 +170,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::LoseUnspentMana(_)
         | E::DoubleLifeTotal(_)
         | E::DoubleManaPool(_)
-        | E::RemoveFromCombat(_)
         | E::Fateseal(_)
         | E::PutSticker(_)
         | E::PutCountersOf(_)
@@ -408,6 +408,9 @@ fn dispatch_continuous_and_rules(
         E::Detain(_) => Err(step(name, "nested")),
         E::Cant(e) => {
             reads_only(s, &["what", "action", "duration"])?;
+            if *e.action == ast::CantAction::BeRegenerated {
+                return regenerate::cant(cx, &e.what, required(name, &e.duration)?);
+            }
             combat::lower(cx, &e.what, &e.action, required(name, &e.duration)?)
         }
         E::CombatRule(e) => {
@@ -558,6 +561,14 @@ fn dispatch_combat_and_counters(
             }
             ast::EffectVariant37Effect::PhaseIn => Err(unlowered(s)),
         },
+        E::RemoveFromCombat(e) => {
+            reads_only(s, &["what"])?;
+            let what = referent::acted_on(cx, &e.what)?;
+            Ok(cx.act(Verb::ClearStatus {
+                what,
+                status: kir::ClearedStatus::Combat,
+            }))
+        }
         E::Destroy(e) => {
             reads_only(s, &["what", "optional", "regenerationForbidden"])?;
             destroy::lower(

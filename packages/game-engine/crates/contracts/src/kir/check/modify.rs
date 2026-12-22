@@ -13,18 +13,7 @@ impl VerbDesc for Modify {
                 if matches!(replacement.event, ReplacedEvent::Move { .. }) {
                     walk.audit_resolved_move(replacement, until)?;
                 }
-                for object in replacement.named() {
-                    walk.expect(
-                        &object,
-                        &[
-                            RefKind::Object,
-                            RefKind::Player,
-                            RefKind::Entity,
-                            RefKind::Pool,
-                        ],
-                        "replaced event operand",
-                    )?;
-                }
+                walk.replaced_names(&replacement.named())?;
                 match &replacement.event {
                     ReplacedEvent::Damage(DamageEvent {
                         to:
@@ -55,6 +44,7 @@ impl VerbDesc for Modify {
                 InstallableRule::PlayerKeywords { player, .. }
                 | InstallableRule::MaximumHandSize { player, .. } => walk.player(player),
                 InstallableRule::DamageCantBePrevented { .. } => Ok(()),
+                InstallableRule::CantBeReplaced { event } => walk.replaced_names(&event.named()),
                 InstallableRule::Activation(ActivationProhibition { affects, .. }) => walk
                     .expect(affects, &[RefKind::Object], "activation-banned permanent")
                     .map(drop),
@@ -266,6 +256,7 @@ impl VerbDesc for Modify {
                         Capability::UnpreventableDamageV1
                     }
                     InstallableRule::Activation(_) => Capability::ActivationProhibitionV1,
+                    InstallableRule::CantBeReplaced { .. } => Capability::RegenerationShieldV1,
                     InstallableRule::SpellRule(_) | InstallableRule::UntapSkip { .. } => {
                         Capability::RuleStaticsV1
                     }
@@ -282,6 +273,23 @@ impl VerbDesc for Modify {
 }
 
 impl Walk<'_, '_> {
+    /// What a replacement record or a ban names as its instruction resolves.
+    fn replaced_names(&mut self, named: &[Ref]) -> Result<(), KirError> {
+        for object in named {
+            self.expect(
+                object,
+                &[
+                    RefKind::Object,
+                    RefKind::Player,
+                    RefKind::Entity,
+                    RefKind::Pool,
+                ],
+                "replaced event operand",
+            )?;
+        }
+        Ok(())
+    }
+
     /// CR 301.5c, 608.2d: the printed decision selects an Equipment.
     /// Only that Equipment's controller chooses among multiplied hosts.
     pub(super) fn attachment_choice(
@@ -537,6 +545,16 @@ impl Walk<'_, '_> {
                 }
                 match object.named() {
                     Some((what, [])) if *object == Scope::one(*what) => self.audit_regenerate(what),
+                    // CR 608.2h, 611.2c: every permanent the filter matches
+                    // as the instruction is performed.
+                    None => match object {
+                        Scope::Matching {
+                            filter,
+                            member: None,
+                            zone: ZoneExpr::Battlefield,
+                        } => self.resolving_board_filter(filter, true, &[]),
+                        _ => unaudited("regeneration recipient"),
+                    },
                     _ => unaudited("regeneration recipient"),
                 }
             }
@@ -559,29 +577,28 @@ impl Walk<'_, '_> {
         if self.scan {
             return Ok(());
         }
-        let facts = match subject.named() {
-            Some((Ref::Target { slot }, [])) => return self.audit_moved_target(*slot),
+        match subject.named() {
+            Some((Ref::Target { slot }, [])) => self.audit_moved_target(*slot),
             Some((
                 Ref::StepResult {
                     step,
                     role: StepRole::Objects,
                 },
                 rest,
-            )) => {
-                if !matches!(self.steps.get(*step as usize), Some(Some(producer))
-                    if producer.signature.is_some_and(|s| s.verb == EvaluatedVerb::Damage))
-                {
-                    return unaudited("move replacement requires a damage result");
-                }
-                Pred(rest.to_vec())
-            }
-            _ => subject.filter().expect("a matching scope").into_owned(),
-        };
-        if super::super::statics::declaration_pred_valid(&facts) && !names_object(&facts) {
-            Ok(())
-        } else {
-            unaudited("move replacement filter")
+            )) => self.audit_damaged_this_way(*step, &Pred(rest.to_vec())),
+            _ => audit_plain_facts(&subject.filter().expect("a matching scope")),
         }
+    }
+
+    /// CR 608.2c: "dealt damage this way" names what an earlier damage step
+    /// of this sequence hit.
+    fn audit_damaged_this_way(&self, step: u32, rest: &Pred) -> Result<(), KirError> {
+        if !matches!(self.steps.get(step as usize), Some(Some(producer))
+            if producer.signature.is_some_and(|s| s.verb == EvaluatedVerb::Damage))
+        {
+            return unaudited("\"this way\" requires a damage result");
+        }
+        audit_plain_facts(rest)
     }
 
     fn audit_moved_target(&self, slot: u32) -> Result<(), KirError> {
@@ -598,6 +615,15 @@ impl Walk<'_, '_> {
             return unaudited("resolving move replacement needs one required permanent target");
         }
         Ok(())
+    }
+}
+
+/// What a lasting effect reads of an object as its event would happen.
+fn audit_plain_facts(facts: &Pred) -> Result<(), KirError> {
+    if super::super::statics::declaration_pred_valid(facts) && !names_object(facts) {
+        Ok(())
+    } else {
+        unaudited("replaced object filter")
     }
 }
 
@@ -1585,6 +1611,25 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             InstallableRule::UntapSkip { .. } => unaudited("installed untap skip scope"),
+            // CR 701.19c: "can't be regenerated" binds the permanents named.
+            InstallableRule::CantBeReplaced {
+                event:
+                    ReplacedEvent::Destroy {
+                        object,
+                        regeneration: true,
+                    },
+            } => match object.named() {
+                Some((
+                    Ref::StepResult {
+                        step,
+                        role: StepRole::Objects,
+                    },
+                    rest,
+                )) => self.audit_damaged_this_way(*step, &Pred(rest.to_vec())),
+                Some((what, [])) => self.audit_regenerate(what),
+                _ => unaudited("installed replacement ban scope"),
+            },
+            InstallableRule::CantBeReplaced { .. } => unaudited("installed replacement ban event"),
         }
     }
 

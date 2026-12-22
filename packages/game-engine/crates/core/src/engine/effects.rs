@@ -259,7 +259,9 @@ impl ResolvedEffectKind {
             | Self::PlayPermission {
                 objects: targets, ..
             } => targets.into(),
-            Self::Replacement { bound, .. } => bound.objects().into(),
+            Self::Replacement { bound, .. } | Self::CantBeReplaced { bound, .. } => {
+                bound.objects().into()
+            }
             Self::ActivationProhibition { target, .. }
             | Self::UntapSkip { target, .. }
             | Self::Copy { target, .. }
@@ -306,6 +308,7 @@ impl ResolvedEffectKind {
             | Self::PlayerKeywords { .. }
             | Self::MaximumHandSize { .. }
             | Self::SpellRule { .. }
+            | Self::CantBeReplaced { .. }
             | Self::DamageCantBePrevented { .. } => std::borrow::Cow::default(),
         }
     }
@@ -326,6 +329,10 @@ impl ResolvedEffectKind {
         match self {
             Self::Replacement { .. } => self.shields(),
             Self::UntapSkip { target, .. } | Self::Copy { target, .. } => Some(*target),
+            Self::CantBeReplaced { bound, .. } => match bound.objects().as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            },
             Self::Continuous { .. }
             | Self::Combat { .. }
             | Self::AdditionalLandPlays { .. }
@@ -358,6 +365,7 @@ impl ResolvedEffectKind {
             | Self::DamageCantBePrevented { .. }
             | Self::ActivationProhibition { .. }
             | Self::UntapSkip { .. }
+            | Self::CantBeReplaced { .. }
             | Self::SpellRule { .. } => matches!(verb, Verb::InstallRule { .. }),
         }
     }
@@ -448,6 +456,12 @@ pub enum ResolvedEffectKind {
     UntapSkip {
         target: ObjectId,
         next: bool,
+    },
+    /// CR 614.17, 701.19c: no effect that watches exactly `event` applies
+    /// (`Verb::InstallRule`).
+    CantBeReplaced {
+        event: ReplacedEvent,
+        bound: replacement::Bindings,
     },
     /// CR 113.10, 611.2a, 611.2f, 601.2i: a rule over the spells `caster`
     /// casts from `from` while the effect lasts (`Verb::InstallRule`). A

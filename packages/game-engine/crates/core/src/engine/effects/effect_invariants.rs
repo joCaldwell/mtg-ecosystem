@@ -1,7 +1,6 @@
 use super::*;
 use mtg_contracts::kir::{
-    self, ChoiceDomain, ColorsValue, DamageEvent, PlayerExpr, ReplacedEvent, Replacement,
-    ReplacementUses, Stat, ValueDomain,
+    self, ChoiceDomain, ColorsValue, PlayerExpr, ReplacedEvent, ReplacementUses, Stat, ValueDomain,
 };
 
 impl RulesTxn {
@@ -184,7 +183,11 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         },
                     ) => {
                         once && e.duration.until == Until::EndOfTurn
-                            && **saved == *replacement
+                            && if replacement.each_destroyed().is_some() {
+                                **saved == replacement.for_recipient()
+                            } else {
+                                **saved == *replacement
+                            }
                             && match (&saved.uses, remaining) {
                                 (ReplacementUses::Amount { amount }, Some(left)) => {
                                     *left > Quantity::zero() && left <= amount
@@ -192,7 +195,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 (ReplacementUses::Each | ReplacementUses::Next, None) => true,
                                 _ => false,
                             }
-                            && valid_bindings(txn, e, saved, bound)
+                            && valid_bindings(txn, e, &saved.event, &saved.named(), bound)
                     }
                     (
                         Node::Do(verb @ Verb::Move { .. }),
@@ -490,6 +493,22 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 .is_ok_and(|o| o.zone == Zone::Battlefield)
                             && values.valid(txn)
                     }
+                    (
+                        Node::Do(Verb::InstallRule {
+                            rule:
+                                rule @ mtg_contracts::kir::InstallableRule::CantBeReplaced { event },
+                            until,
+                        }),
+                        ResolvedEffectKind::CantBeReplaced {
+                            event: saved,
+                            bound,
+                        },
+                    ) => {
+                        once && *until == e.duration.until
+                            && rule.admits_until(until)
+                            && event == saved
+                            && valid_bindings(txn, e, event, &event.named(), bound)
+                    }
                     // CR 502.3, 400.7: a skip of the incarnation bound as it
                     // was installed; it is dropped as that one leaves. Phasing
                     // out is not leaving (CR 702.26d), so the skip stays.
@@ -641,11 +660,12 @@ fn spent_by_caster(txn: &RulesTxn, id: StackId) -> Option<PlayerId> {
 fn valid_bindings(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
-    replacement: &Replacement,
+    event: &ReplacedEvent,
+    named: &[Ref],
     bound: &replacement::Bindings,
 ) -> bool {
-    let damage = matches!(replacement.event, ReplacedEvent::Damage(_));
-    bound.cover(replacement)
+    let damage = matches!(event, ReplacedEvent::Damage(_));
+    bound.cover(named)
         && effect.target_handles.len() == bound.objects().len() * 4
         && (damage || bound.iter().filter(|binding| binding.object()).count() <= 1)
         && bound.iter().all(|binding| match &binding.to {
@@ -668,19 +688,10 @@ fn valid_bindings(
             }
             replacement::Bound::One {
                 entity: TargetEntity::Player { player },
-            } => {
-                // Only a damage recipient is named as a player.
-                let recipient = match &replacement.event {
-                    ReplacedEvent::Damage(DamageEvent { to: Some(to), .. }) => to.players.as_ref(),
-                    _ => None,
-                };
-                (recipient == Some(&PlayerExpr::Is { who: binding.of })
-                    || replacement.change == EventChange::Redirect { to: binding.of })
-                    && match binding.of {
-                        Ref::Controller { .. } => *player == effect.origin.controller,
-                        _ => txn.state.rules.original_seating.contains(player),
-                    }
-            }
+            } => match binding.of {
+                Ref::Controller { .. } => *player == effect.origin.controller,
+                _ => txn.state.rules.original_seating.contains(player),
+            },
             replacement::Bound::One {
                 entity: TargetEntity::Object { object },
             } => {
@@ -689,7 +700,7 @@ fn valid_bindings(
                 {
                     return false;
                 }
-                match &replacement.event {
+                match event {
                     ReplacedEvent::Damage(_) => txn.state.rules.cards.contains_key(&object.card),
                     // A regeneration shield ends as its permanent leaves.
                     ReplacedEvent::Destroy { .. } => {

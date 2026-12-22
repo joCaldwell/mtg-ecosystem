@@ -120,10 +120,12 @@ fn live_destruction_replacements(
     object: ObjectId,
 ) -> Result<Vec<Applicable>, String> {
     let spent = body::lineage(txn);
+    // CR 101.2, 701.19c.
+    let banned = regeneration_banned(txn, object)?;
     let mut live = vec![];
     let mut add = |key, regeneration| {
         // CR 614.5: no effect replaces what it did itself.
-        if !spent.contains(&ReplacementKey::Effect { effect: key }) {
+        if !spent.contains(&ReplacementKey::Effect { effect: key }) && !(regeneration && banned) {
             live.push(Applicable { key, regeneration });
         }
     };
@@ -136,10 +138,9 @@ fn live_destruction_replacements(
         else {
             continue;
         };
-        let watched = affects
-            .named()
-            .is_some_and(|(of, _)| bound.names(of, object));
-        if watched && !offered.contains(&replacement) {
+        if replacement::binds_permanent(txn, affects, effect, bound, object)?
+            && !offered.contains(&replacement)
+        {
             offered.push(replacement);
             add(EffectKey::Resolved { id: effect.id }, *regeneration);
         }
@@ -164,6 +165,27 @@ fn live_destruction_replacements(
         }
     }
     Ok(live)
+}
+
+/// CR 701.19c: whether an effect says `object` can't be regenerated.
+fn regeneration_banned(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
+    for effect in txn.state.rules.effects.iter() {
+        let ResolvedEffectKind::CantBeReplaced {
+            event:
+                ReplacedEvent::Destroy {
+                    object: affects,
+                    regeneration: true,
+                },
+            bound,
+        } = &effect.kind
+        else {
+            continue;
+        };
+        if replacement::binds_permanent(txn, affects, effect, bound, object)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The keys a destruction choice about `object` may offer. Whether the

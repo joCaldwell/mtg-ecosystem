@@ -54,6 +54,7 @@ fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
         ast::Effect::Variant37(phase) if phase.effect == ast::EffectVariant37Effect::PhaseOut => {
             &mut phase.what
         }
+        ast::Effect::RemoveFromCombat(removal) => &mut removal.what,
         ast::Effect::PutCounters(counters) => &mut counters.on,
         ast::Effect::DoubleCounters(d)
             if matches!(&*d.counter, ast::EffectDoubleCountersCounter::EachKind)
@@ -554,6 +555,7 @@ fn verb_kind(step: &ast::Effect) -> Option<bool> {
             | ast::Effect::ReturnToHand(_)
             | ast::Effect::ShuffleIntoLibrary(_)
             | ast::Effect::MoveZone(_)
+            | ast::Effect::RemoveFromCombat(_)
     ) || any_target_damage(step)
         || matches!(step, ast::Effect::Variant37(phase)
         if phase.effect == ast::EffectVariant37Effect::PhaseOut);

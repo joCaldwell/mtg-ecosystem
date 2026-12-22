@@ -38,6 +38,17 @@ impl RulesTxn {
         resolving_node(self, frame)
     }
 
+    /// CR 608.2h: the members of a set the performing instruction names, none
+    /// when what it names is gone.
+    #[inline]
+    pub(in crate::engine) fn instruction_objects(
+        &self,
+        frame: &Resolving,
+        set: &SetExpr,
+    ) -> Result<Vec<ObjectId>, String> {
+        instruction_objects(self, frame, set)
+    }
+
     #[inline]
     pub(super) fn procedure_task(&self, link: FrameLink) -> Result<&Task, String> {
         procedure_task(self, link)
@@ -382,6 +393,18 @@ fn resolving_node<'txn>(
         .ok_or("missing resolving instruction")?;
     let Instruction::Kernel { node, source_block } = instruction;
     Ok((node, *source_block))
+}
+
+fn instruction_objects(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    set: &SetExpr,
+) -> Result<Vec<ObjectId>, String> {
+    let task = txn.procedure_task(frame.procedure.ok_or("missing procedure link")?)?;
+    Ok(match txn.evaluated_objects(task, set)? {
+        Resolved::Present(objects) => objects,
+        Resolved::Absent(_) => vec![],
+    })
 }
 
 fn procedure_task(txn: &RulesTxn, link: FrameLink) -> Result<&Task, String> {

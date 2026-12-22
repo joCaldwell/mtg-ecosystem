@@ -859,10 +859,8 @@ fn install_replacement(
     until: &Until,
     source_block: u32,
 ) -> Result<(), String> {
-    match crate::engine::replacement::installed(txn, &frame, None, replacement)? {
-        Some(kind) => txn.commit_resolved_effect(frame, kind, until, source_block),
-        None => txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
-    }
+    let kinds = crate::engine::replacement::installed(txn, &frame, None, replacement)?;
+    txn.commit_rule_effects(frame, kinds, until, source_block)
 }
 
 fn commit_resolved_effect(
