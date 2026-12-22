@@ -176,7 +176,7 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
     count > 1 ? `${count} × ${card.face.name}` : seenFaceDown(card) ? `${seenFaceDown(card)!.name}, face down` : card.face.name,
     card.onStack ? `controlled by ${card.onStack.controller}` : null,
     spent ? (count > 1 ? `${count - spent} of ${count} untapped` : 'tapped for the cost') : null,
-    suggest.length ? `auto-pay would use it for ${suggest.map((s) => /^\d+$/.test(s) ? 'generic' : s).join(' ')}` : null,
+    suggest.length ? `auto-pay would use it for ${[...new Set(suggest.map((s) => /^\d+$/.test(s) ? 'generic' : s))].join(' ')}` : null,
     card.tapped ? 'tapped' : null,
     card.token ? 'token' : null,
     card.covered?.length ? `merged with ${card.covered.map(coveredName).join(', ')}` : null,
@@ -263,8 +263,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // The parts of a cost its copies pay, and those the host suggests, over the whole stack.
   // A land used before the source it will fund pays none yet, and still needs its way back out of a stack.
   const staged = offers.flatMap((o, i) => o?.pays || (o?.pays === null && ids.length > 1) ? [{ ...o, id: ids[i]!, pays: o.pays }] : []);
-  // Generic is one numeral however many copies it takes: two side by side would read as another number.
-  const suggest = offers.flatMap((o) => o?.suggest ?? []).filter((s, i, all) => !/^\d+$/.test(s) || all.indexOf(s) === i);
+  const suggest = offers.flatMap((o) => o?.suggest ?? []);
   // What choosing it does, for assistive tech: the hover list is hidden from it.
   const offersId = useId();
   const offerList = candidate?.offers?.map((item) => item.label).join('; ');

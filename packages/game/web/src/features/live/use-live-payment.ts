@@ -188,12 +188,10 @@ export function useLivePayment({
   const hint = asked?.mana_hint?.kind;
   // Core's proposed taps not yet reserved, by the symbol core assigned: marked like a suggested mana source until a run pays.
   const tapSuggest = new Map<string, string[]>(), tapVia = new Map<string, string>();
-  // Generic on a card is the cost's whole numeral, taps' share included.
-  const numeral = String(BigInt(owed?.generic ?? 0) + BigInt([...tapReserved.values()].filter(p => p.pay?.symbol === 'generic').length));
   for (const { candidate, pay: tapPay } of useFill && !running ? staging?.taps ?? [] : []) {
     const id = objectAt(candidate);
     if (id && tapPay && !tapReserved.has(id)) {
-      tapSuggest.set(id, [...tapSuggest.get(id) ?? [], partSymbol(tapPay.symbol, numeral)]);
+      tapSuggest.set(id, [...tapSuggest.get(id) ?? [], partSymbol(tapPay.symbol, '1')]);
       tapVia.set(id, tapPay.via);
     }
   }
@@ -449,14 +447,18 @@ export function useLivePayment({
   const used = staged.filter(p => !paid?.idle.includes(p.plan.source)).map(p => p.plan.source);
   const tapKey = JSON.stringify(used);
   // ---- What the table shows of core's count. ----
-  /** The one symbol on a card: the part of the cost it was picked for, else what core has it pay. */
+  /** The one symbol on a card: the part of the cost it was picked for, else what core has it pay. Generic says how much of it
+   * this card pays: a tap 1, a source what core counts, or until it answers what the source adds, up to what is owed. */
   const markOf = (id: string): string | null => {
-    const picked = staged.find(p => p.plan.source === id)?.plan.pays, tap = tapReserved.get(id)?.pay;
-    if (picked || tap) return partSymbol(picked ?? tap!.symbol, numeral);
-    const row = (staged.some(p => p.plan.source === id) ? rows : planned).find(r => r.from.from === 'step' && r.from.source === id);
+    const own = staged.find(p => p.plan.source === id), picked = own?.plan.pays, tap = tapReserved.get(id)?.pay;
+    const paying = (own ? rows : planned).filter(r => r.from.from === 'step' && r.from.source === id), row = paying[0];
+    const generic = paying.reduce((sum, r) => r.pays === 'generic' ? sum + BigInt(r.amount) : sum, 0n)
+      || Math.max(1, Math.min(own?.mana.length ?? 1, Number(remaining?.generic ?? 1)));
+    if (picked) return partSymbol(picked, String(generic));
+    if (tap) return partSymbol(tap.symbol, '1');
     if (!row) return null;
-    if (row.pays === 'generic' || 'color' in row.pays) return partSymbol(row.pays, numeral);
-    const { source } = row.pays, own = fill.find(p => p.plan.source === source), symbols: readonly string[] = own ? optionCostText(own.ability).match(/[^{}]+(?=})/g) ?? [] : [];
+    if (row.pays === 'generic' || 'color' in row.pays) return partSymbol(row.pays, String(generic));
+    const { source } = row.pays, funded = fill.find(p => p.plan.source === source), symbols: readonly string[] = funded ? optionCostText(funded.ability).match(/[^{}]+(?=})/g) ?? [] : [];
     return row.color && symbols.includes(row.color) ? row.color : symbols[0] ?? null;
   };
   const player = view.players.find(p => p.player === view.viewer);
