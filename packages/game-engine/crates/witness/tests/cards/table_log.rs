@@ -9,6 +9,8 @@ use mtg_witness::{check, exec, record, setup};
 #[derive(Clone, Debug, PartialEq)]
 enum Told {
     End(Option<LibraryEnd>),
+    /// CR 401.7: the place counted from the top.
+    Nth(u32),
     Placed(LibraryEnd, u32, Vec<String>),
     /// The shuffling player, and the batch that carries it.
     Shuffled(u8, char),
@@ -47,8 +49,9 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
         E::Moved {
             to: Zone::Library { .. },
             position,
+            depth,
             ..
-        } => Some(Told::End(position)),
+        } => Some(depth.map_or(Told::End(position), Told::Nth)),
         E::LibraryPlaced {
             end, count, cards, ..
         } => Some(Told::Placed(end, count, cards)),
@@ -78,6 +81,7 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
 #[test]
 fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
     const ETHER_WELL: &str = record!("a2b6faca-3321-45d2-a027-ff3a8ae61f10");
+    const LOST_TO_LEGEND: &str = record!("a92edf30-6c7f-481c-855e-2a7dc4963ea7");
     let well = "0H Ether Well; 0B Island*4; 1L Island; 1B";
     let named = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
     let plains = "bc71ebf6-2056-41f7-be35-b2e5c34afa99";
@@ -85,7 +89,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         "4163aa30-7e3d-424f-b003-f4a300f0071e",
         "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
     ]);
-    let rows: [Row; 12] = [
+    let rows: [Row; 14] = [
         // Ether Well: a red creature may go to the bottom instead of the top.
         (&[ETHER_WELL], format!("{well} Kamahl, Pit Fighter"), "play 0 t=6 pay=1..=4 prio; to_choice; recover; flag y; settle",
             "lib_order 1=5,6", vec![Told::End(Some(LibraryEnd::Bottom))]),
@@ -132,6 +136,11 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         // Act of Treason: stolen as it resolves, returned in the cleanup step.
         (&[record!("9d08af23-9f4a-4097-9abc-3b17475ab744")], "0H Act of Treason; 0B Mountain*3; 1B Grizzly Bears; libs Forest*6".into(),
             "play 0 t=4 pay=1..=3 check; next_turn", "ctrl 4=1", vec![Told::Control(1, 0, 'r'), Told::Control(0, 1, 't')]),
+        // Lost to Legend: fourth from the top, or the bottom of a library with fewer than three cards.
+        (&[LOST_TO_LEGEND], "0H Lost to Legend; 1B Sol Ring; 0B Plains*2; libs Island*5".into(), "play 0 t=1 pay=2,3 check",
+            "lib_order 1=9,10,11,1,12,13", vec![Told::Nth(4)]),
+        (&[LOST_TO_LEGEND], "0H Lost to Legend; 1B Sol Ring; 0B Plains*2; libs Island*2".into(), "play 0 t=1 pay=2,3 check",
+            "lib_order 1=6,7,1", vec![Told::End(Some(LibraryEnd::Bottom))]),
     ];
     for (cards, board, script, state, want) in rows {
         let mut g = setup(cards, &board);

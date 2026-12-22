@@ -206,6 +206,11 @@ impl OrderReads {
                 for program in definition.programs() {
                     add(program)?;
                 }
+                // CR 603.4: the players the "if" is about; what else it
+                // reads is not shown.
+                if let Some(condition) = definition.condition.intervening_if() {
+                    reads.players.extend(kir::event_players(condition));
+                }
             }
             EffectiveTriggerAbility::Followup { creator, cursor } => {
                 add(txn.resolution_trigger_program(ResolutionTriggerKey { creator, cursor })?)?
