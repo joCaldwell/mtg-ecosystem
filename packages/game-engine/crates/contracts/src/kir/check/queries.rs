@@ -75,6 +75,29 @@ pub(crate) fn target_free_condition(condition: &Cond) -> bool {
     walk.condition(condition).is_ok() && walk.out.target_slots.is_empty()
 }
 
+/// CR 113.6m, 603.4: whether a trigger's condition reads nothing of its
+/// source: only its controller, its event and the game. An operand the scan
+/// cannot inspect has no such proof.
+pub(crate) fn source_free_condition(condition: &Cond) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    walk.condition(condition).is_ok()
+        && !walk.reads_links
+        && !walk.reads_capture
+        && walk.reads.iter().all(|reference| {
+            matches!(
+                reference,
+                Ref::Controller { .. }
+                    | Ref::ActivePlayer
+                    | Ref::EventObject { .. }
+                    | Ref::EventPlayer { .. }
+                    | Ref::EventStackObject
+                    | Ref::EventAmount
+                    | Ref::BoundVar { .. }
+            )
+        })
+}
+
 /// The steps a node reads by index (CR 608.2c, 118.12): step results, live,
 /// counted and moved results, and decisions, nested ones included. `None`
 /// when the scan could not inspect an operand, so a guard has no proof of
