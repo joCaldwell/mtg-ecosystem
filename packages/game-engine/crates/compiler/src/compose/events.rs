@@ -186,18 +186,13 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
 }
 
 /// CR 508.3a–e: the player test for a directly attacked seat.
-pub(super) fn attack_player(who: &ast::PlayerRef) -> Option<kir::AttackPlayerTest> {
+pub(super) fn attack_player(whom: &ast::PlayerRef) -> Option<kir::AttackPlayerTest> {
     use ast::PlayerRef as P;
     use kir::AttackPlayerTest as Test;
     let players = |who| Test::Player { who };
-    match who {
+    match whom {
         P::Filtered(who) if who.random.is_none() && matches!(*who.base, P::APlayer(_)) => {
             match crate::operands::player_filter_fields(&who.filter).as_slice() {
-                ["otherThan"] if matches!(who.filter.other_than.as_deref(), Some(P::You(_))) => {
-                    // CR 102.2–3: each other player is an opponent in this
-                    // game's free-for-all seating.
-                    Some(players(PlayerExpr::opponents(Context::Triggered)))
-                }
                 ["lifeTotal"]
                     if matches!(who.filter.life_total.as_deref(),
                     Some(ast::Comparison { op: ast::ComparisonOp::Eq, value })
@@ -207,10 +202,10 @@ pub(super) fn attack_player(who: &ast::PlayerRef) -> Option<kir::AttackPlayerTes
                 {
                     Some(Test::MostLife)
                 }
-                _ => None,
+                _ => player_match(whom).map(players),
             }
         }
-        _ => player_match(who).map(players),
+        _ => player_match(whom).map(players),
     }
 }
 
@@ -1697,8 +1692,20 @@ fn player_match(who: &ast::PlayerRef) -> Option<PlayerExpr> {
         ast::PlayerRef::You(_) => Some(PlayerExpr::you(Context::Triggered)),
         ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::opponents(Context::Triggered)),
         ast::PlayerRef::APlayer(_) => Some(PlayerExpr::EachPlayer),
+        // CR 102.2–3: each other player is an opponent in this game's
+        // free-for-all seating.
+        who if another_player(who) => Some(PlayerExpr::opponents(Context::Triggered)),
         _ => None,
     }
+}
+
+/// "Another player": any player but you.
+pub(super) fn another_player(who: &ast::PlayerRef) -> bool {
+    matches!(who, ast::PlayerRef::Filtered(who)
+        if who.random.is_none()
+            && matches!(*who.base, ast::PlayerRef::APlayer(_))
+            && crate::operands::player_filter_fields(&who.filter) == ["otherThan"]
+            && matches!(who.filter.other_than.as_deref(), Some(ast::PlayerRef::You(_))))
 }
 
 fn activate_reject<T>(detail: &str) -> Result<T, Failure> {
