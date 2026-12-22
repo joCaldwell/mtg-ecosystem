@@ -259,6 +259,12 @@ try {
       await button.click();
       await fixed;
     }
+    await page.evaluate(async () => {
+      const read = async (path, init) => (await fetch(path, init)).json();
+      const [card] = await read("/api/search?identity=off&q=" + encodeURIComponent('!"Keruga, the Macrosage"')), decks = await read("/api/decks");
+      const { id } = (decks.decks ?? decks).find((deck) => deck.name === "Kinnan Midrange");
+      await read(`/api/decks/${id}/cards`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ oracle_id: card.oracle_id, role: "companion" }) });
+    });
     await panel.getByRole("combobox", { name: "Opponent 1 plays" }).click();
     await page.getByRole("option", { name: "Choose a deck…" }).click();
     const decks = page.getByRole("dialog");
@@ -266,6 +272,7 @@ try {
     await page.getByRole("option", { name: "Kinnan Midrange" }).click();
     await decks.getByRole("button", { name: "Deal" }).click();
     await panel.getByText("Bot, keeps 40 life and board").waitFor();
+    await panel.getByText("Plays without its companion, Keruga, the Macrosage").waitFor();
     await start.and(page.locator(":enabled")).click();
     await page.waitForURL(`**/play/games/${game}`);
     const { board, opponents, deck_id } = sent.launch;
