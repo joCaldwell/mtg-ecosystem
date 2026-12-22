@@ -142,7 +142,7 @@ export function xCost(source: DecisionSource | null | undefined, manaCost: strin
   if (source?.kind === 'activated' || source?.kind === 'mana_ability') return /^(?:[A-Z][^{}:"(—]* — )?([^:"(]+): /.exec(source.text)?.[1] ?? null;
   if (source?.kind !== 'spell') return null;
   if (manaCost?.includes('{X}')) return manaCost;
-  const extra = /^As an additional cost to cast this spell, ([^.]*\bX\b[^.]*)\./m.exec(source.text)?.[1];
+  const extra = /^As an additional cost to cast this spell, (?:pay )?([^.]*\bX\b[^.]*)\./m.exec(source.text)?.[1];
   return extra ? extra[0]!.toUpperCase() + extra.slice(1) : null;
 }
 
