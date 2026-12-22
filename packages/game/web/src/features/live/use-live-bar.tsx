@@ -1,17 +1,17 @@
 import { useRef, useState } from 'react';
 import type { PlayCard, PlayFace, TableMenuItem } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
-import type { PilotPass } from '../../decisions/payment.ts';
+import type { PilotNamed, PilotPass } from '../../decisions/payment.ts';
 import { DECLARE_LABELS, pausedLabel, sameKey, stepName, toggleStop, yieldLabel, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { offeredPass, seatHandle } from '../../decisions/table-choice.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
-import { decisionImage, type PrintedSource, type TokenNamed, type View } from '../../presentation/live-printings.ts';
+import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import type { TrailStep } from '../../session/read-state.ts';
 import { othersChoice, waitingTitle } from './choosing.ts';
 import type { LivePassed, LivePrimary } from './LiveBar.tsx';
 import { livePicture, liveThumb } from './live-media.tsx';
-import { lastStacked, sourceName, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
+import { sourceName, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
 import type { LiveAutopilot } from './use-live-autopilot.ts';
 
 const NO_TRAIL: readonly TrailStep[] = [];
@@ -44,9 +44,8 @@ interface PassEntry {
 /** Names a log line needs from the table: a rule's, an object's, the
  * picture and the turn's owner. */
 interface PassNames {
-  readonly name: (key: TriggerKey, object?: string | null) => string;
-  readonly object: (id: string) => string | undefined;
-  readonly until: (id: string) => string | undefined;
+  readonly name: (key: TriggerKey, source?: string) => string;
+  readonly object: (id: string, named: PilotNamed | null | undefined) => string | undefined;
   readonly image: (pass: PilotPass) => string | null | undefined;
   readonly owner: string;
 }
@@ -54,15 +53,16 @@ interface PassNames {
 function passEntry(pass: PilotPass, index: number, names: PassNames): PassEntry {
   const why = pass.why;
   const base = { id: `${index}`, image: pass.object ? names.image(pass) ?? null : null, times: pass.times, yielded: why.kind === 'yield' };
-  if (why.kind === 'rule') return { ...base, name: names.name(why.key), sub: `Always pass, ${WHOSE_WORDS[why.whose]}`, rule: why.key };
+  const source = pass.object ? names.object(pass.object, pass.named) : undefined;
+  if (why.kind === 'rule') return { ...base, name: names.name(why.key, source), sub: `Always pass, ${WHOSE_WORDS[why.whose]}`, rule: why.key };
   if (why.kind === 'declare') return { ...base, image: null, name: why.attack ? 'No attacks' : 'No blocks',
     sub: why.why === 'none' ? (why.attack ? 'Nothing can attack' : 'Nothing can block') : DECLARE_LABELS[why.why],
     ...(why.why === 'stops' ? { stop: { side: 'own', step: 'declare_attackers' } as const } : {}) };
-  const name = pass.object ? names.object(pass.object) ?? 'Stack object' : `${names.owner}, ${stepName(pass.step)}`;
+  const name = pass.object ? source ?? 'Stack object' : `${names.owner}, ${stepName(pass.step)}`;
   if (why.kind === 'yield') {
     const until = why.until;
-    const held: PriorityYield = until.kind === 'object' ? { ...until, name: names.until(until.id) ?? 'this object' }
-      : until.kind === 'run' ? { ...until, name: names.name(until.key, pass.object) } : until;
+    const held: PriorityYield = until.kind === 'object' ? { ...until, name: names.object(until.id, pass.until) ?? 'this object' }
+      : until.kind === 'run' ? { ...until, name: names.name(until.key, source) } : until;
     return { ...base, name, sub: yieldLabel(held).replace(/^Passing until/, 'Until') };
   }
   if (why.kind === 'own') return { ...base, name, sub: 'Yours' };
@@ -87,7 +87,7 @@ export interface LiveBarInput {
   readonly rules: TableRules;
   readonly onRulesChange?: ((rules: TableRules) => void) | undefined;
   readonly printed: ReadonlyMap<string, PrintedSource>;
-  readonly tokenSource?: ((named: TokenNamed) => PlayFace | null) | undefined;
+  readonly passedSource?: ((named: PilotNamed) => PlayFace | null) | undefined;
   readonly cardAt: (id: string) => PlayCard | undefined;
   readonly chipNames: ReadonlyMap<string, string>;
   readonly seatName: (player: number) => string;
@@ -104,12 +104,12 @@ export interface LiveBarInput {
  * step flags) and the stack object context menu. */
 export function useLiveBar({
   model, view, request, asked, draft, binding, current, catching, over, requestKey,
-  stops, onStopsChange, rules, onRulesChange, printed, tokenSource, cardAt, chipNames, seatName,
+  stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName,
   beats, beat, move, declaring, paymentRunning, autopilot, onHold,
 }: LiveBarInput) {
   const {
     yields, setYields, ruleList, pilotStatus, verdict, askState, passIndex, forcing, passing, skipping,
-    passes, stackIds, stackKeys, ruleName, passNow, saveRule, removeRule, takeYield, offers, canYield, yieldName,
+    passes, stackIds, stackKeys, ruleName, passNow, saveRule, removeRule, takeYield, offers, canYield,
   } = autopilot;
 
   // A stack object's own menu (its ⋯ or right-click): pass until it leaves,
@@ -196,18 +196,11 @@ export function useLiveBar({
   // named by its step ("Upkeep stop").
   const why = verdict?.verdict === 'stop' ? verdict.why : null;
   const turnPasses = (pilotStatus?.passed ?? []).filter((p) => p.turn === view.turn.number);
-  // A passed object has usually left: its pass names its printed card then, or its token source.
-  const passedSource = (pass: PilotPass | undefined) => pass && (pass.oracle ? printed.get(pass.oracle) : tokenSource?.(pass));
-  // A pass records a borrowed ability's own card, so the stack's face names its source (CR 113.7a).
-  const passedCard = (object: string) => cardAt(object)
-    ?? (beats?.trail.some((s) => s.observation.view.stack.some((e) => e.handle === object && e.ability?.source_oracle_id))
-      ? lastStacked(beats, object) : undefined);
-  const passedName = (object: string) => sourceName(passedCard(object)?.face.name)
-    ?? passedSource(turnPasses.find((p) => p.object === object))?.name;
-  /** An object a pass waited out, never itself passed: as the stack last showed it, else as its yield was taken on this page.
-   * After a reload with the object gone, the host's yield names only its id. */
-  const waitedName = (object: string) => passedName(object) ?? sourceName(lastStacked(beats, object)?.face.name) ?? yieldName(object);
-  const passedImage = (pass: PilotPass) => decisionImage(pass.object ? passedCard(pass.object) : undefined, passedSource(pass));
+  // A passed object has usually left the stack: what the host kept with its pass names it then.
+  const keptFace = (named: PilotNamed | null | undefined) => (named && passedSource?.(named)) ?? null;
+  const passedName = (object: string, named: PilotNamed | null | undefined) =>
+    sourceName(cardAt(object)?.face.name) ?? keptFace(named)?.name;
+  const passedImage = (pass: PilotPass) => decisionImage(pass.object ? cardAt(pass.object) : undefined, keptFace(pass.named));
   // A stop the stack emptied back into: the object the host passed last in
   // this step, once its departure is the latest thing that happened and has
   // played, as fresh priority follows its resolution (CR 117.3b).
@@ -215,7 +208,7 @@ export function useLiveBar({
   const latest = (beats?.trail ?? NO_TRAIL).filter((step) => step.events?.length).at(-1)?.events;
   const stopAfter = lastPassed && !beat.pending.has(lastPassed.object!)
     && latest?.some((e) => e.kind === 'departed' && e.handle === lastPassed.object) && {
-    name: passedName(lastPassed.object!) ?? 'Stack object',
+    name: passedName(lastPassed.object!, lastPassed.named) ?? 'Stack object',
     image: passedImage(lastPassed) };
   // The valve names a yield it paused (the latest), small above "→ what it
   // targets", in place of the image, so both lines fit a 1024 px bar.
@@ -236,8 +229,8 @@ export function useLiveBar({
   // The bar counts a pass once its object's beat has played; a rule's
   // merged entry keeps its earlier passes meanwhile.
   const turnLog = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []).map((p, i) => passEntry(p, i, {
-    name: (key, object) => ruleList.find((r) => sameKey(r.key, key))?.name ?? ruleName(key, undefined, object ? passedName(object) : undefined),
-    object: passedName, until: waitedName, image: passedImage,
+    name: (key, source) => ruleList.find((r) => sameKey(r.key, key))?.name ?? ruleName(key, undefined, source),
+    object: passedName, image: passedImage,
     owner: seatName(view.turn_owner) }));
   const last = turnLog.at(-1);
   const passed: LivePassed | null = yields.length || last ? {

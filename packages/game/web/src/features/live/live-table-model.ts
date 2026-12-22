@@ -312,12 +312,6 @@ export function sourceName(name: string | undefined): string | undefined {
   return name?.replace(/: (trigger|ability)$/, '');
 }
 
-/** A stack object's card in the latest view that held it. */
-export function lastStacked(beats: LiveBeats | undefined, id: string): PlayCard | undefined {
-  const step = beats?.trail.findLast((s) => s.observation.view.stack.some((e) => (e.handle ?? e.spell) === id));
-  return step && beats!.stackAt(step)?.find((card) => card.id === id);
-}
-
 /** JSON with object keys sorted: one yield as both the client and the host write it. */
 export function canonical(value: unknown): string {
   return JSON.stringify(value, (_key, v: unknown) => v && typeof v === 'object' && !Array.isArray(v)
