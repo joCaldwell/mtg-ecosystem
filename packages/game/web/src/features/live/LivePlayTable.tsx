@@ -247,7 +247,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Esc undoes in the order things were done: a pick made on the shown board goes back before that board closes.
   const shownAt = useRef({ focus, identity, steps: 0 });
   if (shownAt.current.focus !== focus || shownAt.current.identity !== identity) shownAt.current = { focus, identity, steps: state.past.length };
-  const pickedHere = state.past.length > shownAt.current.steps;
+  // Back can take back steps from before the board opened.
+  shownAt.current.steps = Math.min(shownAt.current.steps, state.past.length);
+  // An answered draft outlives its question; Esc is the table's again.
+  const pickedHere = current && state.past.length > shownAt.current.steps;
 
   const [browse, setBrowse] = useState<BrowseState | null>(null);
   const [moved, setMoved] = useState<Move | null>(null);

@@ -38,7 +38,9 @@ const reads = (entry: StackIdentity, view: View, find?: (handle: string) => Visi
   if (read.kind === 'player') return [`\u00a0· ${read.label}: ${seatWords(view, read.player)}`];
   const source = entry.triggered?.source;
   const object = read.kind === 'object' && read.object !== source?.current && read.object !== source?.announced ? find?.(read.object) : undefined;
-  return read.kind === 'object' && object ? [`\u00a0· ${read.label}: `, { object }] : [];
+  // The card its own source became as it died has another handle (CR 400.7).
+  const itself = read.role === 'zone_change_successor' && object?.oracle_id === entry.triggered?.oracle_id;
+  return read.kind === 'object' && object && !itself ? [`\u00a0· ${read.label}: `, { object }] : [];
 });
 
 function abilityLine(lines: Lines, view: View, entry: StackIdentity, name: LogPart | undefined, find: (handle: string) => VisibleObject | undefined, turn?: number): void {
