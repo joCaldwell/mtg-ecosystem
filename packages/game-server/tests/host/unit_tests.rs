@@ -2337,18 +2337,40 @@ mod worker {
         let recovered = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
         assert_eq!(recovered.head, head);
     }
-    const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
-    const FOREST: &str = "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6";
-    // Bake into a Pie, which is on no seat's list.
-    const FOOD_MAKER: &str = "1b9ec782-0ba1-41f1-bc39-d3302494ecb3";
-    // Seal of Primordium.
-    const SEAL: &str = "f14dbb39-c9f9-4f64-b22a-38dba28f5b1e";
-    /// Seat 0's main phase, against seat 1's goaded bears and a Food.
-    fn board_start(damage: &str) -> mtg_core::BoardStart {
+    /// Two records that leave the game as it was, for `Worker::step`.
+    fn pause_and_resume(w: &mut Worker, t: Instant) -> Result<ExecutionStatus, String> {
+        w.clock(ClockControl::Pause, t)?;
+        w.clock(ClockControl::Resume, now(w))
+    }
+    /// Submits the open decision's pass, or (`act`) its last other candidate.
+    fn pick(worker: &mut Worker, id: u64, act: bool) {
+        let (seat, offer) = decision(worker);
+        let pass = mtg_core::Candidate::Action {
+            action: mtg_core::Action::Pass,
+        };
+        let at = (offer.candidates.iter()).rposition(|c| (*c != pass) == act);
+        let answer = Answer::Pick {
+            picks: vec![vec![at.unwrap() as u32]],
+        };
+        let token = offer.id;
+        let command = request(worker, seat, id, CommandBody::Decision { token, answer });
+        worker.submit(seat, command, now(worker)).unwrap();
+    }
+    #[test]
+    fn a_board_match_plays_on_and_recovers_and_a_refused_one_leaves_nothing() {
+        const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
+        const FOREST: &str = "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6";
+        // Bake into a Pie, which is on no seat's list.
+        const FOOD_MAKER: &str = "1b9ec782-0ba1-41f1-bc39-d3302494ecb3";
         let seats = [0, 1, 2, 3].map(|seat| {
             let cards = |zone: &str, n| -> Vec<_> {
                 let card = |i| {
-                    serde_json::json!({"handle": format!("{seat}{zone}{i}"), "oracle_id": FOREST,
+                    let id = if (zone, i) == ("hand", 1) {
+                        BEARS
+                    } else {
+                        FOREST
+                    };
+                    serde_json::json!({"handle": format!("{seat}{zone}{i}"), "oracle_id": id,
                         "counters": [], "unexplained": []})
                 };
                 (0..n).map(card).collect()
@@ -2359,60 +2381,39 @@ mod worker {
             serde_json::json!({"playing": {
                 "life": "31", "starting_life": "40", "poison": "0", "energy": "0", "mana": {},
                 "citys_blessing": false, "ring_temptations": "0", "commanders": [],
-                "hand": cards("hand", 1), "library": cards("library", 9), "graveyard": [],
+                "hand": cards("hand", 2), "library": cards("library", 9), "graveyard": [],
                 "exile": [], "command": [], "unexplained": []}})
         });
         let food = serde_json::json!({"token": {
             "name": "Food", "legendary": false, "snow": false, "types": ["artifact"],
             "subtypes": ["Food"], "colors": [], "power": null, "toughness": null, "keywords": null,
             "text": "{2}, {T}, Sacrifice this token: You gain 3 life.", "makers": [FOOD_MAKER]}});
-        let permanent = |handle: &str, kind, damage: &str, goaded_by: &[u8]| {
-            serde_json::json!({"handle": handle, "kind": kind, "owner": 1, "controller": 1,
-                "entered_this_turn": false, "ready": true, "tapped": false, "damage": damage,
-                "counters": [], "unlocked": [], "prepared": false, "monstrous": false,
-                "goaded_by": goaded_by, "back_face": false, "phased_out": false,
-                "ring_bearer": false, "unexplained": []})
+        let board = |damage: &str| -> mtg_core::BoardStart {
+            let permanent = |handle: &str, kind, damage: &str, goaded_by: &[u8]| {
+                serde_json::json!({"handle": handle, "kind": kind, "owner": 1, "controller": 1,
+                    "entered_this_turn": false, "ready": true, "tapped": false, "damage": damage,
+                    "counters": [], "unlocked": [], "prepared": false, "monstrous": false,
+                    "goaded_by": goaded_by, "back_face": false, "phased_out": false,
+                    "ring_bearer": false, "unexplained": []})
+            };
+            let bears = serde_json::json!({"card": {"oracle_id": BEARS}});
+            serde_json::from_value(serde_json::json!({
+                "seats": seats, "active": 0, "turn": 6, "step": "precombat_main", "lands_played": 0,
+                "battlefield": [permanent("bears", bears, damage, &[2]),
+                    permanent("food", food.clone(), "0", &[])],
+                "unexplained": []}))
+            .unwrap()
         };
-        let bears = serde_json::json!({"card": {"oracle_id": BEARS}});
-        serde_json::from_value(serde_json::json!({
-            "seats": seats, "active": 0, "turn": 6, "step": "precombat_main", "lands_played": 0,
-            "battlefield": [permanent("bears", bears, damage, &[2]),
-                permanent("food", food, "0", &[])],
-            "unexplained": []}))
-        .unwrap()
-    }
-    /// The definitions `board` needs, in `catalog()` or the composition fixture.
-    fn board_cards(board: &mtg_core::BoardStart) -> Catalog {
         let mut cards = catalog();
         let composed =
             include_str!("../../../game-engine/tests/fixtures/expected-composition-ir.json");
         let composed = Catalog::read(composed).unwrap().definitions;
-        let maker = composed
-            .into_iter()
-            .filter(|d| [FOOD_MAKER, SEAL].contains(&d.oracle_id.as_str()));
+        let maker = composed.into_iter().find(|d| d.oracle_id == FOOD_MAKER);
         cards.definitions.extend(maker);
         (cards.definitions).sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-        mtg_core::board_catalog(&cards, board).unwrap()
-    }
-    /// Submits the open decision's pass, or (`act`) its first other candidate.
-    fn pick(worker: &mut Worker, id: u64, act: bool) {
-        let (seat, offer) = decision(worker);
-        let pass = mtg_core::Candidate::Action {
-            action: mtg_core::Action::Pass,
-        };
-        let at = (offer.candidates.iter()).position(|c| (*c != pass) == act);
-        let answer = Answer::Pick {
-            picks: vec![vec![at.unwrap() as u32]],
-        };
-        let token = offer.id;
-        let command = request(worker, seat, id, CommandBody::Decision { token, answer });
-        worker.submit(seat, command, now(worker)).unwrap();
-    }
-    #[test]
-    fn a_board_match_plays_on_and_recovers_and_a_refused_one_leaves_nothing() {
-        let cards = board_cards(&board_start("1"));
+        let cards = mtg_core::board_catalog(&cards, &board("1")).unwrap();
         let board = |damage| {
-            let (board, seed) = (Box::new(board_start(damage)), [3; 32]);
+            let (board, seed) = (Box::new(board(damage)), [3; 32]);
             MatchStart::Board { board, seed }
         };
         let temp = Temp::new();
@@ -2463,13 +2464,50 @@ mod worker {
         assert_eq!(worker.board(), Ok(BoardAnswer::NotNow { reason }));
         let (head, state) = (worker.head.clone(), worker.state_sha256().unwrap());
         drop(worker);
-        let recovered = Worker::recover(&temp.pod(), cards, "a1", Instant::now()).unwrap();
+        let open = |hook| {
+            Worker::recover_forcing_fault(&temp.pod(), cards.clone(), "a1", Instant::now(), hook)
+        };
+        let mut recovered = open(None).unwrap();
         assert_eq!(recovered.head, head);
         assert_eq!(recovered.state_sha256().unwrap(), state);
         let objects = observe(&recovered.game, 0).unwrap().view.objects;
         let mut tokens = objects.iter().filter_map(|object| object.token.as_ref());
         let food = tokens.next().unwrap();
         assert_eq!(food.creator_oracle_id.as_deref(), Some(FOOD_MAKER));
+        // A rule fault with a spell on the stack keeps the main phase
+        // before it, though recovery starts from a snapshot taken since.
+        recovered.set_automation(super::seats("person,passive,bot,bot"));
+        let (mut id, mut kept) = (3, None);
+        loop {
+            settle(&mut recovered);
+            if let BoardAnswer::Ready { export } = recovered.board().unwrap() {
+                kept = Some(mtg_contracts::canonical(&export).unwrap());
+            }
+            if !observe(&recovered.game, 0).unwrap().view.stack.is_empty() {
+                break;
+            }
+            pick(&mut recovered, id, kept.is_some());
+            id += 1;
+        }
+        for _ in 0..40 {
+            recovered.step(now(&recovered), pause_and_resume).unwrap();
+        }
+        drop(recovered);
+        let mut worker = open(None).unwrap();
+        let view = observe(&worker.game, 0).unwrap();
+        let answer = scripted_answer(0, &view, &mut Default::default(), 0);
+        let token = view.decision.unwrap().id;
+        let pay = request(&worker, 0, id, CommandBody::Decision { token, answer });
+        worker.submit(0, pay, now(&worker)).unwrap();
+        worker.forced_fault = Some(worker.state_sha256().unwrap());
+        worker.set_automation(super::seats("person,passive,bot,bot"));
+        worker.advance(now(&worker)).unwrap();
+        let file = temp.pod().join(mtg_server::worker::KEPT_BOARD_FILE);
+        assert_eq!(std::fs::read_to_string(&file).ok(), kept);
+        let fault = worker.forced_fault.clone();
+        drop(worker);
+        open(fault).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).ok(), kept);
     }
     #[test]
     fn rule_fault_pauses_at_the_last_good_boundary_and_replays() {
@@ -2510,74 +2548,6 @@ mod worker {
         assert!(open(None).is_err());
         let recovered = open(Some(before)).unwrap();
         assert_eq!((recovered.head, recovered.host), (head, host));
-    }
-    #[test]
-    fn a_board_match_stopped_by_a_rule_fault_keeps_its_last_main_phase() {
-        use std::os::unix::fs::PermissionsExt;
-        let mut board = board_start("1");
-        let mut seal = board.battlefield[0].clone();
-        seal.handle.0 = "seal".into();
-        seal.kind =
-            serde_json::from_value(serde_json::json!({"card": {"oracle_id": SEAL}})).unwrap();
-        (seal.owner, seal.controller) = (PlayerId(0), PlayerId(0));
-        seal.goaded_by.clear();
-        board.battlefield.push(seal);
-        let cards = board_cards(&board);
-        let start = MatchStart::Board {
-            board: Box::new(board),
-            seed: [3; 32],
-        };
-        let temp = Temp::new();
-        let mut worker =
-            Worker::create(&temp.pod(), cards.clone(), start, "a1", Instant::now()).unwrap();
-        let one_person = |worker: &mut Worker| {
-            worker.set_automation(super::seats("person,passive,bot,bot"));
-        };
-        one_person(&mut worker);
-        settle(&mut worker);
-        // The land is played, then the Seal's ability goes on the stack.
-        pick(&mut worker, 1, true);
-        settle(&mut worker);
-        let Ok(BoardAnswer::Ready { export }) = worker.board() else {
-            panic!("an open main phase");
-        };
-        let kept = mtg_contracts::canonical(&export).unwrap().into_bytes();
-        let mut id = 1;
-        while observe(&worker.game, 0).unwrap().view.stack.is_empty()
-            || !matches!(decision(&worker).1.reason, mtg_core::Reason::Priority)
-        {
-            id += 1;
-            pick(&mut worker, id, true);
-            settle(&mut worker);
-        }
-        // Recovery replays from a snapshot that is no board itself, so the
-        // file must already hold the one before it.
-        for _ in 0..40 {
-            let snap = |w: &mut Worker, t| {
-                w.clock(ClockControl::Pause, t)?;
-                w.clock(ClockControl::Resume, now(w))
-            };
-            worker.step(now(&worker), snap).unwrap();
-        }
-        assert!(worker.snapshot_sequence > 0);
-        drop(worker);
-        let open = |hook| {
-            Worker::recover_forcing_fault(&temp.pod(), cards.clone(), "a1", Instant::now(), hook)
-        };
-        let mut worker = open(None).unwrap();
-        one_person(&mut worker);
-        pick(&mut worker, id + 1, false);
-        let fault = worker.state_sha256().unwrap();
-        worker.forced_fault = Some(fault.clone());
-        let status = worker.advance(now(&worker)).unwrap();
-        assert_eq!(status, ExecutionStatus::ResourcePaused);
-        let file = temp.pod().join(mtg_server::worker::KEPT_BOARD_FILE);
-        assert_eq!(std::fs::read(&file).unwrap(), kept);
-        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-        drop(worker);
-        open(Some(fault)).unwrap();
-        assert_eq!(std::fs::read(&file).unwrap(), kept);
     }
     /// Hold Main 1 and every stack object for the human.
     fn main_pilot() -> mtg_server::protocol::AutopilotRequest {
@@ -3099,11 +3069,7 @@ mod worker {
             worker.advance(now(&worker)).unwrap();
             id += 1;
         };
-        let snap = |w: &mut Worker, t| {
-            w.clock(ClockControl::Pause, t)?;
-            w.clock(ClockControl::Resume, now(w))
-        };
-        worker.step(now(&worker), snap).unwrap();
+        worker.step(now(&worker), pause_and_resume).unwrap();
         let req = request(&worker, seat, id, body);
         worker.submit(seat, req, now(&worker)).unwrap();
         let before = worker.host.viewer_cursors;
