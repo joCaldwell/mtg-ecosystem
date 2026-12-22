@@ -223,7 +223,9 @@ impl VerbDesc for Counters {
                         .placed_on
                         .as_ref()
                         .is_some_and(|on| walk.chosen_creatures(on)) => {}
-                    (ObjectDesignation::Goaded, on) if walk.chosen_creatures(on) => {}
+                    // `bind_objects` proves a goaded snapshot is of creatures.
+                    (ObjectDesignation::Goaded, on)
+                        if walk.chosen_creatures(on) || walk.counted_permanents(on) => {}
                     _ => return unaudited("object designation scope"),
                 }
                 Ok(Tiers::EXECUTES)

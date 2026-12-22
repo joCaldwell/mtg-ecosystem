@@ -493,6 +493,8 @@ impl Verb {
 
     /// CR 608.2c: the one set of permanents a step acts on without moving
     /// them, which a later step of the same resolution can call "those".
+    /// Announced damage recipients can be players (CR 115.4), so only a
+    /// board set or its snapshot answers for a damage step.
     pub fn acted_set_mut(&mut self) -> Option<&mut SetExpr> {
         match self {
             Self::PutCounters { parts } => match parts.as_mut_slice() {
@@ -500,6 +502,21 @@ impl Verb {
                 _ => None,
             },
             Self::Tap { what } | Self::Untap { what } => Some(what),
+            Self::DesignateObjects {
+                on,
+                designation: ObjectDesignation::Goaded,
+            } => Some(on),
+            Self::Damage { hits, .. } => match hits.as_mut_slice() {
+                [DamageHit { to, .. }] => match to.as_mut_slice() {
+                    [
+                        DamageTo::Objects {
+                            set: set @ (SetExpr::Matching { .. } | SetExpr::Pool { .. }),
+                        },
+                    ] => Some(set),
+                    _ => None,
+                },
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -512,6 +529,21 @@ impl Verb {
                 _ => None,
             },
             Self::Tap { what } | Self::Untap { what } => Some(what),
+            Self::DesignateObjects {
+                on,
+                designation: ObjectDesignation::Goaded,
+            } => Some(on),
+            Self::Damage { hits, .. } => match hits.as_slice() {
+                [DamageHit { to, .. }] => match to.as_slice() {
+                    [
+                        DamageTo::Objects {
+                            set: set @ (SetExpr::Matching { .. } | SetExpr::Pool { .. }),
+                        },
+                    ] => Some(set),
+                    _ => None,
+                },
+                _ => None,
+            },
             _ => None,
         }
     }
