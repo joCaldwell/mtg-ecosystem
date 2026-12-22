@@ -42,15 +42,12 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
             return cell("cost", "computed_life:keyword_or_zone");
         }
     }
+    // CR 601.2h: restore finds the exile recorded directly before the
+    // activation, so no Phyrexian life payment may come between them.
     if !a.cost.validate_terms(a.functioning_zone, false)
         || a.cost
             .has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
-            && (a.announces_x()
-                || !a.hybrid_mana.is_empty()
-                || !a.cost_changes.is_empty()
-                || a.modal.is_some()
-                || a.restriction.is_some()
-                || a.keyword.is_some())
+            && (!a.hybrid_mana.is_empty() || !a.cost_changes.is_empty() || a.keyword.is_some())
     {
         return cell(
             "cost",
@@ -124,19 +121,35 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
         .cost
         .chosen()
         .is_some_and(|cost| cost.minimum_power.is_some());
-    // CR 208.3, 702.122a: the vehicle becomes an artifact creature with
-    // its printed power and toughness.
+    // CR 208.3, 301.7b, 702.122a: only a Vehicle, this one or an announced
+    // one, becomes an artifact creature with its printed power and toughness.
     let animates = |changes: &[kir::Change]| {
         changes.iter().any(
             |c| matches!(c, kir::Change::AddTypes { kinds } if kinds.contains(&CardKind::Creature)),
-        )
+        ) && !changes
+            .iter()
+            .any(|c| matches!(c, kir::Change::SetPowerToughness { power: Some(_), .. }))
     };
-    let statless_animation = a.programs().any(|program| {
+    let vehicle = d.characteristics.subtypes.iter().any(|s| s == "Vehicle");
+    let animates_vehicle = |program: &SpellProgram, what: &kir::SetExpr| match what {
+        kir::SetExpr::One {
+            object: kir::Ref::Source,
+        } => vehicle,
+        kir::SetExpr::One {
+            object: kir::Ref::Target { slot },
+        } => program
+            .targets
+            .iter()
+            .find(|target| target.slot == *slot)
+            .and_then(|target| target.filter.as_ref())
+            .is_some_and(PermanentFilter::requires_vehicle),
+        _ => false,
+    };
+    let unsupported_animation = a.programs().any(|program| {
         program.instructions.iter().any(|i| {
             matches!(i, Instruction::Kernel {
-            node: kir::Node::Do(kir::Verb::Continuous { changes, .. }), ..
-        } if animates(changes)
-            && !changes.iter().any(|c| matches!(c, kir::Change::SetPowerToughness { power: Some(_), .. })))
+            node: kir::Node::Do(kir::Verb::Continuous { what, changes, .. }), ..
+        } if animates(changes) && !animates_vehicle(program, what))
         })
     });
     // The payment of a total-power cost is settled alone.
@@ -145,7 +158,7 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
     }
     if crew && !total_power
         || a.keyword == Some(crate::ActivationKeyword::Saddle)
-        || crew != statless_animation
+        || unsupported_animation
         || crew
             && (d.characteristics.subtypes != ["Vehicle"]
                 || a.modal.is_some()
@@ -154,11 +167,27 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
                 || !a.program.targets.is_empty()
                 || !matches!(a.program.instructions.as_slice(), [Instruction::Kernel {
             node: kir::Node::Do(kir::Verb::Continuous { changes, until: kir::Until::EndOfTurn, .. }), ..
-        }] if !changes.iter().any(|c| c.grants_unquoted() || matches!(c, kir::Change::Colors { .. }))))
+        }] if animates(changes) && !changes.iter().any(|c| c.grants_unquoted() || matches!(c, kir::Change::Colors { .. }))))
     {
         return cell("activated", "crew_shape");
     }
     Ok(())
+}
+
+/// CR 602.5, 602.5b: the printed "Activate only" terms are read as the
+/// activation begins. Uses are counted for a permanent, and a condition may
+/// read the source only where `source` says that it is one.
+fn restriction_supported(a: &ActivatedAbility, source: bool) -> bool {
+    a.restriction.as_ref().is_none_or(|r| {
+        (r.window.is_some() || r.each_turn_limit().is_some() || r.condition.is_some())
+            && !(r.once_each_turn && r.times_each_turn.is_some())
+            && r.times_each_turn.is_none_or(|n| n >= 2)
+            && !(r.window.is_some() && a.program.timing == SpellTiming::MainPhase)
+            && (source || r.each_turn_limit().is_none())
+            && r.condition.as_ref().is_none_or(|c| {
+                kir::check_cond(kir::CondSite::Activation { source }, c).is_ok()
+            })
+    })
 }
 
 /// Handles off-battlefield activations that validate and return early
@@ -170,8 +199,11 @@ fn try_off_battlefield_activation(
     if a.cost
         .has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
     {
-        if a.restriction.is_some() || a.cost.0.len() != 2 || a.cost.mana().is_none() {
+        if a.cost.0.len() != 2 || a.cost.mana().is_none() {
             return Some(cell("activated", "off_battlefield_cost"));
+        }
+        if !restriction_supported(a, false) {
+            return Some(cell("activated", "restriction"));
         }
         return Some(validate_program(
             &[],
@@ -228,6 +260,9 @@ fn try_off_battlefield_activation(
             })
         {
             return Some(cell("activated", "unearth"));
+        }
+        if !restriction_supported(a, false) {
+            return Some(cell("activated", "restriction"));
         }
         return Some(program(
             &a.program,
@@ -291,15 +326,7 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
     {
         return cell("activated", "source");
     }
-    if let Some(r) = &a.restriction
-        && (r.window.is_none() && r.each_turn_limit().is_none() && r.condition.is_none()
-            || r.once_each_turn && r.times_each_turn.is_some()
-            || r.times_each_turn.is_some_and(|n| n < 2)
-            || r.window.is_some() && a.program.timing == SpellTiming::MainPhase
-            || r.condition.as_ref().is_some_and(|c| {
-                kir::check_cond(kir::CondSite::Activation { source: true }, c).is_err()
-            }))
-    {
+    if !restriction_supported(a, true) {
         return cell("activated", "restriction");
     }
     for p in a.programs() {

@@ -455,7 +455,15 @@ impl<A: LifeAmount> ActivationCost<A> {
                                 CostTerm::Mana { .. }
                                     | CostTerm::TapSource
                                     | CostTerm::RemovePlayerCounters { .. }
-                            )
+                            ) || !immediate
+                                && matches!(
+                                    t,
+                                    CostTerm::Object {
+                                        cost: ObjectCost::Source {
+                                            action: ChosenCostAction::Sacrifice
+                                        }
+                                    }
+                                )
                         }),
                 ),
                 CostTerm::PayLife { amount } => (4, amount.admitted()),
@@ -509,11 +517,12 @@ impl<A: LifeAmount> ActivationCost<A> {
                 return false;
             }
         }
-        // The current selection frames bind one cohort. If one cost also
-        // consumes its source, a chosen permanent may not consume it too.
+        // CR 601.2h, 701.21a: the source is sacrificed once, so a chosen
+        // sacrifice beside its own takes only other permanents.
         !self.chosen().is_some_and(|cost| {
             cost.action == ChosenCostAction::Sacrifice
                 && self.has_source_object_cost(ChosenCostAction::Sacrifice)
+                && (immediate || !cost.another)
         })
     }
 
