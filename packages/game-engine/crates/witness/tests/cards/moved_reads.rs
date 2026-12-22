@@ -79,8 +79,8 @@ fn moved_object_lki_reads_and_copied_sacrifice_fact() {
         (
             "Shadow offers nothing beside a land; later each opponent loses the Dreadmaw's mana value",
             &[record!("13ca49a2-8a78-4be4-976a-b684086864bb")],
-            "any; 0B Shadow, Mysterious Assassin; 0H Colossal Dreadmaw; 0H Grizzly Bears; 0B Forest*8; libs Island*10",
-            "atk 0->1; to PostcombatMain; chk life 1=37; chk hand 0=2; play 1 pay=3..=8; play 2 pay=9,10; to_turn 0; atk 0->1; to_choice; restore; opt y; to_choice; chk offer_objs=1,2; restore; pickc 1; to PostcombatMain",
+            "any; 0B Shadow, Mysterious Assassin; 0H Colossal Dreadmaw; 0H Sol Ring; 0B Forest*7; libs Island*10",
+            "atk 0->1; to PostcombatMain; chk life 1=37; chk hand 0=2; play 1 pay=3..=8; play 2 pay=9; to_turn 0; atk 0->1; to_choice; restore; opt y; to_choice; chk offer_objs=1,2; restore; pickc 1; to PostcombatMain",
             "zone 1=G0; zone 2=B; life 0=40; life 1=28; life 2=34; life 3=34; hand 0=3",
         ),
         (
