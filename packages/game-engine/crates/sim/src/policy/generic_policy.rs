@@ -1207,6 +1207,8 @@ impl Strategy<'_> {
                     hit.to.as_slice(),
                     [kir::DamageTo::Ref {
                         who: kir::Ref::Target { .. }
+                    } | kir::DamageTo::Objects {
+                        set: SetExpr::Targets { .. }
                     }]
                 )
             })
@@ -1273,7 +1275,16 @@ impl Strategy<'_> {
         }
         player
             .map(|player| PlayerTargetEntity::Player { player })
-            .or_else(|| candidates.first().cloned())
+            .or_else(|| {
+                let own = |c: &PlayerTargetEntity| match c {
+                    PlayerTargetEntity::Player { player } => *player == v.viewer,
+                    PlayerTargetEntity::Object { object } => v
+                        .objects
+                        .iter()
+                        .any(|o| o.handle == *object && o.controller == v.viewer),
+                };
+                candidates.iter().find(|c| !own(c)).cloned()
+            })
     }
     /// CR 608.2h: membership of a kernel set, as far as the view shows it.
     fn in_kernel_set(&self, v: &PermittedView, o: &VisibleObject, what: &SetExpr) -> bool {
@@ -1596,7 +1607,8 @@ impl Strategy<'_> {
                 .map_or(0, |life| life.saturating_sub(1))
         };
         // CR 601.2b-c: an exact- or up-to-X group names at most the
-        // objects this policy would choose, and a "mana value X or less"
+        // targets this policy would choose, opponents among them for "any
+        // target" (CR 115.4), and a "mana value X or less"
         // card needs X of at least its printed mana value (exactly it for
         // "mana value X").
         let counted = matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X));
@@ -1604,7 +1616,14 @@ impl Strategy<'_> {
             .targets
             .first()
             .filter(|_| counted)
-            .map(|t| self.desirable_objects(v, d, p, t, None).count());
+            .map(|t| {
+                let opponents = if t.domain == TargetDomain::AnyDamageTarget {
+                    v.players.iter().filter(|r| r.player != v.viewer).count()
+                } else {
+                    0
+                };
+                opponents + self.desirable_objects(v, d, p, t, None).count()
+            });
         let x_filtered = p
             .targets
             .first()

@@ -172,14 +172,7 @@ impl Walker<'_> {
             // was kicked" ask of the source, the permanent the kicked spell
             // became.
             Reference::Object(ObjectRef::It(_))
-                if self.source_event
-                    && (self.kicked.as_deref() == Some(path)
-                        || path.strip_suffix("/of").is_some_and(|count| {
-                            matches!(
-                                self.paths.node(count),
-                                Some(ast::AbilityNode::Amount(ast::Amount::KickerCount(_)))
-                            )
-                        })) =>
+                if self.source_event && self.kicked.as_deref() == Some(path) =>
             {
                 self.refer(path.to_owned(), source());
                 names_source = true;

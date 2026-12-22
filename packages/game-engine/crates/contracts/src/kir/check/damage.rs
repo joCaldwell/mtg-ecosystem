@@ -98,9 +98,14 @@ impl Walk<'_, '_> {
             DamageTo::Objects {
                 set: SetExpr::Targets { slots },
             } if matches!(slots.as_slice(), [slot]
-                if self.domain(*slot)? == &TargetDomain::AnyDamageTarget) =>
+                if matches!(self.domain(*slot), Ok(TargetDomain::AnyDamageTarget))) =>
             {
-                Ok(())
+                self.expect(
+                    &Ref::Target { slot: slots[0] },
+                    &[RefKind::Entity],
+                    "damage recipient",
+                )
+                .map(drop)
             }
             DamageTo::Objects { set } => self.set(set),
         }

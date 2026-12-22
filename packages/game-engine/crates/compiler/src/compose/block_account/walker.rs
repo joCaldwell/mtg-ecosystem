@@ -119,7 +119,7 @@ pub(super) struct Walker<'a> {
     pub(super) permanent_targets: Vec<i64>,
     /// Pronouns whose proved antecedent is a target: (pronoun, target path).
     pub(super) target_pronouns: Vec<(String, String)>,
-    /// The object of a "kicked" condition.
+    /// The object of a "kicked" condition or kick count.
     pub(super) kicked: Option<String>,
     /// The accounted references of quoted abilities the block grants.
     pub(super) granted: Vec<RefEntry>,
@@ -651,6 +651,10 @@ impl<'a> Walker<'a> {
         let (path, field) = (object.path.as_str(), object.field.as_deref());
         if matches!(self.paths.condition(path), Some(ast::Condition::Kicked(_))) {
             self.kicked = Some(format!("{path}/what"));
+        }
+        let count = |node| matches!(node, AbilityNode::Amount(ast::Amount::KickerCount(_)));
+        if tree.nodes(path).any(count) {
+            self.kicked = Some(format!("{path}/of"));
         }
         let cost = self.paths.cost(path);
         let effect = self.paths.effect(path);
