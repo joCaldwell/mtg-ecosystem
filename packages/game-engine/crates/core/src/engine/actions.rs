@@ -403,6 +403,11 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn validate_activated_entries(&self) -> Result<(), String> {
+        validate_activated_entries(self)
+    }
+
+    #[inline]
     pub(crate) fn validate_actions_state(&self) -> Result<(), String> {
         validate_actions_state(self)
     }
@@ -1055,7 +1060,8 @@ fn revalidate_actions_departure(txn: &mut RulesTxn) -> Result<(), String> {
     txn.revalidate_transfer_departure()?;
     txn.revalidate_search_departure()
 }
-fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
+/// The activated abilities on the stack, checked from the work that owns it.
+fn validate_activated_entries(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
     // CR 608.2m: a resolving invocation held by its frame keeps its
     // source-exile payment evidence after leaving the stack.
@@ -1083,6 +1089,9 @@ fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
             condition.as_ref(),
         )?;
     }
+    Ok(())
+}
+fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
     if let Frame::ResolutionChoice {
         frame,
         choice: ResolutionChoice::CopyTargets { progress },

@@ -1053,14 +1053,19 @@ fn settling_frame<'a>(frames: &'a [Frame], frame: &'a Frame) -> Result<&'a Frame
     Ok(frame)
 }
 
-/// The frame of `frames` that a mana ability's own frames resume.
+/// The frame of `frames` that a mana ability's own frames, and the questions
+/// its costs or the payment's own ask, resume.
 pub(in crate::engine) fn mana_root<'a>(
     frames: &'a [Frame],
     frame: &'a Frame,
 ) -> Result<&'a Frame, String> {
-    let mut f = settling_frame(frames, frame)?;
+    let mut f = frame;
     loop {
         f = match f {
+            // CR 610.3c, 616.1: a return or a replacement to choose suspends
+            // the payment beneath without completing it.
+            Frame::LinkedReturn { group } => saved(frames, group.resume)?,
+            Frame::ReplacementOrder { order } => saved(frames, order.resume)?,
             Frame::ManaAbility { activation } => saved(frames, activation.resume)?,
             Frame::ManaTrigger { mana } => saved(frames, mana.resume)?,
             Frame::SettleBatch { batch } => match &batch.completion {

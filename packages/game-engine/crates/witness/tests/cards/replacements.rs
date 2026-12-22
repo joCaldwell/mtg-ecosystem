@@ -89,6 +89,8 @@ fn replacements_that_do_something_else_instead() {
     const SIGN: &str = record!("c6207f6a-a624-4754-88f5-dbe700c841ff");
     const SCOUR: &str = record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7");
     const CANTOR: &str = record!("24472823-d33c-4d96-add1-233116f6f4f7");
+    const REST: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
+    const GHOUL: &str = record!("67d55b4f-944e-4376-93ed-1a240bca1eae");
     mtg_witness::run_cases(&[
         (
             "Kalitas exiles an opponent's creature and makes a Zombie; yours dies",
@@ -124,6 +126,20 @@ fn replacements_that_do_something_else_instead() {
             "any; 0B Wild Cantor; 0H Murder; 1B Grizzly Bears; 1B Kalitas, Traitor of Ghet; 0B Swamp; libs Island*4",
             "cast 1; t 2; mana 0; req; recover; col B; req; recover; pay -; settle",
             "zone 0=E; zone 1=H0; mana 0=B:1; tok 1:Zombie Token=1",
+        ),
+        (
+            "an ability's mana source and its own sacrifice each ask which replacement applies",
+            &[KALITAS, REST, GHOUL, CANTOR],
+            "any; 0B Silversmote Ghoul; 0B Wild Cantor; 0B Swamp; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace; libs Island*4",
+            "act 0; mana 1; req; chk reason=0:Replacement; restore; recover; pick 0; col B; mana 2; pay -; req; chk reason=0:Replacement; restore; recover; pick 0; settle",
+            "zone 0=E; zone 1=E; hand 0=1",
+        ),
+        (
+            "a payer who leaves is asked no more, and the ability leaves too",
+            &[KALITAS, REST, GHOUL, CANTOR],
+            "any; 0B Silversmote Ghoul; 0B Wild Cantor; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace; libs Island*4",
+            "act 0; mana 1; req; chk reason=0:Replacement; concede 0; req; recover",
+            "live 0=n; stack=0; tok 1=0",
         ),
         (
             "each replaced draw looks at three cards and puts one into the hand",

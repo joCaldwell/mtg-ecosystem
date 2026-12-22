@@ -670,6 +670,27 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     }
     Ok(())
 }
+/// CR 800.4a: a replacement asked about while a cost is paid is asked no more
+/// once the payer left; the payment beneath is then abandoned as its own.
+fn drop_departed_question(txn: &mut RulesTxn, lost_stack: &[StackId]) -> Result<(), String> {
+    let Frame::ReplacementOrder { order } = &txn.state.rules.frame else {
+        return Ok(());
+    };
+    let resume = txn.saved_frame(order.resume)?;
+    let left = match resume {
+        Frame::ManaAbility { activation } => !txn.is_live(activation.player),
+        Frame::SpecialAction { payment } => !txn.is_live(payment.player),
+        Frame::DeclarationPayment { payment } => !txn.is_live(payment.player),
+        frame => (frame.announcement()).is_some_and(|cast| lost_stack.contains(&cast.stack_id)),
+    };
+    if left {
+        let resume = resume.clone();
+        let rules = txn.rules_mut();
+        rules.pending = None;
+        rules.frame = resume;
+    }
+    Ok(())
+}
 /// CR 800.4a: brings the installed work to what remains without `player`.
 /// Once every live player has passed, `resolves` starts the next resolution;
 /// that waits while a replacement's body has yet to finish.
@@ -679,6 +700,7 @@ fn revalidate_departed_work(
     lost_stack: &[StackId],
     resolves: bool,
 ) -> Result<(), String> {
+    drop_departed_question(txn, lost_stack)?;
     txn.revalidate_pending_batch()?;
     txn.revalidate_mana_departure()?;
     // CR 608.2g/m: discard an unfinished announcement whose source left.
