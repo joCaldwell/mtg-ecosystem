@@ -539,7 +539,10 @@ test("core's designations: goaded, monstrous, and a Room's door by its printed h
 test('turning face up and transforming read once, by the face the view shows, never a name this seat was not sent', () => {
   const down = card('m', '', field, 1, { face_down: true, names: [] }), [from, to] = steps(view({ objects: [down, card('w', 'elf', field)] }), view({ objects: [card('m', 'bear', field, 1), card('w', 'alpha', field)] }));
   const changed = (object: string, change: 'turned_face_up' | 'transformed') => ({ kind: 'face_changed', object, change }) as Event;
-  assert.deepEqual(lines(observeLog(null, 'match', [from!, { ...to!, events: [changed('m', 'turned_face_up'), changed('w', 'transformed')] }])), ['Seat 2: [Bear] was turned face up', 'You: Transformed into [Alpha]']);
+  assert.deepEqual(lines(observeLog(null, 'match', [from!, { ...to!, events: [changed('m', 'turned_face_up'), changed('w', 'transformed')] }])), ['Seat 2: [Bear] was turned face up', 'You: [Alpha] transformed']);
+  // One resolution that does both says both, each of the card it happened to.
+  const zap = { stack: [spell('s', 0, { handle: 'k' })] }, [b, c] = steps(view({ ...zap, objects: [down, card('w', 'elf', field), card('s', 'bolt', stack)] }), view({ objects: [card('m', 'bear', field, 1), card('w', 'alpha', field), card('g', 'bolt', yard())] }));
+  assert.equal(lines(observeLog(null, 'match', [b!, { ...c!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), changed('m', 'turned_face_up'), changed('w', 'transformed'), ended()] }]))[0], 'You: [Zap] resolved · Bear was turned face up, Alpha transformed');
 });
 
 test('a mutating spell says what it merged with or that it entered alone, and a merged creature says where each card went (CR 702.140, 731.3)', () => {
