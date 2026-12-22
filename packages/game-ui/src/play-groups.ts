@@ -99,7 +99,7 @@ export interface BandSeat {
 /** Every player's chip, in an order that never changes: the viewer's first
  * (or where `seatOrder` puts it). `shown` is the seat whose board the field
  * shows in place of the player's. While the opening hand is chosen only the
- * player's chip shows. */
+ * player's chip shows, unless the model keeps them all (`openingSeats`). */
 export function bandSeats(model: PlayTableModel, shown: string | undefined, opening = false): BandSeat[] {
   const opponents = model.opponents ?? [];
   const viewer = model.viewer !== undefined && opponents.some((seat) => seat.id === model.viewer) ? model.viewer : undefined;
@@ -107,7 +107,7 @@ export function bandSeats(model: PlayTableModel, shown: string | undefined, open
   const cards = model.battlefield.flatMap((row) => row.flatMap((lane) => lane.cards));
   const player: BandSeat = { seat: { ...playerSeat(model.player, cards), piles: model.piles }, self: own, player: true, shown: shown === undefined,
     handle: own ? undefined : model.player.id };
-  if (opening) return [player];
+  if (opening && !model.openingSeats) return [player];
   const others = opponents.map((seat): BandSeat => seat.id === viewer
     // The viewer's chip returns to the side's board, so it counts none of its own.
     ? { seat: { ...withoutBoard(seat), cards: [], piles: [] }, self: true, player: false, shown: seat.id === shown, handle: seat.id }
