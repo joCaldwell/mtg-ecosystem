@@ -93,8 +93,8 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
   </> : null;
   const barAlert = row ? stepNote ?? refusal ?? row.alert : null;
   const strip = !stage.browsed && payment.produce && !payment.production && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
-    shape={payment.shape} paid={payment.paid} committed={payment.committed} projected={payment.projected} label={payment.payLabel} clearable={payment.plan.length > 0} pool={model.player.pool}
-    entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers} tapped={payment.produce.tapped}
+    shape={payment.shape} payment={payment} label={payment.payLabel} clearable={payment.plan.length > 0 || !!payment.edited?.picks?.length} pool={model.player.pool}
+    entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers}
     pay={payment.payable ? payment.pay : null} auto={payment.auto}
     undo={payment.undo} cancel={payment.cancel} busy={!payment.ready} alert={payment.attention} retry={payment.retryAdvice}
     insufficient={payment.insufficient} alternative={payment.alternative ?? null} proceed={payment.proceed ? {

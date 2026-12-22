@@ -1,37 +1,38 @@
-import { PlayManaChips, PlayCostPip, PlayManaText, spokenMana, type PlayCard, TableAction, TableActions, type PlayManaColor, type PlayManaPool } from '@multiverse/game-ui';
-import { anyManaText, costText, costWithTaps, hybridToken, type PayShape, type PaymentProgress } from '../../decisions/payment.ts';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { decodeHandles, PlayManaChips, PlayManaReserve, PlayManaSymbol, PlayManaText, spokenMana, usePlay, type PlayCard, TableAction, TableActions, type PlayManaPool } from '@multiverse/game-ui';
+import { anyManaText, costText, hybridToken, partSymbol, type CostPart, type PayShape } from '../../decisions/payment.ts';
 import type { View } from '../../presentation/live-printings.ts';
+import type { LivePayment } from './use-live-payment.ts';
 import styles from './PaymentStrip.module.css';
 
-/** Core's progress on the staged plan; null until its first answer. */
-type Preview = PaymentProgress | null;
 interface CostProps {
   shape: PayShape;
-  paid: Preview;
-  committed: Preview;
-  projected: Preview;
-  /** Core's staged convoke or improvise taps, each with the symbol core
-   * assigned: paid, not a reduction. */
-  tapped?: Extract<PayShape['step'], { step: 'produce' }>['tapped'];
+  payment: Pick<LivePayment, 'symbols' | 'links' | 'handed' | 'reserveMana' | 'takeReserve'>;
+  pool: PlayManaPool | undefined;
 }
 
-const due = (p: PaymentProgress) => BigInt(p.remaining.generic);
-/** A numeric pip can be partly paid, or paid by several colours; its first
- * `tapped` units are paid by taps. */
-function genericPip(amount: bigint, offset: bigint, committed: Preview, projected: Preview, tapped = 0n) {
-  if (!amount) return null;
-  let start = tapped - offset;
-  const fill: { color: PlayManaColor; percent: number }[] = tapped ? [{ color: 'C', percent: Number(tapped * 10000n / amount) / 100 }] : [];
-  for (const { color: made, amount: paid } of committed?.generic ?? []) {
-    const color = made ?? 'C';
-    const end = start + BigInt(paid);
-    const covered = (end < amount ? end : amount) - (start > 0n ? start : 0n);
-    const percent = Number(covered * 10000n / amount) / 100, same = fill.find(f => f.color === color);
-    if (covered > 0n) { if (same) same.percent += percent; else fill.push({ color, percent }); }
-    start = end;
-  }
-  const advised = committed && projected && due(committed) > due(projected) && start < amount && start + due(committed) - due(projected) > 0n;
-  return <PlayCostPip symbol={String(amount)} fill={fill} dotted={!!advised} />;
+/** Pointing at a symbol lights the cards and reserve mana that pay it;
+ * pointing at a card lights its symbol, or the source whose cost it pays. */
+function usePartners(links: LivePayment['links'], shown: readonly string[]) {
+  const { light } = usePlay();
+  const root = useRef<HTMLSpanElement>(null);
+  const [at, setAt] = useState<string | null>(null), [slot, setSlot] = useState('');
+  useEffect(() => {
+    const owner = root.current!.ownerDocument;
+    const point = (e: Event) => setSlot((e.target as Element | null)?.closest?.<HTMLElement>('[data-play-slot]')?.dataset.playIds ?? '');
+    owner.addEventListener('pointerover', point);
+    owner.addEventListener('focusin', point);
+    return () => { owner.removeEventListener('pointerover', point); owner.removeEventListener('focusin', point); };
+  }, []);
+  // A symbol paid while it was pointed at is gone, and lights nothing.
+  const pointed = at !== null && shown.includes(at) ? at : null, ids = decodeHandles(slot);
+  const paying = links.filter((link) => pointed !== null ? link.part === pointed : ids.includes(link.card ?? ''));
+  const cards = pointed !== null ? paying.flatMap((link) => link.card ?? [])
+    : links.flatMap((link) => link.card && link.source && (ids.includes(link.card) || ids.includes(link.source)) ? [link.card, link.source] : []);
+  const lights = JSON.stringify([...new Set(cards)]);
+  useEffect(() => lights === '[]' ? undefined : light(JSON.parse(lights) as string[]), [lights, light]);
+  return { root, setAt, part: (part: string) => pointed === null && paying.some((link) => link.part === part),
+    reserve: (key: string) => pointed !== null && paying.some((link) => link.reserve === key) };
 }
 
 interface StackCostProps extends CostProps {
@@ -54,18 +55,19 @@ function StackPaymentCost({ entry, view, cardAt, makers, ...cost }: StackCostPro
     printed={entry?.spell ? cardAt(entry.spell)?.face.manaCost : null} />;
 }
 
-/** Tax is already in the host's generic amount, so split it out exactly once. */
-export function PaymentCost({ shape, paid, committed, projected, spell, base, printed, tax = 0n, changes = [], tapped = [] }: CostProps & {
+/** The cost as the player pays it: only the symbols still owed, the one paid
+ * next ringed, and each a button that makes it the next. The reserve and a
+ * source waiting on its own cost follow. */
+export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 0n, changes = [] }: CostProps & {
   spell?: View['stack'][number] | undefined;
   base?: View['objects'][number]['characteristics'] | undefined;
   printed?: string | null | undefined;
   tax?: bigint;
   changes?: readonly string[];
 }) {
+  const { symbols: { owed, remaining, paid, tapped, funding, next, chosen, choose, status, byHand }, links, handed, reserveMana, takeReserve } = payment;
   // CR 609.4b: mana of any kind pays; the symbols shown are those still owed.
-  const owed = shape.any_mana?.owed ?? shape.cost;
-  const anyKind = anyManaText(shape);
-  const total = BigInt(owed.generic);
+  const anyKind = anyManaText(shape), left = remaining ?? shape.cost, total = owed ?? shape.cost;
   // The life this payment will still take, as core counts it (CR 119.4).
   const life = shape.life && shape.life !== '0' ? shape.life : null;
   // CR 118.9d: the route replaces all printed symbols, including X and hybrid.
@@ -76,38 +78,55 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
     ...(base.mana_cost.generic === '0' ? [] : [base.mana_cost.generic]),
     ...base.mana_cost.colored, ...(base.hybrid_mana ?? []).map(hybridToken),
   ] : []);
-  // The full cost stays put: what taps paid shows bright in its place.
-  const full = costWithTaps(owed, tapped, symbols);
-  // Taps pay the generic due, tax included, the base pip first.
-  const all = total + full.generic, taxDue = tax < all ? tax : all, generic = all - taxDue, baseTaps = full.generic < generic ? full.generic : generic;
-  const tapText = [...full.colored.filter(c => c.at === null).map(c => `{${c.color}}`), full.generic > 0n && `{${full.generic}}`].filter(Boolean).join(', ');
+  // The whole cost, taps' share (CR 702.51a, 702.126a) included. Tax is already in its generic amount.
+  const generic = BigInt(total.generic) + BigInt(tapped.filter(({ pay }) => pay?.symbol === 'generic').length);
+  const colored = total.colored.length + tapped.filter(({ pay }) => pay && pay.symbol !== 'generic').length;
   // Core lists a chosen alternative cost (evoke) as a chosen cost too: it is the route itself unless the mana differs.
-  const hasChosenCosts = !!spell?.selected_additional_costs?.length && !(route && generic === BigInt(route.generic) && full.colored.length === route.colored.length);
-  const showPrinted = symbols.length > 0 && (!!spell?.hybrid_colors?.length || !route && !!base?.mana_cost_x || changes.length > 0 || hasChosenCosts);
-  const remaining = paid && [due(paid) > 0n && (anyKind ? `${due(paid)} mana` : `{${due(paid)}}`), ...paid.remaining.colored.map(c => `{${c}}`), paid.funding && costText(paid.funding)].filter(Boolean).join(', ');
+  const hasChosenCosts = !!spell?.selected_additional_costs?.length && !(route && generic - tax === BigInt(route.generic) && colored === route.colored.length);
+  const reasons = tax > 0n ? [...changes, `+${tax} tax`] : changes;
+  const showPrinted = symbols.length > 0 && (!!spell?.hybrid_colors?.length || !route && !!base?.mana_cost_x || reasons.length > 0 || hasChosenCosts);
+  const parts: { part: CostPart; at: number; symbol: string }[] = [...left.generic === '0' && left.colored.length ? [] : [{ part: 'generic' as const, at: 0, symbol: left.generic }],
+    ...left.colored.map((color, i) => ({ part: { color }, at: left.colored.slice(0, i).filter((c) => c === color).length, symbol: color }))];
+  const shown = paid ? [] : parts, lit = usePartners(links, shown.map(({ part }) => partSymbol(part, 'generic')));
+  const owes = spokenMana(costText(left));
   // Spoken, never the braces: "3 generic, black, −2 generic from Price of Fame, 1 generic, black".
-  const description = spokenMana([showPrinted && symbols.map(s => `{${s}}`).join(''), ...changes, costText(owed), anyKind, tax > 0n && `includes ${tax} tax`, tapText && `${tapText} tapped`,
-    life && `${life} life`, !paid ? 'checking' : paid.covered ? !committed?.covered ? 'covered by advice' : 'covered' : `${remaining} remaining`].filter(Boolean).join(', '));
-  return <span className={styles.cost} role="img" aria-label={description}>
-    {showPrinted && symbols.map((symbol, i) => <PlayCostPip key={i} symbol={symbol} />)}
-    {changes.map((text, i) => <PlayManaText key={i} text={text} />)}
-    {(showPrinted || changes.length > 0) && '→'}
-    {genericPip(generic, 0n, committed, projected, baseTaps)}
-    {full.colored.map(({ color, at }, i) => <PlayCostPip key={i} symbol={color}
-      fill={at === null || committed?.colored[at] ? [{ color, percent: 100 }] : []}
-      dotted={at !== null && !committed?.colored[at] && !!projected?.colored[at]} />)}
-    {life && <span className={styles.life}>· {life} life</span>}
-    {tax > 0n && <><span className={styles.tax}>+{String(tax)} tax</span>{genericPip(taxDue, generic - baseTaps, committed, projected, full.generic - baseTaps)}</>}
-    {anyKind && <span className={styles.note}><PlayManaText text={anyKind} /></span>}
-  </span>;
+  const description = spokenMana([showPrinted && symbols.map(s => `{${s}}`).join(''), ...reasons, costText(total), anyKind,
+    life && `${life} life`, status ?? `${owes} remaining`].filter(Boolean).join(', '));
+  return <>
+    <span className={styles.cost} ref={lit.root} role="group" aria-label={description}>
+      {showPrinted && symbols.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} />)}
+      {reasons.map((text, i) => <PlayManaText key={i} text={text} />)}
+      {(showPrinted || reasons.length > 0) && '→'}
+      {/* The whole cost keeps its room, so nothing beside it moves as it is paid. */}
+      <span className={styles.owed} style={{ '--symbols': colored + (generic > 0n || !colored ? 1 : 0) } as CSSProperties}>
+        {shown.map(({ part, at, symbol }) => {
+          const key = partSymbol(part, 'generic'), words = part === 'generic' ? `${symbol} generic` : spokenMana(`{${symbol}}`), pick = choose(part, at);
+          const now = !!next && partSymbol(next.part, 'generic') === key && next.at === at;
+          const point = { onPointerEnter: () => lit.setAt(key), onPointerLeave: () => lit.setAt(null) };
+          const state = { 'data-next': now || undefined, 'data-lit': lit.part(key) || undefined };
+          return handed ? <button key={`${key}${at}`} type="button" className={styles.symbol} {...state} {...point} onFocus={() => lit.setAt(key)} onBlur={() => lit.setAt(null)}
+            aria-label={`Pay ${words} next`} title={`Pay ${words} next`} aria-current={now ? 'step' : undefined} aria-pressed={now && chosen} aria-disabled={!pick || undefined}
+            onMouseDown={(e) => e.preventDefault()} onClick={() => pick?.()}><PlayManaSymbol symbol={symbol} /></button>
+            : <span key={`${key}${at}`} className={styles.symbol} {...state} {...point}><PlayManaSymbol symbol={symbol} /></span>;
+        })}
+        {paid && <span className={styles.paid} aria-hidden="true">Paid</span>}
+      </span>
+      {life && <span className={styles.life}>· {life} life</span>}
+      {anyKind && <span className={styles.note}><PlayManaText text={anyKind} /></span>}
+    </span>
+    <span role="status" className={styles.hidden}>{byHand && (paid ? 'Paid' : status !== 'checking' && `${owes} left to pay`)}</span>
+    {handed ? <PlayManaReserve mana={reserveMana.map((mana) => ({ ...mana, lit: lit.reserve(mana.key) }))} label="Your mana reserve" onUse={takeReserve} />
+      : <PlayManaChips pool={pool} owner="You" />}
+    {funding && <span className={styles.funding} data-next=""><PlayManaText text={`Needs ${funding}`} /></span>}
+  </>;
 }
 
 /** The strip's two zones: the spell on the left, and on the right the same
  * buttons from the first frame on, each disabled until it applies (Undo is
  * an icon, so the name keeps its room). It hugs them as the bar does. */
-export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pool, pay, auto, undo, cancel, busy, alert, insufficient, alternative, proceed, retry, ...cost }: StackCostProps & {
+export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay, auto, undo, cancel, busy, alert, insufficient, alternative, proceed, retry, ...cost }: StackCostProps & {
   insufficient: boolean;
-  name: string; prompt: string; cancelLabel: string | null | undefined; clearable: boolean; pool: PlayManaPool | undefined;
+  name: string; prompt: string; cancelLabel: string | null | undefined; clearable: boolean;
   /** Pay and what it does besides: side effects, creatures tapped. */
   label: string;
   pay: (() => void) | null; auto: (() => void) | null; undo: (() => void) | null;
@@ -126,8 +145,6 @@ export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pool
     <div className={styles.info} data-zone="l">
       <b title={spokenMana(prompt)}><PlayManaText text={name} /></b>
       <StackPaymentCost {...cost} />
-      {cost.paid?.funding && <span>Needs {costText(cost.paid.funding)}</span>}
-      <PlayManaChips pool={pool} owner="You" />
     </div>
     {insufficient && <span role="status">Insufficient mana</span>}
     {alert && <span role="alert">{alert}</span>}
