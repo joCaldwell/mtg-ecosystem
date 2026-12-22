@@ -309,7 +309,7 @@ pub struct DraftCheckResponse {
     pub token: DecisionToken,
     pub admissible: bool,
     pub gates_met: Vec<bool>,
-    /// CR 508.1d: why an attack draft that breaks only requirements falls short.
+    /// CR 508.1c-d, 509.1b-c: why an attack or block draft is refused.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -331,11 +331,8 @@ impl DraftCheckRequest {
             token,
             admissible: decision.check(&answer).is_ok(),
             gates_met: decision.shape.gates_met(&answer),
-            reason: decision
-                .shape
-                .unmet_requirements(&answer)
-                .zip(observation.decision_context.as_ref())
-                .map(|(unmet, context)| mtg_core::requirement_reason(context, &unmet)),
+            reason: (observation.decision_context.as_ref())
+                .and_then(|context| mtg_core::refusal_reason(context, &decision.shape, &answer)),
         })
     }
 }

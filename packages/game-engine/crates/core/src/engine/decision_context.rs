@@ -9,7 +9,7 @@ mod wording;
 #[cfg(feature = "testkit")]
 pub use wording::PickRoute;
 pub(in crate::engine) use wording::answer_words;
-pub use wording::requirement_reason;
+pub use wording::refusal_reason;
 
 impl RulesTxn {
     /// A replacement effect's source object, when this viewer can see it.

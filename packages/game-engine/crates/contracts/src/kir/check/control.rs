@@ -619,10 +619,12 @@ impl Walk<'_, '_> {
                     && body.any_verb(&mut |verb| {
                         matches!(
                             verb,
-                            Verb::RestrictCombat {
-                                restriction: CombatRequirement::AttackPlayer { .. },
-                                ..
-                            }
+                            Verb::SetCombatRules { rules, .. }
+                                if rules.iter().flat_map(CombatRule::players).any(|player| {
+                                    matches!(player, PlayerExpr::Is {
+                                        who: Ref::BoundVar { id }
+                                    } if *id == var)
+                                })
                         )
                     })
                 {

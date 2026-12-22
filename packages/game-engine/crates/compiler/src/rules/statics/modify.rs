@@ -510,7 +510,7 @@ pub(super) fn modify(
                     FunctioningZone::Battlefield,
                     StaticRule::Combat {
                         affects: affects.clone(),
-                        requirement: prohibition(&m.action)?,
+                        rules: prohibition(&m.action)?,
                     },
                     condition.clone(),
                 ));
@@ -520,9 +520,9 @@ pub(super) fn modify(
                 plain!(m);
                 rules.push(rule(
                     FunctioningZone::Battlefield,
-                    StaticRule::Combat {
+                    StaticRule::Designate {
                         affects: affects.clone(),
-                        requirement: CombatRequirement::Designated(kir::ObjectDesignation::Goaded),
+                        designation: kir::ObjectDesignation::Goaded,
                     },
                     condition.clone(),
                 ));

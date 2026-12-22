@@ -61,41 +61,25 @@ impl VerbDesc for Modify {
                 InstallableRule::UntapSkip { affects, .. } => walk.set(affects),
                 InstallableRule::SpellRule(rule) => walk.player(&rule.caster),
             },
-            Verb::RestrictCombat {
-                affects,
-                restriction: CombatRequirement::AttackPlayer { player },
-                ..
-            } => {
-                walk.expect(player, &[RefKind::Player], "required defender")?;
-                let CombatProhibitionScope::Target { target } = affects else {
-                    return unaudited("required defender needs named attackers");
-                };
-                walk.set(target)
+            Verb::SetCombatRules { affects, rules, .. } => {
+                rules
+                    .iter()
+                    .flat_map(CombatRule::players)
+                    .try_for_each(|player| walk.player(player))?;
+                match affects {
+                    CombatScope::Target {
+                        target: SetExpr::One { object },
+                    } => walk
+                        .expect(object, &[RefKind::Object], "restricted creature")
+                        .map(drop),
+                    CombatScope::Target {
+                        target: set @ (SetExpr::Targets { .. } | SetExpr::Pool { .. }),
+                    } => walk.set(set),
+                    CombatScope::Target { .. } => unaudited("restricted creature set"),
+                    // Its filter binds only "you" (`audit_combat_rules`).
+                    CombatScope::Matching { .. } => Ok(()),
+                }
             }
-            Verb::RestrictCombat {
-                affects,
-                restriction: CombatRequirement::CantAttackPlayer { player, .. },
-                ..
-            } => {
-                walk.expect(player, &[RefKind::Player], "protected defender")?;
-                let CombatProhibitionScope::Target { target } = affects else {
-                    return unaudited("protected defender needs named attackers");
-                };
-                walk.set(target)
-            }
-            Verb::RestrictCombat { affects, .. } => match affects {
-                CombatProhibitionScope::Target {
-                    target: SetExpr::One { object },
-                } => walk
-                    .expect(object, &[RefKind::Object], "restricted creature")
-                    .map(drop),
-                CombatProhibitionScope::Target {
-                    target: set @ SetExpr::Targets { .. },
-                } => walk.set(set),
-                CombatProhibitionScope::Target { .. } => unaudited("restricted creature set"),
-                // Its filter binds only "you" (`audit_combat_prohibition`).
-                CombatProhibitionScope::Matching { .. } => Ok(()),
-            },
             Verb::Continuous { what, changes, .. } => {
                 // CR 109.2b: a change can name a spell or permanent; the
                 // audit admits which changes may reach the stack.
@@ -157,11 +141,11 @@ impl VerbDesc for Modify {
                 changes,
                 until,
             } => return walk.audit_continuous(what, changes, until),
-            Verb::RestrictCombat {
+            Verb::SetCombatRules {
                 affects,
-                restriction,
+                rules,
                 until,
-            } => walk.audit_combat_prohibition(affects, *restriction, until),
+            } => walk.audit_combat_rules(affects, rules, until),
             Verb::InstallRule { rule, until } => walk.audit_installed_rule(rule, until),
             Verb::InstallReplacement { replacement, until } => {
                 walk.audit_installed_replacement(replacement, until)
@@ -202,9 +186,9 @@ impl VerbDesc for Modify {
             } => Ok(()),
             // CR 611.2c: one restriction for each chosen object, which it
             // saves, so its origin needs no binding.
-            Verb::RestrictCombat {
+            Verb::SetCombatRules {
                 affects:
-                    CombatProhibitionScope::Target {
+                    CombatScope::Target {
                         target:
                             SetExpr::Pool {
                                 pool: Ref::BoundVar { .. },
@@ -215,7 +199,7 @@ impl VerbDesc for Modify {
             // CR 701.3a: an attachment completes as it is performed.
             Verb::Attach { .. } => Ok(()),
             Verb::Continuous { .. }
-            | Verb::RestrictCombat { .. }
+            | Verb::SetCombatRules { .. }
             | Verb::InstallReplacement { .. }
             | Verb::InstallRule { .. } => {
                 walk.nested_durable(verb, true)?;
@@ -265,7 +249,7 @@ impl VerbDesc for Modify {
                 changes,
                 until,
             } => capabilities(what, changes, until, out),
-            Verb::RestrictCombat { .. } => {
+            Verb::SetCombatRules { .. } => {
                 out.insert(Capability::TemporaryCombatProhibitionV1);
             }
             // Each installed rule shares its static form's readers and
@@ -1308,139 +1292,127 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn audit_combat_prohibition(
+    fn audit_combat_rules(
         &self,
-        affects: &CombatProhibitionScope<SetExpr>,
-        restriction: CombatRequirement,
+        affects: &CombatScope<SetExpr>,
+        rules: &[CombatRule],
         until: &Until,
     ) -> Result<(), KirError> {
-        use CombatRequirement as R;
         if !affects.admits_until(until) {
             return unaudited("combat prohibition duration");
         }
-        match (affects, restriction) {
-            (
-                CombatProhibitionScope::Target {
-                    target:
-                        SetExpr::Pool {
-                            pool:
-                                Ref::StepResult {
-                                    step,
-                                    role: StepRole::Objects,
-                                },
-                        },
-                },
-                R::AttackPlayer {
-                    player: Ref::BoundVar { id },
-                },
-            ) if self.player_group == Some(id)
-                && *until == Until::EndOfTurn
-                && self
-                    .step_projection(*step, StepRole::Objects)?
-                    .signature
-                    .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens) =>
-            {
-                Ok(())
+        // CR 109.5, 608.2h: "you", or the member of the group the
+        // instruction is performed for. A resolved effect has no source, so
+        // no filter or price reads one.
+        let you = PlayerExpr::you(self.env.context);
+        let bound = |player: &PlayerExpr| {
+            *player == you
+                || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } }
+                    if self.player_group == Some(*id))
+        };
+        let valid = |rule: &CombatRule| {
+            rule.valid(bound, |filter| !names_object(filter))
+                && !matches!(
+                    rule,
+                    CombatRule::Declare {
+                        says: CombatSays::Price { .. } | CombatSays::Together { .. },
+                        ..
+                    }
+                )
+        };
+        if !rules.is_empty()
+            && rules.iter().all(valid)
+            && self.combat_scope_readable(affects, rules, until)?
+        {
+            Ok(())
+        } else {
+            unaudited("combat prohibition recipient or action")
+        }
+    }
+
+    /// Whether the kernel reads whom `rules` affect as they are set.
+    fn combat_scope_readable(
+        &self,
+        affects: &CombatScope<SetExpr>,
+        rules: &[CombatRule],
+        until: &Until,
+    ) -> Result<bool, KirError> {
+        let target = match affects {
+            // CR 611.2c, 109.5: a class read at each declaration, its "you"
+            // the saved controller; it names no source object.
+            CombatScope::Matching { filter } => {
+                return Ok(!filter.0.is_empty()
+                    && super::super::statics::declaration_pred_valid(filter)
+                    && !names_object(filter));
             }
-            // CR 508.1c, 608.2c-d, 611.2b: "each of those permanents
-            // can't attack you for as long as it has a counter on it": each
-            // permanent an enclosing choice chose, restricted alone, and
-            // always from the effect's own controller (CR 109.5). Whether
-            // it is a creature is read as attackers are declared.
-            (CombatProhibitionScope::Target { target }, R::CantAttackPlayer { player, .. })
-                if self.chosen_permanents(target)
-                    && matches!(until, Until::AsLongAs { .. })
-                    && player == Ref::controller(self.env.context) =>
-            {
-                Ok(())
+            CombatScope::Target { target } => target,
+        };
+        Ok(match target {
+            // CR 508.1d, 608.2c: the tokens this instruction created.
+            SetExpr::Pool {
+                pool:
+                    Ref::StepResult {
+                        step,
+                        role: StepRole::Objects,
+                    },
+            } => {
+                self.player_group.is_some()
+                    && *until == Until::EndOfTurn
+                    && self
+                        .step_projection(*step, StepRole::Objects)?
+                        .signature
+                        .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens)
             }
-            // CR 608.2b, 611.2c: one announced permanent with any printed
-            // qualifier; the filter is rechecked as resolution starts, and
-            // whether it is a creature is read as it would attack or block
-            // (CR 508.1a, 509.1a), so a noncreature target is restricted
-            // once it becomes one (detain, CR 701.35a).
-            (
-                CombatProhibitionScope::Target {
-                    target:
-                        SetExpr::One {
-                            object: Ref::Target { slot },
-                        },
-                },
-                R::CantAttack | R::CantBlock | R::CantAttackOrBlock | R::CantBeBlocked,
-            ) if self.permanent_target(*slot)? => Ok(()),
-            // CR 508.1d, 609.4: "attacks this turn if able" and "can attack
-            // this turn as though it didn't have defender" on one announced
-            // creature or the ability's own source.
-            (
-                CombatProhibitionScope::Target {
-                    target:
-                        SetExpr::One {
-                            object: Ref::Target { slot },
-                        },
-                },
-                R::AttackEachCombat,
-            ) if self.unqualified_creature_target(*slot)? => Ok(()),
-            (
-                CombatProhibitionScope::Target {
-                    target:
-                        SetExpr::One {
-                            object: Ref::Target { slot },
-                        },
-                },
-                R::AttackAsThoughNoDefender,
-            ) if self.creature_target(*slot)? => Ok(()),
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => {
+                for rule in rules {
+                    let CombatRule::Declare { says, .. } = rule else {
+                        return Ok(false);
+                    };
+                    let readable = match says {
+                        // CR 608.2b, 611.2c: one announced permanent with any
+                        // printed qualifier; the filter is rechecked as
+                        // resolution starts, and whether it is a creature is
+                        // read as it would attack or block (CR 508.1a,
+                        // 509.1a), so a noncreature target is restricted once
+                        // it becomes one (detain, CR 701.35a).
+                        CombatSays::Cant => self.permanent_target(*slot)?,
+                        // CR 508.1d: "attacks this turn if able".
+                        CombatSays::Must => self.unqualified_creature_target(*slot)?,
+                        _ => self.creature_target(*slot)?,
+                    };
+                    if !readable {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            // CR 601.2c, 608.2b, 611.2c: every legal member of an announced
+            // group or a variable occurrence's sole slot, each affected
+            // alone as its one-target form.
+            SetExpr::Targets { slots } if slots.len() >= 2 || slots == &[0] => {
+                for slot in slots {
+                    let one = CombatScope::Target {
+                        target: SetExpr::target(*slot),
+                    };
+                    if !self.combat_scope_readable(&one, rules, until)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
             // CR 611.2c, 301.5f, 303.4m: the ability's own source or the
             // permanent it is attached to, while it remains a battlefield
             // creature at resolution.
-            // CR 601.2c, 608.2b, 611.2c: every legal member of an announced
-            // group or a variable occurrence's sole slot, each restricted
-            // alone as its one-target form.
-            (
-                CombatProhibitionScope::Target {
-                    target: SetExpr::Targets { slots },
-                },
-                restriction,
-            ) if slots.len() >= 2 || slots == &[0] => slots.iter().try_for_each(|slot| {
-                self.audit_combat_prohibition(
-                    &CombatProhibitionScope::Target {
-                        target: SetExpr::target(*slot),
-                    },
-                    restriction,
-                    until,
-                )
-            }),
-            (
-                CombatProhibitionScope::Target {
-                    target:
-                        SetExpr::One {
-                            object: Ref::Source | Ref::AttachedTo,
-                        },
-                },
-                R::CantAttack
-                | R::CantBlock
-                | R::CantAttackOrBlock
-                | R::CantBeBlocked
-                | R::AttackEachCombat
-                | R::AttackAsThoughNoDefender,
-            ) => Ok(()),
-            // CR 611.2c, 109.5: a class read at each declaration, its "you"
-            // the saved controller; it names no source object.
-            (
-                CombatProhibitionScope::Matching { filter },
-                R::CantAttack
-                | R::CantBlock
-                | R::CantAttackOrBlock
-                | R::CantBeBlocked
-                | R::AttackEachCombat
-                | R::AttackAsThoughNoDefender,
-            ) if !filter.0.is_empty()
-                && super::super::statics::declaration_pred_valid(filter)
-                && !names_object(filter) =>
-            {
-                Ok(())
-            }
-            _ => unaudited("combat prohibition recipient or action"),
-        }
+            SetExpr::One {
+                object: Ref::Source | Ref::AttachedTo,
+            } => true,
+            // CR 508.1c, 608.2c-d, 611.2b: each permanent an enclosing
+            // choice chose, affected alone. Whether it is a creature is read
+            // as attackers are declared.
+            target => self.chosen_permanents(target) && matches!(until, Until::AsLongAs { .. }),
+        })
     }
 
     /// CR 611.2a-c: each installed rule lasts as

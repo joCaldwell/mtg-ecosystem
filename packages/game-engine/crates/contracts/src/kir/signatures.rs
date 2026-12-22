@@ -1009,9 +1009,8 @@ impl Verb {
     pub fn member_result_step(&self) -> Option<u32> {
         match self {
             Self::Continuous { what, .. }
-            | Self::RestrictCombat {
-                affects: CombatProhibitionScope::Target { target: what },
-                restriction: CombatRequirement::AttackPlayer { .. },
+            | Self::SetCombatRules {
+                affects: CombatScope::Target { target: what },
                 ..
             } => match what {
                 SetExpr::Pool {
@@ -1296,7 +1295,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                         Some(AttackEntry::Chosen { player: Some(Ref::BoundVar { id }) }) if *id == var)),
                 // Only source copies report separate object sets by member.
                 // The ordinary projection walk also requires dominance.
-                Verb::RestrictCombat { .. } | Verb::Continuous { .. } =>
+                Verb::SetCombatRules { .. } | Verb::Continuous { .. } =>
                     verb.member_result_step().and_then(|step| steps.get(step as usize)).is_some_and(|step|
                         matches!(step, Node::Do(Verb::CreateTokens { parts, .. }) if TokenPart::sole_copy(parts).is_some())),
                 // CR 702.144a, 707.10: the member copies the spell.

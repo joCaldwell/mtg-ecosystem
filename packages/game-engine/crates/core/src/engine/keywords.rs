@@ -74,11 +74,10 @@ impl RulesTxn {
     #[inline]
     pub(crate) fn can_block(
         &self,
-        rules: &[combat::DeclarationRule],
-        blocker: ObjectId,
-        attacker: ObjectId,
+        blocker: &combat::Ruled,
+        attacker: &combat::Ruled,
     ) -> Result<bool, String> {
-        can_block(self, rules, blocker, attacker)
+        can_block(self, blocker, attacker)
     }
 
     // CR 702.13b, 702.28b, 702.31b, 702.36b, 702.118b: checked against the
@@ -175,24 +174,19 @@ fn targeting_characteristics<'a>(
 }
 fn can_block(
     txn: &RulesTxn,
-    rules: &[combat::DeclarationRule],
-    blocker: ObjectId,
-    attacker: ObjectId,
+    blocker_rules: &combat::Ruled,
+    attacker_rules: &combat::Ruled,
 ) -> Result<bool, String> {
+    let (blocker, attacker) = (blocker_rules.object, attacker_rules.object);
     let keywords = txn.current_keywords(attacker)?;
     Ok(
         !txn.protected_from(attacker, txn.color_layer(blocker)?.as_ref())?
-            && !txn.has_restriction(attacker, CreatureRestriction::CantBeBlocked)?
-            && !txn.creature_restrictions(blocker)?.any(|restriction| {
-                restriction == CreatureRestriction::CantAttackOrBlock
-                    || restriction == CreatureRestriction::CantBlock
-            })
             && (!keywords.contains(&KeywordAbility::Flying)
                 || txn.has_keyword(blocker, KeywordAbility::Flying)?
                 || txn.has_keyword(blocker, KeywordAbility::Reach)?)
             && !txn.landwalk_prevents_block(attacker, &keywords)
             && !txn.evasion_prevents_block(blocker, attacker, &keywords)?
-            && txn.block_rules_permit(rules, blocker, attacker)?,
+            && txn.block_rules_permit(blocker_rules, attacker_rules)?,
     )
 }
 fn evasion_prevents_block(

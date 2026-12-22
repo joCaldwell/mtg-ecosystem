@@ -145,6 +145,32 @@ pub struct Unmet {
     pub joint: bool,
 }
 
+/// CR 508.1c, 509.1b: a restriction a declaration breaks. Rows and candidates
+/// are the question's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Broken {
+    /// One creature is declared at more than `most` candidates.
+    Row {
+        row: u32,
+        most: u32,
+    },
+    /// The creature is declared with fewer than this many others.
+    Alone {
+        row: u32,
+        others: u32,
+    },
+    Fewer {
+        candidate: u32,
+        least: u32,
+    },
+    /// More than `most` creatures are declared at these candidates together,
+    /// or at all.
+    Together {
+        candidates: Option<Vec<u32>>,
+        most: u32,
+    },
+}
+
 fn check_combat_allocation(
     groups: &[CombatDistribution],
     lethal: &[CombatLethal],
@@ -220,6 +246,17 @@ impl<S: Space> Shape<S> {
                 lethal.iter().map(|g| g.met(amounts)).collect()
             }
             _ => vec![],
+        }
+    }
+
+    /// CR 508.1c, 509.1b: the first restriction a declaration breaks, in row
+    /// order.
+    pub fn broken_restriction(&self, answer: &Answer) -> Option<Broken> {
+        match (self, answer) {
+            (Self::Declare(problem), Answer::Pick { picks }) => {
+                crate::declare::broken(problem, picks)
+            }
+            _ => None,
         }
     }
 
