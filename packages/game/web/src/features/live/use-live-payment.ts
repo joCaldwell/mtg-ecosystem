@@ -283,13 +283,13 @@ export function useLivePayment({
     else if (produce?.tapped.length) reserveTaps([], []);
     else stage([]);
   };
-  const runPlan = (next: AutoPayRun, explicit: boolean) => {
+  const runPlan = (next: AutoPayRun, explicit: boolean, pressed = explicit) => {
     if (!pilot || revision === null || !ready) return;
     setNote(null);
     setRun(next);
     hostSent.current = hostKey;
     void exchange({ stops: hostStops, pay: { revision, token: next.token, ...(explicit && { plan: [...next.plan], taps: next.taps, ...(next.reserve && { reserve: next.reserve }) }) } }).then(
-      (result) => { if (!result) stopRun(next, 'Host unavailable'); else if (!result.paying) stopRun(next, 'Payment stopped'); });
+      (result) => { if (!result) stopRun(next, 'Host unavailable'); else if (!result.paying) stopRun(next, pressed ? 'Payment stopped' : 'Pay by hand'); });
   };
   const attempted = useRef('');
   useEffect(() => {

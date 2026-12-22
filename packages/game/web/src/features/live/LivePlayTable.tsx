@@ -321,8 +321,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   }
   // Whether `take` would change the answer: a held pick stays lit as chosen;
   // otherwise core's bounds, such as a slot at its max, must leave it room.
-  const takes = (options: readonly TableOption[]) => !asked || !pick || pick.single || openingAction
-    || options.some((option) => state.picks[option.slot]?.includes(option.index))
+  // `held` false asks it of a held pick too: one in a taken slot never changes.
+  const takes = (options: readonly TableOption[], held = true) => !asked || !pick || pick.single || openingAction
+    || (held && options.some((option) => state.picks[option.slot]?.includes(option.index)))
     || chooseTablePick(asked, state.picks, options, namedSlots(asked, explanation) ? state.armed : null) !== null;
 
   const autopilot = useLiveAutopilot({

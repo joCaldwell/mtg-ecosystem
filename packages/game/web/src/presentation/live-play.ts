@@ -244,6 +244,9 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const exerters = object.designations?.exerted?.map(name) ?? [], exerted = exerters.length ? exertedBadge(exerters) : null;
     const shown = facesOf(object, printed, images);
     const doors = roomDoors(object, printed);
+    // A card that plays as another says which it is, so two alike can be told apart (CR 707.2).
+    const own = object.zone.zone === 'battlefield' && object.copied_oracle_id && object.copied_oracle_id !== object.oracle_id && !object.token && !object.face_down
+      ? printed.cards.get(object.oracle_id)?.faces[0]?.name : undefined, copy = own ? `${own}, as a copy` : null;
     const covered = object.merged?.slice(1).map((part) => under(object, part)) ?? [];
     // The engine's quotes of abilities granted, or gained with a copy, are rules text: their costs draw as symbols.
     const rules = [...object.granted_abilities?.length ? grantLines(object) ?? [] : [],
@@ -262,6 +265,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const owned = object.zone.zone === 'battlefield' && object.owner !== object.controller;
     const lostQualities = object.keyword_changes?.lost_qualities ?? [];
     const facts = [
+      copy,
       object.designations?.monstrous ? MONSTROUS.label : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaded ? goaded.label : null,
@@ -312,6 +316,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       ...(doors ? { doors } : {}),
       counters: counters(object),
       marks: [
+        ...(copy ? [{ key: 'copy', short: 'Copy', label: copy }] : []),
         ...faceDownAbilityMarks(object.face_down_abilities),
         ...(object.designations?.monstrous ? [MONSTROUS] : []),
         ...(object.designations?.ring_bearer ? [RING_BEARER] : []),

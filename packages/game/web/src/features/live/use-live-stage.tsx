@@ -113,7 +113,7 @@ export function useLiveStage({
   // The cards an offer to cast is over open in the Gallery, however few.
   const pooled = useMemo(() => asked ? castPool(asked, explanation, (id) => reachable.has(id), (id) => !!cardAt(id)) : [], [asked, explanation, reachable, cards]);
   const galleryIds = useMemo(() => {
-    if (!pick || !asked || !request || asked.reason.reason === 'priority' || passing || forcing || pairing || sources || running) return [];
+    if (!(pick || pairing?.role === 'pair') || !asked || !request || asked.reason.reason === 'priority' || passing || forcing || sources || running) return [];
     const seen = new Set<string>(emptyLook(asked) ? libraryCards(view, (id) => !!cardAt(id)) : pooled);
     for (const c of asked.candidates) {
       const id = c.candidate === 'object' ? aliases.get(c.object) ?? c.object : null;
@@ -169,7 +169,8 @@ export function useLiveStage({
   const galleryOn = !!galleryShown;
   tileCopies.current = galleryOn ? galleryCopies : new Map();
   const galleryOpen = galleryOn && galleryAway !== requestKey;
-  const eligible = useMemo(() => new Set(pick?.options.flatMap((option) => option.handle ? [aliases.get(option.handle) ?? option.handle] : []) ?? []), [pick, aliases]);
+  const eligible = useMemo(() => new Set((pick?.options ?? pairing?.slots.flatMap((slot) => slot.allowed) ?? [])
+    .flatMap((option) => option.handle ? [aliases.get(option.handle) ?? option.handle] : [])), [pick, pairing, aliases]);
   const toggleGallery = () => setGalleryAway(galleryOpen ? requestKey : null);
   // The decision's Gallery stays mounted, hidden, under a browsed pile: Close
   // finds its search, filters and scroll as they were.
