@@ -859,6 +859,14 @@ impl RulesTxn {
         copiable_definition(self, object)
     }
 
+    /// The printed definition of a permanent that shows its own front face;
+    /// `None` when face-down status, a copy, a merge or a turn may change its
+    /// copiable values, and for a Room.
+    #[inline]
+    pub(super) fn printed_front(&self, live: &Object) -> Result<Option<&Definition>, String> {
+        printed_front(self, live)
+    }
+
     /// CR 709.3b–4: an identified split card has both halves' copiable
     /// characteristics everywhere except the stack.
     #[inline]
@@ -1519,18 +1527,24 @@ fn copiable_definition(
         // a card's printed face (`face_definition`).
         return Err(format!("{id:?} names no live object"));
     };
-    if live.face_down.is_none()
-        && live.copy.is_none()
-        && live.id.face == CardFace::Front
-        && live.transforms == 0
-        && txn.state.rules.copy_effects().is_empty()
-    {
-        let root = definition(txn, id.card)?;
-        if root.room.is_none() {
-            return Ok(root);
-        }
+    if let Some(printed) = printed_front(txn, live)? {
+        return Ok(printed);
     }
     copiable_values(txn, CopiableView::Live(id))?.current()
+}
+fn printed_front<'txn>(
+    txn: &'txn RulesTxn,
+    live: &Object,
+) -> Result<Option<&'txn Definition>, String> {
+    if live.face_down.is_some()
+        || live.copy.is_some()
+        || live.id.face != CardFace::Front
+        || live.transforms != 0
+        || !txn.state.rules.copy_effects().is_empty()
+    {
+        return Ok(None);
+    }
+    Ok(Some(definition(txn, live.id.card)?).filter(|printed| printed.room.is_none()))
 }
 /// CR 201.2, 707.2, 613.1a: an object's names are copiable values. Rules
 /// text compares the exact Oracle name: printings with another printed or
