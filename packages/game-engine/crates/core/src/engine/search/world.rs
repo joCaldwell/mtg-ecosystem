@@ -772,7 +772,7 @@ impl RootHandleMap {
         }
         let normalize_attachments = |observation: &mut Observation| {
             for object in &mut observation.view.objects {
-                object.attachments.sort_by(|a, b| a.0.cmp(&b.0));
+                object.attachments.sort();
             }
         };
         let mut expected = map.captured.clone();

@@ -17,7 +17,7 @@ fn card_choice(g: &mut Game, offered: &[u32], min: u32, max: u32) {
     let d = g.next_choice();
     assert!(d.player == PlayerId(0) && d.reason == Reason::ResolveCardChoice);
     let mut objs: Vec<_> = offered.iter().map(|&id| g.obj(id)).collect();
-    objs.sort_by_cached_key(|o| g.handle_for(d.player, *o).unwrap().0);
+    objs.sort_by_cached_key(|o| g.handle_for(d.player, *o).unwrap());
     assert_eq!(
         d.candidates,
         objs.into_iter()

@@ -738,12 +738,12 @@ impl Strategy<'_> {
                         // including self, so autonomous activations cannot cycle.
                         && self.def(o.values_oracle_id()).is_ok_and(|target|
                             !target.activated.iter().any(|a| contains_untap(&a.program)))
-                }).max_by_key(|o| (self.value(o), o.handle.0.as_str())).map(|o| o.handle.clone());
+                }).max_by_key(|o| (self.value(o), &o.handle)).map(|o| o.handle.clone());
             }
             return self.defensive_untap_target(v, d, p, t, candidates);
         }
         self.desirable_objects(v, d, p, t, candidates)
-            .max_by_key(|o| (self.value(o), o.handle.0.as_str()))
+            .max_by_key(|o| (self.value(o), &o.handle))
             .map(|o| o.handle.clone())
     }
     /// The objects `object_target` ranks for an ordinary target slot.
@@ -849,7 +849,7 @@ impl Strategy<'_> {
                     .is_yes()
                 })
             })
-            .max_by_key(|o| (self.value(o), o.handle.0.as_str()))
+            .max_by_key(|o| (self.value(o), &o.handle))
             .map(|o| o.handle.clone())
     }
     pub(super) fn player_target(
@@ -963,7 +963,7 @@ impl Strategy<'_> {
                                 .map(|(d, _)| d.characteristics.printed_mana_value())
                         })
                         .unwrap_or_default(),
-                    s.handle.clone().map(|h| h.0),
+                    s.handle.clone(),
                 )
             })
             .and_then(|s| s.handle.clone())
