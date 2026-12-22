@@ -7,12 +7,12 @@ use super::*;
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CombatProhibitionScope<T> {
+pub enum CombatScope<T> {
     Target { target: T },
     Matching { filter: Pred },
 }
 
-impl<T> CombatProhibitionScope<T> {
+impl<T> CombatScope<T> {
     /// CR 611.2a, 514.2, 800.4m: the durations a resolving combat
     /// restriction is admitted with. A named object's restriction lasts until
     /// cleanup or until its controller's next turn begins (detain, CR

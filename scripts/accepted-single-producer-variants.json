@@ -36,5 +36,6 @@
  {"variant": "ReplacedEvent::DrawCard", "item": "AMB-1"},
  {"variant": "ReplacedEvent::GainLife", "item": "AMB-1"},
  {"variant": "ReplacedEvent::PutCounters", "item": "AMB-1"},
- {"variant": "ReplacedEvent::ProduceMana", "item": "AMB-1"}
+ {"variant": "ReplacedEvent::ProduceMana", "item": "AMB-1"},
+ {"variant": "StaticRule::Designate", "item": "AMB-2"}
 ]

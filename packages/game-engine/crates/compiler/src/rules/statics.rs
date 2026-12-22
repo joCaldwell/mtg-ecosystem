@@ -2,9 +2,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{
-    ActivationBan, ActivationProhibition, Allowance, Change, CombatRequirement, Cond,
-    GrantedAbility, HandSizeChange, HistoryZone, PlayerAction, PlayerRestriction, Scope,
-    SpellAbilityGrant, SpellCostChange, StaticRule, UntapStepRule, ZoneExpr,
+    ActivationBan, ActivationProhibition, Allowance, Change, Cond, GrantedAbility, HandSizeChange,
+    HistoryZone, PlayerAction, PlayerRestriction, Scope, SpellAbilityGrant, SpellCostChange,
+    StaticRule, UntapStepRule, ZoneExpr,
 };
 
 mod cda;
@@ -30,7 +30,7 @@ pub(super) use cda::cda_value;
 pub(crate) use cda::{characteristic_pt, every_creature_type_cda};
 use cda::{count_set, every_creature_type};
 pub(crate) use combat::{
-    attack_defenders, declaration_cost, lacks_defender_to_attack, source_blocker_power,
+    attack_defenders, banned, declaration_cost, lacks_defender_to_attack, source_blocker_power,
 };
 use combat::{combat_rule, cost_contribution, declaration_limit, prohibition};
 use conditions::*;
@@ -309,7 +309,7 @@ pub(crate) fn lower_static(
                     Battlefield,
                     StaticRule::Combat {
                         affects: scope(&x.what, false)?,
-                        requirement: prohibition(&x.action)?,
+                        rules: prohibition(&x.action)?,
                     },
                     condition,
                 )

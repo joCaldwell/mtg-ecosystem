@@ -1279,8 +1279,8 @@ impl Node {
                 },
                 _ => return None,
             },
-            Verb::RestrictCombat {
-                affects: CombatProhibitionScope::Target { target },
+            Verb::SetCombatRules {
+                affects: CombatScope::Target { target },
                 ..
             } => one(target)?,
             Verb::InstallRule {

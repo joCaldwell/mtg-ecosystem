@@ -58,7 +58,7 @@ pub(super) fn check_face_statics(d: &Definition) -> Result<(), String> {
             || matches!(
                 &a.effect,
                 kir::StaticEffect::Rule {
-                    rule: kir::StaticRule::Block { .. },
+                    rule: kir::StaticRule::Combat { .. },
                     ..
                 }
             )

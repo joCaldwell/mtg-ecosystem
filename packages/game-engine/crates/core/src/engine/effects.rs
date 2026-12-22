@@ -78,10 +78,9 @@ pub struct VisiblePtDelta {
 }
 use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
-    Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatProhibitionScope, CombatRequirement,
-    Cond, EventChange, HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref,
-    ReplacedEvent, Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until,
-    Verb, ZoneExpr,
+    Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatRule, CombatScope, Cond, EventChange,
+    HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent, Scope,
+    SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb, ZoneExpr,
 };
 pub(in crate::engine) use statics::Holder;
 
@@ -259,12 +258,12 @@ impl ResolvedEffectKind {
             Self::ActivationProhibition { target, .. }
             | Self::UntapSkip { target, .. }
             | Self::Copy { target, .. }
-            | Self::CombatProhibition {
-                affects: CombatProhibitionScope::Target { target },
+            | Self::Combat {
+                affects: CombatScope::Target { target },
                 ..
             } => EffectObjects::One(*target),
-            Self::CombatProhibition {
-                affects: CombatProhibitionScope::Matching { .. },
+            Self::Combat {
+                affects: CombatScope::Matching { .. },
                 ..
             }
             | Self::AdditionalLandPlays { .. }
@@ -288,13 +287,13 @@ impl ResolvedEffectKind {
             Self::ActivationProhibition { target, .. }
             | Self::UntapSkip { target, .. }
             | Self::Copy { target, .. }
-            | Self::CombatProhibition {
-                affects: CombatProhibitionScope::Target { target },
+            | Self::Combat {
+                affects: CombatScope::Target { target },
                 ..
             } => EffectObjects::One(*target),
             Self::PlayPermission { .. }
-            | Self::CombatProhibition {
-                affects: CombatProhibitionScope::Matching { .. },
+            | Self::Combat {
+                affects: CombatScope::Matching { .. },
                 ..
             }
             | Self::AdditionalLandPlays { .. }
@@ -326,7 +325,7 @@ impl ResolvedEffectKind {
             Self::Replacement { .. } => self.shields(),
             Self::UntapSkip { target, .. } | Self::Copy { target, .. } => Some(*target),
             Self::Continuous { .. }
-            | Self::CombatProhibition { .. }
+            | Self::Combat { .. }
             | Self::AdditionalLandPlays { .. }
             | Self::PlayerRestriction { .. }
             | Self::PlayerKeywords { .. }
@@ -346,7 +345,7 @@ impl ResolvedEffectKind {
             Self::Replacement { .. } => matches!(verb, Verb::InstallReplacement { .. }),
             Self::PlayPermission { .. } => matches!(verb, Verb::GrantPlay { .. }),
             Self::AdditionalLandPlays { .. } => matches!(verb, Verb::AdditionalLandPlays { .. }),
-            Self::CombatProhibition { .. } => matches!(verb, Verb::RestrictCombat { .. }),
+            Self::Combat { .. } => matches!(verb, Verb::SetCombatRules { .. }),
             Self::PlayerRestriction { .. }
             | Self::PlayerKeywords { .. }
             | Self::MaximumHandSize { .. }
@@ -402,9 +401,11 @@ pub enum ResolvedEffectKind {
         target: ObjectId,
         values: CopiedValues,
     },
-    CombatProhibition {
-        affects: CombatProhibitionScope<ObjectId>,
-        restriction: CombatRequirement<PlayerId>,
+    /// CR 508.1c-d, 509.1b, 611.2c: combat rules in force on one captured
+    /// object, or on the current creatures of a class.
+    Combat {
+        affects: CombatScope<ObjectId>,
+        rules: Vec<CombatRule<combat::BoundPlayer>>,
     },
     AdditionalLandPlays {
         count: Quantity,
@@ -600,7 +601,7 @@ fn instruction_until(instruction: &Instruction) -> Until {
                     Verb::Continuous { until, .. }
                     | Verb::InstallReplacement { until, .. }
                     | Verb::InstallRule { until, .. }
-                    | Verb::RestrictCombat { until, .. }
+                    | Verb::SetCombatRules { until, .. }
                     | Verb::GrantPlay { until, .. },
                 ),
             ..
