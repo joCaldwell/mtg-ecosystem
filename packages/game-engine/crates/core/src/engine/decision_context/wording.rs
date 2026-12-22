@@ -161,6 +161,7 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
             Atom::Type { kind } => Some(kind_name(kind)),
             _ => None,
         });
+    let bare = noun;
     let noun = match (kinds.next(), kinds.next()) {
         (Some(kind), None) if noun == "card" => format!("{kind} card"),
         (Some(kind), None) => kind.into(),
@@ -173,7 +174,7 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
     if fits(&words) {
         words
     } else {
-        nouns::Noun::plain("permanent").between(min, max)
+        nouns::Noun::plain(bare).between(min, max)
     }
 }
 
