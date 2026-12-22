@@ -100,11 +100,27 @@ pub(in super::super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Fa
     peel_at(effects, "")
 }
 
+/// [`peel`] for a triggered ability's own sentences, whose X the block may
+/// cap (`capped_payment`).
+pub(in super::super) fn peel_triggered(
+    block: &ast::AbilityTriggered,
+) -> Result<Peeled<'_>, Failure> {
+    peel_capped(&block.effects, "", capped_payment(block))
+}
+
 /// [`peel`] for sentences at `root` in the block's tree: a quoted ability's
 /// sentences are read where the static's account certified them.
 pub(in super::super) fn peel_at<'e>(
     effects: &'e [ast::Sentence],
     root: &str,
+) -> Result<Peeled<'e>, Failure> {
+    peel_capped(effects, root, None)
+}
+
+fn peel_capped<'e>(
+    effects: &'e [ast::Sentence],
+    root: &str,
+    cap: Option<(usize, &'e ast::Amount)>,
 ) -> Result<Peeled<'e>, Failure> {
     let (effects, repeat) = repeat_tail(effects, root)?;
     if repeat.is_some() && effects.iter().any(|s| s.otherwise.is_some()) {
@@ -150,12 +166,17 @@ pub(in super::super) fn peel_at<'e>(
         if let Some((step, outcome, who)) =
             paid_sentence(sentence, printed.peek().map(|(_, next)| *next))
         {
-            // CR 107.3f: an X only the payment prints is the payer's
-            // choice, which the "If you do" sentence reads.
-            if pays_x(sentence, printed.peek().map(|(_, next)| *next)) {
+            // CR 107.3: the "If you do" sentence reads the payment's X.
+            if let Some(mut x) = pays_x(sentence, printed.peek().map(|(_, next)| *next)) {
+                if let Some((_, maximum)) = cap.filter(|(at, _)| *at == index) {
+                    x = PaymentX::Chosen {
+                        maximum: Some(maximum),
+                    };
+                }
                 crate::references::payment_binds_x(
                     format!("{root}/effects/{}", index + 1),
                     format!("{root}/effects/{index}/steps/0"),
+                    x,
                 );
             }
             payment = Some(Kind::Pays {
@@ -475,7 +496,7 @@ fn paid_sentence<'e>(
         condition_kind: None,
         condition_position: None,
         otherwise: None,
-        bindings: None,
+        bindings,
         after_conditional: None,
         steps,
     } = sentence
@@ -486,14 +507,27 @@ fn paid_sentence<'e>(
         return None;
     };
     let step = match step {
+        // CR 107.3: a printed maximum or definition of X is read only with
+        // the "If you do" sentence that reads X.
         ast::Effect::PayCost(pay)
             if pay.optional.is_some()
                 && step
-                    .first_unread_field(&["who", "optional", "decidedBy", "costs"])
-                    .is_none() =>
+                    .first_unread_field(&[
+                        "who",
+                        "optional",
+                        "decidedBy",
+                        "costs",
+                        "variableConstraints",
+                    ])
+                    .is_none()
+                && ((bindings.is_none() && pay.variable_constraints.is_none())
+                    || (outcome == Outcome::Performed
+                        && !reflexive
+                        && payment_x(sentence, pay).is_ok())) =>
         {
             PaymentStep::Pay(pay)
         }
+        _ if bindings.is_some() => return None,
         ast::Effect::Sacrifice(sacrifice)
             if !optional_named_sacrifice(sacrifice)
                 // CR 608.2c, 608.2h: a payment names no object, so "if you
@@ -572,11 +606,27 @@ pub(crate) fn reflexive_sacrifice(sentence: &ast::Sentence, next: &ast::Sentence
         )
 }
 
-/// CR 107.3f: `sentence` is an optional mana payment printing {X} that
-/// the "If you do" sentence `next` reads.
-pub(in super::super) fn pays_x(sentence: &ast::Sentence, next: Option<&ast::Sentence>) -> bool {
-    matches!(paid_sentence(sentence, next), Some((PaymentStep::Pay(pay), Outcome::Performed, _))
-        if reads_x(&pay.costs) && next.is_some_and(|next| !reflexive_reader(next)))
+/// CR 107.3: `sentence` is an optional payment of an X that the "If you
+/// do" sentence `next` reads, and what the sentence prints to fix it.
+pub(super) fn pays_x<'e>(
+    sentence: &'e ast::Sentence,
+    next: Option<&'e ast::Sentence>,
+) -> Option<PaymentX<&'e ast::Amount>> {
+    match paid_sentence(sentence, next)? {
+        (PaymentStep::Pay(pay), Outcome::Performed, _) if !reflexive_reader(next?) => {
+            payment_x(sentence, pay).ok()?
+        }
+        _ => None,
+    }
+}
+
+/// CR 107.3c: `sentence` is a payment of an X its own "where X is ..."
+/// defines, which the "If you do" sentence `next` reads.
+pub(in super::super) fn pays_defined_x(sentence: &ast::Sentence, next: &ast::Sentence) -> bool {
+    matches!(
+        pays_x(sentence, Some(next)),
+        Some(PaymentX::Defined { .. })
+    )
 }
 
 /// A sentence that is only "When you do, ...": a reflexive trigger whose

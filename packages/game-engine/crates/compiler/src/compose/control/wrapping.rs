@@ -164,7 +164,7 @@ impl Site<'_> {
                         return reject("decision_player");
                     }
                 }
-                let x = crate::references::payment_x_var(path);
+                let x = crate::references::bound_payment_x(path);
                 let payment = match step {
                     PaymentStep::Pay(pay) => {
                         self.implicit_payer(
@@ -177,8 +177,8 @@ impl Site<'_> {
                         }
                         sentence_payment(
                             &pay.costs,
-                            x.map(|id| kir::Amount::Var {
-                                of: kir::Ref::BoundVar { id },
+                            x.as_ref().map(|x| kir::Amount::Var {
+                                of: kir::Ref::BoundVar { id: x.var },
                             }),
                         )?
                     }

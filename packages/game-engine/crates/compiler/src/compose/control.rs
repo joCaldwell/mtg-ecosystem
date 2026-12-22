@@ -102,11 +102,13 @@ use instead::{Instead, instead, names_only_the_originals, names_result_of, refer
 pub(super) use optional::{keeps_objects, optional_or};
 use optional::{may_move, on_decline};
 pub(crate) use optional::{optional, with_decider};
-use payments::reads_x;
-pub(super) use payments::{payment, sentence_payment};
+use crate::references::PaymentX;
+use payments::{payment_x, reads_x};
+pub(super) use payments::{capped_payment, payment, sentence_payment, sole_payment_x};
 use peel::Repeat;
 pub(crate) use peel::{announced_decider, may_decider, reflexive_sacrifice};
-pub(super) use peel::{exile_payment, pays_x, peel, peel_at};
+use peel::pays_x;
+pub(super) use peel::{exile_payment, pays_defined_x, peel, peel_at, peel_triggered};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
