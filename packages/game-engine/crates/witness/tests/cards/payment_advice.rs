@@ -226,6 +226,12 @@ fn payment_advice_pays_what_it_names() {
     let heron = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
     let rite = record!("043f869d-b11c-4c0d-9591-2bf0df7bde55");
     let confluence = record!("d0ee5bdc-2b69-4b73-9a20-ffcc18783b29");
+    let doubled = [
+        record!("33de01e9-ce5a-42d4-afcb-343cd54a6d80"),
+        record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+        record!("3d960d33-623a-4415-ae00-f8cffbc15f5a"),
+    ];
     for (cards, board, steps, after) in [
         (
             &[
@@ -487,12 +493,20 @@ fn payment_advice_pays_what_it_names() {
         ),
         (
             // The Petal makes {W}, so the Caves' own {W} costs no life.
-            &[
-                record!("33de01e9-ce5a-42d4-afcb-343cd54a6d80"),
-                record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
-                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
-            ][..],
+            &doubled[..],
             "any; life 0=1; 0H Raise the Alarm; 0B Caves of Koilos; 0B Lotus Petal",
+            "cast 0",
+            "chk life 0=1",
+        ),
+        (
+            &doubled[..],
+            "any; life 0=2; 0H Raise the Alarm; 0B Caves of Koilos; 0B Lotus Petal; 1B Dictate of the Twin Gods",
+            "cast 0",
+            "chk life 0=2",
+        ),
+        (
+            &doubled[..],
+            "any; life 0=3; 0H Raise the Alarm; 0B Caves of Koilos; 0B Swamp; 1B Dictate of the Twin Gods",
             "cast 0",
             "chk life 0=1",
         ),
@@ -582,6 +596,11 @@ fn payment_advice_pays_what_it_names() {
         exec(&mut g, "cast 0; req");
         assert_no_advice(&g, PlayerId(0));
     }
+    // CR 614.1a: the Caves deal the doubled damage.
+    let board = "any; life 0=2; 0H Raise the Alarm; 0B Caves of Koilos; 0B Swamp; 1B Dictate of the Twin Gods";
+    let mut g = setup(&doubled, board);
+    exec(&mut g, "cast 0; req");
+    assert_no_advice(&g, PlayerId(0));
     let mut g = setup(
         &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836")],
         "any; 0H Treasure Cruise; 0B Island*8; 0G Forest",
