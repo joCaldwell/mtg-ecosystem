@@ -285,7 +285,8 @@ impl Walk<'_, '_> {
                 stat: Stat::Power | Stat::Toughness,
             } => self.set(set),
             // CR 607.2a, 607.3, 202.3: the total over the cards this object's
-            // linked ability exiled, which every seat sees.
+            // linked ability exiled. No printed card reads one it exiled face
+            // down, which has no characteristics (CR 406.3a).
             Amount::Total {
                 set: set @ SetExpr::LinkedExile { .. },
                 ..
