@@ -97,9 +97,9 @@ fn card_movement_eternal_witness_self_exile_and_ponder_scenarios() {
             "zone 3=E; zone 9=E; zone 0=G0",
         ),
         (
-            "a permanent goes fourth from the top of its owner's library (CR 401.7)",
+            "an artifact goes fourth from the top of its owner's library (CR 401.7)",
             &[LOST_TO_LEGEND],
-            "0H Lost to Legend; 1B Isamaru, Hound of Konda; 0B Plains*2; libs Island*5",
+            "0H Lost to Legend; 1B Sol Ring; 0B Plains*2; libs Island*5",
             "play 0 t=1 pay=2,3 check",
             "lib_order 1=9,10,11,1,12,13",
         ),
