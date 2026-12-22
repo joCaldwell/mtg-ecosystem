@@ -1091,9 +1091,9 @@ impl Walk<'_, '_, '_> {
         let cast = match self.ctx {
             CondCtx::Trigger(read) if query.window == HistoryWindow::CommittedCast => {
                 if !matches!(read.witness, TriggerEventWitness::SpellCast { .. })
-                    && let Some(identity) = query.paid_identity()
+                    && let Some(PaidOptions::Own(options)) = query.paid_options()
                 {
-                    return entry_paid_cost(self.txn, read, identity);
+                    return entry_paid_cost(self.txn, read, options);
                 }
                 witnessed_cast(self.txn, read.source, read.witness)
             }
@@ -1163,7 +1163,7 @@ fn source_bound(source: Option<&Characteristics>, value: &Amount) -> Option<Quan
 fn entry_paid_cost(
     txn: &RulesTxn,
     read: &TriggerRead<'_>,
-    identity: &str,
+    options: &[CastOptionKey],
 ) -> Result<Quantity, String> {
     if !matches!(read.witness, TriggerEventWitness::ZoneChange { change, .. } if change.successor == read.source)
     {
@@ -1171,12 +1171,12 @@ fn entry_paid_cost(
     }
     let count = if read.stage == TriggerStage::Resolution && txn.is_battlefield_object(read.source)
     {
-        history_query::payments(txn, txn.current(read.source)?, identity, None)?
+        history_query::payments(txn, txn.current(read.source)?, options, None)?
     } else {
         let at_match = (read.stage == TriggerStage::Match)
             .then_some(read.key)
             .flatten();
-        history_query::payments(txn, &read.last_known.restored_object(), identity, at_match)?
+        history_query::payments(txn, &read.last_known.restored_object(), options, at_match)?
     };
     Ok(Quantity::from(i64::from(count > Quantity::zero())))
 }

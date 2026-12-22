@@ -170,13 +170,7 @@ fn collect_linked(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
 fn collect_paid(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
     let window = json(&HistoryWindow::CommittedCast);
     if any_object(value, &|object| object.get("window") == Some(&window))
-        || has_form(
-            value,
-            "amount",
-            &Amount::CostPayments {
-                identity: String::new(),
-            },
-        )
+        || has_form(value, "amount", &Amount::CostPayments { options: vec![] })
         || has_form(
             value,
             "set",

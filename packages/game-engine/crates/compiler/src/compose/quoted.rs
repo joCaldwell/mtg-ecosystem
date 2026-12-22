@@ -381,7 +381,7 @@ fn quoted_trigger(
         index: site.block,
         typed: site.typed,
         context: Context::Triggered,
-        optional_placement: None,
+        optional_placement: false,
         vars: site.vars,
         trigger: None,
     };
@@ -424,7 +424,7 @@ pub(super) fn replaced_draw(
         index: site.block,
         typed: site.typed,
         context: Context::Triggered,
-        optional_placement: None,
+        optional_placement: false,
         vars: site.vars,
         trigger: None,
     };
@@ -452,7 +452,7 @@ pub(super) fn granted_keyword(
     let ast::GainedAbility::Keyword(g) = grant else {
         return Ok(None);
     };
-    if g.keyword.keyword == mtg_contracts::SQUAD_COST {
+    if g.keyword.keyword == "squad" {
         return Err(unsupported("keyword", "keyword:squad:external-grant"));
     }
     let ast::GainedAbilityKeyword {

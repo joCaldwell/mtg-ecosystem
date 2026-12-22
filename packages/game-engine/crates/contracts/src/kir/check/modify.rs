@@ -663,7 +663,7 @@ impl Walk<'_, '_> {
             targets: &[],
             event: event.as_ref(),
             in_combat: false,
-            linked_costs: &[],
+            cast_options: &[],
             linked_type: false,
             aura: false,
             granted: false,

@@ -72,8 +72,6 @@ impl Driver {
             restriction: None,
             cost: ActivationCost(vec![CostTerm::TapSource]),
             program: SpellProgram {
-                optional_additional_costs: vec![],
-                additional_costs: vec![],
                 timing: SpellTiming::Instant,
                 resolution: SpellResolution::Instructions,
                 functioning_zone: FunctioningZone::Stack,

@@ -48,7 +48,7 @@ fn entered_face_admitted(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
     Ok(matches!(
         root.layout,
         FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-    ) || root.transformed_cast_cost().is_some()
+    ) || root.transformed_cast().is_some()
         || txn.token_face_admitted(id))
 }
 

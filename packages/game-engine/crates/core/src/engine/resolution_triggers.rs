@@ -261,7 +261,7 @@ impl CreatorProgram {
         match entry.kind {
             StackKind::Spell => {
                 let program = txn.program_for(entry)?;
-                let alternate = txn.stack_definition(entry)?.alternative_spell.as_ref();
+                let alternate = alternative_program(txn.stack_definition(entry)?);
                 Ok(Self::Spell {
                     mode: entry.mode_mask,
                     alternate: alternate.is_some_and(|other| std::ptr::eq(program, other)),
@@ -335,7 +335,7 @@ impl CreatorProgram {
             Self::Spell {
                 mode: None,
                 alternate: true,
-            } => definition.alternative_spell.as_ref(),
+            } => alternative_program(definition),
             Self::Spell {
                 mode: Some(mask),
                 alternate: false,
@@ -943,15 +943,18 @@ fn register_resolution_trigger(
     txn.check_history_capacity()?;
     Ok(key)
 }
+/// CR 612: the program the face's announced alternative gives the spell.
+fn alternative_program(definition: &Definition) -> Option<&SpellProgram> {
+    definition.alternative()?.1.program()
+}
 /// CR 702.109a, 702.152a: the completion the resolved spell's paid
 /// alternative cost set up, read from the face it resolved as.
 fn permanent_completion(
     definition: &Definition,
 ) -> Result<&mtg_contracts::PermanentCompletion, String> {
     definition
-        .alternative_cost
-        .as_ref()
-        .and_then(|cost| cost.permanent_completion.as_ref())
+        .alternative()
+        .and_then(|(_, option)| option.completion.as_ref())
         .ok_or_else(|| "missing alternative-cost completion".into())
 }
 fn register_spell_departure(

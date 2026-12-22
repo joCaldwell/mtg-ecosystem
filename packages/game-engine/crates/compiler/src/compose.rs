@@ -22,6 +22,7 @@ mod alternate_spell;
 mod anchor_words;
 pub(crate) mod attached_player;
 mod block_account;
+pub(crate) mod cast_options;
 mod class;
 mod clauses;
 pub(crate) mod condition;
@@ -285,7 +286,7 @@ fn control_env<'a>(
     kir::Env {
         // Definition admission decides it, as for X.
         in_combat: true,
-        linked_costs: &[],
+        cast_options: &[],
         linked_type: true,
         // Definition admission decides it, as for X.
         aura: true,

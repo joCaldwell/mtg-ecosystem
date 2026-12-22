@@ -26,7 +26,7 @@ impl RulesTxn {
         player: PlayerId,
         source: &Characteristics,
         source_object: Option<ObjectId>,
-        selected: &[String],
+        selected: &[CastOptionKey],
         entry: Option<&StackInstance>,
     ) -> Result<bool, String> {
         modal_has_selection(self, modal, player, source, source_object, selected, entry)
@@ -105,22 +105,22 @@ impl RulesTxn {
     pub(super) fn modal_allows_optional_cost(
         &self,
         entry: &StackInstance,
-        identity: &str,
+        key: CastOptionKey,
     ) -> Result<bool, String> {
-        modal_allows_optional_cost(self, entry, identity)
+        modal_allows_optional_cost(self, entry, key)
     }
 }
 
 fn modal_allows_optional_cost(
     txn: &RulesTxn,
     entry: &StackInstance,
-    identity: &str,
+    key: CastOptionKey,
 ) -> Result<bool, String> {
     let Some(modal) = txn.modal_declaration(entry)? else {
         return Ok(true);
     };
     let source = txn.targeting_characteristics(entry)?;
-    let evidence = mode_condition(txn, modal, entry.controller, &[identity.to_owned()])?;
+    let evidence = mode_condition(txn, modal, entry.controller, &[key])?;
     legal_selections(
         txn,
         modal,
@@ -142,7 +142,7 @@ fn modal_has_selection(
     player: PlayerId,
     source: &Characteristics,
     source_object: Option<ObjectId>,
-    selected: &[String],
+    selected: &[CastOptionKey],
     entry: Option<&StackInstance>,
 ) -> Result<bool, String> {
     let evidence = mode_condition(txn, modal, player, selected)?;
@@ -201,7 +201,7 @@ fn mode_condition(
     txn: &RulesTxn,
     modal: &ModalSpell,
     player: PlayerId,
-    selected: &[String],
+    selected: &[CastOptionKey],
 ) -> Result<Option<ConditionEvidence>, String> {
     modal
         .conditional_count
@@ -210,9 +210,9 @@ fn mode_condition(
             mtg_contracts::ModalCountCondition::Board(condition) => {
                 txn.condition_evidence(&announcement_context(player), condition)
             }
-            mtg_contracts::ModalCountCondition::SelectedOptionalCost { optional_cost } => {
+            mtg_contracts::ModalCountCondition::ChosenOption { chosen_options } => {
                 Ok(ConditionEvidence {
-                    passed: selected.contains(optional_cost),
+                    passed: selected.iter().any(|key| chosen_options.contains(key)),
                     observed: vec![],
                 })
             }
@@ -655,7 +655,7 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
                         .is_some_and(|range| {
                             matches!(
                                 range.condition,
-                                mtg_contracts::ModalCountCondition::SelectedOptionalCost { .. }
+                                mtg_contracts::ModalCountCondition::ChosenOption { .. }
                             )
                         })
             }

@@ -269,8 +269,6 @@ impl SpellProgram {
     /// from and functioning on the stack, with no costs or targets yet.
     pub fn instructions(timing: SpellTiming) -> Self {
         Self {
-            optional_additional_costs: vec![],
-            additional_costs: vec![],
             timing,
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
@@ -292,7 +290,7 @@ impl SpellProgram {
             .with_targets([TargetSpec {
                 slot: 0,
                 mode: None,
-                selection_id: MUTATE_COST.into(),
+                selection_id: CastKeyword::Mutate.wire_name().into(),
                 chooser: Chooser::Controller,
                 stage: EvaluationStage::Announcement,
                 domain: TargetDomain::BattlefieldPermanent,
@@ -420,7 +418,7 @@ impl TriggeredAbility {
 
     /// CR 702.74a: "When this permanent enters, if its evoke cost was paid,
     /// its controller sacrifices it." The keyword line `block` prints it.
-    pub fn evoke_sacrifice(block: u32) -> Self {
+    pub fn evoke_sacrifice(block: u32, evoke: CastOptionKey) -> Self {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
             source_block: block,
@@ -439,7 +437,8 @@ impl TriggeredAbility {
             condition: TriggerCondition::Event {
                 pattern: kir::EventPattern::self_enters(),
                 intervening_if: Some(
-                    kir::HistoryQuery::paid_cost(EVOKE_COST).compare(kir::Cmp::AtLeast, 1.into()),
+                    kir::HistoryQuery::paid_cost(PaidOptions::Own(vec![evoke]))
+                        .compare(kir::Cmp::AtLeast, 1.into()),
                 ),
                 match_if: None,
                 once_each_turn: false,

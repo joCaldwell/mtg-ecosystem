@@ -216,7 +216,7 @@ pub(super) struct Site<'a> {
     pub typed: &'a ast::Ability,
     pub context: Context,
     /// The spell's one preceding optional placement declaration.
-    pub optional_placement: Option<&'a str>,
+    pub optional_placement: bool,
     /// The block's bound-variable ids.
     pub vars: &'a VarIds,
     /// A non-modal triggered block's lowered event and functioning zone,

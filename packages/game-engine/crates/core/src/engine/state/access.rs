@@ -5,7 +5,7 @@ use crate::engine::*;
 pub(in crate::engine) fn spell_program<'a>(
     definition: &'a Definition,
     mode_mask: Option<u8>,
-    costs: Option<&[String]>,
+    costs: Option<&[CastOptionKey]>,
 ) -> Result<&'a SpellProgram, String> {
     if let Some(mask) = mode_mask {
         return definition
@@ -14,10 +14,12 @@ pub(in crate::engine) fn spell_program<'a>(
             .and_then(|modal| modal.selections.get(&mask))
             .ok_or_else(|| "missing selected spell program".into());
     }
-    if let Some(alternate) = &definition.alternative_spell
-        && let Some(cost) = &definition.alternative_cost
-        && costs.is_some_and(|selected| selected.contains(&cost.identity))
-    {
+    if let Some(alternate) = costs.into_iter().flatten().find_map(|key| {
+        definition
+            .cast_option(*key)
+            .filter(|option| option.alternative())
+            .and_then(CastOption::program)
+    }) {
         return Ok(alternate);
     }
     definition

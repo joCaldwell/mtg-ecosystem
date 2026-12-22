@@ -2,7 +2,7 @@
 use super::nouns::{Noun, article, object_noun};
 use super::*;
 use mtg_contracts::{
-    CostCardZone, CostTerm, OptionalCostDeclaration,
+    CastKeyword, CastOption, CostCardZone, CostTerm,
     kir::{
         Amount, ChoiceBy, CounterSelection, EntryChoiceSpec, FaceDownEntry, KeywordAction,
         PlayAction, PlayCost, PlayerExpr, Ref, SelectionZone, ZoneExpr,
@@ -819,58 +819,46 @@ pub(in crate::engine::decision_context) fn cast_route(
     Some(match route {
         // CR 702.143a: foretelling is the hand action; the later cast is an
         // ordinary cast for the foretell cost.
-        Resolution | FaceDown | Permission | Ordinary | Foretell => return None,
+        Resolution
+        | FaceDown
+        | Permission
+        | Ordinary
+        | Opened(None | Some(CastKeyword::Foretell)) => {
+            return None;
+        }
         Aftermath => "Aftermath",
-        Retrace => "Retrace",
-        JumpStart => "Jump-start",
-        Escape => "Escape",
-        Disturb => "Disturb",
-        Flashback => "Flashback",
+        Opened(Some(keyword)) => keyword.label(false),
     })
 }
 
-pub(in crate::engine::decision_context) fn cost_name(
-    cost: &OptionalCostDeclaration,
-) -> Option<String> {
-    use mtg_contracts::*;
-    let name = match cost.identity.as_str() {
-        BUYBACK_COST => "Buyback",
-        KICKER_COST if cost.repeatable => "Multikicker",
-        KICKER_COST => "Kicker",
-        SQUAD_COST => "Squad",
-        OFFSPRING_COST => "Offspring",
-        REPLICATE_COST => "Replicate",
-        CASUALTY_COST => "Casualty",
-        EVOKE_COST => "Evoke",
-        DASH_COST => "Dash",
-        OVERLOAD_COST => "Overload",
-        MUTATE_COST => "Mutate",
-        SPECTACLE_COST => "Spectacle",
-        DISTURB_COST => "Disturb",
-        _ if cost.terms.is_empty() => "Cast for free",
-        _ if cost.mana_only().is_some() => {
-            if cost.identity == PRINTED_ALTERNATIVE_COST {
-                "Alternative cost"
-            } else {
-                "Additional cost"
-            }
-        }
-        _ => {
-            let mut words = term_words(&cost.terms)?;
-            let (_, rest) = words.split_first_mut()?;
-            for word in rest {
-                word.get_mut(..1)?.make_ascii_lowercase();
-            }
-            return Some(words.join(", "));
-        }
-    };
-    // CR 601.2b: the mana shows beside the label, so name what else it takes.
-    let words = term_words(&cost.terms)?;
-    Some(if words.is_empty() {
-        name.into()
-    } else {
-        format!("{name} — {}", words.join(", "))
-    })
+/// What a cast offer says it takes beside mana. Retrace and escape name it by
+/// their own word.
+pub(in crate::engine::decision_context) fn offered_terms(
+    route: costs::CastRoute,
+    terms: &[CostTerm],
+) -> Vec<String> {
+    use CastKeyword::{Escape, Retrace};
+    match route {
+        costs::CastRoute::Opened(Some(Retrace | Escape)) => vec![],
+        _ => term_words(terms).unwrap_or_default(),
+    }
+}
+
+/// CR 601.2b: the mana shows beside the label, so name what else it takes.
+pub(in crate::engine::decision_context) fn cost_name(option: &CastOption) -> Option<String> {
+    let mut words = term_words(&option.fixed_terms())?;
+    if !option.label.is_empty() {
+        return Some(if words.is_empty() {
+            option.label.clone()
+        } else {
+            format!("{} — {}", option.label, words.join(", "))
+        });
+    }
+    let (_, rest) = words.split_first_mut()?;
+    for word in rest {
+        word.get_mut(..1)?.make_ascii_lowercase();
+    }
+    Some(words.join(", "))
 }
 
 /// CR 601.2f: nonmana terms in payment text order, each usable as a separate label.

@@ -89,18 +89,14 @@ impl Walk<'_, '_> {
         }
         match amount {
             Amount::Fixed { .. } => Ok(()),
-            Amount::CostPayments { identity } => {
+            Amount::CostPayments { options } => {
                 self.reads_links = true;
                 if self.scan
                     || (!self.env.granted
                         && self.env.context != Context::Spell
                         && (self.env.source_zone == FunctioningZone::Battlefield
                             || self.env.event.is_some_and(EventPattern::casts_source))
-                        && self
-                            .env
-                            .linked_costs
-                            .iter()
-                            .any(|cost| cost.repeatable && cost.identity == *identity))
+                        && counts_repeatable(self.env.cast_options, options))
                 {
                     Ok(())
                 } else {

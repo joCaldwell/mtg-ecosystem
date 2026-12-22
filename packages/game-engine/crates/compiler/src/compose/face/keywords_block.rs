@@ -37,15 +37,8 @@ pub(super) fn lower_keywords_block(
         ));
     }
     // CR 702.157b: instances need independent declaration keys.
-    if keywords
-        .iter()
-        .filter(|k| k.keyword == mtg_contracts::SQUAD_COST)
-        .count()
-        + usize::from(definition.spell.as_ref().is_some_and(|p| {
-            p.optional_additional_costs
-                .iter()
-                .any(|cost| cost.identity == mtg_contracts::SQUAD_COST)
-        }))
+    if keywords.iter().filter(|k| k.keyword == "squad").count()
+        + usize::from(cast_options::has_keyword(definition, CastKeyword::Squad))
         > 1
     {
         return Err(unsupported("keyword", "keyword:squad:multiple-instances"));
@@ -86,38 +79,26 @@ pub(super) fn lower_keywords_block(
             *has_mode_cost = true;
             return Ok(());
         }
-        [one] if one.keyword == mtg_contracts::OVERLOAD_COST => {
-            if !face.spell_kind || definition.alternative_cost.is_some() {
-                return Err(unsupported("keyword", "keyword:overload:source"));
-            }
-            definition.alternative_cost = Some(keywords::overload(one, label, text)?);
-            return Ok(());
-        }
-        [one] if one.keyword == mtg_contracts::MUTATE_COST => {
-            if definition.characteristics.kind != CardKind::Creature
-                || definition.alternative_cost.is_some()
-            {
-                return Err(unsupported("keyword", "keyword:mutate:source"));
-            }
-            definition.alternative_cost = Some(keywords::mutate(one, label, text)?);
-            return Ok(());
-        }
         [one]
             if matches!(
                 one.keyword.as_str(),
-                mtg_contracts::SPECTACLE_COST | mtg_contracts::DISTURB_COST
+                "overload" | "mutate" | "spectacle" | "disturb"
             ) =>
         {
-            if definition.alternative_cost.is_some()
-                || (one.keyword == mtg_contracts::DISTURB_COST
-                    && (face.card_source.layout != FaceLayout::Transforming || face.part != 0))
-            {
+            let source = match one.keyword.as_str() {
+                "overload" => face.spell_kind,
+                "mutate" => definition.characteristics.kind == CardKind::Creature,
+                "disturb" => face.card_source.layout == FaceLayout::Transforming && face.part == 0,
+                _ => true,
+            };
+            if !source || cast_options::has_alternative(definition) {
                 return Err(unsupported(
                     "keyword",
                     format!("keyword:{}:source", one.keyword),
                 ));
             }
-            definition.alternative_cost = Some(keywords::alternative_mana(one, label, text)?);
+            let option = keywords::alternative_mana(one, text)?;
+            definition.cast_options.push(option);
             return Ok(());
         }
         // CR 702.114a and 604.3: devoid applies in every zone.
@@ -246,80 +227,68 @@ fn lower_casting_keyword(
             });
             labels.statics.push(label);
         }
-        "kicker" | "multikicker" | "squad" | "offspring" | "replicate" | "casualty" => {
-            let declaration = keywords::linked_cost(one, label, line)?;
-            let on_entry = matches!(
-                declaration.identity.as_str(),
-                mtg_contracts::SQUAD_COST | mtg_contracts::OFFSPRING_COST
-            );
-            let trigger = match declaration.identity.as_str() {
-                _ if on_entry => Some(keywords::paid_tokens(&declaration)),
-                mtg_contracts::REPLICATE_COST | mtg_contracts::CASUALTY_COST => {
-                    Some(keywords::paid_copies(&declaration))
+        "kicker" | "multikicker" | "squad" | "offspring" | "replicate" | "casualty" | "buyback" => {
+            let (keyword, option) = keywords::optional_cost(one, line)?;
+            let source = match keyword {
+                CastKeyword::Squad | CastKeyword::Offspring => !spell_kind,
+                CastKeyword::Buyback => spell_kind,
+                _ => true,
+            };
+            if !source
+                || definition.spell.is_none()
+                || cast_options::has_keyword(definition, keyword)
+            {
+                return Err(unsupported(
+                    "keyword",
+                    format!("keyword:{}:source", keyword.wire_name()),
+                ));
+            }
+            let trigger = match keyword {
+                CastKeyword::Squad | CastKeyword::Offspring => {
+                    Some(keywords::paid_tokens(keyword, &option, label))
+                }
+                CastKeyword::Replicate | CastKeyword::Casualty => {
+                    Some(keywords::paid_copies(keyword, &option, label))
                 }
                 _ => None,
             };
-            let spell = definition
-                .spell
-                .as_mut()
-                .filter(|s| {
-                    !(on_entry && spell_kind
-                        || s.optional_additional_costs
-                            .iter()
-                            .any(|c| c.identity == declaration.identity))
-                })
-                .ok_or_else(|| {
-                    unsupported(
-                        "keyword",
-                        format!("keyword:{}:source", declaration.identity),
-                    )
-                })?;
-            spell.optional_additional_costs.push(declaration);
+            definition.cast_options.push(option);
             if let Some(trigger) = trigger {
                 definition.triggered.push(trigger);
                 labels.triggered.push(label);
             }
         }
-        // CR 702.27a: buyback uses the same announcement as kicker.
-        mtg_contracts::BUYBACK_COST => {
-            let spell = definition
-                .spell
-                .as_mut()
-                .filter(|s| {
-                    spell_kind
-                        && !s
-                            .optional_additional_costs
-                            .iter()
-                            .any(|c| c.identity == mtg_contracts::BUYBACK_COST)
-                })
-                .ok_or_else(|| unsupported("keyword", "keyword:buyback:source"))?;
-            spell
-                .optional_additional_costs
-                .push(keywords::buyback(one, label, line)?);
-        }
         // CR 702.74a: evoke is an alternative cost of a
         // permanent spell plus the entering sacrifice trigger.
-        mtg_contracts::EVOKE_COST => {
-            if spell_kind || definition.spell.is_none() || definition.alternative_cost.is_some() {
+        "evoke" => {
+            let keys = cast_options::own(CastKeyword::Evoke);
+            let ([key], false, Some(_), false) = (
+                keys.as_slice(),
+                spell_kind,
+                &definition.spell,
+                cast_options::has_alternative(definition),
+            ) else {
                 return Err(unsupported("keyword", "keyword:evoke:source"));
-            }
-            definition.alternative_cost = Some(keywords::evoke(one, label, line)?);
+            };
+            definition.cast_options.push(keywords::evoke(one, line)?);
             definition
                 .triggered
-                .push(TriggeredAbility::evoke_sacrifice(label));
+                .push(TriggeredAbility::evoke_sacrifice(label, *key));
             labels.triggered.push(label);
         }
         // CR 702.109a: dash is an alternative cost of a
         // creature spell with a captured end-step return.
-        mtg_contracts::DASH_COST => {
+        "dash" => {
             if spell_kind
                 || definition.spell.is_none()
-                || definition.alternative_cost.is_some()
+                || cast_options::has_alternative(definition)
                 || definition.characteristics.kind != CardKind::Creature
             {
                 return Err(unsupported("keyword", "keyword:dash:source"));
             }
-            definition.alternative_cost = Some(keywords::dash(one, label, text)?);
+            definition
+                .cast_options
+                .push(keywords::dash(one, label, text)?);
         }
         // CR 702.138a: escape casts the card from its owner's
         // graveyard for an alternative cost.
@@ -327,7 +296,7 @@ fn lower_casting_keyword(
             if definition.spell.is_none() || definition.can_cast_from_graveyard() {
                 return Err(unsupported("keyword", "keyword:escape:source"));
             }
-            definition.escape = Some(keywords::escape(one, text)?);
+            definition.cast_options.push(keywords::escape(one, text)?);
         }
         // CR 702.88a, c: rebound exiles an instant or sorcery
         // cast from hand as it resolves and casts it free at
@@ -375,7 +344,7 @@ fn lower_casting_keyword(
             {
                 return Err(unsupported("keyword", "keyword:aftermath:source"));
             }
-            definition.aftermath = true;
+            definition.only_from_graveyard = true;
         }
         // CR 702.81a: retrace lets an instant or sorcery be
         // cast from its owner's graveyard for a land discard.
@@ -383,7 +352,12 @@ fn lower_casting_keyword(
             if !spell_kind || definition.can_cast_from_graveyard() {
                 return Err(unsupported("keyword", "keyword:retrace:source"));
             }
-            definition.retrace = true;
+            let land = Pred(vec![Atom::Type {
+                kind: CardKind::Land,
+            }]);
+            definition
+                .cast_options
+                .push(keywords::discard_to_cast(CastKeyword::Retrace, land));
         }
         // CR 702.133a: discard a card as an additional cost
         // on the graveyard route; exile it on stack departure.
@@ -391,15 +365,9 @@ fn lower_casting_keyword(
             if !spell_kind || definition.can_cast_from_graveyard() || text != "Jump-start" {
                 return Err(unsupported("keyword", "keyword:jump-start:source"));
             }
-            definition.graveyard_costs.push(CostTerm::Object {
-                cost: ObjectCost::Chosen(ChosenObjectCost {
-                    action: ChosenCostAction::Discard,
-                    filter: Pred::default(),
-                    count: CostQuantity::fixed(1),
-                    minimum_power: None,
-                    another: false,
-                }),
-            });
+            let mut option = keywords::discard_to_cast(CastKeyword::JumpStart, Pred::default());
+            option.then = Some(CastDeparture::Exile);
+            definition.cast_options.push(option);
         }
         // CR 702.34a: flashback is an instant's or sorcery's
         // alternative cost from its owner's graveyard.
@@ -407,9 +375,9 @@ fn lower_casting_keyword(
             if !spell_kind || definition.can_cast_from_graveyard() {
                 return Err(unsupported("keyword", "keyword:flashback:source"));
             }
-            let (mana, payment) = keywords::flashback(one, line)?;
-            definition.flashback = Some(mana);
-            definition.graveyard_costs.extend(payment);
+            definition
+                .cast_options
+                .push(keywords::flashback(one, line)?);
         }
         // CR 702.143a: foretell exiles this card from its
         // owner's hand as a special action, to be cast later.
@@ -417,7 +385,9 @@ fn lower_casting_keyword(
             if definition.spell.is_none() {
                 return Err(unsupported("keyword", "keyword:foretell:source"));
             }
-            definition.hand_exile = Some(keywords::foretell(one, text)?);
+            let (action, option) = keywords::foretell(one, text)?;
+            definition.hand_exile = Some(action);
+            definition.cast_options.push(option);
         }
         // CR 702.62a: suspend exiles this card from its
         // owner's hand; its triggers function in exile.

@@ -184,7 +184,7 @@ pub(super) fn pilot_amount_relative(
                 return Err(operand("amount", "unlinked-kicker-count"));
             }
             Ok(Amount::CostPayments {
-                identity: mtg_contracts::KICKER_COST.into(),
+                options: crate::compose::cast_options::own(CastKeyword::Kicker),
             })
         }
         // CR 702.140d: the ability's own permanent, merged once per mutation.

@@ -789,7 +789,7 @@ pub(super) fn frame_history(
 fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Quantity, String> {
     match amount {
         Amount::Fixed { value } => Ok(value.clone()),
-        Amount::CostPayments { identity } => {
+        Amount::CostPayments { options } => {
             let entry = txn.entry(frame.stack_id)?;
             // CR 702.56a: the spell's own cast; any other source reads its own.
             if let StackKind::Triggered {
@@ -798,15 +798,15 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             } = &entry.kind
                 && entry.source == Some(cast.spell.object)
             {
-                return history_query::cast_payments(txn, cast.stack_id, identity);
+                return history_query::cast_payments(txn, cast.stack_id, options);
             }
             // CR 601.2b-c: a spell on the stack keeps its own announcement.
             if entry.kind.is_spell() {
                 let paid = entry.selected_additional_costs.as_deref();
-                return history_query::times_paid(paid.unwrap_or_default(), identity);
+                return history_query::times_paid(paid.unwrap_or_default(), options);
             }
             let source = txn.source_facts(entry)?;
-            history_query::payments(txn, &source.restored_object(), identity, None)
+            history_query::payments(txn, &source.restored_object(), options, None)
         }
         Amount::Mutations {} => {
             let source = txn.source_facts(txn.entry(frame.stack_id)?)?;

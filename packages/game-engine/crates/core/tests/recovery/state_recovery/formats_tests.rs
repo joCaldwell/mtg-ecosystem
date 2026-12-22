@@ -2,7 +2,9 @@
 //! as generated `crates/core/formats/*.shape` files.
 //! Observation's wire is the SDK schema snapshot (`sdk_schema_export`).
 use super::*;
-use mtg_contracts::{ModeCost, canonical};
+use mtg_contracts::{
+    CastDeparture, CastForm, CastKeyword, CastOption, CastRole, CastZone, ModeCost, canonical,
+};
 use mtg_core::testkit::formats::*;
 use serde_json::{Value, json};
 
@@ -516,9 +518,21 @@ fn suspended_cast_order() -> Game {
     let mut cat = qty_repl_cat();
     let sac = r#"{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":{"fixed":"1"},"another":false}}"#;
     patch_def(&mut cat, "Unsummon", |s| {
-        s.flashback = Some(s.characteristics.mana_cost.clone());
-        s.graveyard_costs = vec![CostTerm::PayLife { amount: 3.into() }];
-        s.spell.as_mut().unwrap().additional_costs = vec![j(sac)];
+        let mut extra = CastOption::new(
+            None,
+            CastRole::Extra {
+                required: true,
+                repeat: false,
+            },
+        );
+        extra.terms = vec![j(sac)];
+        let mut flashback = CastOption::new(Some(CastKeyword::Flashback), CastRole::Instead);
+        flashback.mana = Some(s.characteristics.mana_cost.clone());
+        flashback.terms = vec![j(r#"{"term":"pay_life","amount":{"fixed":"3"}}"#)];
+        flashback.opens = vec![CastZone::Graveyard];
+        flashback.usable_from = flashback.opens.clone();
+        flashback.then = Some(CastDeparture::Exile);
+        s.cast_options = vec![extra, flashback];
     });
     let gy = Zone::Graveyard { owner: PlayerId(0) };
     let bf = "0:Grizzly Bears;1:Grizzly Bears;0:Island;0:Darksteel Relic;0:Forest";
@@ -1164,10 +1178,8 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     push_r(&mut out, g);
 
     // Repeatable kicker + targetless overload + dash permanent completion
-    let kick = r#"{"identity":"kicker","source_block":0,"terms":[{"term":"mana","cost":{"generic":"1","colored":[]}}],"repeatable":true}"#;
-    let cat = edit_sp(B, "Grizzly Bears", |p| {
-        p.optional_additional_costs.push(j(kick))
-    });
+    let kick = r#"{"keyword":"kicker","label":"Kicker","role":{"extra":{"repeat":true}},"mana":{"generic":"1","colored":[]}}"#;
+    let cat = edit_def(B, "Grizzly Bears", |b| b.cast_options.push(j(kick)));
     let mut g = g4(cat, "Grizzly Bears", "", "Forest");
     Driver::cast(&mut g, CardId(0));
     let d = g.req();
@@ -1182,11 +1194,13 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     out.push(g);
 
     let ov_i = r#"[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"filter":[{"atom":"type","kind":"creature"}],"set":"matching","zone":{"zone":"battlefield"}}}},"op":"kernel","source_block":0}]"#;
-    let ov_c = r#"{"identity":"overload","source_block":0,"terms":[{"cost":{"colored":["U"],"generic":"2"},"term":"mana"}]}"#;
     let cat = edit_def(B, "Unsummon", |s| {
         let mut alt = s.spell.clone().unwrap();
         (alt.targets, alt.instructions) = (vec![], j(ov_i));
-        (s.alternative_spell, s.alternative_cost) = (Some(alt), Some(j(ov_c)));
+        let mut overload = CastOption::new(Some(CastKeyword::Overload), CastRole::Instead);
+        overload.mana = Some(j(r#"{"generic":"2","colored":["U"]}"#));
+        overload.becomes = Some(CastForm::Program(Box::new(alt)));
+        s.cast_options.push(overload);
     });
     let mut g = g4(cat, "Unsummon", "", "Island");
     Driver::cast(&mut g, CardId(0));
@@ -1194,8 +1208,8 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert!(matches!(g.req().reason, Reason::Mana { .. }));
     push_r(&mut out, g);
 
-    let dash = r#"{"identity":"dash","permanent_completion":{"delayed":{"delayed":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"captured"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"grant_haste":true},"source_block":0,"terms":[{"cost":{"colored":["G"],"generic":"0"},"term":"mana"}]}"#;
-    let cat = edit_def(B, "Grizzly Bears", |b| b.alternative_cost = Some(j(dash)));
+    let dash = r#"{"keyword":"dash","label":"Dash","role":"instead","usable_from":["hand","command"],"mana":{"generic":"0","colored":["G"]},"completion":{"delayed":{"delayed":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"captured"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"grant_haste":true}}"#;
+    let cat = edit_def(B, "Grizzly Bears", |b| b.cast_options.push(j(dash)));
     let mut g = g4(cat, "Grizzly Bears", "0:Forest", "Island");
     Driver::cast(&mut g, CardId(0));
     ans(&mut g, pass_pick());
@@ -1615,7 +1629,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let receipt = json!(history_query::CompletionCosts {
         oracle_id: oracle_id(&lg.prepared.catalog, "Darksteel Relic").to_owned(),
         face: mtg_contracts::CardFace::Front,
-        selected: vec![mtg_contracts::KICKER_COST.into()],
+        selected: vec![mtg_contracts::CastOptionKey::Printed(0)],
     });
     facts.insert("completion_costs".into(), receipt.clone());
     ls["state"]["objects"]["0"]["completion_costs"] = receipt;

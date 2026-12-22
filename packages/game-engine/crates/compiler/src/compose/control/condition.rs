@@ -615,9 +615,10 @@ impl Site<'_> {
             C::Variant28(_)
                 if self.context == Context::Spell
                     && crate::compose::costs::this_spell_cost_paid(condition)
-                    && let Some(identity) = self.optional_placement =>
+                    && self.optional_placement =>
             {
-                kir::HistoryQuery::paid_cost(identity).compare(kir::Cmp::AtLeast, Quantity::from(1))
+                kir::HistoryQuery::paid_cost(PaidOptions::Own(cast_options::own_sentence()))
+                    .compare(kir::Cmp::AtLeast, Quantity::from(1))
             }
             _ => return Ok(None),
         }))

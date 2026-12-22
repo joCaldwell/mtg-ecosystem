@@ -593,7 +593,7 @@ pub struct StackInstance {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_colors: Vec<HybridPayment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected_additional_costs: Option<Vec<String>>,
+    pub selected_additional_costs: Option<Vec<CastOptionKey>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<Quantity>,
     /// CR 601.2d, 608.2d: the announced share of each bound target, in

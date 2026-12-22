@@ -89,8 +89,6 @@ impl RuleTriggeredAbility {
 
 fn program(node: Node) -> SpellProgram {
     SpellProgram {
-        optional_additional_costs: vec![],
-        additional_costs: vec![],
         timing: SpellTiming::Instant,
         resolution: SpellResolution::Instructions,
         functioning_zone: FunctioningZone::Stack,

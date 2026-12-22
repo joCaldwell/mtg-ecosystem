@@ -1,6 +1,5 @@
 //! CR 118.9, 601.2b: a spell's own printed alternative cost, the one
-//! [`Definition::alternative_cost`] declaration a keyword would otherwise
-//! fill. "If [condition], you may cast this spell without paying its mana
+//! [`CastOption`] a keyword would otherwise fill. "If [condition], you may cast this spell without paying its mana
 //! cost" pays nothing in place of the mana cost; "[If condition,] you may
 //! [costs] rather than pay this spell's mana cost" pays the printed cost
 //! terms instead. The printed condition is read once, as the caster
@@ -15,13 +14,26 @@ fn reject(what: &str) -> Failure {
 }
 
 /// `Some` when `effect` is this spell's own printed alternative cost.
-pub(super) fn lower(
-    effect: &ast::StaticEffect,
-    block: u32,
-) -> Option<Result<OptionalCostDeclaration, Failure>> {
+pub(super) fn lower(effect: &ast::StaticEffect) -> Option<Result<CastOption, Failure>> {
     if let ast::StaticEffect::AlternativeCost(cost) = effect {
-        return Some(rather_than_mana_cost(cost, block));
+        return Some(rather_than_mana_cost(cost));
     }
+    own_play_permission(effect)
+        .map(|(permission, alternative)| without_mana_cost(permission, alternative))
+}
+
+/// Whether [`lower`] reads `effect`.
+pub(super) fn declared(effect: &ast::StaticEffect) -> bool {
+    matches!(effect, ast::StaticEffect::AlternativeCost(_)) || own_play_permission(effect).is_some()
+}
+
+/// "You may cast this spell [for an alternative cost]."
+fn own_play_permission(
+    effect: &ast::StaticEffect,
+) -> Option<(
+    &ast::CardPlayInstruction,
+    &ast::CardPlayInstructionAlternativeCost,
+)> {
     let ast::StaticEffect::PlayPermission(permission) = effect else {
         return None;
     };
@@ -33,21 +45,28 @@ pub(super) fn lower(
     else {
         return None;
     };
-    if !matches!(&**what, ast::ObjectRef::This(this) if this.noun == "spell") {
-        return None;
-    }
-    Some(without_mana_cost(
-        &permission.permission,
-        alternative,
-        block,
-    ))
+    matches!(&**what, ast::ObjectRef::This(this) if this.noun == "spell")
+        .then_some((&permission.permission, alternative))
+}
+
+/// CR 118.9: the option in a hand or command zone cast, its terms already
+/// the engine's, with its printed condition.
+fn option(terms: &[CostTerm], when: Option<kir::Cond>) -> CastOption {
+    let mut option = keywords::cast_option(None, CastRole::Instead, terms);
+    option.label = match (&option.mana, option.terms.as_slice()) {
+        (None, []) => "Cast for free".into(),
+        (Some(_), []) => "Alternative cost".into(),
+        _ => String::new(),
+    };
+    option.usable_from = keywords::announced_zones();
+    option.when = when;
+    option
 }
 
 fn without_mana_cost(
     permission: &ast::CardPlayInstruction,
     alternative: &ast::CardPlayInstructionAlternativeCost,
-    block: u32,
-) -> Result<OptionalCostDeclaration, Failure> {
+) -> Result<CastOption, Failure> {
     let ast::CardPlayInstruction {
         who,
         action: ast::CardPlayInstructionAction::Cast,
@@ -77,27 +96,18 @@ fn without_mana_cost(
     let ast::CardPlayInstructionAlternativeCost::WithoutManaCost(_) = alternative else {
         return Err(reject("cost"));
     };
-    Ok(OptionalCostDeclaration {
-        identity: mtg_contracts::PRINTED_ALTERNATIVE_COST.into(),
-        source_block: block,
-        terms: vec![],
-        repeatable: false,
-        permanent_completion: None,
-        condition: condition
-            .as_deref()
-            .map(|clause| announced(clause, "/permission/condition"))
-            .transpose()?,
-    })
+    let when = condition
+        .as_deref()
+        .map(|clause| announced(clause, "/permission/condition"))
+        .transpose()?;
+    Ok(option(&[], when))
 }
 
 /// CR 118.9, 601.2f-h: "[If condition,] you may [costs] rather than pay this
 /// spell's mana cost." The terms are the engine's cost terms; the spell is
 /// on the stack while they are paid (CR 601.2a), so it is never its own
 /// chosen object.
-fn rather_than_mana_cost(
-    cost: &ast::StaticEffectAlternativeCost,
-    block: u32,
-) -> Result<OptionalCostDeclaration, Failure> {
+fn rather_than_mana_cost(cost: &ast::StaticEffectAlternativeCost) -> Result<CastOption, Failure> {
     let ast::StaticEffectAlternativeCost {
         who,
         spells,
@@ -131,17 +141,11 @@ fn rather_than_mana_cost(
     {
         return Err(reject("cost"));
     }
-    Ok(OptionalCostDeclaration {
-        identity: mtg_contracts::PRINTED_ALTERNATIVE_COST.into(),
-        source_block: block,
-        terms: terms.0,
-        repeatable: false,
-        permanent_completion: None,
-        condition: condition
-            .as_deref()
-            .map(|clause| announced(clause, "/condition"))
-            .transpose()?,
-    })
+    let when = condition
+        .as_deref()
+        .map(|clause| announced(clause, "/condition"))
+        .transpose()?;
+    Ok(option(&terms.0, when))
 }
 
 /// CR 601.2b, 903.3d: the printed condition, read for the caster as they
