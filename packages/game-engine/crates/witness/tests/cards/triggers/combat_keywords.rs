@@ -45,8 +45,16 @@ fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals()
         // CR 603.2: each push reads its event as that seat's stack row does.
         let view = g.observe_seat(player as u8).view;
         for e in seat {
-            if let Pushed { handle, event_reads, .. } = e {
-                let row = view.stack.iter().find(|r| r.handle.as_ref() == Some(handle));
+            if let Pushed {
+                handle,
+                event_reads,
+                ..
+            } = e
+            {
+                let row = view
+                    .stack
+                    .iter()
+                    .find(|r| r.handle.as_ref() == Some(handle));
                 assert!(!event_reads.is_empty());
                 assert_eq!(*event_reads, row.unwrap().event_reads);
             }

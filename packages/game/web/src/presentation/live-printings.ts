@@ -196,12 +196,12 @@ export const sourceOracle = (row: { readonly oracle_id?: string | null; readonly
 /** What names a stack entry once its object may have left: its ability's
  * source, or what the host kept with a pass (`PilotNamed`). */
 export type NamedSource = TokenNamed & NonNullable<Parameters<typeof sourceOracle>[0]>
-  & { readonly names?: readonly string[]; readonly face_down?: boolean; readonly label?: string | null; readonly emblem?: string | null };
+  & { readonly names?: readonly string[] | null; readonly face_down?: boolean; readonly label?: string | null; readonly emblem?: string | null };
 
 /** A Room with neither door unlocked has no name (CR 709.5). */
 export const LOCKED_ROOM = 'Locked Room';
 /** Whether a card's printed faces are a Room's two halves. */
-export const isRoom = (faces: Printed['faces']) => faces.length === 2 && faces.every((half) => half.type_line?.includes('Room'));
+export const isRoom = (faces: readonly { readonly type_line: string | null }[]) => faces.length === 2 && faces.every((half) => half.type_line?.includes('Room'));
 
 /** The face of an ability's source without its object, which may have left:
  * its printed card's faces by the names it had (all, joined and with no text,
