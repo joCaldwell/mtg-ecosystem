@@ -165,6 +165,30 @@ fn clone_sculpting_steel_and_entry_copy_exceptions() {
         assert!(!c.legendary && c.has_type(CardKind::Artifact) == art);
     }
 
+    // CR 704.5j, 707.2: a permanent that entered as a copy is as legendary as what it copied.
+    let mut g = setup(
+        &[CLONE],
+        "0B Isamaru, Hound of Konda; 0H Clone; 0B Island*4; libs Forest*20",
+    );
+    exec(
+        &mut g,
+        "play 1 pay=2..=5 prio; choice; pickc 0; choice; restore",
+    );
+    assert!(matches!(g.req().reason, Reason::LegendRule { .. }));
+    exec(&mut g, "pickc 1; settle; chk zone 0=G0; chk zone 1=B");
+    // CR 613.1d, 701.54c: a nonlegendary copy becomes legendary as the Ring-bearer.
+    let mut g = setup(
+        &[SPARK_DOUBLE, super::ring::ESCAPE],
+        "0B Isamaru, Hound of Konda; 0H Spark Double; 0H Birthday Escape; 0B Island*5; libs Forest*20",
+    );
+    exec(
+        &mut g,
+        "play 1 pay=3..=6 prio; choice; pickc 0; settle; chk zone 0=B; chk zone 1=B; \
+         cast 2; pay 7; choice; pickc 1; choice",
+    );
+    assert!(matches!(g.req().reason, Reason::LegendRule { .. }));
+    exec(&mut g, "pickc 1; settle; chk zone 0=G0; chk zone 1=B");
+
     // Copied Aura chooses host as it enters; with no legal host, goes to graveyard (or exile under RIP).
     let mut g = setup(
         &[COPY_ENCHANTMENT, EMBLEM_OF_THE_WARMIND, REST_IN_PEACE],
