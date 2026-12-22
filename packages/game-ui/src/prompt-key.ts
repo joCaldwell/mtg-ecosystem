@@ -4,8 +4,8 @@
  * body when a played card leaves its zone and takes focus with it), or where
  * a route change put it (a tabIndex −1 page heading or main region in the
  * table's main landmark), not on a control that answers Space itself,
- * while no native dialog is open. Page scrolling and host dialogs never
- * pass priority. */
+ * while no native dialog is open and no card is held in a drag, whose drop
+ * comes first. Page scrolling and host dialogs never pass priority. */
 export function takesPrimaryKey(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'defaultPrevented' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'target'>,
   scope: Element | null, options: SpaceOptions = {}): boolean {
   if (e.key !== ' ' || e.repeat || e.defaultPrevented || e.altKey || (e.ctrlKey && !options.ctrl) || e.metaKey || e.shiftKey || !scope) return false;
@@ -15,7 +15,7 @@ export function takesPrimaryKey(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'defau
   const routed = (target as HTMLElement).tabIndex < 0 && !!scope.closest('main')?.contains(target);
   if (!scope.contains(target) && !around && !routed) return false;
   if (target.closest('input, textarea, select, button, a[href], [contenteditable], [role="menu"], [role="dialog"], dialog')) return false;
-  return !scope.ownerDocument?.querySelector('dialog[open]');
+  return !scope.ownerDocument?.querySelector('dialog[open]') && !scope.querySelector('[data-play-table][data-dragging]');
 }
 
 export interface SpaceOptions {
