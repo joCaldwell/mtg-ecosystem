@@ -1184,6 +1184,17 @@ pub(crate) fn inspection(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::k
     inspected_entry(what).map(|(var, owner, _)| (var, owner))
 }
 
+/// The owner of the cards the inspection bound to `var` showed.
+pub(crate) fn inspected_owner(var: u32) -> Option<mtg_contracts::kir::PlayerExpr> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let mut inspected = block.as_ref()?.inspected.values();
+        inspected
+            .find(|(bound, ..)| *bound == var)
+            .map(|(_, owner, _)| owner.clone())
+    })
+}
+
 /// [`inspection`], when the step inspected a whole hand (CR 402.3).
 pub(crate) fn hand_inspection(
     what: &ast::ObjectRef,

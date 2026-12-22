@@ -248,6 +248,7 @@ fn decides(node: &Node) -> bool {
                 | Node::Choose { .. }
                 | Node::IfPays { .. }
                 | Node::UnlessPays { .. }
+                | Node::Do(kir::Verb::Play { .. })
         )
     })
 }

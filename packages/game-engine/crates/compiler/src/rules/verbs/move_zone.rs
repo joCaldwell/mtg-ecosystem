@@ -388,7 +388,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 matches!(&set, SetExpr::Revealed { var, .. } if references::library_cards(*var));
             Some((set, owner, library))
         }
-        None => selection::rest(cx, what)?.map(|(set, owner)| (set, owner, true)),
+        None => selection::rest(what)?.map(|(set, owner)| (set, owner, true)),
     };
     if let Some((set, owner, library)) = inspected {
         if tapped.is_some() {
@@ -399,6 +399,33 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         }
         let to = selection::inspected_destination(to, *order, &owner, library)?;
         return Ok(cx.act(Verb::Move { what: set, to }));
+    }
+    // CR 406.2, 608.2c: the cards an exile left once some were cast. Cards
+    // exiled from your library go to their owner's zones (CR 400.3).
+    if let Some((what, own)) = card_result::uncast_exiled(cx, what)? {
+        if tapped.is_some() {
+            return Err(step("move-zone", "entry_modifier"));
+        }
+        if who.is_some() || controller.is_some() {
+            return Err(step("move-zone", "mover"));
+        }
+        let mut place = to.as_ref().clone();
+        if own && place.owner.as_deref() == Some(&Owner::Your) {
+            place.owner = Some(Box::new(Owner::ItsOwner));
+        }
+        use ast::EffectMoveZoneOrder as Order;
+        let to = match (lower_zone_destination(&place)?, order) {
+            (to, None) => to,
+            (Destination::OwnerLibraryBottom, Some(Order::Random)) => {
+                Destination::OwnerLibraryBottomRandom
+            }
+            (
+                to @ (Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom),
+                Some(Order::Any),
+            ) => to,
+            _ => return Err(step("move-zone", "entry_modifier")),
+        };
+        return Ok(cx.act(Verb::Move { what, to }));
     }
     // CR 401.4: the owner orders cards put together in one library
     // position. The order belongs to this choice, not battlefield entry.

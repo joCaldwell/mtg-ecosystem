@@ -354,6 +354,7 @@ impl kir::Node {
             node: kir::Node::Do(kir::Verb::Play {
                 what: kir::SetExpr::Captured {},
                 action: kir::PlayAction::Cast,
+                spell: kir::Pred::default(),
                 cost: kir::PlayCost::Free,
                 any_number: false,
                 graveyard_exile: false,
@@ -520,6 +521,7 @@ impl TriggeredAbility {
                 kir::Node::Do(kir::Verb::Play {
                     what: kir::SetExpr::source(),
                     action: kir::PlayAction::Play,
+                    spell: kir::Pred::default(),
                     cost: kir::PlayCost::Free,
                     any_number: false,
                     graveyard_exile: false,
@@ -575,6 +577,7 @@ impl TriggeredAbility {
                 kir::Node::Do(kir::Verb::Play {
                     what: kir::SetExpr::source(),
                     action: kir::PlayAction::Cast,
+                    spell: kir::Pred::default(),
                     cost: kir::PlayCost::Alternative { mana },
                     any_number: false,
                     graveyard_exile: false,
@@ -604,6 +607,7 @@ impl TriggeredAbility {
             node: kir::Node::Do(kir::Verb::Play {
                 what: kir::SetExpr::source(),
                 action: kir::PlayAction::Cast,
+                spell: kir::Pred::default(),
                 cost: kir::PlayCost::Alternative { mana },
                 any_number: false,
                 graveyard_exile: false,
