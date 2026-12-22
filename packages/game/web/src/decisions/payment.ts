@@ -47,15 +47,17 @@ interface PaymentSource {
   readonly index: number;
   readonly options: readonly ManaOption[];
   readonly handle: string;
+  /** Core's word on a creature: `own` makes mana by itself, `other` only by a grant. */
+  readonly creature?: Produce['sources'][number]['creature'];
 }
 
 /** Each producing source names one permanent and all of its abilities. */
 export function paymentSources(request: Decision): PaymentSource[] | null {
   if (request.shape.shape !== 'pay' || request.shape.step.step !== 'produce') return null;
-  return request.shape.step.sources.flatMap(({ candidate: index, options }) => {
+  return request.shape.step.sources.flatMap(({ candidate: index, options, creature }) => {
     const c = request.candidates[index];
     return c?.candidate === 'action' && c.action.action === 'activate_mana'
-      ? [{ index, options, handle: c.action.object }] : [];
+      ? [{ index, options, handle: c.action.object, ...(creature && { creature }) }] : [];
   });
 }
 

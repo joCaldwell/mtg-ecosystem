@@ -82,7 +82,8 @@ export function useLivePayment({
   // Null means the untouched, dotted suggestion. The first manual pick
   // replaces it. Even an empty edit inhibits automatic payment.
   // `half`: the production chosen on the card whose hybrid halves the player picks next.
-  const [edit, setEdit] = useState<{ key: string; picks: Production[] | null; chooser: string | null; from?: string; half?: Production } | null>(null);
+  // `before`: the picks Auto laid its plan over, which one Undo brings back.
+  const [edit, setEdit] = useState<{ key: string; picks: Production[] | null; chooser: string | null; from?: string; half?: Production; before?: Production[] | null } | null>(null);
   // Lands staged by hand stay staged across a tap reservation's new decision,
   // less any source the reservation took.
   const carryKey = payKey && produce ? `taps:${payKey}:${payResolving}` : null;
@@ -142,6 +143,17 @@ export function useLivePayment({
       tapVia.set(id, tapPay.via);
     }
   }
+  // Creatures the plan taps that make no mana of their own: Pay names them.
+  const spared = (id: string) => (sources?.find(s => s.handle === id)?.creature ?? tapPayers.get(id)?.creature) === 'other';
+  const advisedTaps = useFill ? (staging?.taps ?? []).flatMap(p => objectAt(p.candidate) ?? []) : [];
+  const creatures = [...new Set([...plan.map(p => p.plan.source), ...tapReserved.keys(), ...advisedTaps])].filter(spared);
+  const payLabel = ['Pay', [...plan.map(p => p.effect), creatures.length > 0 && `taps ${creatures.length === 1 ? 'a creature' : `${creatures.length} creatures`}`]
+    .filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+  /** Lays core's plan on the table and pays nothing. */
+  const auto = answered && suggested.length ? () => setEdit({ key: identity, picks: fill, chooser: null, before: edited?.picks ?? null }) : null;
+  const laid = edited?.before !== undefined;
+  // Such a creature the player has neither chosen nor been shown by Auto.
+  const unseen = !laid && creatures.some(id => !manual.some(p => p.plan.source === id) && !tapReserved.has(id));
   const payer = produce?.tap_payers[0];
   const alternative = payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
   // An artifact creature under both convoke and improvise names the keyword
@@ -164,9 +176,10 @@ export function useLivePayment({
   // the cost is in its menu.
   const tapsOnClick = (id: string) => tapPayers.has(id) && !available.has(id);
   const insufficient = hint === 'insufficient' && !paid?.covered && !suggested.length;
-  // With nothing staged, Undo takes back the last tap reserved, then the
+  // Undo takes back Auto's plan whole. With nothing staged, it takes back the last tap reserved, then the
   // cost announcement (CR 601.2b).
-  const undo = manual.length ? () => stage(manual.slice(0, -1))
+  const undo = edited?.before !== undefined ? () => stage(edited.before!)
+    : manual.length ? () => stage(manual.slice(0, -1))
     : produce?.tapped.length ? () => reserveTaps(produce.tapped.slice(0, -1))
     : asked?.back ? () => respond({ answer: 'back' }) : null;
   const cancel = () => {
@@ -304,7 +317,7 @@ export function useLivePayment({
 
   return {
     sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
-    edited, manual, chooser, stage, resetEdit, equivalent, readNow, answered, advised, suggested, fill, plan,
+    edited, manual, chooser, stage, resetEdit, equivalent, readNow, answered, advised, suggested, fill, plan, payLabel, auto, laid, unseen, creatures,
     paid, projected, committed, tapPayers, tapReserved, tapSuggest, tapVerb, tapFor, tapsOnClick, alternative,
     insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
     pay, finishing, continuing, proceed, payable, paySpace, staged, tapKey, attention, retryAdvice,

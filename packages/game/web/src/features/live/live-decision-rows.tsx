@@ -279,17 +279,21 @@ export function useDecisionRow({
     const shape = asked.shape;
     if (payment.production) {
       const staged = payment.manual[0];
+      // A plan that taps creatures the player hasn't seen, or one that only
+      // starts by hand, is laid out first; the next press pays it.
+      const lay = payment.unseen || !payment.payable ? payment.auto : null;
       const commits: RowAction[] = [
         { id: 'undo', label: 'Undo', disabled: !payment.undo, onSelect: () => payment.undo?.() },
         { id: 'finish', label: payment.production.finish, disabled: !payment.production.exit && !!staged,
           onSelect: () => respond(finishAnswer(true)) },
-        { id: 'activate', label: payment.production.activate, title: staged?.effect || undefined, disabled: !staged || !!payment.chooser,
+        { id: 'activate', label: payment.production.activate, title: staged?.effect || undefined, disabled: !staged || payment.manual.length > 1 || !!payment.chooser,
           onSelect: () => { if (staged) payment.activate(staged.plan); } },
         // Core's plan for the whole cost, with any land staged by hand.
-        ...(pilot ? [{ id: 'auto', label: 'Auto-pay', disabled: !payment.payable, onSelect: payment.pay }] : []),
+        ...(pilot ? [{ id: 'auto', label: !lay && (payment.laid || payment.creatures.length) ? payment.payLabel : 'Auto-pay', disabled: !lay && !payment.payable, onSelect: lay ?? payment.pay }] : []),
       ];
       return { ...words, alert: payment.attention, options: [], commits, busy: !payment.ready, primary: 'activate',
         ...(!payment.production.exit && { keyed: ['finish'], space: staged ? 'activate' : 'finish' }),
+        ...(payment.laid && { keyed: ['auto'], space: 'auto' }),
         name: staged?.effect || words.name, about: payLine(shape),
         content: <><PaymentCost shape={shape} paid={payment.paid} committed={payment.committed} projected={payment.projected} />
           {payment.insufficient && <span role="status">Insufficient mana</span>}</> };

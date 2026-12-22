@@ -89,7 +89,8 @@ format-1 sessions migrate or restart explicitly, never misread).
    symbol: bright chosen or paid, dim owed, grey unpayable. Equivalent payments run immediately.
    Otherwise the cost strip preselects dotted advice. Choose outputs on
    sources, Undo locally, Auto to fill, Pay (Space) to commit, Esc to cancel.
-   Side effects are labelled before commitment. The board holds still through
+   Side effects, and taps of creatures without mana of their own, are labelled
+   before commitment; Auto-pay lays such a plan out before it pays. The board holds still through
    casting, with staged sources dimmed in place and stacks intact. Stops govern
    priority after payment. Confirm losing floating mana by default. Scry, surveil,
    library orders, Brainstorm's put-back, inspected sets and picks among cards in
