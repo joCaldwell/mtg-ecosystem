@@ -67,9 +67,12 @@ pub enum Cond {
         cmp: Cmp,
         count: u32,
     },
-    /// CR 500.1, 608.2h: whether the current phase is of this kind.
+    /// CR 500.1, 603.4, 608.2h: whether the current phase is of this kind
+    /// and, with `ordinal`, the one of that place among those begun this turn.
     CurrentPhase {
         phase: PhaseKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ordinal: Option<std::num::NonZeroU32>,
     },
     Not {
         condition: Box<Cond>,

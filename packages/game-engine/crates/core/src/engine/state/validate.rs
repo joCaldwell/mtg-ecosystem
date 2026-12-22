@@ -460,8 +460,8 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
         }
     }
     // CR 500.1, 500.8: the turn has each printed phase once and in order,
-    // the current phase holds the current step, and only combat and main
-    // phases are added. CR 614.10: only a combat phase that would have begun
+    // the current phase holds the current step, and no added phase is a
+    // precombat main or an ending phase. CR 614.10: only a combat phase that would have begun
     // can be missing.
     let schedule = &s.rules.turn.schedule;
     let split = |phases: &[TurnPhase]| -> (Vec<TurnPhase>, Vec<TurnPhase>) {
@@ -483,9 +483,9 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
             .begun
             .last()
             .is_none_or(|entry| entry.phase != s.rules.turn.step.phase())
-        || !added
+        || added
             .iter()
-            .all(|entry| matches!(entry.phase, Phase::Combat | Phase::PostcombatMain))
+            .any(|entry| matches!(entry.phase, Phase::PrecombatMain | Phase::Ending))
     {
         return Err("turn phase schedule invariant".into());
     }

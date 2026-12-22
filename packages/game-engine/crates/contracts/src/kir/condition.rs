@@ -320,8 +320,13 @@ impl Checker<'_> {
                 };
                 require(whole && defender.filter_readable(), "declared_attackers")
             }
-            Cond::CurrentPhase { .. } => require(
-                matches!(self.site, CondSite::Resolution { .. }),
+            // Only an added phase is named as a beginning phase.
+            Cond::CurrentPhase { phase, .. } => require(
+                *phase != PhaseKind::Beginning
+                    && matches!(
+                        self.site,
+                        CondSite::Resolution { .. } | CondSite::Trigger { .. }
+                    ),
                 "current_phase",
             ),
             Cond::Measured {

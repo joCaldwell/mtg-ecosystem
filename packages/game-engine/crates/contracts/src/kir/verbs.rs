@@ -859,6 +859,8 @@ pub enum PlayerResult {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum PhaseKind {
+    /// CR 501.1: an added one has its untap, upkeep and draw steps.
+    Beginning,
     /// CR 505.1a: either main phase; an added one is a postcombat main phase.
     Main,
     Combat,

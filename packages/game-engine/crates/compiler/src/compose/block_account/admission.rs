@@ -496,6 +496,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::ControlCount(_)
             | C::ControlsSubset(_)
             | C::Count(_)
+            | C::CurrentPhase(_)
             | C::DamageHistory(_)
             | C::DeclaredAttackers(_)
             | C::RingTempted(_)

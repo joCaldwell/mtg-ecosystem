@@ -1,5 +1,6 @@
 use super::*;
 use mtg_contracts::kir::PhaseKind;
+use std::num::NonZeroU32;
 pub mod order;
 pub(in crate::engine) mod transition;
 pub use order::{ExtraTurn, ExtraTurnId, NewSkip, Skip, TurnAdvance, TurnOrder, TurnState};
@@ -120,8 +121,8 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn in_phase(&self, kind: PhaseKind) -> bool {
-        in_phase(self, kind)
+    pub(super) fn in_phase(&self, kind: PhaseKind, ordinal: Option<NonZeroU32>) -> bool {
+        in_phase(self, kind, ordinal)
     }
 
     #[inline]
@@ -152,6 +153,7 @@ fn add_phases(txn: &mut RulesTxn, phases: &[PhaseKind]) {
             // CR 505.1a: an added main phase is a postcombat main phase.
             PhaseKind::Main => Phase::PostcombatMain,
             PhaseKind::Combat => Phase::Combat,
+            PhaseKind::Beginning => Phase::Beginning,
         },
         added: true,
     });
@@ -180,12 +182,20 @@ fn add_skips(txn: &mut RulesTxn, players: &[PlayerId], skip: NewSkip) -> Result<
     Ok(())
 }
 
-/// Whether the current phase is of this kind.
-fn in_phase(txn: &RulesTxn, kind: PhaseKind) -> bool {
-    match (kind, txn.state.rules.turn.step.phase()) {
-        (PhaseKind::Main, phase) => matches!(phase, Phase::PrecombatMain | Phase::PostcombatMain),
-        (PhaseKind::Combat, phase) => phase == Phase::Combat,
-    }
+/// Whether the current phase is of this kind, and the `ordinal`th such phase
+/// that began this turn.
+fn in_phase(txn: &RulesTxn, kind: PhaseKind, ordinal: Option<NonZeroU32>) -> bool {
+    let of_kind = |phase: Phase| match kind {
+        PhaseKind::Beginning => phase == Phase::Beginning,
+        PhaseKind::Main => matches!(phase, Phase::PrecombatMain | Phase::PostcombatMain),
+        PhaseKind::Combat => phase == Phase::Combat,
+    };
+    let turn = turn(txn);
+    of_kind(turn.step.phase())
+        && ordinal.is_none_or(|ordinal| {
+            let begun = turn.schedule.begun.iter();
+            begun.filter(|entry| of_kind(entry.phase)).count() == ordinal.get() as usize
+        })
 }
 
 fn turn(txn: &RulesTxn) -> &TurnState {

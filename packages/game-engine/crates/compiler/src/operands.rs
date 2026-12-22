@@ -147,6 +147,15 @@ pub(crate) fn spelled<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
 }
 
 /// CR 105.1: the five colors.
+/// CR 500.1, 505.1: the kind of phase a printed "combat phase" or "main
+/// phase" names.
+pub(crate) fn phase_kind(phase: ast::ConditionCurrentPhasePhase) -> kir::PhaseKind {
+    match phase {
+        ast::ConditionCurrentPhasePhase::Main => kir::PhaseKind::Main,
+        ast::ConditionCurrentPhasePhase::Combat => kir::PhaseKind::Combat,
+    }
+}
+
 pub(crate) fn color(color: &ast::Color) -> Color {
     match color {
         ast::Color::White => Color::W,
