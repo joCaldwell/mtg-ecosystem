@@ -1304,14 +1304,6 @@ fn apply_occurrence_leaf(
                     ..
                 }
             );
-            // CR 303.4g: an Aura whose chosen host was given up for another
-            // entrant stays put.
-            if let Some(AttachmentHost::Object(host)) = attached_to
-                && _txn.zone(*object) != Some(Zone::Stack)
-                && _txn.current_opt(host).is_none()
-            {
-                return Ok(EventFacts::default());
-            }
             if let Some(target) = attached_to {
                 // CR 110.2a, 303.4e: "you" is the player it enters under.
                 let state = entry_state.unwrap_or(_txn);
@@ -1319,7 +1311,14 @@ fn apply_occurrence_leaf(
                     Some((player, _)) => player,
                     None => state.current(*object)?.controller,
                 };
-                state.validate_aura_entry(*object, target, you)?;
+                if !state.aura_may_enter(*object, target, you)? {
+                    // CR 303.4g: what was given up for another entrant can
+                    // take the chosen host, or its legality, with it.
+                    if state.zone(*object) == Some(Zone::Stack) {
+                        return Err("invalid attached Aura entry".into());
+                    }
+                    return Ok(EventFacts::default());
+                }
             }
             let movement = _txn.apply_move(
                 *object,

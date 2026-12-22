@@ -152,5 +152,18 @@ fn an_entrant_is_given_something_or_goes_to_the_graveyard() {
             "play 0 t=3 pay=4; play 1 t=3 pay=8..=10; chk zone 0=G0; cast 2; pay 11..=14; choice; pickc 5; choice; pickc 5,6; settle",
             "zone 3=B; zone 5=G0; zone 0=G0",
         ),
+        (
+            "CR 303.4g: it stays too when what is given up made its host legal",
+            &[
+                VALE,
+                record!("00d8efa6-a2d9-4249-8da7-b45173675329"),
+                record!("8dd5f5af-d2d8-4356-8617-8381081b930c"),
+                record!("6e880df6-fc00-43d2-a9c8-f575f40b78c6"),
+                record!("2fbb6703-3517-4117-9ca4-45e90a6216ce"),
+            ],
+            "any; 0H Utopia Sprawl; 0H Stone Rain; 0H Faith's Reward; 0B Lotus Vale; 0B Yavimaya, Cradle of Growth; 0B Plains*6; 0B Mountain*3; 0B Forest",
+            "cast 0; t 3; pay 14; choice; col U; settle; cast 1; t 3; mana 11; col R; mana 12; col R; mana 13; col R; pay -; settle; chk zone 0=G0; cast 2; mana 7; col W; mana 8; col W; mana 9; col W; mana 10; col W; pay -; choice; pickc 5; choice; pickc 4,6; settle",
+            "zone 3=B; zone 4=G0; zone 5=B; zone 0=G0",
+        ),
     ]);
 }
