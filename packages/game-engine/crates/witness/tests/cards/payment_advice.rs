@@ -290,6 +290,12 @@ fn payment_advice_pays_what_it_names() {
         record!("2fda4fe7-8b0c-489c-a000-6d358e614e34"),
         THINK_TWICE,
     ];
+    let shocks = [
+        record!("22c044ad-77d7-4c93-953d-e2daa9686ff7"),
+        record!("20283c4a-f1f0-42f0-bc08-6da87474426b"),
+        record!("f1750962-a87c-49f6-b731-02ae971ac6ea"),
+        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+    ];
     let thief = "cast 0; mana 3.0=1; mana 4.0=1; mana 5.0=1; mana 6.0=1; finish; choice; t 10; settle; act 2; \
         t 0; mana 7.0=0; mana 8.0=0; mana 9.0=0; finish; settle; chk ctrl 10=0; to_turn 0; to_main 0; cast 1";
     for (cards, board, steps, after) in [
@@ -683,6 +689,19 @@ fn payment_advice_pays_what_it_names() {
             "any; life 0=3; 0H Raise the Alarm; 0B Ancient Tomb; 0B Mana Confluence*2",
             "cast 0",
             "chk life 0=1",
+        ),
+        (
+            // Only the Pool makes {G}, though the Fountain is no better for {U}.
+            &shocks[..3],
+            "any; 0H Kiora's Follower; 0B Breeding Pool; 0B Hallowed Fountain",
+            "cast 0",
+            "chk tap 1=y; chk tap 2=y",
+        ),
+        (
+            &shocks[..],
+            "any; 0H Kiora's Follower; 0B Breeding Pool; 0B Hallowed Fountain; 0B Lotus Petal",
+            "cast 0",
+            "chk tap 1=y; chk tap 2=y; chk zone 3=B",
         ),
     ] {
         let mut g = setup(cards, board);
