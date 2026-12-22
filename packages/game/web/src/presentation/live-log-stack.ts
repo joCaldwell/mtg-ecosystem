@@ -32,7 +32,7 @@ export function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<str
 /** A row's name from the one view it was in. */
 export const rowName = (row: StackIdentity, view: View) => { const objects = new Map(view.objects.map((o) => [o.handle, o])); return stackName(row, objects, objects); };
 
-function abilityLine(lines: Lines, entry: StackIdentity, name: LogPart | undefined, turn = lines.earlier): void {
+function abilityLine(lines: Lines, entry: StackIdentity, name: LogPart | undefined, turn?: number): void {
   const trigger = entry.triggered?.ability;
   if (entry.handle && name) lines.called.set(entry.handle, name);
   if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry)], {}, turn).pushes = entry.handle ?? undefined;

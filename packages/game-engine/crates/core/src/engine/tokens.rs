@@ -126,6 +126,10 @@ pub enum TokenTemplate {
     /// CR 723.2b, 723.3c: source is the prepared permanent. Freeze the
     /// printing of its copiable values before any later copy effect.
     PrepareCopy { prepare_oracle_id: String },
+    /// CR 707.2: a token a board was set up with, as a copy of the card with
+    /// this Oracle ID, which need not be in the game. Only the board proves
+    /// it: no instruction made it, and it has no original object.
+    BoardCopy { board_oracle_id: String },
     /// CR 707.2: a copy of a battlefield permanent. `original_face_down`:
     /// the original was a face-down nontoken permanent, so the copy has its
     /// face-down values, face up (CR 708.2, 110.5b). `original_copy`: the
@@ -160,7 +164,8 @@ impl TokenTemplate {
             Self::TokenCopy { .. }
             | Self::SpellCopy { .. }
             | Self::CardCopy { .. }
-            | Self::PrepareCopy { .. } => None,
+            | Self::PrepareCopy { .. }
+            | Self::BoardCopy { .. } => None,
         }
     }
 
@@ -187,6 +192,7 @@ impl TokenTemplate {
             } => copied_oracle_id.as_deref(),
             Self::CardCopy { card_oracle_id, .. } => Some(card_oracle_id),
             Self::PrepareCopy { prepare_oracle_id } => Some(prepare_oracle_id),
+            Self::BoardCopy { board_oracle_id } => Some(board_oracle_id),
             Self::Recipe(_) => None,
         }
     }
@@ -217,7 +223,9 @@ impl TokenIdentity {
             TokenTemplate::SpellCopy { .. } => IdentityForm::SpellCopy,
             TokenTemplate::CardCopy { .. } => IdentityForm::CardCopy,
             TokenTemplate::PrepareCopy { .. } => IdentityForm::PrepareCopy,
-            TokenTemplate::Recipe(_) | TokenTemplate::TokenCopy { .. } => IdentityForm::Token,
+            TokenTemplate::Recipe(_)
+            | TokenTemplate::TokenCopy { .. }
+            | TokenTemplate::BoardCopy { .. } => IdentityForm::Token,
         }
     }
     pub(super) fn is_copy(&self) -> bool {
@@ -1387,12 +1395,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                 || t.origin.is_some()
                 || t.source.card >= *id
                 || !txn.state.rules.cards.contains_key(&t.source.card)
-                || !txn
-                    .prepared
-                    .config
-                    .cards
-                    .iter()
-                    .any(|c| &c.oracle_id == prepare_oracle_id)
+                || !(txn.prepared.cards_with_text()).contains(prepare_oracle_id.as_str())
                 || txn.physical_definition(*id)?.oracle_id != *prepare_oracle_id
                 || txn
                     .state
@@ -1422,10 +1425,12 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
         let recipe = t.spec.creation_recipe();
         // CR 113.7a, 113.10a: an ability a static grants in quotes resolves
         // from its grantor, whose grant may end before the token does; any
-        // card of this game whose face grants the recipe may be its origin.
+        // card with text in this game whose face grants the recipe may be its
+        // origin.
         let granted_creates = |creates: &dyn Fn(&SpellProgram) -> bool| -> Result<bool, String> {
-            for card in &txn.prepared.config.cards {
-                let definition = txn.card_definition(card.id)?;
+            for id in txn.prepared.cards_with_text() {
+                let found = txn.prepared.catalog.definition_by_oracle_id(id);
+                let definition = found.ok_or("a card of the game is not in the catalog")?;
                 let mut granted = [CardFace::Front, CardFace::Back]
                     .into_iter()
                     .filter_map(|face| definition.face(face))
@@ -1472,6 +1477,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
             }
             Ok(match &t.spec {
                 TokenTemplate::PrepareCopy { .. } => return Err("unexpected prepared copy".into()),
+                TokenTemplate::BoardCopy { .. } => return Err("unexpected board copy".into()),
                 TokenTemplate::Recipe(recipe) => {
                     recipe.validate()?;
                     if !recipe.evaluated() {

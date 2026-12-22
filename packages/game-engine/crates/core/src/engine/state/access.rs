@@ -39,10 +39,11 @@ pub struct CardIndex {
 pub(in crate::engine) struct CardIndexData {
     pub(in crate::engine) definitions: Box<[u32]>,
     pub(in crate::engine) owners: Box<[Option<PlayerId>]>,
-    /// CR 603.8: some card of the game prints a state trigger on a face (its
-    /// definition's capabilities, which admission proves equal to its
-    /// requirements). Only a printed ability is one, and every copy takes a
-    /// card's values, so without one no object ever has a state trigger.
+    /// CR 603.8: some card of the game, or one a board's token copies, prints
+    /// a state trigger on a face (its definition's capabilities, which
+    /// admission proves equal to its requirements). Only a printed ability is
+    /// one, and every copy takes the values of one of those cards, so without
+    /// one no object ever has a state trigger.
     pub(in crate::engine) state_triggers: bool,
     pub(in crate::engine) has_ascend: bool,
 }
@@ -63,10 +64,10 @@ impl RulesTxn {
     // Generated token IDs and untrusted oversized IDs stay on the lookup path.
     #[inline]
     pub(in crate::engine) fn card_index(
-        catalog: &Catalog,
+        prepared: &Prepared,
         cards: &Arc<BTreeMap<CardId, Card>>,
     ) -> CardIndex {
-        card_index(catalog, cards)
+        card_index(prepared, cards)
     }
 
     #[inline]
@@ -199,7 +200,8 @@ fn check_history_capacity(txn: &mut RulesTxn) -> Result<(), RuleError> {
     }
     Ok(())
 }
-fn card_index(catalog: &Catalog, cards: &Arc<BTreeMap<CardId, Card>>) -> CardIndex {
+fn card_index(prepared: &Prepared, cards: &Arc<BTreeMap<CardId, Card>>) -> CardIndex {
+    let catalog = &prepared.catalog;
     let len = cards
         .keys()
         .rev()
@@ -208,23 +210,19 @@ fn card_index(catalog: &Catalog, cards: &Arc<BTreeMap<CardId, Card>>) -> CardInd
         .map_or(0, |card| card + 1);
     let mut definitions = vec![u32::MAX; len];
     let mut owners = vec![None; len];
-    let mut rows = BTreeMap::<&str, u32>::new();
+    let row = |id| {
+        let found = catalog.definition_by_oracle_id(id)?;
+        let mut rows = catalog.definitions.iter();
+        let row = rows.position(|definition| std::ptr::eq(definition, found))?;
+        u32::try_from(row).ok()
+    };
+    let with_text = prepared.cards_with_text().into_iter();
+    let rows: BTreeMap<_, _> = with_text.filter_map(|id| Some((id, row(id)?))).collect();
     for (card, physical) in cards.iter() {
-        let row = *rows.entry(&physical.oracle_id).or_insert_with(|| {
-            catalog
-                .definition_by_oracle_id(&physical.oracle_id)
-                .and_then(|found| {
-                    catalog
-                        .definitions
-                        .iter()
-                        .position(|definition| std::ptr::eq(definition, found))
-                })
-                .and_then(|row| u32::try_from(row).ok())
-                .unwrap_or(u32::MAX)
-        });
         if let Some(slot) = definitions.get_mut(card.0 as usize) {
             owners[card.0 as usize] = Some(physical.owner);
-            *slot = row;
+            let row = rows.get(physical.oracle_id.as_str());
+            *slot = row.copied().unwrap_or(u32::MAX);
         }
     }
     let mut state_triggers = false;
