@@ -62,5 +62,43 @@ fn moved_object_lki_reads_and_copied_sacrifice_fact() {
             "play 0 pay=3,4,5,6,7,8 prio; to_choice; t 1; to_choice; pickc 2; settle",
             "zone 1=B; life 0=46",
         ),
+        (
+            "Disciple of Bolas gains and draws the boosted 3 power (CR 107.3i)",
+            &[record!("8f2c8498-5b10-4ec7-8678-598c90987556")],
+            "any; 0H Disciple of Bolas; 0B Grizzly Bears; 0B Glorious Anthem; 0B Swamp*4; libs Island*10",
+            "play 0 pay=3..=6 check",
+            "zone 1=G0; life 0=43; hand 0=3",
+        ),
+        (
+            "Disciple of Freyalise sacrifices the boosted Bears, then a second one declines",
+            &[record!("2699005b-a471-429f-a9d8-fbf2077ee2fd")],
+            "any; 0H Disciple of Freyalise*2; 0B Grizzly Bears; 0B Glorious Anthem; 0B Forest*12; libs Island*10",
+            "play 0 pay=4..=9 prio; to_choice; opt y; settle; chk zone 2=G0; chk life 0=43; chk hand 0=4; play 1 pay=10..=15 prio; to_choice; opt n; settle",
+            "zone 0=B; zone 1=B; life 0=43; hand 0=3",
+        ),
+        (
+            "Shadow offers nothing beside a land; later each opponent loses the Dreadmaw's mana value",
+            &[record!("13ca49a2-8a78-4be4-976a-b684086864bb")],
+            "any; 0B Shadow, Mysterious Assassin; 0H Colossal Dreadmaw; 0H Sol Ring; 0B Forest*7; libs Island*10",
+            "atk 0->1; to PostcombatMain; chk life 1=37; chk hand 0=2; play 1 pay=3..=8; play 2 pay=9; to_turn 0; atk 0->1; to_choice; restore; opt y; to_choice; chk offer_objs=1,2; restore; pickc 1; to PostcombatMain",
+            "zone 1=G0; zone 2=B; life 0=40; life 1=28; life 2=34; life 3=34; hand 0=3",
+        ),
+        (
+            "Dread Summons counts every graveyard's milled creatures, not one there before or exiled (CR 614.6)",
+            &[
+                record!("642fa01d-025e-44dd-8360-5325e5a28282"),
+                super::move_replacements::RIP,
+            ],
+            "any; empty; 0H Dread Summons*2; 0H Rest in Peace; 0B Swamp*8; 0B Plains*2; 1G Grizzly Bears; 0L Grizzly Bears*4; 1L Grizzly Bears*4; 2L Island*4",
+            "play 0 x=2 pay=3..=6 check; chk tok 0=4; chk tap T0=y; chk pt T0=2/2; chk gy 1=3; play 2 pay=11,12 check; play 1 x=2 pay=7..=10 check",
+            "gy 1=0; tok 0=4",
+        ),
+        (
+            "Fated Return's creature stays indestructible after the turn ends",
+            &[record!("0eeab568-9186-4813-87e7-9c1e6a7c76e7")],
+            "any; 0H Fated Return; 1G Grizzly Bears; 0B Swamp*7; libs Island*10",
+            "play 0 t=1 pay=2..=8 prio; to_choice; pick -; order 0,1; to_turn 1",
+            "turn=2; zone 1=B; ctrl 1=0; kw 1=indestructible",
+        ),
     ]);
 }

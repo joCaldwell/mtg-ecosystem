@@ -1,6 +1,6 @@
 import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
-import { engineCounter, engineSeats, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
+import { engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
 import { resolvesInto } from "./playAdapter.ts";
 import { commanderIn, counterLabel, playerState, publicNames, seatName } from "./playModel.ts";
@@ -25,6 +25,8 @@ interface Answer {
   /** One is a button; several are asked for with `ask`; none is left to the player. */
   fixes: Fix[];
   ask?: string;
+  /** Cards to tick, any number of them, beside the fixes. */
+  pick?: { cards: { id: string; name: string }[]; choose: (ids: string[]) => Fix };
 }
 export interface FixRow extends Answer {
   key: string;
@@ -61,6 +63,12 @@ function nameIn(view: PlaytestView): (id: string) => string {
     const top = permanentOf(f, id);
     return top === id || !f.objects[id]!.face_down ? name(id) : f.objects[top]!.controller ? "Face-down card" : `${name(id)} (face down)`;
   };
+}
+/** Cards by name; those that share one say whose they are, then which. */
+function toTick(view: PlaytestView, ids: readonly string[]): { id: string; name: string }[] {
+  const { objects } = view.session.frame, name = nameIn(view), owner = (id: string) => objects[id]!.owner;
+  const owned = ids.map((id) => ids.some((other) => name(other) === name(id) && owner(other) !== owner(id)) ? `${name(id)}, ${owner(id) ? seatName(view, owner(id)) : "yours"}` : name(id));
+  return ids.map((id, i) => ({ id, name: owned.indexOf(owned[i]!) === owned.lastIndexOf(owned[i]!) ? owned[i]! : `${owned[i]} (${owned.slice(0, i + 1).filter((other) => other === owned[i]).length})` }));
 }
 /** Off the battlefield for good: a card to its owner's graveyard, a token gone. */
 const bury = (s: Subject): Fix => s.obj?.token ? { label: "Remove token", act: { type: "remove-token", ids: [s.obj.id] } }
@@ -202,7 +210,20 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   out_of_turn_range: () => ({ reason: "The turn number is too high.", fixes: [] }),
   face_down_kind_unknown: (s) => askFaceDown(s, "How was it turned face down?"),
   remembers_paid_cost: (s) => remove(s, "It depends on a cost paid as it was cast."),
-  remembers_exiled_card: (s) => remove(s, "It depends on a card it exiled."),
+  remembers_exiled_card: (s, { ask }) => {
+    const { id, obj, view, choices } = s, f = view.session.frame;
+    // Without a list no answer can load.
+    if (!id || !obj || !ask) return remove(s, "It depends on a card it exiled.");
+    const shown = shownBy(f, id), exiled = (cards: string[]): Fix => ({ label: "Nothing", choose: (c) => ({ ...c, exiledWith: { ...c.exiledWith, [id]: { cards, shown } } }) });
+    // One that can name no card may have exiled a face-down one, as hideaway does.
+    // A foretold card's owner put it there (CR 702.143a).
+    const hidden = f.zones.exile.some((card) => { const o = f.objects[card]!; return o.face_down && !o.foretold && [obj.owner, obj.controller].includes(o.owner) && !leftOut(f, choices, card); });
+    if (!ask.length && hidden) return remove(s, "The game can't be told which face-down card it exiled.");
+    // Only one permanent exiled a card, so another's isn't offered.
+    const taken = new Set(f.zones.battlefield.flatMap((other) => other === id ? [] : exiledBy(f, choices, other) ?? [])), free = ask.filter((card) => !taken.has(card));
+    return { reason: "Which cards did it exile?", ask: free.length ? "Choose cards" : "Choose a fix", fixes: [exiled([]), leaveOut(id)],
+      ...(free.length ? { pick: { cards: toTick(view, free), choose: exiled } } : {}) };
+  },
   remembers_x: (s) => remove(s, "It depends on the X chosen for it."),
   remembers_named_card: (s) => remove(s, "It depends on a card name chosen for it."),
   remembers_effect: (s) => remove(s, "It depends on something that happened earlier."),
@@ -307,6 +328,13 @@ export function fixRow(view: PlaytestView, choices: BoardChoices, { at, code }: 
     ...(whole ? apart(top, answer.reason) : answer),
   };
 }
+/** Each refusal's row once. A card that can only be left out is one row, however
+ * many reasons it has. */
+export function fixRows(view: PlaytestView, choices: BoardChoices, refusals: readonly BoardRefusal[]): FixRow[] {
+  const rows = refusals.map((refusal) => fixRow(view, choices, refusal));
+  const keys = rows.map((row) => row.card && row.fixes.length === 1 && row.fixes[0]!.choose ? row.card : row.key);
+  return rows.filter((_, i) => keys.indexOf(keys[i]!) === i);
+}
 /** What no board can say, settled before it is checked: more than four players, or
  * the turn, monarchy or initiative of one who left. */
 export function tableRow(view: PlaytestView): FixRow | null {
@@ -337,6 +365,10 @@ export function settled(view: PlaytestView, choices: BoardChoices): { id: string
     ...Object.keys(choices.remembered).flatMap((id) => {
       const answer = rememberedBy(f, choices, id);
       return answer ? [{ id, what: answerWords(answer).what, undo: (c: BoardChoices) => ({ ...c, remembered: omit(c.remembered, id) }) }] : [];
+    }),
+    ...Object.keys(choices.exiledWith).flatMap((id) => {
+      const exiled = exiledBy(f, choices, id);
+      return exiled ? [{ id, what: exiled.length ? `Exiled ${exiled.map(name).join(", ")}` : "Exiled nothing", undo: (c: BoardChoices) => ({ ...c, exiledWith: omit(c.exiledWith, id) }) }] : [];
     }),
   ].flatMap((x) => objects[x.id] || dealt.has(x.id) ? [{ ...x, name: objects[x.id] ? name(x.id) : dealt.get(x.id)! }] : []);
 }

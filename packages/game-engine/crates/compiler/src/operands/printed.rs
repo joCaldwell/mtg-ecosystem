@@ -26,7 +26,8 @@ pub(crate) fn lower_linked_card_filter(filter: &ast::ObjectFilter) -> Result<Pre
 
 /// CR 107.3a, 607.2d, 608.2c: a card picked at resolution among cards an
 /// earlier step showed. "The chosen type" is the source's linked entry
-/// choice, and a comparison can read the X announced for this object.
+/// choice, and a comparison can read the X announced for this object or the
+/// source's own stat.
 pub(crate) fn lower_picked_card_filter(
     filter: &ast::ObjectFilter,
     announced: bool,
@@ -180,6 +181,8 @@ fn printed_terms(
             PrintedSite::Card { announced: true } | PrintedSite::PickedCard { announced: true }
         ),
         source_choice,
+        source_stat: matches!(site, PrintedSite::PickedCard { .. })
+            && !crate::references::in_quoted(),
         ..FilterSite::new(PlayerExpr::you(Context::Spell))
     };
     let mut pred = lower_filter_for(&plain, &terms)?;

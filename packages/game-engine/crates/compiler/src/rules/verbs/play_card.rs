@@ -2,10 +2,11 @@
 //! mana costs" while the instruction resolves. The controller chooses one
 //! card at a time from a set read once; each cast follows 601.2a-i, its X
 //! is 0, and the resolution then continues.
-//! Supported sets: a characteristic match in your hand or graveyard, an
-//! announced target in your graveyard, the cards an earlier local step
-//! exiled and the source's linked exile. "Play" also offers lands (CR
-//! 305.2a). Other owners' graveyards, other holders, paid costs, timing and
+//! Supported sets: your hand or graveyard, an announced target in your
+//! graveyard, the cards an earlier local step exiled or inspected in a
+//! library or a hand, and the source's linked exile. A printed quality is
+//! the cast spell's, not the card's (CR 601.3e). "Play" also offers lands
+//! (CR 305.2a). Other owners' graveyards, other holders, paid costs, timing and
 //! cost riders reject by name; a condition is peeled as an "if" sentence.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
@@ -104,39 +105,37 @@ pub(super) fn lower(
         ast::CardPlayInstructionAction::Cast => kir::PlayAction::Cast,
         ast::CardPlayInstructionAction::Play => kir::PlayAction::Play,
     };
-    let (what, any_number) = match (&**what, from.as_deref(), from_among.as_deref()) {
+    let any = kir::Pred::default;
+    let (what, spell, any_number) = match (&**what, from.as_deref(), from_among.as_deref()) {
         // "a spell ... from your hand/graveyard"
         (ast::ObjectRef::Filter(chosen), Some(from), None) => {
-            let any_number = count(&chosen.count, chosen.up_to)?;
+            let any_number = chosen_count(chosen)?;
             let zone = own_zone(cx, from)?;
+            let spell = quality(cx, &chosen.filter)?;
             (
                 SetExpr::Matching {
                     zone,
-                    filter: spell_filter(&chosen.filter)?,
+                    filter: any(),
                 },
+                spell,
                 any_number,
             )
         }
-        // "spells from among them/those cards" after an earlier exile.
+        // "spells from among them/those cards" after an earlier exile or
+        // inspection.
         (ast::ObjectRef::Filter(chosen), None, Some(among)) => {
-            let any_number = count(&chosen.count, chosen.up_to)?;
-            if !bare_spell(&chosen.filter) {
-                return Err(operand("play_card_subject", "filtered_result"));
-            }
-            let Some((set, _)) = card_result::step_result(cx, among)? else {
-                return Err(operand("play_card_subject", variant(among)));
-            };
-            if !matches!(
-                set,
-                SetExpr::LiveResult {
-                    zone: kir::ResultZone::Exile,
-                    ..
-                }
-            ) {
-                return Err(operand("play_card_subject", "result_zone"));
-            }
-            (set, any_number)
+            let any_number = chosen_count(chosen)?;
+            let spell = quality(cx, &chosen.filter)?;
+            (among_cards(cx, among)?, spell, any_number)
         }
+        // CR 608.2g: "you may cast each [spell] from among them" lets you
+        // cast any of them, one at a time.
+        (ast::ObjectRef::Each(each), None, Some(among)) => {
+            let spell = quality(cx, &each.filter)?;
+            (among_cards(cx, among)?, spell, true)
+        }
+        // CR 608.2c: "it", the one card the step just before exiled.
+        (it @ ast::ObjectRef::It(_), None, None) => (exiled_cards(cx, it)?, any(), false),
         // "target [card] from your graveyard"
         (target @ ast::ObjectRef::Target(chosen), Some(from), None) => {
             if count(&chosen.count, chosen.up_to)? {
@@ -168,6 +167,7 @@ pub(super) fn lower(
                 SetExpr::One {
                     object: Ref::Target { slot },
                 },
+                any(),
                 false,
             )
         }
@@ -178,12 +178,7 @@ pub(super) fn lower(
             {
                 return Err(operand("play_card_subject", "linked_exile_cards"));
             }
-            (
-                SetExpr::LinkedExile {
-                    filter: kir::Pred::default(),
-                },
-                false,
-            )
+            (SetExpr::LinkedExile { filter: any() }, any(), false)
         }
         // CR 707.12a: "the copy" / "the copies" an earlier step made.
         (copies @ ast::ObjectRef::CopyResult(mention), None, None) => {
@@ -192,6 +187,7 @@ pub(super) fn lower(
             };
             (
                 set,
+                any(),
                 mention.number == ast::ObjectRefCopyResultNumber::Plural,
             )
         }
@@ -200,13 +196,44 @@ pub(super) fn lower(
     Ok(cx.act(Verb::Play {
         what,
         action,
+        spell,
         cost: kir::PlayCost::Free,
         any_number,
         graveyard_exile: false,
     }))
 }
 
+/// CR 608.2c: the cards "from among them" names: the ones an earlier step
+/// looked at or revealed, or the live ones the step just before exiled.
+fn among_cards(cx: &mut StepCx<'_>, among: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+    match selection::cast_pool(among)? {
+        Some(pool) => Ok(pool),
+        None => exiled_cards(cx, among),
+    }
+}
+
+fn exiled_cards(cx: &mut StepCx<'_>, exiled: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+    match card_result::step_result(cx, exiled)? {
+        Some((
+            set @ SetExpr::LiveResult {
+                zone: kir::ResultZone::Exile,
+                ..
+            },
+            _,
+        )) => Ok(set),
+        Some(_) => Err(operand("play_card_subject", "result_zone")),
+        None => Err(operand("play_card_subject", variant(exiled))),
+    }
+}
+
 /// One card (`false`) or any number of them (`true`).
+fn chosen_count(chosen: &ast::ObjectRefFilter) -> Result<bool, Failure> {
+    if chosen.group_constraints.is_some() || chosen.random.is_some() {
+        return Err(operand("play_card_count", "constrained"));
+    }
+    count(&chosen.count, chosen.up_to)
+}
+
 fn count(count: &ast::Amount, up_to: Option<bool>) -> Result<bool, Failure> {
     if up_to == Some(true) {
         return Err(operand("play_card_count", "up_to"));
@@ -242,21 +269,14 @@ fn own_zone(
     }
 }
 
-/// CR 601.1a: "a spell" in a hidden or public zone names the card that
-/// would be cast; lands are never offered because they have no spell.
-fn spell_filter(filter: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
+/// CR 601.1a, 601.3e: the quality of the spell a card would be cast as;
+/// lands are never offered because they have no spell.
+fn quality(cx: &StepCx<'_>, filter: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
     let mut card = filter.clone();
     if card.cls == Some(ast::ObjectFilterCls::Spell) {
         card.cls = Some(ast::ObjectFilterCls::Card);
     }
-    crate::operands::lower_card_filter(&card)
-}
-
-fn bare_spell(filter: &ast::ObjectFilter) -> bool {
-    matches!(
-        filter.cls,
-        Some(ast::ObjectFilterCls::Spell | ast::ObjectFilterCls::Card)
-    ) && crate::operands::present_fields(filter) == ["cls"]
+    selection::picked_filter(cx, &card)
 }
 
 /// The subjects proved for an exile-on-move replacement (CR 614.1a).
@@ -497,6 +517,7 @@ fn lower_graveyard_exile(cx: &mut StepCx<'_>) -> Result<Instruction, Failure> {
     let kir::Node::Do(Verb::Play {
         what,
         action,
+        spell,
         cost,
         any_number,
         graveyard_exile: false,
@@ -507,6 +528,7 @@ fn lower_graveyard_exile(cx: &mut StepCx<'_>) -> Result<Instruction, Failure> {
     Ok(cx.act(Verb::Play {
         what,
         action,
+        spell,
         cost,
         any_number,
         graveyard_exile: true,

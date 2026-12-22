@@ -363,7 +363,7 @@ pub(crate) fn lower_devotion(
 }
 
 /// CR 400.3, 401.4, 401.7: the top or bottom of the object's owner's library,
-/// or a numbered place from its top.
+/// a numbered place from its top, or its owner's graveyard.
 pub(crate) fn lower_zone_destination(zone: &ast::ZoneRef) -> Result<kir::Destination, Failure> {
     match zone.clone() {
         ast::ZoneRef {
@@ -393,6 +393,18 @@ pub(crate) fn lower_zone_destination(zone: &ast::ZoneRef) -> Result<kir::Destina
         ) =>
         {
             Ok(kir::Destination::OwnerLibraryBottom)
+        }
+        ast::ZoneRef {
+            zone: ast::Zone::Graveyard,
+            position: None,
+            depth: None,
+            owner: Some(owner),
+        } if matches!(
+            *owner,
+            ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ItsOwner
+        ) =>
+        {
+            Ok(kir::Destination::OwnerGraveyard)
         }
         other => Err(operand("destination", variant(&other.zone))),
     }

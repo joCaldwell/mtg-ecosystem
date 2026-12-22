@@ -45,6 +45,104 @@ struct Printed<'a> {
 /// The printed rule that every chosen mode targets a different player.
 const DISTINCT_PLAYERS: &str = ". Each mode must target a different player.";
 
+fn exactly(exactly: i64) -> ast::ModalCount {
+    ast::ModalCount::Exactly(Box::new(ast::ModalCountExactly { exactly }))
+}
+
+fn range(min: i64, max: i64) -> ast::ModalCount {
+    ast::ModalCount::Min(Box::new(ast::ModalCountMin { min, max }))
+}
+
+fn at_least(at_least: i64) -> ast::ModalCount {
+    ast::ModalCount::AtLeast(Box::new(ast::ModalCountAtLeast { at_least }))
+}
+
+/// CR 601.2b, 702.33d: "this spell was kicked" reads the caster's announced
+/// intention to pay this spell's own kicker.
+fn this_spell_kicked(condition: &ast::Condition) -> bool {
+    matches!(condition, ast::Condition::Kicked(kicked)
+        if matches!(kicked.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell")
+            && turn_facts::kicked_cost(kicked).is_some())
+}
+
+/// A paid cost changes the count with no printed permission ("choose both
+/// instead"). The header below certifies its exact words.
+pub(super) fn mandatory_alternate(condition: &ast::Condition) -> bool {
+    super::costs::this_spell_cost_paid(condition) || this_spell_kicked(condition)
+}
+
+/// CR 601.2b, 603.3c, 700.2a-b: "Choose one. If [condition], [count]
+/// instead." The printed condition and count must each be the archived one.
+fn conditional(
+    alternate: &ast::EffectModalConditionalCount,
+    phrase: Option<&str>,
+    header: Header,
+    len: usize,
+    site: &control::Site<'_>,
+) -> Result<ConditionalModeCount, Failure> {
+    let (condition_text, choice_text) = phrase
+        .and_then(|phrase| phrase.strip_prefix("one. If "))
+        .and_then(|rest| rest.split_once(", "))
+        .ok_or_else(|| unsupported_modal("conditional-count-header"))?;
+    let clause = alternate.condition.as_ref();
+    let condition = match (header, condition_text) {
+        (Header::Spell, "this spell's additional cost was paid")
+            if super::costs::this_spell_cost_paid(clause) =>
+        {
+            ModalCountCondition::SelectedOptionalCost {
+                optional_cost: site
+                    .optional_placement
+                    .ok_or_else(|| unsupported_modal("conditional-count-cost"))?
+                    .to_owned(),
+            }
+        }
+        (Header::Spell, "this spell was kicked") if this_spell_kicked(clause) => {
+            ModalCountCondition::SelectedOptionalCost {
+                optional_cost: mtg_contracts::KICKER_COST.to_owned(),
+            }
+        }
+        // A trigger's modes are chosen as it is put on the stack, so its
+        // condition prints no time.
+        (Header::Spell, "you control a commander as you cast this spell")
+        | (Header::Triggered, "you control a commander")
+            if matches!(clause, ast::Condition::Control(_)) =>
+        {
+            let reject = |_: &str| unsupported_modal("conditional-count-condition");
+            ModalCountCondition::Board(condition::lower(
+                &condition::Site {
+                    you: PlayerExpr::you(site.context),
+                    resolved: None,
+                    event_pattern: None,
+                    set: &|_, _| Err(reject("set")),
+                    amount: &|_, _| Err(reject("amount")),
+                    reject: &reject,
+                    object: None,
+                    at: condition::ReadAt::SpellAnnouncement,
+                    leaf: None,
+                    vars: site.vars,
+                },
+                "/effects/0/steps/0/conditionalCount/condition",
+                clause,
+            )?)
+        }
+        _ => return Err(unsupported_modal("conditional-count-condition")),
+    };
+    let (expected, min, max) = match choice_text {
+        "choose both instead." if len == 2 => (exactly(2), 2, 2),
+        "you may choose both instead." if len == 2 => (range(1, 2), 1, 2),
+        "choose any number instead." => (at_least(0), 0, len as u32),
+        _ => return Err(unsupported_modal("conditional-count-choice")),
+    };
+    if *alternate.count != expected {
+        return Err(unsupported_modal("conditional-count-disagrees-with-print"));
+    }
+    Ok(ConditionalModeCount {
+        condition,
+        min,
+        max,
+    })
+}
+
 fn printed<'a>(
     effects: &'a [ast::Sentence],
     line: &SourceLine,
@@ -94,7 +192,7 @@ fn printed<'a>(
     else {
         return Err(unsupported_modal("declaration"));
     };
-    if conditional_count.is_some() && !matches!(header, Header::Spell) {
+    if conditional_count.is_some() && matches!(header, Header::Activated) {
         return Err(unsupported_modal("conditional-count-context"));
     }
     for option in options {
@@ -130,6 +228,8 @@ fn printed<'a>(
         (Header::Spell, Some(p)) => p.strip_prefix("Choose "),
         (_, p) => p,
     };
+    // Where the declaration's own "choose" starts, after a trigger condition.
+    let choice = phrase.map(|p| first.len() - p.len() - "choose ".len());
     // CR 601.2c: the distinct-player sentence ends the count phrase that
     // otherwise ends at the bullets' dash.
     let distinct_players = distinct_target_players.is_some();
@@ -147,68 +247,10 @@ fn printed<'a>(
     if allow_repeat.is_some() != repeat {
         return Err(unsupported_modal("printed_repeat"));
     }
-    use ast::ModalCount as Count;
-    let exactly = |exactly| Count::Exactly(Box::new(ast::ModalCountExactly { exactly }));
-    let range = |min, max| Count::Min(Box::new(ast::ModalCountMin { min, max }));
-    let at_least = |at_least| Count::AtLeast(Box::new(ast::ModalCountAtLeast { at_least }));
-    let alternate = if let Some(alternate) = conditional_count {
-        let (condition_text, choice_text) = first
-            .strip_prefix("Choose one. If ")
-            .and_then(|rest| rest.split_once(", "))
-            .ok_or_else(|| unsupported_modal("conditional-count-header"))?;
-        if condition_text == "this spell's additional cost was paid"
-            && choice_text == "choose both instead."
-            && len == 2
-            && *alternate.count == exactly(2)
-            && super::costs::this_spell_cost_paid(&alternate.condition)
-        {
-            let optional_cost = site
-                .optional_placement
-                .ok_or_else(|| unsupported_modal("conditional-count-cost"))?
-                .to_owned();
-            Some(ConditionalModeCount {
-                condition: ModalCountCondition::SelectedOptionalCost { optional_cost },
-                min: 2,
-                max: 2,
-            })
-        } else {
-            if choice_text != "you may choose both instead." {
-                return Err(unsupported_modal("conditional-count-optional"));
-            }
-            if condition_text != "you control a commander as you cast this spell"
-                || !matches!(alternate.condition.as_ref(), ast::Condition::Control(_))
-            {
-                return Err(unsupported_modal("conditional-count-condition"));
-            }
-            if len != 2 || *alternate.count != range(1, 2) {
-                return Err(unsupported_modal("conditional-count-gap"));
-            }
-            let reject = |_: &str| unsupported_modal("conditional-count-condition");
-            let condition = condition::lower(
-                &condition::Site {
-                    you: PlayerExpr::you(Context::Spell),
-                    resolved: None,
-                    event_pattern: None,
-                    set: &|_, _| Err(reject("set")),
-                    amount: &|_, _| Err(reject("amount")),
-                    reject: &reject,
-                    object: None,
-                    at: condition::ReadAt::SpellAnnouncement,
-                    leaf: None,
-                    vars: site.vars,
-                },
-                "/effects/0/steps/0/conditionalCount/condition",
-                &alternate.condition,
-            )?;
-            Some(ConditionalModeCount {
-                condition: ModalCountCondition::Board(condition),
-                min: 1,
-                max: 2,
-            })
-        }
-    } else {
-        None
-    };
+    let alternate = conditional_count
+        .as_deref()
+        .map(|alternate| conditional(alternate, phrase, header, len, site))
+        .transpose()?;
     let (expected, min, max) = match phrase {
         _ if alternate.is_some() => (exactly(1), 1, 1),
         Some("one —") => (exactly(1), 1, 1),
@@ -231,7 +273,7 @@ fn printed<'a>(
     let segments = site.resolution.segments(site.index)?;
     if (alternate.is_some() || repeat)
         && !segments.iter().any(|(fields, start, end)| {
-            fields.as_slice() == ["/effects/0"] && (*start, *end) == (0, first.len())
+            fields.as_slice() == ["/effects/0"] && Some(*start) == choice && *end == first.len()
         })
     {
         return Err(unsupported_modal(if repeat {
