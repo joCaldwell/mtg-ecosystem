@@ -513,6 +513,9 @@ impl Walk<'_, '_> {
         replacement: &Replacement,
         until: &Until,
     ) -> Result<(), KirError> {
+        if replacement.optional {
+            return unaudited("optional installed replacement");
+        }
         match (&replacement.event, &replacement.change, &replacement.uses) {
             (ReplacedEvent::Move { .. }, ..) => self.audit_resolved_move(replacement, until),
             (ReplacedEvent::Destroy { object }, change, ReplacementUses::Next)

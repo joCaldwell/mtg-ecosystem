@@ -666,6 +666,15 @@ impl Strategy<'_> {
                     .ok_or("missing attack destination")?;
                 d.pick_one(defender)?
             }
+            // CR 614.1a: "you may [Y] instead" gives up the event; keep it.
+            (Reason::Replacement { .. }, _)
+                if d.index(&Candidate::Flag {
+                    flag: Flag::Decline,
+                })
+                .is_some() =>
+            {
+                flag(d, Flag::Decline)?
+            }
             // CR 616.1: on its own permanent, adding before multiplying
             // gives the most counters; otherwise the first offered applies.
             (Reason::Replacement { .. } | Reason::OrderCosts, Shape::Pick { slots, .. }) => {

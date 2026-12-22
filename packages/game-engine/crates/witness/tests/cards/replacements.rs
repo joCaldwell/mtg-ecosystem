@@ -76,6 +76,7 @@ fn replacements_that_do_something_else_instead() {
     const SKEINS: &str = record!("6d42dff5-97ec-4768-b112-84a3584d0b87");
     const SIGN: &str = record!("c6207f6a-a624-4754-88f5-dbe700c841ff");
     const SCOUR: &str = record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7");
+    const CANTOR: &str = record!("24472823-d33c-4d96-add1-233116f6f4f7");
     mtg_witness::run_cases(&[
         (
             "Kalitas exiles an opponent's creature and makes a Zombie; yours dies",
@@ -104,6 +105,13 @@ fn replacements_that_do_something_else_instead() {
             "any; 0B Tainted Remedy; 1B Grizzly Bears; 0H Swords to Plowshares; 0B Plains; libs Island*6",
             "play 2 t=1 pay=3; settle",
             "zone 1=E; life 1=38; life 0=40",
+        ),
+        (
+            "a mana cost whose replacement did something else is not undone",
+            &[KALITAS, CANTOR],
+            "any; 0B Wild Cantor; 0H Murder; 1B Grizzly Bears; 1B Kalitas, Traitor of Ghet; 0B Swamp; libs Island*4",
+            "cast 1; t 2; mana 0; req; recover; col B; req; recover; pay -; settle",
+            "zone 0=E; zone 1=H0; mana 0=B:1; tok 1:Zombie Token=1",
         ),
     ]);
 

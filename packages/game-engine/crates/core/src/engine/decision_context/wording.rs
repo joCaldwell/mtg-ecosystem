@@ -1200,6 +1200,14 @@ pub(super) fn describe(
         }
         Replacement { affected } => {
             let (mut prompt, action) = offers::replacement(frame);
+            for (candidate, label) in d.candidates.iter().zip(&mut ctx.candidates) {
+                if let Candidate::Flag {
+                    flag: Flag::Decline,
+                } = candidate
+                {
+                    label.text = "Don't replace it".into();
+                }
+            }
             if let Some(recipient) = affected
                 && let Some(hit) = events::damage(txn, viewer, recipient, &mut ctx.candidates)
             {

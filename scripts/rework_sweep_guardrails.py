@@ -229,7 +229,7 @@ def one_enum(enums, name, optional=False):
 # instead; see kir_variant_inventory.
 KIR_VARIANT_ENUMS = ('Verb', 'Node', 'StaticEffect', 'StaticRule', 'Atom', 'Destination',
                      'EventPattern', 'Payment', 'Amount', 'SetExpr', 'Ref', 'Cond', 'Until',
-                     'InstallableRule', 'ReplacedEvent', 'EventChange')
+                     'InstallableRule', 'ReplacedEvent', 'EventChange', 'ReplacementUses')
 SINGLE_PRODUCER_ENUMS = (*KIR_VARIANT_ENUMS, 'QuantityModification')
 
 

@@ -2553,6 +2553,7 @@ fn activate_selected_intrinsic_mana(
         energy_payment: None,
         ability,
         cost_events: vec![own_tap],
+        replaced: false,
         kept: false,
         ledger: LedgerDelta::default(),
     };
