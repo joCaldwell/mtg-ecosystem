@@ -4,7 +4,7 @@ import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../we
 import { playtestActions, type TableHost } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, listedCards, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
-import { fixRow, settled, tableRow } from "../web/src/features/playtest/boardFixes.ts";
+import { fixRow, fixRows, settled, tableRow } from "../web/src/features/playtest/boardFixes.ts";
 import { boardStart, NO_CHOICES, opponentModes, shownBy } from "../web/src/features/playtest/boardStart.ts";
 import { keepBoard } from "../web/src/features/playtest/keepBoard.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
@@ -852,4 +852,29 @@ test("a remembered choice is picked from the engine's own answers, one card at a
     assert.deepEqual([sent(), settled(view, choices)], [[null, null], []], "a card that now asks nothing sends nothing");
     view.session.frame.objects.a = was;
   }
+});
+
+test("the cards a permanent exiled are ticked from the engine's list, sent only while they fit, and come back with the board", () => {
+  const view = table([object("ring", "land"), object("light", "land"), object("x", "creature"), object("y", "creature"), object("z", "walker"), object("down", "creature", { face_down: true })],
+    { battlefield: ["ring", "light"], exile: ["x", "y", "z"] }), f = view.session.frame, field = f.zones.battlefield;
+  const row = (card: string, ask: string[] | null, choices = NO_CHOICES) => fixRow(view, choices, { at: { card }, code: { remembers_exiled_card: { ask } } });
+  const labels = (ask: string[] | null) => row("ring", ask).fixes.map((x) => x.label), leave = "Remove from this game";
+  const first = row("ring", ["x", "y", "z"]), choices = first.pick!.choose(["x", "z"]).choose!(NO_CHOICES);
+  const sent = (picked = choices) => boardStart(view.session, {}, picked).battlefield.map((x) => x.exiled_with ?? null);
+  assert.deepEqual([first.pick!.cards.map((x) => x.name), labels([]), labels(null)], [["Test Creature (1)", "Test Creature (2)", "Test Walker"], ["Nothing", leave], [leave]]);
+  assert.equal(fixRows(view, NO_CHOICES, ["remembers_effect", { remembers_exiled_card: { ask: null } }].map((code) => ({ at: { card: "ring" }, code }) as never)).length, 1, "one row where leaving it out is all there is");
+  assert.deepEqual([sent(), row("light", ["x", "y", "z"], choices).pick!.cards.map((x) => x.id), sent(settled(view, choices)[0]!.undo(choices))], [[["x", "z"], null], ["y"], [null, null]]);
+  assert.deepEqual(sent(first.fixes[0]!.choose!(choices)), [[], null]);
+  f.zones.exile.push("down");
+  assert.deepEqual(labels([]), [leave], "it may have exiled the face-down card, so it isn't said to have exiled nothing");
+
+  const started = JSON.parse(JSON.stringify(boardStart(view.session, {}, choices)));
+  const keep = (dropped: object[] = []) => keepBoard({ session: view.session, started, kept: { board: started, dropped } as never, round: 1, cards: {}, printings: {}, decks: {}, game: "game", newId: () => "new" }).action.frame;
+  assert.equal(keep([{ at: { card: "down" }, kind: "linked_exile", source: "land" }]).objects.ring!.exiled_with, undefined, "one that also exiled a face-down card is asked about again");
+  Object.assign(f, keep());
+  assert.deepEqual(sent(NO_CHOICES), [["x", "z"], null], "starting again doesn't ask");
+  f.zones.exile = f.zones.exile.filter((id) => id !== "x");
+  assert.deepEqual([sent(), sent(NO_CHOICES)], [[["z"], null], [["z"], null]], "a card that left exile is dropped");
+  f.objects[field[0]!]!.face_down = true;
+  assert.deepEqual([sent(), settled(view, choices)], [[null, null], []], "a permanent that changed is asked about again");
 });

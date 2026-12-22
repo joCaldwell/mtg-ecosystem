@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, errorWords, type BoardAdmission, type BoardStart, type KnownToken, type PlaytestView, type TokenPrinting } from "../../api/client.ts";
 import { usePlayable } from "../../api/usePlayable.ts";
-import { fixRow, type FixRow } from "./boardFixes.ts";
+import { fixRows, type FixRow } from "./boardFixes.ts";
 import { tokenIds, type BoardChoices } from "./boardStart.ts";
 
 /** Edits in a row, such as a held counter button, ask the server once. */
@@ -60,7 +60,7 @@ export function useBoardCheck(board: BoardStart | null, server: string | undefin
   // doesn't show, such as one keyword of two cleared, still changes the fix.
   const held = useRef<readonly FixRow[]>([]), current = key !== null && last.key === key;
   const rows = useMemo(() => {
-    if (current) held.current = last.admission?.state === "refused" ? [...new Map(last.admission.refusals.map((refusal) => fixRow(view, choices, refusal)).map((row) => [row.key, row])).values()] : [];
+    if (current) held.current = last.admission?.state === "refused" ? fixRows(view, choices, last.admission.refusals) : [];
     return held.current;
   }, [current, last.admission, view, choices]);
   useEffect(() => {
