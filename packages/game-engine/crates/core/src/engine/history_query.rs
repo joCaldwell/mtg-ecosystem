@@ -295,7 +295,7 @@ pub(super) fn completion_owner(
         };
         face_down = original_face_down;
     }
-    Ok((face_down::face_down_definition(), CardFace::Front))
+    Ok((crate::query::face_down_definition(), CardFace::Front))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -845,7 +845,7 @@ pub(super) fn validate_receipt(
 
 fn validate_selections(txn: &RulesTxn, costs: &CompletionCosts) -> Result<(), String> {
     let invalid = || "snapshot history completing spell movement invariant".to_owned();
-    let face_down = face_down::face_down_definition();
+    let face_down = crate::query::face_down_definition();
     let root = if costs.oracle_id == face_down.oracle_id {
         face_down
     } else {

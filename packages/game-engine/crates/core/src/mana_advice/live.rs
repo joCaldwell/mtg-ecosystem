@@ -5,7 +5,6 @@ use super::{
     AbilityRows, Planner, Source, Work, active_face, definition_faces, departure_stable,
     object_rows,
 };
-use crate::engine::face_down::face_down_definition;
 use crate::query;
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
@@ -496,7 +495,7 @@ fn entry_limit(
     // CR 708.4, 702.37c: a face-down spell has only its face-down
     // characteristics; the card behind them is never read.
     let definition = if spell.face_down {
-        face_down_definition()
+        query::face_down_definition()
     } else {
         active_face(catalog, spell)?
     };

@@ -357,7 +357,7 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
     // CR 708.2: a face-down permanent has none of its card's text, and
     // turning up is no entry, so its card remembers nothing.
     let shown = match permanent.face_down {
-        Some(_) => face_down::face_down_definition(),
+        Some(_) => crate::query::face_down_definition(),
         None => back.unwrap_or(card),
     };
     let characteristics = &shown.characteristics;
