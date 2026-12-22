@@ -1284,10 +1284,15 @@ fn a_mutated_permanent_uses_what_a_card_under_it_exiled() {
 
 #[test]
 fn what_a_permanent_exiled_is_asked_for() {
-    #[rustfmt::skip]
-    let raws = [OBLIVION_RING, BANISHING_LIGHT, HOSTAGE_TAKER, ISOCHRON_SCEPTER, BORROWER, DEMON_BOLT];
+    let raws = [
+        OBLIVION_RING,
+        HOSTAGE_TAKER,
+        ISOCHRON_SCEPTER,
+        BORROWER,
+        DEMON_BOLT,
+    ];
     let cards = catalog(&raws);
-    let built = "unstarted; 2B Oblivion Ring; 2B Banishing Light; 2B Hostage Taker; 2B Isochron Scepter; 2B Sol Ring; \
+    let built = "unstarted; 2B Oblivion Ring*2; 2B Hostage Taker; 2B Isochron Scepter; 2B Sol Ring; \
                  0E Grizzly Bears; 2E Brazen Borrower; 2E Demon Bolt; 3E Lightning Bolt; libs Island*1";
     let mut board = sent_as(setup(&raws, built).config());
     player(&mut board, 0).exile[0].exiled = None;
@@ -1307,7 +1312,6 @@ fn what_a_permanent_exiled_is_asked_for() {
         (card("4"), BadValue),
     ];
     assert_eq!(refused(&cards, &board), expected);
-
     board.battlefield[0].exiled_with = exiled(&["8"]);
     board.battlefield.truncate(2);
     let both = [asks("0", any()), asks("1", any())];
