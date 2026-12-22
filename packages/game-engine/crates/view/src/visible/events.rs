@@ -157,12 +157,19 @@ pub enum LibraryEnd {
 pub enum VisibleTableEvent {
     /// The cause of the results after it, until the next `batch` or the end of
     /// this delivery's events; the same cause may repeat. `pushed`,
-    /// `resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated` and
-    /// `pile_chosen` stand on their own: a `batch` says nothing about them and
-    /// they do not end it. Sent only before a result this seat sees,
-    /// or when a continuous effect begins.
+    /// `resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated`,
+    /// `pile_chosen` and `turn_began` stand on their own: a `batch` says nothing
+    /// about them and they do not end it. Sent only before a result this seat
+    /// sees, or when a continuous effect begins.
     Batch {
         cause: VisibleBatchCause,
+    },
+    /// CR 500.1, 502.1: `player`'s turn `number` (the view's `turn.number`)
+    /// began. It comes before everything that happens in that turn. Like every
+    /// event it is absent from resume reads.
+    TurnBegan {
+        player: PlayerId,
+        number: u64,
     },
     /// CR 602.2a, 603.3: the viewer's stack identity at announcement.
     /// Targets and costs may still be undecided.
@@ -175,6 +182,9 @@ pub enum VisibleTableEvent {
         ability: Option<Box<VisibleAbility>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         triggered: Option<Box<VisibleTriggered>>,
+        /// CR 603.2: as the stack row's `event_reads`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        event_reads: Vec<TriggerEventRead>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         copy: bool,
     },
