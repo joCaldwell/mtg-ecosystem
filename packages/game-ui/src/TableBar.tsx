@@ -243,11 +243,13 @@ export function TableBarPrimary({ keys, cue, tone, children, className, ref, ...
 }) {
   const box = useRef<HTMLButtonElement | null>(null);
   useBarFlow(box, fitWords);
-  // A wider or narrower window gives the words other room with no render.
+  // A wider or narrower bar gives the words other room with no render.
   useEffect(() => {
-    const refit = () => { const frame = box.current?.querySelector<HTMLElement>(':scope > [data-flow]'); if (frame) fitWords(frame); };
-    window.addEventListener('resize', refit);
-    return () => window.removeEventListener('resize', refit);
+    const button = box.current, frame = button?.querySelector<HTMLElement>(':scope > [data-flow]');
+    if (!button || !frame || typeof ResizeObserver === 'undefined') return;
+    const sizes = new ResizeObserver(() => fitWords(frame));
+    sizes.observe(button.closest(`.${styles.bar}`) ?? button);
+    return () => sizes.disconnect();
   }, []);
   const own = useCallback((element: HTMLButtonElement | null) => { box.current = element; ref?.(element); }, [ref]);
   return <button ref={own} type="button" className={`${styles.go} ${className ?? ''}`} data-cue={cue || undefined} data-tone={tone} {...props}>
