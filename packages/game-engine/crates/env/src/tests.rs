@@ -67,6 +67,7 @@ fn equal_permitted_history_in_distinct_sampled_worlds() {
                     Shape::Pick { .. } if d.reason == Reason::Priority => {
                         d.pick_one(&pass).unwrap()
                     }
+                    Shape::Declare(problem) => problem.default_answer(),
                     Shape::Pick { slots, .. } => Answer::Pick {
                         picks: slots
                             .iter()

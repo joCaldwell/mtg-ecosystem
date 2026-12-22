@@ -185,9 +185,7 @@ impl Table {
             let ans = match (&req.reason, &req.shape) {
                 (Reason::Priority, _) => req.pass(),
                 (Reason::OpeningHand { .. }, _) => req.select(Candidate::Flag { flag: Flag::Keep }),
-                (Reason::Attackers | Reason::Blockers, Shape::Pick { slots, .. }) => Answer::Pick {
-                    picks: vec![vec![]; slots.len()],
-                },
+                (_, Shape::Declare(problem)) => problem.default_answer(),
                 _ => {
                     let o = observe(&self.game, req.player, u64::MAX, &mut 0, &mut 0).unwrap();
                     self.strategy.choose_with_game(&o, &self.game).unwrap()

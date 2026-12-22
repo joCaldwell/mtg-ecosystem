@@ -161,23 +161,18 @@ impl PendingInput {
     pub(in crate::engine) fn declarations(
         &self,
     ) -> Result<Vec<(ObjectId, &Candidate<Rules>)>, String> {
-        let (Shape::Pick { slots, .. }, Answer::Pick { picks }) =
+        let (Shape::Declare(problem), Answer::Pick { picks }) =
             (&self.decision.shape, &self.answer)
         else {
             return Err("expected combat declarations".into());
         };
         let mut result = vec![];
-        for (slot, picked) in slots.iter().zip(picks) {
-            if !picked.is_empty() {
-                let Candidate::Object { object } = self
-                    .decision
-                    .candidate(slot.subject.ok_or("missing combat subject")?)?
-                else {
-                    return Err("expected combat creature".into());
-                };
-                for &index in picked {
-                    result.push((*object, self.decision.candidate(index)?));
-                }
+        for (row, picked) in problem.rows.iter().zip(picks) {
+            let Candidate::Object { object } = self.decision.candidate(row.subject)? else {
+                return Err("expected combat creature".into());
+            };
+            for &index in picked {
+                result.push((*object, self.decision.candidate(index)?));
             }
         }
         Ok(result)
@@ -222,7 +217,7 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
     pending.decision.check(&pending.answer)?;
     let original = &pending.decision;
     let unchanged = current.shape == original.shape && current.candidates == original.candidates;
-    // CR 508.1d: the shape includes exact defender weights and costs.
+    // CR 508.1d: the shape includes the exact requirements and prices.
     // A restored answer must have used that same complete offer.
     if matches!(txn.state.rules.frame, Frame::Attackers) && !unchanged {
         return Err("attack offer changed".into());
@@ -312,6 +307,19 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
                     .iter()
                     .position(|s| s.role == slot.role && s.subject == subject)
                     .ok_or("selected slot no longer available")?;
+                remapped[target] = pick.iter().copied().map(index).collect::<Result<_, _>>()?;
+            }
+            Answer::Pick { picks: remapped }
+        }
+        (Shape::Declare(old), Shape::Declare(new), Answer::Pick { picks }) => {
+            let mut remapped = vec![vec![]; new.rows.len()];
+            for (row, pick) in old.rows.iter().zip(picks) {
+                if pick.is_empty() {
+                    continue;
+                }
+                let subject = index(row.subject)?;
+                let target = (new.rows.iter().position(|r| r.subject == subject))
+                    .ok_or("declared creature no longer available")?;
                 remapped[target] = pick.iter().copied().map(index).collect::<Result<_, _>>()?;
             }
             Answer::Pick { picks: remapped }

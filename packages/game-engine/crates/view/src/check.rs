@@ -31,6 +31,9 @@ impl<S: Space> Shape<S> {
             (Self::Pick { slots, rules }, Answer::Pick { picks }) => {
                 check_picks(slots, rules, picks)
             }
+            (Self::Declare(problem), Answer::Pick { picks }) => {
+                crate::declare::check(problem, picks)
+            }
             (Self::Order { items, min, max }, Answer::Order { order }) => {
                 if within(order.len(), *min, *max)
                     && order.iter().all(|i| items.contains(i))
@@ -220,183 +223,16 @@ impl<S: Space> Shape<S> {
         }
     }
 
-    /// CR 508.1d: `None` unless the draft obeys every rule but the attack
-    /// requirement parts (`Maximize`, an attack slot's `min`, a `Filled`
-    /// over attack slots) and breaks one of them. Then the shortfall from
-    /// the most requirements obeyable, and the slots that could close it.
+    /// CR 508.1d, 509.1c: for a declaration that breaks no restriction but
+    /// obeys too few requirements, how far it is from the most it could obey
+    /// and the rows that could close the gap.
     pub fn unmet_requirements(&self, answer: &Answer) -> Option<Unmet> {
-        let (Self::Pick { slots, rules }, Answer::Pick { picks }) = (self, answer) else {
-            return None;
-        };
-        let attack = |i: u32| {
-            slots
-                .get(i as usize)
-                .is_some_and(|s| s.role == SlotRole::AttackWith)
-        };
-        let relaxed: Vec<Slot> = slots
-            .iter()
-            .map(|s| Slot {
-                min: if s.role == SlotRole::AttackWith {
-                    0
-                } else {
-                    s.min
-                },
-                ..s.clone()
-            })
-            .collect();
-        let others: Vec<JointRule> = rules
-            .iter()
-            .filter(|r| !matches!(r, JointRule::Maximize { .. }))
-            .map(|r| match r {
-                JointRule::Filled { slots, max, .. } if slots.iter().all(|s| attack(*s)) => {
-                    JointRule::Filled {
-                        slots: slots.clone(),
-                        min: 0,
-                        max: *max,
-                    }
-                }
-                r => r.clone(),
-            })
-            .collect();
-        if check_picks(slots, rules, picks).is_ok()
-            || check_picks(&relaxed, &others, picks).is_err()
-        {
-            return None;
-        }
-        let with = |i: u32, candidate: u32| {
-            let mut changed = picks.to_vec();
-            changed[i as usize] = vec![candidate];
-            changed
-        };
-        let fits = |p: &[Vec<u32>]| check_picks(&relaxed, &others, p).is_ok();
-        // The optimum keeping the most draft picks; the slots it fills
-        // differently from the draft (joint by construction).
-        let optimum = |open: Vec<WeightedPick>| -> Vec<u32> {
-            let n = slots.len() as u32 + 1;
-            let kept: Vec<WeightedPick> = open
-                .into_iter()
-                .map(|e| WeightedPick {
-                    weight: e.weight * n + u32::from(picks[e.slot as usize].contains(&e.candidate)),
-                    free: true,
-                    ..e
-                })
-                .collect();
-            let (_, optimum) = crate::free_assignment(&kept, &others, slots.len());
-            (0..slots.len() as u32)
-                .filter(|&i| {
-                    let at = &optimum[i as usize];
-                    !at.is_empty() && *at != picks[i as usize]
-                })
-                .collect()
-        };
-        let mut unmet = Unmet::default();
-        // Each rule's slots are joint on their own; the union is joint only
-        // when every rule's is (a per-slot `min` always is).
-        let mut joint = true;
-        // A `Filled` over attack slots counts their requirements (weights).
-        let weighed: BTreeSet<u32> = rules
-            .iter()
-            .flat_map(|r| match r {
-                JointRule::Filled { slots, .. } if slots.iter().all(|s| attack(*s)) => {
-                    slots.as_slice()
-                }
-                _ => &[],
-            })
-            .copied()
-            .collect();
-        for (i, (slot, picked)) in slots.iter().zip(picks).enumerate() {
-            if slot.role == SlotRole::AttackWith
-                && picked.len() < slot.min as usize
-                && !weighed.contains(&(i as u32))
-            {
-                unmet.shortfall += slot.min - picked.len() as u32;
-                unmet.slots.push(i as u32);
+        match (self, answer) {
+            (Self::Declare(problem), Answer::Pick { picks }) => {
+                crate::declare::unmet(problem, picks)
             }
+            _ => None,
         }
-        for rule in rules {
-            match rule {
-                // Weights repeat a slot (`Filled` counts each listing).
-                JointRule::Filled {
-                    slots: listed, min, ..
-                } if listed.iter().all(|s| attack(*s)) => {
-                    let filled = listed.iter().filter(|s| !picks[**s as usize].is_empty());
-                    let deficit = min.saturating_sub(filled.count() as u32);
-                    unmet.shortfall += deficit;
-                    let open: Vec<u32> = listed
-                        .iter()
-                        .copied()
-                        .filter(|&s| {
-                            picks[s as usize].is_empty()
-                                && slots[s as usize].allowed.iter().any(|c| fits(&with(s, *c)))
-                        })
-                        .collect();
-                    if open.len() < deficit as usize {
-                        // Closing it needs a swap: list the joint optimum.
-                        let distinct: BTreeSet<u32> = listed.iter().copied().collect();
-                        let edges = distinct.into_iter().flat_map(|slot| {
-                            let weight = listed.iter().filter(|l| **l == slot).count() as u32;
-                            slots[slot as usize].allowed.iter().map(move |&candidate| {
-                                WeightedPick {
-                                    slot,
-                                    candidate,
-                                    weight,
-                                    free: true,
-                                }
-                            })
-                        });
-                        unmet.slots.extend(optimum(edges.collect()));
-                    } else {
-                        joint &= open.len() <= deficit as usize;
-                        unmet.slots.extend(open);
-                    }
-                }
-                // One joint optimum under the other rules; a paid edge
-                // counts only if the draft elected it, and is never proposed.
-                JointRule::Maximize { edges, .. } => {
-                    let chosen = |e: &WeightedPick| picks[e.slot as usize].contains(&e.candidate);
-                    let weight = |p: &[Vec<u32>]| -> i64 {
-                        edges
-                            .iter()
-                            .filter(|e| p[e.slot as usize].contains(&e.candidate))
-                            .map(|e| i64::from(e.weight))
-                            .sum()
-                    };
-                    let drafted = weight(picks);
-                    let open = || edges.iter().filter(|e| e.free || chosen(e));
-                    let best = crate::maximum_weight(open(), &others, &vec![vec![]; slots.len()]);
-                    unmet.shortfall += u32::try_from(best - drafted).unwrap_or(0);
-                    let single: Vec<&WeightedPick> = edges
-                        .iter()
-                        .filter(|e| e.free && !chosen(e))
-                        .filter(|e| {
-                            let p = with(e.slot, e.candidate);
-                            weight(&p) > drafted && fits(&p)
-                        })
-                        .collect();
-                    // Single edges are listed only when they apply together.
-                    let mut seen = BTreeSet::new();
-                    let distinct = single.iter().all(|e| seen.insert(e.slot));
-                    let mut together = picks.to_vec();
-                    for e in &single {
-                        together[e.slot as usize] = vec![e.candidate];
-                    }
-                    if single.is_empty()
-                        || !distinct
-                        || !fits(&together)
-                        || weight(&together) != best
-                    {
-                        unmet.slots.extend(optimum(open().copied().collect()));
-                    } else {
-                        unmet.slots.extend(single.iter().map(|e| e.slot));
-                    }
-                }
-                _ => {}
-            }
-        }
-        unmet.slots.sort_unstable();
-        unmet.slots.dedup();
-        unmet.joint = joint;
-        (unmet.shortfall > 0).then_some(unmet)
     }
 
     /// Each bucket first takes its `min` (CR 601.2d: each divided target
@@ -540,9 +376,6 @@ fn check_picks(slots: &[Slot], rules: &[JointRule], picks: &[Vec<u32>]) -> Resul
     }
     for rule in rules {
         let satisfied = match rule {
-            JointRule::Maximize { edges, .. } => {
-                crate::assignment::can_maximize(slots, rules, edges, picks, slots.len())
-            }
             JointRule::Distinct { slots } => {
                 let mut seen = BTreeSet::new();
                 slots.iter().all(|slot| {
@@ -551,17 +384,12 @@ fn check_picks(slots: &[Slot], rules: &[JointRule], picks: &[Vec<u32>]) -> Resul
                         .is_some_and(|picked| picked.iter().all(|i| seen.insert(*i)))
                 })
             }
-            JointRule::PickedAtLeast { candidates, count } => candidates.iter().all(|candidate| {
-                let occurrences = picks.iter().flatten().filter(|i| *i == candidate).count();
-                occurrences == 0 || occurrences >= *count as usize
-            }),
             JointRule::PickedAtMost { candidates, count } => candidates.iter().all(|candidate| {
                 picks.iter().flatten().filter(|i| *i == candidate).count() <= *count as usize
             }),
             JointRule::WeightAtLeast { weights, min } => {
                 crate::pick_search::picked_weight(weights, picks).is_some_and(|sum| sum >= *min)
             }
-            JointRule::Total { min, max } => within(picks.iter().map(Vec::len).sum(), *min, *max),
             JointRule::Filled { slots, min, max } => within(
                 slots
                     .iter()

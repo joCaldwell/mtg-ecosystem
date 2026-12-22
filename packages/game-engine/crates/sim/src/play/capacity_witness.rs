@@ -17,7 +17,7 @@ use mtg_contracts::{
     },
     canonical,
 };
-use mtg_core::{Answer, DeckRole, DynamicDeckEntry, Reason, Shape};
+use mtg_core::{DeckRole, DynamicDeckEntry, Reason, Shape};
 use std::collections::BTreeMap;
 
 const KRENKO_MOB_BOSS: &str =
@@ -202,9 +202,7 @@ pub(crate) fn drive<C: Serialize + Clone>(
         );
         let observation = observe(&game, request.player, QUANTUM, &mut work, &mut queries).unwrap();
         let answer = match (&request.reason, &request.shape) {
-            (Reason::Attackers, Shape::Pick { slots, .. }) => Answer::Pick {
-                picks: vec![vec![]; slots.len()],
-            },
+            (Reason::Attackers, Shape::Declare(problem)) => problem.default_answer(),
             _ => strategy.choose_with_game(&observation, &game).unwrap(),
         };
         game.respond(request.player, request.id, answer.clone())

@@ -88,6 +88,7 @@ export const expectedTestTargets = [
   ["mtg-env", "mtg_env"],
   ["mtg-server", "host"],
   ["mtg-sim", "mtg_sim"],
+  ["mtg-view", "declare"],
   ["mtg-witness", "cards"],
 ] as const;
 export const expectedTestBinaries = expectedTestTargets.map(([, target]) => target);
