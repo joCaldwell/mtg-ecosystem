@@ -1990,10 +1990,17 @@ impl Worker {
         {
             return Ok(false);
         }
-        if pay.plan.is_none() && !pay.taps.is_empty() {
+        let reserved = pay.reserve.as_ref().map_or(0, Vec::len);
+        if pay.plan.is_none() && (!pay.taps.is_empty() || pay.reserve.is_some())
+            || reserved > crate::protocol::MAX_STAGED
+        {
             return Ok(false);
         }
-        let client = pay.plan.map(|plan| (plan, pay.taps));
+        let client = pay.plan.map(|plan| crate::autopilot::SeatPlan {
+            plan,
+            taps: pay.taps,
+            reserve: pay.reserve,
+        });
         let Some(paying) = crate::autopilot::plan(&self.catalog, &observation, client) else {
             return Ok(false);
         };

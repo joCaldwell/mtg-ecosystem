@@ -37,7 +37,7 @@ pub(super) fn static_prevented(
     Ok(match prevent {
         PreventionAmount::All => before.clone(),
         PreventionAmount::UpTo { amount } => before.clone().min(amount.clone()),
-        PreventionAmount::Half { round_up } => before.halved(*round_up),
+        PreventionAmount::Half { round_up } => before.divided(2, *round_up),
     })
 }
 

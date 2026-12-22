@@ -1,4 +1,4 @@
-use crate::{AnyMana, PayStep, Shape, Slot, SlotRole, Space, TapPay, TapPayer, TapPick, TapSymbol};
+use crate::{AnyMana, CostPart, PayStep, Shape, Slot, SlotRole, Space, TapPay, TapPayer, TapPick};
 use mtg_contracts::{Color, ManaCost, Quantity};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -61,8 +61,8 @@ fn before_taps(cost: &ManaCost, tapped: &[TapPick]) -> Result<ManaCost, String> 
     let mut due = cost.clone();
     for pick in tapped {
         match pick.pay.ok_or("unassigned staged tap")?.symbol {
-            TapSymbol::Color(c) => due.colored.push(c),
-            TapSymbol::Generic => due.generic.add(&1.into()),
+            CostPart::Color(c) => due.colored.push(c),
+            CostPart::Generic => due.generic.add(&1.into()),
         }
     }
     Ok(due)
@@ -128,11 +128,11 @@ fn tap_slots(cost: &ManaCost, payers: &[&TapPayer], pool: Option<Funds<'_>>) -> 
                     .map_or(0, |n| n.to_u32().unwrap_or(u32::MAX)),
             )
         });
-        slots.push(slot(TapSymbol::Color(color), min, max));
+        slots.push(slot(CostPart::Color(color), min, max));
     }
     let generic = cost.generic.to_u32().unwrap_or(count).min(count);
     if generic > 0 {
-        slots.push(slot(TapSymbol::Generic, 0, generic));
+        slots.push(slot(CostPart::Generic, 0, generic));
     }
     slots
 }
@@ -225,7 +225,7 @@ impl<S: Space> Shape<S> {
         let slots = tap_slots(owed, &open, None);
         let picks = distinct_payment_choices(&slots, 0, open.len() as u32)?;
         let colors: BTreeSet<_> = owed.colored.iter().copied().collect();
-        let symbols = (colors.into_iter().map(TapSymbol::Color)).chain([TapSymbol::Generic]);
+        let symbols = (colors.into_iter().map(CostPart::Color)).chain([CostPart::Generic]);
         let mut taps = vec![];
         for (symbol, candidates) in symbols.zip(picks) {
             for candidate in candidates {

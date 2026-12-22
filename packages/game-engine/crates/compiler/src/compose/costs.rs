@@ -666,7 +666,8 @@ fn activation_life(amount: &ast::Amount) -> Result<kir::Amount, Failure> {
                     return Err(unsupported("compose.cost", "half life cost: exact"));
                 }
             };
-            Ok(kir::Amount::Half {
+            Ok(kir::Amount::Fraction {
+                divisor: 2,
                 of: Box::new(kir::Amount::LifeOf { player: you() }),
                 round_up,
             })

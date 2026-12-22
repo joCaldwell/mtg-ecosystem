@@ -206,8 +206,8 @@ pub(super) fn member_loop(
 /// and each creature they control", "each player draws a card for each
 /// creature card in their graveyard". Without the binding such a mention
 /// has no member to read and rejects (`referent::bound_ref`). The verbs
-/// whose amounts or recipients may read the member are damage, life loss
-/// and draw; any other instruction, and a group whose member is already bound
+/// whose amounts or recipients may read the member are damage, life loss,
+/// a set life total and draw; any other instruction, and a group whose member is already bound
 /// (an enclosing "for each player"), lowers as before.
 pub(super) fn named_member<'s>(
     cx: &StepCx<'_>,
@@ -232,6 +232,7 @@ pub(super) fn named_member<'s>(
         {
             vec![life.who.as_ref()]
         }
+        ast::Effect::SetLifeTotal(set) => vec![set.who.as_ref()],
         ast::Effect::Draw(draw) => vec![draw.who.as_ref()],
         _ => vec![],
     };

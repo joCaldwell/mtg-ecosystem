@@ -76,22 +76,6 @@ export function costWithTaps(cost: ManaCost, tapped: Produce['tapped'], printed:
     ...tapped.flatMap(({ pay }) => pay && pay.symbol !== 'generic' ? [{ color: pay.symbol.color, at: null }] : [])];
   return { colored: colored.sort((a, b) => order(a.color) - order(b.color)), generic: BigInt(tapped.filter(({ pay }) => pay?.symbol === 'generic').length) };
 }
-/** CR 609.4b: with `any_mana`, core counts the symbols any mana pays as generic
- * in `cost`, and reports the mana paid the same way. Told on `owed`'s symbols
- * instead: each unit fills one, its own color's first, then the generic, then
- * any other. A symbol still in `cost.colored` ({C}, under any color) keeps
- * core's answer. */
-export function onOwedSymbols(cost: ManaCost, owed: ManaCost, progress: PaymentProgress): PaymentProgress {
-  const exact = [...progress.colored], units = progress.generic.map(({ color, amount }) => ({ color, left: BigInt(amount) }));
-  const spend = (color?: string) => { const unit = units.find(u => u.left > 0n && (!color || u.color === color)); if (unit) unit.left--; return !!unit; };
-  // Null: any mana pays it, and none of its own color has.
-  const own = owed.colored.map(color => cost.colored.includes(color) ? exact.shift()! : spend(color) || null);
-  let room = BigInt(owed.generic);
-  const generic = units.flatMap((unit) => { const n = unit.left < room ? unit.left : room; unit.left -= n; room -= n; return n ? [{ color: unit.color, amount: String(n) }] : []; });
-  // A covered projection counts proposed taps, which name no unit here.
-  const colored = own.map(paid => progress.covered || (paid ?? spend()));
-  return { ...progress, colored, generic, remaining: { generic: String(progress.covered ? 0n : room), colored: owed.colored.filter((_, i) => !colored[i]) } };
-}
 /** CR 609.4b, 118.14, 106.1b: which mana pays the owed symbols, when not only their own.
  * Colorless is no color, so a {C} core still counts apart needs its own. */
 export function anyManaText({ any_mana, cost }: PayShape): string | null {
@@ -168,7 +152,7 @@ export interface AdviceRequest {
   readonly token: string;
   readonly staged: readonly PlannedMana[];
 }
-export const stagedKey = (staged: readonly PlannedMana[]) => JSON.stringify(staged.map(p => [p.source, p.option, p.output ?? null, p.hybrid ?? []]));
+export const stagedKey = (staged: readonly PlannedMana[]) => JSON.stringify(staged.map(p => [p.source, p.option, p.output ?? null, p.hybrid ?? [], p.pays ?? null]));
 /** CR 106.12a, 605.1b: core lays its whole plan out, staged or as the fill, yet
  * its count of those sources falls short, because it leaves out mana that a
  * doubler or a "tapped for mana" trigger adds. A pick that takes a creature the
@@ -177,20 +161,10 @@ export const stagedKey = (staged: readonly PlannedMana[]) => JSON.stringify(stag
 export function countFallsShort({ advice, staged }: PaymentAdviceResponse, picks: readonly PlannedMana[], { candidates, shape }: Decision): boolean {
   const count = staged?.projected ?? staged?.paid;
   if (advice.kind !== 'plan' || !staged || !count || count.covered || count.funding || shape.shape !== 'pay' || shape.step.step !== 'produce') return false;
-  const laid = [...picks, ...staged.fill].map(p => stagedKey([p]));
+  const laid = [...picks, ...staged.fill].map(({ pays: _, ...p }) => stagedKey([p]));
   const plan = advice.activations.map(({ source, option, output, hybrid }) => stagedKey([{ source, option, ...(output != null && { output }), ...(hybrid && { hybrid }) }]));
   if (shape.step.sources.some(s => s.options.some(o => o.cost || o.hybrid?.length))) return laid.join() === plan.join();
   return plan.every(step => laid.includes(step)) && !advice.taps.some(t => { const c = candidates[t.candidate]; return c?.candidate === 'object' && picks.some(p => p.source === c.object); });
-}
-/** TEMPORARY, delete with its one call once COR-158 is in the server: core's
- * whole plan pays the cost, so a count that falls short of it reads as covered. */
-function planCovers(response: PaymentAdviceResponse): PaymentAdviceResponse {
-  const { advice, staged } = response, count = staged?.projected ?? staged?.paid;
-  if (advice.kind !== 'plan' || !staged || !count) return response;
-  const { generic } = count.remaining;
-  const covered: PaymentProgress = { covered: true, colored: count.colored.map(() => true), remaining: { generic: '0', colored: [] },
-    generic: generic === '0' ? count.generic : [...count.generic, { color: 'C', amount: generic }] };
-  return { ...response, staged: { ...staged, taps: advice.taps, ...(staged.fill.length || advice.taps.length ? { projected: covered } : { paid: covered }) } };
 }
 /** Reads the advice for one decision and staged plan. The read is aborted
  * when either changes or the table closes, and a late answer is dropped. */
@@ -201,7 +175,7 @@ export function loadAdvice(advise: Advise, request: AdviceRequest, decision: Dec
   const finish = (advice: PaymentAdviceResponse | 'failed') => {
     if (abort.signal.aborted) return;
     const uncounted = advice !== 'failed' && countFallsShort(advice, request.staged, decision);
-    done({ revision: request.revision, token: request.token, staged, uncounted, advice: uncounted ? planCovers(advice) : advice });
+    done({ revision: request.revision, token: request.token, staged, uncounted, advice });
   };
   advise(request, abort.signal).then(
     (advice) => finish(advice && advice.token === request.token && advice.revision === request.revision ? advice : 'failed'),
