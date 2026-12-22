@@ -96,7 +96,7 @@ fn restricted_mana_leaves_intrinsic_supply_incomplete() {
         definitions: vec![],
     }));
     let pool = BTreeMap::from([(Color::C, 2.into())]);
-    let turn = serde_json::to_string(&TurnState::new(1, TurnStep::PrecombatMain)).unwrap();
+    let turn = serde_json::to_string(&TurnState::new(1, 1, TurnStep::PrecombatMain)).unwrap();
     let raw = r#"{"viewer":0,"active":0,"turn_owner":0,"turn":$T,"live_turn_order":[0],"commanders":[],"priority":0,"objects":[],"stack":[],"players":[{"player":0,"status":"live","life":"40","mana":{"C":"2"},"restricted_mana":[],"hand_count":0,"library_count":0,"graveyard":[],"exile":[],"library_shuffles":0,"monarch":false}],"effects":[],"combat":[]}"#;
     let mut view: PermittedView = serde_json::from_str(&raw.replace("$T", &turn)).unwrap();
     assert_eq!(intrinsic_supply(&cat, &view), (pool.clone(), true));

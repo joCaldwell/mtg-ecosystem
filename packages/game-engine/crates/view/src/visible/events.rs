@@ -174,12 +174,13 @@ pub enum VisibleTableEvent {
     Batch {
         cause: VisibleBatchCause,
     },
-    /// CR 500.1, 502.1: `player`'s turn `number` (the view's `turn.number`)
-    /// began. It comes before everything that happens in that turn. Like every
+    /// CR 500.1, 502.1: `player`'s turn `number` began, in `round` (the
+    /// view's `turn.number` and `turn.round`). It comes before everything that happens in that turn. Like every
     /// event it is absent from resume reads.
     TurnBegan {
         player: PlayerId,
         number: u64,
+        round: u64,
     },
     /// CR 602.2a, 603.3: the viewer's stack identity at announcement.
     /// Targets and costs may still be undecided.

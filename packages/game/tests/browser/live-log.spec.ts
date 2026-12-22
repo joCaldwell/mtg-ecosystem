@@ -38,8 +38,8 @@ function game(read: SeatResume & { state: { status: 'available' } }): Step[] {
   const find = (view: View, handle: string) => view.objects.find((o) => o.handle === handle)!;
   /** A card leaves its zone and arrives as a new object (CR 400.7). */
   const move = (view: View, handle: string, to: string, zone: VisibleObject['zone']) => { const o = find(view, handle); o.handle = to; o.zone = zone; };
-  const turn = (view: View, number: number, player: number) => {
-    view.turn = { number, step: 'precombat_main', lands_played: 0, schedule: { begun: [{ phase: 'beginning', added: false }, { phase: 'precombat_main', added: false }], to_come: [] } };
+  const turn = (view: View, number: number, player: number, round: number) => {
+    view.turn = { number, round, step: 'precombat_main', lands_played: 0, schedule: { begun: [{ phase: 'beginning', added: false }, { phase: 'precombat_main', added: false }], to_come: [] } };
     view.active = view.turn_owner = view.priority = player;
     view.combat = [];
   };
@@ -52,22 +52,22 @@ function game(read: SeatResume & { state: { status: 'available' } }): Step[] {
   const plains = (view: View) => find(view, 'v0-o1');
   step((v) => { for (const p of v.setup!.players) p.kept = p.player !== 1; v.setup!.players[1]!.mulligans_taken = 1; });
   step((v) => { v.setup!.players[1]!.kept = true; v.setup!.phase = 'bottom'; });
-  step((v) => { v.setup = null; turn(v, 1, 0); });
+  step((v) => { v.setup = null; turn(v, 1, 0, 1); });
   step((v) => { move(v, 'v0-o2', 'g-p1', { zone: 'battlefield' }); v.players[0]!.hand_count -= 1; v.turn.lands_played = 1; });
   step((v) => cast(v, 'v0-o0', 'g-i1', 0));
   step((v) => resolve(v, 'g-i1', 'g-i2'));
-  step((v) => { turn(v, 2, 1); draw(v, 1); cast(v, 'v0-o8', 'g-y1', 1); });
+  step((v) => { turn(v, 2, 1, 1); draw(v, 1); cast(v, 'v0-o8', 'g-y1', 1); });
   step((v) => resolve(v, 'g-y1', 'g-y2'));
-  step((v) => { turn(v, 3, 0); draw(v, 0); v.objects.push({ ...structuredClone(plains(v)), handle: 'g-d1' }); });
+  step((v) => { turn(v, 3, 0, 2); draw(v, 0); v.objects.push({ ...structuredClone(plains(v)), handle: 'g-d1' }); });
   step((v) => { move(v, 'g-d1', 'g-p2', { zone: 'battlefield' }); v.players[0]!.hand_count -= 1; v.turn.lands_played = 1; });
   step((v) => { v.turn.step = 'declare_attackers'; v.combat = [{ attacker: 'g-i2', defender: 1, blocked: false, blockers: [] }]; });
   step((v) => { v.turn.step = 'combat_damage'; v.players[1]!.life = '38'; });
   step((v) => {
-    turn(v, 4, 2); draw(v, 2); cast(v, 'v0-o9', 'g-j1', 2);
+    turn(v, 4, 2, 2); draw(v, 2); cast(v, 'v0-o9', 'g-j1', 2);
     v.random_outcomes = [{ id: 0, kind: 'dice', player: 2, turn: 4, source: { kind: 'triggered', object: 'g-j1', oracle_id: find(v, 'g-j1').oracle_id }, dice: [{ sides: 20, natural: 14 }] }];
   });
   step((v) => resolve(v, 'g-j1', 'g-j2'));
-  step((v) => { turn(v, 5, 0); draw(v, 0); v.objects.push({ ...structuredClone(plains(v)), handle: 'g-d2' }); });
+  step((v) => { turn(v, 5, 0, 3); draw(v, 0); v.objects.push({ ...structuredClone(plains(v)), handle: 'g-d2' }); });
   step((v) => { move(v, 'g-d2', 'g-p3', { zone: 'battlefield' }); v.players[0]!.hand_count -= 1; v.turn.lands_played = 1; });
   return views;
 }
@@ -83,7 +83,7 @@ async function host(page: Page, late = false) {
   };
   const seat = read as SeatResume & { state: { status: 'available' } }, steps = game(seat);
   // Late: the seat first sees the game on its last view, at turn 37, and nothing follows.
-  if (late) { seat.state.observation = steps.at(-1)!.observation; seat.state.observation.view.turn.number = 37; }
+  if (late) { seat.state.observation = steps.at(-1)!.observation; Object.assign(seat.state.observation.view.turn, { number: 37, round: 10 }); }
   for (const { observation, events } of late ? [] : steps) publish(observation, events);
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));

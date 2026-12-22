@@ -251,7 +251,7 @@ impl RulesTxn {
                 objects,
                 active: Some(PlayerId(0)),
                 turn_owner: PlayerId(0),
-                turn: Shared::new(TurnState::new(1, prepared.config.initial_turn_step())),
+                turn: Shared::new(TurnState::new(1, 1, prepared.config.initial_turn_step())),
                 history: Shared::default(),
                 timestamps,
                 priority: PlayerId(0),
