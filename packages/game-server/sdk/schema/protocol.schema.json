@@ -1440,6 +1440,16 @@
           "description": "Under anyone's control.",
           "type": "boolean"
         },
+        "exiled_with": {
+          "description": "CR 607.2a, 610.3: the cards now in exile that it exiled. Empty: it\nexiled none. `None`: the sender does not know, or it exiles none.",
+          "items": {
+            "$ref": "#/$defs/BoardHandle"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "face_down": {
           "anyOf": [
             {
@@ -2105,7 +2115,6 @@
             "out_of_turn_range",
             "face_down_kind_unknown",
             "remembers_paid_cost",
-            "remembers_exiled_card",
             "remembers_x",
             "remembers_named_card",
             "remembers_effect",
@@ -2225,6 +2234,34 @@
           },
           "required": [
             "remembers_choice"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 607.2a, 610.3: `exiled_with` does not say what it exiled. `ask` is\nevery card it could name, or `None` when no answer can load.",
+          "properties": {
+            "remembers_exiled_card": {
+              "additionalProperties": false,
+              "properties": {
+                "ask": {
+                  "items": {
+                    "$ref": "#/$defs/BoardHandle"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "ask"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "remembers_exiled_card"
           ],
           "type": "object"
         },
